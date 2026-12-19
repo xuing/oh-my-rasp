@@ -11,7 +11,7 @@ import (
 
 // Verbs an operationId may start with. Extend the list when an operation needs
 // a new verb; the noun that follows names the resource.
-var operationIDPattern = regexp.MustCompile(`^(login|logout|(list|get|create|update|delete|set|rotate|register|heartbeat|ingest|export|restore|purge|rollout|rollback|validate|test|cleanup)([A-Z][a-z0-9]+)+)$`)
+var operationIDPattern = regexp.MustCompile(`^(login|logout|(list|get|create|update|delete|set|rotate|register|heartbeat|ingest|export|restore|purge|validate|test|cleanup|change|preview|reset)([A-Z][a-z0-9]+)+)$`)
 
 func TestSpecServesFromRelativeRoot(t *testing.T) {
 	doc := loadSpec(t)
@@ -57,8 +57,7 @@ func TestSpecErrorResponsesUseTheSharedComponents(t *testing.T) {
 			where := method + " " + path
 			declared := operation.Responses.Map()
 			for status, response := range declared {
-				// The readiness probe answers 503 with its own status body.
-				if status < "400" || path == "/readyz" {
+				if status < "400" {
 					continue
 				}
 				if !strings.HasPrefix(response.Ref, "#/components/responses/") {

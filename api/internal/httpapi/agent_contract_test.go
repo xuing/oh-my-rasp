@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"testing"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
 // The Java agent and the daemon parse these responses and branch on their
@@ -20,7 +22,6 @@ import (
 func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 	client := newTestClientWithServer(t, NewServer(testMemoryStore(now), discardLogger()))
-	token := client.login(t)
 	app := defaultAppHeaders()
 
 	register := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
@@ -36,15 +37,11 @@ func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 	assertAgentGolden(t, "policy_empty", client.raw(t, http.MethodGet, agentPath+"/policy", "", app, nil))
 	assertAgentGolden(t, "heartbeat", client.raw(t, http.MethodPost, agentPath+"/heartbeat", "", app, map[string]any{"status": "online"}))
 
-	policy := client.request(t, http.MethodPost, "/api/v1/policies", token, map[string]any{"name": "Checkout protection"})
-	policyPath := "/api/v1/policies/" + stringValue(t, policy, "id")
-	client.request(t, http.MethodPost, policyPath+"/versions", token, map[string]any{
-		"rules": []map[string]any{{
-			"name": "Block SQL user input", "hook": "sql", "algorithm": "sql_userinput",
-			"action": "block", "severity": "high", "expression": `algorithm == "sql_userinput"`,
-		}},
-	})
-	client.request(t, http.MethodPost, policyPath+"/rollout", token, map[string]any{"version": 1, "canary_percent": 100, "application_id": "app_default"})
+	policyID := client.createPolicy(t, "Checkout protection", []control.Rule{{
+		Name: "Block SQL user input", Hook: "sql", Algorithm: "sql_userinput",
+		Action: "block", Severity: "high", Expression: `algorithm == "sql_userinput"`,
+	}})
+	client.rollout(t, policyID, control.PolicyRollout{Version: 1, CanaryPercent: 100, ApplicationID: "app_default"})
 	assertAgentGolden(t, "policy_active", client.raw(t, http.MethodGet, agentPath+"/policy", "", app, nil))
 
 	batch := func(events ...map[string]any) *httptest.ResponseRecorder {

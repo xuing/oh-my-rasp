@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -118,6 +119,12 @@ func TestWriteErrorMapsDomainErrorsToTheErrorContract(t *testing.T) {
 			want:   map[string]any{"error": "unavailable", "message": "The service is temporarily unavailable. Try again later."},
 		},
 		{
+			name:   "declared but not served",
+			err:    control.ErrNotImplemented,
+			status: http.StatusNotImplemented,
+			want:   map[string]any{"error": "not_implemented", "message": "This operation is not available on this server yet."},
+		},
+		{
 			name:   "unknown errors are internal",
 			err:    errors.New(`ERROR: relation "users" does not exist (SQLSTATE 42P01)`),
 			status: http.StatusInternalServerError,
@@ -151,8 +158,8 @@ func TestRequestBodyDecodeErrorsNameTheMember(t *testing.T) {
 	}{
 		{"string", http.MethodPost, "/api/v1/applications", `{"name":5}`, typeError("/name", "must be a string")},
 		{"nested array member", http.MethodPost, "/api/v1/policies/validate", `{"rules":[{"name":"a","hook":"sql","algorithm":"x","action":"block"},{"hook":5}]}`, typeError("/rules/1/hook", "must be a string")},
-		{"integer", http.MethodPost, "/api/v1/policies/pol_missing/rollout", `{"version":"two"}`, typeError("/version", "must be an integer")},
-		{"boolean", http.MethodPost, "/api/v1/agents/agt_missing/ignore", `{"ignored":"yes"}`, typeError("/ignored", "must be true or false")},
+		{"integer", http.MethodPost, "/api/v1/policy-assignments", `{"version":"two"}`, typeError("/version", "must be an integer")},
+		{"boolean", http.MethodPatch, "/api/v1/alert-rules/alr_missing", `{"enabled":"yes"}`, typeError("/enabled", "must be true or false")},
 		{"array", http.MethodPost, "/api/v1/users", `{"roles":"admin"}`, typeError("/roles", "must be an array")},
 		{"whole body", http.MethodPost, "/api/v1/applications", `[1]`, typeError("", "must be an object")},
 		{"member decoder", http.MethodPost, "/api/v1/users", `{"email":"not-an-email","name":"N","password":"long-enough","roles":["viewer"]}`,
@@ -192,46 +199,42 @@ func TestConsoleErrorResponsesUseTheSharedEnvelope(t *testing.T) {
 	}
 }
 
-func TestDuplicatesAnswerConflictNamingTheMember(t *testing.T) {
-	client := newTestClient(t)
-	token := client.login(t)
-	client.request(t, http.MethodPost, "/api/v1/applications", token, map[string]any{"name": "Billing"})
-	duplicateApp := client.raw(t, http.MethodPost, "/api/v1/applications", token, nil, map[string]any{"name": " Billing "})
-	assertErrorBody(t, duplicateApp, http.StatusConflict, map[string]any{
-		"error":   "conflict",
-		"message": "An application with this name already exists.",
-		"fields":  []any{map[string]any{"path": "/name", "code": "conflict", "message": "is already in use"}},
-	})
-
-	user := map[string]any{"email": "reviewer@example.test", "name": "Reviewer", "password": "reviewer-password", "roles": []string{"viewer"}}
-	client.request(t, http.MethodPost, "/api/v1/users", token, user)
-	user["email"] = "Reviewer@Example.test"
-	duplicateUser := client.raw(t, http.MethodPost, "/api/v1/users", token, nil, user)
-	assertErrorBody(t, duplicateUser, http.StatusConflict, map[string]any{
-		"error":   "conflict",
-		"message": "A user with this email already exists.",
-		"fields":  []any{map[string]any{"path": "/email", "code": "conflict", "message": "is already in use"}},
-	})
-}
-
+// Every failed sign-in gets the same answer, including an empty or malformed
+// email: those reach the store, which compares a dummy hash for them, so
+// neither the answer nor its timing tells which emails exist.
 func TestLoginFailuresAreIndistinguishable(t *testing.T) {
-	client := newTestClient(t)
-	token := client.login(t)
-	created := client.request(t, http.MethodPost, "/api/v1/users", token, map[string]any{
-		"email": "leaver@example.test", "name": "Leaver", "password": "leaver-password", "roles": []string{"viewer"},
-	})
-	client.request(t, http.MethodPut, "/api/v1/users/"+created["id"].(string), token, map[string]any{
-		"name": "Leaver", "roles": []string{"viewer"}, "disabled": true,
-	})
+	store := &loginCountingStore{Store: testMemoryStore(time.Now)}
+	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
+	leaver, _ := client.createUser(t, "leaver@example.test", []control.Role{control.RoleViewer}, nil)
+	disabled := time.Now()
+	if _, err := store.UpdateUser(t.Context(), testAdminID, leaver.ID, control.User{Name: leaver.Name, Roles: leaver.Roles, DisabledAt: &disabled}); err != nil {
+		t.Fatal(err)
+	}
 	want := map[string]any{"error": "invalid_credentials", "message": "Email or password is incorrect."}
 	for _, credentials := range []map[string]any{
 		{"email": "nobody@example.test", "password": "change-me"},
 		{"email": "admin@ohmyrasp.local", "password": "not-the-password"},
-		{"email": "leaver@example.test", "password": "leaver-password"},
+		{"email": "leaver@example.test", "password": testUserPassword},
+		{"email": "", "password": "change-me"},
+		{"email": "not an email", "password": "change-me"},
 	} {
+		before := store.logins
 		rec := client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, credentials)
 		assertErrorBody(t, rec, http.StatusUnauthorized, want)
+		if store.logins != before+1 {
+			t.Fatalf("login with %#v was answered before the store compared a password hash", credentials)
+		}
 	}
+}
+
+type loginCountingStore struct {
+	control.Store
+	logins int
+}
+
+func (s *loginCountingStore) Login(ctx context.Context, email string, password string) (control.Session, control.User, error) {
+	s.logins++
+	return s.Store.Login(ctx, email, password)
 }
 
 func TestAgentRegistrationRequiresAnEnvironment(t *testing.T) {

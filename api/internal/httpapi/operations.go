@@ -1,0 +1,516 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"reflect"
+	"slices"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
+)
+
+// principal is the kind of caller an operation serves. The edge authenticates
+// whatever credentials a request carries; the registry then refuses a caller
+// of the wrong kind, so agent credentials never reach a console operation and
+// a session never reaches an agent operation.
+type principal int
+
+const (
+	principalPublic principal = iota
+	principalUser
+	principalAgent
+)
+
+// operation is the registry entry of one generated strict operation.
+type operation struct {
+	principal principal
+	// permission and scope apply to users only.
+	permission permission
+	scope      scopeRule
+	// reads marks an operation that changes nothing although its input
+	// travels in a POST body; it answers out-of-scope resources like a read.
+	reads bool
+}
+
+var (
+	publicOp = operation{principal: principalPublic}
+	agentOp  = operation{principal: principalAgent}
+)
+
+func userOp(permission permission, scope scopeRule) operation {
+	return operation{principal: principalUser, permission: permission, scope: scope}
+}
+
+func (op operation) readOnly() operation {
+	op.reads = true
+	return op
+}
+
+// operations holds every operation of the generated strict interface, keyed
+// by its strict name. A test fails when an operation has no entry.
+var operations = map[string]operation{
+	"GetHealth":    publicOp,
+	"GetReadiness": publicOp,
+	"GetMetrics":   publicOp, // the edge applies its own bearer gate
+	"GetVersion":   publicOp,
+	"Login":        publicOp, // the edge throttles it
+
+	"RegisterAgent":          agentOp,
+	"HeartbeatAgent":         agentOp,
+	"GetAgentPolicy":         agentOp,
+	"IngestEventBatch":       agentOp,
+	"IngestRuleOverhead":     agentOp,
+	"IngestAttackEvent":      agentOp,
+	"IngestHookEvent":        agentOp,
+	"IngestPerformanceEvent": agentOp,
+	"IngestCrashEvent":       agentOp,
+	"IngestErrorEvent":       agentOp,
+	"IngestDependency":       agentOp,
+	"IngestBaselineFinding":  agentOp,
+
+	"Logout":            userOp(permissionReadProfile, unscoped),
+	"GetMe":             userOp(permissionReadProfile, unscoped),
+	"ChangeOwnPassword": userOp(permissionReadProfile, unscoped),
+	"ListUsers":         userOp(permissionReadUsers, wholeOrganization),
+	"CreateUser":        userOp(permissionManageUsers, wholeOrganization),
+	"UpdateUser":        userOp(permissionManageUsers, administrators),
+	"DeleteUser":        userOp(permissionManageUsers, administrators),
+	"ResetUserPassword": userOp(permissionManageUsers, administrators),
+
+	"ListApplications":        userOp(permissionReadApplications, unscoped),
+	"CreateApplication":       userOp(permissionManageApplications, wholeOrganization),
+	"GetApplication":          userOp(permissionReadApplications, application(func(r generated.GetApplicationRequestObject) string { return r.AppID })),
+	"UpdateApplication":       userOp(permissionManageApplications, application(func(r generated.UpdateApplicationRequestObject) string { return r.AppID })),
+	"DeleteApplication":       userOp(permissionManageApplications, application(func(r generated.DeleteApplicationRequestObject) string { return r.AppID })),
+	"RotateApplicationSecret": userOp(permissionManageApplications, application(func(r generated.RotateApplicationSecretRequestObject) string { return r.AppID })),
+	"CreateEnvironment":       userOp(permissionManageApplications, application(func(r generated.CreateEnvironmentRequestObject) string { return r.AppID })),
+	"UpdateEnvironment": userOp(permissionManageApplications, environment(func(r generated.UpdateEnvironmentRequestObject) (string, string) {
+		return r.AppID, r.EnvID
+	})),
+	"DeleteEnvironment": userOp(permissionManageApplications, environment(func(r generated.DeleteEnvironmentRequestObject) (string, string) {
+		return r.AppID, r.EnvID
+	})),
+
+	"GetApplicationSettings":    userOp(permissionReadSettings, application(func(r generated.GetApplicationSettingsRequestObject) string { return r.AppID })),
+	"UpdateApplicationSettings": userOp(permissionManageSettings, application(func(r generated.UpdateApplicationSettingsRequestObject) string { return r.AppID })),
+	"GetEnvironmentSettings": userOp(permissionReadSettings, environment(func(r generated.GetEnvironmentSettingsRequestObject) (string, string) {
+		return r.AppID, r.EnvID
+	})),
+	"UpdateEnvironmentSettings": userOp(permissionManageSettings, environment(func(r generated.UpdateEnvironmentSettingsRequestObject) (string, string) {
+		return r.AppID, r.EnvID
+	})),
+
+	"ListAgents": userOp(permissionReadAgents, environmentFilter(func(r generated.ListAgentsRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+	"GetAgent":    userOp(permissionReadAgents, owned(control.ResourceAgent, func(r generated.GetAgentRequestObject) []string { return []string{r.AgentID} })),
+	"UpdateAgent": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.UpdateAgentRequestObject) []string { return []string{r.AgentID} })),
+	"DeleteAgent": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.DeleteAgentRequestObject) []string { return []string{r.AgentID} })),
+	"DeleteAgents": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.DeleteAgentsRequestObject) []string {
+		return bodyIDs(r.Body, func(b *generated.DeleteAgentsJSONRequestBody) []string { return b.Ids })
+	})),
+
+	"ListPolicies":          userOp(permissionReadPolicies, unscoped),
+	"ListPolicyAlgorithms":  userOp(permissionReadPolicies, unscoped),
+	"GetPolicy":             userOp(permissionReadPolicies, policy(func(r generated.GetPolicyRequestObject) string { return r.PolicyID })),
+	"GetPolicyVersion":      userOp(permissionReadPolicies, policy(func(r generated.GetPolicyVersionRequestObject) string { return r.PolicyID })),
+	"UpdatePolicy":          userOp(permissionManagePolicies, policy(func(r generated.UpdatePolicyRequestObject) string { return r.PolicyID })),
+	"CreatePolicyVersion":   userOp(permissionManagePolicies, policy(func(r generated.CreatePolicyVersionRequestObject) string { return r.PolicyID })),
+	"RestorePolicyDefaults": userOp(permissionManagePolicies, policy(func(r generated.RestorePolicyDefaultsRequestObject) string { return r.PolicyID })),
+	"CreatePolicy": userOp(permissionManagePolicies, application(func(r generated.CreatePolicyRequestObject) string {
+		return bodyString(r.Body, func(b *generated.CreatePolicyJSONRequestBody) *string { return b.ApplicationId })
+	})),
+	"ValidatePolicyRules": userOp(permissionEvaluatePolicies, unscoped).readOnly(),
+	"TestPolicyRule": userOp(permissionEvaluatePolicies, owned(control.ResourceEvent, func(r generated.TestPolicyRuleRequestObject) []string {
+		return optionalID(bodyString(r.Body, func(b *generated.TestPolicyRuleJSONRequestBody) *string { return b.EventId }))
+	})).readOnly(),
+	"ListPolicyAssignments": userOp(permissionReadPolicies, applicationFilter(func(r generated.ListPolicyAssignmentsRequestObject) *string {
+		return r.Params.ApplicationId
+	})),
+	"ListPolicyAssignmentHistory": userOp(permissionReadPolicies, environmentFilter(func(r generated.ListPolicyAssignmentHistoryRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+	"CreatePolicyAssignment": userOp(permissionManagePolicies, assignmentScope(func(r generated.CreatePolicyAssignmentRequestObject) *generated.PolicyScope {
+		if r.Body == nil {
+			return nil
+		}
+		return &r.Body.Scope
+	})),
+	"PreviewPolicyAssignment": userOp(permissionManagePolicies, assignmentScope(func(r generated.PreviewPolicyAssignmentRequestObject) *generated.PolicyScope {
+		if r.Body == nil {
+			return nil
+		}
+		return &r.Body.Scope
+	})).readOnly(),
+
+	"ListEvents": userOp(permissionReadEvents, environmentFilter(func(r generated.ListEventsRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+	"GetEventFacets": userOp(permissionReadEvents, environmentFilter(func(r generated.GetEventFacetsRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+	"GetEvent":        userOp(permissionReadEvents, owned(control.ResourceEvent, func(r generated.GetEventRequestObject) []string { return []string{r.EventID} })),
+	"ExportEventCase": userOp(permissionReadEvents, owned(control.ResourceEvent, func(r generated.ExportEventCaseRequestObject) []string { return []string{r.EventID} })).readOnly(),
+	"DeleteEvents": userOp(permissionManageEvents, owned(control.ResourceEvent, func(r generated.DeleteEventsRequestObject) []string {
+		return bodyIDs(r.Body, func(b *generated.DeleteEventsJSONRequestBody) []string { return b.Ids })
+	})),
+	"RestoreEvents": userOp(permissionManageEvents, owned(control.ResourceEvent, func(r generated.RestoreEventsRequestObject) []string {
+		return bodyIDs(r.Body, func(b *generated.RestoreEventsJSONRequestBody) []string { return b.Ids })
+	})),
+	"PurgeEvents": userOp(permissionManageEvents, owned(control.ResourceEvent, func(r generated.PurgeEventsRequestObject) []string {
+		return bodyIDs(r.Body, func(b *generated.PurgeEventsJSONRequestBody) []string { return b.Ids })
+	})),
+
+	"ListDependencies": userOp(permissionReadEvents, environmentFilter(func(r generated.ListDependenciesRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+	"ExportDependencies": userOp(permissionReadEvents, environmentFilter(func(r generated.ExportDependenciesRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+	"GetDependencySummary": userOp(permissionReadEvents, environmentFilter(func(r generated.GetDependencySummaryRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+	"ListBaselineFindings": userOp(permissionReadEvents, environmentFilter(func(r generated.ListBaselineFindingsRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+
+	"GetOverviewAnalytics": userOp(permissionReadAnalytics, environmentFilter(func(r generated.GetOverviewAnalyticsRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+	"GetObservabilityAnalytics": userOp(permissionReadAnalytics, environmentFilter(func(r generated.GetObservabilityAnalyticsRequestObject) (*string, *string) {
+		return r.Params.ApplicationId, r.Params.EnvironmentId
+	})),
+
+	"ListAlertRules": userOp(permissionReadAlertRules, applicationFilter(func(r generated.ListAlertRulesRequestObject) *string {
+		return r.Params.ApplicationId
+	})),
+	"GetAlertRule":    userOp(permissionReadAlertRules, owned(control.ResourceAlertRule, func(r generated.GetAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
+	"UpdateAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.UpdateAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
+	"DeleteAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.DeleteAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
+	"CreateAlertRule": userOp(permissionManageAlertRules, application(func(r generated.CreateAlertRuleRequestObject) string {
+		return bodyString(r.Body, func(b *generated.CreateAlertRuleJSONRequestBody) *string { return b.ApplicationId })
+	})),
+	"TestAlertTarget": userOp(permissionManageAlertRules, application(func(r generated.TestAlertTargetRequestObject) string {
+		return bodyString(r.Body, func(b *generated.TestAlertTargetJSONRequestBody) *string { return b.ApplicationId })
+	})),
+	"ListAlertDeliveries": userOp(permissionReadAlertDeliveries, applicationFilter(func(r generated.ListAlertDeliveriesRequestObject) *string {
+		return r.Params.ApplicationId
+	})),
+
+	"GetSystemSettings":      userOp(permissionReadProfile, unscoped),
+	"UpdateSystemSettings":   userOp(permissionManageSystem, wholeOrganization),
+	"GetSystemVersion":       userOp(permissionReadSettings, unscoped),
+	"CleanupOperationalData": userOp(permissionManageSystem, wholeOrganization),
+	"ListAuditLogs":          userOp(permissionReadAuditLogs, wholeOrganization),
+	"ExportAuditLogs":        userOp(permissionReadAuditLogs, wholeOrganization),
+}
+
+// authorize enforces the registry entry of each strict operation before its
+// handler runs. A resource outside an app-scoped user's applications answers
+// 404 to a read, so its existence stays hidden, and 403 to a write, which is
+// also recorded as an access.denied audit entry.
+func (s *Server) authorize(next generated.StrictHandlerFunc, name string) generated.StrictHandlerFunc {
+	op, known := operations[name]
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		switch {
+		case !known:
+			return nil, control.ErrForbidden
+		case op.principal == principalPublic:
+			return next(ctx, w, r, request)
+		case op.principal == principalAgent:
+			if !isAgentClient(ctx) {
+				return nil, control.ErrForbidden
+			}
+			return next(ctx, w, r, request)
+		}
+		caller := userFromContext(ctx)
+		if caller.ID == "" || !userHasPermission(caller, op.permission) {
+			return nil, control.ErrForbidden
+		}
+		a := &access{store: s.store, user: caller, scope: entitlementScope(ctx), read: r.Method == http.MethodGet || op.reads}
+		if a.scope != nil {
+			ctx = tenancy.WithScope(ctx, a.scope)
+		}
+		if err := op.scope.check(ctx, a, request); err != nil {
+			if !errors.Is(err, errOutOfScope) {
+				return nil, err
+			}
+			if a.read {
+				return nil, control.ErrNotFound
+			}
+			return nil, s.denyWrite(ctx, caller, name)
+		}
+		response, err := next(ctx, w, r, request)
+		// Stores refuse some writes on their own (a rule moved to another
+		// application); those are audited like a refusal here.
+		if !a.read && a.scope != nil && errors.Is(err, control.ErrForbidden) {
+			return nil, s.denyWrite(ctx, caller, name)
+		}
+		return response, err
+	}
+}
+
+func (s *Server) denyWrite(ctx context.Context, caller control.User, operation string) error {
+	if err := s.store.RecordAuditLog(ctx, caller.ID, "access.denied", operation, nil); err != nil {
+		return err
+	}
+	return control.ErrForbidden
+}
+
+// entitlementScope is the set of applications a user may see; nil is every
+// application. Administrators always see every application.
+func entitlementScope(ctx context.Context) tenancy.Scope {
+	caller := userFromContext(ctx)
+	if slices.Contains(caller.Roles, control.RoleAdmin) {
+		return nil
+	}
+	return caller.AllowedApplicationIDs
+}
+
+// access is the caller as the scope rules see it.
+type access struct {
+	store control.Store
+	user  control.User
+	scope tenancy.Scope // nil: every application
+	read  bool
+}
+
+// errOutOfScope reports a resource outside the caller's applications. It
+// never leaves authorize, which turns it into 404 or 403.
+var errOutOfScope = errors.New("resource outside the caller's applications")
+
+// A scopeRule matches the resource an operation touches against the
+// caller's applications, with primary-key lookups only. request is the strict
+// request object the rule reads, nil when it reads none.
+type scopeRule struct {
+	name    string
+	request reflect.Type
+	check   func(ctx context.Context, a *access, request any) error
+}
+
+func typedRule[R any](name string, check func(ctx context.Context, a *access, request R) error) scopeRule {
+	return scopeRule{name: name, request: reflect.TypeFor[R](), check: func(ctx context.Context, a *access, request any) error {
+		return check(ctx, a, request.(R))
+	}}
+}
+
+var (
+	// unscoped operations touch no single application: they return only what
+	// the caller's scope allows (lists, their own profile) or nothing
+	// application-specific at all.
+	unscoped = scopeRule{name: "unscoped", check: func(context.Context, *access, any) error { return nil }}
+
+	// wholeOrganization operations act on the organization itself and need
+	// access to every application.
+	wholeOrganization = scopeRule{name: "organization", check: func(_ context.Context, a *access, _ any) error {
+		if a.scope != nil {
+			return errOutOfScope
+		}
+		return nil
+	}}
+
+	// administrators operations change another user's account.
+	administrators = scopeRule{name: "administrators", check: func(_ context.Context, a *access, _ any) error {
+		if !slices.Contains(a.user.Roles, control.RoleAdmin) {
+			return errOutOfScope
+		}
+		return nil
+	}}
+)
+
+// application authorizes the application an operation acts on, named by its
+// path or by the body. An empty id names the organization, which needs
+// access to every application.
+func application[R any](id func(R) string) scopeRule {
+	return typedRule("application", func(_ context.Context, a *access, request R) error {
+		if !a.scope.Allows(id(request)) {
+			return errOutOfScope
+		}
+		return nil
+	})
+}
+
+// applicationFilter authorizes an optional application_id filter; without one
+// the operation returns only what the caller's scope allows.
+func applicationFilter[R any](id func(R) *string) scopeRule {
+	return typedRule("application filter", func(_ context.Context, a *access, request R) error {
+		if appID := id(request); appID != nil && !a.scope.Allows(*appID) {
+			return errOutOfScope
+		}
+		return nil
+	})
+}
+
+// environmentFilter authorizes optional application_id and environment_id
+// filters. An environment narrows an application, so it needs one and must
+// belong to it.
+func environmentFilter[R any](ids func(R) (*string, *string)) scopeRule {
+	return typedRule("environment filter", func(ctx context.Context, a *access, request R) error {
+		appID, envID := ids(request)
+		return a.environmentReference(ctx, stringFromPointer(appID), stringFromPointer(envID), "/application_id", "/environment_id")
+	})
+}
+
+// environment authorizes an environment addressed by its application's path.
+// An environment of another application does not exist at that path.
+func environment[R any](ids func(R) (string, string)) scopeRule {
+	return typedRule("environment", func(ctx context.Context, a *access, request R) error {
+		appID, envID := ids(request)
+		if !a.scope.Allows(appID) {
+			return errOutOfScope
+		}
+		owners, err := a.store.ResourceOwners(ctx, control.ResourceEnvironment, []string{envID})
+		if err != nil {
+			return err
+		}
+		if owner, ok := owners[envID]; !ok || owner != appID {
+			return control.ErrNotFound
+		}
+		return nil
+	})
+}
+
+// assignmentScope authorizes the scope of a policy assignment: the
+// organization, one application, or one environment of an application.
+func assignmentScope[R any](scope func(R) *generated.PolicyScope) scopeRule {
+	return typedRule("assignment scope", func(ctx context.Context, a *access, request R) error {
+		target := scope(request)
+		if target == nil {
+			return nil
+		}
+		appID, envID := stringFromPointer(target.ApplicationId), stringFromPointer(target.EnvironmentId)
+		switch target.Kind {
+		case generated.ScopeKindOrganization:
+			return wholeOrganization.check(ctx, a, nil)
+		case generated.ScopeKindApplication:
+			if appID == "" {
+				return control.InvalidField("/scope/application_id", control.FieldRequired, "is required")
+			}
+			return a.environmentReference(ctx, appID, "", "/scope/application_id", "/scope/environment_id")
+		case generated.ScopeKindEnvironment:
+			if envID == "" {
+				return control.InvalidField("/scope/environment_id", control.FieldRequired, "is required")
+			}
+			return a.environmentReference(ctx, appID, envID, "/scope/application_id", "/scope/environment_id")
+		default:
+			return control.InvalidField("/scope/kind", control.FieldInvalidFormat, "must be organization, application or environment")
+		}
+	})
+}
+
+// owned authorizes resources by id through the application that owns each.
+// The set is authorized as a whole: one id that is missing or outside the
+// caller's applications refuses the request before anything changes. An
+// organization-owned resource (an alert rule without an application) needs
+// access to every application.
+func owned[R any](kind control.ResourceKind, ids func(R) []string) scopeRule {
+	return typedRule(string(kind), func(ctx context.Context, a *access, request R) error {
+		if a.scope == nil {
+			return nil
+		}
+		return a.ownedByScope(ctx, kind, ids(request))
+	})
+}
+
+// policy authorizes a policy by id. Organization policies are readable by
+// every user and changed only by users with access to every application.
+func policy[R any](id func(R) string) scopeRule {
+	return typedRule("policy", func(ctx context.Context, a *access, request R) error {
+		if a.scope == nil {
+			return nil
+		}
+		policyID := id(request)
+		owners, err := a.store.ResourceOwners(ctx, control.ResourcePolicy, []string{policyID})
+		if err != nil {
+			return err
+		}
+		owner, ok := owners[policyID]
+		switch {
+		case !ok:
+			return errOutOfScope
+		case owner == "":
+			if !a.read {
+				return errOutOfScope
+			}
+		case !a.scope.Allows(owner):
+			return errOutOfScope
+		}
+		return nil
+	})
+}
+
+func (a *access) ownedByScope(ctx context.Context, kind control.ResourceKind, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	owners, err := a.store.ResourceOwners(ctx, kind, ids)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if owner, ok := owners[id]; !ok || !a.scope.Allows(owner) {
+			return errOutOfScope
+		}
+	}
+	return nil
+}
+
+// environmentReference authorizes an application, and an environment of it
+// when one is named, referenced by the request members at appPath and envPath.
+// The application is checked first, so an app-scoped user cannot probe the
+// environments of an application they cannot see.
+func (a *access) environmentReference(ctx context.Context, appID string, envID string, appPath string, envPath string) error {
+	if envID != "" && appID == "" {
+		return control.InvalidField(appPath, control.FieldRequired, "is required with "+control.FieldName(envPath))
+	}
+	if appID != "" && !a.scope.Allows(appID) {
+		return errOutOfScope
+	}
+	if envID == "" {
+		return nil
+	}
+	owners, err := a.store.ResourceOwners(ctx, control.ResourceEnvironment, []string{envID})
+	if err != nil {
+		return err
+	}
+	if owner, ok := owners[envID]; !ok || owner != appID {
+		return control.InvalidField(envPath, control.FieldNotFound, "does not name an environment of this application")
+	}
+	return nil
+}
+
+func bodyString[B any](body *B, member func(*B) *string) string {
+	if body == nil {
+		return ""
+	}
+	return stringFromPointer(member(body))
+}
+
+func bodyIDs[B any](body *B, member func(*B) []string) []string {
+	if body == nil {
+		return nil
+	}
+	return member(body)
+}
+
+func optionalID(id string) []string {
+	if id == "" {
+		return nil
+	}
+	return []string{id}
+}
+
+// capabilities lists the permissions a user holds, in the matrix's order, so
+// the console shows what the caller may do instead of guessing.
+func capabilities(caller control.User) []generated.Capability {
+	held := make([]generated.Capability, 0, len(permissions))
+	for _, p := range permissions {
+		if userHasPermission(caller, p) {
+			held = append(held, generated.Capability(p))
+		}
+	}
+	return held
+}

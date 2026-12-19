@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -16,54 +17,147 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
-// Defines values for AlertDeliveryEventType.
+// Defines values for ActorKind.
 const (
-	AlertDeliveryEventTypeAttack      AlertDeliveryEventType = "attack"
-	AlertDeliveryEventTypeCrash       AlertDeliveryEventType = "crash"
-	AlertDeliveryEventTypeDependency  AlertDeliveryEventType = "dependency"
-	AlertDeliveryEventTypeError       AlertDeliveryEventType = "error"
-	AlertDeliveryEventTypeHook        AlertDeliveryEventType = "hook"
-	AlertDeliveryEventTypePerformance AlertDeliveryEventType = "performance"
+	ActorKindAgent  ActorKind = "agent"
+	ActorKindSystem ActorKind = "system"
+	ActorKindUser   ActorKind = "user"
 )
 
-// Valid indicates whether the value is a known member of the AlertDeliveryEventType enum.
-func (e AlertDeliveryEventType) Valid() bool {
+// Valid indicates whether the value is a known member of the ActorKind enum.
+func (e ActorKind) Valid() bool {
 	switch e {
-	case AlertDeliveryEventTypeAttack:
+	case ActorKindAgent:
 		return true
-	case AlertDeliveryEventTypeCrash:
+	case ActorKindSystem:
 		return true
-	case AlertDeliveryEventTypeDependency:
-		return true
-	case AlertDeliveryEventTypeError:
-		return true
-	case AlertDeliveryEventTypeHook:
-		return true
-	case AlertDeliveryEventTypePerformance:
+	case ActorKindUser:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for AlertDeliverySeverity.
+// Defines values for AgentPolicyStatus.
 const (
-	AlertDeliverySeverityCritical AlertDeliverySeverity = "critical"
-	AlertDeliverySeverityHigh     AlertDeliverySeverity = "high"
-	AlertDeliverySeverityLow      AlertDeliverySeverity = "low"
-	AlertDeliverySeverityMedium   AlertDeliverySeverity = "medium"
+	AgentPolicyStatusDrift      AgentPolicyStatus = "drift"
+	AgentPolicyStatusInSync     AgentPolicyStatus = "in_sync"
+	AgentPolicyStatusRefused    AgentPolicyStatus = "refused"
+	AgentPolicyStatusUnassigned AgentPolicyStatus = "unassigned"
+	AgentPolicyStatusUnknown    AgentPolicyStatus = "unknown"
 )
 
-// Valid indicates whether the value is a known member of the AlertDeliverySeverity enum.
-func (e AlertDeliverySeverity) Valid() bool {
+// Valid indicates whether the value is a known member of the AgentPolicyStatus enum.
+func (e AgentPolicyStatus) Valid() bool {
 	switch e {
-	case AlertDeliverySeverityCritical:
+	case AgentPolicyStatusDrift:
 		return true
-	case AlertDeliverySeverityHigh:
+	case AgentPolicyStatusInSync:
 		return true
-	case AlertDeliverySeverityLow:
+	case AgentPolicyStatusRefused:
 		return true
-	case AlertDeliverySeverityMedium:
+	case AgentPolicyStatusUnassigned:
+		return true
+	case AgentPolicyStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentStatus.
+const (
+	Offline AgentStatus = "offline"
+	Online  AgentStatus = "online"
+)
+
+// Valid indicates whether the value is a known member of the AgentStatus enum.
+func (e AgentStatus) Valid() bool {
+	switch e {
+	case Offline:
+		return true
+	case Online:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentVersionStatus.
+const (
+	AgentVersionStatusCurrent  AgentVersionStatus = "current"
+	AgentVersionStatusOutdated AgentVersionStatus = "outdated"
+	AgentVersionStatusUnknown  AgentVersionStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the AgentVersionStatus enum.
+func (e AgentVersionStatus) Valid() bool {
+	switch e {
+	case AgentVersionStatusCurrent:
+		return true
+	case AgentVersionStatusOutdated:
+		return true
+	case AgentVersionStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AlertConditionField.
+const (
+	AlertConditionFieldAlgorithm AlertConditionField = "algorithm"
+	AlertConditionFieldHook      AlertConditionField = "hook"
+	AlertConditionFieldSeverity  AlertConditionField = "severity"
+	AlertConditionFieldType      AlertConditionField = "type"
+)
+
+// Valid indicates whether the value is a known member of the AlertConditionField enum.
+func (e AlertConditionField) Valid() bool {
+	switch e {
+	case AlertConditionFieldAlgorithm:
+		return true
+	case AlertConditionFieldHook:
+		return true
+	case AlertConditionFieldSeverity:
+		return true
+	case AlertConditionFieldType:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AlertConditionOperator.
+const (
+	AtLeast     AlertConditionOperator = "at_least"
+	Contains    AlertConditionOperator = "contains"
+	EndsWith    AlertConditionOperator = "ends_with"
+	Equals      AlertConditionOperator = "equals"
+	Matches     AlertConditionOperator = "matches"
+	NotContains AlertConditionOperator = "not_contains"
+	NotEquals   AlertConditionOperator = "not_equals"
+	StartsWith  AlertConditionOperator = "starts_with"
+)
+
+// Valid indicates whether the value is a known member of the AlertConditionOperator enum.
+func (e AlertConditionOperator) Valid() bool {
+	switch e {
+	case AtLeast:
+		return true
+	case Contains:
+		return true
+	case EndsWith:
+		return true
+	case Equals:
+		return true
+	case Matches:
+		return true
+	case NotContains:
+		return true
+	case NotEquals:
+		return true
+	case StartsWith:
 		return true
 	default:
 		return false
@@ -91,159 +185,30 @@ func (e AlertDeliveryStatus) Valid() bool {
 	}
 }
 
-// Defines values for AlertRuleEventType.
+// Defines values for AlertEventType.
 const (
-	AlertRuleEventTypeAttack      AlertRuleEventType = "attack"
-	AlertRuleEventTypeCrash       AlertRuleEventType = "crash"
-	AlertRuleEventTypeDependency  AlertRuleEventType = "dependency"
-	AlertRuleEventTypeError       AlertRuleEventType = "error"
-	AlertRuleEventTypeHook        AlertRuleEventType = "hook"
-	AlertRuleEventTypePerformance AlertRuleEventType = "performance"
+	AlertEventTypeAttack      AlertEventType = "attack"
+	AlertEventTypeCrash       AlertEventType = "crash"
+	AlertEventTypeDependency  AlertEventType = "dependency"
+	AlertEventTypeError       AlertEventType = "error"
+	AlertEventTypeHook        AlertEventType = "hook"
+	AlertEventTypePerformance AlertEventType = "performance"
 )
 
-// Valid indicates whether the value is a known member of the AlertRuleEventType enum.
-func (e AlertRuleEventType) Valid() bool {
+// Valid indicates whether the value is a known member of the AlertEventType enum.
+func (e AlertEventType) Valid() bool {
 	switch e {
-	case AlertRuleEventTypeAttack:
+	case AlertEventTypeAttack:
 		return true
-	case AlertRuleEventTypeCrash:
+	case AlertEventTypeCrash:
 		return true
-	case AlertRuleEventTypeDependency:
+	case AlertEventTypeDependency:
 		return true
-	case AlertRuleEventTypeError:
+	case AlertEventTypeError:
 		return true
-	case AlertRuleEventTypeHook:
+	case AlertEventTypeHook:
 		return true
-	case AlertRuleEventTypePerformance:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AlertRuleSeverity.
-const (
-	AlertRuleSeverityCritical AlertRuleSeverity = "critical"
-	AlertRuleSeverityHigh     AlertRuleSeverity = "high"
-	AlertRuleSeverityLow      AlertRuleSeverity = "low"
-	AlertRuleSeverityMedium   AlertRuleSeverity = "medium"
-)
-
-// Valid indicates whether the value is a known member of the AlertRuleSeverity enum.
-func (e AlertRuleSeverity) Valid() bool {
-	switch e {
-	case AlertRuleSeverityCritical:
-		return true
-	case AlertRuleSeverityHigh:
-		return true
-	case AlertRuleSeverityLow:
-		return true
-	case AlertRuleSeverityMedium:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AlertRuleInputEventType.
-const (
-	AlertRuleInputEventTypeAttack      AlertRuleInputEventType = "attack"
-	AlertRuleInputEventTypeCrash       AlertRuleInputEventType = "crash"
-	AlertRuleInputEventTypeDependency  AlertRuleInputEventType = "dependency"
-	AlertRuleInputEventTypeError       AlertRuleInputEventType = "error"
-	AlertRuleInputEventTypeHook        AlertRuleInputEventType = "hook"
-	AlertRuleInputEventTypePerformance AlertRuleInputEventType = "performance"
-)
-
-// Valid indicates whether the value is a known member of the AlertRuleInputEventType enum.
-func (e AlertRuleInputEventType) Valid() bool {
-	switch e {
-	case AlertRuleInputEventTypeAttack:
-		return true
-	case AlertRuleInputEventTypeCrash:
-		return true
-	case AlertRuleInputEventTypeDependency:
-		return true
-	case AlertRuleInputEventTypeError:
-		return true
-	case AlertRuleInputEventTypeHook:
-		return true
-	case AlertRuleInputEventTypePerformance:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AlertRuleInputSeverity.
-const (
-	AlertRuleInputSeverityCritical AlertRuleInputSeverity = "critical"
-	AlertRuleInputSeverityHigh     AlertRuleInputSeverity = "high"
-	AlertRuleInputSeverityLow      AlertRuleInputSeverity = "low"
-	AlertRuleInputSeverityMedium   AlertRuleInputSeverity = "medium"
-)
-
-// Valid indicates whether the value is a known member of the AlertRuleInputSeverity enum.
-func (e AlertRuleInputSeverity) Valid() bool {
-	switch e {
-	case AlertRuleInputSeverityCritical:
-		return true
-	case AlertRuleInputSeverityHigh:
-		return true
-	case AlertRuleInputSeverityLow:
-		return true
-	case AlertRuleInputSeverityMedium:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BaselineFindingSeverity.
-const (
-	BaselineFindingSeverityCritical BaselineFindingSeverity = "critical"
-	BaselineFindingSeverityHigh     BaselineFindingSeverity = "high"
-	BaselineFindingSeverityInfo     BaselineFindingSeverity = "info"
-	BaselineFindingSeverityLow      BaselineFindingSeverity = "low"
-	BaselineFindingSeverityMedium   BaselineFindingSeverity = "medium"
-)
-
-// Valid indicates whether the value is a known member of the BaselineFindingSeverity enum.
-func (e BaselineFindingSeverity) Valid() bool {
-	switch e {
-	case BaselineFindingSeverityCritical:
-		return true
-	case BaselineFindingSeverityHigh:
-		return true
-	case BaselineFindingSeverityInfo:
-		return true
-	case BaselineFindingSeverityLow:
-		return true
-	case BaselineFindingSeverityMedium:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BaselineFindingStatus.
-const (
-	BaselineFindingStatusFailed     BaselineFindingStatus = "failed"
-	BaselineFindingStatusPassed     BaselineFindingStatus = "passed"
-	BaselineFindingStatusSuppressed BaselineFindingStatus = "suppressed"
-	BaselineFindingStatusWarning    BaselineFindingStatus = "warning"
-)
-
-// Valid indicates whether the value is a known member of the BaselineFindingStatus enum.
-func (e BaselineFindingStatus) Valid() bool {
-	switch e {
-	case BaselineFindingStatusFailed:
-		return true
-	case BaselineFindingStatusPassed:
-		return true
-	case BaselineFindingStatusSuppressed:
-		return true
-	case BaselineFindingStatusWarning:
+	case AlertEventTypePerformance:
 		return true
 	default:
 		return false
@@ -301,255 +266,6 @@ func (e BaselineFindingInputStatus) Valid() bool {
 	}
 }
 
-// Defines values for DependencyVulnerabilitySeverity.
-const (
-	DependencyVulnerabilitySeverityCritical DependencyVulnerabilitySeverity = "critical"
-	DependencyVulnerabilitySeverityHigh     DependencyVulnerabilitySeverity = "high"
-	DependencyVulnerabilitySeverityLow      DependencyVulnerabilitySeverity = "low"
-	DependencyVulnerabilitySeverityMedium   DependencyVulnerabilitySeverity = "medium"
-)
-
-// Valid indicates whether the value is a known member of the DependencyVulnerabilitySeverity enum.
-func (e DependencyVulnerabilitySeverity) Valid() bool {
-	switch e {
-	case DependencyVulnerabilitySeverityCritical:
-		return true
-	case DependencyVulnerabilitySeverityHigh:
-		return true
-	case DependencyVulnerabilitySeverityLow:
-		return true
-	case DependencyVulnerabilitySeverityMedium:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for EditionStatusDeploymentModel.
-const (
-	SingleOrganizationSelfHosted EditionStatusDeploymentModel = "single_organization_self_hosted"
-)
-
-// Valid indicates whether the value is a known member of the EditionStatusDeploymentModel enum.
-func (e EditionStatusDeploymentModel) Valid() bool {
-	switch e {
-	case SingleOrganizationSelfHosted:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for EditionStatusEdition.
-const (
-	OssSelfHosted EditionStatusEdition = "oss_self_hosted"
-)
-
-// Valid indicates whether the value is a known member of the EditionStatusEdition enum.
-func (e EditionStatusEdition) Valid() bool {
-	switch e {
-	case OssSelfHosted:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for EditionStatusLicenseEnforcement.
-const (
-	None EditionStatusLicenseEnforcement = "none"
-)
-
-// Valid indicates whether the value is a known member of the EditionStatusLicenseEnforcement enum.
-func (e EditionStatusLicenseEnforcement) Valid() bool {
-	switch e {
-	case None:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for EditionStatusLicenseStatus.
-const (
-	NotApplicable EditionStatusLicenseStatus = "not_applicable"
-)
-
-// Valid indicates whether the value is a known member of the EditionStatusLicenseStatus enum.
-func (e EditionStatusLicenseStatus) Valid() bool {
-	switch e {
-	case NotApplicable:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for EventCaseExportRequestKind.
-const (
-	EventCaseExportRequestKindAttack EventCaseExportRequestKind = "attack"
-	EventCaseExportRequestKindBenign EventCaseExportRequestKind = "benign"
-)
-
-// Valid indicates whether the value is a known member of the EventCaseExportRequestKind enum.
-func (e EventCaseExportRequestKind) Valid() bool {
-	switch e {
-	case EventCaseExportRequestKindAttack:
-		return true
-	case EventCaseExportRequestKindBenign:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for EventCaseExportResponseKind.
-const (
-	EventCaseExportResponseKindAttack EventCaseExportResponseKind = "attack"
-	EventCaseExportResponseKindBenign EventCaseExportResponseKind = "benign"
-)
-
-// Valid indicates whether the value is a known member of the EventCaseExportResponseKind enum.
-func (e EventCaseExportResponseKind) Valid() bool {
-	switch e {
-	case EventCaseExportResponseKindAttack:
-		return true
-	case EventCaseExportResponseKindBenign:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for RuleInputAction.
-const (
-	Block  RuleInputAction = "block"
-	Ignore RuleInputAction = "ignore"
-	Log    RuleInputAction = "log"
-)
-
-// Valid indicates whether the value is a known member of the RuleInputAction enum.
-func (e RuleInputAction) Valid() bool {
-	switch e {
-	case Block:
-		return true
-	case Ignore:
-		return true
-	case Log:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for RuleType.
-const (
-	Builtin     RuleType = "builtin"
-	Declarative RuleType = "declarative"
-)
-
-// Valid indicates whether the value is a known member of the RuleType enum.
-func (e RuleType) Valid() bool {
-	switch e {
-	case Builtin:
-		return true
-	case Declarative:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for SecurityEventType.
-const (
-	SecurityEventTypeAttack      SecurityEventType = "attack"
-	SecurityEventTypeCrash       SecurityEventType = "crash"
-	SecurityEventTypeError       SecurityEventType = "error"
-	SecurityEventTypeHook        SecurityEventType = "hook"
-	SecurityEventTypePerformance SecurityEventType = "performance"
-)
-
-// Valid indicates whether the value is a known member of the SecurityEventType enum.
-func (e SecurityEventType) Valid() bool {
-	switch e {
-	case SecurityEventTypeAttack:
-		return true
-	case SecurityEventTypeCrash:
-		return true
-	case SecurityEventTypeError:
-		return true
-	case SecurityEventTypeHook:
-		return true
-	case SecurityEventTypePerformance:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for UserRoles.
-const (
-	UserRolesAdmin            UserRoles = "admin"
-	UserRolesSecurityEngineer UserRoles = "security_engineer"
-	UserRolesViewer           UserRoles = "viewer"
-)
-
-// Valid indicates whether the value is a known member of the UserRoles enum.
-func (e UserRoles) Valid() bool {
-	switch e {
-	case UserRolesAdmin:
-		return true
-	case UserRolesSecurityEngineer:
-		return true
-	case UserRolesViewer:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for UserCreateRoles.
-const (
-	UserCreateRolesAdmin            UserCreateRoles = "admin"
-	UserCreateRolesSecurityEngineer UserCreateRoles = "security_engineer"
-	UserCreateRolesViewer           UserCreateRoles = "viewer"
-)
-
-// Valid indicates whether the value is a known member of the UserCreateRoles enum.
-func (e UserCreateRoles) Valid() bool {
-	switch e {
-	case UserCreateRolesAdmin:
-		return true
-	case UserCreateRolesSecurityEngineer:
-		return true
-	case UserCreateRolesViewer:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for UserUpdateRoles.
-const (
-	UserUpdateRolesAdmin            UserUpdateRoles = "admin"
-	UserUpdateRolesSecurityEngineer UserUpdateRoles = "security_engineer"
-	UserUpdateRolesViewer           UserUpdateRoles = "viewer"
-)
-
-// Valid indicates whether the value is a known member of the UserUpdateRoles enum.
-func (e UserUpdateRoles) Valid() bool {
-	switch e {
-	case UserUpdateRolesAdmin:
-		return true
-	case UserUpdateRolesSecurityEngineer:
-		return true
-	case UserUpdateRolesViewer:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for BaselineSeverity.
 const (
 	BaselineSeverityCritical BaselineSeverity = "critical"
@@ -601,24 +317,375 @@ func (e BaselineStatus) Valid() bool {
 	}
 }
 
-// Defines values for VulnerabilitySeverity.
+// Defines values for Capability.
 const (
-	VulnerabilitySeverityCritical VulnerabilitySeverity = "critical"
-	VulnerabilitySeverityHigh     VulnerabilitySeverity = "high"
-	VulnerabilitySeverityLow      VulnerabilitySeverity = "low"
-	VulnerabilitySeverityMedium   VulnerabilitySeverity = "medium"
+	AgentsManage        Capability = "agents:manage"
+	AgentsRead          Capability = "agents:read"
+	AlertDeliveriesRead Capability = "alert_deliveries:read"
+	AlertRulesManage    Capability = "alert_rules:manage"
+	AlertRulesRead      Capability = "alert_rules:read"
+	AnalyticsRead       Capability = "analytics:read"
+	ApplicationsManage  Capability = "applications:manage"
+	ApplicationsRead    Capability = "applications:read"
+	AuditLogsRead       Capability = "audit_logs:read"
+	EventsManage        Capability = "events:manage"
+	EventsRead          Capability = "events:read"
+	PoliciesEvaluate    Capability = "policies:evaluate"
+	PoliciesManage      Capability = "policies:manage"
+	PoliciesRead        Capability = "policies:read"
+	ProfileRead         Capability = "profile:read"
+	SettingsManage      Capability = "settings:manage"
+	SettingsRead        Capability = "settings:read"
+	SystemManage        Capability = "system:manage"
+	UsersManage         Capability = "users:manage"
+	UsersRead           Capability = "users:read"
 )
 
-// Valid indicates whether the value is a known member of the VulnerabilitySeverity enum.
-func (e VulnerabilitySeverity) Valid() bool {
+// Valid indicates whether the value is a known member of the Capability enum.
+func (e Capability) Valid() bool {
 	switch e {
-	case VulnerabilitySeverityCritical:
+	case AgentsManage:
 		return true
-	case VulnerabilitySeverityHigh:
+	case AgentsRead:
 		return true
-	case VulnerabilitySeverityLow:
+	case AlertDeliveriesRead:
 		return true
-	case VulnerabilitySeverityMedium:
+	case AlertRulesManage:
+		return true
+	case AlertRulesRead:
+		return true
+	case AnalyticsRead:
+		return true
+	case ApplicationsManage:
+		return true
+	case ApplicationsRead:
+		return true
+	case AuditLogsRead:
+		return true
+	case EventsManage:
+		return true
+	case EventsRead:
+		return true
+	case PoliciesEvaluate:
+		return true
+	case PoliciesManage:
+		return true
+	case PoliciesRead:
+		return true
+	case ProfileRead:
+		return true
+	case SettingsManage:
+		return true
+	case SettingsRead:
+		return true
+	case SystemManage:
+		return true
+	case UsersManage:
+		return true
+	case UsersRead:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CleanupClass.
+const (
+	AlertDeliveries  CleanupClass = "alert_deliveries"
+	BaselineFindings CleanupClass = "baseline_findings"
+	Dependencies     CleanupClass = "dependencies"
+	Events           CleanupClass = "events"
+)
+
+// Valid indicates whether the value is a known member of the CleanupClass enum.
+func (e CleanupClass) Valid() bool {
+	switch e {
+	case AlertDeliveries:
+		return true
+	case BaselineFindings:
+		return true
+	case Dependencies:
+		return true
+	case Events:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CleanupReportOutcomesAnalytics.
+const (
+	CleanupReportOutcomesAnalyticsQueued      CleanupReportOutcomesAnalytics = "queued"
+	CleanupReportOutcomesAnalyticsSkipped     CleanupReportOutcomesAnalytics = "skipped"
+	CleanupReportOutcomesAnalyticsUnavailable CleanupReportOutcomesAnalytics = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the CleanupReportOutcomesAnalytics enum.
+func (e CleanupReportOutcomesAnalytics) Valid() bool {
+	switch e {
+	case CleanupReportOutcomesAnalyticsQueued:
+		return true
+	case CleanupReportOutcomesAnalyticsSkipped:
+		return true
+	case CleanupReportOutcomesAnalyticsUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CleanupReportOutcomesPostgres.
+const (
+	CleanupReportOutcomesPostgresDone    CleanupReportOutcomesPostgres = "done"
+	CleanupReportOutcomesPostgresSkipped CleanupReportOutcomesPostgres = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the CleanupReportOutcomesPostgres enum.
+func (e CleanupReportOutcomesPostgres) Valid() bool {
+	switch e {
+	case CleanupReportOutcomesPostgresDone:
+		return true
+	case CleanupReportOutcomesPostgresSkipped:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CleanupRequestScope.
+const (
+	CleanupRequestScopeApplication  CleanupRequestScope = "application"
+	CleanupRequestScopeOrganization CleanupRequestScope = "organization"
+)
+
+// Valid indicates whether the value is a known member of the CleanupRequestScope enum.
+func (e CleanupRequestScope) Valid() bool {
+	switch e {
+	case CleanupRequestScopeApplication:
+		return true
+	case CleanupRequestScopeOrganization:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionModelInputFailMode.
+const (
+	Closed DecisionModelInputFailMode = "closed"
+	Open   DecisionModelInputFailMode = "open"
+)
+
+// Valid indicates whether the value is a known member of the DecisionModelInputFailMode enum.
+func (e DecisionModelInputFailMode) Valid() bool {
+	switch e {
+	case Closed:
+		return true
+	case Open:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionModelInputProvider.
+const (
+	GenericHttp      DecisionModelInputProvider = "generic_http"
+	Jev              DecisionModelInputProvider = "jev"
+	OpenaiCompatible DecisionModelInputProvider = "openai_compatible"
+	OpenaiDecisions  DecisionModelInputProvider = "openai_decisions"
+)
+
+// Valid indicates whether the value is a known member of the DecisionModelInputProvider enum.
+func (e DecisionModelInputProvider) Valid() bool {
+	switch e {
+	case GenericHttp:
+		return true
+	case Jev:
+		return true
+	case OpenaiCompatible:
+		return true
+	case OpenaiDecisions:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionModelInputTriggerMode.
+const (
+	AdjudicateFindings DecisionModelInputTriggerMode = "adjudicate_findings"
+	Both               DecisionModelInputTriggerMode = "both"
+	SuspiciousMiss     DecisionModelInputTriggerMode = "suspicious_miss"
+)
+
+// Valid indicates whether the value is a known member of the DecisionModelInputTriggerMode enum.
+func (e DecisionModelInputTriggerMode) Valid() bool {
+	switch e {
+	case AdjudicateFindings:
+		return true
+	case Both:
+		return true
+	case SuspiciousMiss:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DependencyVulnerabilitySeverity.
+const (
+	DependencyVulnerabilitySeverityCritical DependencyVulnerabilitySeverity = "critical"
+	DependencyVulnerabilitySeverityHigh     DependencyVulnerabilitySeverity = "high"
+	DependencyVulnerabilitySeverityLow      DependencyVulnerabilitySeverity = "low"
+	DependencyVulnerabilitySeverityMedium   DependencyVulnerabilitySeverity = "medium"
+)
+
+// Valid indicates whether the value is a known member of the DependencyVulnerabilitySeverity enum.
+func (e DependencyVulnerabilitySeverity) Valid() bool {
+	switch e {
+	case DependencyVulnerabilitySeverityCritical:
+		return true
+	case DependencyVulnerabilitySeverityHigh:
+		return true
+	case DependencyVulnerabilitySeverityLow:
+		return true
+	case DependencyVulnerabilitySeverityMedium:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EffectivePolicyRollout.
+const (
+	Baseline EffectivePolicyRollout = "baseline"
+	Canary   EffectivePolicyRollout = "canary"
+	Full     EffectivePolicyRollout = "full"
+)
+
+// Valid indicates whether the value is a known member of the EffectivePolicyRollout enum.
+func (e EffectivePolicyRollout) Valid() bool {
+	switch e {
+	case Baseline:
+		return true
+	case Canary:
+		return true
+	case Full:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EnvironmentKind.
+const (
+	Development EnvironmentKind = "development"
+	Other       EnvironmentKind = "other"
+	Production  EnvironmentKind = "production"
+	Staging     EnvironmentKind = "staging"
+	Test        EnvironmentKind = "test"
+)
+
+// Valid indicates whether the value is a known member of the EnvironmentKind enum.
+func (e EnvironmentKind) Valid() bool {
+	switch e {
+	case Development:
+		return true
+	case Other:
+		return true
+	case Production:
+		return true
+	case Staging:
+		return true
+	case Test:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventAction.
+const (
+	EventActionBlocked EventAction = "blocked"
+	EventActionLogged  EventAction = "logged"
+	EventActionUnknown EventAction = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the EventAction enum.
+func (e EventAction) Valid() bool {
+	switch e {
+	case EventActionBlocked:
+		return true
+	case EventActionLogged:
+		return true
+	case EventActionUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventCaseExportRequestKind.
+const (
+	EventCaseExportRequestKindAttack EventCaseExportRequestKind = "attack"
+	EventCaseExportRequestKindBenign EventCaseExportRequestKind = "benign"
+)
+
+// Valid indicates whether the value is a known member of the EventCaseExportRequestKind enum.
+func (e EventCaseExportRequestKind) Valid() bool {
+	switch e {
+	case EventCaseExportRequestKindAttack:
+		return true
+	case EventCaseExportRequestKindBenign:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventCaseExportResponseKind.
+const (
+	EventCaseExportResponseKindAttack EventCaseExportResponseKind = "attack"
+	EventCaseExportResponseKindBenign EventCaseExportResponseKind = "benign"
+)
+
+// Valid indicates whether the value is a known member of the EventCaseExportResponseKind enum.
+func (e EventCaseExportResponseKind) Valid() bool {
+	switch e {
+	case EventCaseExportResponseKindAttack:
+		return true
+	case EventCaseExportResponseKindBenign:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EventSeverity.
+const (
+	EventSeverityCritical EventSeverity = "critical"
+	EventSeverityHigh     EventSeverity = "high"
+	EventSeverityInfo     EventSeverity = "info"
+	EventSeverityLow      EventSeverity = "low"
+	EventSeverityMedium   EventSeverity = "medium"
+	EventSeverityUnknown  EventSeverity = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the EventSeverity enum.
+func (e EventSeverity) Valid() bool {
+	switch e {
+	case EventSeverityCritical:
+		return true
+	case EventSeverityHigh:
+		return true
+	case EventSeverityInfo:
+		return true
+	case EventSeverityLow:
+		return true
+	case EventSeverityMedium:
+		return true
+	case EventSeverityUnknown:
 		return true
 	default:
 		return false
@@ -652,123 +719,396 @@ func (e EventType) Valid() bool {
 	}
 }
 
-// Defines values for ListBaselineFindingsParamsSeverity.
+// Defines values for HardeningMode.
 const (
-	ListBaselineFindingsParamsSeverityCritical ListBaselineFindingsParamsSeverity = "critical"
-	ListBaselineFindingsParamsSeverityHigh     ListBaselineFindingsParamsSeverity = "high"
-	ListBaselineFindingsParamsSeverityInfo     ListBaselineFindingsParamsSeverity = "info"
-	ListBaselineFindingsParamsSeverityLow      ListBaselineFindingsParamsSeverity = "low"
-	ListBaselineFindingsParamsSeverityMedium   ListBaselineFindingsParamsSeverity = "medium"
+	Enforce HardeningMode = "enforce"
+	Monitor HardeningMode = "monitor"
 )
 
-// Valid indicates whether the value is a known member of the ListBaselineFindingsParamsSeverity enum.
-func (e ListBaselineFindingsParamsSeverity) Valid() bool {
+// Valid indicates whether the value is a known member of the HardeningMode enum.
+func (e HardeningMode) Valid() bool {
 	switch e {
-	case ListBaselineFindingsParamsSeverityCritical:
+	case Enforce:
 		return true
-	case ListBaselineFindingsParamsSeverityHigh:
-		return true
-	case ListBaselineFindingsParamsSeverityInfo:
-		return true
-	case ListBaselineFindingsParamsSeverityLow:
-		return true
-	case ListBaselineFindingsParamsSeverityMedium:
+	case Monitor:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for ListBaselineFindingsParamsStatus.
+// Defines values for IngestedEventType.
 const (
-	ListBaselineFindingsParamsStatusFailed     ListBaselineFindingsParamsStatus = "failed"
-	ListBaselineFindingsParamsStatusPassed     ListBaselineFindingsParamsStatus = "passed"
-	ListBaselineFindingsParamsStatusSuppressed ListBaselineFindingsParamsStatus = "suppressed"
-	ListBaselineFindingsParamsStatusWarning    ListBaselineFindingsParamsStatus = "warning"
+	IngestedEventTypeAttack      IngestedEventType = "attack"
+	IngestedEventTypeCrash       IngestedEventType = "crash"
+	IngestedEventTypeError       IngestedEventType = "error"
+	IngestedEventTypeHook        IngestedEventType = "hook"
+	IngestedEventTypePerformance IngestedEventType = "performance"
 )
 
-// Valid indicates whether the value is a known member of the ListBaselineFindingsParamsStatus enum.
-func (e ListBaselineFindingsParamsStatus) Valid() bool {
+// Valid indicates whether the value is a known member of the IngestedEventType enum.
+func (e IngestedEventType) Valid() bool {
 	switch e {
-	case ListBaselineFindingsParamsStatusFailed:
+	case IngestedEventTypeAttack:
 		return true
-	case ListBaselineFindingsParamsStatusPassed:
+	case IngestedEventTypeCrash:
 		return true
-	case ListBaselineFindingsParamsStatusSuppressed:
+	case IngestedEventTypeError:
 		return true
-	case ListBaselineFindingsParamsStatusWarning:
+	case IngestedEventTypeHook:
+		return true
+	case IngestedEventTypePerformance:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for ListDependenciesParamsVulnerabilitySeverity.
+// Defines values for OutsideRequestAction.
 const (
-	ListDependenciesParamsVulnerabilitySeverityCritical ListDependenciesParamsVulnerabilitySeverity = "critical"
-	ListDependenciesParamsVulnerabilitySeverityHigh     ListDependenciesParamsVulnerabilitySeverity = "high"
-	ListDependenciesParamsVulnerabilitySeverityLow      ListDependenciesParamsVulnerabilitySeverity = "low"
-	ListDependenciesParamsVulnerabilitySeverityMedium   ListDependenciesParamsVulnerabilitySeverity = "medium"
+	OutsideRequestActionBlock OutsideRequestAction = "block"
+	OutsideRequestActionLog   OutsideRequestAction = "log"
 )
 
-// Valid indicates whether the value is a known member of the ListDependenciesParamsVulnerabilitySeverity enum.
-func (e ListDependenciesParamsVulnerabilitySeverity) Valid() bool {
+// Valid indicates whether the value is a known member of the OutsideRequestAction enum.
+func (e OutsideRequestAction) Valid() bool {
 	switch e {
-	case ListDependenciesParamsVulnerabilitySeverityCritical:
+	case OutsideRequestActionBlock:
 		return true
-	case ListDependenciesParamsVulnerabilitySeverityHigh:
-		return true
-	case ListDependenciesParamsVulnerabilitySeverityLow:
-		return true
-	case ListDependenciesParamsVulnerabilitySeverityMedium:
+	case OutsideRequestActionLog:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for ListDeletedEventsParamsType.
+// Defines values for PolicyAssignmentChangeAction.
 const (
-	ListDeletedEventsParamsTypeAttack      ListDeletedEventsParamsType = "attack"
-	ListDeletedEventsParamsTypeCrash       ListDeletedEventsParamsType = "crash"
-	ListDeletedEventsParamsTypeError       ListDeletedEventsParamsType = "error"
-	ListDeletedEventsParamsTypeHook        ListDeletedEventsParamsType = "hook"
-	ListDeletedEventsParamsTypePerformance ListDeletedEventsParamsType = "performance"
+	PolicyAssignmentChangeActionAssign   PolicyAssignmentChangeAction = "assign"
+	PolicyAssignmentChangeActionRestore  PolicyAssignmentChangeAction = "restore"
+	PolicyAssignmentChangeActionUnassign PolicyAssignmentChangeAction = "unassign"
 )
 
-// Valid indicates whether the value is a known member of the ListDeletedEventsParamsType enum.
-func (e ListDeletedEventsParamsType) Valid() bool {
+// Valid indicates whether the value is a known member of the PolicyAssignmentChangeAction enum.
+func (e PolicyAssignmentChangeAction) Valid() bool {
 	switch e {
-	case ListDeletedEventsParamsTypeAttack:
+	case PolicyAssignmentChangeActionAssign:
 		return true
-	case ListDeletedEventsParamsTypeCrash:
+	case PolicyAssignmentChangeActionRestore:
 		return true
-	case ListDeletedEventsParamsTypeError:
-		return true
-	case ListDeletedEventsParamsTypeHook:
-		return true
-	case ListDeletedEventsParamsTypePerformance:
+	case PolicyAssignmentChangeActionUnassign:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for ListUsersParamsRole.
+// Defines values for PolicyAssignmentDraftAction.
 const (
-	ListUsersParamsRoleAdmin            ListUsersParamsRole = "admin"
-	ListUsersParamsRoleSecurityEngineer ListUsersParamsRole = "security_engineer"
-	ListUsersParamsRoleViewer           ListUsersParamsRole = "viewer"
+	PolicyAssignmentDraftActionAssign   PolicyAssignmentDraftAction = "assign"
+	PolicyAssignmentDraftActionRestore  PolicyAssignmentDraftAction = "restore"
+	PolicyAssignmentDraftActionUnassign PolicyAssignmentDraftAction = "unassign"
 )
 
-// Valid indicates whether the value is a known member of the ListUsersParamsRole enum.
-func (e ListUsersParamsRole) Valid() bool {
+// Valid indicates whether the value is a known member of the PolicyAssignmentDraftAction enum.
+func (e PolicyAssignmentDraftAction) Valid() bool {
 	switch e {
-	case ListUsersParamsRoleAdmin:
+	case PolicyAssignmentDraftActionAssign:
 		return true
-	case ListUsersParamsRoleSecurityEngineer:
+	case PolicyAssignmentDraftActionRestore:
 		return true
-	case ListUsersParamsRoleViewer:
+	case PolicyAssignmentDraftActionUnassign:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReportedBaselineFindingSeverity.
+const (
+	ReportedBaselineFindingSeverityCritical ReportedBaselineFindingSeverity = "critical"
+	ReportedBaselineFindingSeverityHigh     ReportedBaselineFindingSeverity = "high"
+	ReportedBaselineFindingSeverityInfo     ReportedBaselineFindingSeverity = "info"
+	ReportedBaselineFindingSeverityLow      ReportedBaselineFindingSeverity = "low"
+	ReportedBaselineFindingSeverityMedium   ReportedBaselineFindingSeverity = "medium"
+)
+
+// Valid indicates whether the value is a known member of the ReportedBaselineFindingSeverity enum.
+func (e ReportedBaselineFindingSeverity) Valid() bool {
+	switch e {
+	case ReportedBaselineFindingSeverityCritical:
+		return true
+	case ReportedBaselineFindingSeverityHigh:
+		return true
+	case ReportedBaselineFindingSeverityInfo:
+		return true
+	case ReportedBaselineFindingSeverityLow:
+		return true
+	case ReportedBaselineFindingSeverityMedium:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReportedBaselineFindingStatus.
+const (
+	ReportedBaselineFindingStatusFailed     ReportedBaselineFindingStatus = "failed"
+	ReportedBaselineFindingStatusPassed     ReportedBaselineFindingStatus = "passed"
+	ReportedBaselineFindingStatusSuppressed ReportedBaselineFindingStatus = "suppressed"
+	ReportedBaselineFindingStatusWarning    ReportedBaselineFindingStatus = "warning"
+)
+
+// Valid indicates whether the value is a known member of the ReportedBaselineFindingStatus enum.
+func (e ReportedBaselineFindingStatus) Valid() bool {
+	switch e {
+	case ReportedBaselineFindingStatusFailed:
+		return true
+	case ReportedBaselineFindingStatusPassed:
+		return true
+	case ReportedBaselineFindingStatusSuppressed:
+		return true
+	case ReportedBaselineFindingStatusWarning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for Role.
+const (
+	Admin            Role = "admin"
+	SecurityEngineer Role = "security_engineer"
+	Viewer           Role = "viewer"
+)
+
+// Valid indicates whether the value is a known member of the Role enum.
+func (e Role) Valid() bool {
+	switch e {
+	case Admin:
+		return true
+	case SecurityEngineer:
+		return true
+	case Viewer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuleInputAction.
+const (
+	RuleInputActionBlock  RuleInputAction = "block"
+	RuleInputActionIgnore RuleInputAction = "ignore"
+	RuleInputActionLog    RuleInputAction = "log"
+)
+
+// Valid indicates whether the value is a known member of the RuleInputAction enum.
+func (e RuleInputAction) Valid() bool {
+	switch e {
+	case RuleInputActionBlock:
+		return true
+	case RuleInputActionIgnore:
+		return true
+	case RuleInputActionLog:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuleType.
+const (
+	Builtin     RuleType = "builtin"
+	Declarative RuleType = "declarative"
+)
+
+// Valid indicates whether the value is a known member of the RuleType enum.
+func (e RuleType) Valid() bool {
+	switch e {
+	case Builtin:
+		return true
+	case Declarative:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ScopeKind.
+const (
+	ScopeKindApplication  ScopeKind = "application"
+	ScopeKindEnvironment  ScopeKind = "environment"
+	ScopeKindOrganization ScopeKind = "organization"
+)
+
+// Valid indicates whether the value is a known member of the ScopeKind enum.
+func (e ScopeKind) Valid() bool {
+	switch e {
+	case ScopeKindApplication:
+		return true
+	case ScopeKindEnvironment:
+		return true
+	case ScopeKindOrganization:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SettingField.
+const (
+	SettingFieldAllowlistEnabled               SettingField = "allowlist.enabled"
+	SettingFieldAllowlistEntries               SettingField = "allowlist.entries"
+	SettingFieldDecisionModel                  SettingField = "decision_model"
+	SettingFieldHardeningBlockProcessExecution SettingField = "hardening.block_process_execution"
+	SettingFieldHardeningBlockReflectionAbuse  SettingField = "hardening.block_reflection_abuse"
+	SettingFieldHardeningMode                  SettingField = "hardening.mode"
+	SettingFieldHardeningOutsideRequest        SettingField = "hardening.outside_request"
+)
+
+// Valid indicates whether the value is a known member of the SettingField enum.
+func (e SettingField) Valid() bool {
+	switch e {
+	case SettingFieldAllowlistEnabled:
+		return true
+	case SettingFieldAllowlistEntries:
+		return true
+	case SettingFieldDecisionModel:
+		return true
+	case SettingFieldHardeningBlockProcessExecution:
+		return true
+	case SettingFieldHardeningBlockReflectionAbuse:
+		return true
+	case SettingFieldHardeningMode:
+		return true
+	case SettingFieldHardeningOutsideRequest:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SettingSource.
+const (
+	SettingSourceApplication SettingSource = "application"
+	SettingSourceDefault     SettingSource = "default"
+	SettingSourceEnvironment SettingSource = "environment"
+)
+
+// Valid indicates whether the value is a known member of the SettingSource enum.
+func (e SettingSource) Valid() bool {
+	switch e {
+	case SettingSourceApplication:
+		return true
+	case SettingSourceDefault:
+		return true
+	case SettingSourceEnvironment:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SystemSettingsPatchClear.
+const (
+	AgentMinimumVersion SystemSettingsPatchClear = "agent_minimum_version"
+	PublicUrl           SystemSettingsPatchClear = "public_url"
+)
+
+// Valid indicates whether the value is a known member of the SystemSettingsPatchClear enum.
+func (e SystemSettingsPatchClear) Valid() bool {
+	switch e {
+	case AgentMinimumVersion:
+		return true
+	case PublicUrl:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TimeBucket.
+const (
+	Day  TimeBucket = "day"
+	Hour TimeBucket = "hour"
+)
+
+// Valid indicates whether the value is a known member of the TimeBucket enum.
+func (e TimeBucket) Valid() bool {
+	switch e {
+	case Day:
+		return true
+	case Hour:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UserAccessMode.
+const (
+	All      UserAccessMode = "all"
+	Selected UserAccessMode = "selected"
+)
+
+// Valid indicates whether the value is a known member of the UserAccessMode enum.
+func (e UserAccessMode) Valid() bool {
+	switch e {
+	case All:
+		return true
+	case Selected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VulnerabilitySeverity.
+const (
+	VulnerabilitySeverityCritical VulnerabilitySeverity = "critical"
+	VulnerabilitySeverityHigh     VulnerabilitySeverity = "high"
+	VulnerabilitySeverityLow      VulnerabilitySeverity = "low"
+	VulnerabilitySeverityMedium   VulnerabilitySeverity = "medium"
+)
+
+// Valid indicates whether the value is a known member of the VulnerabilitySeverity enum.
+func (e VulnerabilitySeverity) Valid() bool {
+	switch e {
+	case VulnerabilitySeverityCritical:
+		return true
+	case VulnerabilitySeverityHigh:
+		return true
+	case VulnerabilitySeverityLow:
+		return true
+	case VulnerabilitySeverityMedium:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VulnerabilitySeverityView.
+const (
+	VulnerabilitySeverityViewCritical VulnerabilitySeverityView = "critical"
+	VulnerabilitySeverityViewHigh     VulnerabilitySeverityView = "high"
+	VulnerabilitySeverityViewLow      VulnerabilitySeverityView = "low"
+	VulnerabilitySeverityViewMedium   VulnerabilitySeverityView = "medium"
+	VulnerabilitySeverityViewUnknown  VulnerabilitySeverityView = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the VulnerabilitySeverityView enum.
+func (e VulnerabilitySeverityView) Valid() bool {
+	switch e {
+	case VulnerabilitySeverityViewCritical:
+		return true
+	case VulnerabilitySeverityViewHigh:
+		return true
+	case VulnerabilitySeverityViewLow:
+		return true
+	case VulnerabilitySeverityViewMedium:
+		return true
+	case VulnerabilitySeverityViewUnknown:
 		return true
 	default:
 		return false
@@ -793,53 +1133,80 @@ func (e ListUsersParamsStatus) Valid() bool {
 	}
 }
 
+// Actor Who did something. Users that were deleted keep the email captured at the time.
+type Actor struct {
+	Email *string   `json:"email,omitempty"`
+	Id    *string   `json:"id,omitempty"`
+	Kind  ActorKind `json:"kind"`
+	Name  *string   `json:"name,omitempty"`
+}
+
+// ActorKind defines model for Actor.Kind.
+type ActorKind string
+
 // Agent defines model for Agent.
 type Agent struct {
-	Alias         *string            `json:"alias,omitempty"`
-	ApplicationId string             `json:"application_id"`
-	EnvironmentId string             `json:"environment_id"`
-	Hostname      string             `json:"hostname"`
-	Id            string             `json:"id"`
-	IgnoredAt     *time.Time         `json:"ignored_at,omitempty"`
-	LastSeenAt    time.Time          `json:"last_seen_at"`
-	PolicyId      *string            `json:"policy_id,omitempty"`
-	PolicyVersion *int               `json:"policy_version,omitempty"`
-	Runtime       string             `json:"runtime"`
-	RuntimeState  *AgentRuntimeState `json:"runtime_state,omitempty"`
-	Status        string             `json:"status"`
-	Version       string             `json:"version"`
+	Alias         *string `json:"alias,omitempty"`
+	ApplicationId string  `json:"application_id"`
+
+	// DisplayName The alias when set, else the hostname
+	DisplayName     string           `json:"display_name"`
+	EffectivePolicy *EffectivePolicy `json:"effective_policy,omitempty"`
+	EnvironmentId   string           `json:"environment_id"`
+	Hostname        string           `json:"hostname"`
+	Id              string           `json:"id"`
+	IgnoredAt       *time.Time       `json:"ignored_at,omitempty"`
+	LastSeenAt      time.Time        `json:"last_seen_at"`
+
+	// PolicyStatus in_sync / drift: the daemon's reported installed policy matches / differs from the effective one. refused: the daemon could not write the policy file. unknown: no report yet. unassigned: no effective policy.
+	PolicyStatus AgentPolicyStatus `json:"policy_status"`
+	RegisteredAt time.Time         `json:"registered_at"`
+
+	// ReportedStatus Status string from the daemon's last heartbeat, as sent
+	ReportedStatus *string `json:"reported_status,omitempty"`
+	Runtime        string  `json:"runtime"`
+
+	// RuntimeState As reported by the daemon in its last heartbeat.
+	RuntimeState *AgentRuntimeState `json:"runtime_state,omitempty"`
+
+	// Status Connectivity derived from the last heartbeat.
+	Status  AgentStatus `json:"status"`
+	Version string      `json:"version"`
+
+	// VersionStatus Compared with the system's agent_minimum_version. `unknown` when either side is unset or not a version.
+	VersionStatus AgentVersionStatus `json:"version_status"`
 }
 
-// AgentAliasUpdate defines model for AgentAliasUpdate.
-type AgentAliasUpdate struct {
-	Alias string `json:"alias"`
-}
+// AgentEnrollment defines model for AgentEnrollment.
+type AgentEnrollment struct {
+	Alias         *string    `json:"alias,omitempty"`
+	ApplicationId string     `json:"application_id"`
+	EnvironmentId string     `json:"environment_id"`
+	Hostname      string     `json:"hostname"`
+	Id            string     `json:"id"`
+	IgnoredAt     *time.Time `json:"ignored_at,omitempty"`
+	LastSeenAt    time.Time  `json:"last_seen_at"`
+	PolicyId      *string    `json:"policy_id,omitempty"`
+	PolicyVersion *int       `json:"policy_version,omitempty"`
+	Runtime       string     `json:"runtime"`
 
-// AgentBatchOperationReport defines model for AgentBatchOperationReport.
-type AgentBatchOperationReport struct {
-	Count int      `json:"count"`
-	Ids   []string `json:"ids"`
-}
-
-// AgentBatchOperationRequest defines model for AgentBatchOperationRequest.
-type AgentBatchOperationRequest struct {
-	Ids []string `json:"ids"`
+	// RuntimeState As reported by the daemon in its last heartbeat.
+	RuntimeState *AgentRuntimeState `json:"runtime_state,omitempty"`
+	Status       string             `json:"status"`
+	Version      string             `json:"version"`
 }
 
 // AgentHeartbeat defines model for AgentHeartbeat.
 type AgentHeartbeat struct {
+	// RuntimeState As reported by the daemon in its last heartbeat.
 	RuntimeState *AgentRuntimeState `json:"runtime_state,omitempty"`
 	Status       string             `json:"status"`
-}
-
-// AgentIgnoreUpdate defines model for AgentIgnoreUpdate.
-type AgentIgnoreUpdate struct {
-	Ignored bool `json:"ignored"`
 }
 
 // AgentList defines model for AgentList.
 type AgentList struct {
 	Items []Agent `json:"items"`
+	Total int     `json:"total"`
 }
 
 // AgentOverhead defines model for AgentOverhead.
@@ -852,6 +1219,29 @@ type AgentOverhead struct {
 	Samples             int     `json:"samples"`
 }
 
+// AgentPatch defines model for AgentPatch.
+type AgentPatch struct {
+	// Alias Empty string removes the alias
+	Alias *string `json:"alias,omitempty"`
+
+	// Ignored Ignored agents are hidden from lists and fleet counts
+	Ignored *bool `json:"ignored,omitempty"`
+}
+
+// AgentPolicyDocument defines model for AgentPolicyDocument.
+type AgentPolicyDocument struct {
+	CanaryPercent int                `json:"canary_percent"`
+	Config        *ApplicationConfig `json:"config,omitempty"`
+	CreatedAt     time.Time          `json:"created_at"`
+	PublishedAt   *time.Time         `json:"published_at,omitempty"`
+	Rules         []Rule             `json:"rules"`
+	Status        string             `json:"status"`
+	Version       int                `json:"version"`
+}
+
+// AgentPolicyStatus in_sync / drift: the daemon's reported installed policy matches / differs from the effective one. refused: the daemon could not write the policy file. unknown: no report yet. unassigned: no effective policy.
+type AgentPolicyStatus string
+
 // AgentRegistration defines model for AgentRegistration.
 type AgentRegistration struct {
 	EnvironmentId string  `json:"environment_id"`
@@ -860,7 +1250,7 @@ type AgentRegistration struct {
 	Version       string  `json:"version"`
 }
 
-// AgentRuntimeState defines model for AgentRuntimeState.
+// AgentRuntimeState As reported by the daemon in its last heartbeat.
 type AgentRuntimeState struct {
 	AgentLine              *string `json:"agent_line,omitempty"`
 	ControlWriteRefused    *bool   `json:"control_write_refused,omitempty"`
@@ -874,91 +1264,202 @@ type AgentRuntimeState struct {
 	OutsideRequest         *string `json:"outside_request,omitempty"`
 }
 
+// AgentStatus Connectivity derived from the last heartbeat.
+type AgentStatus string
+
+// AgentVersionStatus Compared with the system's agent_minimum_version. `unknown` when either side is unset or not a version.
+type AgentVersionStatus string
+
+// AlertCondition defines model for AlertCondition.
+type AlertCondition struct {
+	Field AlertConditionField `json:"field"`
+
+	// Operator Text comparisons ignore case; matches is a case-sensitive regular expression; at_least applies to severity (critical > high > medium > low > info). The stored grammar's prefix reads as starts_with. Before this version, not_contains, starts_with and ends_with on severity, type and hook matched as contains.
+	Operator AlertConditionOperator `json:"operator"`
+	Value    string                 `json:"value"`
+}
+
+// AlertConditionField defines model for AlertConditionField.
+type AlertConditionField string
+
+// AlertConditionInput defines model for AlertConditionInput.
+type AlertConditionInput struct {
+	Field AlertConditionField `json:"field"`
+
+	// Operator Text comparisons ignore case; matches is a case-sensitive regular expression; at_least applies to severity (critical > high > medium > low > info). The stored grammar's prefix reads as starts_with. Before this version, not_contains, starts_with and ends_with on severity, type and hook matched as contains.
+	Operator AlertConditionOperator `json:"operator"`
+
+	// Value May not contain &&
+	Value string `json:"value"`
+}
+
+// AlertConditionOperator Text comparisons ignore case; matches is a case-sensitive regular expression; at_least applies to severity (critical > high > medium > low > info). The stored grammar's prefix reads as starts_with. Before this version, not_contains, starts_with and ends_with on severity, type and hook matched as contains.
+type AlertConditionOperator string
+
 // AlertDelivery defines model for AlertDelivery.
 type AlertDelivery struct {
-	AlertRuleId   string                 `json:"alert_rule_id"`
-	AlertRuleName string                 `json:"alert_rule_name"`
-	ApplicationId *string                `json:"application_id,omitempty"`
-	Attempts      int                    `json:"attempts"`
-	CreatedAt     time.Time              `json:"created_at"`
-	DeliveredAt   *time.Time             `json:"delivered_at,omitempty"`
-	EventId       string                 `json:"event_id"`
-	EventType     AlertDeliveryEventType `json:"event_type"`
-	Id            string                 `json:"id"`
-	LastError     *string                `json:"last_error,omitempty"`
-	Severity      AlertDeliverySeverity  `json:"severity"`
-	Status        AlertDeliveryStatus    `json:"status"`
-	Target        string                 `json:"target"`
+	// AlertRuleId Absent once the rule is deleted
+	AlertRuleId   *string               `json:"alert_rule_id,omitempty"`
+	AlertRuleName string                `json:"alert_rule_name"`
+	ApplicationId *string               `json:"application_id,omitempty"`
+	Attempts      int                   `json:"attempts"`
+	CreatedAt     time.Time             `json:"created_at"`
+	DeliveredAt   *time.Time            `json:"delivered_at,omitempty"`
+	EventId       string                `json:"event_id"`
+	EventType     AlertEventType        `json:"event_type"`
+	Id            string                `json:"id"`
+	LastError     *string               `json:"last_error,omitempty"`
+	Severity      VulnerabilitySeverity `json:"severity"`
+	Status        AlertDeliveryStatus   `json:"status"`
+
+	// Target Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials.
+	Target string `json:"target"`
 }
 
-// AlertDeliveryEventType defines model for AlertDelivery.EventType.
-type AlertDeliveryEventType string
+// AlertDeliveryPage defines model for AlertDeliveryPage.
+type AlertDeliveryPage struct {
+	Items      []AlertDelivery `json:"items"`
+	NextCursor *string         `json:"next_cursor,omitempty"`
+}
 
-// AlertDeliverySeverity defines model for AlertDelivery.Severity.
-type AlertDeliverySeverity string
-
-// AlertDeliveryStatus defines model for AlertDelivery.Status.
+// AlertDeliveryStatus defines model for AlertDeliveryStatus.
 type AlertDeliveryStatus string
 
-// AlertDeliveryList defines model for AlertDeliveryList.
-type AlertDeliveryList struct {
-	Items []AlertDelivery `json:"items"`
-}
+// AlertEventType defines model for AlertEventType.
+type AlertEventType string
 
 // AlertRule defines model for AlertRule.
 type AlertRule struct {
-	ApplicationId *string            `json:"application_id,omitempty"`
-	Condition     string             `json:"condition"`
-	CreatedAt     time.Time          `json:"created_at"`
-	Description   string             `json:"description"`
-	Enabled       bool               `json:"enabled"`
-	EventType     AlertRuleEventType `json:"event_type"`
-	Id            string             `json:"id"`
-	Name          string             `json:"name"`
-	Severity      AlertRuleSeverity  `json:"severity"`
-	Target        string             `json:"target"`
-	UpdatedAt     time.Time          `json:"updated_at"`
+	// ApplicationId Absent for organization-wide rules
+	ApplicationId *string `json:"application_id,omitempty"`
+
+	// ConditionError Set when the stored condition cannot be parsed; the rule never fires until conditions are saved again
+	ConditionError *string `json:"condition_error,omitempty"`
+
+	// Conditions All must hold
+	Conditions   []AlertCondition `json:"conditions"`
+	CreatedAt    time.Time        `json:"created_at"`
+	Description  string           `json:"description"`
+	Enabled      bool             `json:"enabled"`
+	EventType    AlertEventType   `json:"event_type"`
+	Id           string           `json:"id"`
+	LastDelivery *struct {
+		At     time.Time           `json:"at"`
+		Status AlertDeliveryStatus `json:"status"`
+	} `json:"last_delivery,omitempty"`
+	Name string `json:"name"`
+
+	// RawCondition The stored condition text, returned when condition_error is set
+	RawCondition *string `json:"raw_condition,omitempty"`
+
+	// Severity Label sent with each notification
+	Severity VulnerabilitySeverity `json:"severity"`
+
+	// Target Shown as scheme://host/… to callers without alert_rules:manage, since webhook URLs often carry credentials.
+	Target string `json:"target"`
+
+	// TargetError Set when the stored target is not an http(s) URL
+	TargetError *string   `json:"target_error,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-// AlertRuleEventType defines model for AlertRule.EventType.
-type AlertRuleEventType string
+// AlertRuleCreate defines model for AlertRuleCreate.
+type AlertRuleCreate struct {
+	ApplicationId *string `json:"application_id,omitempty"`
 
-// AlertRuleSeverity defines model for AlertRule.Severity.
-type AlertRuleSeverity string
+	// Conditions All must hold; an empty list matches every event of the type
+	Conditions  []AlertConditionInput `json:"conditions"`
+	Description *string               `json:"description,omitempty"`
+	Enabled     bool                  `json:"enabled"`
+	EventType   AlertEventType        `json:"event_type"`
+	Name        string                `json:"name"`
+	Severity    VulnerabilitySeverity `json:"severity"`
 
-// AlertRuleInput defines model for AlertRuleInput.
-type AlertRuleInput struct {
-	ApplicationId *string                 `json:"application_id,omitempty"`
-	Condition     *string                 `json:"condition,omitempty"`
-	Description   *string                 `json:"description,omitempty"`
-	Enabled       bool                    `json:"enabled"`
-	EventType     AlertRuleInputEventType `json:"event_type"`
-	Name          string                  `json:"name"`
-	Severity      AlertRuleInputSeverity  `json:"severity"`
-	Target        string                  `json:"target"`
+	// Target Webhook URL (http or https, no user name or password)
+	Target AlertTarget `json:"target"`
 }
-
-// AlertRuleInputEventType defines model for AlertRuleInput.EventType.
-type AlertRuleInputEventType string
-
-// AlertRuleInputSeverity defines model for AlertRuleInput.Severity.
-type AlertRuleInputSeverity string
 
 // AlertRuleList defines model for AlertRuleList.
 type AlertRuleList struct {
 	Items []AlertRule `json:"items"`
 }
 
+// AlertRulePatch application_id cannot change. Omitting conditions keeps the stored condition, even one that cannot be parsed.
+type AlertRulePatch struct {
+	Conditions  *[]AlertConditionInput `json:"conditions,omitempty"`
+	Description *string                `json:"description,omitempty"`
+	Enabled     *bool                  `json:"enabled,omitempty"`
+	EventType   *AlertEventType        `json:"event_type,omitempty"`
+	Name        *string                `json:"name,omitempty"`
+	Severity    *VulnerabilitySeverity `json:"severity,omitempty"`
+
+	// Target Webhook URL (http or https, no user name or password)
+	Target *AlertTarget `json:"target,omitempty"`
+}
+
+// AlertTarget Webhook URL (http or https, no user name or password)
+type AlertTarget = string
+
+// AlertTargetTest defines model for AlertTargetTest.
+type AlertTargetTest struct {
+	// ApplicationId Required for callers limited to selected applications: one they manage
+	ApplicationId *string `json:"application_id,omitempty"`
+
+	// Target Webhook URL (http or https, no user name or password)
+	Target AlertTarget `json:"target"`
+}
+
+// AlertTargetTestResult defines model for AlertTargetTestResult.
+type AlertTargetTestResult struct {
+	Delivered  bool    `json:"delivered"`
+	DurationMs int     `json:"duration_ms"`
+	Error      *string `json:"error,omitempty"`
+	StatusCode *int    `json:"status_code,omitempty"`
+}
+
+// Allowlist defines model for Allowlist.
+type Allowlist struct {
+	Enabled bool     `json:"enabled"`
+	Entries []string `json:"entries"`
+}
+
+// AllowlistEntry A URI, URI?query or detail value; a trailing * matches as a prefix.
+type AllowlistEntry = string
+
+// AllowlistFields defines model for AllowlistFields.
+type AllowlistFields struct {
+	Enabled *bool             `json:"enabled,omitempty"`
+	Entries *[]AllowlistEntry `json:"entries,omitempty"`
+}
+
+// AllowlistOwn defines model for AllowlistOwn.
+type AllowlistOwn struct {
+	Enabled *bool     `json:"enabled,omitempty"`
+	Entries *[]string `json:"entries,omitempty"`
+}
+
+// AllowlistSources defines model for AllowlistSources.
+type AllowlistSources struct {
+	Enabled SettingSource `json:"enabled"`
+	Entries SettingSource `json:"entries"`
+}
+
 // Application defines model for Application.
 type Application struct {
-	CreatedAt      time.Time `json:"created_at"`
-	Description    string    `json:"description"`
-	EnvironmentIds []string  `json:"environment_ids"`
-	Id             string    `json:"id"`
-	Name           string    `json:"name"`
-	PolicyId       *string   `json:"policy_id,omitempty"`
-	PolicyVersion  *int      `json:"policy_version,omitempty"`
-	Secret         *string   `json:"secret,omitempty"`
+	CreatedAt    time.Time     `json:"created_at"`
+	Description  string        `json:"description"`
+	Environments []Environment `json:"environments"`
+
+	// Fleet Agents that are not ignored.
+	Fleet FleetCounts `json:"fleet"`
+	Id    string      `json:"id"`
+	Name  string      `json:"name"`
+
+	// SecretPreview Last characters of the secret, for recognising it
+	SecretPreview string `json:"secret_preview"`
+
+	// SecretVersion Increases with every rotation
+	SecretVersion int `json:"secret_version"`
 }
 
 // ApplicationConfig defines model for ApplicationConfig.
@@ -970,10 +1471,19 @@ type ApplicationConfig struct {
 	Hardening                     map[string]any  `json:"hardening"`
 }
 
-// ApplicationInput defines model for ApplicationInput.
-type ApplicationInput struct {
+// ApplicationCreate defines model for ApplicationCreate.
+type ApplicationCreate struct {
 	Description *string `json:"description,omitempty"`
-	Name        string  `json:"name"`
+
+	// Environments Defaults to one `production` environment.
+	Environments *[]EnvironmentCreate `json:"environments,omitempty"`
+	Name         ApplicationName      `json:"name"`
+}
+
+// ApplicationCreated defines model for ApplicationCreated.
+type ApplicationCreated struct {
+	Application Application `json:"application"`
+	Secret      string      `json:"secret"`
 }
 
 // ApplicationList defines model for ApplicationList.
@@ -981,67 +1491,73 @@ type ApplicationList struct {
 	Items []Application `json:"items"`
 }
 
-// ApplicationSetting defines model for ApplicationSetting.
-type ApplicationSetting struct {
-	ApplicationId string  `json:"application_id"`
-	EnvironmentId *string `json:"environment_id,omitempty"`
+// ApplicationName defines model for ApplicationName.
+type ApplicationName = string
 
-	// Inherited Members of value that an environment's setting takes from the application's instead of its own row (protection.hardening's outside_request). Read-only: send null for a member to inherit it again. Absent when nothing is inherited, and never part of the policy's config.
-	Inherited *[]string      `json:"inherited,omitempty"`
-	Key       string         `json:"key"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	UpdatedBy *string        `json:"updated_by,omitempty"`
-	Value     map[string]any `json:"value"`
+// ApplicationPatch defines model for ApplicationPatch.
+type ApplicationPatch struct {
+	Description *string          `json:"description,omitempty"`
+	Name        *ApplicationName `json:"name,omitempty"`
 }
 
-// ApplicationSettingList defines model for ApplicationSettingList.
-type ApplicationSettingList struct {
-	Items []ApplicationSetting `json:"items"`
+// ApplicationSecret defines model for ApplicationSecret.
+type ApplicationSecret struct {
+	Secret        string `json:"secret"`
+	SecretPreview string `json:"secret_preview"`
+	SecretVersion int    `json:"secret_version"`
 }
 
-// ApplicationSettingUpdate defines model for ApplicationSettingUpdate.
-type ApplicationSettingUpdate struct {
-	Key   string         `json:"key"`
-	Value map[string]any `json:"value"`
+// AttackCounts defines model for AttackCounts.
+type AttackCounts struct {
+	Blocked int `json:"blocked"`
+	Logged  int `json:"logged"`
+	Total   int `json:"total"`
+	Unknown int `json:"unknown"`
+}
+
+// AttackTrendPoint defines model for AttackTrendPoint.
+type AttackTrendPoint struct {
+	Blocked     int       `json:"blocked"`
+	BucketStart time.Time `json:"bucket_start"`
+	Logged      int       `json:"logged"`
+	Total       int       `json:"total"`
 }
 
 // AuditLog defines model for AuditLog.
 type AuditLog struct {
-	Action    string          `json:"action"`
-	ActorId   string          `json:"actor_id"`
+	Action string `json:"action"`
+
+	// Actor Who did something. Users that were deleted keep the email captured at the time.
+	Actor     Actor           `json:"actor"`
 	CreatedAt time.Time       `json:"created_at"`
 	Details   *map[string]any `json:"details,omitempty"`
 	Id        string          `json:"id"`
 	Resource  string          `json:"resource"`
 }
 
-// AuditLogList defines model for AuditLogList.
-type AuditLogList struct {
-	Items []AuditLog `json:"items"`
+// AuditLogPage defines model for AuditLogPage.
+type AuditLogPage struct {
+	Items      []AuditLog `json:"items"`
+	NextCursor *string    `json:"next_cursor,omitempty"`
 }
 
 // BaselineFinding defines model for BaselineFinding.
 type BaselineFinding struct {
-	AgentId       string                  `json:"agent_id"`
-	ApplicationId string                  `json:"application_id"`
-	Attributes    *map[string]any         `json:"attributes,omitempty"`
-	Category      string                  `json:"category"`
-	CheckId       string                  `json:"check_id"`
-	EnvironmentId string                  `json:"environment_id"`
-	Id            string                  `json:"id"`
-	ObservedAt    time.Time               `json:"observed_at"`
-	Remediation   *string                 `json:"remediation,omitempty"`
-	Resource      string                  `json:"resource"`
-	Severity      BaselineFindingSeverity `json:"severity"`
-	Status        BaselineFindingStatus   `json:"status"`
-	Title         string                  `json:"title"`
+	Agent         *EventAgentRef   `json:"agent,omitempty"`
+	AgentId       string           `json:"agent_id"`
+	ApplicationId string           `json:"application_id"`
+	Attributes    *map[string]any  `json:"attributes,omitempty"`
+	Category      string           `json:"category"`
+	CheckId       string           `json:"check_id"`
+	EnvironmentId string           `json:"environment_id"`
+	Id            string           `json:"id"`
+	ObservedAt    time.Time        `json:"observed_at"`
+	Remediation   *string          `json:"remediation,omitempty"`
+	Resource      string           `json:"resource"`
+	Severity      BaselineSeverity `json:"severity"`
+	Status        BaselineStatus   `json:"status"`
+	Title         string           `json:"title"`
 }
-
-// BaselineFindingSeverity defines model for BaselineFinding.Severity.
-type BaselineFindingSeverity string
-
-// BaselineFindingStatus defines model for BaselineFinding.Status.
-type BaselineFindingStatus string
 
 // BaselineFindingInput defines model for BaselineFindingInput.
 type BaselineFindingInput struct {
@@ -1068,20 +1584,152 @@ type BaselineFindingInputStatus string
 // BaselineFindingList defines model for BaselineFindingList.
 type BaselineFindingList struct {
 	Items []BaselineFinding `json:"items"`
+	Total int               `json:"total"`
+}
+
+// BaselineSeverity defines model for BaselineSeverity.
+type BaselineSeverity string
+
+// BaselineStatus defines model for BaselineStatus.
+type BaselineStatus string
+
+// Capability A permission the caller holds. Which applications it applies to is the user's `access`.
+type Capability string
+
+// CleanupClass defines model for CleanupClass.
+type CleanupClass string
+
+// CleanupCounts Disjoint counts of Postgres rows.
+type CleanupCounts struct {
+	// AlertDeliveries Deliveries older than the cutoff whose event stays
+	AlertDeliveries  int `json:"alert_deliveries"`
+	BaselineFindings int `json:"baseline_findings"`
+
+	// CascadedAlertDeliveries Deliveries removed because their event is removed, whatever their age
+	CascadedAlertDeliveries int `json:"cascaded_alert_deliveries"`
+	Dependencies            int `json:"dependencies"`
+	Events                  int `json:"events"`
+}
+
+// CleanupReport defines model for CleanupReport.
+type CleanupReport struct {
+	ApplicationId *string   `json:"application_id,omitempty"`
+	Before        time.Time `json:"before"`
+
+	// Counts Disjoint counts of Postgres rows.
+	Counts   CleanupCounts `json:"counts"`
+	DryRun   bool          `json:"dry_run"`
+	Outcomes struct {
+		// Analytics Analytics rows older than the cutoff (events and rule-overhead rollups) are deleted asynchronously
+		Analytics CleanupReportOutcomesAnalytics `json:"analytics"`
+
+		// Postgres skipped for a dry run
+		Postgres CleanupReportOutcomesPostgres `json:"postgres"`
+	} `json:"outcomes"`
+}
+
+// CleanupReportOutcomesAnalytics Analytics rows older than the cutoff (events and rule-overhead rollups) are deleted asynchronously
+type CleanupReportOutcomesAnalytics string
+
+// CleanupReportOutcomesPostgres skipped for a dry run
+type CleanupReportOutcomesPostgres string
+
+// CleanupRequest defines model for CleanupRequest.
+type CleanupRequest struct {
+	// ApplicationId Required with scope application; may name a deleted application
+	ApplicationId *string        `json:"application_id,omitempty"`
+	Before        time.Time      `json:"before"`
+	Classes       []CleanupClass `json:"classes"`
+
+	// Confirmation Must be DELETE when dry_run is false
+	Confirmation *string             `json:"confirmation,omitempty"`
+	DryRun       bool                `json:"dry_run"`
+	Scope        CleanupRequestScope `json:"scope"`
+}
+
+// CleanupRequestScope defines model for CleanupRequest.Scope.
+type CleanupRequestScope string
+
+// DecisionModel Semantic decision model as stored and normalized. Upstream API keys live on each host daemon, never here.
+type DecisionModel struct {
+	BlockThreshold    float64  `json:"block_threshold"`
+	Enabled           bool     `json:"enabled"`
+	EnabledHooks      []string `json:"enabled_hooks"`
+	Endpoint          string   `json:"endpoint"`
+	FailMode          string   `json:"fail_mode"`
+	LogThreshold      float64  `json:"log_threshold"`
+	Model             string   `json:"model"`
+	Provider          string   `json:"provider"`
+	RequireSuspicious bool     `json:"require_suspicious"`
+	TimeoutMs         int      `json:"timeout_ms"`
+	TriggerMode       string   `json:"trigger_mode"`
+	UriAllowlist      []string `json:"uri_allowlist"`
+	UriExcludelist    []string `json:"uri_excludelist"`
+}
+
+// DecisionModelInput Set as a whole. Members are validated from the raw JSON, so an omitted member is an error, never a zero value.
+type DecisionModelInput struct {
+	BlockThreshold float64 `json:"block_threshold"`
+	Enabled        bool    `json:"enabled"`
+
+	// EnabledHooks A subset of DecisionModelSetting.allowed_hooks
+	EnabledHooks []string `json:"enabled_hooks"`
+
+	// Endpoint https:// URL without credentials, query or fragment; public hosts only
+	Endpoint string                     `json:"endpoint"`
+	FailMode DecisionModelInputFailMode `json:"fail_mode"`
+
+	// LogThreshold Must not exceed block_threshold
+	LogThreshold      float64                       `json:"log_threshold"`
+	Model             string                        `json:"model"`
+	Provider          DecisionModelInputProvider    `json:"provider"`
+	RequireSuspicious bool                          `json:"require_suspicious"`
+	TimeoutMs         int                           `json:"timeout_ms"`
+	TriggerMode       DecisionModelInputTriggerMode `json:"trigger_mode"`
+	UriAllowlist      []string                      `json:"uri_allowlist"`
+	UriExcludelist    []string                      `json:"uri_excludelist"`
+}
+
+// DecisionModelInputFailMode defines model for DecisionModelInput.FailMode.
+type DecisionModelInputFailMode string
+
+// DecisionModelInputProvider defines model for DecisionModelInput.Provider.
+type DecisionModelInputProvider string
+
+// DecisionModelInputTriggerMode defines model for DecisionModelInput.TriggerMode.
+type DecisionModelInputTriggerMode string
+
+// DecisionModelSetting `configured: false` means each host daemon uses its own configuration.
+type DecisionModelSetting struct {
+	// AllowedHooks Hooks the decision model can adjudicate
+	AllowedHooks []string      `json:"allowed_hooks"`
+	Configured   bool          `json:"configured"`
+	Source       SettingSource `json:"source"`
+
+	// Value Semantic decision model as stored and normalized. Upstream API keys live on each host daemon, never here.
+	Value *DecisionModel `json:"value,omitempty"`
 }
 
 // Dependency defines model for Dependency.
 type Dependency struct {
-	AgentId         string                     `json:"agent_id"`
-	ApplicationId   string                     `json:"application_id"`
-	Ecosystem       string                     `json:"ecosystem"`
-	Id              string                     `json:"id"`
-	Licenses        *[]string                  `json:"licenses,omitempty"`
-	Name            string                     `json:"name"`
-	ObservedAt      time.Time                  `json:"observed_at"`
-	PackagePath     *string                    `json:"package_path,omitempty"`
-	Version         string                     `json:"version"`
-	Vulnerabilities *[]DependencyVulnerability `json:"vulnerabilities,omitempty"`
+	// AgentId Last agent that reported it
+	AgentId       *string `json:"agent_id,omitempty"`
+	ApplicationId string  `json:"application_id"`
+	Ecosystem     string  `json:"ecosystem"`
+
+	// EnvironmentId Absent when the observation could not be attributed to an environment
+	EnvironmentId  *string                    `json:"environment_id,omitempty"`
+	Id             string                     `json:"id"`
+	KnownExploited bool                       `json:"known_exploited"`
+	Licenses       *[]string                  `json:"licenses,omitempty"`
+	MaxSeverity    *VulnerabilitySeverityView `json:"max_severity,omitempty"`
+	Name           string                     `json:"name"`
+	ObservedAt     time.Time                  `json:"observed_at"`
+	PackagePath    *string                    `json:"package_path,omitempty"`
+	Version        string                     `json:"version"`
+
+	// Vulnerabilities Highest severity first, then CVSS, then id
+	Vulnerabilities []VulnerabilityView `json:"vulnerabilities"`
 }
 
 // DependencyInput defines model for DependencyInput.
@@ -1100,15 +1748,24 @@ type DependencyInput struct {
 // DependencyList defines model for DependencyList.
 type DependencyList struct {
 	Items []Dependency `json:"items"`
+	Total int          `json:"total"`
 }
 
 // DependencySummary defines model for DependencySummary.
 type DependencySummary struct {
-	DependenciesByEcosystem   map[string]int `json:"dependencies_by_ecosystem"`
-	DependencyCount           int            `json:"dependency_count"`
-	KnownExploitedCount       int            `json:"known_exploited_count"`
-	VulnerabilitiesBySeverity map[string]int `json:"vulnerabilities_by_severity"`
-	VulnerableDependencyCount int            `json:"vulnerable_dependency_count"`
+	ByEcosystem   []KeyCount `json:"by_ecosystem"`
+	ByMaxSeverity struct {
+		Critical int `json:"critical"`
+		High     int `json:"high"`
+		Low      int `json:"low"`
+		Medium   int `json:"medium"`
+		Unknown  int `json:"unknown"`
+	} `json:"by_max_severity"`
+	DependencyCount int `json:"dependency_count"`
+
+	// KnownExploitedCount Dependencies with at least one known-exploited vulnerability
+	KnownExploitedCount int `json:"known_exploited_count"`
+	VulnerableCount     int `json:"vulnerable_count"`
 }
 
 // DependencyVulnerability defines model for DependencyVulnerability.
@@ -1123,49 +1780,51 @@ type DependencyVulnerability struct {
 // DependencyVulnerabilitySeverity defines model for DependencyVulnerability.Severity.
 type DependencyVulnerabilitySeverity string
 
-// EditionStatus defines model for EditionStatus.
-type EditionStatus struct {
-	DeploymentModel    EditionStatusDeploymentModel    `json:"deployment_model"`
-	DisplayName        string                          `json:"display_name"`
-	Edition            EditionStatusEdition            `json:"edition"`
-	LicenseEnforcement EditionStatusLicenseEnforcement `json:"license_enforcement"`
-	LicenseRequired    bool                            `json:"license_required"`
-	LicenseStatus      EditionStatusLicenseStatus      `json:"license_status"`
-	Note               *string                         `json:"note,omitempty"`
+// EffectivePolicy defines model for EffectivePolicy.
+type EffectivePolicy struct {
+	AssignmentId string `json:"assignment_id"`
+	PolicyId     string `json:"policy_id"`
+	PolicyName   string `json:"policy_name"`
+
+	// Rollout full: the assignment covers every agent. canary: this agent is in the canary. baseline: it is outside the canary and runs the baseline.
+	Rollout   EffectivePolicyRollout `json:"rollout"`
+	ScopeKind ScopeKind              `json:"scope_kind"`
+	Version   int                    `json:"version"`
 }
 
-// EditionStatusDeploymentModel defines model for EditionStatus.DeploymentModel.
-type EditionStatusDeploymentModel string
-
-// EditionStatusEdition defines model for EditionStatus.Edition.
-type EditionStatusEdition string
-
-// EditionStatusLicenseEnforcement defines model for EditionStatus.LicenseEnforcement.
-type EditionStatusLicenseEnforcement string
-
-// EditionStatusLicenseStatus defines model for EditionStatus.LicenseStatus.
-type EditionStatusLicenseStatus string
+// EffectivePolicyRollout full: the assignment covers every agent. canary: this agent is in the canary. baseline: it is outside the canary and runs the baseline.
+type EffectivePolicyRollout string
 
 // Environment defines model for Environment.
 type Environment struct {
-	ApplicationId string    `json:"application_id"`
-	CreatedAt     time.Time `json:"created_at"`
-	Id            string    `json:"id"`
-	Kind          string    `json:"kind"`
-	Name          string    `json:"name"`
-	PolicyId      *string   `json:"policy_id,omitempty"`
-	PolicyVersion *int      `json:"policy_version,omitempty"`
+	ApplicationId string          `json:"application_id"`
+	CreatedAt     time.Time       `json:"created_at"`
+	Id            string          `json:"id"`
+	Kind          EnvironmentKind `json:"kind"`
+	Name          string          `json:"name"`
 }
 
-// EnvironmentInput defines model for EnvironmentInput.
-type EnvironmentInput struct {
-	Kind *string `json:"kind,omitempty"`
-	Name string  `json:"name"`
+// EnvironmentCreate defines model for EnvironmentCreate.
+type EnvironmentCreate struct {
+	Kind EnvironmentKind `json:"kind"`
+	Name EnvironmentName `json:"name"`
+}
+
+// EnvironmentKind defines model for EnvironmentKind.
+type EnvironmentKind string
+
+// EnvironmentName defines model for EnvironmentName.
+type EnvironmentName = string
+
+// EnvironmentPatch defines model for EnvironmentPatch.
+type EnvironmentPatch struct {
+	Kind *EnvironmentKind `json:"kind,omitempty"`
+	Name *EnvironmentName `json:"name,omitempty"`
 }
 
 // Error Body of every error response.
 type Error struct {
-	// Error Machine-readable code: invalid_request, invalid_json, invalid_credentials, unauthorized, forbidden, not_found, agent_not_found, conflict, rate_limited, login_locked, batch_too_large, internal_error, unavailable, rate_limiter_unavailable.
+	// Error Machine-readable code: invalid_request, invalid_json, invalid_credentials, unauthorized, forbidden, not_found, agent_not_found, conflict, rate_limited, login_locked, batch_too_large, internal_error, unavailable, rate_limiter_unavailable, not_implemented (the operation is declared but this server does not serve it yet).
 	Error string `json:"error"`
 
 	// Fields Present when the error concerns specific request members.
@@ -1173,6 +1832,16 @@ type Error struct {
 
 	// Message A sentence for people; never parse it.
 	Message string `json:"message"`
+}
+
+// EventAction From the agent's action: block→blocked, log→logged, anything else or missing→unknown.
+type EventAction string
+
+// EventAgentRef defines model for EventAgentRef.
+type EventAgentRef struct {
+	DisplayName string  `json:"display_name"`
+	Hostname    *string `json:"hostname,omitempty"`
+	Id          string  `json:"id"`
 }
 
 // EventCaseExportRequest defines model for EventCaseExportRequest.
@@ -1201,27 +1870,89 @@ type EventCaseExportResponse struct {
 // EventCaseExportResponseKind defines model for EventCaseExportResponse.Kind.
 type EventCaseExportResponseKind string
 
-// EventRecycleBinAction defines model for EventRecycleBinAction.
-type EventRecycleBinAction struct {
-	Ids []string `json:"ids"`
+// EventFacets defines model for EventFacets.
+type EventFacets struct {
+	ByAction []KeyCount `json:"by_action"`
+
+	// ByHook Top 20
+	ByHook     []KeyCount `json:"by_hook"`
+	BySeverity []KeyCount `json:"by_severity"`
+	ByType     []KeyCount `json:"by_type"`
+	Total      int        `json:"total"`
 }
 
-// EventRecycleBinReport defines model for EventRecycleBinReport.
-type EventRecycleBinReport struct {
-	Count int      `json:"count"`
-	Ids   []string `json:"ids"`
+// EventPage defines model for EventPage.
+type EventPage struct {
+	Items      []SecurityEvent `json:"items"`
+	NextCursor *string         `json:"next_cursor,omitempty"`
 }
+
+// EventRequest defines model for EventRequest.
+type EventRequest struct {
+	Method *string `json:"method,omitempty"`
+	Query  *string `json:"query,omitempty"`
+	Uri    *string `json:"uri,omitempty"`
+}
+
+// EventSeverity Normalized at ingest and on read: fatal→critical, error→high, warning/warn→medium, notice→low, debug→info, anything else→unknown. The reported string is kept in attributes.reported_severity.
+type EventSeverity string
+
+// EventType defines model for EventType.
+type EventType string
 
 // FieldError defines model for FieldError.
 type FieldError struct {
-	// Code Machine-readable reason: required, invalid_type, invalid_format, too_short, too_long, out_of_range, not_allowed, conflict, invalid.
+	// Code Machine-readable reason, one of a closed list: required, invalid_type, invalid_format (pattern, enum, URL, date), too_short, too_long, out_of_range, not_found (a referenced id does not exist or is not visible), not_allowed (valid in general, refused here), conflict, incorrect (a wrong current password), invalid (anything else).
 	Code string `json:"code"`
 
 	// Message Reads after the member name, such as "must be a number".
 	Message string `json:"message"`
 
-	// Path JSON pointer (RFC 6901) to the request member, such as /rules/0/hook; empty for the whole body.
+	// Path JSON pointer (RFC 6901) to the request member, such as /rules/0/hook, or /<name> for a path, query or header parameter; empty for the whole body.
 	Path string `json:"path"`
+}
+
+// FleetCounts Agents that are not ignored.
+type FleetCounts struct {
+	Online int `json:"online"`
+	Total  int `json:"total"`
+}
+
+// FleetHealth Agents that are not ignored, in scope.
+type FleetHealth struct {
+	// Drift Agents whose policy_status is drift or refused
+	Drift    int `json:"drift"`
+	Offline  int `json:"offline"`
+	Online   int `json:"online"`
+	Outdated int `json:"outdated"`
+	Total    int `json:"total"`
+}
+
+// Hardening defines model for Hardening.
+type Hardening struct {
+	BlockProcessExecution bool                 `json:"block_process_execution"`
+	BlockReflectionAbuse  bool                 `json:"block_reflection_abuse"`
+	Mode                  HardeningMode        `json:"mode"`
+	OutsideRequest        OutsideRequestAction `json:"outside_request"`
+}
+
+// HardeningFields The hardening fields set at one scope.
+type HardeningFields struct {
+	BlockProcessExecution *bool                 `json:"block_process_execution,omitempty"`
+	BlockReflectionAbuse  *bool                 `json:"block_reflection_abuse,omitempty"`
+	Mode                  *HardeningMode        `json:"mode,omitempty"`
+	OutsideRequest        *OutsideRequestAction `json:"outside_request,omitempty"`
+}
+
+// HardeningMode defines model for HardeningMode.
+type HardeningMode string
+
+// HardeningSources defines model for HardeningSources.
+type HardeningSources struct {
+	BlockProcessExecution SettingSource `json:"block_process_execution"`
+	BlockReflectionAbuse  SettingSource `json:"block_reflection_abuse"`
+	Mode                  SettingSource `json:"mode"`
+	OutsideRequest        SettingSource `json:"outside_request"`
 }
 
 // HealthResponse defines model for HealthResponse.
@@ -1232,17 +1963,56 @@ type HealthResponse struct {
 // HookLatency defines model for HookLatency.
 type HookLatency struct {
 	AverageLatencyUs float32 `json:"average_latency_us"`
-	Calls            int     `json:"calls"`
 	Hook             string  `json:"hook"`
 	MaxLatencyUs     int     `json:"max_latency_us"`
 	P50LatencyUs     int     `json:"p50_latency_us"`
 	P95LatencyUs     int     `json:"p95_latency_us"`
+	Samples          int     `json:"samples"`
+}
+
+// IdList defines model for IdList.
+type IdList struct {
+	Ids []string `json:"ids"`
+}
+
+// IdListReport defines model for IdListReport.
+type IdListReport struct {
+	// Ids The ids that changed; ids already in the requested state are left out
+	Ids []string `json:"ids"`
+}
+
+// IngestedEvent defines model for IngestedEvent.
+type IngestedEvent struct {
+	AgentId       string            `json:"agent_id"`
+	Algorithm     *string           `json:"algorithm,omitempty"`
+	ApplicationId string            `json:"application_id"`
+	Attributes    *map[string]any   `json:"attributes,omitempty"`
+	DeletedAt     *time.Time        `json:"deleted_at,omitempty"`
+	DeletedBy     *string           `json:"deleted_by,omitempty"`
+	EnvironmentId string            `json:"environment_id"`
+	Hook          *string           `json:"hook,omitempty"`
+	Id            string            `json:"id"`
+	Message       string            `json:"message"`
+	OccurredAt    time.Time         `json:"occurred_at"`
+	PolicyId      *string           `json:"policy_id,omitempty"`
+	PolicyVersion *int              `json:"policy_version,omitempty"`
+	Severity      string            `json:"severity"`
+	Type          IngestedEventType `json:"type"`
+}
+
+// IngestedEventType defines model for IngestedEvent.Type.
+type IngestedEventType string
+
+// KeyCount defines model for KeyCount.
+type KeyCount struct {
+	Count int    `json:"count"`
+	Key   string `json:"key"`
 }
 
 // LoginRequest defines model for LoginRequest.
 type LoginRequest struct {
-	Email    openapi_types.Email `json:"email"`
-	Password string              `json:"password"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
 }
 
 // LoginResponse defines model for LoginResponse.
@@ -1251,55 +2021,110 @@ type LoginResponse struct {
 	User    User    `json:"user"`
 }
 
-// MaintenanceCleanupReport defines model for MaintenanceCleanupReport.
-type MaintenanceCleanupReport struct {
-	ApplicationId *string        `json:"application_id,omitempty"`
-	Before        time.Time      `json:"before"`
-	Counts        map[string]int `json:"counts"`
-	DryRun        bool           `json:"dry_run"`
-}
-
-// MaintenanceCleanupRequest defines model for MaintenanceCleanupRequest.
-type MaintenanceCleanupRequest struct {
-	// ApplicationId Optional application scope. Omit to clean all applications.
-	ApplicationId *string   `json:"application_id,omitempty"`
-	Before        time.Time `json:"before"`
-
-	// Confirmation Required as CLEAR_OPERATIONAL_DATA when dry_run is false.
-	Confirmation            *string `json:"confirmation,omitempty"`
-	DryRun                  *bool   `json:"dry_run,omitempty"`
-	IncludeAlertDeliveries  *bool   `json:"include_alert_deliveries,omitempty"`
-	IncludeBaselineFindings *bool   `json:"include_baseline_findings,omitempty"`
-	IncludeDependencies     *bool   `json:"include_dependencies,omitempty"`
-	IncludeEvents           *bool   `json:"include_events,omitempty"`
-}
-
-// MeResponse defines model for MeResponse.
-type MeResponse struct {
-	User User `json:"user"`
+// Me defines model for Me.
+type Me struct {
+	Capabilities []Capability `json:"capabilities"`
+	User         User         `json:"user"`
 }
 
 // ObservabilityReport defines model for ObservabilityReport.
 type ObservabilityReport struct {
-	AgentOverhead     []AgentOverhead     `json:"agent_overhead"`
-	HookLatency       []HookLatency       `json:"hook_latency"`
-	PolicyPerformance []PolicyPerformance `json:"policy_performance"`
-	RuleOverhead      []RuleOverhead      `json:"rule_overhead"`
+	// AgentOverhead From performance events
+	AgentOverhead struct {
+		// Available False when this dataset's storage is not configured or failed
+		Available bool            `json:"available"`
+		Items     []AgentOverhead `json:"items"`
+	} `json:"agent_overhead"`
+
+	// DetectionLatency From every event that carries latency_us
+	DetectionLatency struct {
+		// Available False when this dataset's storage is not configured or failed
+		Available bool          `json:"available"`
+		Items     []HookLatency `json:"items"`
+	} `json:"detection_latency"`
+
+	// PolicyPerformance From performance events
+	PolicyPerformance struct {
+		// Available False when this dataset's storage is not configured or failed
+		Available bool                `json:"available"`
+		Items     []PolicyPerformance `json:"items"`
+	} `json:"policy_performance"`
+
+	// RuleOverhead From rule-overhead telemetry
+	RuleOverhead struct {
+		// Available False when this dataset's storage is not configured or failed
+		Available bool           `json:"available"`
+		Items     []RuleOverhead `json:"items"`
+	} `json:"rule_overhead"`
+	Window Window `json:"window"`
 }
+
+// OutsideRequestAction defines model for OutsideRequestAction.
+type OutsideRequestAction string
 
 // Overview defines model for Overview.
 type Overview struct {
-	AgentCount         int            `json:"agent_count"`
-	ApplicationCount   int            `json:"application_count"`
-	AttackTrend        []TrendPoint   `json:"attack_trend"`
-	AttacksByAlgorithm map[string]int `json:"attacks_by_algorithm"`
-	AttacksByHook      map[string]int `json:"attacks_by_hook"`
-	AttacksByUserAgent map[string]int `json:"attacks_by_user_agent"`
-	CrashCount         int            `json:"crash_count"`
-	EventCount         int            `json:"event_count"`
-	EventsBySeverity   map[string]int `json:"events_by_severity"`
-	EventsByType       map[string]int `json:"events_by_type"`
-	OnlineAgents       int            `json:"online_agents"`
+	AttackTrend []AttackTrendPoint `json:"attack_trend"`
+	Attacks     AttackCounts       `json:"attacks"`
+
+	// AttacksByAlgorithm Top 10
+	AttacksByAlgorithm []KeyCount `json:"attacks_by_algorithm"`
+
+	// AttacksByHook Top 10
+	AttacksByHook     []KeyCount     `json:"attacks_by_hook"`
+	AttacksBySeverity SeverityCounts `json:"attacks_by_severity"`
+
+	// Errors Error events in the window
+	Errors int `json:"errors"`
+
+	// Fleet Agents that are not ignored, in scope.
+	Fleet FleetHealth `json:"fleet"`
+
+	// PreviousAttacks The same-length window just before
+	PreviousAttacks AttackCounts `json:"previous_attacks"`
+	Window          Window       `json:"window"`
+}
+
+// OwnPasswordChange defines model for OwnPasswordChange.
+type OwnPasswordChange struct {
+	CurrentPassword string `json:"current_password"`
+
+	// NewPassword At least 8 characters and at most 72 bytes in UTF-8, used exactly as typed (never trimmed).
+	NewPassword Password `json:"new_password"`
+}
+
+// Password At least 8 characters and at most 72 bytes in UTF-8, used exactly as typed (never trimmed).
+type Password = string
+
+// PasswordReset defines model for PasswordReset.
+type PasswordReset struct {
+	// Password At least 8 characters and at most 72 bytes in UTF-8, used exactly as typed (never trimmed).
+	Password Password `json:"password"`
+}
+
+// Policy defines model for Policy.
+type Policy struct {
+	// ApplicationId Set when the policy belongs to one application
+	ApplicationId   *string    `json:"application_id,omitempty"`
+	ApplicationName *string    `json:"application_name,omitempty"`
+	ArchivedAt      *time.Time `json:"archived_at,omitempty"`
+
+	// AssignmentCount Current assignments using it as target or baseline
+	AssignmentCount int `json:"assignment_count"`
+
+	// Assignments Current assignments using this policy
+	Assignments []PolicyAssignment `json:"assignments"`
+	CreatedAt   time.Time          `json:"created_at"`
+	Description string             `json:"description"`
+	Id          string             `json:"id"`
+
+	// LatestVersion Absent for a policy with no versions
+	LatestVersion *int      `json:"latest_version,omitempty"`
+	Name          string    `json:"name"`
+	UpdatedAt     time.Time `json:"updated_at"`
+
+	// Versions Newest first
+	Versions []PolicyVersionSummary `json:"versions"`
 }
 
 // PolicyAlgorithm defines model for PolicyAlgorithm.
@@ -1313,6 +2138,120 @@ type PolicyAlgorithmCatalog struct {
 	Items []PolicyAlgorithm `json:"items"`
 }
 
+// PolicyAssignment One change to what a scope runs. Without `target` the scope stopped running its own policy and inherits.
+type PolicyAssignment struct {
+	Baseline      *PolicyRef `json:"baseline,omitempty"`
+	CanaryPercent *int       `json:"canary_percent,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+
+	// CreatedBy Who did something. Users that were deleted keep the email captured at the time.
+	CreatedBy *Actor `json:"created_by,omitempty"`
+	Id        string `json:"id"`
+
+	// RestoredFrom Assignment this one restored
+	RestoredFrom *string         `json:"restored_from,omitempty"`
+	Scope        PolicyScopeView `json:"scope"`
+	SupersededAt *time.Time      `json:"superseded_at,omitempty"`
+	Target       *PolicyRef      `json:"target,omitempty"`
+}
+
+// PolicyAssignmentChange defines model for PolicyAssignmentChange.
+type PolicyAssignmentChange struct {
+	Action        PolicyAssignmentChangeAction `json:"action"`
+	AssignmentId  *string                      `json:"assignment_id,omitempty"`
+	CanaryPercent *int                         `json:"canary_percent,omitempty"`
+
+	// ExpectedRevision The revision the change was prepared against
+	ExpectedRevision int     `json:"expected_revision"`
+	PolicyId         *string `json:"policy_id,omitempty"`
+
+	// Scope organization: no ids. application: application_id. environment: application_id and environment_id (which must belong to it).
+	Scope   PolicyScope `json:"scope"`
+	Version *int        `json:"version,omitempty"`
+}
+
+// PolicyAssignmentChangeAction defines model for PolicyAssignmentChange.Action.
+type PolicyAssignmentChangeAction string
+
+// PolicyAssignmentDraft assign: policy_id, version and canary_percent, nothing else. restore: assignment_id only (an earlier assignment of the same scope). unassign: nothing else. Any other combination is 400.
+type PolicyAssignmentDraft struct {
+	Action        PolicyAssignmentDraftAction `json:"action"`
+	AssignmentId  *string                     `json:"assignment_id,omitempty"`
+	CanaryPercent *int                        `json:"canary_percent,omitempty"`
+	PolicyId      *string                     `json:"policy_id,omitempty"`
+
+	// Scope organization: no ids. application: application_id. environment: application_id and environment_id (which must belong to it).
+	Scope   PolicyScope `json:"scope"`
+	Version *int        `json:"version,omitempty"`
+}
+
+// PolicyAssignmentDraftAction defines model for PolicyAssignmentDraft.Action.
+type PolicyAssignmentDraftAction string
+
+// PolicyAssignmentList defines model for PolicyAssignmentList.
+type PolicyAssignmentList struct {
+	// Items Current rows; a row without target means the scope was unassigned and inherits
+	Items []PolicyAssignment `json:"items"`
+
+	// Revision Increases with every assignment change in the organization
+	Revision int `json:"revision"`
+}
+
+// PolicyAssignmentPage defines model for PolicyAssignmentPage.
+type PolicyAssignmentPage struct {
+	Items      []PolicyAssignment `json:"items"`
+	NextCursor *string            `json:"next_cursor,omitempty"`
+}
+
+// PolicyAssignmentPreview defines model for PolicyAssignmentPreview.
+type PolicyAssignmentPreview struct {
+	// AffectedAgents Agents whose effective policy this change decides
+	AffectedAgents int `json:"affected_agents"`
+
+	// Baseline What agents outside the canary run. For a percentage change of an existing canary, its captured baseline.
+	Baseline *PolicyRef `json:"baseline,omitempty"`
+
+	// BaselineAgents Of those, agents outside the canary that would run the baseline
+	BaselineAgents int  `json:"baseline_agents"`
+	CanaryPercent  *int `json:"canary_percent,omitempty"`
+
+	// OverriddenScopes Enclosed scopes with their own assignment, which this change does not reach
+	OverriddenScopes []PolicyScopeView `json:"overridden_scopes"`
+	Revision         int               `json:"revision"`
+	Target           *PolicyRef        `json:"target,omitempty"`
+
+	// TargetAgents Of those, agents that would run the target
+	TargetAgents int `json:"target_agents"`
+
+	// UnprotectedAgents Agents left with no policy (unassign with nothing to inherit)
+	UnprotectedAgents *int `json:"unprotected_agents,omitempty"`
+}
+
+// PolicyCreate defines model for PolicyCreate.
+type PolicyCreate struct {
+	// ApplicationId Omit for an organization-wide policy
+	ApplicationId *string      `json:"application_id,omitempty"`
+	Description   *string      `json:"description,omitempty"`
+	Name          PolicyName   `json:"name"`
+	Note          *string      `json:"note,omitempty"`
+	Rules         *[]RuleInput `json:"rules,omitempty"`
+}
+
+// PolicyList defines model for PolicyList.
+type PolicyList struct {
+	Items []PolicySummary `json:"items"`
+}
+
+// PolicyName defines model for PolicyName.
+type PolicyName = string
+
+// PolicyPatch defines model for PolicyPatch.
+type PolicyPatch struct {
+	Archived    *bool       `json:"archived,omitempty"`
+	Description *string     `json:"description,omitempty"`
+	Name        *PolicyName `json:"name,omitempty"`
+}
+
 // PolicyPerformance defines model for PolicyPerformance.
 type PolicyPerformance struct {
 	CpuOverheadPct   float32 `json:"cpu_overhead_pct"`
@@ -1323,57 +2262,122 @@ type PolicyPerformance struct {
 	Samples          int     `json:"samples"`
 }
 
-// PolicyRolloutInput defines model for PolicyRolloutInput.
-type PolicyRolloutInput struct {
-	ApplicationId *string `json:"application_id,omitempty"`
-	CanaryPercent int     `json:"canary_percent"`
-	EnvironmentId *string `json:"environment_id,omitempty"`
-	Version       int     `json:"version"`
+// PolicyRef defines model for PolicyRef.
+type PolicyRef struct {
+	PolicyId   string `json:"policy_id"`
+	PolicyName string `json:"policy_name"`
+	Version    int    `json:"version"`
 }
 
-// PolicySet defines model for PolicySet.
-type PolicySet struct {
-	Active        *PolicyVersion  `json:"active,omitempty"`
-	ApplicationId *string         `json:"application_id,omitempty"`
-	CreatedAt     time.Time       `json:"created_at"`
-	Description   string          `json:"description"`
-	Id            string          `json:"id"`
-	Name          string          `json:"name"`
-	Versions      []PolicyVersion `json:"versions"`
+// PolicyScope organization: no ids. application: application_id. environment: application_id and environment_id (which must belong to it).
+type PolicyScope struct {
+	ApplicationId *string   `json:"application_id,omitempty"`
+	EnvironmentId *string   `json:"environment_id,omitempty"`
+	Kind          ScopeKind `json:"kind"`
 }
 
-// PolicySetInput defines model for PolicySetInput.
-type PolicySetInput struct {
-	ApplicationId *string `json:"application_id,omitempty"`
-	Description   *string `json:"description,omitempty"`
-	Name          string  `json:"name"`
+// PolicyScopeView defines model for PolicyScopeView.
+type PolicyScopeView struct {
+	ApplicationId   *string   `json:"application_id,omitempty"`
+	ApplicationName *string   `json:"application_name,omitempty"`
+	EnvironmentId   *string   `json:"environment_id,omitempty"`
+	EnvironmentName *string   `json:"environment_name,omitempty"`
+	Kind            ScopeKind `json:"kind"`
 }
 
-// PolicySetList defines model for PolicySetList.
-type PolicySetList struct {
-	Items []PolicySet `json:"items"`
+// PolicySummary defines model for PolicySummary.
+type PolicySummary struct {
+	// ApplicationId Set when the policy belongs to one application
+	ApplicationId   *string    `json:"application_id,omitempty"`
+	ApplicationName *string    `json:"application_name,omitempty"`
+	ArchivedAt      *time.Time `json:"archived_at,omitempty"`
+
+	// AssignmentCount Current assignments using it as target or baseline
+	AssignmentCount int       `json:"assignment_count"`
+	CreatedAt       time.Time `json:"created_at"`
+	Description     string    `json:"description"`
+	Id              string    `json:"id"`
+
+	// LatestVersion Absent for a policy with no versions
+	LatestVersion *int      `json:"latest_version,omitempty"`
+	Name          string    `json:"name"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // PolicyVersion defines model for PolicyVersion.
 type PolicyVersion struct {
-	CanaryPercent int                `json:"canary_percent"`
-	Config        *ApplicationConfig `json:"config,omitempty"`
-	CreatedAt     time.Time          `json:"created_at"`
-	PublishedAt   *time.Time         `json:"published_at,omitempty"`
-	Rules         []Rule             `json:"rules"`
-	Status        string             `json:"status"`
-	Version       int                `json:"version"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// CreatedBy Who did something. Users that were deleted keep the email captured at the time.
+	CreatedBy *Actor  `json:"created_by,omitempty"`
+	Note      *string `json:"note,omitempty"`
+	PolicyId  string  `json:"policy_id"`
+	RuleCount int     `json:"rule_count"`
+	Rules     []Rule  `json:"rules"`
+	Version   int     `json:"version"`
 }
 
-// PolicyVersionInput defines model for PolicyVersionInput.
-type PolicyVersionInput struct {
+// PolicyVersionCreate defines model for PolicyVersionCreate.
+type PolicyVersionCreate struct {
+	Note  *string     `json:"note,omitempty"`
 	Rules []RuleInput `json:"rules"`
+}
+
+// PolicyVersionSummary defines model for PolicyVersionSummary.
+type PolicyVersionSummary struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// CreatedBy Who did something. Users that were deleted keep the email captured at the time.
+	CreatedBy *Actor  `json:"created_by,omitempty"`
+	Note      *string `json:"note,omitempty"`
+	RuleCount int     `json:"rule_count"`
+	Version   int     `json:"version"`
 }
 
 // ReadyResponse defines model for ReadyResponse.
 type ReadyResponse struct {
 	Status string `json:"status"`
 }
+
+// ReportedBaselineFinding defines model for ReportedBaselineFinding.
+type ReportedBaselineFinding struct {
+	AgentId       string                          `json:"agent_id"`
+	ApplicationId string                          `json:"application_id"`
+	Attributes    *map[string]any                 `json:"attributes,omitempty"`
+	Category      string                          `json:"category"`
+	CheckId       string                          `json:"check_id"`
+	EnvironmentId string                          `json:"environment_id"`
+	Id            string                          `json:"id"`
+	ObservedAt    time.Time                       `json:"observed_at"`
+	Remediation   *string                         `json:"remediation,omitempty"`
+	Resource      string                          `json:"resource"`
+	Severity      ReportedBaselineFindingSeverity `json:"severity"`
+	Status        ReportedBaselineFindingStatus   `json:"status"`
+	Title         string                          `json:"title"`
+}
+
+// ReportedBaselineFindingSeverity defines model for ReportedBaselineFinding.Severity.
+type ReportedBaselineFindingSeverity string
+
+// ReportedBaselineFindingStatus defines model for ReportedBaselineFinding.Status.
+type ReportedBaselineFindingStatus string
+
+// ReportedDependency defines model for ReportedDependency.
+type ReportedDependency struct {
+	AgentId         string                     `json:"agent_id"`
+	ApplicationId   string                     `json:"application_id"`
+	Ecosystem       string                     `json:"ecosystem"`
+	Id              string                     `json:"id"`
+	Licenses        *[]string                  `json:"licenses,omitempty"`
+	Name            string                     `json:"name"`
+	ObservedAt      time.Time                  `json:"observed_at"`
+	PackagePath     *string                    `json:"package_path,omitempty"`
+	Version         string                     `json:"version"`
+	Vulnerabilities *[]DependencyVulnerability `json:"vulnerabilities,omitempty"`
+}
+
+// Role defines model for Role.
+type Role string
 
 // Rule defines model for Rule.
 type Rule struct {
@@ -1415,17 +2419,17 @@ type RuleListInput struct {
 	Rules []RuleInput `json:"rules"`
 }
 
-// RuleOverhead defines model for RuleOverhead.
+// RuleOverhead Per detection algorithm. Shipped daemons do not attribute samples to a policy, so the policy members are often absent.
 type RuleOverhead struct {
+	Algorithm        string  `json:"algorithm"`
 	AverageLatencyUs float32 `json:"average_latency_us"`
 	Blocked          int     `json:"blocked"`
 	Executions       int     `json:"executions"`
 	Hook             string  `json:"hook"`
 	MaxLatencyUs     int     `json:"max_latency_us"`
-	P95LatencyUs     int     `json:"p95_latency_us"`
-	PolicyId         string  `json:"policy_id"`
-	PolicyVersion    int     `json:"policy_version"`
-	RuleId           string  `json:"rule_id"`
+	PolicyId         *string `json:"policy_id,omitempty"`
+	PolicyName       *string `json:"policy_name,omitempty"`
+	PolicyVersion    *int    `json:"policy_version,omitempty"`
 }
 
 // RuleOverheadTelemetryRequest defines model for RuleOverheadTelemetryRequest.
@@ -1461,10 +2465,21 @@ type RulePredicate struct {
 	Value string `json:"value"`
 }
 
-// RuleTestInput defines model for RuleTestInput.
+// RuleTestEvent defines model for RuleTestEvent.
+type RuleTestEvent struct {
+	Algorithm  *string         `json:"algorithm,omitempty"`
+	Attributes *map[string]any `json:"attributes,omitempty"`
+	Hook       string          `json:"hook"`
+	Message    *string         `json:"message,omitempty"`
+	Severity   *string         `json:"severity,omitempty"`
+	Type       EventType       `json:"type"`
+}
+
+// RuleTestInput Exactly one of event (hand-written) and event_id (a stored event the caller can see).
 type RuleTestInput struct {
-	Event SecurityEventInput `json:"event"`
-	Rule  RuleInput          `json:"rule"`
+	Event   *RuleTestEvent `json:"event,omitempty"`
+	EventId *string        `json:"event_id,omitempty"`
+	Rule    RuleInput      `json:"rule"`
 }
 
 // RuleTestResult defines model for RuleTestResult.
@@ -1480,31 +2495,92 @@ type RuleType string
 
 // RuleValidation defines model for RuleValidation.
 type RuleValidation struct {
-	Errors []string `json:"errors"`
-	Valid  bool     `json:"valid"`
+	// Problems Pointers are into the submitted body (/rules/3/expression)
+	Problems []FieldError `json:"problems"`
+	Valid    bool         `json:"valid"`
+}
+
+// ScopeKind defines model for ScopeKind.
+type ScopeKind string
+
+// ScopeSettings defines model for ScopeSettings.
+type ScopeSettings struct {
+	Allowlist struct {
+		Effective Allowlist        `json:"effective"`
+		Own       AllowlistOwn     `json:"own"`
+		Sources   AllowlistSources `json:"sources"`
+	} `json:"allowlist"`
+	ApplicationId string `json:"application_id"`
+
+	// DecisionModel `configured: false` means each host daemon uses its own configuration.
+	DecisionModel DecisionModelSetting `json:"decision_model"`
+	EnvironmentId *string              `json:"environment_id,omitempty"`
+	Hardening     struct {
+		Effective Hardening `json:"effective"`
+
+		// Own The hardening fields set at one scope.
+		Own     HardeningFields  `json:"own"`
+		Sources HardeningSources `json:"sources"`
+	} `json:"hardening"`
+
+	// Revision Changes whenever any setting that feeds this scope changes
+	Revision  string     `json:"revision"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+
+	// UpdatedBy Who did something. Users that were deleted keep the email captured at the time.
+	UpdatedBy *Actor `json:"updated_by,omitempty"`
+}
+
+// ScopeSettingsPatch Fields present are set at this scope; fields named in `clear` stop being set here. A field may not be both set and cleared, nested objects may not be empty, and at least one field must change. `expected_revision` must equal the current revision, otherwise 409.
+type ScopeSettingsPatch struct {
+	Allowlist *AllowlistFields `json:"allowlist,omitempty"`
+	Clear     *[]SettingField  `json:"clear,omitempty"`
+
+	// DecisionModel Set as a whole. Members are validated from the raw JSON, so an omitted member is an error, never a zero value.
+	DecisionModel    *DecisionModelInput `json:"decision_model,omitempty"`
+	ExpectedRevision string              `json:"expected_revision"`
+
+	// Hardening The hardening fields set at one scope.
+	Hardening *HardeningFields `json:"hardening,omitempty"`
+}
+
+// SecretRotation defines model for SecretRotation.
+type SecretRotation struct {
+	ExpectedSecretVersion int `json:"expected_secret_version"`
 }
 
 // SecurityEvent defines model for SecurityEvent.
 type SecurityEvent struct {
-	AgentId       string            `json:"agent_id"`
-	Algorithm     *string           `json:"algorithm,omitempty"`
-	ApplicationId string            `json:"application_id"`
-	Attributes    *map[string]any   `json:"attributes,omitempty"`
-	DeletedAt     *time.Time        `json:"deleted_at,omitempty"`
-	DeletedBy     *string           `json:"deleted_by,omitempty"`
-	EnvironmentId string            `json:"environment_id"`
-	Hook          *string           `json:"hook,omitempty"`
-	Id            string            `json:"id"`
-	Message       string            `json:"message"`
-	OccurredAt    time.Time         `json:"occurred_at"`
-	PolicyId      *string           `json:"policy_id,omitempty"`
-	PolicyVersion *int              `json:"policy_version,omitempty"`
-	Severity      string            `json:"severity"`
-	Type          SecurityEventType `json:"type"`
-}
+	// Action From the agent's action: block→blocked, log→logged, anything else or missing→unknown.
+	Action        *EventAction    `json:"action,omitempty"`
+	Agent         *EventAgentRef  `json:"agent,omitempty"`
+	AgentId       string          `json:"agent_id"`
+	Algorithm     *string         `json:"algorithm,omitempty"`
+	ApplicationId string          `json:"application_id"`
+	Attributes    *map[string]any `json:"attributes,omitempty"`
 
-// SecurityEventType defines model for SecurityEvent.Type.
-type SecurityEventType string
+	// Confidence Omitted when the agent sent a value outside 0..100
+	Confidence *int       `json:"confidence,omitempty"`
+	DeletedAt  *time.Time `json:"deleted_at,omitempty"`
+
+	// DeletedBy Who did something. Users that were deleted keep the email captured at the time.
+	DeletedBy     *Actor  `json:"deleted_by,omitempty"`
+	EnvironmentId string  `json:"environment_id"`
+	Hook          *string `json:"hook,omitempty"`
+	Id            string  `json:"id"`
+
+	// LatencyUs Omitted when missing or negative
+	LatencyUs     *int          `json:"latency_us,omitempty"`
+	Message       string        `json:"message"`
+	OccurredAt    time.Time     `json:"occurred_at"`
+	PolicyId      *string       `json:"policy_id,omitempty"`
+	PolicyVersion *int          `json:"policy_version,omitempty"`
+	Request       *EventRequest `json:"request,omitempty"`
+
+	// Severity Normalized at ingest and on read: fatal→critical, error→high, warning/warn→medium, notice→low, debug→info, anything else→unknown. The reported string is kept in attributes.reported_severity.
+	Severity EventSeverity `json:"severity"`
+	Type     EventType     `json:"type"`
+}
 
 // SecurityEventBatchItem defines model for SecurityEventBatchItem.
 type SecurityEventBatchItem struct {
@@ -1558,11 +2634,6 @@ type SecurityEventInput struct {
 	Severity      string          `json:"severity"`
 }
 
-// SecurityEventList defines model for SecurityEventList.
-type SecurityEventList struct {
-	Items []SecurityEvent `json:"items"`
-}
-
 // Session defines model for Session.
 type Session struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -1570,23 +2641,46 @@ type Session struct {
 	UserId    string    `json:"user_id"`
 }
 
-// SystemSetting defines model for SystemSetting.
-type SystemSetting struct {
-	Key       string         `json:"key"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	UpdatedBy *string        `json:"updated_by,omitempty"`
-	Value     map[string]any `json:"value"`
+// SettingField defines model for SettingField.
+type SettingField string
+
+// SettingSource defines model for SettingSource.
+type SettingSource string
+
+// SeverityCounts defines model for SeverityCounts.
+type SeverityCounts struct {
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+	Info     int `json:"info"`
+	Low      int `json:"low"`
+	Medium   int `json:"medium"`
+	Unknown  int `json:"unknown"`
 }
 
-// SystemSettingList defines model for SystemSettingList.
-type SystemSettingList struct {
-	Items []SystemSetting `json:"items"`
+// SystemSettings defines model for SystemSettings.
+type SystemSettings struct {
+	// AgentMinimumVersion Agents reporting an older version are flagged outdated
+	AgentMinimumVersion *string `json:"agent_minimum_version,omitempty"`
+
+	// PublicUrl Address agents use to reach the API; the console's agent setup shows it
+	PublicUrl *string    `json:"public_url,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+
+	// UpdatedBy Who did something. Users that were deleted keep the email captured at the time.
+	UpdatedBy *Actor `json:"updated_by,omitempty"`
 }
 
-// SystemSettingUpdate defines model for SystemSettingUpdate.
-type SystemSettingUpdate struct {
-	Value map[string]any `json:"value"`
+// SystemSettingsPatch A field may not be both set and cleared.
+type SystemSettingsPatch struct {
+	AgentMinimumVersion *string                     `json:"agent_minimum_version,omitempty"`
+	Clear               *[]SystemSettingsPatchClear `json:"clear,omitempty"`
+
+	// PublicUrl http or https, no user name or password
+	PublicUrl *string `json:"public_url,omitempty"`
 }
+
+// SystemSettingsPatchClear defines model for SystemSettingsPatch.Clear.
+type SystemSettingsPatchClear string
 
 // SystemVersion defines model for SystemVersion.
 type SystemVersion struct {
@@ -1597,150 +2691,135 @@ type SystemVersion struct {
 	Version   string `json:"version"`
 }
 
-// TrendPoint defines model for TrendPoint.
-type TrendPoint struct {
-	BucketStart time.Time `json:"bucket_start"`
-	Count       int       `json:"count"`
-}
+// TimeBucket defines model for TimeBucket.
+type TimeBucket string
 
 // User defines model for User.
 type User struct {
-	AllowedApplicationIds *[]string           `json:"allowed_application_ids,omitempty"`
-	CreatedAt             time.Time           `json:"created_at"`
-	DisabledAt            *time.Time          `json:"disabled_at,omitempty"`
-	Email                 openapi_types.Email `json:"email"`
-	Id                    string              `json:"id"`
-	Name                  string              `json:"name"`
-	Roles                 []UserRoles         `json:"roles"`
-	UpdatedAt             time.Time           `json:"updated_at"`
+	// Access Which applications the user may see. Admins always have `all` (the server sets it). `selected` with no ids means none.
+	Access     UserAccess `json:"access"`
+	CreatedAt  time.Time  `json:"created_at"`
+	DisabledAt *time.Time `json:"disabled_at,omitempty"`
+	Email      string     `json:"email"`
+	Id         string     `json:"id"`
+	Name       string     `json:"name"`
+	Roles      []Role     `json:"roles"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
-// UserRoles defines model for User.Roles.
-type UserRoles string
+// UserAccess Which applications the user may see. Admins always have `all` (the server sets it). `selected` with no ids means none.
+type UserAccess struct {
+	ApplicationIds []string       `json:"application_ids"`
+	Mode           UserAccessMode `json:"mode"`
+}
+
+// UserAccessMode defines model for UserAccess.Mode.
+type UserAccessMode string
 
 // UserCreate defines model for UserCreate.
 type UserCreate struct {
-	AllowedApplicationIds *[]string           `json:"allowed_application_ids,omitempty"`
-	Email                 openapi_types.Email `json:"email"`
-	Name                  string              `json:"name"`
-	Password              string              `json:"password"`
-	Roles                 []UserCreateRoles   `json:"roles"`
-}
+	// Access Which applications the user may see. Admins always have `all` (the server sets it). `selected` with no ids means none.
+	Access UserAccess          `json:"access"`
+	Email  openapi_types.Email `json:"email"`
+	Name   string              `json:"name"`
 
-// UserCreateRoles defines model for UserCreate.Roles.
-type UserCreateRoles string
+	// Password At least 8 characters and at most 72 bytes in UTF-8, used exactly as typed (never trimmed).
+	Password Password `json:"password"`
+	Roles    []Role   `json:"roles"`
+}
 
 // UserList defines model for UserList.
 type UserList struct {
 	Items []User `json:"items"`
 }
 
-// UserUpdate defines model for UserUpdate.
-type UserUpdate struct {
-	AllowedApplicationIds *[]string         `json:"allowed_application_ids,omitempty"`
-	Disabled              bool              `json:"disabled"`
-	Name                  string            `json:"name"`
-	Roles                 []UserUpdateRoles `json:"roles"`
+// UserPatch Only the fields sent change.
+type UserPatch struct {
+	// Access Which applications the user may see. Admins always have `all` (the server sets it). `selected` with no ids means none.
+	Access   *UserAccess `json:"access,omitempty"`
+	Disabled *bool       `json:"disabled,omitempty"`
+	Name     *string     `json:"name,omitempty"`
+	Roles    *[]Role     `json:"roles,omitempty"`
 }
 
-// UserUpdateRoles defines model for UserUpdate.Roles.
-type UserUpdateRoles string
+// VulnerabilitySeverity defines model for VulnerabilitySeverity.
+type VulnerabilitySeverity string
+
+// VulnerabilitySeverityView defines model for VulnerabilitySeverityView.
+type VulnerabilitySeverityView string
+
+// VulnerabilityView defines model for VulnerabilityView.
+type VulnerabilityView struct {
+	Cvss           *float64                  `json:"cvss,omitempty"`
+	FixedVersion   *string                   `json:"fixed_version,omitempty"`
+	Id             string                    `json:"id"`
+	KnownExploited bool                      `json:"known_exploited"`
+	Severity       VulnerabilitySeverityView `json:"severity"`
+}
+
+// Window defines model for Window.
+type Window struct {
+	Bucket *TimeBucket `json:"bucket,omitempty"`
+	From   time.Time   `json:"from"`
+	To     time.Time   `json:"to"`
+}
+
+// ActionQuery defines model for ActionQuery.
+type ActionQuery = []EventAction
 
 // AgentID defines model for AgentID.
 type AgentID = string
 
+// AlertRuleID defines model for AlertRuleID.
+type AlertRuleID = string
+
 // AppID defines model for AppID.
 type AppID = string
 
-// BaselineAgentID defines model for BaselineAgentID.
-type BaselineAgentID = string
+// ApplicationIDQuery defines model for ApplicationIDQuery.
+type ApplicationIDQuery = string
 
-// BaselineApplicationID defines model for BaselineApplicationID.
-type BaselineApplicationID = string
+// CountedLimit defines model for CountedLimit.
+type CountedLimit = int
 
-// BaselineCategory defines model for BaselineCategory.
-type BaselineCategory = string
+// Cursor defines model for Cursor.
+type Cursor = string
 
-// BaselineEnvironmentID defines model for BaselineEnvironmentID.
-type BaselineEnvironmentID = string
+// CursorLimit defines model for CursorLimit.
+type CursorLimit = int
 
-// BaselineLimit defines model for BaselineLimit.
-type BaselineLimit = int
+// EnvID defines model for EnvID.
+type EnvID = string
 
-// BaselineObservedAfter defines model for BaselineObservedAfter.
-type BaselineObservedAfter = time.Time
+// EnvironmentIDQuery defines model for EnvironmentIDQuery.
+type EnvironmentIDQuery = string
 
-// BaselineObservedBefore defines model for BaselineObservedBefore.
-type BaselineObservedBefore = time.Time
+// EventID defines model for EventID.
+type EventID = string
 
-// BaselineSeverity defines model for BaselineSeverity.
-type BaselineSeverity string
+// EventTypeQuery defines model for EventTypeQuery.
+type EventTypeQuery = []EventType
 
-// BaselineStatus defines model for BaselineStatus.
-type BaselineStatus string
+// From defines model for From.
+type From = time.Time
 
-// DependencyAgentID defines model for DependencyAgentID.
-type DependencyAgentID = string
-
-// DependencyApplicationID defines model for DependencyApplicationID.
-type DependencyApplicationID = string
-
-// DependencyEcosystem defines model for DependencyEcosystem.
-type DependencyEcosystem = string
-
-// DependencyLimit defines model for DependencyLimit.
-type DependencyLimit = int
-
-// DependencyName defines model for DependencyName.
-type DependencyName = string
-
-// DependencyObservedAfter defines model for DependencyObservedAfter.
-type DependencyObservedAfter = time.Time
-
-// DependencyObservedBefore defines model for DependencyObservedBefore.
-type DependencyObservedBefore = time.Time
-
-// VulnerabilitySeverity defines model for DependencyVulnerabilitySeverity.
-type VulnerabilitySeverity string
-
-// EnvironmentID defines model for EnvironmentID.
-type EnvironmentID = string
-
-// EventAgentID defines model for EventAgentID.
-type EventAgentID = string
-
-// EventApplicationID defines model for EventApplicationID.
-type EventApplicationID = string
-
-// EventEnvironmentID defines model for EventEnvironmentID.
-type EventEnvironmentID = string
-
-// EventHook defines model for EventHook.
-type EventHook = string
-
-// EventLimit defines model for EventLimit.
-type EventLimit = int
-
-// EventOccurredAfter defines model for EventOccurredAfter.
-type EventOccurredAfter = time.Time
-
-// EventOccurredBefore defines model for EventOccurredBefore.
-type EventOccurredBefore = time.Time
-
-// EventPolicyID defines model for EventPolicyID.
-type EventPolicyID = string
-
-// EventSeverity defines model for EventSeverity.
-type EventSeverity = string
-
-// EventType defines model for EventType.
-type EventType string
+// Offset defines model for Offset.
+type Offset = int
 
 // PolicyID defines model for PolicyID.
 type PolicyID = string
 
 // PolicyVersionNumber defines model for PolicyVersionNumber.
 type PolicyVersionNumber = int
+
+// SeverityQuery defines model for SeverityQuery.
+type SeverityQuery = []EventSeverity
+
+// To defines model for To.
+type To = time.Time
+
+// UserID defines model for UserID.
+type UserID = string
 
 // BadRequest Body of every error response.
 type BadRequest = Error
@@ -1768,8 +2847,19 @@ type Unavailable = Error
 
 // ListAgentsParams defines parameters for ListAgents.
 type ListAgentsParams struct {
-	ApplicationId *string `form:"application_id,omitempty" json:"application_id,omitempty"`
-	EnvironmentId *string `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+
+	// EnvironmentId Requires application_id
+	EnvironmentId *EnvironmentIDQuery   `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+	Status        *AgentStatus          `form:"status,omitempty" json:"status,omitempty"`
+	VersionStatus *[]AgentVersionStatus `form:"version_status,omitempty" json:"version_status,omitempty"`
+	PolicyStatus  *[]AgentPolicyStatus  `form:"policy_status,omitempty" json:"policy_status,omitempty"`
+	Ignored       *bool                 `form:"ignored,omitempty" json:"ignored,omitempty"`
+
+	// Q Matches hostname, alias or id
+	Q      *string       `form:"q,omitempty" json:"q,omitempty"`
+	Limit  *CountedLimit `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *Offset       `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // RegisterAgentParams defines parameters for RegisterAgent.
@@ -1792,44 +2882,93 @@ type GetAgentPolicyParams struct {
 
 // ListAlertDeliveriesParams defines parameters for ListAlertDeliveries.
 type ListAlertDeliveriesParams struct {
-	ApplicationId *string `form:"application_id,omitempty" json:"application_id,omitempty"`
+	ApplicationId *ApplicationIDQuery  `form:"application_id,omitempty" json:"application_id,omitempty"`
+	RuleId        *string              `form:"rule_id,omitempty" json:"rule_id,omitempty"`
+	Status        *AlertDeliveryStatus `form:"status,omitempty" json:"status,omitempty"`
+	Limit         *CursorLimit         `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor        *Cursor              `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // ListAlertRulesParams defines parameters for ListAlertRules.
 type ListAlertRulesParams struct {
-	ApplicationId *string `form:"application_id,omitempty" json:"application_id,omitempty"`
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
 }
 
 // GetObservabilityAnalyticsParams defines parameters for GetObservabilityAnalytics.
 type GetObservabilityAnalyticsParams struct {
-	ApplicationId *string `form:"application_id,omitempty" json:"application_id,omitempty"`
-	PolicyId      *string `form:"policy_id,omitempty" json:"policy_id,omitempty"`
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+
+	// EnvironmentId Requires application_id
+	EnvironmentId *EnvironmentIDQuery `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+
+	// From Inclusive lower bound
+	From *From `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Exclusive upper bound
+	To *To `form:"to,omitempty" json:"to,omitempty"`
 }
 
 // GetOverviewAnalyticsParams defines parameters for GetOverviewAnalytics.
 type GetOverviewAnalyticsParams struct {
-	ApplicationId *string `form:"application_id,omitempty" json:"application_id,omitempty"`
-	EnvironmentId *string `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+
+	// EnvironmentId Requires application_id
+	EnvironmentId *EnvironmentIDQuery `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+
+	// From Inclusive lower bound
+	From *From `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Exclusive upper bound
+	To     *To         `form:"to,omitempty" json:"to,omitempty"`
+	Bucket *TimeBucket `form:"bucket,omitempty" json:"bucket,omitempty"`
+}
+
+// ListAuditLogsParams defines parameters for ListAuditLogs.
+type ListAuditLogsParams struct {
+	ActorId *string `form:"actor_id,omitempty" json:"actor_id,omitempty"`
+	Action  *string `form:"action,omitempty" json:"action,omitempty"`
+
+	// Resource Resource id or type prefix
+	Resource *string `form:"resource,omitempty" json:"resource,omitempty"`
+
+	// From Inclusive lower bound
+	From *From `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Exclusive upper bound
+	To     *To          `form:"to,omitempty" json:"to,omitempty"`
+	Limit  *CursorLimit `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *Cursor      `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ExportAuditLogsParams defines parameters for ExportAuditLogs.
+type ExportAuditLogsParams struct {
+	ActorId *string `form:"actor_id,omitempty" json:"actor_id,omitempty"`
+	Action  *string `form:"action,omitempty" json:"action,omitempty"`
+
+	// Resource Resource id or type prefix
+	Resource *string `form:"resource,omitempty" json:"resource,omitempty"`
+
+	// From Inclusive lower bound
+	From *From `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Exclusive upper bound
+	To *To `form:"to,omitempty" json:"to,omitempty"`
 }
 
 // ListBaselineFindingsParams defines parameters for ListBaselineFindings.
 type ListBaselineFindingsParams struct {
-	ApplicationId  *BaselineApplicationID              `form:"application_id,omitempty" json:"application_id,omitempty"`
-	EnvironmentId  *BaselineEnvironmentID              `form:"environment_id,omitempty" json:"environment_id,omitempty"`
-	AgentId        *BaselineAgentID                    `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	Severity       *ListBaselineFindingsParamsSeverity `form:"severity,omitempty" json:"severity,omitempty"`
-	Status         *ListBaselineFindingsParamsStatus   `form:"status,omitempty" json:"status,omitempty"`
-	Category       *BaselineCategory                   `form:"category,omitempty" json:"category,omitempty"`
-	ObservedAfter  *BaselineObservedAfter              `form:"observed_after,omitempty" json:"observed_after,omitempty"`
-	ObservedBefore *BaselineObservedBefore             `form:"observed_before,omitempty" json:"observed_before,omitempty"`
-	Limit          *BaselineLimit                      `form:"limit,omitempty" json:"limit,omitempty"`
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+
+	// EnvironmentId Requires application_id
+	EnvironmentId *EnvironmentIDQuery `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+	Severity      *BaselineSeverity   `form:"severity,omitempty" json:"severity,omitempty"`
+	Status        *BaselineStatus     `form:"status,omitempty" json:"status,omitempty"`
+
+	// Q Matches title, check id or resource
+	Q      *string       `form:"q,omitempty" json:"q,omitempty"`
+	Limit  *CountedLimit `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *Offset       `form:"offset,omitempty" json:"offset,omitempty"`
 }
-
-// ListBaselineFindingsParamsSeverity defines parameters for ListBaselineFindings.
-type ListBaselineFindingsParamsSeverity string
-
-// ListBaselineFindingsParamsStatus defines parameters for ListBaselineFindings.
-type ListBaselineFindingsParamsStatus string
 
 // IngestBaselineFindingParams defines parameters for IngestBaselineFinding.
 type IngestBaselineFindingParams struct {
@@ -1839,18 +2978,20 @@ type IngestBaselineFindingParams struct {
 
 // ListDependenciesParams defines parameters for ListDependencies.
 type ListDependenciesParams struct {
-	ApplicationId         *DependencyApplicationID                     `form:"application_id,omitempty" json:"application_id,omitempty"`
-	AgentId               *DependencyAgentID                           `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	Name                  *DependencyName                              `form:"name,omitempty" json:"name,omitempty"`
-	Ecosystem             *DependencyEcosystem                         `form:"ecosystem,omitempty" json:"ecosystem,omitempty"`
-	VulnerabilitySeverity *ListDependenciesParamsVulnerabilitySeverity `form:"vulnerability_severity,omitempty" json:"vulnerability_severity,omitempty"`
-	ObservedAfter         *DependencyObservedAfter                     `form:"observed_after,omitempty" json:"observed_after,omitempty"`
-	ObservedBefore        *DependencyObservedBefore                    `form:"observed_before,omitempty" json:"observed_before,omitempty"`
-	Limit                 *DependencyLimit                             `form:"limit,omitempty" json:"limit,omitempty"`
-}
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
 
-// ListDependenciesParamsVulnerabilitySeverity defines parameters for ListDependencies.
-type ListDependenciesParamsVulnerabilitySeverity string
+	// EnvironmentId Requires application_id
+	EnvironmentId *EnvironmentIDQuery `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+
+	// Q Matches package name
+	Q              *string                `form:"q,omitempty" json:"q,omitempty"`
+	Ecosystem      *string                `form:"ecosystem,omitempty" json:"ecosystem,omitempty"`
+	MinSeverity    *VulnerabilitySeverity `form:"min_severity,omitempty" json:"min_severity,omitempty"`
+	Vulnerable     *bool                  `form:"vulnerable,omitempty" json:"vulnerable,omitempty"`
+	KnownExploited *bool                  `form:"known_exploited,omitempty" json:"known_exploited,omitempty"`
+	Limit          *CountedLimit          `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset         *Offset                `form:"offset,omitempty" json:"offset,omitempty"`
+}
 
 // IngestDependencyParams defines parameters for IngestDependency.
 type IngestDependencyParams struct {
@@ -1858,23 +2999,59 @@ type IngestDependencyParams struct {
 	XOhMyRaspAppSecret string `json:"X-OhMyRasp-App-Secret"`
 }
 
-// GetDependencySummaryParams defines parameters for GetDependencySummary.
-type GetDependencySummaryParams struct {
-	ApplicationId *DependencyApplicationID `form:"application_id,omitempty" json:"application_id,omitempty"`
-	AgentId       *DependencyAgentID       `form:"agent_id,omitempty" json:"agent_id,omitempty"`
+// ExportDependenciesParams defines parameters for ExportDependencies.
+type ExportDependenciesParams struct {
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+
+	// EnvironmentId Requires application_id
+	EnvironmentId  *EnvironmentIDQuery    `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+	Q              *string                `form:"q,omitempty" json:"q,omitempty"`
+	Ecosystem      *string                `form:"ecosystem,omitempty" json:"ecosystem,omitempty"`
+	MinSeverity    *VulnerabilitySeverity `form:"min_severity,omitempty" json:"min_severity,omitempty"`
+	Vulnerable     *bool                  `form:"vulnerable,omitempty" json:"vulnerable,omitempty"`
+	KnownExploited *bool                  `form:"known_exploited,omitempty" json:"known_exploited,omitempty"`
 }
 
-// ListAttackEventsParams defines parameters for ListAttackEvents.
-type ListAttackEventsParams struct {
-	ApplicationId  *EventApplicationID  `form:"application_id,omitempty" json:"application_id,omitempty"`
-	EnvironmentId  *EventEnvironmentID  `form:"environment_id,omitempty" json:"environment_id,omitempty"`
-	AgentId        *EventAgentID        `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId       *EventPolicyID       `form:"policy_id,omitempty" json:"policy_id,omitempty"`
-	Severity       *EventSeverity       `form:"severity,omitempty" json:"severity,omitempty"`
-	Hook           *EventHook           `form:"hook,omitempty" json:"hook,omitempty"`
-	OccurredAfter  *EventOccurredAfter  `form:"occurred_after,omitempty" json:"occurred_after,omitempty"`
-	OccurredBefore *EventOccurredBefore `form:"occurred_before,omitempty" json:"occurred_before,omitempty"`
-	Limit          *EventLimit          `form:"limit,omitempty" json:"limit,omitempty"`
+// GetDependencySummaryParams defines parameters for GetDependencySummary.
+type GetDependencySummaryParams struct {
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+
+	// EnvironmentId Requires application_id
+	EnvironmentId  *EnvironmentIDQuery    `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+	Q              *string                `form:"q,omitempty" json:"q,omitempty"`
+	Ecosystem      *string                `form:"ecosystem,omitempty" json:"ecosystem,omitempty"`
+	MinSeverity    *VulnerabilitySeverity `form:"min_severity,omitempty" json:"min_severity,omitempty"`
+	Vulnerable     *bool                  `form:"vulnerable,omitempty" json:"vulnerable,omitempty"`
+	KnownExploited *bool                  `form:"known_exploited,omitempty" json:"known_exploited,omitempty"`
+}
+
+// ListEventsParams defines parameters for ListEvents.
+type ListEventsParams struct {
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+
+	// EnvironmentId Requires application_id
+	EnvironmentId *EnvironmentIDQuery `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+	Type          *EventTypeQuery     `form:"type,omitempty" json:"type,omitempty"`
+	Severity      *SeverityQuery      `form:"severity,omitempty" json:"severity,omitempty"`
+	Action        *ActionQuery        `form:"action,omitempty" json:"action,omitempty"`
+	Hook          *string             `form:"hook,omitempty" json:"hook,omitempty"`
+	Algorithm     *string             `form:"algorithm,omitempty" json:"algorithm,omitempty"`
+	AgentId       *string             `form:"agent_id,omitempty" json:"agent_id,omitempty"`
+	PolicyId      *string             `form:"policy_id,omitempty" json:"policy_id,omitempty"`
+
+	// Q Matches message or request URI
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// From Inclusive lower bound
+	From *From `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Exclusive upper bound
+	To *To `form:"to,omitempty" json:"to,omitempty"`
+
+	// Deleted true lists the recycle bin
+	Deleted *bool        `form:"deleted,omitempty" json:"deleted,omitempty"`
+	Limit   *CursorLimit `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor  *Cursor      `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // IngestAttackEventParams defines parameters for IngestAttackEvent.
@@ -1889,36 +3066,10 @@ type IngestEventBatchParams struct {
 	XOhMyRaspAppSecret string `json:"X-OhMyRasp-App-Secret"`
 }
 
-// ListCrashEventsParams defines parameters for ListCrashEvents.
-type ListCrashEventsParams struct {
-	ApplicationId  *EventApplicationID  `form:"application_id,omitempty" json:"application_id,omitempty"`
-	EnvironmentId  *EventEnvironmentID  `form:"environment_id,omitempty" json:"environment_id,omitempty"`
-	AgentId        *EventAgentID        `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId       *EventPolicyID       `form:"policy_id,omitempty" json:"policy_id,omitempty"`
-	Severity       *EventSeverity       `form:"severity,omitempty" json:"severity,omitempty"`
-	Hook           *EventHook           `form:"hook,omitempty" json:"hook,omitempty"`
-	OccurredAfter  *EventOccurredAfter  `form:"occurred_after,omitempty" json:"occurred_after,omitempty"`
-	OccurredBefore *EventOccurredBefore `form:"occurred_before,omitempty" json:"occurred_before,omitempty"`
-	Limit          *EventLimit          `form:"limit,omitempty" json:"limit,omitempty"`
-}
-
 // IngestCrashEventParams defines parameters for IngestCrashEvent.
 type IngestCrashEventParams struct {
 	XOhMyRaspAppID     string `json:"X-OhMyRasp-App-ID"`
 	XOhMyRaspAppSecret string `json:"X-OhMyRasp-App-Secret"`
-}
-
-// ListErrorEventsParams defines parameters for ListErrorEvents.
-type ListErrorEventsParams struct {
-	ApplicationId  *EventApplicationID  `form:"application_id,omitempty" json:"application_id,omitempty"`
-	EnvironmentId  *EventEnvironmentID  `form:"environment_id,omitempty" json:"environment_id,omitempty"`
-	AgentId        *EventAgentID        `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId       *EventPolicyID       `form:"policy_id,omitempty" json:"policy_id,omitempty"`
-	Severity       *EventSeverity       `form:"severity,omitempty" json:"severity,omitempty"`
-	Hook           *EventHook           `form:"hook,omitempty" json:"hook,omitempty"`
-	OccurredAfter  *EventOccurredAfter  `form:"occurred_after,omitempty" json:"occurred_after,omitempty"`
-	OccurredBefore *EventOccurredBefore `form:"occurred_before,omitempty" json:"occurred_before,omitempty"`
-	Limit          *EventLimit          `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // IngestErrorEventParams defines parameters for IngestErrorEvent.
@@ -1927,17 +3078,27 @@ type IngestErrorEventParams struct {
 	XOhMyRaspAppSecret string `json:"X-OhMyRasp-App-Secret"`
 }
 
-// ListHookEventsParams defines parameters for ListHookEvents.
-type ListHookEventsParams struct {
-	ApplicationId  *EventApplicationID  `form:"application_id,omitempty" json:"application_id,omitempty"`
-	EnvironmentId  *EventEnvironmentID  `form:"environment_id,omitempty" json:"environment_id,omitempty"`
-	AgentId        *EventAgentID        `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId       *EventPolicyID       `form:"policy_id,omitempty" json:"policy_id,omitempty"`
-	Severity       *EventSeverity       `form:"severity,omitempty" json:"severity,omitempty"`
-	Hook           *EventHook           `form:"hook,omitempty" json:"hook,omitempty"`
-	OccurredAfter  *EventOccurredAfter  `form:"occurred_after,omitempty" json:"occurred_after,omitempty"`
-	OccurredBefore *EventOccurredBefore `form:"occurred_before,omitempty" json:"occurred_before,omitempty"`
-	Limit          *EventLimit          `form:"limit,omitempty" json:"limit,omitempty"`
+// GetEventFacetsParams defines parameters for GetEventFacets.
+type GetEventFacetsParams struct {
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+
+	// EnvironmentId Requires application_id
+	EnvironmentId *EnvironmentIDQuery `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+	Type          *EventTypeQuery     `form:"type,omitempty" json:"type,omitempty"`
+	Severity      *SeverityQuery      `form:"severity,omitempty" json:"severity,omitempty"`
+	Action        *ActionQuery        `form:"action,omitempty" json:"action,omitempty"`
+	Hook          *string             `form:"hook,omitempty" json:"hook,omitempty"`
+	Algorithm     *string             `form:"algorithm,omitempty" json:"algorithm,omitempty"`
+	AgentId       *string             `form:"agent_id,omitempty" json:"agent_id,omitempty"`
+	PolicyId      *string             `form:"policy_id,omitempty" json:"policy_id,omitempty"`
+	Q             *string             `form:"q,omitempty" json:"q,omitempty"`
+
+	// From Inclusive lower bound
+	From *From `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Exclusive upper bound
+	To      *To   `form:"to,omitempty" json:"to,omitempty"`
+	Deleted *bool `form:"deleted,omitempty" json:"deleted,omitempty"`
 }
 
 // IngestHookEventParams defines parameters for IngestHookEvent.
@@ -1946,41 +3107,32 @@ type IngestHookEventParams struct {
 	XOhMyRaspAppSecret string `json:"X-OhMyRasp-App-Secret"`
 }
 
-// ListPerformanceEventsParams defines parameters for ListPerformanceEvents.
-type ListPerformanceEventsParams struct {
-	ApplicationId  *EventApplicationID  `form:"application_id,omitempty" json:"application_id,omitempty"`
-	EnvironmentId  *EventEnvironmentID  `form:"environment_id,omitempty" json:"environment_id,omitempty"`
-	AgentId        *EventAgentID        `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId       *EventPolicyID       `form:"policy_id,omitempty" json:"policy_id,omitempty"`
-	Severity       *EventSeverity       `form:"severity,omitempty" json:"severity,omitempty"`
-	Hook           *EventHook           `form:"hook,omitempty" json:"hook,omitempty"`
-	OccurredAfter  *EventOccurredAfter  `form:"occurred_after,omitempty" json:"occurred_after,omitempty"`
-	OccurredBefore *EventOccurredBefore `form:"occurred_before,omitempty" json:"occurred_before,omitempty"`
-	Limit          *EventLimit          `form:"limit,omitempty" json:"limit,omitempty"`
-}
-
 // IngestPerformanceEventParams defines parameters for IngestPerformanceEvent.
 type IngestPerformanceEventParams struct {
 	XOhMyRaspAppID     string `json:"X-OhMyRasp-App-ID"`
 	XOhMyRaspAppSecret string `json:"X-OhMyRasp-App-Secret"`
 }
 
-// ListDeletedEventsParams defines parameters for ListDeletedEvents.
-type ListDeletedEventsParams struct {
-	Type           *ListDeletedEventsParamsType `form:"type,omitempty" json:"type,omitempty"`
-	ApplicationId  *EventApplicationID          `form:"application_id,omitempty" json:"application_id,omitempty"`
-	EnvironmentId  *EventEnvironmentID          `form:"environment_id,omitempty" json:"environment_id,omitempty"`
-	AgentId        *EventAgentID                `form:"agent_id,omitempty" json:"agent_id,omitempty"`
-	PolicyId       *EventPolicyID               `form:"policy_id,omitempty" json:"policy_id,omitempty"`
-	Severity       *EventSeverity               `form:"severity,omitempty" json:"severity,omitempty"`
-	Hook           *EventHook                   `form:"hook,omitempty" json:"hook,omitempty"`
-	OccurredAfter  *EventOccurredAfter          `form:"occurred_after,omitempty" json:"occurred_after,omitempty"`
-	OccurredBefore *EventOccurredBefore         `form:"occurred_before,omitempty" json:"occurred_before,omitempty"`
-	Limit          *EventLimit                  `form:"limit,omitempty" json:"limit,omitempty"`
+// ListPoliciesParams defines parameters for ListPolicies.
+type ListPoliciesParams struct {
+	Archived *bool `form:"archived,omitempty" json:"archived,omitempty"`
 }
 
-// ListDeletedEventsParamsType defines parameters for ListDeletedEvents.
-type ListDeletedEventsParamsType string
+// ListPolicyAssignmentsParams defines parameters for ListPolicyAssignments.
+type ListPolicyAssignmentsParams struct {
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+}
+
+// ListPolicyAssignmentHistoryParams defines parameters for ListPolicyAssignmentHistory.
+type ListPolicyAssignmentHistoryParams struct {
+	ScopeKind     ScopeKind           `form:"scope_kind" json:"scope_kind"`
+	ApplicationId *ApplicationIDQuery `form:"application_id,omitempty" json:"application_id,omitempty"`
+
+	// EnvironmentId Requires application_id
+	EnvironmentId *EnvironmentIDQuery `form:"environment_id,omitempty" json:"environment_id,omitempty"`
+	Limit         *CursorLimit        `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor        *Cursor             `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
 
 // IngestRuleOverheadParams defines parameters for IngestRuleOverhead.
 type IngestRuleOverheadParams struct {
@@ -1990,49 +3142,56 @@ type IngestRuleOverheadParams struct {
 
 // ListUsersParams defines parameters for ListUsers.
 type ListUsersParams struct {
-	Search *string                `form:"search,omitempty" json:"search,omitempty"`
-	Role   *ListUsersParamsRole   `form:"role,omitempty" json:"role,omitempty"`
+	// Q Matches name or email
+	Q      *string                `form:"q,omitempty" json:"q,omitempty"`
+	Role   *Role                  `form:"role,omitempty" json:"role,omitempty"`
 	Status *ListUsersParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 }
-
-// ListUsersParamsRole defines parameters for ListUsers.
-type ListUsersParamsRole string
 
 // ListUsersParamsStatus defines parameters for ListUsers.
 type ListUsersParamsStatus string
 
 // DeleteAgentsJSONRequestBody defines body for DeleteAgents for application/json ContentType.
-type DeleteAgentsJSONRequestBody = AgentBatchOperationRequest
+type DeleteAgentsJSONRequestBody = IdList
 
 // RegisterAgentJSONRequestBody defines body for RegisterAgent for application/json ContentType.
 type RegisterAgentJSONRequestBody = AgentRegistration
 
-// UpdateAgentAliasJSONRequestBody defines body for UpdateAgentAlias for application/json ContentType.
-type UpdateAgentAliasJSONRequestBody = AgentAliasUpdate
+// UpdateAgentJSONRequestBody defines body for UpdateAgent for application/json ContentType.
+type UpdateAgentJSONRequestBody = AgentPatch
 
 // HeartbeatAgentJSONRequestBody defines body for HeartbeatAgent for application/json ContentType.
 type HeartbeatAgentJSONRequestBody = AgentHeartbeat
 
-// SetAgentIgnoredJSONRequestBody defines body for SetAgentIgnored for application/json ContentType.
-type SetAgentIgnoredJSONRequestBody = AgentIgnoreUpdate
-
 // CreateAlertRuleJSONRequestBody defines body for CreateAlertRule for application/json ContentType.
-type CreateAlertRuleJSONRequestBody = AlertRuleInput
+type CreateAlertRuleJSONRequestBody = AlertRuleCreate
+
+// TestAlertTargetJSONRequestBody defines body for TestAlertTarget for application/json ContentType.
+type TestAlertTargetJSONRequestBody = AlertTargetTest
 
 // UpdateAlertRuleJSONRequestBody defines body for UpdateAlertRule for application/json ContentType.
-type UpdateAlertRuleJSONRequestBody = AlertRuleInput
+type UpdateAlertRuleJSONRequestBody = AlertRulePatch
 
 // CreateApplicationJSONRequestBody defines body for CreateApplication for application/json ContentType.
-type CreateApplicationJSONRequestBody = ApplicationInput
+type CreateApplicationJSONRequestBody = ApplicationCreate
+
+// UpdateApplicationJSONRequestBody defines body for UpdateApplication for application/json ContentType.
+type UpdateApplicationJSONRequestBody = ApplicationPatch
 
 // CreateEnvironmentJSONRequestBody defines body for CreateEnvironment for application/json ContentType.
-type CreateEnvironmentJSONRequestBody = EnvironmentInput
+type CreateEnvironmentJSONRequestBody = EnvironmentCreate
 
-// UpdateEnvironmentSettingJSONRequestBody defines body for UpdateEnvironmentSetting for application/json ContentType.
-type UpdateEnvironmentSettingJSONRequestBody = ApplicationSettingUpdate
+// UpdateEnvironmentJSONRequestBody defines body for UpdateEnvironment for application/json ContentType.
+type UpdateEnvironmentJSONRequestBody = EnvironmentPatch
 
-// UpdateApplicationSettingJSONRequestBody defines body for UpdateApplicationSetting for application/json ContentType.
-type UpdateApplicationSettingJSONRequestBody = ApplicationSettingUpdate
+// UpdateEnvironmentSettingsJSONRequestBody defines body for UpdateEnvironmentSettings for application/json ContentType.
+type UpdateEnvironmentSettingsJSONRequestBody = ScopeSettingsPatch
+
+// RotateApplicationSecretJSONRequestBody defines body for RotateApplicationSecret for application/json ContentType.
+type RotateApplicationSecretJSONRequestBody = SecretRotation
+
+// UpdateApplicationSettingsJSONRequestBody defines body for UpdateApplicationSettings for application/json ContentType.
+type UpdateApplicationSettingsJSONRequestBody = ScopeSettingsPatch
 
 // LoginJSONRequestBody defines body for Login for application/json ContentType.
 type LoginJSONRequestBody = LoginRequest
@@ -2062,22 +3221,25 @@ type IngestHookEventJSONRequestBody = SecurityEventInput
 type IngestPerformanceEventJSONRequestBody = SecurityEventInput
 
 // DeleteEventsJSONRequestBody defines body for DeleteEvents for application/json ContentType.
-type DeleteEventsJSONRequestBody = EventRecycleBinAction
+type DeleteEventsJSONRequestBody = IdList
 
 // PurgeEventsJSONRequestBody defines body for PurgeEvents for application/json ContentType.
-type PurgeEventsJSONRequestBody = EventRecycleBinAction
+type PurgeEventsJSONRequestBody = IdList
 
 // RestoreEventsJSONRequestBody defines body for RestoreEvents for application/json ContentType.
-type RestoreEventsJSONRequestBody = EventRecycleBinAction
+type RestoreEventsJSONRequestBody = IdList
 
 // ExportEventCaseJSONRequestBody defines body for ExportEventCase for application/json ContentType.
 type ExportEventCaseJSONRequestBody = EventCaseExportRequest
 
 // CleanupOperationalDataJSONRequestBody defines body for CleanupOperationalData for application/json ContentType.
-type CleanupOperationalDataJSONRequestBody = MaintenanceCleanupRequest
+type CleanupOperationalDataJSONRequestBody = CleanupRequest
+
+// ChangeOwnPasswordJSONRequestBody defines body for ChangeOwnPassword for application/json ContentType.
+type ChangeOwnPasswordJSONRequestBody = OwnPasswordChange
 
 // CreatePolicyJSONRequestBody defines body for CreatePolicy for application/json ContentType.
-type CreatePolicyJSONRequestBody = PolicySetInput
+type CreatePolicyJSONRequestBody = PolicyCreate
 
 // TestPolicyRuleJSONRequestBody defines body for TestPolicyRule for application/json ContentType.
 type TestPolicyRuleJSONRequestBody = RuleTestInput
@@ -2085,17 +3247,20 @@ type TestPolicyRuleJSONRequestBody = RuleTestInput
 // ValidatePolicyRulesJSONRequestBody defines body for ValidatePolicyRules for application/json ContentType.
 type ValidatePolicyRulesJSONRequestBody = RuleListInput
 
-// RolloutPolicyJSONRequestBody defines body for RolloutPolicy for application/json ContentType.
-type RolloutPolicyJSONRequestBody = PolicyRolloutInput
+// UpdatePolicyJSONRequestBody defines body for UpdatePolicy for application/json ContentType.
+type UpdatePolicyJSONRequestBody = PolicyPatch
 
 // CreatePolicyVersionJSONRequestBody defines body for CreatePolicyVersion for application/json ContentType.
-type CreatePolicyVersionJSONRequestBody = PolicyVersionInput
+type CreatePolicyVersionJSONRequestBody = PolicyVersionCreate
 
-// UpdatePolicyVersionRulesJSONRequestBody defines body for UpdatePolicyVersionRules for application/json ContentType.
-type UpdatePolicyVersionRulesJSONRequestBody = PolicyVersionInput
+// CreatePolicyAssignmentJSONRequestBody defines body for CreatePolicyAssignment for application/json ContentType.
+type CreatePolicyAssignmentJSONRequestBody = PolicyAssignmentChange
 
-// UpdateSystemSettingJSONRequestBody defines body for UpdateSystemSetting for application/json ContentType.
-type UpdateSystemSettingJSONRequestBody = SystemSettingUpdate
+// PreviewPolicyAssignmentJSONRequestBody defines body for PreviewPolicyAssignment for application/json ContentType.
+type PreviewPolicyAssignmentJSONRequestBody = PolicyAssignmentDraft
+
+// UpdateSystemSettingsJSONRequestBody defines body for UpdateSystemSettings for application/json ContentType.
+type UpdateSystemSettingsJSONRequestBody = SystemSettingsPatch
 
 // IngestRuleOverheadJSONRequestBody defines body for IngestRuleOverhead for application/json ContentType.
 type IngestRuleOverheadJSONRequestBody = RuleOverheadTelemetryRequest
@@ -2104,7 +3269,10 @@ type IngestRuleOverheadJSONRequestBody = RuleOverheadTelemetryRequest
 type CreateUserJSONRequestBody = UserCreate
 
 // UpdateUserJSONRequestBody defines body for UpdateUser for application/json ContentType.
-type UpdateUserJSONRequestBody = UserUpdate
+type UpdateUserJSONRequestBody = UserPatch
+
+// ResetUserPasswordJSONRequestBody defines body for ResetUserPassword for application/json ContentType.
+type ResetUserPasswordJSONRequestBody = PasswordReset
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -2121,14 +3289,14 @@ type ServerInterface interface {
 	// (DELETE /api/v1/agents/{agentID})
 	DeleteAgent(w http.ResponseWriter, r *http.Request, agentID AgentID)
 
-	// (PUT /api/v1/agents/{agentID}/alias)
-	UpdateAgentAlias(w http.ResponseWriter, r *http.Request, agentID AgentID)
+	// (GET /api/v1/agents/{agentID})
+	GetAgent(w http.ResponseWriter, r *http.Request, agentID AgentID)
+
+	// (PATCH /api/v1/agents/{agentID})
+	UpdateAgent(w http.ResponseWriter, r *http.Request, agentID AgentID)
 
 	// (POST /api/v1/agents/{agentID}/heartbeat)
 	HeartbeatAgent(w http.ResponseWriter, r *http.Request, agentID AgentID, params HeartbeatAgentParams)
-
-	// (POST /api/v1/agents/{agentID}/ignore)
-	SetAgentIgnored(w http.ResponseWriter, r *http.Request, agentID AgentID)
 
 	// (GET /api/v1/agents/{agentID}/policy)
 	GetAgentPolicy(w http.ResponseWriter, r *http.Request, agentID AgentID, params GetAgentPolicyParams)
@@ -2142,8 +3310,17 @@ type ServerInterface interface {
 	// (POST /api/v1/alert-rules)
 	CreateAlertRule(w http.ResponseWriter, r *http.Request)
 
-	// (PUT /api/v1/alert-rules/{alertRuleID})
-	UpdateAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID string)
+	// (POST /api/v1/alert-rules/test)
+	TestAlertTarget(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /api/v1/alert-rules/{alertRuleID})
+	DeleteAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID AlertRuleID)
+
+	// (GET /api/v1/alert-rules/{alertRuleID})
+	GetAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID AlertRuleID)
+
+	// (PATCH /api/v1/alert-rules/{alertRuleID})
+	UpdateAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID AlertRuleID)
 
 	// (GET /api/v1/analytics/observability)
 	GetObservabilityAnalytics(w http.ResponseWriter, r *http.Request, params GetObservabilityAnalyticsParams)
@@ -2157,38 +3334,44 @@ type ServerInterface interface {
 	// (POST /api/v1/applications)
 	CreateApplication(w http.ResponseWriter, r *http.Request)
 
-	// (GET /api/v1/applications/export)
-	ExportApplications(w http.ResponseWriter, r *http.Request)
-
 	// (DELETE /api/v1/applications/{appID})
 	DeleteApplication(w http.ResponseWriter, r *http.Request, appID AppID)
+
+	// (GET /api/v1/applications/{appID})
+	GetApplication(w http.ResponseWriter, r *http.Request, appID AppID)
+
+	// (PATCH /api/v1/applications/{appID})
+	UpdateApplication(w http.ResponseWriter, r *http.Request, appID AppID)
 
 	// (POST /api/v1/applications/{appID}/environments)
 	CreateEnvironment(w http.ResponseWriter, r *http.Request, appID AppID)
 
+	// (DELETE /api/v1/applications/{appID}/environments/{envID})
+	DeleteEnvironment(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID)
+
+	// (PATCH /api/v1/applications/{appID}/environments/{envID})
+	UpdateEnvironment(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID)
+
 	// (GET /api/v1/applications/{appID}/environments/{envID}/settings)
-	ListEnvironmentSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID)
+	GetEnvironmentSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID)
 
-	// (PUT /api/v1/applications/{appID}/environments/{envID}/settings)
-	UpdateEnvironmentSetting(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID)
-
-	// (DELETE /api/v1/applications/{appID}/environments/{envID}/settings/{key})
-	DeleteEnvironmentSetting(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID, key string)
+	// (PATCH /api/v1/applications/{appID}/environments/{envID}/settings)
+	UpdateEnvironmentSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID)
 
 	// (POST /api/v1/applications/{appID}/secret/rotate)
 	RotateApplicationSecret(w http.ResponseWriter, r *http.Request, appID AppID)
 
 	// (GET /api/v1/applications/{appID}/settings)
-	ListApplicationSettings(w http.ResponseWriter, r *http.Request, appID AppID)
+	GetApplicationSettings(w http.ResponseWriter, r *http.Request, appID AppID)
 
-	// (PUT /api/v1/applications/{appID}/settings)
-	UpdateApplicationSetting(w http.ResponseWriter, r *http.Request, appID AppID)
-
-	// (DELETE /api/v1/applications/{appID}/settings/{key})
-	DeleteApplicationSetting(w http.ResponseWriter, r *http.Request, appID AppID, key string)
+	// (PATCH /api/v1/applications/{appID}/settings)
+	UpdateApplicationSettings(w http.ResponseWriter, r *http.Request, appID AppID)
 
 	// (GET /api/v1/audit-logs)
-	ListAuditLogs(w http.ResponseWriter, r *http.Request)
+	ListAuditLogs(w http.ResponseWriter, r *http.Request, params ListAuditLogsParams)
+
+	// (GET /api/v1/audit-logs/export)
+	ExportAuditLogs(w http.ResponseWriter, r *http.Request, params ExportAuditLogsParams)
 
 	// (POST /api/v1/auth/login)
 	Login(w http.ResponseWriter, r *http.Request)
@@ -2209,13 +3392,13 @@ type ServerInterface interface {
 	IngestDependency(w http.ResponseWriter, r *http.Request, params IngestDependencyParams)
 
 	// (GET /api/v1/dependencies/export)
-	ExportDependencies(w http.ResponseWriter, r *http.Request)
+	ExportDependencies(w http.ResponseWriter, r *http.Request, params ExportDependenciesParams)
 
 	// (GET /api/v1/dependencies/summary)
 	GetDependencySummary(w http.ResponseWriter, r *http.Request, params GetDependencySummaryParams)
 
-	// (GET /api/v1/events/attack)
-	ListAttackEvents(w http.ResponseWriter, r *http.Request, params ListAttackEventsParams)
+	// (GET /api/v1/events)
+	ListEvents(w http.ResponseWriter, r *http.Request, params ListEventsParams)
 
 	// (POST /api/v1/events/attack)
 	IngestAttackEvent(w http.ResponseWriter, r *http.Request, params IngestAttackEventParams)
@@ -2223,32 +3406,20 @@ type ServerInterface interface {
 	// (POST /api/v1/events/batch)
 	IngestEventBatch(w http.ResponseWriter, r *http.Request, params IngestEventBatchParams)
 
-	// (GET /api/v1/events/crash)
-	ListCrashEvents(w http.ResponseWriter, r *http.Request, params ListCrashEventsParams)
-
 	// (POST /api/v1/events/crash)
 	IngestCrashEvent(w http.ResponseWriter, r *http.Request, params IngestCrashEventParams)
-
-	// (GET /api/v1/events/error)
-	ListErrorEvents(w http.ResponseWriter, r *http.Request, params ListErrorEventsParams)
 
 	// (POST /api/v1/events/error)
 	IngestErrorEvent(w http.ResponseWriter, r *http.Request, params IngestErrorEventParams)
 
-	// (GET /api/v1/events/hook)
-	ListHookEvents(w http.ResponseWriter, r *http.Request, params ListHookEventsParams)
+	// (GET /api/v1/events/facets)
+	GetEventFacets(w http.ResponseWriter, r *http.Request, params GetEventFacetsParams)
 
 	// (POST /api/v1/events/hook)
 	IngestHookEvent(w http.ResponseWriter, r *http.Request, params IngestHookEventParams)
 
-	// (GET /api/v1/events/performance)
-	ListPerformanceEvents(w http.ResponseWriter, r *http.Request, params ListPerformanceEventsParams)
-
 	// (POST /api/v1/events/performance)
 	IngestPerformanceEvent(w http.ResponseWriter, r *http.Request, params IngestPerformanceEventParams)
-
-	// (GET /api/v1/events/recycle-bin)
-	ListDeletedEvents(w http.ResponseWriter, r *http.Request, params ListDeletedEventsParams)
 
 	// (POST /api/v1/events/recycle-bin/delete)
 	DeleteEvents(w http.ResponseWriter, r *http.Request)
@@ -2259,8 +3430,11 @@ type ServerInterface interface {
 	// (POST /api/v1/events/recycle-bin/restore)
 	RestoreEvents(w http.ResponseWriter, r *http.Request)
 
-	// (POST /api/v1/events/{event_id}/export-case)
-	ExportEventCase(w http.ResponseWriter, r *http.Request, eventId string)
+	// (GET /api/v1/events/{eventID})
+	GetEvent(w http.ResponseWriter, r *http.Request, eventID EventID)
+
+	// (POST /api/v1/events/{eventID}/export-case)
+	ExportEventCase(w http.ResponseWriter, r *http.Request, eventID EventID)
 
 	// (POST /api/v1/maintenance/cleanup)
 	CleanupOperationalData(w http.ResponseWriter, r *http.Request)
@@ -2268,8 +3442,11 @@ type ServerInterface interface {
 	// (GET /api/v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
 
+	// (POST /api/v1/me/password)
+	ChangeOwnPassword(w http.ResponseWriter, r *http.Request)
+
 	// (GET /api/v1/policies)
-	ListPolicies(w http.ResponseWriter, r *http.Request)
+	ListPolicies(w http.ResponseWriter, r *http.Request, params ListPoliciesParams)
 
 	// (POST /api/v1/policies)
 	CreatePolicy(w http.ResponseWriter, r *http.Request)
@@ -2283,29 +3460,38 @@ type ServerInterface interface {
 	// (POST /api/v1/policies/validate)
 	ValidatePolicyRules(w http.ResponseWriter, r *http.Request)
 
+	// (GET /api/v1/policies/{policyID})
+	GetPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID)
+
+	// (PATCH /api/v1/policies/{policyID})
+	UpdatePolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID)
+
 	// (POST /api/v1/policies/{policyID}/restore-default)
-	RestoreDefaultPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID)
-
-	// (POST /api/v1/policies/{policyID}/rollback)
-	RollbackPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID)
-
-	// (POST /api/v1/policies/{policyID}/rollout)
-	RolloutPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID)
+	RestorePolicyDefaults(w http.ResponseWriter, r *http.Request, policyID PolicyID)
 
 	// (POST /api/v1/policies/{policyID}/versions)
 	CreatePolicyVersion(w http.ResponseWriter, r *http.Request, policyID PolicyID)
 
-	// (PUT /api/v1/policies/{policyID}/versions/{version}/rules)
-	UpdatePolicyVersionRules(w http.ResponseWriter, r *http.Request, policyID PolicyID, version PolicyVersionNumber)
+	// (GET /api/v1/policies/{policyID}/versions/{version})
+	GetPolicyVersion(w http.ResponseWriter, r *http.Request, policyID PolicyID, version PolicyVersionNumber)
+
+	// (GET /api/v1/policy-assignments)
+	ListPolicyAssignments(w http.ResponseWriter, r *http.Request, params ListPolicyAssignmentsParams)
+
+	// (POST /api/v1/policy-assignments)
+	CreatePolicyAssignment(w http.ResponseWriter, r *http.Request)
+
+	// (GET /api/v1/policy-assignments/history)
+	ListPolicyAssignmentHistory(w http.ResponseWriter, r *http.Request, params ListPolicyAssignmentHistoryParams)
+
+	// (POST /api/v1/policy-assignments/preview)
+	PreviewPolicyAssignment(w http.ResponseWriter, r *http.Request)
 
 	// (GET /api/v1/system-settings)
-	ListSystemSettings(w http.ResponseWriter, r *http.Request)
+	GetSystemSettings(w http.ResponseWriter, r *http.Request)
 
-	// (PUT /api/v1/system-settings/{key})
-	UpdateSystemSetting(w http.ResponseWriter, r *http.Request, key string)
-
-	// (GET /api/v1/system/edition)
-	GetSystemEdition(w http.ResponseWriter, r *http.Request)
+	// (PATCH /api/v1/system-settings)
+	UpdateSystemSettings(w http.ResponseWriter, r *http.Request)
 
 	// (GET /api/v1/system/version)
 	GetSystemVersion(w http.ResponseWriter, r *http.Request)
@@ -2319,8 +3505,14 @@ type ServerInterface interface {
 	// (POST /api/v1/users)
 	CreateUser(w http.ResponseWriter, r *http.Request)
 
-	// (PUT /api/v1/users/{userID})
-	UpdateUser(w http.ResponseWriter, r *http.Request, userID string)
+	// (DELETE /api/v1/users/{userID})
+	DeleteUser(w http.ResponseWriter, r *http.Request, userID UserID)
+
+	// (PATCH /api/v1/users/{userID})
+	UpdateUser(w http.ResponseWriter, r *http.Request, userID UserID)
+
+	// (PUT /api/v1/users/{userID}/password)
+	ResetUserPassword(w http.ResponseWriter, r *http.Request, userID UserID)
 
 	// (GET /healthz)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -2358,18 +3550,18 @@ func (_ Unimplemented) DeleteAgent(w http.ResponseWriter, r *http.Request, agent
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (PUT /api/v1/agents/{agentID}/alias)
-func (_ Unimplemented) UpdateAgentAlias(w http.ResponseWriter, r *http.Request, agentID AgentID) {
+// (GET /api/v1/agents/{agentID})
+func (_ Unimplemented) GetAgent(w http.ResponseWriter, r *http.Request, agentID AgentID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PATCH /api/v1/agents/{agentID})
+func (_ Unimplemented) UpdateAgent(w http.ResponseWriter, r *http.Request, agentID AgentID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // (POST /api/v1/agents/{agentID}/heartbeat)
 func (_ Unimplemented) HeartbeatAgent(w http.ResponseWriter, r *http.Request, agentID AgentID, params HeartbeatAgentParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (POST /api/v1/agents/{agentID}/ignore)
-func (_ Unimplemented) SetAgentIgnored(w http.ResponseWriter, r *http.Request, agentID AgentID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2393,8 +3585,23 @@ func (_ Unimplemented) CreateAlertRule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (PUT /api/v1/alert-rules/{alertRuleID})
-func (_ Unimplemented) UpdateAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID string) {
+// (POST /api/v1/alert-rules/test)
+func (_ Unimplemented) TestAlertTarget(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (DELETE /api/v1/alert-rules/{alertRuleID})
+func (_ Unimplemented) DeleteAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID AlertRuleID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /api/v1/alert-rules/{alertRuleID})
+func (_ Unimplemented) GetAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID AlertRuleID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PATCH /api/v1/alert-rules/{alertRuleID})
+func (_ Unimplemented) UpdateAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID AlertRuleID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2418,13 +3625,18 @@ func (_ Unimplemented) CreateApplication(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (GET /api/v1/applications/export)
-func (_ Unimplemented) ExportApplications(w http.ResponseWriter, r *http.Request) {
+// (DELETE /api/v1/applications/{appID})
+func (_ Unimplemented) DeleteApplication(w http.ResponseWriter, r *http.Request, appID AppID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (DELETE /api/v1/applications/{appID})
-func (_ Unimplemented) DeleteApplication(w http.ResponseWriter, r *http.Request, appID AppID) {
+// (GET /api/v1/applications/{appID})
+func (_ Unimplemented) GetApplication(w http.ResponseWriter, r *http.Request, appID AppID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PATCH /api/v1/applications/{appID})
+func (_ Unimplemented) UpdateApplication(w http.ResponseWriter, r *http.Request, appID AppID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2433,18 +3645,23 @@ func (_ Unimplemented) CreateEnvironment(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (DELETE /api/v1/applications/{appID}/environments/{envID})
+func (_ Unimplemented) DeleteEnvironment(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PATCH /api/v1/applications/{appID}/environments/{envID})
+func (_ Unimplemented) UpdateEnvironment(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (GET /api/v1/applications/{appID}/environments/{envID}/settings)
-func (_ Unimplemented) ListEnvironmentSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID) {
+func (_ Unimplemented) GetEnvironmentSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (PUT /api/v1/applications/{appID}/environments/{envID}/settings)
-func (_ Unimplemented) UpdateEnvironmentSetting(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (DELETE /api/v1/applications/{appID}/environments/{envID}/settings/{key})
-func (_ Unimplemented) DeleteEnvironmentSetting(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID, key string) {
+// (PATCH /api/v1/applications/{appID}/environments/{envID}/settings)
+func (_ Unimplemented) UpdateEnvironmentSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2454,22 +3671,22 @@ func (_ Unimplemented) RotateApplicationSecret(w http.ResponseWriter, r *http.Re
 }
 
 // (GET /api/v1/applications/{appID}/settings)
-func (_ Unimplemented) ListApplicationSettings(w http.ResponseWriter, r *http.Request, appID AppID) {
+func (_ Unimplemented) GetApplicationSettings(w http.ResponseWriter, r *http.Request, appID AppID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (PUT /api/v1/applications/{appID}/settings)
-func (_ Unimplemented) UpdateApplicationSetting(w http.ResponseWriter, r *http.Request, appID AppID) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (DELETE /api/v1/applications/{appID}/settings/{key})
-func (_ Unimplemented) DeleteApplicationSetting(w http.ResponseWriter, r *http.Request, appID AppID, key string) {
+// (PATCH /api/v1/applications/{appID}/settings)
+func (_ Unimplemented) UpdateApplicationSettings(w http.ResponseWriter, r *http.Request, appID AppID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // (GET /api/v1/audit-logs)
-func (_ Unimplemented) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) ListAuditLogs(w http.ResponseWriter, r *http.Request, params ListAuditLogsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /api/v1/audit-logs/export)
+func (_ Unimplemented) ExportAuditLogs(w http.ResponseWriter, r *http.Request, params ExportAuditLogsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2504,7 +3721,7 @@ func (_ Unimplemented) IngestDependency(w http.ResponseWriter, r *http.Request, 
 }
 
 // (GET /api/v1/dependencies/export)
-func (_ Unimplemented) ExportDependencies(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) ExportDependencies(w http.ResponseWriter, r *http.Request, params ExportDependenciesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2513,8 +3730,8 @@ func (_ Unimplemented) GetDependencySummary(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (GET /api/v1/events/attack)
-func (_ Unimplemented) ListAttackEvents(w http.ResponseWriter, r *http.Request, params ListAttackEventsParams) {
+// (GET /api/v1/events)
+func (_ Unimplemented) ListEvents(w http.ResponseWriter, r *http.Request, params ListEventsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2528,18 +3745,8 @@ func (_ Unimplemented) IngestEventBatch(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (GET /api/v1/events/crash)
-func (_ Unimplemented) ListCrashEvents(w http.ResponseWriter, r *http.Request, params ListCrashEventsParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // (POST /api/v1/events/crash)
 func (_ Unimplemented) IngestCrashEvent(w http.ResponseWriter, r *http.Request, params IngestCrashEventParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (GET /api/v1/events/error)
-func (_ Unimplemented) ListErrorEvents(w http.ResponseWriter, r *http.Request, params ListErrorEventsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2548,8 +3755,8 @@ func (_ Unimplemented) IngestErrorEvent(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (GET /api/v1/events/hook)
-func (_ Unimplemented) ListHookEvents(w http.ResponseWriter, r *http.Request, params ListHookEventsParams) {
+// (GET /api/v1/events/facets)
+func (_ Unimplemented) GetEventFacets(w http.ResponseWriter, r *http.Request, params GetEventFacetsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2558,18 +3765,8 @@ func (_ Unimplemented) IngestHookEvent(w http.ResponseWriter, r *http.Request, p
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (GET /api/v1/events/performance)
-func (_ Unimplemented) ListPerformanceEvents(w http.ResponseWriter, r *http.Request, params ListPerformanceEventsParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
 // (POST /api/v1/events/performance)
 func (_ Unimplemented) IngestPerformanceEvent(w http.ResponseWriter, r *http.Request, params IngestPerformanceEventParams) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (GET /api/v1/events/recycle-bin)
-func (_ Unimplemented) ListDeletedEvents(w http.ResponseWriter, r *http.Request, params ListDeletedEventsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2588,8 +3785,13 @@ func (_ Unimplemented) RestoreEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (POST /api/v1/events/{event_id}/export-case)
-func (_ Unimplemented) ExportEventCase(w http.ResponseWriter, r *http.Request, eventId string) {
+// (GET /api/v1/events/{eventID})
+func (_ Unimplemented) GetEvent(w http.ResponseWriter, r *http.Request, eventID EventID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /api/v1/events/{eventID}/export-case)
+func (_ Unimplemented) ExportEventCase(w http.ResponseWriter, r *http.Request, eventID EventID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2603,8 +3805,13 @@ func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (POST /api/v1/me/password)
+func (_ Unimplemented) ChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (GET /api/v1/policies)
-func (_ Unimplemented) ListPolicies(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) ListPolicies(w http.ResponseWriter, r *http.Request, params ListPoliciesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2628,18 +3835,18 @@ func (_ Unimplemented) ValidatePolicyRules(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// (GET /api/v1/policies/{policyID})
+func (_ Unimplemented) GetPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PATCH /api/v1/policies/{policyID})
+func (_ Unimplemented) UpdatePolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // (POST /api/v1/policies/{policyID}/restore-default)
-func (_ Unimplemented) RestoreDefaultPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (POST /api/v1/policies/{policyID}/rollback)
-func (_ Unimplemented) RollbackPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (POST /api/v1/policies/{policyID}/rollout)
-func (_ Unimplemented) RolloutPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
+func (_ Unimplemented) RestorePolicyDefaults(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2648,23 +3855,38 @@ func (_ Unimplemented) CreatePolicyVersion(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (PUT /api/v1/policies/{policyID}/versions/{version}/rules)
-func (_ Unimplemented) UpdatePolicyVersionRules(w http.ResponseWriter, r *http.Request, policyID PolicyID, version PolicyVersionNumber) {
+// (GET /api/v1/policies/{policyID}/versions/{version})
+func (_ Unimplemented) GetPolicyVersion(w http.ResponseWriter, r *http.Request, policyID PolicyID, version PolicyVersionNumber) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /api/v1/policy-assignments)
+func (_ Unimplemented) ListPolicyAssignments(w http.ResponseWriter, r *http.Request, params ListPolicyAssignmentsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /api/v1/policy-assignments)
+func (_ Unimplemented) CreatePolicyAssignment(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /api/v1/policy-assignments/history)
+func (_ Unimplemented) ListPolicyAssignmentHistory(w http.ResponseWriter, r *http.Request, params ListPolicyAssignmentHistoryParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /api/v1/policy-assignments/preview)
+func (_ Unimplemented) PreviewPolicyAssignment(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // (GET /api/v1/system-settings)
-func (_ Unimplemented) ListSystemSettings(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) GetSystemSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (PUT /api/v1/system-settings/{key})
-func (_ Unimplemented) UpdateSystemSetting(w http.ResponseWriter, r *http.Request, key string) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// (GET /api/v1/system/edition)
-func (_ Unimplemented) GetSystemEdition(w http.ResponseWriter, r *http.Request) {
+// (PATCH /api/v1/system-settings)
+func (_ Unimplemented) UpdateSystemSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2688,8 +3910,18 @@ func (_ Unimplemented) CreateUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (PUT /api/v1/users/{userID})
-func (_ Unimplemented) UpdateUser(w http.ResponseWriter, r *http.Request, userID string) {
+// (DELETE /api/v1/users/{userID})
+func (_ Unimplemented) DeleteUser(w http.ResponseWriter, r *http.Request, userID UserID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PATCH /api/v1/users/{userID})
+func (_ Unimplemented) UpdateUser(w http.ResponseWriter, r *http.Request, userID UserID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (PUT /api/v1/users/{userID}/password)
+func (_ Unimplemented) ResetUserPassword(w http.ResponseWriter, r *http.Request, userID UserID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2753,6 +3985,97 @@ func (siw *ServerInterfaceWrapper) ListAgents(w http.ResponseWriter, r *http.Req
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "version_status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "version_status", r.URL.Query(), &params.VersionStatus, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "version_status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version_status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "policy_status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "policy_status", r.URL.Query(), &params.PolicyStatus, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "policy_status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "policy_status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ignored" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ignored", r.URL.Query(), &params.Ignored, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ignored"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ignored", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
 		}
 		return
 	}
@@ -2876,8 +4199,8 @@ func (siw *ServerInterfaceWrapper) DeleteAgent(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
-// UpdateAgentAlias operation middleware
-func (siw *ServerInterfaceWrapper) UpdateAgentAlias(w http.ResponseWriter, r *http.Request) {
+// GetAgent operation middleware
+func (siw *ServerInterfaceWrapper) GetAgent(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -2892,7 +4215,33 @@ func (siw *ServerInterfaceWrapper) UpdateAgentAlias(w http.ResponseWriter, r *ht
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateAgentAlias(w, r, agentID)
+		siw.Handler.GetAgent(w, r, agentID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAgent operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agentID" -------------
+	var agentID AgentID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agentID", chi.URLParam(r, "agentID"), &agentID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agentID", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAgent(w, r, agentID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2970,32 +4319,6 @@ func (siw *ServerInterfaceWrapper) HeartbeatAgent(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.HeartbeatAgent(w, r, agentID, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// SetAgentIgnored operation middleware
-func (siw *ServerInterfaceWrapper) SetAgentIgnored(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "agentID" -------------
-	var agentID AgentID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "agentID", chi.URLParam(r, "agentID"), &agentID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agentID", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.SetAgentIgnored(w, r, agentID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3104,6 +4427,58 @@ func (siw *ServerInterfaceWrapper) ListAlertDeliveries(w http.ResponseWriter, r 
 		return
 	}
 
+	// ------------- Optional query parameter "rule_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "rule_id", r.URL.Query(), &params.RuleId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "rule_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "rule_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAlertDeliveries(w, r, params)
 	}))
@@ -3162,6 +4537,72 @@ func (siw *ServerInterfaceWrapper) CreateAlertRule(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// TestAlertTarget operation middleware
+func (siw *ServerInterfaceWrapper) TestAlertTarget(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestAlertTarget(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteAlertRule operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAlertRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "alertRuleID" -------------
+	var alertRuleID AlertRuleID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "alertRuleID", chi.URLParam(r, "alertRuleID"), &alertRuleID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "alertRuleID", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAlertRule(w, r, alertRuleID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAlertRule operation middleware
+func (siw *ServerInterfaceWrapper) GetAlertRule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "alertRuleID" -------------
+	var alertRuleID AlertRuleID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "alertRuleID", chi.URLParam(r, "alertRuleID"), &alertRuleID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "alertRuleID", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAlertRule(w, r, alertRuleID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UpdateAlertRule operation middleware
 func (siw *ServerInterfaceWrapper) UpdateAlertRule(w http.ResponseWriter, r *http.Request) {
 
@@ -3169,7 +4610,7 @@ func (siw *ServerInterfaceWrapper) UpdateAlertRule(w http.ResponseWriter, r *htt
 	_ = err
 
 	// ------------- Path parameter "alertRuleID" -------------
-	var alertRuleID string
+	var alertRuleID AlertRuleID
 
 	err = runtime.BindStyledParameterWithOptions("simple", "alertRuleID", chi.URLParam(r, "alertRuleID"), &alertRuleID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
 	if err != nil {
@@ -3210,15 +4651,41 @@ func (siw *ServerInterfaceWrapper) GetObservabilityAnalytics(w http.ResponseWrit
 		return
 	}
 
-	// ------------- Optional query parameter "policy_id" -------------
+	// ------------- Optional query parameter "environment_id" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "policy_id", r.URL.Query(), &params.PolicyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "environment_id", r.URL.Query(), &params.EnvironmentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "policy_id"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "policy_id", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
 		}
 		return
 	}
@@ -3269,6 +4736,45 @@ func (siw *ServerInterfaceWrapper) GetOverviewAnalytics(w http.ResponseWriter, r
 		return
 	}
 
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "bucket" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "bucket", r.URL.Query(), &params.Bucket, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "bucket"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bucket", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetOverviewAnalytics(w, r, params)
 	}))
@@ -3308,20 +4814,6 @@ func (siw *ServerInterfaceWrapper) CreateApplication(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
-// ExportApplications operation middleware
-func (siw *ServerInterfaceWrapper) ExportApplications(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ExportApplications(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // DeleteApplication operation middleware
 func (siw *ServerInterfaceWrapper) DeleteApplication(w http.ResponseWriter, r *http.Request) {
 
@@ -3339,6 +4831,58 @@ func (siw *ServerInterfaceWrapper) DeleteApplication(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteApplication(w, r, appID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetApplication operation middleware
+func (siw *ServerInterfaceWrapper) GetApplication(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "appID" -------------
+	var appID AppID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appID", chi.URLParam(r, "appID"), &appID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appID", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetApplication(w, r, appID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateApplication operation middleware
+func (siw *ServerInterfaceWrapper) UpdateApplication(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "appID" -------------
+	var appID AppID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appID", chi.URLParam(r, "appID"), &appID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appID", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateApplication(w, r, appID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3374,8 +4918,8 @@ func (siw *ServerInterfaceWrapper) CreateEnvironment(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
-// ListEnvironmentSettings operation middleware
-func (siw *ServerInterfaceWrapper) ListEnvironmentSettings(w http.ResponseWriter, r *http.Request) {
+// DeleteEnvironment operation middleware
+func (siw *ServerInterfaceWrapper) DeleteEnvironment(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -3390,7 +4934,7 @@ func (siw *ServerInterfaceWrapper) ListEnvironmentSettings(w http.ResponseWriter
 	}
 
 	// ------------- Path parameter "envID" -------------
-	var envID EnvironmentID
+	var envID EnvID
 
 	err = runtime.BindStyledParameterWithOptions("simple", "envID", chi.URLParam(r, "envID"), &envID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
 	if err != nil {
@@ -3399,7 +4943,7 @@ func (siw *ServerInterfaceWrapper) ListEnvironmentSettings(w http.ResponseWriter
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListEnvironmentSettings(w, r, appID, envID)
+		siw.Handler.DeleteEnvironment(w, r, appID, envID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3409,8 +4953,8 @@ func (siw *ServerInterfaceWrapper) ListEnvironmentSettings(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
-// UpdateEnvironmentSetting operation middleware
-func (siw *ServerInterfaceWrapper) UpdateEnvironmentSetting(w http.ResponseWriter, r *http.Request) {
+// UpdateEnvironment operation middleware
+func (siw *ServerInterfaceWrapper) UpdateEnvironment(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -3425,7 +4969,7 @@ func (siw *ServerInterfaceWrapper) UpdateEnvironmentSetting(w http.ResponseWrite
 	}
 
 	// ------------- Path parameter "envID" -------------
-	var envID EnvironmentID
+	var envID EnvID
 
 	err = runtime.BindStyledParameterWithOptions("simple", "envID", chi.URLParam(r, "envID"), &envID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
 	if err != nil {
@@ -3434,7 +4978,7 @@ func (siw *ServerInterfaceWrapper) UpdateEnvironmentSetting(w http.ResponseWrite
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateEnvironmentSetting(w, r, appID, envID)
+		siw.Handler.UpdateEnvironment(w, r, appID, envID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3444,8 +4988,8 @@ func (siw *ServerInterfaceWrapper) UpdateEnvironmentSetting(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
-// DeleteEnvironmentSetting operation middleware
-func (siw *ServerInterfaceWrapper) DeleteEnvironmentSetting(w http.ResponseWriter, r *http.Request) {
+// GetEnvironmentSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetEnvironmentSettings(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -3460,7 +5004,7 @@ func (siw *ServerInterfaceWrapper) DeleteEnvironmentSetting(w http.ResponseWrite
 	}
 
 	// ------------- Path parameter "envID" -------------
-	var envID EnvironmentID
+	var envID EnvID
 
 	err = runtime.BindStyledParameterWithOptions("simple", "envID", chi.URLParam(r, "envID"), &envID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
 	if err != nil {
@@ -3468,17 +5012,43 @@ func (siw *ServerInterfaceWrapper) DeleteEnvironmentSetting(w http.ResponseWrite
 		return
 	}
 
-	// ------------- Path parameter "key" -------------
-	var key string
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetEnvironmentSettings(w, r, appID, envID)
+	}))
 
-	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateEnvironmentSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateEnvironmentSettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "appID" -------------
+	var appID AppID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appID", chi.URLParam(r, "appID"), &appID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
 	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appID", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "envID" -------------
+	var envID EnvID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "envID", chi.URLParam(r, "envID"), &envID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "envID", Err: err})
 		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteEnvironmentSetting(w, r, appID, envID, key)
+		siw.Handler.UpdateEnvironmentSettings(w, r, appID, envID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3514,8 +5084,8 @@ func (siw *ServerInterfaceWrapper) RotateApplicationSecret(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
-// ListApplicationSettings operation middleware
-func (siw *ServerInterfaceWrapper) ListApplicationSettings(w http.ResponseWriter, r *http.Request) {
+// GetApplicationSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetApplicationSettings(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -3530,7 +5100,7 @@ func (siw *ServerInterfaceWrapper) ListApplicationSettings(w http.ResponseWriter
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListApplicationSettings(w, r, appID)
+		siw.Handler.GetApplicationSettings(w, r, appID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3540,8 +5110,8 @@ func (siw *ServerInterfaceWrapper) ListApplicationSettings(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
-// UpdateApplicationSetting operation middleware
-func (siw *ServerInterfaceWrapper) UpdateApplicationSetting(w http.ResponseWriter, r *http.Request) {
+// UpdateApplicationSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateApplicationSettings(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -3556,42 +5126,7 @@ func (siw *ServerInterfaceWrapper) UpdateApplicationSetting(w http.ResponseWrite
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateApplicationSetting(w, r, appID)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// DeleteApplicationSetting operation middleware
-func (siw *ServerInterfaceWrapper) DeleteApplicationSetting(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "appID" -------------
-	var appID AppID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "appID", chi.URLParam(r, "appID"), &appID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appID", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "key" -------------
-	var key string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteApplicationSetting(w, r, appID, key)
+		siw.Handler.UpdateApplicationSettings(w, r, appID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3604,8 +5139,190 @@ func (siw *ServerInterfaceWrapper) DeleteApplicationSetting(w http.ResponseWrite
 // ListAuditLogs operation middleware
 func (siw *ServerInterfaceWrapper) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAuditLogsParams
+
+	// ------------- Optional query parameter "actor_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "actor_id", r.URL.Query(), &params.ActorId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "actor_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "actor_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "action" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "action", r.URL.Query(), &params.Action, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "action"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "action", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "resource" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "resource", r.URL.Query(), &params.Resource, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "resource"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resource", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListAuditLogs(w, r)
+		siw.Handler.ListAuditLogs(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExportAuditLogs operation middleware
+func (siw *ServerInterfaceWrapper) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExportAuditLogsParams
+
+	// ------------- Optional query parameter "actor_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "actor_id", r.URL.Query(), &params.ActorId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "actor_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "actor_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "action" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "action", r.URL.Query(), &params.Action, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "action"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "action", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "resource" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "resource", r.URL.Query(), &params.Resource, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "resource"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resource", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportAuditLogs(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3678,19 +5395,6 @@ func (siw *ServerInterfaceWrapper) ListBaselineFindings(w http.ResponseWriter, r
 		return
 	}
 
-	// ------------- Optional query parameter "agent_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent_id", r.URL.Query(), &params.AgentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent_id", Err: err})
-		}
-		return
-	}
-
 	// ------------- Optional query parameter "severity" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -3717,41 +5421,15 @@ func (siw *ServerInterfaceWrapper) ListBaselineFindings(w http.ResponseWriter, r
 		return
 	}
 
-	// ------------- Optional query parameter "category" -------------
+	// ------------- Optional query parameter "q" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "category", r.URL.Query(), &params.Category, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "category"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "category", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "observed_after" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "observed_after", r.URL.Query(), &params.ObservedAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "observed_after"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "observed_after", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "observed_before" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "observed_before", r.URL.Query(), &params.ObservedBefore, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "observed_before"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "observed_before", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
 		}
 		return
 	}
@@ -3765,6 +5443,19 @@ func (siw *ServerInterfaceWrapper) ListBaselineFindings(w http.ResponseWriter, r
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
 		}
 		return
 	}
@@ -3870,28 +5561,28 @@ func (siw *ServerInterfaceWrapper) ListDependencies(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// ------------- Optional query parameter "agent_id" -------------
+	// ------------- Optional query parameter "environment_id" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent_id", r.URL.Query(), &params.AgentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "environment_id", r.URL.Query(), &params.EnvironmentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent_id"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent_id", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
 		}
 		return
 	}
 
-	// ------------- Optional query parameter "name" -------------
+	// ------------- Optional query parameter "q" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "name", r.URL.Query(), &params.Name, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "name"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
 		}
 		return
 	}
@@ -3909,41 +5600,41 @@ func (siw *ServerInterfaceWrapper) ListDependencies(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// ------------- Optional query parameter "vulnerability_severity" -------------
+	// ------------- Optional query parameter "min_severity" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "vulnerability_severity", r.URL.Query(), &params.VulnerabilitySeverity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "min_severity", r.URL.Query(), &params.MinSeverity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "vulnerability_severity"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "min_severity"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vulnerability_severity", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "min_severity", Err: err})
 		}
 		return
 	}
 
-	// ------------- Optional query parameter "observed_after" -------------
+	// ------------- Optional query parameter "vulnerable" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "observed_after", r.URL.Query(), &params.ObservedAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "vulnerable", r.URL.Query(), &params.Vulnerable, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "observed_after"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "vulnerable"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "observed_after", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vulnerable", Err: err})
 		}
 		return
 	}
 
-	// ------------- Optional query parameter "observed_before" -------------
+	// ------------- Optional query parameter "known_exploited" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "observed_before", r.URL.Query(), &params.ObservedBefore, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "known_exploited", r.URL.Query(), &params.KnownExploited, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "observed_before"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "known_exploited"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "observed_before", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "known_exploited", Err: err})
 		}
 		return
 	}
@@ -3957,6 +5648,19 @@ func (siw *ServerInterfaceWrapper) ListDependencies(w http.ResponseWriter, r *ht
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
 		}
 		return
 	}
@@ -4043,8 +5747,105 @@ func (siw *ServerInterfaceWrapper) IngestDependency(w http.ResponseWriter, r *ht
 // ExportDependencies operation middleware
 func (siw *ServerInterfaceWrapper) ExportDependencies(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExportDependenciesParams
+
+	// ------------- Optional query parameter "application_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "application_id", r.URL.Query(), &params.ApplicationId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "application_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "application_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "environment_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "environment_id", r.URL.Query(), &params.EnvironmentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ecosystem" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ecosystem", r.URL.Query(), &params.Ecosystem, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ecosystem"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ecosystem", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "min_severity" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "min_severity", r.URL.Query(), &params.MinSeverity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "min_severity"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "min_severity", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "vulnerable" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "vulnerable", r.URL.Query(), &params.Vulnerable, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "vulnerable"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vulnerable", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "known_exploited" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "known_exploited", r.URL.Query(), &params.KnownExploited, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "known_exploited"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "known_exploited", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ExportDependencies(w, r)
+		siw.Handler.ExportDependencies(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4076,15 +5877,80 @@ func (siw *ServerInterfaceWrapper) GetDependencySummary(w http.ResponseWriter, r
 		return
 	}
 
-	// ------------- Optional query parameter "agent_id" -------------
+	// ------------- Optional query parameter "environment_id" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent_id", r.URL.Query(), &params.AgentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "environment_id", r.URL.Query(), &params.EnvironmentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent_id"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent_id", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ecosystem" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ecosystem", r.URL.Query(), &params.Ecosystem, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ecosystem"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ecosystem", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "min_severity" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "min_severity", r.URL.Query(), &params.MinSeverity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "min_severity"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "min_severity", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "vulnerable" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "vulnerable", r.URL.Query(), &params.Vulnerable, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "vulnerable"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vulnerable", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "known_exploited" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "known_exploited", r.URL.Query(), &params.KnownExploited, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "known_exploited"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "known_exploited", Err: err})
 		}
 		return
 	}
@@ -4100,14 +5966,14 @@ func (siw *ServerInterfaceWrapper) GetDependencySummary(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
-// ListAttackEvents operation middleware
-func (siw *ServerInterfaceWrapper) ListAttackEvents(w http.ResponseWriter, r *http.Request) {
+// ListEvents operation middleware
+func (siw *ServerInterfaceWrapper) ListEvents(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params ListAttackEventsParams
+	var params ListEventsParams
 
 	// ------------- Optional query parameter "application_id" -------------
 
@@ -4131,6 +5997,71 @@ func (siw *ServerInterfaceWrapper) ListAttackEvents(w http.ResponseWriter, r *ht
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "type" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "type", r.URL.Query(), &params.Type, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "type"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "type", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "severity" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "severity"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "severity", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "action" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "action", r.URL.Query(), &params.Action, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "action"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "action", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hook" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hook", r.URL.Query(), &params.Hook, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hook"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hook", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "algorithm" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "algorithm", r.URL.Query(), &params.Algorithm, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "algorithm"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "algorithm", Err: err})
 		}
 		return
 	}
@@ -4161,54 +6092,54 @@ func (siw *ServerInterfaceWrapper) ListAttackEvents(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// ------------- Optional query parameter "severity" -------------
+	// ------------- Optional query parameter "q" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "severity"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "severity", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
 		}
 		return
 	}
 
-	// ------------- Optional query parameter "hook" -------------
+	// ------------- Optional query parameter "from" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "hook", r.URL.Query(), &params.Hook, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hook"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hook", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
 		}
 		return
 	}
 
-	// ------------- Optional query parameter "occurred_after" -------------
+	// ------------- Optional query parameter "to" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_after", r.URL.Query(), &params.OccurredAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_after"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_after", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
 		}
 		return
 	}
 
-	// ------------- Optional query parameter "occurred_before" -------------
+	// ------------- Optional query parameter "deleted" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_before", r.URL.Query(), &params.OccurredBefore, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "deleted", r.URL.Query(), &params.Deleted, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_before"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "deleted"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_before", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deleted", Err: err})
 		}
 		return
 	}
@@ -4226,8 +6157,21 @@ func (siw *ServerInterfaceWrapper) ListAttackEvents(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListAttackEvents(w, r, params)
+		siw.Handler.ListEvents(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4373,143 +6317,6 @@ func (siw *ServerInterfaceWrapper) IngestEventBatch(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
-// ListCrashEvents operation middleware
-func (siw *ServerInterfaceWrapper) ListCrashEvents(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ListCrashEventsParams
-
-	// ------------- Optional query parameter "application_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "application_id", r.URL.Query(), &params.ApplicationId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "application_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "application_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "environment_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "environment_id", r.URL.Query(), &params.EnvironmentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "agent_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent_id", r.URL.Query(), &params.AgentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "policy_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "policy_id", r.URL.Query(), &params.PolicyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "policy_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "policy_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "severity" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "severity"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "severity", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "hook" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "hook", r.URL.Query(), &params.Hook, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hook"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hook", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "occurred_after" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_after", r.URL.Query(), &params.OccurredAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_after"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_after", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "occurred_before" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_before", r.URL.Query(), &params.OccurredBefore, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_before"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_before", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListCrashEvents(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // IngestCrashEvent operation middleware
 func (siw *ServerInterfaceWrapper) IngestCrashEvent(w http.ResponseWriter, r *http.Request) {
 
@@ -4569,143 +6376,6 @@ func (siw *ServerInterfaceWrapper) IngestCrashEvent(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.IngestCrashEvent(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListErrorEvents operation middleware
-func (siw *ServerInterfaceWrapper) ListErrorEvents(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ListErrorEventsParams
-
-	// ------------- Optional query parameter "application_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "application_id", r.URL.Query(), &params.ApplicationId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "application_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "application_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "environment_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "environment_id", r.URL.Query(), &params.EnvironmentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "agent_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent_id", r.URL.Query(), &params.AgentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "policy_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "policy_id", r.URL.Query(), &params.PolicyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "policy_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "policy_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "severity" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "severity"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "severity", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "hook" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "hook", r.URL.Query(), &params.Hook, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hook"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hook", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "occurred_after" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_after", r.URL.Query(), &params.OccurredAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_after"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_after", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "occurred_before" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_before", r.URL.Query(), &params.OccurredBefore, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_before"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_before", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListErrorEvents(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4783,14 +6453,14 @@ func (siw *ServerInterfaceWrapper) IngestErrorEvent(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
-// ListHookEvents operation middleware
-func (siw *ServerInterfaceWrapper) ListHookEvents(w http.ResponseWriter, r *http.Request) {
+// GetEventFacets operation middleware
+func (siw *ServerInterfaceWrapper) GetEventFacets(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params ListHookEventsParams
+	var params GetEventFacetsParams
 
 	// ------------- Optional query parameter "application_id" -------------
 
@@ -4814,6 +6484,71 @@ func (siw *ServerInterfaceWrapper) ListHookEvents(w http.ResponseWriter, r *http
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "type" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "type", r.URL.Query(), &params.Type, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "type"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "type", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "severity" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "severity"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "severity", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "action" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "action", r.URL.Query(), &params.Action, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "action"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "action", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hook" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hook", r.URL.Query(), &params.Hook, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hook"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hook", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "algorithm" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "algorithm", r.URL.Query(), &params.Algorithm, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "algorithm"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "algorithm", Err: err})
 		}
 		return
 	}
@@ -4844,73 +6579,60 @@ func (siw *ServerInterfaceWrapper) ListHookEvents(w http.ResponseWriter, r *http
 		return
 	}
 
-	// ------------- Optional query parameter "severity" -------------
+	// ------------- Optional query parameter "q" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "severity"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "severity", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
 		}
 		return
 	}
 
-	// ------------- Optional query parameter "hook" -------------
+	// ------------- Optional query parameter "from" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "hook", r.URL.Query(), &params.Hook, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hook"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hook", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
 		}
 		return
 	}
 
-	// ------------- Optional query parameter "occurred_after" -------------
+	// ------------- Optional query parameter "to" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_after", r.URL.Query(), &params.OccurredAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_after"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_after", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
 		}
 		return
 	}
 
-	// ------------- Optional query parameter "occurred_before" -------------
+	// ------------- Optional query parameter "deleted" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_before", r.URL.Query(), &params.OccurredBefore, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "deleted", r.URL.Query(), &params.Deleted, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_before"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "deleted"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_before", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deleted", Err: err})
 		}
 		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListHookEvents(w, r, params)
+		siw.Handler.GetEventFacets(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4988,143 +6710,6 @@ func (siw *ServerInterfaceWrapper) IngestHookEvent(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
-// ListPerformanceEvents operation middleware
-func (siw *ServerInterfaceWrapper) ListPerformanceEvents(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ListPerformanceEventsParams
-
-	// ------------- Optional query parameter "application_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "application_id", r.URL.Query(), &params.ApplicationId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "application_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "application_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "environment_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "environment_id", r.URL.Query(), &params.EnvironmentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "agent_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent_id", r.URL.Query(), &params.AgentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "policy_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "policy_id", r.URL.Query(), &params.PolicyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "policy_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "policy_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "severity" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "severity"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "severity", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "hook" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "hook", r.URL.Query(), &params.Hook, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hook"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hook", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "occurred_after" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_after", r.URL.Query(), &params.OccurredAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_after"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_after", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "occurred_before" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_before", r.URL.Query(), &params.OccurredBefore, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_before"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_before", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListPerformanceEvents(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // IngestPerformanceEvent operation middleware
 func (siw *ServerInterfaceWrapper) IngestPerformanceEvent(w http.ResponseWriter, r *http.Request) {
 
@@ -5193,156 +6778,6 @@ func (siw *ServerInterfaceWrapper) IngestPerformanceEvent(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
-// ListDeletedEvents operation middleware
-func (siw *ServerInterfaceWrapper) ListDeletedEvents(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ListDeletedEventsParams
-
-	// ------------- Optional query parameter "type" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "type", r.URL.Query(), &params.Type, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "type"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "type", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "application_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "application_id", r.URL.Query(), &params.ApplicationId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "application_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "application_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "environment_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "environment_id", r.URL.Query(), &params.EnvironmentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "agent_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent_id", r.URL.Query(), &params.AgentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "policy_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "policy_id", r.URL.Query(), &params.PolicyId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "policy_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "policy_id", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "severity" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "severity", r.URL.Query(), &params.Severity, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "severity"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "severity", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "hook" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "hook", r.URL.Query(), &params.Hook, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hook"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hook", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "occurred_after" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_after", r.URL.Query(), &params.OccurredAfter, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_after"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_after", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "occurred_before" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "occurred_before", r.URL.Query(), &params.OccurredBefore, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "occurred_before"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "occurred_before", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListDeletedEvents(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // DeleteEvents operation middleware
 func (siw *ServerInterfaceWrapper) DeleteEvents(w http.ResponseWriter, r *http.Request) {
 
@@ -5385,23 +6820,49 @@ func (siw *ServerInterfaceWrapper) RestoreEvents(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetEvent operation middleware
+func (siw *ServerInterfaceWrapper) GetEvent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "eventID" -------------
+	var eventID EventID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "eventID", chi.URLParam(r, "eventID"), &eventID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "eventID", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetEvent(w, r, eventID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ExportEventCase operation middleware
 func (siw *ServerInterfaceWrapper) ExportEventCase(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
-	// ------------- Path parameter "event_id" -------------
-	var eventId string
+	// ------------- Path parameter "eventID" -------------
+	var eventID EventID
 
-	err = runtime.BindStyledParameterWithOptions("simple", "event_id", chi.URLParam(r, "event_id"), &eventId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	err = runtime.BindStyledParameterWithOptions("simple", "eventID", chi.URLParam(r, "eventID"), &eventID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
 	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "event_id", Err: err})
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "eventID", Err: err})
 		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ExportEventCase(w, r, eventId)
+		siw.Handler.ExportEventCase(w, r, eventID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5439,11 +6900,44 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// ChangeOwnPassword operation middleware
+func (siw *ServerInterfaceWrapper) ChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeOwnPassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPolicies operation middleware
 func (siw *ServerInterfaceWrapper) ListPolicies(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListPoliciesParams
+
+	// ------------- Optional query parameter "archived" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "archived", r.URL.Query(), &params.Archived, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "archived"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "archived", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListPolicies(w, r)
+		siw.Handler.ListPolicies(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5509,8 +7003,8 @@ func (siw *ServerInterfaceWrapper) ValidatePolicyRules(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
-// RestoreDefaultPolicy operation middleware
-func (siw *ServerInterfaceWrapper) RestoreDefaultPolicy(w http.ResponseWriter, r *http.Request) {
+// GetPolicy operation middleware
+func (siw *ServerInterfaceWrapper) GetPolicy(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -5525,7 +7019,7 @@ func (siw *ServerInterfaceWrapper) RestoreDefaultPolicy(w http.ResponseWriter, r
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RestoreDefaultPolicy(w, r, policyID)
+		siw.Handler.GetPolicy(w, r, policyID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5535,8 +7029,8 @@ func (siw *ServerInterfaceWrapper) RestoreDefaultPolicy(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
-// RollbackPolicy operation middleware
-func (siw *ServerInterfaceWrapper) RollbackPolicy(w http.ResponseWriter, r *http.Request) {
+// UpdatePolicy operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -5551,7 +7045,7 @@ func (siw *ServerInterfaceWrapper) RollbackPolicy(w http.ResponseWriter, r *http
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RollbackPolicy(w, r, policyID)
+		siw.Handler.UpdatePolicy(w, r, policyID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5561,8 +7055,8 @@ func (siw *ServerInterfaceWrapper) RollbackPolicy(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
-// RolloutPolicy operation middleware
-func (siw *ServerInterfaceWrapper) RolloutPolicy(w http.ResponseWriter, r *http.Request) {
+// RestorePolicyDefaults operation middleware
+func (siw *ServerInterfaceWrapper) RestorePolicyDefaults(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -5577,7 +7071,7 @@ func (siw *ServerInterfaceWrapper) RolloutPolicy(w http.ResponseWriter, r *http.
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RolloutPolicy(w, r, policyID)
+		siw.Handler.RestorePolicyDefaults(w, r, policyID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5613,8 +7107,8 @@ func (siw *ServerInterfaceWrapper) CreatePolicyVersion(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
-// UpdatePolicyVersionRules operation middleware
-func (siw *ServerInterfaceWrapper) UpdatePolicyVersionRules(w http.ResponseWriter, r *http.Request) {
+// GetPolicyVersion operation middleware
+func (siw *ServerInterfaceWrapper) GetPolicyVersion(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -5638,7 +7132,7 @@ func (siw *ServerInterfaceWrapper) UpdatePolicyVersionRules(w http.ResponseWrite
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdatePolicyVersionRules(w, r, policyID, version)
+		siw.Handler.GetPolicyVersion(w, r, policyID, version)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5648,37 +7142,30 @@ func (siw *ServerInterfaceWrapper) UpdatePolicyVersionRules(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
-// ListSystemSettings operation middleware
-func (siw *ServerInterfaceWrapper) ListSystemSettings(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListSystemSettings(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// UpdateSystemSetting operation middleware
-func (siw *ServerInterfaceWrapper) UpdateSystemSetting(w http.ResponseWriter, r *http.Request) {
+// ListPolicyAssignments operation middleware
+func (siw *ServerInterfaceWrapper) ListPolicyAssignments(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
-	// ------------- Path parameter "key" -------------
-	var key string
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListPolicyAssignmentsParams
 
-	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	// ------------- Optional query parameter "application_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "application_id", r.URL.Query(), &params.ApplicationId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "application_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "application_id", Err: err})
+		}
 		return
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateSystemSetting(w, r, key)
+		siw.Handler.ListPolicyAssignments(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5688,11 +7175,138 @@ func (siw *ServerInterfaceWrapper) UpdateSystemSetting(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
-// GetSystemEdition operation middleware
-func (siw *ServerInterfaceWrapper) GetSystemEdition(w http.ResponseWriter, r *http.Request) {
+// CreatePolicyAssignment operation middleware
+func (siw *ServerInterfaceWrapper) CreatePolicyAssignment(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetSystemEdition(w, r)
+		siw.Handler.CreatePolicyAssignment(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPolicyAssignmentHistory operation middleware
+func (siw *ServerInterfaceWrapper) ListPolicyAssignmentHistory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListPolicyAssignmentHistoryParams
+
+	// ------------- Required query parameter "scope_kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "scope_kind", r.URL.Query(), &params.ScopeKind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "scope_kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope_kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "application_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "application_id", r.URL.Query(), &params.ApplicationId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "application_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "application_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "environment_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "environment_id", r.URL.Query(), &params.EnvironmentId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "environment_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "environment_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPolicyAssignmentHistory(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewPolicyAssignment operation middleware
+func (siw *ServerInterfaceWrapper) PreviewPolicyAssignment(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewPolicyAssignment(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSystemSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetSystemSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSystemSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateSystemSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSystemSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSystemSettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5793,15 +7407,15 @@ func (siw *ServerInterfaceWrapper) ListUsers(w http.ResponseWriter, r *http.Requ
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListUsersParams
 
-	// ------------- Optional query parameter "search" -------------
+	// ------------- Optional query parameter "q" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
 		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
 		}
 		return
 	}
@@ -5857,6 +7471,32 @@ func (siw *ServerInterfaceWrapper) CreateUser(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteUser operation middleware
+func (siw *ServerInterfaceWrapper) DeleteUser(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "userID" -------------
+	var userID UserID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "userID", chi.URLParam(r, "userID"), &userID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "userID", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteUser(w, r, userID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UpdateUser operation middleware
 func (siw *ServerInterfaceWrapper) UpdateUser(w http.ResponseWriter, r *http.Request) {
 
@@ -5864,7 +7504,7 @@ func (siw *ServerInterfaceWrapper) UpdateUser(w http.ResponseWriter, r *http.Req
 	_ = err
 
 	// ------------- Path parameter "userID" -------------
-	var userID string
+	var userID UserID
 
 	err = runtime.BindStyledParameterWithOptions("simple", "userID", chi.URLParam(r, "userID"), &userID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
 	if err != nil {
@@ -5874,6 +7514,32 @@ func (siw *ServerInterfaceWrapper) UpdateUser(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateUser(w, r, userID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetUserPassword operation middleware
+func (siw *ServerInterfaceWrapper) ResetUserPassword(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "userID" -------------
+	var userID UserID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "userID", chi.URLParam(r, "userID"), &userID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "userID", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetUserPassword(w, r, userID)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6081,40 +7747,34 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/users", wrapper.CreateUser)
 	})
 	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/api/v1/users/{userID}", wrapper.UpdateUser)
-	})
-	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/applications", wrapper.ListApplications)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/applications", wrapper.CreateApplication)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/applications/export", wrapper.ExportApplications)
+		r.Delete(options.BaseURL+"/api/v1/applications/{appID}", wrapper.DeleteApplication)
 	})
 	r.Group(func(r chi.Router) {
-		r.Delete(options.BaseURL+"/api/v1/applications/{appID}", wrapper.DeleteApplication)
+		r.Get(options.BaseURL+"/api/v1/applications/{appID}", wrapper.GetApplication)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/applications/{appID}", wrapper.UpdateApplication)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/applications/{appID}/environments", wrapper.CreateEnvironment)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/applications/{appID}/settings", wrapper.ListApplicationSettings)
+		r.Get(options.BaseURL+"/api/v1/applications/{appID}/settings", wrapper.GetApplicationSettings)
 	})
 	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/api/v1/applications/{appID}/settings", wrapper.UpdateApplicationSetting)
+		r.Patch(options.BaseURL+"/api/v1/applications/{appID}/settings", wrapper.UpdateApplicationSettings)
 	})
 	r.Group(func(r chi.Router) {
-		r.Delete(options.BaseURL+"/api/v1/applications/{appID}/settings/{key}", wrapper.DeleteApplicationSetting)
+		r.Get(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}/settings", wrapper.GetEnvironmentSettings)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}/settings", wrapper.ListEnvironmentSettings)
-	})
-	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}/settings", wrapper.UpdateEnvironmentSetting)
-	})
-	r.Group(func(r chi.Router) {
-		r.Delete(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}/settings/{key}", wrapper.DeleteEnvironmentSetting)
+		r.Patch(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}/settings", wrapper.UpdateEnvironmentSettings)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/applications/{appID}/secret/rotate", wrapper.RotateApplicationSecret)
@@ -6129,10 +7789,10 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Delete(options.BaseURL+"/api/v1/agents/{agentID}", wrapper.DeleteAgent)
 	})
 	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/api/v1/agents/{agentID}/alias", wrapper.UpdateAgentAlias)
+		r.Get(options.BaseURL+"/api/v1/agents/{agentID}", wrapper.GetAgent)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/agents/{agentID}/ignore", wrapper.SetAgentIgnored)
+		r.Patch(options.BaseURL+"/api/v1/agents/{agentID}", wrapper.UpdateAgent)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/agents/register", wrapper.RegisterAgent)
@@ -6153,13 +7813,10 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/policies/algorithms", wrapper.ListPolicyAlgorithms)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/policies/{policyID}/restore-default", wrapper.RestoreDefaultPolicy)
+		r.Post(options.BaseURL+"/api/v1/policies/{policyID}/restore-default", wrapper.RestorePolicyDefaults)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/policies/{policyID}/versions", wrapper.CreatePolicyVersion)
-	})
-	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/api/v1/policies/{policyID}/versions/{version}/rules", wrapper.UpdatePolicyVersionRules)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/policies/validate", wrapper.ValidatePolicyRules)
@@ -6168,52 +7825,25 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/policies/test", wrapper.TestPolicyRule)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/policies/{policyID}/rollout", wrapper.RolloutPolicy)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/policies/{policyID}/rollback", wrapper.RollbackPolicy)
-	})
-	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/events/batch", wrapper.IngestEventBatch)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/telemetry/rule-overhead", wrapper.IngestRuleOverhead)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/events/attack", wrapper.ListAttackEvents)
-	})
-	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/events/attack", wrapper.IngestAttackEvent)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/events/hook", wrapper.ListHookEvents)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/events/hook", wrapper.IngestHookEvent)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/events/performance", wrapper.ListPerformanceEvents)
-	})
-	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/events/performance", wrapper.IngestPerformanceEvent)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/events/crash", wrapper.ListCrashEvents)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/events/crash", wrapper.IngestCrashEvent)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/events/error", wrapper.ListErrorEvents)
-	})
-	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/events/error", wrapper.IngestErrorEvent)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/api/v1/events/{event_id}/export-case", wrapper.ExportEventCase)
-	})
-	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/events/recycle-bin", wrapper.ListDeletedEvents)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/events/recycle-bin/delete", wrapper.DeleteEvents)
@@ -6249,16 +7879,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/analytics/observability", wrapper.GetObservabilityAnalytics)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/system-settings", wrapper.ListSystemSettings)
+		r.Get(options.BaseURL+"/api/v1/system-settings", wrapper.GetSystemSettings)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/v1/system/edition", wrapper.GetSystemEdition)
+		r.Patch(options.BaseURL+"/api/v1/system-settings", wrapper.UpdateSystemSettings)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/system/version", wrapper.GetSystemVersion)
-	})
-	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/api/v1/system-settings/{key}", wrapper.UpdateSystemSetting)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/maintenance/cleanup", wrapper.CleanupOperationalData)
@@ -6270,13 +7897,76 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/alert-rules", wrapper.CreateAlertRule)
 	})
 	r.Group(func(r chi.Router) {
-		r.Put(options.BaseURL+"/api/v1/alert-rules/{alertRuleID}", wrapper.UpdateAlertRule)
-	})
-	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/alert-deliveries", wrapper.ListAlertDeliveries)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/audit-logs", wrapper.ListAuditLogs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/me/password", wrapper.ChangeOwnPassword)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/users/{userID}", wrapper.DeleteUser)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/users/{userID}", wrapper.UpdateUser)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/users/{userID}/password", wrapper.ResetUserPassword)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}", wrapper.DeleteEnvironment)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/applications/{appID}/environments/{envID}", wrapper.UpdateEnvironment)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/policies/{policyID}", wrapper.GetPolicy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/policies/{policyID}", wrapper.UpdatePolicy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/policies/{policyID}/versions/{version}", wrapper.GetPolicyVersion)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/policy-assignments", wrapper.ListPolicyAssignments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/policy-assignments", wrapper.CreatePolicyAssignment)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/policy-assignments/history", wrapper.ListPolicyAssignmentHistory)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/events", wrapper.ListEvents)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/events/facets", wrapper.GetEventFacets)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/events/{eventID}", wrapper.GetEvent)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/events/{eventID}/export-case", wrapper.ExportEventCase)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/alert-rules/test", wrapper.TestAlertTarget)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/alert-rules/{alertRuleID}", wrapper.DeleteAlertRule)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/alert-rules/{alertRuleID}", wrapper.GetAlertRule)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/alert-rules/{alertRuleID}", wrapper.UpdateAlertRule)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/audit-logs/export", wrapper.ExportAuditLogs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/policy-assignments/preview", wrapper.PreviewPolicyAssignment)
 	})
 
 	return r
@@ -6323,6 +8013,20 @@ func (response ListAgents200JSONResponse) VisitListAgentsResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAgents400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListAgents400JSONResponse) VisitListAgentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -6400,7 +8104,7 @@ type DeleteAgentsResponseObject interface {
 	VisitDeleteAgentsResponse(w http.ResponseWriter) error
 }
 
-type DeleteAgents200JSONResponse AgentBatchOperationReport
+type DeleteAgents200JSONResponse IdListReport
 
 func (response DeleteAgents200JSONResponse) VisitDeleteAgentsResponse(w http.ResponseWriter) error {
 
@@ -6456,20 +8160,6 @@ func (response DeleteAgents403JSONResponse) VisitDeleteAgentsResponse(w http.Res
 	return err
 }
 
-type DeleteAgents404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response DeleteAgents404JSONResponse) VisitDeleteAgentsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type DeleteAgents429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response DeleteAgents429JSONResponse) VisitDeleteAgentsResponse(w http.ResponseWriter) error {
@@ -6516,7 +8206,7 @@ type RegisterAgentResponseObject interface {
 	VisitRegisterAgentResponse(w http.ResponseWriter) error
 }
 
-type RegisterAgent201JSONResponse Agent
+type RegisterAgent201JSONResponse AgentEnrollment
 
 func (response RegisterAgent201JSONResponse) VisitRegisterAgentResponse(w http.ResponseWriter) error {
 
@@ -6617,18 +8307,12 @@ type DeleteAgentResponseObject interface {
 	VisitDeleteAgentResponse(w http.ResponseWriter) error
 }
 
-type DeleteAgent200JSONResponse AgentBatchOperationReport
+type DeleteAgent204Response struct {
+}
 
-func (response DeleteAgent200JSONResponse) VisitDeleteAgentResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
+func (response DeleteAgent204Response) VisitDeleteAgentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
 }
 
 type DeleteAgent401JSONResponse struct{ UnauthorizedJSONResponse }
@@ -6710,18 +8394,17 @@ func (response DeleteAgent500JSONResponse) VisitDeleteAgentResponse(w http.Respo
 	return err
 }
 
-type UpdateAgentAliasRequestObject struct {
+type GetAgentRequestObject struct {
 	AgentID AgentID `json:"agentID"`
-	Body    *UpdateAgentAliasJSONRequestBody
 }
 
-type UpdateAgentAliasResponseObject interface {
-	VisitUpdateAgentAliasResponse(w http.ResponseWriter) error
+type GetAgentResponseObject interface {
+	VisitGetAgentResponse(w http.ResponseWriter) error
 }
 
-type UpdateAgentAlias200JSONResponse Agent
+type GetAgent200JSONResponse Agent
 
-func (response UpdateAgentAlias200JSONResponse) VisitUpdateAgentAliasResponse(w http.ResponseWriter) error {
+func (response GetAgent200JSONResponse) VisitGetAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -6733,23 +8416,9 @@ func (response UpdateAgentAlias200JSONResponse) VisitUpdateAgentAliasResponse(w 
 	return err
 }
 
-type UpdateAgentAlias400JSONResponse struct{ BadRequestJSONResponse }
+type GetAgent401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response UpdateAgentAlias400JSONResponse) VisitUpdateAgentAliasResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateAgentAlias401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response UpdateAgentAlias401JSONResponse) VisitUpdateAgentAliasResponse(w http.ResponseWriter) error {
+func (response GetAgent401JSONResponse) VisitGetAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -6761,9 +8430,9 @@ func (response UpdateAgentAlias401JSONResponse) VisitUpdateAgentAliasResponse(w 
 	return err
 }
 
-type UpdateAgentAlias403JSONResponse struct{ ForbiddenJSONResponse }
+type GetAgent403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response UpdateAgentAlias403JSONResponse) VisitUpdateAgentAliasResponse(w http.ResponseWriter) error {
+func (response GetAgent403JSONResponse) VisitGetAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -6775,9 +8444,9 @@ func (response UpdateAgentAlias403JSONResponse) VisitUpdateAgentAliasResponse(w 
 	return err
 }
 
-type UpdateAgentAlias404JSONResponse struct{ NotFoundJSONResponse }
+type GetAgent404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response UpdateAgentAlias404JSONResponse) VisitUpdateAgentAliasResponse(w http.ResponseWriter) error {
+func (response GetAgent404JSONResponse) VisitGetAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -6789,9 +8458,9 @@ func (response UpdateAgentAlias404JSONResponse) VisitUpdateAgentAliasResponse(w 
 	return err
 }
 
-type UpdateAgentAlias429JSONResponse struct{ TooManyRequestsJSONResponse }
+type GetAgent429JSONResponse struct{ TooManyRequestsJSONResponse }
 
-func (response UpdateAgentAlias429JSONResponse) VisitUpdateAgentAliasResponse(w http.ResponseWriter) error {
+func (response GetAgent429JSONResponse) VisitGetAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -6812,9 +8481,125 @@ func (response UpdateAgentAlias429JSONResponse) VisitUpdateAgentAliasResponse(w 
 	return err
 }
 
-type UpdateAgentAlias500JSONResponse struct{ InternalErrorJSONResponse }
+type GetAgent500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response UpdateAgentAlias500JSONResponse) VisitUpdateAgentAliasResponse(w http.ResponseWriter) error {
+func (response GetAgent500JSONResponse) VisitGetAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgentRequestObject struct {
+	AgentID AgentID `json:"agentID"`
+	Body    *UpdateAgentJSONRequestBody
+}
+
+type UpdateAgentResponseObject interface {
+	VisitUpdateAgentResponse(w http.ResponseWriter) error
+}
+
+type UpdateAgent200JSONResponse Agent
+
+func (response UpdateAgent200JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateAgent400JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateAgent401JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateAgent403JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateAgent404JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UpdateAgent429JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAgent500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response UpdateAgent500JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -6836,7 +8621,7 @@ type HeartbeatAgentResponseObject interface {
 	VisitHeartbeatAgentResponse(w http.ResponseWriter) error
 }
 
-type HeartbeatAgent200JSONResponse Agent
+type HeartbeatAgent200JSONResponse AgentEnrollment
 
 func (response HeartbeatAgent200JSONResponse) VisitHeartbeatAgentResponse(w http.ResponseWriter) error {
 
@@ -6929,122 +8714,6 @@ func (response HeartbeatAgent500JSONResponse) VisitHeartbeatAgentResponse(w http
 	return err
 }
 
-type SetAgentIgnoredRequestObject struct {
-	AgentID AgentID `json:"agentID"`
-	Body    *SetAgentIgnoredJSONRequestBody
-}
-
-type SetAgentIgnoredResponseObject interface {
-	VisitSetAgentIgnoredResponse(w http.ResponseWriter) error
-}
-
-type SetAgentIgnored200JSONResponse Agent
-
-func (response SetAgentIgnored200JSONResponse) VisitSetAgentIgnoredResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAgentIgnored400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response SetAgentIgnored400JSONResponse) VisitSetAgentIgnoredResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAgentIgnored401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response SetAgentIgnored401JSONResponse) VisitSetAgentIgnoredResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAgentIgnored403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response SetAgentIgnored403JSONResponse) VisitSetAgentIgnoredResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAgentIgnored404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response SetAgentIgnored404JSONResponse) VisitSetAgentIgnoredResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAgentIgnored429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response SetAgentIgnored429JSONResponse) VisitSetAgentIgnoredResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type SetAgentIgnored500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response SetAgentIgnored500JSONResponse) VisitSetAgentIgnoredResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetAgentPolicyRequestObject struct {
 	AgentID AgentID `json:"agentID"`
 	Params  GetAgentPolicyParams
@@ -7054,7 +8723,7 @@ type GetAgentPolicyResponseObject interface {
 	VisitGetAgentPolicyResponse(w http.ResponseWriter) error
 }
 
-type GetAgentPolicy200JSONResponse PolicyVersion
+type GetAgentPolicy200JSONResponse AgentPolicyDocument
 
 func (response GetAgentPolicy200JSONResponse) VisitGetAgentPolicyResponse(w http.ResponseWriter) error {
 
@@ -7141,7 +8810,7 @@ type ListAlertDeliveriesResponseObject interface {
 	VisitListAlertDeliveriesResponse(w http.ResponseWriter) error
 }
 
-type ListAlertDeliveries200JSONResponse AlertDeliveryList
+type ListAlertDeliveries200JSONResponse AlertDeliveryPage
 
 func (response ListAlertDeliveries200JSONResponse) VisitListAlertDeliveriesResponse(w http.ResponseWriter) error {
 
@@ -7151,6 +8820,20 @@ func (response ListAlertDeliveries200JSONResponse) VisitListAlertDeliveriesRespo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlertDeliveries400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListAlertDeliveries400JSONResponse) VisitListAlertDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -7371,20 +9054,6 @@ func (response CreateAlertRule403JSONResponse) VisitCreateAlertRuleResponse(w ht
 	return err
 }
 
-type CreateAlertRule404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response CreateAlertRule404JSONResponse) VisitCreateAlertRuleResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type CreateAlertRule429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response CreateAlertRule429JSONResponse) VisitCreateAlertRuleResponse(w http.ResponseWriter) error {
@@ -7422,8 +9091,305 @@ func (response CreateAlertRule500JSONResponse) VisitCreateAlertRuleResponse(w ht
 	return err
 }
 
+type TestAlertTargetRequestObject struct {
+	Body *TestAlertTargetJSONRequestBody
+}
+
+type TestAlertTargetResponseObject interface {
+	VisitTestAlertTargetResponse(w http.ResponseWriter) error
+}
+
+type TestAlertTarget200JSONResponse AlertTargetTestResult
+
+func (response TestAlertTarget200JSONResponse) VisitTestAlertTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestAlertTarget400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response TestAlertTarget400JSONResponse) VisitTestAlertTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestAlertTarget401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TestAlertTarget401JSONResponse) VisitTestAlertTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestAlertTarget403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TestAlertTarget403JSONResponse) VisitTestAlertTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestAlertTarget429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response TestAlertTarget429JSONResponse) VisitTestAlertTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestAlertTarget500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response TestAlertTarget500JSONResponse) VisitTestAlertTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAlertRuleRequestObject struct {
+	AlertRuleID AlertRuleID `json:"alertRuleID"`
+}
+
+type DeleteAlertRuleResponseObject interface {
+	VisitDeleteAlertRuleResponse(w http.ResponseWriter) error
+}
+
+type DeleteAlertRule204Response struct {
+}
+
+func (response DeleteAlertRule204Response) VisitDeleteAlertRuleResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteAlertRule401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeleteAlertRule401JSONResponse) VisitDeleteAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAlertRule403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DeleteAlertRule403JSONResponse) VisitDeleteAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAlertRule404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteAlertRule404JSONResponse) VisitDeleteAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAlertRule429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response DeleteAlertRule429JSONResponse) VisitDeleteAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAlertRule500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response DeleteAlertRule500JSONResponse) VisitDeleteAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAlertRuleRequestObject struct {
+	AlertRuleID AlertRuleID `json:"alertRuleID"`
+}
+
+type GetAlertRuleResponseObject interface {
+	VisitGetAlertRuleResponse(w http.ResponseWriter) error
+}
+
+type GetAlertRule200JSONResponse AlertRule
+
+func (response GetAlertRule200JSONResponse) VisitGetAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAlertRule401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetAlertRule401JSONResponse) VisitGetAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAlertRule403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetAlertRule403JSONResponse) VisitGetAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAlertRule404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetAlertRule404JSONResponse) VisitGetAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAlertRule429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response GetAlertRule429JSONResponse) VisitGetAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAlertRule500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetAlertRule500JSONResponse) VisitGetAlertRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UpdateAlertRuleRequestObject struct {
-	AlertRuleID string `json:"alertRuleID"`
+	AlertRuleID AlertRuleID `json:"alertRuleID"`
 	Body        *UpdateAlertRuleJSONRequestBody
 }
 
@@ -7560,6 +9526,20 @@ func (response GetObservabilityAnalytics200JSONResponse) VisitGetObservabilityAn
 	return err
 }
 
+type GetObservabilityAnalytics400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetObservabilityAnalytics400JSONResponse) VisitGetObservabilityAnalyticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetObservabilityAnalytics401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response GetObservabilityAnalytics401JSONResponse) VisitGetObservabilityAnalyticsResponse(w http.ResponseWriter) error {
@@ -7643,6 +9623,20 @@ func (response GetOverviewAnalytics200JSONResponse) VisitGetOverviewAnalyticsRes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOverviewAnalytics400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetOverviewAnalytics400JSONResponse) VisitGetOverviewAnalyticsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -7806,7 +9800,7 @@ type CreateApplicationResponseObject interface {
 	VisitCreateApplicationResponse(w http.ResponseWriter) error
 }
 
-type CreateApplication201JSONResponse Application
+type CreateApplication201JSONResponse ApplicationCreated
 
 func (response CreateApplication201JSONResponse) VisitCreateApplicationResponse(w http.ResponseWriter) error {
 
@@ -7913,92 +9907,6 @@ func (response CreateApplication500JSONResponse) VisitCreateApplicationResponse(
 	return err
 }
 
-type ExportApplicationsRequestObject struct {
-}
-
-type ExportApplicationsResponseObject interface {
-	VisitExportApplicationsResponse(w http.ResponseWriter) error
-}
-
-type ExportApplications200JSONResponse ApplicationList
-
-func (response ExportApplications200JSONResponse) VisitExportApplicationsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ExportApplications401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response ExportApplications401JSONResponse) VisitExportApplicationsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ExportApplications403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response ExportApplications403JSONResponse) VisitExportApplicationsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ExportApplications429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response ExportApplications429JSONResponse) VisitExportApplicationsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ExportApplications500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response ExportApplications500JSONResponse) VisitExportApplicationsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type DeleteApplicationRequestObject struct {
 	AppID AppID `json:"appID"`
 }
@@ -8083,6 +9991,237 @@ func (response DeleteApplication429JSONResponse) VisitDeleteApplicationResponse(
 type DeleteApplication500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response DeleteApplication500JSONResponse) VisitDeleteApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetApplicationRequestObject struct {
+	AppID AppID `json:"appID"`
+}
+
+type GetApplicationResponseObject interface {
+	VisitGetApplicationResponse(w http.ResponseWriter) error
+}
+
+type GetApplication200JSONResponse Application
+
+func (response GetApplication200JSONResponse) VisitGetApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetApplication401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetApplication401JSONResponse) VisitGetApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetApplication403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetApplication403JSONResponse) VisitGetApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetApplication404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetApplication404JSONResponse) VisitGetApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetApplication429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response GetApplication429JSONResponse) VisitGetApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetApplication500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetApplication500JSONResponse) VisitGetApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateApplicationRequestObject struct {
+	AppID AppID `json:"appID"`
+	Body  *UpdateApplicationJSONRequestBody
+}
+
+type UpdateApplicationResponseObject interface {
+	VisitUpdateApplicationResponse(w http.ResponseWriter) error
+}
+
+type UpdateApplication200JSONResponse Application
+
+func (response UpdateApplication200JSONResponse) VisitUpdateApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateApplication400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateApplication400JSONResponse) VisitUpdateApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateApplication401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateApplication401JSONResponse) VisitUpdateApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateApplication403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateApplication403JSONResponse) VisitUpdateApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateApplication404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateApplication404JSONResponse) VisitUpdateApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateApplication409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateApplication409JSONResponse) VisitUpdateApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateApplication429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UpdateApplication429JSONResponse) VisitUpdateApplicationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateApplication500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response UpdateApplication500JSONResponse) VisitUpdateApplicationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -8224,260 +10363,26 @@ func (response CreateEnvironment500JSONResponse) VisitCreateEnvironmentResponse(
 	return err
 }
 
-type ListEnvironmentSettingsRequestObject struct {
-	AppID AppID         `json:"appID"`
-	EnvID EnvironmentID `json:"envID"`
+type DeleteEnvironmentRequestObject struct {
+	AppID AppID `json:"appID"`
+	EnvID EnvID `json:"envID"`
 }
 
-type ListEnvironmentSettingsResponseObject interface {
-	VisitListEnvironmentSettingsResponse(w http.ResponseWriter) error
+type DeleteEnvironmentResponseObject interface {
+	VisitDeleteEnvironmentResponse(w http.ResponseWriter) error
 }
 
-type ListEnvironmentSettings200JSONResponse ApplicationSettingList
-
-func (response ListEnvironmentSettings200JSONResponse) VisitListEnvironmentSettingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
+type DeleteEnvironment204Response struct {
 }
 
-type ListEnvironmentSettings401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response ListEnvironmentSettings401JSONResponse) VisitListEnvironmentSettingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListEnvironmentSettings403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response ListEnvironmentSettings403JSONResponse) VisitListEnvironmentSettingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListEnvironmentSettings404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response ListEnvironmentSettings404JSONResponse) VisitListEnvironmentSettingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListEnvironmentSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response ListEnvironmentSettings429JSONResponse) VisitListEnvironmentSettingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListEnvironmentSettings500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response ListEnvironmentSettings500JSONResponse) VisitListEnvironmentSettingsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateEnvironmentSettingRequestObject struct {
-	AppID AppID         `json:"appID"`
-	EnvID EnvironmentID `json:"envID"`
-	Body  *UpdateEnvironmentSettingJSONRequestBody
-}
-
-type UpdateEnvironmentSettingResponseObject interface {
-	VisitUpdateEnvironmentSettingResponse(w http.ResponseWriter) error
-}
-
-type UpdateEnvironmentSetting200JSONResponse ApplicationSetting
-
-func (response UpdateEnvironmentSetting200JSONResponse) VisitUpdateEnvironmentSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateEnvironmentSetting400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response UpdateEnvironmentSetting400JSONResponse) VisitUpdateEnvironmentSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateEnvironmentSetting401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response UpdateEnvironmentSetting401JSONResponse) VisitUpdateEnvironmentSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateEnvironmentSetting403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response UpdateEnvironmentSetting403JSONResponse) VisitUpdateEnvironmentSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateEnvironmentSetting404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response UpdateEnvironmentSetting404JSONResponse) VisitUpdateEnvironmentSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateEnvironmentSetting429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response UpdateEnvironmentSetting429JSONResponse) VisitUpdateEnvironmentSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdateEnvironmentSetting500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response UpdateEnvironmentSetting500JSONResponse) VisitUpdateEnvironmentSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteEnvironmentSettingRequestObject struct {
-	AppID AppID         `json:"appID"`
-	EnvID EnvironmentID `json:"envID"`
-	Key   string        `json:"key"`
-}
-
-type DeleteEnvironmentSettingResponseObject interface {
-	VisitDeleteEnvironmentSettingResponse(w http.ResponseWriter) error
-}
-
-type DeleteEnvironmentSetting204Response struct {
-}
-
-func (response DeleteEnvironmentSetting204Response) VisitDeleteEnvironmentSettingResponse(w http.ResponseWriter) error {
+func (response DeleteEnvironment204Response) VisitDeleteEnvironmentResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
 }
 
-type DeleteEnvironmentSetting400JSONResponse struct{ BadRequestJSONResponse }
+type DeleteEnvironment401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response DeleteEnvironmentSetting400JSONResponse) VisitDeleteEnvironmentSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteEnvironmentSetting401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response DeleteEnvironmentSetting401JSONResponse) VisitDeleteEnvironmentSettingResponse(w http.ResponseWriter) error {
+func (response DeleteEnvironment401JSONResponse) VisitDeleteEnvironmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -8489,9 +10394,9 @@ func (response DeleteEnvironmentSetting401JSONResponse) VisitDeleteEnvironmentSe
 	return err
 }
 
-type DeleteEnvironmentSetting403JSONResponse struct{ ForbiddenJSONResponse }
+type DeleteEnvironment403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response DeleteEnvironmentSetting403JSONResponse) VisitDeleteEnvironmentSettingResponse(w http.ResponseWriter) error {
+func (response DeleteEnvironment403JSONResponse) VisitDeleteEnvironmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -8503,9 +10408,9 @@ func (response DeleteEnvironmentSetting403JSONResponse) VisitDeleteEnvironmentSe
 	return err
 }
 
-type DeleteEnvironmentSetting404JSONResponse struct{ NotFoundJSONResponse }
+type DeleteEnvironment404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response DeleteEnvironmentSetting404JSONResponse) VisitDeleteEnvironmentSettingResponse(w http.ResponseWriter) error {
+func (response DeleteEnvironment404JSONResponse) VisitDeleteEnvironmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -8517,9 +10422,23 @@ func (response DeleteEnvironmentSetting404JSONResponse) VisitDeleteEnvironmentSe
 	return err
 }
 
-type DeleteEnvironmentSetting429JSONResponse struct{ TooManyRequestsJSONResponse }
+type DeleteEnvironment409JSONResponse struct{ ConflictJSONResponse }
 
-func (response DeleteEnvironmentSetting429JSONResponse) VisitDeleteEnvironmentSettingResponse(w http.ResponseWriter) error {
+func (response DeleteEnvironment409JSONResponse) VisitDeleteEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteEnvironment429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response DeleteEnvironment429JSONResponse) VisitDeleteEnvironmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -8540,9 +10459,373 @@ func (response DeleteEnvironmentSetting429JSONResponse) VisitDeleteEnvironmentSe
 	return err
 }
 
-type DeleteEnvironmentSetting500JSONResponse struct{ InternalErrorJSONResponse }
+type DeleteEnvironment500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response DeleteEnvironmentSetting500JSONResponse) VisitDeleteEnvironmentSettingResponse(w http.ResponseWriter) error {
+func (response DeleteEnvironment500JSONResponse) VisitDeleteEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironmentRequestObject struct {
+	AppID AppID `json:"appID"`
+	EnvID EnvID `json:"envID"`
+	Body  *UpdateEnvironmentJSONRequestBody
+}
+
+type UpdateEnvironmentResponseObject interface {
+	VisitUpdateEnvironmentResponse(w http.ResponseWriter) error
+}
+
+type UpdateEnvironment200JSONResponse Environment
+
+func (response UpdateEnvironment200JSONResponse) VisitUpdateEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironment400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateEnvironment400JSONResponse) VisitUpdateEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironment401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateEnvironment401JSONResponse) VisitUpdateEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironment403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateEnvironment403JSONResponse) VisitUpdateEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironment404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateEnvironment404JSONResponse) VisitUpdateEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironment409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateEnvironment409JSONResponse) VisitUpdateEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironment429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UpdateEnvironment429JSONResponse) VisitUpdateEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironment500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response UpdateEnvironment500JSONResponse) VisitUpdateEnvironmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEnvironmentSettingsRequestObject struct {
+	AppID AppID `json:"appID"`
+	EnvID EnvID `json:"envID"`
+}
+
+type GetEnvironmentSettingsResponseObject interface {
+	VisitGetEnvironmentSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetEnvironmentSettings200JSONResponse ScopeSettings
+
+func (response GetEnvironmentSettings200JSONResponse) VisitGetEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEnvironmentSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetEnvironmentSettings401JSONResponse) VisitGetEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEnvironmentSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetEnvironmentSettings403JSONResponse) VisitGetEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEnvironmentSettings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetEnvironmentSettings404JSONResponse) VisitGetEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEnvironmentSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response GetEnvironmentSettings429JSONResponse) VisitGetEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEnvironmentSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetEnvironmentSettings500JSONResponse) VisitGetEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironmentSettingsRequestObject struct {
+	AppID AppID `json:"appID"`
+	EnvID EnvID `json:"envID"`
+	Body  *UpdateEnvironmentSettingsJSONRequestBody
+}
+
+type UpdateEnvironmentSettingsResponseObject interface {
+	VisitUpdateEnvironmentSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateEnvironmentSettings200JSONResponse ScopeSettings
+
+func (response UpdateEnvironmentSettings200JSONResponse) VisitUpdateEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironmentSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateEnvironmentSettings400JSONResponse) VisitUpdateEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironmentSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateEnvironmentSettings401JSONResponse) VisitUpdateEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironmentSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateEnvironmentSettings403JSONResponse) VisitUpdateEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironmentSettings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateEnvironmentSettings404JSONResponse) VisitUpdateEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironmentSettings409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateEnvironmentSettings409JSONResponse) VisitUpdateEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironmentSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UpdateEnvironmentSettings429JSONResponse) VisitUpdateEnvironmentSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateEnvironmentSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response UpdateEnvironmentSettings500JSONResponse) VisitUpdateEnvironmentSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -8556,13 +10839,14 @@ func (response DeleteEnvironmentSetting500JSONResponse) VisitDeleteEnvironmentSe
 
 type RotateApplicationSecretRequestObject struct {
 	AppID AppID `json:"appID"`
+	Body  *RotateApplicationSecretJSONRequestBody
 }
 
 type RotateApplicationSecretResponseObject interface {
 	VisitRotateApplicationSecretResponse(w http.ResponseWriter) error
 }
 
-type RotateApplicationSecret200JSONResponse Application
+type RotateApplicationSecret200JSONResponse ApplicationSecret
 
 func (response RotateApplicationSecret200JSONResponse) VisitRotateApplicationSecretResponse(w http.ResponseWriter) error {
 
@@ -8572,6 +10856,20 @@ func (response RotateApplicationSecret200JSONResponse) VisitRotateApplicationSec
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateApplicationSecret400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RotateApplicationSecret400JSONResponse) VisitRotateApplicationSecretResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8618,6 +10916,20 @@ func (response RotateApplicationSecret404JSONResponse) VisitRotateApplicationSec
 	return err
 }
 
+type RotateApplicationSecret409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RotateApplicationSecret409JSONResponse) VisitRotateApplicationSecretResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RotateApplicationSecret429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response RotateApplicationSecret429JSONResponse) VisitRotateApplicationSecretResponse(w http.ResponseWriter) error {
@@ -8655,17 +10967,17 @@ func (response RotateApplicationSecret500JSONResponse) VisitRotateApplicationSec
 	return err
 }
 
-type ListApplicationSettingsRequestObject struct {
+type GetApplicationSettingsRequestObject struct {
 	AppID AppID `json:"appID"`
 }
 
-type ListApplicationSettingsResponseObject interface {
-	VisitListApplicationSettingsResponse(w http.ResponseWriter) error
+type GetApplicationSettingsResponseObject interface {
+	VisitGetApplicationSettingsResponse(w http.ResponseWriter) error
 }
 
-type ListApplicationSettings200JSONResponse ApplicationSettingList
+type GetApplicationSettings200JSONResponse ScopeSettings
 
-func (response ListApplicationSettings200JSONResponse) VisitListApplicationSettingsResponse(w http.ResponseWriter) error {
+func (response GetApplicationSettings200JSONResponse) VisitGetApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -8677,9 +10989,9 @@ func (response ListApplicationSettings200JSONResponse) VisitListApplicationSetti
 	return err
 }
 
-type ListApplicationSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+type GetApplicationSettings401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response ListApplicationSettings401JSONResponse) VisitListApplicationSettingsResponse(w http.ResponseWriter) error {
+func (response GetApplicationSettings401JSONResponse) VisitGetApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -8691,9 +11003,9 @@ func (response ListApplicationSettings401JSONResponse) VisitListApplicationSetti
 	return err
 }
 
-type ListApplicationSettings403JSONResponse struct{ ForbiddenJSONResponse }
+type GetApplicationSettings403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response ListApplicationSettings403JSONResponse) VisitListApplicationSettingsResponse(w http.ResponseWriter) error {
+func (response GetApplicationSettings403JSONResponse) VisitGetApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -8705,9 +11017,9 @@ func (response ListApplicationSettings403JSONResponse) VisitListApplicationSetti
 	return err
 }
 
-type ListApplicationSettings404JSONResponse struct{ NotFoundJSONResponse }
+type GetApplicationSettings404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response ListApplicationSettings404JSONResponse) VisitListApplicationSettingsResponse(w http.ResponseWriter) error {
+func (response GetApplicationSettings404JSONResponse) VisitGetApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -8719,9 +11031,9 @@ func (response ListApplicationSettings404JSONResponse) VisitListApplicationSetti
 	return err
 }
 
-type ListApplicationSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+type GetApplicationSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
 
-func (response ListApplicationSettings429JSONResponse) VisitListApplicationSettingsResponse(w http.ResponseWriter) error {
+func (response GetApplicationSettings429JSONResponse) VisitGetApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -8742,9 +11054,9 @@ func (response ListApplicationSettings429JSONResponse) VisitListApplicationSetti
 	return err
 }
 
-type ListApplicationSettings500JSONResponse struct{ InternalErrorJSONResponse }
+type GetApplicationSettings500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response ListApplicationSettings500JSONResponse) VisitListApplicationSettingsResponse(w http.ResponseWriter) error {
+func (response GetApplicationSettings500JSONResponse) VisitGetApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -8756,18 +11068,18 @@ func (response ListApplicationSettings500JSONResponse) VisitListApplicationSetti
 	return err
 }
 
-type UpdateApplicationSettingRequestObject struct {
+type UpdateApplicationSettingsRequestObject struct {
 	AppID AppID `json:"appID"`
-	Body  *UpdateApplicationSettingJSONRequestBody
+	Body  *UpdateApplicationSettingsJSONRequestBody
 }
 
-type UpdateApplicationSettingResponseObject interface {
-	VisitUpdateApplicationSettingResponse(w http.ResponseWriter) error
+type UpdateApplicationSettingsResponseObject interface {
+	VisitUpdateApplicationSettingsResponse(w http.ResponseWriter) error
 }
 
-type UpdateApplicationSetting200JSONResponse ApplicationSetting
+type UpdateApplicationSettings200JSONResponse ScopeSettings
 
-func (response UpdateApplicationSetting200JSONResponse) VisitUpdateApplicationSettingResponse(w http.ResponseWriter) error {
+func (response UpdateApplicationSettings200JSONResponse) VisitUpdateApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -8779,9 +11091,9 @@ func (response UpdateApplicationSetting200JSONResponse) VisitUpdateApplicationSe
 	return err
 }
 
-type UpdateApplicationSetting400JSONResponse struct{ BadRequestJSONResponse }
+type UpdateApplicationSettings400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response UpdateApplicationSetting400JSONResponse) VisitUpdateApplicationSettingResponse(w http.ResponseWriter) error {
+func (response UpdateApplicationSettings400JSONResponse) VisitUpdateApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -8793,9 +11105,9 @@ func (response UpdateApplicationSetting400JSONResponse) VisitUpdateApplicationSe
 	return err
 }
 
-type UpdateApplicationSetting401JSONResponse struct{ UnauthorizedJSONResponse }
+type UpdateApplicationSettings401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response UpdateApplicationSetting401JSONResponse) VisitUpdateApplicationSettingResponse(w http.ResponseWriter) error {
+func (response UpdateApplicationSettings401JSONResponse) VisitUpdateApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -8807,9 +11119,9 @@ func (response UpdateApplicationSetting401JSONResponse) VisitUpdateApplicationSe
 	return err
 }
 
-type UpdateApplicationSetting403JSONResponse struct{ ForbiddenJSONResponse }
+type UpdateApplicationSettings403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response UpdateApplicationSetting403JSONResponse) VisitUpdateApplicationSettingResponse(w http.ResponseWriter) error {
+func (response UpdateApplicationSettings403JSONResponse) VisitUpdateApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -8821,9 +11133,9 @@ func (response UpdateApplicationSetting403JSONResponse) VisitUpdateApplicationSe
 	return err
 }
 
-type UpdateApplicationSetting404JSONResponse struct{ NotFoundJSONResponse }
+type UpdateApplicationSettings404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response UpdateApplicationSetting404JSONResponse) VisitUpdateApplicationSettingResponse(w http.ResponseWriter) error {
+func (response UpdateApplicationSettings404JSONResponse) VisitUpdateApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -8835,9 +11147,23 @@ func (response UpdateApplicationSetting404JSONResponse) VisitUpdateApplicationSe
 	return err
 }
 
-type UpdateApplicationSetting429JSONResponse struct{ TooManyRequestsJSONResponse }
+type UpdateApplicationSettings409JSONResponse struct{ ConflictJSONResponse }
 
-func (response UpdateApplicationSetting429JSONResponse) VisitUpdateApplicationSettingResponse(w http.ResponseWriter) error {
+func (response UpdateApplicationSettings409JSONResponse) VisitUpdateApplicationSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateApplicationSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UpdateApplicationSettings429JSONResponse) VisitUpdateApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -8858,119 +11184,9 @@ func (response UpdateApplicationSetting429JSONResponse) VisitUpdateApplicationSe
 	return err
 }
 
-type UpdateApplicationSetting500JSONResponse struct{ InternalErrorJSONResponse }
+type UpdateApplicationSettings500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response UpdateApplicationSetting500JSONResponse) VisitUpdateApplicationSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteApplicationSettingRequestObject struct {
-	AppID AppID  `json:"appID"`
-	Key   string `json:"key"`
-}
-
-type DeleteApplicationSettingResponseObject interface {
-	VisitDeleteApplicationSettingResponse(w http.ResponseWriter) error
-}
-
-type DeleteApplicationSetting204Response struct {
-}
-
-func (response DeleteApplicationSetting204Response) VisitDeleteApplicationSettingResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type DeleteApplicationSetting400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response DeleteApplicationSetting400JSONResponse) VisitDeleteApplicationSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteApplicationSetting401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response DeleteApplicationSetting401JSONResponse) VisitDeleteApplicationSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteApplicationSetting403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response DeleteApplicationSetting403JSONResponse) VisitDeleteApplicationSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteApplicationSetting404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response DeleteApplicationSetting404JSONResponse) VisitDeleteApplicationSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteApplicationSetting429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response DeleteApplicationSetting429JSONResponse) VisitDeleteApplicationSettingResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type DeleteApplicationSetting500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response DeleteApplicationSetting500JSONResponse) VisitDeleteApplicationSettingResponse(w http.ResponseWriter) error {
+func (response UpdateApplicationSettings500JSONResponse) VisitUpdateApplicationSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -8983,13 +11199,14 @@ func (response DeleteApplicationSetting500JSONResponse) VisitDeleteApplicationSe
 }
 
 type ListAuditLogsRequestObject struct {
+	Params ListAuditLogsParams
 }
 
 type ListAuditLogsResponseObject interface {
 	VisitListAuditLogsResponse(w http.ResponseWriter) error
 }
 
-type ListAuditLogs200JSONResponse AuditLogList
+type ListAuditLogs200JSONResponse AuditLogPage
 
 func (response ListAuditLogs200JSONResponse) VisitListAuditLogsResponse(w http.ResponseWriter) error {
 
@@ -8999,6 +11216,20 @@ func (response ListAuditLogs200JSONResponse) VisitListAuditLogsResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAuditLogs400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListAuditLogs400JSONResponse) VisitListAuditLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9057,6 +11288,127 @@ func (response ListAuditLogs429JSONResponse) VisitListAuditLogsResponse(w http.R
 type ListAuditLogs500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response ListAuditLogs500JSONResponse) VisitListAuditLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportAuditLogsRequestObject struct {
+	Params ExportAuditLogsParams
+}
+
+type ExportAuditLogsResponseObject interface {
+	VisitExportAuditLogsResponse(w http.ResponseWriter) error
+}
+
+type ExportAuditLogs200ResponseHeaders struct {
+	XTruncated *bool
+}
+
+type ExportAuditLogs200TextcsvResponse struct {
+	Body          io.Reader
+	Headers       ExportAuditLogs200ResponseHeaders
+	ContentLength int64
+}
+
+func (response ExportAuditLogs200TextcsvResponse) VisitExportAuditLogsResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/csv")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.XTruncated != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "X-Truncated", *response.Headers.XTruncated, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "boolean", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header X-Truncated: %w", err)
+			}
+			w.Header().Set("X-Truncated", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ExportAuditLogs400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ExportAuditLogs400JSONResponse) VisitExportAuditLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportAuditLogs401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ExportAuditLogs401JSONResponse) VisitExportAuditLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportAuditLogs403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ExportAuditLogs403JSONResponse) VisitExportAuditLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportAuditLogs429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response ExportAuditLogs429JSONResponse) VisitExportAuditLogsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportAuditLogs500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ExportAuditLogs500JSONResponse) VisitExportAuditLogsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -9359,7 +11711,7 @@ type IngestBaselineFindingResponseObject interface {
 	VisitIngestBaselineFindingResponse(w http.ResponseWriter) error
 }
 
-type IngestBaselineFinding202JSONResponse BaselineFinding
+type IngestBaselineFinding202JSONResponse ReportedBaselineFinding
 
 func (response IngestBaselineFinding202JSONResponse) VisitIngestBaselineFindingResponse(w http.ResponseWriter) error {
 
@@ -9562,7 +11914,7 @@ type IngestDependencyResponseObject interface {
 	VisitIngestDependencyResponse(w http.ResponseWriter) error
 }
 
-type IngestDependency202JSONResponse Dependency
+type IngestDependency202JSONResponse ReportedDependency
 
 func (response IngestDependency202JSONResponse) VisitIngestDependencyResponse(w http.ResponseWriter) error {
 
@@ -9656,22 +12008,43 @@ func (response IngestDependency500JSONResponse) VisitIngestDependencyResponse(w 
 }
 
 type ExportDependenciesRequestObject struct {
+	Params ExportDependenciesParams
 }
 
 type ExportDependenciesResponseObject interface {
 	VisitExportDependenciesResponse(w http.ResponseWriter) error
 }
 
-type ExportDependencies200JSONResponse DependencyList
+type ExportDependencies200TextcsvResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
 
-func (response ExportDependencies200JSONResponse) VisitExportDependenciesResponse(w http.ResponseWriter) error {
+func (response ExportDependencies200TextcsvResponse) VisitExportDependenciesResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "text/csv")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ExportDependencies400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ExportDependencies400JSONResponse) VisitExportDependenciesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -9763,6 +12136,20 @@ func (response GetDependencySummary200JSONResponse) VisitGetDependencySummaryRes
 	return err
 }
 
+type GetDependencySummary400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetDependencySummary400JSONResponse) VisitGetDependencySummaryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetDependencySummary401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response GetDependencySummary401JSONResponse) VisitGetDependencySummaryResponse(w http.ResponseWriter) error {
@@ -9828,17 +12215,17 @@ func (response GetDependencySummary500JSONResponse) VisitGetDependencySummaryRes
 	return err
 }
 
-type ListAttackEventsRequestObject struct {
-	Params ListAttackEventsParams
+type ListEventsRequestObject struct {
+	Params ListEventsParams
 }
 
-type ListAttackEventsResponseObject interface {
-	VisitListAttackEventsResponse(w http.ResponseWriter) error
+type ListEventsResponseObject interface {
+	VisitListEventsResponse(w http.ResponseWriter) error
 }
 
-type ListAttackEvents200JSONResponse SecurityEventList
+type ListEvents200JSONResponse EventPage
 
-func (response ListAttackEvents200JSONResponse) VisitListAttackEventsResponse(w http.ResponseWriter) error {
+func (response ListEvents200JSONResponse) VisitListEventsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -9850,9 +12237,9 @@ func (response ListAttackEvents200JSONResponse) VisitListAttackEventsResponse(w 
 	return err
 }
 
-type ListAttackEvents400JSONResponse struct{ BadRequestJSONResponse }
+type ListEvents400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response ListAttackEvents400JSONResponse) VisitListAttackEventsResponse(w http.ResponseWriter) error {
+func (response ListEvents400JSONResponse) VisitListEventsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -9864,9 +12251,9 @@ func (response ListAttackEvents400JSONResponse) VisitListAttackEventsResponse(w 
 	return err
 }
 
-type ListAttackEvents401JSONResponse struct{ UnauthorizedJSONResponse }
+type ListEvents401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response ListAttackEvents401JSONResponse) VisitListAttackEventsResponse(w http.ResponseWriter) error {
+func (response ListEvents401JSONResponse) VisitListEventsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -9878,9 +12265,9 @@ func (response ListAttackEvents401JSONResponse) VisitListAttackEventsResponse(w 
 	return err
 }
 
-type ListAttackEvents403JSONResponse struct{ ForbiddenJSONResponse }
+type ListEvents403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response ListAttackEvents403JSONResponse) VisitListAttackEventsResponse(w http.ResponseWriter) error {
+func (response ListEvents403JSONResponse) VisitListEventsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -9892,9 +12279,9 @@ func (response ListAttackEvents403JSONResponse) VisitListAttackEventsResponse(w 
 	return err
 }
 
-type ListAttackEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
+type ListEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
 
-func (response ListAttackEvents429JSONResponse) VisitListAttackEventsResponse(w http.ResponseWriter) error {
+func (response ListEvents429JSONResponse) VisitListEventsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -9915,9 +12302,9 @@ func (response ListAttackEvents429JSONResponse) VisitListAttackEventsResponse(w 
 	return err
 }
 
-type ListAttackEvents500JSONResponse struct{ InternalErrorJSONResponse }
+type ListEvents500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response ListAttackEvents500JSONResponse) VisitListAttackEventsResponse(w http.ResponseWriter) error {
+func (response ListEvents500JSONResponse) VisitListEventsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -9938,7 +12325,7 @@ type IngestAttackEventResponseObject interface {
 	VisitIngestAttackEventResponse(w http.ResponseWriter) error
 }
 
-type IngestAttackEvent202JSONResponse SecurityEvent
+type IngestAttackEvent202JSONResponse IngestedEvent
 
 func (response IngestAttackEvent202JSONResponse) VisitIngestAttackEventResponse(w http.ResponseWriter) error {
 
@@ -10133,107 +12520,6 @@ func (response IngestEventBatch500JSONResponse) VisitIngestEventBatchResponse(w 
 	return err
 }
 
-type ListCrashEventsRequestObject struct {
-	Params ListCrashEventsParams
-}
-
-type ListCrashEventsResponseObject interface {
-	VisitListCrashEventsResponse(w http.ResponseWriter) error
-}
-
-type ListCrashEvents200JSONResponse SecurityEventList
-
-func (response ListCrashEvents200JSONResponse) VisitListCrashEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListCrashEvents400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response ListCrashEvents400JSONResponse) VisitListCrashEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListCrashEvents401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response ListCrashEvents401JSONResponse) VisitListCrashEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListCrashEvents403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response ListCrashEvents403JSONResponse) VisitListCrashEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListCrashEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response ListCrashEvents429JSONResponse) VisitListCrashEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListCrashEvents500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response ListCrashEvents500JSONResponse) VisitListCrashEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type IngestCrashEventRequestObject struct {
 	Params IngestCrashEventParams
 	Body   *IngestCrashEventJSONRequestBody
@@ -10243,7 +12529,7 @@ type IngestCrashEventResponseObject interface {
 	VisitIngestCrashEventResponse(w http.ResponseWriter) error
 }
 
-type IngestCrashEvent202JSONResponse SecurityEvent
+type IngestCrashEvent202JSONResponse IngestedEvent
 
 func (response IngestCrashEvent202JSONResponse) VisitIngestCrashEventResponse(w http.ResponseWriter) error {
 
@@ -10336,107 +12622,6 @@ func (response IngestCrashEvent500JSONResponse) VisitIngestCrashEventResponse(w 
 	return err
 }
 
-type ListErrorEventsRequestObject struct {
-	Params ListErrorEventsParams
-}
-
-type ListErrorEventsResponseObject interface {
-	VisitListErrorEventsResponse(w http.ResponseWriter) error
-}
-
-type ListErrorEvents200JSONResponse SecurityEventList
-
-func (response ListErrorEvents200JSONResponse) VisitListErrorEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListErrorEvents400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response ListErrorEvents400JSONResponse) VisitListErrorEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListErrorEvents401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response ListErrorEvents401JSONResponse) VisitListErrorEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListErrorEvents403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response ListErrorEvents403JSONResponse) VisitListErrorEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListErrorEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response ListErrorEvents429JSONResponse) VisitListErrorEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListErrorEvents500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response ListErrorEvents500JSONResponse) VisitListErrorEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type IngestErrorEventRequestObject struct {
 	Params IngestErrorEventParams
 	Body   *IngestErrorEventJSONRequestBody
@@ -10446,7 +12631,7 @@ type IngestErrorEventResponseObject interface {
 	VisitIngestErrorEventResponse(w http.ResponseWriter) error
 }
 
-type IngestErrorEvent202JSONResponse SecurityEvent
+type IngestErrorEvent202JSONResponse IngestedEvent
 
 func (response IngestErrorEvent202JSONResponse) VisitIngestErrorEventResponse(w http.ResponseWriter) error {
 
@@ -10539,17 +12724,17 @@ func (response IngestErrorEvent500JSONResponse) VisitIngestErrorEventResponse(w 
 	return err
 }
 
-type ListHookEventsRequestObject struct {
-	Params ListHookEventsParams
+type GetEventFacetsRequestObject struct {
+	Params GetEventFacetsParams
 }
 
-type ListHookEventsResponseObject interface {
-	VisitListHookEventsResponse(w http.ResponseWriter) error
+type GetEventFacetsResponseObject interface {
+	VisitGetEventFacetsResponse(w http.ResponseWriter) error
 }
 
-type ListHookEvents200JSONResponse SecurityEventList
+type GetEventFacets200JSONResponse EventFacets
 
-func (response ListHookEvents200JSONResponse) VisitListHookEventsResponse(w http.ResponseWriter) error {
+func (response GetEventFacets200JSONResponse) VisitGetEventFacetsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -10561,9 +12746,9 @@ func (response ListHookEvents200JSONResponse) VisitListHookEventsResponse(w http
 	return err
 }
 
-type ListHookEvents400JSONResponse struct{ BadRequestJSONResponse }
+type GetEventFacets400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response ListHookEvents400JSONResponse) VisitListHookEventsResponse(w http.ResponseWriter) error {
+func (response GetEventFacets400JSONResponse) VisitGetEventFacetsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -10575,9 +12760,9 @@ func (response ListHookEvents400JSONResponse) VisitListHookEventsResponse(w http
 	return err
 }
 
-type ListHookEvents401JSONResponse struct{ UnauthorizedJSONResponse }
+type GetEventFacets401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response ListHookEvents401JSONResponse) VisitListHookEventsResponse(w http.ResponseWriter) error {
+func (response GetEventFacets401JSONResponse) VisitGetEventFacetsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -10589,9 +12774,9 @@ func (response ListHookEvents401JSONResponse) VisitListHookEventsResponse(w http
 	return err
 }
 
-type ListHookEvents403JSONResponse struct{ ForbiddenJSONResponse }
+type GetEventFacets403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response ListHookEvents403JSONResponse) VisitListHookEventsResponse(w http.ResponseWriter) error {
+func (response GetEventFacets403JSONResponse) VisitGetEventFacetsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -10603,9 +12788,9 @@ func (response ListHookEvents403JSONResponse) VisitListHookEventsResponse(w http
 	return err
 }
 
-type ListHookEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
+type GetEventFacets429JSONResponse struct{ TooManyRequestsJSONResponse }
 
-func (response ListHookEvents429JSONResponse) VisitListHookEventsResponse(w http.ResponseWriter) error {
+func (response GetEventFacets429JSONResponse) VisitGetEventFacetsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -10626,9 +12811,9 @@ func (response ListHookEvents429JSONResponse) VisitListHookEventsResponse(w http
 	return err
 }
 
-type ListHookEvents500JSONResponse struct{ InternalErrorJSONResponse }
+type GetEventFacets500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response ListHookEvents500JSONResponse) VisitListHookEventsResponse(w http.ResponseWriter) error {
+func (response GetEventFacets500JSONResponse) VisitGetEventFacetsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -10649,7 +12834,7 @@ type IngestHookEventResponseObject interface {
 	VisitIngestHookEventResponse(w http.ResponseWriter) error
 }
 
-type IngestHookEvent202JSONResponse SecurityEvent
+type IngestHookEvent202JSONResponse IngestedEvent
 
 func (response IngestHookEvent202JSONResponse) VisitIngestHookEventResponse(w http.ResponseWriter) error {
 
@@ -10742,107 +12927,6 @@ func (response IngestHookEvent500JSONResponse) VisitIngestHookEventResponse(w ht
 	return err
 }
 
-type ListPerformanceEventsRequestObject struct {
-	Params ListPerformanceEventsParams
-}
-
-type ListPerformanceEventsResponseObject interface {
-	VisitListPerformanceEventsResponse(w http.ResponseWriter) error
-}
-
-type ListPerformanceEvents200JSONResponse SecurityEventList
-
-func (response ListPerformanceEvents200JSONResponse) VisitListPerformanceEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListPerformanceEvents400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response ListPerformanceEvents400JSONResponse) VisitListPerformanceEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListPerformanceEvents401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response ListPerformanceEvents401JSONResponse) VisitListPerformanceEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListPerformanceEvents403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response ListPerformanceEvents403JSONResponse) VisitListPerformanceEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListPerformanceEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response ListPerformanceEvents429JSONResponse) VisitListPerformanceEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListPerformanceEvents500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response ListPerformanceEvents500JSONResponse) VisitListPerformanceEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type IngestPerformanceEventRequestObject struct {
 	Params IngestPerformanceEventParams
 	Body   *IngestPerformanceEventJSONRequestBody
@@ -10852,7 +12936,7 @@ type IngestPerformanceEventResponseObject interface {
 	VisitIngestPerformanceEventResponse(w http.ResponseWriter) error
 }
 
-type IngestPerformanceEvent202JSONResponse SecurityEvent
+type IngestPerformanceEvent202JSONResponse IngestedEvent
 
 func (response IngestPerformanceEvent202JSONResponse) VisitIngestPerformanceEventResponse(w http.ResponseWriter) error {
 
@@ -10945,107 +13029,6 @@ func (response IngestPerformanceEvent500JSONResponse) VisitIngestPerformanceEven
 	return err
 }
 
-type ListDeletedEventsRequestObject struct {
-	Params ListDeletedEventsParams
-}
-
-type ListDeletedEventsResponseObject interface {
-	VisitListDeletedEventsResponse(w http.ResponseWriter) error
-}
-
-type ListDeletedEvents200JSONResponse SecurityEventList
-
-func (response ListDeletedEvents200JSONResponse) VisitListDeletedEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListDeletedEvents400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response ListDeletedEvents400JSONResponse) VisitListDeletedEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListDeletedEvents401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response ListDeletedEvents401JSONResponse) VisitListDeletedEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListDeletedEvents403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response ListDeletedEvents403JSONResponse) VisitListDeletedEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListDeletedEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response ListDeletedEvents429JSONResponse) VisitListDeletedEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListDeletedEvents500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response ListDeletedEvents500JSONResponse) VisitListDeletedEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type DeleteEventsRequestObject struct {
 	Body *DeleteEventsJSONRequestBody
 }
@@ -11054,7 +13037,7 @@ type DeleteEventsResponseObject interface {
 	VisitDeleteEventsResponse(w http.ResponseWriter) error
 }
 
-type DeleteEvents200JSONResponse EventRecycleBinReport
+type DeleteEvents200JSONResponse IdListReport
 
 func (response DeleteEvents200JSONResponse) VisitDeleteEventsResponse(w http.ResponseWriter) error {
 
@@ -11110,20 +13093,6 @@ func (response DeleteEvents403JSONResponse) VisitDeleteEventsResponse(w http.Res
 	return err
 }
 
-type DeleteEvents404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response DeleteEvents404JSONResponse) VisitDeleteEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type DeleteEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response DeleteEvents429JSONResponse) VisitDeleteEventsResponse(w http.ResponseWriter) error {
@@ -11169,7 +13138,7 @@ type PurgeEventsResponseObject interface {
 	VisitPurgeEventsResponse(w http.ResponseWriter) error
 }
 
-type PurgeEvents200JSONResponse EventRecycleBinReport
+type PurgeEvents200JSONResponse IdListReport
 
 func (response PurgeEvents200JSONResponse) VisitPurgeEventsResponse(w http.ResponseWriter) error {
 
@@ -11225,20 +13194,6 @@ func (response PurgeEvents403JSONResponse) VisitPurgeEventsResponse(w http.Respo
 	return err
 }
 
-type PurgeEvents404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response PurgeEvents404JSONResponse) VisitPurgeEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type PurgeEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response PurgeEvents429JSONResponse) VisitPurgeEventsResponse(w http.ResponseWriter) error {
@@ -11284,7 +13239,7 @@ type RestoreEventsResponseObject interface {
 	VisitRestoreEventsResponse(w http.ResponseWriter) error
 }
 
-type RestoreEvents200JSONResponse EventRecycleBinReport
+type RestoreEvents200JSONResponse IdListReport
 
 func (response RestoreEvents200JSONResponse) VisitRestoreEventsResponse(w http.ResponseWriter) error {
 
@@ -11340,20 +13295,6 @@ func (response RestoreEvents403JSONResponse) VisitRestoreEventsResponse(w http.R
 	return err
 }
 
-type RestoreEvents404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response RestoreEvents404JSONResponse) VisitRestoreEventsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type RestoreEvents429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response RestoreEvents429JSONResponse) VisitRestoreEventsResponse(w http.ResponseWriter) error {
@@ -11391,8 +13332,109 @@ func (response RestoreEvents500JSONResponse) VisitRestoreEventsResponse(w http.R
 	return err
 }
 
+type GetEventRequestObject struct {
+	EventID EventID `json:"eventID"`
+}
+
+type GetEventResponseObject interface {
+	VisitGetEventResponse(w http.ResponseWriter) error
+}
+
+type GetEvent200JSONResponse SecurityEvent
+
+func (response GetEvent200JSONResponse) VisitGetEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEvent401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetEvent401JSONResponse) VisitGetEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEvent403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetEvent403JSONResponse) VisitGetEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEvent404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetEvent404JSONResponse) VisitGetEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEvent429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response GetEvent429JSONResponse) VisitGetEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEvent500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetEvent500JSONResponse) VisitGetEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ExportEventCaseRequestObject struct {
-	EventId string `json:"event_id"`
+	EventID EventID `json:"eventID"`
 	Body    *ExportEventCaseJSONRequestBody
 }
 
@@ -11515,7 +13557,7 @@ type CleanupOperationalDataResponseObject interface {
 	VisitCleanupOperationalDataResponse(w http.ResponseWriter) error
 }
 
-type CleanupOperationalData200JSONResponse MaintenanceCleanupReport
+type CleanupOperationalData200JSONResponse CleanupReport
 
 func (response CleanupOperationalData200JSONResponse) VisitCleanupOperationalDataResponse(w http.ResponseWriter) error {
 
@@ -11615,7 +13657,7 @@ type GetMeResponseObject interface {
 	VisitGetMeResponse(w http.ResponseWriter) error
 }
 
-type GetMe200JSONResponse MeResponse
+type GetMe200JSONResponse Me
 
 func (response GetMe200JSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
 
@@ -11694,14 +13736,110 @@ func (response GetMe500JSONResponse) VisitGetMeResponse(w http.ResponseWriter) e
 	return err
 }
 
+type ChangeOwnPasswordRequestObject struct {
+	Body *ChangeOwnPasswordJSONRequestBody
+}
+
+type ChangeOwnPasswordResponseObject interface {
+	VisitChangeOwnPasswordResponse(w http.ResponseWriter) error
+}
+
+type ChangeOwnPassword204Response struct {
+}
+
+func (response ChangeOwnPassword204Response) VisitChangeOwnPasswordResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ChangeOwnPassword400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ChangeOwnPassword400JSONResponse) VisitChangeOwnPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeOwnPassword401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ChangeOwnPassword401JSONResponse) VisitChangeOwnPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeOwnPassword403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ChangeOwnPassword403JSONResponse) VisitChangeOwnPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeOwnPassword429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response ChangeOwnPassword429JSONResponse) VisitChangeOwnPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChangeOwnPassword500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ChangeOwnPassword500JSONResponse) VisitChangeOwnPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPoliciesRequestObject struct {
+	Params ListPoliciesParams
 }
 
 type ListPoliciesResponseObject interface {
 	VisitListPoliciesResponse(w http.ResponseWriter) error
 }
 
-type ListPolicies200JSONResponse PolicySetList
+type ListPolicies200JSONResponse PolicyList
 
 func (response ListPolicies200JSONResponse) VisitListPoliciesResponse(w http.ResponseWriter) error {
 
@@ -11788,7 +13926,7 @@ type CreatePolicyResponseObject interface {
 	VisitCreatePolicyResponse(w http.ResponseWriter) error
 }
 
-type CreatePolicy201JSONResponse PolicySet
+type CreatePolicy201JSONResponse Policy
 
 func (response CreatePolicy201JSONResponse) VisitCreatePolicyResponse(w http.ResponseWriter) error {
 
@@ -11840,20 +13978,6 @@ func (response CreatePolicy403JSONResponse) VisitCreatePolicyResponse(w http.Res
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type CreatePolicy404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response CreatePolicy404JSONResponse) VisitCreatePolicyResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12197,17 +14321,17 @@ func (response ValidatePolicyRules500JSONResponse) VisitValidatePolicyRulesRespo
 	return err
 }
 
-type RestoreDefaultPolicyRequestObject struct {
+type GetPolicyRequestObject struct {
 	PolicyID PolicyID `json:"policyID"`
 }
 
-type RestoreDefaultPolicyResponseObject interface {
-	VisitRestoreDefaultPolicyResponse(w http.ResponseWriter) error
+type GetPolicyResponseObject interface {
+	VisitGetPolicyResponse(w http.ResponseWriter) error
 }
 
-type RestoreDefaultPolicy200JSONResponse PolicySet
+type GetPolicy200JSONResponse Policy
 
-func (response RestoreDefaultPolicy200JSONResponse) VisitRestoreDefaultPolicyResponse(w http.ResponseWriter) error {
+func (response GetPolicy200JSONResponse) VisitGetPolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -12219,9 +14343,9 @@ func (response RestoreDefaultPolicy200JSONResponse) VisitRestoreDefaultPolicyRes
 	return err
 }
 
-type RestoreDefaultPolicy401JSONResponse struct{ UnauthorizedJSONResponse }
+type GetPolicy401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response RestoreDefaultPolicy401JSONResponse) VisitRestoreDefaultPolicyResponse(w http.ResponseWriter) error {
+func (response GetPolicy401JSONResponse) VisitGetPolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -12233,9 +14357,9 @@ func (response RestoreDefaultPolicy401JSONResponse) VisitRestoreDefaultPolicyRes
 	return err
 }
 
-type RestoreDefaultPolicy403JSONResponse struct{ ForbiddenJSONResponse }
+type GetPolicy403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response RestoreDefaultPolicy403JSONResponse) VisitRestoreDefaultPolicyResponse(w http.ResponseWriter) error {
+func (response GetPolicy403JSONResponse) VisitGetPolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -12247,9 +14371,9 @@ func (response RestoreDefaultPolicy403JSONResponse) VisitRestoreDefaultPolicyRes
 	return err
 }
 
-type RestoreDefaultPolicy404JSONResponse struct{ NotFoundJSONResponse }
+type GetPolicy404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response RestoreDefaultPolicy404JSONResponse) VisitRestoreDefaultPolicyResponse(w http.ResponseWriter) error {
+func (response GetPolicy404JSONResponse) VisitGetPolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -12261,23 +14385,9 @@ func (response RestoreDefaultPolicy404JSONResponse) VisitRestoreDefaultPolicyRes
 	return err
 }
 
-type RestoreDefaultPolicy409JSONResponse struct{ ConflictJSONResponse }
+type GetPolicy429JSONResponse struct{ TooManyRequestsJSONResponse }
 
-func (response RestoreDefaultPolicy409JSONResponse) VisitRestoreDefaultPolicyResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(409)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RestoreDefaultPolicy429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response RestoreDefaultPolicy429JSONResponse) VisitRestoreDefaultPolicyResponse(w http.ResponseWriter) error {
+func (response GetPolicy429JSONResponse) VisitGetPolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -12298,110 +14408,9 @@ func (response RestoreDefaultPolicy429JSONResponse) VisitRestoreDefaultPolicyRes
 	return err
 }
 
-type RestoreDefaultPolicy500JSONResponse struct{ InternalErrorJSONResponse }
+type GetPolicy500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response RestoreDefaultPolicy500JSONResponse) VisitRestoreDefaultPolicyResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(500)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RollbackPolicyRequestObject struct {
-	PolicyID PolicyID `json:"policyID"`
-}
-
-type RollbackPolicyResponseObject interface {
-	VisitRollbackPolicyResponse(w http.ResponseWriter) error
-}
-
-type RollbackPolicy200JSONResponse PolicySet
-
-func (response RollbackPolicy200JSONResponse) VisitRollbackPolicyResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RollbackPolicy401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response RollbackPolicy401JSONResponse) VisitRollbackPolicyResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(401)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RollbackPolicy403JSONResponse struct{ ForbiddenJSONResponse }
-
-func (response RollbackPolicy403JSONResponse) VisitRollbackPolicyResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(403)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RollbackPolicy404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response RollbackPolicy404JSONResponse) VisitRollbackPolicyResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RollbackPolicy429JSONResponse struct{ TooManyRequestsJSONResponse }
-
-func (response RollbackPolicy429JSONResponse) VisitRollbackPolicyResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header Retry-After: %w", err)
-			}
-			w.Header().Set("Retry-After", v)
-		}
-	}
-	w.WriteHeader(429)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RollbackPolicy500JSONResponse struct{ InternalErrorJSONResponse }
-
-func (response RollbackPolicy500JSONResponse) VisitRollbackPolicyResponse(w http.ResponseWriter) error {
+func (response GetPolicy500JSONResponse) VisitGetPolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -12413,18 +14422,18 @@ func (response RollbackPolicy500JSONResponse) VisitRollbackPolicyResponse(w http
 	return err
 }
 
-type RolloutPolicyRequestObject struct {
+type UpdatePolicyRequestObject struct {
 	PolicyID PolicyID `json:"policyID"`
-	Body     *RolloutPolicyJSONRequestBody
+	Body     *UpdatePolicyJSONRequestBody
 }
 
-type RolloutPolicyResponseObject interface {
-	VisitRolloutPolicyResponse(w http.ResponseWriter) error
+type UpdatePolicyResponseObject interface {
+	VisitUpdatePolicyResponse(w http.ResponseWriter) error
 }
 
-type RolloutPolicy200JSONResponse PolicySet
+type UpdatePolicy200JSONResponse Policy
 
-func (response RolloutPolicy200JSONResponse) VisitRolloutPolicyResponse(w http.ResponseWriter) error {
+func (response UpdatePolicy200JSONResponse) VisitUpdatePolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -12436,9 +14445,9 @@ func (response RolloutPolicy200JSONResponse) VisitRolloutPolicyResponse(w http.R
 	return err
 }
 
-type RolloutPolicy400JSONResponse struct{ BadRequestJSONResponse }
+type UpdatePolicy400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response RolloutPolicy400JSONResponse) VisitRolloutPolicyResponse(w http.ResponseWriter) error {
+func (response UpdatePolicy400JSONResponse) VisitUpdatePolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -12450,9 +14459,9 @@ func (response RolloutPolicy400JSONResponse) VisitRolloutPolicyResponse(w http.R
 	return err
 }
 
-type RolloutPolicy401JSONResponse struct{ UnauthorizedJSONResponse }
+type UpdatePolicy401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response RolloutPolicy401JSONResponse) VisitRolloutPolicyResponse(w http.ResponseWriter) error {
+func (response UpdatePolicy401JSONResponse) VisitUpdatePolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -12464,9 +14473,9 @@ func (response RolloutPolicy401JSONResponse) VisitRolloutPolicyResponse(w http.R
 	return err
 }
 
-type RolloutPolicy403JSONResponse struct{ ForbiddenJSONResponse }
+type UpdatePolicy403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response RolloutPolicy403JSONResponse) VisitRolloutPolicyResponse(w http.ResponseWriter) error {
+func (response UpdatePolicy403JSONResponse) VisitUpdatePolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -12478,9 +14487,9 @@ func (response RolloutPolicy403JSONResponse) VisitRolloutPolicyResponse(w http.R
 	return err
 }
 
-type RolloutPolicy404JSONResponse struct{ NotFoundJSONResponse }
+type UpdatePolicy404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response RolloutPolicy404JSONResponse) VisitRolloutPolicyResponse(w http.ResponseWriter) error {
+func (response UpdatePolicy404JSONResponse) VisitUpdatePolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -12492,9 +14501,23 @@ func (response RolloutPolicy404JSONResponse) VisitRolloutPolicyResponse(w http.R
 	return err
 }
 
-type RolloutPolicy429JSONResponse struct{ TooManyRequestsJSONResponse }
+type UpdatePolicy409JSONResponse struct{ ConflictJSONResponse }
 
-func (response RolloutPolicy429JSONResponse) VisitRolloutPolicyResponse(w http.ResponseWriter) error {
+func (response UpdatePolicy409JSONResponse) VisitUpdatePolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePolicy429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UpdatePolicy429JSONResponse) VisitUpdatePolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -12515,9 +14538,138 @@ func (response RolloutPolicy429JSONResponse) VisitRolloutPolicyResponse(w http.R
 	return err
 }
 
-type RolloutPolicy500JSONResponse struct{ InternalErrorJSONResponse }
+type UpdatePolicy500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response RolloutPolicy500JSONResponse) VisitRolloutPolicyResponse(w http.ResponseWriter) error {
+func (response UpdatePolicy500JSONResponse) VisitUpdatePolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestorePolicyDefaultsRequestObject struct {
+	PolicyID PolicyID `json:"policyID"`
+}
+
+type RestorePolicyDefaultsResponseObject interface {
+	VisitRestorePolicyDefaultsResponse(w http.ResponseWriter) error
+}
+
+type RestorePolicyDefaults200JSONResponse PolicyVersion
+
+func (response RestorePolicyDefaults200JSONResponse) VisitRestorePolicyDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestorePolicyDefaults201JSONResponse PolicyVersion
+
+func (response RestorePolicyDefaults201JSONResponse) VisitRestorePolicyDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestorePolicyDefaults401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RestorePolicyDefaults401JSONResponse) VisitRestorePolicyDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestorePolicyDefaults403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RestorePolicyDefaults403JSONResponse) VisitRestorePolicyDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestorePolicyDefaults404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RestorePolicyDefaults404JSONResponse) VisitRestorePolicyDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestorePolicyDefaults409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RestorePolicyDefaults409JSONResponse) VisitRestorePolicyDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestorePolicyDefaults429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response RestorePolicyDefaults429JSONResponse) VisitRestorePolicyDefaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestorePolicyDefaults500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response RestorePolicyDefaults500JSONResponse) VisitRestorePolicyDefaultsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -12538,7 +14690,21 @@ type CreatePolicyVersionResponseObject interface {
 	VisitCreatePolicyVersionResponse(w http.ResponseWriter) error
 }
 
-type CreatePolicyVersion201JSONResponse PolicySet
+type CreatePolicyVersion200JSONResponse PolicyVersion
+
+func (response CreatePolicyVersion200JSONResponse) VisitCreatePolicyVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePolicyVersion201JSONResponse PolicyVersion
 
 func (response CreatePolicyVersion201JSONResponse) VisitCreatePolicyVersionResponse(w http.ResponseWriter) error {
 
@@ -12659,19 +14825,18 @@ func (response CreatePolicyVersion500JSONResponse) VisitCreatePolicyVersionRespo
 	return err
 }
 
-type UpdatePolicyVersionRulesRequestObject struct {
+type GetPolicyVersionRequestObject struct {
 	PolicyID PolicyID            `json:"policyID"`
 	Version  PolicyVersionNumber `json:"version"`
-	Body     *UpdatePolicyVersionRulesJSONRequestBody
 }
 
-type UpdatePolicyVersionRulesResponseObject interface {
-	VisitUpdatePolicyVersionRulesResponse(w http.ResponseWriter) error
+type GetPolicyVersionResponseObject interface {
+	VisitGetPolicyVersionResponse(w http.ResponseWriter) error
 }
 
-type UpdatePolicyVersionRules200JSONResponse PolicySet
+type GetPolicyVersion200JSONResponse PolicyVersion
 
-func (response UpdatePolicyVersionRules200JSONResponse) VisitUpdatePolicyVersionRulesResponse(w http.ResponseWriter) error {
+func (response GetPolicyVersion200JSONResponse) VisitGetPolicyVersionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -12683,23 +14848,9 @@ func (response UpdatePolicyVersionRules200JSONResponse) VisitUpdatePolicyVersion
 	return err
 }
 
-type UpdatePolicyVersionRules400JSONResponse struct{ BadRequestJSONResponse }
+type GetPolicyVersion401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response UpdatePolicyVersionRules400JSONResponse) VisitUpdatePolicyVersionRulesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type UpdatePolicyVersionRules401JSONResponse struct{ UnauthorizedJSONResponse }
-
-func (response UpdatePolicyVersionRules401JSONResponse) VisitUpdatePolicyVersionRulesResponse(w http.ResponseWriter) error {
+func (response GetPolicyVersion401JSONResponse) VisitGetPolicyVersionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -12711,9 +14862,9 @@ func (response UpdatePolicyVersionRules401JSONResponse) VisitUpdatePolicyVersion
 	return err
 }
 
-type UpdatePolicyVersionRules403JSONResponse struct{ ForbiddenJSONResponse }
+type GetPolicyVersion403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response UpdatePolicyVersionRules403JSONResponse) VisitUpdatePolicyVersionRulesResponse(w http.ResponseWriter) error {
+func (response GetPolicyVersion403JSONResponse) VisitGetPolicyVersionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -12725,9 +14876,9 @@ func (response UpdatePolicyVersionRules403JSONResponse) VisitUpdatePolicyVersion
 	return err
 }
 
-type UpdatePolicyVersionRules404JSONResponse struct{ NotFoundJSONResponse }
+type GetPolicyVersion404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response UpdatePolicyVersionRules404JSONResponse) VisitUpdatePolicyVersionRulesResponse(w http.ResponseWriter) error {
+func (response GetPolicyVersion404JSONResponse) VisitGetPolicyVersionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -12739,9 +14890,9 @@ func (response UpdatePolicyVersionRules404JSONResponse) VisitUpdatePolicyVersion
 	return err
 }
 
-type UpdatePolicyVersionRules429JSONResponse struct{ TooManyRequestsJSONResponse }
+type GetPolicyVersion429JSONResponse struct{ TooManyRequestsJSONResponse }
 
-func (response UpdatePolicyVersionRules429JSONResponse) VisitUpdatePolicyVersionRulesResponse(w http.ResponseWriter) error {
+func (response GetPolicyVersion429JSONResponse) VisitGetPolicyVersionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -12762,9 +14913,9 @@ func (response UpdatePolicyVersionRules429JSONResponse) VisitUpdatePolicyVersion
 	return err
 }
 
-type UpdatePolicyVersionRules500JSONResponse struct{ InternalErrorJSONResponse }
+type GetPolicyVersion500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response UpdatePolicyVersionRules500JSONResponse) VisitUpdatePolicyVersionRulesResponse(w http.ResponseWriter) error {
+func (response GetPolicyVersion500JSONResponse) VisitGetPolicyVersionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -12776,16 +14927,17 @@ func (response UpdatePolicyVersionRules500JSONResponse) VisitUpdatePolicyVersion
 	return err
 }
 
-type ListSystemSettingsRequestObject struct {
+type ListPolicyAssignmentsRequestObject struct {
+	Params ListPolicyAssignmentsParams
 }
 
-type ListSystemSettingsResponseObject interface {
-	VisitListSystemSettingsResponse(w http.ResponseWriter) error
+type ListPolicyAssignmentsResponseObject interface {
+	VisitListPolicyAssignmentsResponse(w http.ResponseWriter) error
 }
 
-type ListSystemSettings200JSONResponse SystemSettingList
+type ListPolicyAssignments200JSONResponse PolicyAssignmentList
 
-func (response ListSystemSettings200JSONResponse) VisitListSystemSettingsResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignments200JSONResponse) VisitListPolicyAssignmentsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -12797,9 +14949,9 @@ func (response ListSystemSettings200JSONResponse) VisitListSystemSettingsRespons
 	return err
 }
 
-type ListSystemSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+type ListPolicyAssignments401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response ListSystemSettings401JSONResponse) VisitListSystemSettingsResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignments401JSONResponse) VisitListPolicyAssignmentsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -12811,9 +14963,9 @@ func (response ListSystemSettings401JSONResponse) VisitListSystemSettingsRespons
 	return err
 }
 
-type ListSystemSettings403JSONResponse struct{ ForbiddenJSONResponse }
+type ListPolicyAssignments403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response ListSystemSettings403JSONResponse) VisitListSystemSettingsResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignments403JSONResponse) VisitListPolicyAssignmentsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -12825,9 +14977,9 @@ func (response ListSystemSettings403JSONResponse) VisitListSystemSettingsRespons
 	return err
 }
 
-type ListSystemSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+type ListPolicyAssignments429JSONResponse struct{ TooManyRequestsJSONResponse }
 
-func (response ListSystemSettings429JSONResponse) VisitListSystemSettingsResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignments429JSONResponse) VisitListPolicyAssignmentsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -12848,9 +15000,9 @@ func (response ListSystemSettings429JSONResponse) VisitListSystemSettingsRespons
 	return err
 }
 
-type ListSystemSettings500JSONResponse struct{ InternalErrorJSONResponse }
+type ListPolicyAssignments500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response ListSystemSettings500JSONResponse) VisitListSystemSettingsResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignments500JSONResponse) VisitListPolicyAssignmentsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -12862,32 +15014,31 @@ func (response ListSystemSettings500JSONResponse) VisitListSystemSettingsRespons
 	return err
 }
 
-type UpdateSystemSettingRequestObject struct {
-	Key  string `json:"key"`
-	Body *UpdateSystemSettingJSONRequestBody
+type CreatePolicyAssignmentRequestObject struct {
+	Body *CreatePolicyAssignmentJSONRequestBody
 }
 
-type UpdateSystemSettingResponseObject interface {
-	VisitUpdateSystemSettingResponse(w http.ResponseWriter) error
+type CreatePolicyAssignmentResponseObject interface {
+	VisitCreatePolicyAssignmentResponse(w http.ResponseWriter) error
 }
 
-type UpdateSystemSetting200JSONResponse SystemSetting
+type CreatePolicyAssignment201JSONResponse PolicyAssignment
 
-func (response UpdateSystemSetting200JSONResponse) VisitUpdateSystemSettingResponse(w http.ResponseWriter) error {
+func (response CreatePolicyAssignment201JSONResponse) VisitCreatePolicyAssignmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
+	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err
 }
 
-type UpdateSystemSetting400JSONResponse struct{ BadRequestJSONResponse }
+type CreatePolicyAssignment400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response UpdateSystemSetting400JSONResponse) VisitUpdateSystemSettingResponse(w http.ResponseWriter) error {
+func (response CreatePolicyAssignment400JSONResponse) VisitCreatePolicyAssignmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -12899,9 +15050,9 @@ func (response UpdateSystemSetting400JSONResponse) VisitUpdateSystemSettingRespo
 	return err
 }
 
-type UpdateSystemSetting401JSONResponse struct{ UnauthorizedJSONResponse }
+type CreatePolicyAssignment401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response UpdateSystemSetting401JSONResponse) VisitUpdateSystemSettingResponse(w http.ResponseWriter) error {
+func (response CreatePolicyAssignment401JSONResponse) VisitCreatePolicyAssignmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -12913,9 +15064,9 @@ func (response UpdateSystemSetting401JSONResponse) VisitUpdateSystemSettingRespo
 	return err
 }
 
-type UpdateSystemSetting403JSONResponse struct{ ForbiddenJSONResponse }
+type CreatePolicyAssignment403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response UpdateSystemSetting403JSONResponse) VisitUpdateSystemSettingResponse(w http.ResponseWriter) error {
+func (response CreatePolicyAssignment403JSONResponse) VisitCreatePolicyAssignmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -12927,9 +15078,37 @@ func (response UpdateSystemSetting403JSONResponse) VisitUpdateSystemSettingRespo
 	return err
 }
 
-type UpdateSystemSetting429JSONResponse struct{ TooManyRequestsJSONResponse }
+type CreatePolicyAssignment404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response UpdateSystemSetting429JSONResponse) VisitUpdateSystemSettingResponse(w http.ResponseWriter) error {
+func (response CreatePolicyAssignment404JSONResponse) VisitCreatePolicyAssignmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePolicyAssignment409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreatePolicyAssignment409JSONResponse) VisitCreatePolicyAssignmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePolicyAssignment429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response CreatePolicyAssignment429JSONResponse) VisitCreatePolicyAssignmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -12950,9 +15129,9 @@ func (response UpdateSystemSetting429JSONResponse) VisitUpdateSystemSettingRespo
 	return err
 }
 
-type UpdateSystemSetting500JSONResponse struct{ InternalErrorJSONResponse }
+type CreatePolicyAssignment500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response UpdateSystemSetting500JSONResponse) VisitUpdateSystemSettingResponse(w http.ResponseWriter) error {
+func (response CreatePolicyAssignment500JSONResponse) VisitCreatePolicyAssignmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -12964,16 +15143,17 @@ func (response UpdateSystemSetting500JSONResponse) VisitUpdateSystemSettingRespo
 	return err
 }
 
-type GetSystemEditionRequestObject struct {
+type ListPolicyAssignmentHistoryRequestObject struct {
+	Params ListPolicyAssignmentHistoryParams
 }
 
-type GetSystemEditionResponseObject interface {
-	VisitGetSystemEditionResponse(w http.ResponseWriter) error
+type ListPolicyAssignmentHistoryResponseObject interface {
+	VisitListPolicyAssignmentHistoryResponse(w http.ResponseWriter) error
 }
 
-type GetSystemEdition200JSONResponse EditionStatus
+type ListPolicyAssignmentHistory200JSONResponse PolicyAssignmentPage
 
-func (response GetSystemEdition200JSONResponse) VisitGetSystemEditionResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignmentHistory200JSONResponse) VisitListPolicyAssignmentHistoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -12985,9 +15165,23 @@ func (response GetSystemEdition200JSONResponse) VisitGetSystemEditionResponse(w 
 	return err
 }
 
-type GetSystemEdition401JSONResponse struct{ UnauthorizedJSONResponse }
+type ListPolicyAssignmentHistory400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response GetSystemEdition401JSONResponse) VisitGetSystemEditionResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignmentHistory400JSONResponse) VisitListPolicyAssignmentHistoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPolicyAssignmentHistory401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListPolicyAssignmentHistory401JSONResponse) VisitListPolicyAssignmentHistoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -12999,9 +15193,9 @@ func (response GetSystemEdition401JSONResponse) VisitGetSystemEditionResponse(w 
 	return err
 }
 
-type GetSystemEdition403JSONResponse struct{ ForbiddenJSONResponse }
+type ListPolicyAssignmentHistory403JSONResponse struct{ ForbiddenJSONResponse }
 
-func (response GetSystemEdition403JSONResponse) VisitGetSystemEditionResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignmentHistory403JSONResponse) VisitListPolicyAssignmentHistoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
@@ -13013,9 +15207,9 @@ func (response GetSystemEdition403JSONResponse) VisitGetSystemEditionResponse(w 
 	return err
 }
 
-type GetSystemEdition429JSONResponse struct{ TooManyRequestsJSONResponse }
+type ListPolicyAssignmentHistory429JSONResponse struct{ TooManyRequestsJSONResponse }
 
-func (response GetSystemEdition429JSONResponse) VisitGetSystemEditionResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignmentHistory429JSONResponse) VisitListPolicyAssignmentHistoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -13036,9 +15230,311 @@ func (response GetSystemEdition429JSONResponse) VisitGetSystemEditionResponse(w 
 	return err
 }
 
-type GetSystemEdition500JSONResponse struct{ InternalErrorJSONResponse }
+type ListPolicyAssignmentHistory500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response GetSystemEdition500JSONResponse) VisitGetSystemEditionResponse(w http.ResponseWriter) error {
+func (response ListPolicyAssignmentHistory500JSONResponse) VisitListPolicyAssignmentHistoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPolicyAssignmentRequestObject struct {
+	Body *PreviewPolicyAssignmentJSONRequestBody
+}
+
+type PreviewPolicyAssignmentResponseObject interface {
+	VisitPreviewPolicyAssignmentResponse(w http.ResponseWriter) error
+}
+
+type PreviewPolicyAssignment200JSONResponse PolicyAssignmentPreview
+
+func (response PreviewPolicyAssignment200JSONResponse) VisitPreviewPolicyAssignmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPolicyAssignment400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewPolicyAssignment400JSONResponse) VisitPreviewPolicyAssignmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPolicyAssignment401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response PreviewPolicyAssignment401JSONResponse) VisitPreviewPolicyAssignmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPolicyAssignment403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response PreviewPolicyAssignment403JSONResponse) VisitPreviewPolicyAssignmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPolicyAssignment404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response PreviewPolicyAssignment404JSONResponse) VisitPreviewPolicyAssignmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPolicyAssignment429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response PreviewPolicyAssignment429JSONResponse) VisitPreviewPolicyAssignmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewPolicyAssignment500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response PreviewPolicyAssignment500JSONResponse) VisitPreviewPolicyAssignmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemSettingsRequestObject struct {
+}
+
+type GetSystemSettingsResponseObject interface {
+	VisitGetSystemSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetSystemSettings200JSONResponse SystemSettings
+
+func (response GetSystemSettings200JSONResponse) VisitGetSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetSystemSettings401JSONResponse) VisitGetSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetSystemSettings403JSONResponse) VisitGetSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response GetSystemSettings429JSONResponse) VisitGetSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSystemSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetSystemSettings500JSONResponse) VisitGetSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSystemSettingsRequestObject struct {
+	Body *UpdateSystemSettingsJSONRequestBody
+}
+
+type UpdateSystemSettingsResponseObject interface {
+	VisitUpdateSystemSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateSystemSettings200JSONResponse SystemSettings
+
+func (response UpdateSystemSettings200JSONResponse) VisitUpdateSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSystemSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateSystemSettings400JSONResponse) VisitUpdateSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSystemSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateSystemSettings401JSONResponse) VisitUpdateSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSystemSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateSystemSettings403JSONResponse) VisitUpdateSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSystemSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UpdateSystemSettings429JSONResponse) VisitUpdateSystemSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSystemSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response UpdateSystemSettings500JSONResponse) VisitUpdateSystemSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -13260,20 +15756,6 @@ func (response ListUsers200JSONResponse) VisitListUsersResponse(w http.ResponseW
 	return err
 }
 
-type ListUsers400JSONResponse struct{ BadRequestJSONResponse }
-
-func (response ListUsers400JSONResponse) VisitListUsersResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(400)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type ListUsers401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response ListUsers401JSONResponse) VisitListUsersResponse(w http.ResponseWriter) error {
@@ -13454,8 +15936,117 @@ func (response CreateUser500JSONResponse) VisitCreateUserResponse(w http.Respons
 	return err
 }
 
+type DeleteUserRequestObject struct {
+	UserID UserID `json:"userID"`
+}
+
+type DeleteUserResponseObject interface {
+	VisitDeleteUserResponse(w http.ResponseWriter) error
+}
+
+type DeleteUser204Response struct {
+}
+
+func (response DeleteUser204Response) VisitDeleteUserResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteUser401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DeleteUser401JSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUser403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DeleteUser403JSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUser404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteUser404JSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUser409JSONResponse struct{ ConflictJSONResponse }
+
+func (response DeleteUser409JSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUser429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response DeleteUser429JSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteUser500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response DeleteUser500JSONResponse) VisitDeleteUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UpdateUserRequestObject struct {
-	UserID string `json:"userID"`
+	UserID UserID `json:"userID"`
 	Body   *UpdateUserJSONRequestBody
 }
 
@@ -13533,6 +16124,20 @@ func (response UpdateUser404JSONResponse) VisitUpdateUserResponse(w http.Respons
 	return err
 }
 
+type UpdateUser409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateUser409JSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UpdateUser429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response UpdateUser429JSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
@@ -13559,6 +16164,130 @@ func (response UpdateUser429JSONResponse) VisitUpdateUserResponse(w http.Respons
 type UpdateUser500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response UpdateUser500JSONResponse) VisitUpdateUserResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetUserPasswordRequestObject struct {
+	UserID UserID `json:"userID"`
+	Body   *ResetUserPasswordJSONRequestBody
+}
+
+type ResetUserPasswordResponseObject interface {
+	VisitResetUserPasswordResponse(w http.ResponseWriter) error
+}
+
+type ResetUserPassword204Response struct {
+}
+
+func (response ResetUserPassword204Response) VisitResetUserPasswordResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ResetUserPassword400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ResetUserPassword400JSONResponse) VisitResetUserPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetUserPassword401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ResetUserPassword401JSONResponse) VisitResetUserPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetUserPassword403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ResetUserPassword403JSONResponse) VisitResetUserPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetUserPassword404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ResetUserPassword404JSONResponse) VisitResetUserPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetUserPassword409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ResetUserPassword409JSONResponse) VisitResetUserPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetUserPassword429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response ResetUserPassword429JSONResponse) VisitResetUserPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetUserPassword500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ResetUserPassword500JSONResponse) VisitResetUserPasswordResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -13678,12 +16407,12 @@ func (response GetReadiness200JSONResponse) VisitGetReadinessResponse(w http.Res
 	return err
 }
 
-type GetReadiness503JSONResponse ReadyResponse
+type GetReadiness503JSONResponse struct{ UnavailableJSONResponse }
 
 func (response GetReadiness503JSONResponse) VisitGetReadinessResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.UnavailableJSONResponse); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -13751,14 +16480,14 @@ type StrictServerInterface interface {
 	// (DELETE /api/v1/agents/{agentID})
 	DeleteAgent(ctx context.Context, request DeleteAgentRequestObject) (DeleteAgentResponseObject, error)
 
-	// (PUT /api/v1/agents/{agentID}/alias)
-	UpdateAgentAlias(ctx context.Context, request UpdateAgentAliasRequestObject) (UpdateAgentAliasResponseObject, error)
+	// (GET /api/v1/agents/{agentID})
+	GetAgent(ctx context.Context, request GetAgentRequestObject) (GetAgentResponseObject, error)
+
+	// (PATCH /api/v1/agents/{agentID})
+	UpdateAgent(ctx context.Context, request UpdateAgentRequestObject) (UpdateAgentResponseObject, error)
 
 	// (POST /api/v1/agents/{agentID}/heartbeat)
 	HeartbeatAgent(ctx context.Context, request HeartbeatAgentRequestObject) (HeartbeatAgentResponseObject, error)
-
-	// (POST /api/v1/agents/{agentID}/ignore)
-	SetAgentIgnored(ctx context.Context, request SetAgentIgnoredRequestObject) (SetAgentIgnoredResponseObject, error)
 
 	// (GET /api/v1/agents/{agentID}/policy)
 	GetAgentPolicy(ctx context.Context, request GetAgentPolicyRequestObject) (GetAgentPolicyResponseObject, error)
@@ -13772,7 +16501,16 @@ type StrictServerInterface interface {
 	// (POST /api/v1/alert-rules)
 	CreateAlertRule(ctx context.Context, request CreateAlertRuleRequestObject) (CreateAlertRuleResponseObject, error)
 
-	// (PUT /api/v1/alert-rules/{alertRuleID})
+	// (POST /api/v1/alert-rules/test)
+	TestAlertTarget(ctx context.Context, request TestAlertTargetRequestObject) (TestAlertTargetResponseObject, error)
+
+	// (DELETE /api/v1/alert-rules/{alertRuleID})
+	DeleteAlertRule(ctx context.Context, request DeleteAlertRuleRequestObject) (DeleteAlertRuleResponseObject, error)
+
+	// (GET /api/v1/alert-rules/{alertRuleID})
+	GetAlertRule(ctx context.Context, request GetAlertRuleRequestObject) (GetAlertRuleResponseObject, error)
+
+	// (PATCH /api/v1/alert-rules/{alertRuleID})
 	UpdateAlertRule(ctx context.Context, request UpdateAlertRuleRequestObject) (UpdateAlertRuleResponseObject, error)
 
 	// (GET /api/v1/analytics/observability)
@@ -13787,38 +16525,44 @@ type StrictServerInterface interface {
 	// (POST /api/v1/applications)
 	CreateApplication(ctx context.Context, request CreateApplicationRequestObject) (CreateApplicationResponseObject, error)
 
-	// (GET /api/v1/applications/export)
-	ExportApplications(ctx context.Context, request ExportApplicationsRequestObject) (ExportApplicationsResponseObject, error)
-
 	// (DELETE /api/v1/applications/{appID})
 	DeleteApplication(ctx context.Context, request DeleteApplicationRequestObject) (DeleteApplicationResponseObject, error)
+
+	// (GET /api/v1/applications/{appID})
+	GetApplication(ctx context.Context, request GetApplicationRequestObject) (GetApplicationResponseObject, error)
+
+	// (PATCH /api/v1/applications/{appID})
+	UpdateApplication(ctx context.Context, request UpdateApplicationRequestObject) (UpdateApplicationResponseObject, error)
 
 	// (POST /api/v1/applications/{appID}/environments)
 	CreateEnvironment(ctx context.Context, request CreateEnvironmentRequestObject) (CreateEnvironmentResponseObject, error)
 
+	// (DELETE /api/v1/applications/{appID}/environments/{envID})
+	DeleteEnvironment(ctx context.Context, request DeleteEnvironmentRequestObject) (DeleteEnvironmentResponseObject, error)
+
+	// (PATCH /api/v1/applications/{appID}/environments/{envID})
+	UpdateEnvironment(ctx context.Context, request UpdateEnvironmentRequestObject) (UpdateEnvironmentResponseObject, error)
+
 	// (GET /api/v1/applications/{appID}/environments/{envID}/settings)
-	ListEnvironmentSettings(ctx context.Context, request ListEnvironmentSettingsRequestObject) (ListEnvironmentSettingsResponseObject, error)
+	GetEnvironmentSettings(ctx context.Context, request GetEnvironmentSettingsRequestObject) (GetEnvironmentSettingsResponseObject, error)
 
-	// (PUT /api/v1/applications/{appID}/environments/{envID}/settings)
-	UpdateEnvironmentSetting(ctx context.Context, request UpdateEnvironmentSettingRequestObject) (UpdateEnvironmentSettingResponseObject, error)
-
-	// (DELETE /api/v1/applications/{appID}/environments/{envID}/settings/{key})
-	DeleteEnvironmentSetting(ctx context.Context, request DeleteEnvironmentSettingRequestObject) (DeleteEnvironmentSettingResponseObject, error)
+	// (PATCH /api/v1/applications/{appID}/environments/{envID}/settings)
+	UpdateEnvironmentSettings(ctx context.Context, request UpdateEnvironmentSettingsRequestObject) (UpdateEnvironmentSettingsResponseObject, error)
 
 	// (POST /api/v1/applications/{appID}/secret/rotate)
 	RotateApplicationSecret(ctx context.Context, request RotateApplicationSecretRequestObject) (RotateApplicationSecretResponseObject, error)
 
 	// (GET /api/v1/applications/{appID}/settings)
-	ListApplicationSettings(ctx context.Context, request ListApplicationSettingsRequestObject) (ListApplicationSettingsResponseObject, error)
+	GetApplicationSettings(ctx context.Context, request GetApplicationSettingsRequestObject) (GetApplicationSettingsResponseObject, error)
 
-	// (PUT /api/v1/applications/{appID}/settings)
-	UpdateApplicationSetting(ctx context.Context, request UpdateApplicationSettingRequestObject) (UpdateApplicationSettingResponseObject, error)
-
-	// (DELETE /api/v1/applications/{appID}/settings/{key})
-	DeleteApplicationSetting(ctx context.Context, request DeleteApplicationSettingRequestObject) (DeleteApplicationSettingResponseObject, error)
+	// (PATCH /api/v1/applications/{appID}/settings)
+	UpdateApplicationSettings(ctx context.Context, request UpdateApplicationSettingsRequestObject) (UpdateApplicationSettingsResponseObject, error)
 
 	// (GET /api/v1/audit-logs)
 	ListAuditLogs(ctx context.Context, request ListAuditLogsRequestObject) (ListAuditLogsResponseObject, error)
+
+	// (GET /api/v1/audit-logs/export)
+	ExportAuditLogs(ctx context.Context, request ExportAuditLogsRequestObject) (ExportAuditLogsResponseObject, error)
 
 	// (POST /api/v1/auth/login)
 	Login(ctx context.Context, request LoginRequestObject) (LoginResponseObject, error)
@@ -13844,8 +16588,8 @@ type StrictServerInterface interface {
 	// (GET /api/v1/dependencies/summary)
 	GetDependencySummary(ctx context.Context, request GetDependencySummaryRequestObject) (GetDependencySummaryResponseObject, error)
 
-	// (GET /api/v1/events/attack)
-	ListAttackEvents(ctx context.Context, request ListAttackEventsRequestObject) (ListAttackEventsResponseObject, error)
+	// (GET /api/v1/events)
+	ListEvents(ctx context.Context, request ListEventsRequestObject) (ListEventsResponseObject, error)
 
 	// (POST /api/v1/events/attack)
 	IngestAttackEvent(ctx context.Context, request IngestAttackEventRequestObject) (IngestAttackEventResponseObject, error)
@@ -13853,32 +16597,20 @@ type StrictServerInterface interface {
 	// (POST /api/v1/events/batch)
 	IngestEventBatch(ctx context.Context, request IngestEventBatchRequestObject) (IngestEventBatchResponseObject, error)
 
-	// (GET /api/v1/events/crash)
-	ListCrashEvents(ctx context.Context, request ListCrashEventsRequestObject) (ListCrashEventsResponseObject, error)
-
 	// (POST /api/v1/events/crash)
 	IngestCrashEvent(ctx context.Context, request IngestCrashEventRequestObject) (IngestCrashEventResponseObject, error)
-
-	// (GET /api/v1/events/error)
-	ListErrorEvents(ctx context.Context, request ListErrorEventsRequestObject) (ListErrorEventsResponseObject, error)
 
 	// (POST /api/v1/events/error)
 	IngestErrorEvent(ctx context.Context, request IngestErrorEventRequestObject) (IngestErrorEventResponseObject, error)
 
-	// (GET /api/v1/events/hook)
-	ListHookEvents(ctx context.Context, request ListHookEventsRequestObject) (ListHookEventsResponseObject, error)
+	// (GET /api/v1/events/facets)
+	GetEventFacets(ctx context.Context, request GetEventFacetsRequestObject) (GetEventFacetsResponseObject, error)
 
 	// (POST /api/v1/events/hook)
 	IngestHookEvent(ctx context.Context, request IngestHookEventRequestObject) (IngestHookEventResponseObject, error)
 
-	// (GET /api/v1/events/performance)
-	ListPerformanceEvents(ctx context.Context, request ListPerformanceEventsRequestObject) (ListPerformanceEventsResponseObject, error)
-
 	// (POST /api/v1/events/performance)
 	IngestPerformanceEvent(ctx context.Context, request IngestPerformanceEventRequestObject) (IngestPerformanceEventResponseObject, error)
-
-	// (GET /api/v1/events/recycle-bin)
-	ListDeletedEvents(ctx context.Context, request ListDeletedEventsRequestObject) (ListDeletedEventsResponseObject, error)
 
 	// (POST /api/v1/events/recycle-bin/delete)
 	DeleteEvents(ctx context.Context, request DeleteEventsRequestObject) (DeleteEventsResponseObject, error)
@@ -13889,7 +16621,10 @@ type StrictServerInterface interface {
 	// (POST /api/v1/events/recycle-bin/restore)
 	RestoreEvents(ctx context.Context, request RestoreEventsRequestObject) (RestoreEventsResponseObject, error)
 
-	// (POST /api/v1/events/{event_id}/export-case)
+	// (GET /api/v1/events/{eventID})
+	GetEvent(ctx context.Context, request GetEventRequestObject) (GetEventResponseObject, error)
+
+	// (POST /api/v1/events/{eventID}/export-case)
 	ExportEventCase(ctx context.Context, request ExportEventCaseRequestObject) (ExportEventCaseResponseObject, error)
 
 	// (POST /api/v1/maintenance/cleanup)
@@ -13897,6 +16632,9 @@ type StrictServerInterface interface {
 
 	// (GET /api/v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+
+	// (POST /api/v1/me/password)
+	ChangeOwnPassword(ctx context.Context, request ChangeOwnPasswordRequestObject) (ChangeOwnPasswordResponseObject, error)
 
 	// (GET /api/v1/policies)
 	ListPolicies(ctx context.Context, request ListPoliciesRequestObject) (ListPoliciesResponseObject, error)
@@ -13913,29 +16651,38 @@ type StrictServerInterface interface {
 	// (POST /api/v1/policies/validate)
 	ValidatePolicyRules(ctx context.Context, request ValidatePolicyRulesRequestObject) (ValidatePolicyRulesResponseObject, error)
 
+	// (GET /api/v1/policies/{policyID})
+	GetPolicy(ctx context.Context, request GetPolicyRequestObject) (GetPolicyResponseObject, error)
+
+	// (PATCH /api/v1/policies/{policyID})
+	UpdatePolicy(ctx context.Context, request UpdatePolicyRequestObject) (UpdatePolicyResponseObject, error)
+
 	// (POST /api/v1/policies/{policyID}/restore-default)
-	RestoreDefaultPolicy(ctx context.Context, request RestoreDefaultPolicyRequestObject) (RestoreDefaultPolicyResponseObject, error)
-
-	// (POST /api/v1/policies/{policyID}/rollback)
-	RollbackPolicy(ctx context.Context, request RollbackPolicyRequestObject) (RollbackPolicyResponseObject, error)
-
-	// (POST /api/v1/policies/{policyID}/rollout)
-	RolloutPolicy(ctx context.Context, request RolloutPolicyRequestObject) (RolloutPolicyResponseObject, error)
+	RestorePolicyDefaults(ctx context.Context, request RestorePolicyDefaultsRequestObject) (RestorePolicyDefaultsResponseObject, error)
 
 	// (POST /api/v1/policies/{policyID}/versions)
 	CreatePolicyVersion(ctx context.Context, request CreatePolicyVersionRequestObject) (CreatePolicyVersionResponseObject, error)
 
-	// (PUT /api/v1/policies/{policyID}/versions/{version}/rules)
-	UpdatePolicyVersionRules(ctx context.Context, request UpdatePolicyVersionRulesRequestObject) (UpdatePolicyVersionRulesResponseObject, error)
+	// (GET /api/v1/policies/{policyID}/versions/{version})
+	GetPolicyVersion(ctx context.Context, request GetPolicyVersionRequestObject) (GetPolicyVersionResponseObject, error)
+
+	// (GET /api/v1/policy-assignments)
+	ListPolicyAssignments(ctx context.Context, request ListPolicyAssignmentsRequestObject) (ListPolicyAssignmentsResponseObject, error)
+
+	// (POST /api/v1/policy-assignments)
+	CreatePolicyAssignment(ctx context.Context, request CreatePolicyAssignmentRequestObject) (CreatePolicyAssignmentResponseObject, error)
+
+	// (GET /api/v1/policy-assignments/history)
+	ListPolicyAssignmentHistory(ctx context.Context, request ListPolicyAssignmentHistoryRequestObject) (ListPolicyAssignmentHistoryResponseObject, error)
+
+	// (POST /api/v1/policy-assignments/preview)
+	PreviewPolicyAssignment(ctx context.Context, request PreviewPolicyAssignmentRequestObject) (PreviewPolicyAssignmentResponseObject, error)
 
 	// (GET /api/v1/system-settings)
-	ListSystemSettings(ctx context.Context, request ListSystemSettingsRequestObject) (ListSystemSettingsResponseObject, error)
+	GetSystemSettings(ctx context.Context, request GetSystemSettingsRequestObject) (GetSystemSettingsResponseObject, error)
 
-	// (PUT /api/v1/system-settings/{key})
-	UpdateSystemSetting(ctx context.Context, request UpdateSystemSettingRequestObject) (UpdateSystemSettingResponseObject, error)
-
-	// (GET /api/v1/system/edition)
-	GetSystemEdition(ctx context.Context, request GetSystemEditionRequestObject) (GetSystemEditionResponseObject, error)
+	// (PATCH /api/v1/system-settings)
+	UpdateSystemSettings(ctx context.Context, request UpdateSystemSettingsRequestObject) (UpdateSystemSettingsResponseObject, error)
 
 	// (GET /api/v1/system/version)
 	GetSystemVersion(ctx context.Context, request GetSystemVersionRequestObject) (GetSystemVersionResponseObject, error)
@@ -13949,8 +16696,14 @@ type StrictServerInterface interface {
 	// (POST /api/v1/users)
 	CreateUser(ctx context.Context, request CreateUserRequestObject) (CreateUserResponseObject, error)
 
-	// (PUT /api/v1/users/{userID})
+	// (DELETE /api/v1/users/{userID})
+	DeleteUser(ctx context.Context, request DeleteUserRequestObject) (DeleteUserResponseObject, error)
+
+	// (PATCH /api/v1/users/{userID})
 	UpdateUser(ctx context.Context, request UpdateUserRequestObject) (UpdateUserResponseObject, error)
+
+	// (PUT /api/v1/users/{userID}/password)
+	ResetUserPassword(ctx context.Context, request ResetUserPasswordRequestObject) (ResetUserPasswordResponseObject, error)
 
 	// (GET /healthz)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
@@ -14123,13 +16876,39 @@ func (sh *strictHandler) DeleteAgent(w http.ResponseWriter, r *http.Request, age
 	}
 }
 
-// UpdateAgentAlias operation middleware
-func (sh *strictHandler) UpdateAgentAlias(w http.ResponseWriter, r *http.Request, agentID AgentID) {
-	var request UpdateAgentAliasRequestObject
+// GetAgent operation middleware
+func (sh *strictHandler) GetAgent(w http.ResponseWriter, r *http.Request, agentID AgentID) {
+	var request GetAgentRequestObject
 
 	request.AgentID = agentID
 
-	var body UpdateAgentAliasJSONRequestBody
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAgent(ctx, request.(GetAgentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAgent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAgentResponseObject); ok {
+		if err := validResponse.VisitGetAgentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAgent operation middleware
+func (sh *strictHandler) UpdateAgent(w http.ResponseWriter, r *http.Request, agentID AgentID) {
+	var request UpdateAgentRequestObject
+
+	request.AgentID = agentID
+
+	var body UpdateAgentJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
 		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
 		return
@@ -14137,18 +16916,18 @@ func (sh *strictHandler) UpdateAgentAlias(w http.ResponseWriter, r *http.Request
 	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.UpdateAgentAlias(ctx, request.(UpdateAgentAliasRequestObject))
+		return sh.ssi.UpdateAgent(ctx, request.(UpdateAgentRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "UpdateAgentAlias")
+		handler = middleware(handler, "UpdateAgent")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(UpdateAgentAliasResponseObject); ok {
-		if err := validResponse.VisitUpdateAgentAliasResponse(w); err != nil {
+	} else if validResponse, ok := response.(UpdateAgentResponseObject); ok {
+		if err := validResponse.VisitUpdateAgentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14183,39 +16962,6 @@ func (sh *strictHandler) HeartbeatAgent(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(HeartbeatAgentResponseObject); ok {
 		if err := validResponse.VisitHeartbeatAgentResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// SetAgentIgnored operation middleware
-func (sh *strictHandler) SetAgentIgnored(w http.ResponseWriter, r *http.Request, agentID AgentID) {
-	var request SetAgentIgnoredRequestObject
-
-	request.AgentID = agentID
-
-	var body SetAgentIgnoredJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.SetAgentIgnored(ctx, request.(SetAgentIgnoredRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "SetAgentIgnored")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(SetAgentIgnoredResponseObject); ok {
-		if err := validResponse.VisitSetAgentIgnoredResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14333,8 +17079,91 @@ func (sh *strictHandler) CreateAlertRule(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+// TestAlertTarget operation middleware
+func (sh *strictHandler) TestAlertTarget(w http.ResponseWriter, r *http.Request) {
+	var request TestAlertTargetRequestObject
+
+	var body TestAlertTargetJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestAlertTarget(ctx, request.(TestAlertTargetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestAlertTarget")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestAlertTargetResponseObject); ok {
+		if err := validResponse.VisitTestAlertTargetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteAlertRule operation middleware
+func (sh *strictHandler) DeleteAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID AlertRuleID) {
+	var request DeleteAlertRuleRequestObject
+
+	request.AlertRuleID = alertRuleID
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteAlertRule(ctx, request.(DeleteAlertRuleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteAlertRule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteAlertRuleResponseObject); ok {
+		if err := validResponse.VisitDeleteAlertRuleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAlertRule operation middleware
+func (sh *strictHandler) GetAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID AlertRuleID) {
+	var request GetAlertRuleRequestObject
+
+	request.AlertRuleID = alertRuleID
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAlertRule(ctx, request.(GetAlertRuleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAlertRule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAlertRuleResponseObject); ok {
+		if err := validResponse.VisitGetAlertRuleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // UpdateAlertRule operation middleware
-func (sh *strictHandler) UpdateAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID string) {
+func (sh *strictHandler) UpdateAlertRule(w http.ResponseWriter, r *http.Request, alertRuleID AlertRuleID) {
 	var request UpdateAlertRuleRequestObject
 
 	request.AlertRuleID = alertRuleID
@@ -14473,30 +17302,6 @@ func (sh *strictHandler) CreateApplication(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-// ExportApplications operation middleware
-func (sh *strictHandler) ExportApplications(w http.ResponseWriter, r *http.Request) {
-	var request ExportApplicationsRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ExportApplications(ctx, request.(ExportApplicationsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ExportApplications")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ExportApplicationsResponseObject); ok {
-		if err := validResponse.VisitExportApplicationsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // DeleteApplication operation middleware
 func (sh *strictHandler) DeleteApplication(w http.ResponseWriter, r *http.Request, appID AppID) {
 	var request DeleteApplicationRequestObject
@@ -14516,6 +17321,65 @@ func (sh *strictHandler) DeleteApplication(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DeleteApplicationResponseObject); ok {
 		if err := validResponse.VisitDeleteApplicationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetApplication operation middleware
+func (sh *strictHandler) GetApplication(w http.ResponseWriter, r *http.Request, appID AppID) {
+	var request GetApplicationRequestObject
+
+	request.AppID = appID
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetApplication(ctx, request.(GetApplicationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetApplication")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetApplicationResponseObject); ok {
+		if err := validResponse.VisitGetApplicationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateApplication operation middleware
+func (sh *strictHandler) UpdateApplication(w http.ResponseWriter, r *http.Request, appID AppID) {
+	var request UpdateApplicationRequestObject
+
+	request.AppID = appID
+
+	var body UpdateApplicationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateApplication(ctx, request.(UpdateApplicationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateApplication")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateApplicationResponseObject); ok {
+		if err := validResponse.VisitUpdateApplicationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14556,26 +17420,26 @@ func (sh *strictHandler) CreateEnvironment(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-// ListEnvironmentSettings operation middleware
-func (sh *strictHandler) ListEnvironmentSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID) {
-	var request ListEnvironmentSettingsRequestObject
+// DeleteEnvironment operation middleware
+func (sh *strictHandler) DeleteEnvironment(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID) {
+	var request DeleteEnvironmentRequestObject
 
 	request.AppID = appID
 	request.EnvID = envID
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListEnvironmentSettings(ctx, request.(ListEnvironmentSettingsRequestObject))
+		return sh.ssi.DeleteEnvironment(ctx, request.(DeleteEnvironmentRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListEnvironmentSettings")
+		handler = middleware(handler, "DeleteEnvironment")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListEnvironmentSettingsResponseObject); ok {
-		if err := validResponse.VisitListEnvironmentSettingsResponse(w); err != nil {
+	} else if validResponse, ok := response.(DeleteEnvironmentResponseObject); ok {
+		if err := validResponse.VisitDeleteEnvironmentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14583,14 +17447,14 @@ func (sh *strictHandler) ListEnvironmentSettings(w http.ResponseWriter, r *http.
 	}
 }
 
-// UpdateEnvironmentSetting operation middleware
-func (sh *strictHandler) UpdateEnvironmentSetting(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID) {
-	var request UpdateEnvironmentSettingRequestObject
+// UpdateEnvironment operation middleware
+func (sh *strictHandler) UpdateEnvironment(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID) {
+	var request UpdateEnvironmentRequestObject
 
 	request.AppID = appID
 	request.EnvID = envID
 
-	var body UpdateEnvironmentSettingJSONRequestBody
+	var body UpdateEnvironmentJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
 		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
 		return
@@ -14598,18 +17462,18 @@ func (sh *strictHandler) UpdateEnvironmentSetting(w http.ResponseWriter, r *http
 	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.UpdateEnvironmentSetting(ctx, request.(UpdateEnvironmentSettingRequestObject))
+		return sh.ssi.UpdateEnvironment(ctx, request.(UpdateEnvironmentRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "UpdateEnvironmentSetting")
+		handler = middleware(handler, "UpdateEnvironment")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(UpdateEnvironmentSettingResponseObject); ok {
-		if err := validResponse.VisitUpdateEnvironmentSettingResponse(w); err != nil {
+	} else if validResponse, ok := response.(UpdateEnvironmentResponseObject); ok {
+		if err := validResponse.VisitUpdateEnvironmentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14617,27 +17481,60 @@ func (sh *strictHandler) UpdateEnvironmentSetting(w http.ResponseWriter, r *http
 	}
 }
 
-// DeleteEnvironmentSetting operation middleware
-func (sh *strictHandler) DeleteEnvironmentSetting(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvironmentID, key string) {
-	var request DeleteEnvironmentSettingRequestObject
+// GetEnvironmentSettings operation middleware
+func (sh *strictHandler) GetEnvironmentSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID) {
+	var request GetEnvironmentSettingsRequestObject
 
 	request.AppID = appID
 	request.EnvID = envID
-	request.Key = key
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.DeleteEnvironmentSetting(ctx, request.(DeleteEnvironmentSettingRequestObject))
+		return sh.ssi.GetEnvironmentSettings(ctx, request.(GetEnvironmentSettingsRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "DeleteEnvironmentSetting")
+		handler = middleware(handler, "GetEnvironmentSettings")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(DeleteEnvironmentSettingResponseObject); ok {
-		if err := validResponse.VisitDeleteEnvironmentSettingResponse(w); err != nil {
+	} else if validResponse, ok := response.(GetEnvironmentSettingsResponseObject); ok {
+		if err := validResponse.VisitGetEnvironmentSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateEnvironmentSettings operation middleware
+func (sh *strictHandler) UpdateEnvironmentSettings(w http.ResponseWriter, r *http.Request, appID AppID, envID EnvID) {
+	var request UpdateEnvironmentSettingsRequestObject
+
+	request.AppID = appID
+	request.EnvID = envID
+
+	var body UpdateEnvironmentSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateEnvironmentSettings(ctx, request.(UpdateEnvironmentSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateEnvironmentSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateEnvironmentSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateEnvironmentSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14650,6 +17547,13 @@ func (sh *strictHandler) RotateApplicationSecret(w http.ResponseWriter, r *http.
 	var request RotateApplicationSecretRequestObject
 
 	request.AppID = appID
+
+	var body RotateApplicationSecretJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.RotateApplicationSecret(ctx, request.(RotateApplicationSecretRequestObject))
@@ -14671,25 +17575,25 @@ func (sh *strictHandler) RotateApplicationSecret(w http.ResponseWriter, r *http.
 	}
 }
 
-// ListApplicationSettings operation middleware
-func (sh *strictHandler) ListApplicationSettings(w http.ResponseWriter, r *http.Request, appID AppID) {
-	var request ListApplicationSettingsRequestObject
+// GetApplicationSettings operation middleware
+func (sh *strictHandler) GetApplicationSettings(w http.ResponseWriter, r *http.Request, appID AppID) {
+	var request GetApplicationSettingsRequestObject
 
 	request.AppID = appID
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListApplicationSettings(ctx, request.(ListApplicationSettingsRequestObject))
+		return sh.ssi.GetApplicationSettings(ctx, request.(GetApplicationSettingsRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListApplicationSettings")
+		handler = middleware(handler, "GetApplicationSettings")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListApplicationSettingsResponseObject); ok {
-		if err := validResponse.VisitListApplicationSettingsResponse(w); err != nil {
+	} else if validResponse, ok := response.(GetApplicationSettingsResponseObject); ok {
+		if err := validResponse.VisitGetApplicationSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14697,13 +17601,13 @@ func (sh *strictHandler) ListApplicationSettings(w http.ResponseWriter, r *http.
 	}
 }
 
-// UpdateApplicationSetting operation middleware
-func (sh *strictHandler) UpdateApplicationSetting(w http.ResponseWriter, r *http.Request, appID AppID) {
-	var request UpdateApplicationSettingRequestObject
+// UpdateApplicationSettings operation middleware
+func (sh *strictHandler) UpdateApplicationSettings(w http.ResponseWriter, r *http.Request, appID AppID) {
+	var request UpdateApplicationSettingsRequestObject
 
 	request.AppID = appID
 
-	var body UpdateApplicationSettingJSONRequestBody
+	var body UpdateApplicationSettingsJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
 		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
 		return
@@ -14711,45 +17615,18 @@ func (sh *strictHandler) UpdateApplicationSetting(w http.ResponseWriter, r *http
 	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.UpdateApplicationSetting(ctx, request.(UpdateApplicationSettingRequestObject))
+		return sh.ssi.UpdateApplicationSettings(ctx, request.(UpdateApplicationSettingsRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "UpdateApplicationSetting")
+		handler = middleware(handler, "UpdateApplicationSettings")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(UpdateApplicationSettingResponseObject); ok {
-		if err := validResponse.VisitUpdateApplicationSettingResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// DeleteApplicationSetting operation middleware
-func (sh *strictHandler) DeleteApplicationSetting(w http.ResponseWriter, r *http.Request, appID AppID, key string) {
-	var request DeleteApplicationSettingRequestObject
-
-	request.AppID = appID
-	request.Key = key
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.DeleteApplicationSetting(ctx, request.(DeleteApplicationSettingRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "DeleteApplicationSetting")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(DeleteApplicationSettingResponseObject); ok {
-		if err := validResponse.VisitDeleteApplicationSettingResponse(w); err != nil {
+	} else if validResponse, ok := response.(UpdateApplicationSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateApplicationSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14758,8 +17635,10 @@ func (sh *strictHandler) DeleteApplicationSetting(w http.ResponseWriter, r *http
 }
 
 // ListAuditLogs operation middleware
-func (sh *strictHandler) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) ListAuditLogs(w http.ResponseWriter, r *http.Request, params ListAuditLogsParams) {
 	var request ListAuditLogsRequestObject
+
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.ListAuditLogs(ctx, request.(ListAuditLogsRequestObject))
@@ -14774,6 +17653,32 @@ func (sh *strictHandler) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListAuditLogsResponseObject); ok {
 		if err := validResponse.VisitListAuditLogsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ExportAuditLogs operation middleware
+func (sh *strictHandler) ExportAuditLogs(w http.ResponseWriter, r *http.Request, params ExportAuditLogsParams) {
+	var request ExportAuditLogsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ExportAuditLogs(ctx, request.(ExportAuditLogsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ExportAuditLogs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ExportAuditLogsResponseObject); ok {
+		if err := validResponse.VisitExportAuditLogsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -14955,8 +17860,10 @@ func (sh *strictHandler) IngestDependency(w http.ResponseWriter, r *http.Request
 }
 
 // ExportDependencies operation middleware
-func (sh *strictHandler) ExportDependencies(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) ExportDependencies(w http.ResponseWriter, r *http.Request, params ExportDependenciesParams) {
 	var request ExportDependenciesRequestObject
+
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.ExportDependencies(ctx, request.(ExportDependenciesRequestObject))
@@ -15004,25 +17911,25 @@ func (sh *strictHandler) GetDependencySummary(w http.ResponseWriter, r *http.Req
 	}
 }
 
-// ListAttackEvents operation middleware
-func (sh *strictHandler) ListAttackEvents(w http.ResponseWriter, r *http.Request, params ListAttackEventsParams) {
-	var request ListAttackEventsRequestObject
+// ListEvents operation middleware
+func (sh *strictHandler) ListEvents(w http.ResponseWriter, r *http.Request, params ListEventsParams) {
+	var request ListEventsRequestObject
 
 	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListAttackEvents(ctx, request.(ListAttackEventsRequestObject))
+		return sh.ssi.ListEvents(ctx, request.(ListEventsRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListAttackEvents")
+		handler = middleware(handler, "ListEvents")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListAttackEventsResponseObject); ok {
-		if err := validResponse.VisitListAttackEventsResponse(w); err != nil {
+	} else if validResponse, ok := response.(ListEventsResponseObject); ok {
+		if err := validResponse.VisitListEventsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15096,32 +18003,6 @@ func (sh *strictHandler) IngestEventBatch(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// ListCrashEvents operation middleware
-func (sh *strictHandler) ListCrashEvents(w http.ResponseWriter, r *http.Request, params ListCrashEventsParams) {
-	var request ListCrashEventsRequestObject
-
-	request.Params = params
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListCrashEvents(ctx, request.(ListCrashEventsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListCrashEvents")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListCrashEventsResponseObject); ok {
-		if err := validResponse.VisitListCrashEventsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // IngestCrashEvent operation middleware
 func (sh *strictHandler) IngestCrashEvent(w http.ResponseWriter, r *http.Request, params IngestCrashEventParams) {
 	var request IngestCrashEventRequestObject
@@ -15148,32 +18029,6 @@ func (sh *strictHandler) IngestCrashEvent(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IngestCrashEventResponseObject); ok {
 		if err := validResponse.VisitIngestCrashEventResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// ListErrorEvents operation middleware
-func (sh *strictHandler) ListErrorEvents(w http.ResponseWriter, r *http.Request, params ListErrorEventsParams) {
-	var request ListErrorEventsRequestObject
-
-	request.Params = params
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListErrorEvents(ctx, request.(ListErrorEventsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListErrorEvents")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListErrorEventsResponseObject); ok {
-		if err := validResponse.VisitListErrorEventsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15214,25 +18069,25 @@ func (sh *strictHandler) IngestErrorEvent(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// ListHookEvents operation middleware
-func (sh *strictHandler) ListHookEvents(w http.ResponseWriter, r *http.Request, params ListHookEventsParams) {
-	var request ListHookEventsRequestObject
+// GetEventFacets operation middleware
+func (sh *strictHandler) GetEventFacets(w http.ResponseWriter, r *http.Request, params GetEventFacetsParams) {
+	var request GetEventFacetsRequestObject
 
 	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListHookEvents(ctx, request.(ListHookEventsRequestObject))
+		return sh.ssi.GetEventFacets(ctx, request.(GetEventFacetsRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListHookEvents")
+		handler = middleware(handler, "GetEventFacets")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListHookEventsResponseObject); ok {
-		if err := validResponse.VisitListHookEventsResponse(w); err != nil {
+	} else if validResponse, ok := response.(GetEventFacetsResponseObject); ok {
+		if err := validResponse.VisitGetEventFacetsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15273,32 +18128,6 @@ func (sh *strictHandler) IngestHookEvent(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-// ListPerformanceEvents operation middleware
-func (sh *strictHandler) ListPerformanceEvents(w http.ResponseWriter, r *http.Request, params ListPerformanceEventsParams) {
-	var request ListPerformanceEventsRequestObject
-
-	request.Params = params
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListPerformanceEvents(ctx, request.(ListPerformanceEventsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListPerformanceEvents")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListPerformanceEventsResponseObject); ok {
-		if err := validResponse.VisitListPerformanceEventsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // IngestPerformanceEvent operation middleware
 func (sh *strictHandler) IngestPerformanceEvent(w http.ResponseWriter, r *http.Request, params IngestPerformanceEventParams) {
 	var request IngestPerformanceEventRequestObject
@@ -15325,32 +18154,6 @@ func (sh *strictHandler) IngestPerformanceEvent(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IngestPerformanceEventResponseObject); ok {
 		if err := validResponse.VisitIngestPerformanceEventResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// ListDeletedEvents operation middleware
-func (sh *strictHandler) ListDeletedEvents(w http.ResponseWriter, r *http.Request, params ListDeletedEventsParams) {
-	var request ListDeletedEventsRequestObject
-
-	request.Params = params
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListDeletedEvents(ctx, request.(ListDeletedEventsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListDeletedEvents")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListDeletedEventsResponseObject); ok {
-		if err := validResponse.VisitListDeletedEventsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15451,11 +18254,37 @@ func (sh *strictHandler) RestoreEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GetEvent operation middleware
+func (sh *strictHandler) GetEvent(w http.ResponseWriter, r *http.Request, eventID EventID) {
+	var request GetEventRequestObject
+
+	request.EventID = eventID
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetEvent(ctx, request.(GetEventRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetEvent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetEventResponseObject); ok {
+		if err := validResponse.VisitGetEventResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ExportEventCase operation middleware
-func (sh *strictHandler) ExportEventCase(w http.ResponseWriter, r *http.Request, eventId string) {
+func (sh *strictHandler) ExportEventCase(w http.ResponseWriter, r *http.Request, eventID EventID) {
 	var request ExportEventCaseRequestObject
 
-	request.EventId = eventId
+	request.EventID = eventID
 
 	var body ExportEventCaseJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -15539,9 +18368,42 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ChangeOwnPassword operation middleware
+func (sh *strictHandler) ChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
+	var request ChangeOwnPasswordRequestObject
+
+	var body ChangeOwnPasswordJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ChangeOwnPassword(ctx, request.(ChangeOwnPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChangeOwnPassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChangeOwnPasswordResponseObject); ok {
+		if err := validResponse.VisitChangeOwnPasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListPolicies operation middleware
-func (sh *strictHandler) ListPolicies(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) ListPolicies(w http.ResponseWriter, r *http.Request, params ListPoliciesParams) {
 	var request ListPoliciesRequestObject
+
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.ListPolicies(ctx, request.(ListPoliciesRequestObject))
@@ -15680,25 +18542,25 @@ func (sh *strictHandler) ValidatePolicyRules(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-// RestoreDefaultPolicy operation middleware
-func (sh *strictHandler) RestoreDefaultPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
-	var request RestoreDefaultPolicyRequestObject
+// GetPolicy operation middleware
+func (sh *strictHandler) GetPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
+	var request GetPolicyRequestObject
 
 	request.PolicyID = policyID
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.RestoreDefaultPolicy(ctx, request.(RestoreDefaultPolicyRequestObject))
+		return sh.ssi.GetPolicy(ctx, request.(GetPolicyRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RestoreDefaultPolicy")
+		handler = middleware(handler, "GetPolicy")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RestoreDefaultPolicyResponseObject); ok {
-		if err := validResponse.VisitRestoreDefaultPolicyResponse(w); err != nil {
+	} else if validResponse, ok := response.(GetPolicyResponseObject); ok {
+		if err := validResponse.VisitGetPolicyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15706,39 +18568,13 @@ func (sh *strictHandler) RestoreDefaultPolicy(w http.ResponseWriter, r *http.Req
 	}
 }
 
-// RollbackPolicy operation middleware
-func (sh *strictHandler) RollbackPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
-	var request RollbackPolicyRequestObject
+// UpdatePolicy operation middleware
+func (sh *strictHandler) UpdatePolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
+	var request UpdatePolicyRequestObject
 
 	request.PolicyID = policyID
 
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.RollbackPolicy(ctx, request.(RollbackPolicyRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RollbackPolicy")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RollbackPolicyResponseObject); ok {
-		if err := validResponse.VisitRollbackPolicyResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// RolloutPolicy operation middleware
-func (sh *strictHandler) RolloutPolicy(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
-	var request RolloutPolicyRequestObject
-
-	request.PolicyID = policyID
-
-	var body RolloutPolicyJSONRequestBody
+	var body UpdatePolicyJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
 		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
 		return
@@ -15746,18 +18582,44 @@ func (sh *strictHandler) RolloutPolicy(w http.ResponseWriter, r *http.Request, p
 	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.RolloutPolicy(ctx, request.(RolloutPolicyRequestObject))
+		return sh.ssi.UpdatePolicy(ctx, request.(UpdatePolicyRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RolloutPolicy")
+		handler = middleware(handler, "UpdatePolicy")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RolloutPolicyResponseObject); ok {
-		if err := validResponse.VisitRolloutPolicyResponse(w); err != nil {
+	} else if validResponse, ok := response.(UpdatePolicyResponseObject); ok {
+		if err := validResponse.VisitUpdatePolicyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestorePolicyDefaults operation middleware
+func (sh *strictHandler) RestorePolicyDefaults(w http.ResponseWriter, r *http.Request, policyID PolicyID) {
+	var request RestorePolicyDefaultsRequestObject
+
+	request.PolicyID = policyID
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RestorePolicyDefaults(ctx, request.(RestorePolicyDefaultsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestorePolicyDefaults")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestorePolicyDefaultsResponseObject); ok {
+		if err := validResponse.VisitRestorePolicyDefaultsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15798,14 +18660,64 @@ func (sh *strictHandler) CreatePolicyVersion(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-// UpdatePolicyVersionRules operation middleware
-func (sh *strictHandler) UpdatePolicyVersionRules(w http.ResponseWriter, r *http.Request, policyID PolicyID, version PolicyVersionNumber) {
-	var request UpdatePolicyVersionRulesRequestObject
+// GetPolicyVersion operation middleware
+func (sh *strictHandler) GetPolicyVersion(w http.ResponseWriter, r *http.Request, policyID PolicyID, version PolicyVersionNumber) {
+	var request GetPolicyVersionRequestObject
 
 	request.PolicyID = policyID
 	request.Version = version
 
-	var body UpdatePolicyVersionRulesJSONRequestBody
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetPolicyVersion(ctx, request.(GetPolicyVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPolicyVersion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPolicyVersionResponseObject); ok {
+		if err := validResponse.VisitGetPolicyVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPolicyAssignments operation middleware
+func (sh *strictHandler) ListPolicyAssignments(w http.ResponseWriter, r *http.Request, params ListPolicyAssignmentsParams) {
+	var request ListPolicyAssignmentsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListPolicyAssignments(ctx, request.(ListPolicyAssignmentsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPolicyAssignments")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPolicyAssignmentsResponseObject); ok {
+		if err := validResponse.VisitListPolicyAssignmentsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreatePolicyAssignment operation middleware
+func (sh *strictHandler) CreatePolicyAssignment(w http.ResponseWriter, r *http.Request) {
+	var request CreatePolicyAssignmentRequestObject
+
+	var body CreatePolicyAssignmentJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
 		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
 		return
@@ -15813,18 +18725,18 @@ func (sh *strictHandler) UpdatePolicyVersionRules(w http.ResponseWriter, r *http
 	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.UpdatePolicyVersionRules(ctx, request.(UpdatePolicyVersionRulesRequestObject))
+		return sh.ssi.CreatePolicyAssignment(ctx, request.(CreatePolicyAssignmentRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "UpdatePolicyVersionRules")
+		handler = middleware(handler, "CreatePolicyAssignment")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(UpdatePolicyVersionRulesResponseObject); ok {
-		if err := validResponse.VisitUpdatePolicyVersionRulesResponse(w); err != nil {
+	} else if validResponse, ok := response.(CreatePolicyAssignmentResponseObject); ok {
+		if err := validResponse.VisitCreatePolicyAssignmentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15832,23 +18744,25 @@ func (sh *strictHandler) UpdatePolicyVersionRules(w http.ResponseWriter, r *http
 	}
 }
 
-// ListSystemSettings operation middleware
-func (sh *strictHandler) ListSystemSettings(w http.ResponseWriter, r *http.Request) {
-	var request ListSystemSettingsRequestObject
+// ListPolicyAssignmentHistory operation middleware
+func (sh *strictHandler) ListPolicyAssignmentHistory(w http.ResponseWriter, r *http.Request, params ListPolicyAssignmentHistoryParams) {
+	var request ListPolicyAssignmentHistoryRequestObject
+
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.ListSystemSettings(ctx, request.(ListSystemSettingsRequestObject))
+		return sh.ssi.ListPolicyAssignmentHistory(ctx, request.(ListPolicyAssignmentHistoryRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListSystemSettings")
+		handler = middleware(handler, "ListPolicyAssignmentHistory")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListSystemSettingsResponseObject); ok {
-		if err := validResponse.VisitListSystemSettingsResponse(w); err != nil {
+	} else if validResponse, ok := response.(ListPolicyAssignmentHistoryResponseObject); ok {
+		if err := validResponse.VisitListPolicyAssignmentHistoryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15856,13 +18770,11 @@ func (sh *strictHandler) ListSystemSettings(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// UpdateSystemSetting operation middleware
-func (sh *strictHandler) UpdateSystemSetting(w http.ResponseWriter, r *http.Request, key string) {
-	var request UpdateSystemSettingRequestObject
+// PreviewPolicyAssignment operation middleware
+func (sh *strictHandler) PreviewPolicyAssignment(w http.ResponseWriter, r *http.Request) {
+	var request PreviewPolicyAssignmentRequestObject
 
-	request.Key = key
-
-	var body UpdateSystemSettingJSONRequestBody
+	var body PreviewPolicyAssignmentJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
 		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
 		return
@@ -15870,18 +18782,18 @@ func (sh *strictHandler) UpdateSystemSetting(w http.ResponseWriter, r *http.Requ
 	request.Body = &body
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.UpdateSystemSetting(ctx, request.(UpdateSystemSettingRequestObject))
+		return sh.ssi.PreviewPolicyAssignment(ctx, request.(PreviewPolicyAssignmentRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "UpdateSystemSetting")
+		handler = middleware(handler, "PreviewPolicyAssignment")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(UpdateSystemSettingResponseObject); ok {
-		if err := validResponse.VisitUpdateSystemSettingResponse(w); err != nil {
+	} else if validResponse, ok := response.(PreviewPolicyAssignmentResponseObject); ok {
+		if err := validResponse.VisitPreviewPolicyAssignmentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -15889,23 +18801,54 @@ func (sh *strictHandler) UpdateSystemSetting(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-// GetSystemEdition operation middleware
-func (sh *strictHandler) GetSystemEdition(w http.ResponseWriter, r *http.Request) {
-	var request GetSystemEditionRequestObject
+// GetSystemSettings operation middleware
+func (sh *strictHandler) GetSystemSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetSystemSettingsRequestObject
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.GetSystemEdition(ctx, request.(GetSystemEditionRequestObject))
+		return sh.ssi.GetSystemSettings(ctx, request.(GetSystemSettingsRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetSystemEdition")
+		handler = middleware(handler, "GetSystemSettings")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetSystemEditionResponseObject); ok {
-		if err := validResponse.VisitGetSystemEditionResponse(w); err != nil {
+	} else if validResponse, ok := response.(GetSystemSettingsResponseObject); ok {
+		if err := validResponse.VisitGetSystemSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateSystemSettings operation middleware
+func (sh *strictHandler) UpdateSystemSettings(w http.ResponseWriter, r *http.Request) {
+	var request UpdateSystemSettingsRequestObject
+
+	var body UpdateSystemSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateSystemSettings(ctx, request.(UpdateSystemSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateSystemSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateSystemSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateSystemSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -16027,8 +18970,34 @@ func (sh *strictHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// DeleteUser operation middleware
+func (sh *strictHandler) DeleteUser(w http.ResponseWriter, r *http.Request, userID UserID) {
+	var request DeleteUserRequestObject
+
+	request.UserID = userID
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteUser(ctx, request.(DeleteUserRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteUser")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteUserResponseObject); ok {
+		if err := validResponse.VisitDeleteUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // UpdateUser operation middleware
-func (sh *strictHandler) UpdateUser(w http.ResponseWriter, r *http.Request, userID string) {
+func (sh *strictHandler) UpdateUser(w http.ResponseWriter, r *http.Request, userID UserID) {
 	var request UpdateUserRequestObject
 
 	request.UserID = userID
@@ -16053,6 +19022,39 @@ func (sh *strictHandler) UpdateUser(w http.ResponseWriter, r *http.Request, user
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateUserResponseObject); ok {
 		if err := validResponse.VisitUpdateUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetUserPassword operation middleware
+func (sh *strictHandler) ResetUserPassword(w http.ResponseWriter, r *http.Request, userID UserID) {
+	var request ResetUserPasswordRequestObject
+
+	request.UserID = userID
+
+	var body ResetUserPasswordJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ResetUserPassword(ctx, request.(ResetUserPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetUserPassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetUserPasswordResponseObject); ok {
+		if err := validResponse.VisitResetUserPasswordResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

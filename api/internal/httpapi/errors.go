@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -31,6 +33,7 @@ var errorClasses = []struct {
 	{control.ErrInvalid, http.StatusBadRequest, "invalid_request", "The request is invalid."},
 	{control.ErrConflict, http.StatusConflict, "conflict", "The request conflicts with the current state."},
 	{control.ErrUnavailable, http.StatusServiceUnavailable, "unavailable", "The service is temporarily unavailable. Try again later."},
+	{control.ErrNotImplemented, http.StatusNotImplemented, "not_implemented", "This operation is not available on this server yet."},
 }
 
 func (s *Server) writeError(w http.ResponseWriter, err error) {
@@ -75,6 +78,60 @@ func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err e
 		code = "invalid_json"
 	}
 	writeErrorResponse(w, http.StatusBadRequest, code, message, fields)
+}
+
+// writeParameterError answers a path, query or header parameter the
+// generated router could not bind. It runs only after authentication, so a
+// caller without credentials never sees it.
+func (s *Server) writeParameterError(w http.ResponseWriter, _ *http.Request, err error) {
+	field := describeParameterError(err)
+	writeErrorResponse(w, http.StatusBadRequest, "invalid_request", sentence(control.FieldName(field.Path)+" "+field.Message), []control.FieldError{field})
+}
+
+// describeParameterError names the parameter as /<name> and explains the
+// problem without parser or Go type text.
+func describeParameterError(err error) control.FieldError {
+	var (
+		missing  *generated.RequiredParamError
+		header   *generated.RequiredHeaderError
+		repeated *generated.TooManyValuesForParamError
+		format   *generated.InvalidParamFormatError
+		decoded  *generated.UnmarshalingParamError
+		cookie   *generated.UnescapedCookieParamError
+	)
+	switch {
+	case errors.As(err, &missing):
+		return parameterField(missing.ParamName, control.FieldRequired, "is required")
+	case errors.As(err, &header):
+		return parameterField(header.ParamName, control.FieldRequired, "is required")
+	case errors.As(err, &repeated):
+		return parameterField(repeated.ParamName, control.FieldInvalidFormat, "must be given once")
+	case errors.As(err, &format):
+		var number *strconv.NumError
+		var timestamp *time.ParseError
+		switch {
+		case errors.As(format.Err, &number) && number.Func == "ParseFloat":
+			return parameterField(format.ParamName, control.FieldInvalidType, "must be a number")
+		case errors.As(format.Err, &number) && number.Func == "ParseBool":
+			return parameterField(format.ParamName, control.FieldInvalidType, "must be true or false")
+		case errors.As(format.Err, &number):
+			return parameterField(format.ParamName, control.FieldInvalidType, "must be an integer")
+		case errors.As(format.Err, &timestamp):
+			return parameterField(format.ParamName, control.FieldInvalidFormat, "must be an RFC 3339 date-time")
+		}
+		return parameterField(format.ParamName, control.FieldInvalidFormat, "is not in the expected format")
+	case errors.As(err, &decoded):
+		return parameterField(decoded.ParamName, control.FieldInvalidFormat, "is not in the expected format")
+	case errors.As(err, &cookie):
+		return parameterField(cookie.ParamName, control.FieldInvalidFormat, "is not in the expected format")
+	}
+	// Every binder error above names its parameter; this answers one that
+	// a future generator version might add.
+	return control.FieldError{Path: "", Code: control.FieldInvalidFormat, Message: "is not in the expected format"}
+}
+
+func parameterField(name string, code string, message string) control.FieldError {
+	return control.FieldError{Path: "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(name), Code: code, Message: message}
 }
 
 // describeDecodeError explains a JSON decoding failure without decoder or Go

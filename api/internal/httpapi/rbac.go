@@ -1,6 +1,10 @@
 package httpapi
 
-import "github.com/ohmyrasp/control-plane/internal/control"
+import (
+	"slices"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
+)
 
 type permission string
 
@@ -24,7 +28,32 @@ const (
 	permissionManageAlertRules    permission = "alert_rules:manage"
 	permissionReadAlertDeliveries permission = "alert_deliveries:read"
 	permissionReadAuditLogs       permission = "audit_logs:read"
+	permissionManageSystem        permission = "system:manage"
 )
+
+// permissions lists every permission in the order GET /me reports them.
+var permissions = []permission{
+	permissionReadProfile,
+	permissionReadUsers,
+	permissionManageUsers,
+	permissionReadApplications,
+	permissionManageApplications,
+	permissionReadAgents,
+	permissionManageAgents,
+	permissionReadPolicies,
+	permissionManagePolicies,
+	permissionEvaluatePolicies,
+	permissionReadEvents,
+	permissionManageEvents,
+	permissionReadAnalytics,
+	permissionReadSettings,
+	permissionManageSettings,
+	permissionReadAlertRules,
+	permissionManageAlertRules,
+	permissionReadAlertDeliveries,
+	permissionReadAuditLogs,
+	permissionManageSystem,
+}
 
 var permissionMatrix = map[permission][]control.Role{
 	permissionReadProfile:         allHumanRoles(),
@@ -45,7 +74,8 @@ var permissionMatrix = map[permission][]control.Role{
 	permissionReadAlertRules:      allHumanRoles(),
 	permissionManageAlertRules:    {control.RoleAdmin, control.RoleSecurityEngineer},
 	permissionReadAlertDeliveries: allHumanRoles(),
-	permissionReadAuditLogs:       allHumanRoles(),
+	permissionReadAuditLogs:       {control.RoleAdmin},
+	permissionManageSystem:        {control.RoleAdmin},
 }
 
 func allHumanRoles() []control.Role {
@@ -57,5 +87,10 @@ func userHasPermission(user control.User, want permission) bool {
 	if !ok {
 		return false
 	}
-	return hasAnyRole(user, allowedRoles)
+	for _, role := range user.Roles {
+		if slices.Contains(allowedRoles, role) {
+			return true
+		}
+	}
+	return false
 }

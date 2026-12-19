@@ -131,575 +131,86 @@ func (s *Server) WithMetricsCacheTTL(ttl time.Duration) *Server {
 	return s
 }
 
-type eventQueryParameterSet generated.ListAttackEventsParams
-type dependencyQueryParameterSet generated.ListDependenciesParams
-type baselineFindingQueryParameterSet generated.ListBaselineFindingsParams
+const (
+	appIDHeader     = "X-OhMyRasp-App-ID"
+	appSecretHeader = "X-OhMyRasp-App-Secret"
+)
 
-func agentQueryParams(r *http.Request) generated.ListAgentsParams {
-	values := r.URL.Query()
-	return generated.ListAgentsParams{
-		ApplicationId: optionalString(values.Get("application_id")),
-		EnvironmentId: optionalString(values.Get("environment_id")),
-	}
+// agentBodyLimits caps the bodies agents fill in batches, before they are
+// decoded.
+var agentBodyLimits = map[string]int64{
+	"/api/v1/events/batch":            2 << 20,
+	"/api/v1/telemetry/rule-overhead": 2 << 20,
 }
 
-func dependencySummaryQueryParams(r *http.Request) generated.GetDependencySummaryParams {
-	values := r.URL.Query()
-	return generated.GetDependencySummaryParams{
-		ApplicationId: optionalString(values.Get("application_id")),
-		AgentId:       optionalString(values.Get("agent_id")),
-	}
-}
-
-func overviewQueryParams(r *http.Request) generated.GetOverviewAnalyticsParams {
-	values := r.URL.Query()
-	return generated.GetOverviewAnalyticsParams{
-		ApplicationId: optionalString(values.Get("application_id")),
-		EnvironmentId: optionalString(values.Get("environment_id")),
-	}
-}
-
-func alertRuleQueryParams(r *http.Request) generated.ListAlertRulesParams {
-	return generated.ListAlertRulesParams{
-		ApplicationId: optionalString(r.URL.Query().Get("application_id")),
-	}
-}
-
-func alertDeliveryQueryParams(r *http.Request) generated.ListAlertDeliveriesParams {
-	return generated.ListAlertDeliveriesParams{
-		ApplicationId: optionalString(r.URL.Query().Get("application_id")),
-	}
-}
-
-func userQueryParams(r *http.Request) (generated.ListUsersParams, error) {
-	values := r.URL.Query()
-	role, err := userRoleQueryParam(values.Get("role"))
-	if err != nil {
-		return generated.ListUsersParams{}, err
-	}
-	status, err := userStatusQueryParam(values.Get("status"))
-	if err != nil {
-		return generated.ListUsersParams{}, err
-	}
-	return generated.ListUsersParams{
-		Search: optionalString(values.Get("search")),
-		Role:   role,
-		Status: status,
-	}, nil
-}
-
-func eventQueryParams(r *http.Request) (eventQueryParameterSet, error) {
-	values := r.URL.Query()
-	occurredAfter, err := eventTimeQueryParam(values.Get("occurred_after"), "occurred_after")
-	if err != nil {
-		return eventQueryParameterSet{}, err
-	}
-	occurredBefore, err := eventTimeQueryParam(values.Get("occurred_before"), "occurred_before")
-	if err != nil {
-		return eventQueryParameterSet{}, err
-	}
-	limit, err := eventLimitQueryParam(values.Get("limit"))
-	if err != nil {
-		return eventQueryParameterSet{}, err
-	}
-	return eventQueryParameterSet{
-		ApplicationId:  optionalString(values.Get("application_id")),
-		EnvironmentId:  optionalString(values.Get("environment_id")),
-		AgentId:        optionalString(values.Get("agent_id")),
-		PolicyId:       optionalString(values.Get("policy_id")),
-		Severity:       optionalString(values.Get("severity")),
-		Hook:           optionalString(values.Get("hook")),
-		OccurredAfter:  occurredAfter,
-		OccurredBefore: occurredBefore,
-		Limit:          limit,
-	}, nil
-}
-
-func dependencyQueryParams(r *http.Request) (dependencyQueryParameterSet, error) {
-	values := r.URL.Query()
-	observedAfter, err := eventTimeQueryParam(values.Get("observed_after"), "observed_after")
-	if err != nil {
-		return dependencyQueryParameterSet{}, err
-	}
-	observedBefore, err := eventTimeQueryParam(values.Get("observed_before"), "observed_before")
-	if err != nil {
-		return dependencyQueryParameterSet{}, err
-	}
-	limit, err := eventLimitQueryParam(values.Get("limit"))
-	if err != nil {
-		return dependencyQueryParameterSet{}, err
-	}
-	vulnerabilitySeverity, err := dependencyVulnerabilitySeverityQueryParam(values.Get("vulnerability_severity"))
-	if err != nil {
-		return dependencyQueryParameterSet{}, err
-	}
-	return dependencyQueryParameterSet{
-		ApplicationId:         optionalString(values.Get("application_id")),
-		AgentId:               optionalString(values.Get("agent_id")),
-		Name:                  optionalString(values.Get("name")),
-		Ecosystem:             optionalString(values.Get("ecosystem")),
-		VulnerabilitySeverity: vulnerabilitySeverity,
-		ObservedAfter:         observedAfter,
-		ObservedBefore:        observedBefore,
-		Limit:                 limit,
-	}, nil
-}
-
-func baselineFindingQueryParams(r *http.Request) (baselineFindingQueryParameterSet, error) {
-	values := r.URL.Query()
-	observedAfter, err := eventTimeQueryParam(values.Get("observed_after"), "observed_after")
-	if err != nil {
-		return baselineFindingQueryParameterSet{}, err
-	}
-	observedBefore, err := eventTimeQueryParam(values.Get("observed_before"), "observed_before")
-	if err != nil {
-		return baselineFindingQueryParameterSet{}, err
-	}
-	limit, err := eventLimitQueryParam(values.Get("limit"))
-	if err != nil {
-		return baselineFindingQueryParameterSet{}, err
-	}
-	severity, err := baselineSeverityQueryParam(values.Get("severity"))
-	if err != nil {
-		return baselineFindingQueryParameterSet{}, err
-	}
-	status, err := baselineStatusQueryParam(values.Get("status"))
-	if err != nil {
-		return baselineFindingQueryParameterSet{}, err
-	}
-	return baselineFindingQueryParameterSet{
-		ApplicationId:  optionalString(values.Get("application_id")),
-		EnvironmentId:  optionalString(values.Get("environment_id")),
-		AgentId:        optionalString(values.Get("agent_id")),
-		Severity:       severity,
-		Status:         status,
-		Category:       optionalString(values.Get("category")),
-		ObservedAfter:  observedAfter,
-		ObservedBefore: observedBefore,
-		Limit:          limit,
-	}, nil
-}
-
-func eventRecycleBinQueryParams(r *http.Request) (generated.ListDeletedEventsParams, error) {
-	values := r.URL.Query()
-	occurredAfter, err := eventTimeQueryParam(values.Get("occurred_after"), "occurred_after")
-	if err != nil {
-		return generated.ListDeletedEventsParams{}, err
-	}
-	occurredBefore, err := eventTimeQueryParam(values.Get("occurred_before"), "occurred_before")
-	if err != nil {
-		return generated.ListDeletedEventsParams{}, err
-	}
-	limit, err := eventLimitQueryParam(values.Get("limit"))
-	if err != nil {
-		return generated.ListDeletedEventsParams{}, err
-	}
-	eventType, err := eventTypeQueryParam(values.Get("type"))
-	if err != nil {
-		return generated.ListDeletedEventsParams{}, err
-	}
-	return generated.ListDeletedEventsParams{
-		Type:           eventType,
-		ApplicationId:  optionalString(values.Get("application_id")),
-		EnvironmentId:  optionalString(values.Get("environment_id")),
-		AgentId:        optionalString(values.Get("agent_id")),
-		PolicyId:       optionalString(values.Get("policy_id")),
-		Severity:       optionalString(values.Get("severity")),
-		Hook:           optionalString(values.Get("hook")),
-		OccurredAfter:  occurredAfter,
-		OccurredBefore: occurredBefore,
-		Limit:          limit,
-	}, nil
-}
-
-func eventTimeQueryParam(raw string, name string) (*time.Time, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	value, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s must be RFC3339", control.ErrInvalid, name)
-	}
-	return &value, nil
-}
-
-func eventLimitQueryParam(raw string) (*int, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value <= 0 || value > 1000 {
-		return nil, fmt.Errorf("%w: limit must be between 1 and 1000", control.ErrInvalid)
-	}
-	return &value, nil
-}
-
-func eventTypeQueryParam(raw string) (*generated.ListDeletedEventsParamsType, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	value := generated.ListDeletedEventsParamsType(strings.ToLower(strings.TrimSpace(raw)))
-	if !value.Valid() {
-		return nil, fmt.Errorf("%w: type must be one of attack, hook, performance, crash, error", control.ErrInvalid)
-	}
-	return &value, nil
-}
-
-func userRoleQueryParam(raw string) (*generated.ListUsersParamsRole, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	value := generated.ListUsersParamsRole(strings.ToLower(strings.TrimSpace(raw)))
-	if !value.Valid() {
-		return nil, fmt.Errorf("%w: role must be one of admin, security_engineer, viewer", control.ErrInvalid)
-	}
-	return &value, nil
-}
-
-func userStatusQueryParam(raw string) (*generated.ListUsersParamsStatus, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	value := generated.ListUsersParamsStatus(strings.ToLower(strings.TrimSpace(raw)))
-	if !value.Valid() {
-		return nil, fmt.Errorf("%w: status must be one of active, disabled", control.ErrInvalid)
-	}
-	return &value, nil
-}
-
-func dependencyVulnerabilitySeverityQueryParam(raw string) (*generated.ListDependenciesParamsVulnerabilitySeverity, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	value := generated.ListDependenciesParamsVulnerabilitySeverity(strings.ToLower(strings.TrimSpace(raw)))
-	if !value.Valid() {
-		return nil, fmt.Errorf("%w: vulnerability_severity must be one of critical, high, medium, low", control.ErrInvalid)
-	}
-	return &value, nil
-}
-
-func baselineSeverityQueryParam(raw string) (*generated.ListBaselineFindingsParamsSeverity, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	value := generated.ListBaselineFindingsParamsSeverity(strings.ToLower(strings.TrimSpace(raw)))
-	if !value.Valid() {
-		return nil, fmt.Errorf("%w: severity must be one of critical, high, medium, low, info", control.ErrInvalid)
-	}
-	return &value, nil
-}
-
-func baselineStatusQueryParam(raw string) (*generated.ListBaselineFindingsParamsStatus, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	value := generated.ListBaselineFindingsParamsStatus(strings.ToLower(strings.TrimSpace(raw)))
-	if !value.Valid() {
-		return nil, fmt.Errorf("%w: status must be one of failed, warning, passed, suppressed", control.ErrInvalid)
-	}
-	return &value, nil
-}
-
-func optionalString(value string) *string {
-	if value == "" {
-		return nil
-	}
-	return &value
-}
-
+// Routes serves the contract: the router generated from api/openapi.yaml binds
+// every operation to the strict handler, behind the edge checks.
 func (s *Server) Routes() http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
 	router.Use(s.logRequests)
 	router.Use(middleware.Recoverer)
-
-	strict := s.openAPIStrictHandler()
-
-	router.Get("/healthz", strict.GetHealth)
-	router.Get("/readyz", s.handleReadyz)
-
-	router.Group(func(limited chi.Router) {
-		limited.Use(s.limitByClientIP)
-		limited.Get("/v1/version", strict.GetVersion)
-		limited.Get("/metrics", s.handleMetrics)
+	generated.HandlerWithOptions(s.openAPIStrictHandler(), generated.ChiServerOptions{
+		BaseRouter:       router.With(s.edge),
+		ErrorHandlerFunc: s.writeParameterError,
 	})
-
-	router.Route("/api/v1", func(api chi.Router) {
-		api.With(s.limitByClientIP).Post("/auth/login", s.throttleLogin(strict.Login))
-
-		api.Group(func(private chi.Router) {
-			private.Use(s.limitByClientIP)
-			private.Use(s.requireAuthenticatedUser)
-			private.Use(s.limitAuthenticatedUser)
-			private.With(s.requirePermission(permissionReadProfile)).Post("/auth/logout", strict.Logout)
-			private.With(s.requirePermission(permissionReadProfile)).Get("/me", strict.GetMe)
-			private.With(s.requirePermission(permissionReadApplications)).Get("/applications", strict.ListApplications)
-			private.With(s.requirePermission(permissionReadApplications)).Get("/applications/export", strict.ExportApplications)
-			private.With(s.requirePermission(permissionReadAgents)).Get("/agents", func(w http.ResponseWriter, r *http.Request) {
-				strict.ListAgents(w, r, agentQueryParams(r))
-			})
-			private.With(s.requirePermission(permissionManageAgents)).Post("/agents/batch-delete", strict.DeleteAgents)
-			private.With(s.requirePermission(permissionReadPolicies)).Get("/policies", strict.ListPolicies)
-			private.With(s.requirePermission(permissionReadPolicies)).Get("/policies/algorithms", strict.ListPolicyAlgorithms)
-			private.With(s.requirePermission(permissionReadEvents)).Get("/events/attack", func(w http.ResponseWriter, r *http.Request) {
-				params, err := eventQueryParams(r)
-				if err != nil {
-					s.writeError(w, err)
-					return
-				}
-				strict.ListAttackEvents(w, r, generated.ListAttackEventsParams(params))
-			})
-			private.With(s.requirePermission(permissionReadEvents)).Get("/events/hook", func(w http.ResponseWriter, r *http.Request) {
-				params, err := eventQueryParams(r)
-				if err != nil {
-					s.writeError(w, err)
-					return
-				}
-				strict.ListHookEvents(w, r, generated.ListHookEventsParams(params))
-			})
-			private.With(s.requirePermission(permissionReadEvents)).Get("/events/performance", func(w http.ResponseWriter, r *http.Request) {
-				params, err := eventQueryParams(r)
-				if err != nil {
-					s.writeError(w, err)
-					return
-				}
-				strict.ListPerformanceEvents(w, r, generated.ListPerformanceEventsParams(params))
-			})
-			private.With(s.requirePermission(permissionReadEvents)).Get("/events/crash", func(w http.ResponseWriter, r *http.Request) {
-				params, err := eventQueryParams(r)
-				if err != nil {
-					s.writeError(w, err)
-					return
-				}
-				strict.ListCrashEvents(w, r, generated.ListCrashEventsParams(params))
-			})
-			private.With(s.requirePermission(permissionReadEvents)).Get("/events/error", func(w http.ResponseWriter, r *http.Request) {
-				params, err := eventQueryParams(r)
-				if err != nil {
-					s.writeError(w, err)
-					return
-				}
-				strict.ListErrorEvents(w, r, generated.ListErrorEventsParams(params))
-			})
-			private.With(s.requirePermission(permissionReadEvents)).Get("/events/recycle-bin", func(w http.ResponseWriter, r *http.Request) {
-				params, err := eventRecycleBinQueryParams(r)
-				if err != nil {
-					s.writeError(w, err)
-					return
-				}
-				strict.ListDeletedEvents(w, r, params)
-			})
-			private.With(s.requirePermission(permissionReadEvents)).Post("/events/{event_id}/export-case", func(w http.ResponseWriter, r *http.Request) {
-				strict.ExportEventCase(w, r, chi.URLParam(r, "event_id"))
-			})
-			private.With(s.requirePermission(permissionReadEvents)).Get("/dependencies", func(w http.ResponseWriter, r *http.Request) {
-				params, err := dependencyQueryParams(r)
-				if err != nil {
-					s.writeError(w, err)
-					return
-				}
-				strict.ListDependencies(w, r, generated.ListDependenciesParams(params))
-			})
-			private.With(s.requirePermission(permissionReadEvents)).Get("/dependencies/export", strict.ExportDependencies)
-			private.With(s.requirePermission(permissionReadEvents)).Get("/dependencies/summary", func(w http.ResponseWriter, r *http.Request) {
-				strict.GetDependencySummary(w, r, dependencySummaryQueryParams(r))
-			})
-			private.With(s.requirePermission(permissionReadEvents)).Get("/baseline-findings", func(w http.ResponseWriter, r *http.Request) {
-				params, err := baselineFindingQueryParams(r)
-				if err != nil {
-					s.writeError(w, err)
-					return
-				}
-				strict.ListBaselineFindings(w, r, generated.ListBaselineFindingsParams(params))
-			})
-			private.With(s.requirePermission(permissionReadAnalytics)).Get("/analytics/overview", func(w http.ResponseWriter, r *http.Request) {
-				strict.GetOverviewAnalytics(w, r, overviewQueryParams(r))
-			})
-			private.With(s.requirePermission(permissionReadAnalytics)).Get("/analytics/observability", func(w http.ResponseWriter, r *http.Request) {
-				params := generated.GetObservabilityAnalyticsParams{}
-				if applicationID := r.URL.Query().Get("application_id"); applicationID != "" {
-					params.ApplicationId = &applicationID
-				}
-				if policyID := r.URL.Query().Get("policy_id"); policyID != "" {
-					params.PolicyId = &policyID
-				}
-				strict.GetObservabilityAnalytics(w, r, params)
-			})
-			private.With(s.requirePermission(permissionReadSettings)).Get("/system-settings", strict.ListSystemSettings)
-			private.With(s.requirePermission(permissionReadSettings)).Get("/system/edition", strict.GetSystemEdition)
-			private.With(s.requirePermission(permissionReadSettings)).Get("/system/version", strict.GetSystemVersion)
-			private.With(s.requirePermission(permissionReadSettings)).Get("/applications/{appID}/settings", func(w http.ResponseWriter, r *http.Request) {
-				strict.ListApplicationSettings(w, r, chi.URLParam(r, "appID"))
-			})
-			private.With(s.requirePermission(permissionReadSettings)).Get("/applications/{appID}/environments/{envID}/settings", func(w http.ResponseWriter, r *http.Request) {
-				strict.ListEnvironmentSettings(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"))
-			})
-			private.With(s.requirePermission(permissionReadAlertRules)).Get("/alert-rules", func(w http.ResponseWriter, r *http.Request) {
-				strict.ListAlertRules(w, r, alertRuleQueryParams(r))
-			})
-			private.With(s.requirePermission(permissionReadAlertDeliveries)).Get("/alert-deliveries", func(w http.ResponseWriter, r *http.Request) {
-				strict.ListAlertDeliveries(w, r, alertDeliveryQueryParams(r))
-			})
-			private.With(s.requirePermission(permissionReadAuditLogs)).Get("/audit-logs", strict.ListAuditLogs)
-			private.With(s.requirePermission(permissionReadUsers)).Get("/users", func(w http.ResponseWriter, r *http.Request) {
-				params, err := userQueryParams(r)
-				if err != nil {
-					s.writeError(w, err)
-					return
-				}
-				strict.ListUsers(w, r, params)
-			})
-			private.With(s.requirePermission(permissionManageUsers)).Post("/users", strict.CreateUser)
-			private.With(s.requirePermission(permissionManageUsers)).Put("/users/{userID}", func(w http.ResponseWriter, r *http.Request) {
-				strict.UpdateUser(w, r, chi.URLParam(r, "userID"))
-			})
-			private.With(s.requirePermission(permissionManageApplications)).Post("/applications", strict.CreateApplication)
-			private.With(s.requirePermission(permissionManageApplications)).Delete("/applications/{appID}", func(w http.ResponseWriter, r *http.Request) {
-				strict.DeleteApplication(w, r, chi.URLParam(r, "appID"))
-			})
-			private.With(s.requirePermission(permissionManageApplications)).Post("/applications/{appID}/environments", func(w http.ResponseWriter, r *http.Request) {
-				strict.CreateEnvironment(w, r, chi.URLParam(r, "appID"))
-			})
-			private.With(s.requirePermission(permissionManageApplications)).Post("/applications/{appID}/secret/rotate", func(w http.ResponseWriter, r *http.Request) {
-				strict.RotateApplicationSecret(w, r, chi.URLParam(r, "appID"))
-			})
-			private.With(s.requirePermission(permissionManageAgents)).Delete("/agents/{agentID}", func(w http.ResponseWriter, r *http.Request) {
-				strict.DeleteAgent(w, r, chi.URLParam(r, "agentID"))
-			})
-			private.With(s.requirePermission(permissionManageAgents)).Put("/agents/{agentID}/alias", func(w http.ResponseWriter, r *http.Request) {
-				strict.UpdateAgentAlias(w, r, chi.URLParam(r, "agentID"))
-			})
-			private.With(s.requirePermission(permissionManageAgents)).Post("/agents/{agentID}/ignore", func(w http.ResponseWriter, r *http.Request) {
-				strict.SetAgentIgnored(w, r, chi.URLParam(r, "agentID"))
-			})
-			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies", strict.CreatePolicy)
-			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies/{policyID}/versions", func(w http.ResponseWriter, r *http.Request) {
-				strict.CreatePolicyVersion(w, r, chi.URLParam(r, "policyID"))
-			})
-			private.With(s.requirePermission(permissionManagePolicies)).Put("/policies/{policyID}/versions/{version}/rules", func(w http.ResponseWriter, r *http.Request) {
-				version, err := strconv.Atoi(chi.URLParam(r, "version"))
-				if err != nil || version <= 0 {
-					s.writeError(w, control.ErrInvalid)
-					return
-				}
-				strict.UpdatePolicyVersionRules(w, r, chi.URLParam(r, "policyID"), version)
-			})
-			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies/{policyID}/restore-default", func(w http.ResponseWriter, r *http.Request) {
-				strict.RestoreDefaultPolicy(w, r, chi.URLParam(r, "policyID"))
-			})
-			private.With(s.requirePermission(permissionEvaluatePolicies)).Post("/policies/validate", strict.ValidatePolicyRules)
-			private.With(s.requirePermission(permissionEvaluatePolicies)).Post("/policies/test", strict.TestPolicyRule)
-			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies/{policyID}/rollout", func(w http.ResponseWriter, r *http.Request) {
-				strict.RolloutPolicy(w, r, chi.URLParam(r, "policyID"))
-			})
-			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies/{policyID}/rollback", func(w http.ResponseWriter, r *http.Request) {
-				strict.RollbackPolicy(w, r, chi.URLParam(r, "policyID"))
-			})
-			private.With(s.requirePermission(permissionManageSettings)).Put("/system-settings/{key}", func(w http.ResponseWriter, r *http.Request) {
-				strict.UpdateSystemSetting(w, r, chi.URLParam(r, "key"))
-			})
-			private.With(s.requirePermission(permissionManageSettings)).Put("/applications/{appID}/settings", func(w http.ResponseWriter, r *http.Request) {
-				strict.UpdateApplicationSetting(w, r, chi.URLParam(r, "appID"))
-			})
-			private.With(s.requirePermission(permissionManageSettings)).Delete("/applications/{appID}/settings/{key}", func(w http.ResponseWriter, r *http.Request) {
-				strict.DeleteApplicationSetting(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "key"))
-			})
-			private.With(s.requirePermission(permissionManageSettings)).Put("/applications/{appID}/environments/{envID}/settings", func(w http.ResponseWriter, r *http.Request) {
-				strict.UpdateEnvironmentSetting(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"))
-			})
-			private.With(s.requirePermission(permissionManageSettings)).Delete("/applications/{appID}/environments/{envID}/settings/{key}", func(w http.ResponseWriter, r *http.Request) {
-				strict.DeleteEnvironmentSetting(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"), chi.URLParam(r, "key"))
-			})
-			private.With(s.requirePermission(permissionManageSettings)).Post("/maintenance/cleanup", strict.CleanupOperationalData)
-			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/delete", strict.DeleteEvents)
-			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/restore", strict.RestoreEvents)
-			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/purge", strict.PurgeEvents)
-			private.With(s.requirePermission(permissionManageAlertRules)).Post("/alert-rules", strict.CreateAlertRule)
-			private.With(s.requirePermission(permissionManageAlertRules)).Put("/alert-rules/{alertRuleID}", func(w http.ResponseWriter, r *http.Request) {
-				strict.UpdateAlertRule(w, r, chi.URLParam(r, "alertRuleID"))
-			})
-		})
-
-		api.With(s.limitByClientIP, s.requireAuthenticatedApp, s.limitAuthenticatedApp).Post("/agents/register", func(w http.ResponseWriter, r *http.Request) {
-			strict.RegisterAgent(w, r, generated.RegisterAgentParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-			})
-		})
-		api.With(s.limitByClientIP, s.requireAuthenticatedAgent, s.limitAuthenticatedAgent).Post("/agents/{agentID}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
-			strict.HeartbeatAgent(w, r, chi.URLParam(r, "agentID"), generated.HeartbeatAgentParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-			})
-		})
-		api.With(s.limitByClientIP, s.requireAuthenticatedAgent, s.limitAuthenticatedAgent).Get("/agents/{agentID}/policy", func(w http.ResponseWriter, r *http.Request) {
-			strict.GetAgentPolicy(w, r, chi.URLParam(r, "agentID"), generated.GetAgentPolicyParams{
-				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-			})
-		})
-		api.Group(func(ingest chi.Router) {
-			ingest.Use(s.limitByClientIP)
-			ingest.Use(s.requireAuthenticatedApp)
-			ingest.Use(s.limitAuthenticatedApp)
-			ingest.With(maxBodyBytes(2<<20)).Post("/events/batch", func(w http.ResponseWriter, r *http.Request) {
-				strict.IngestEventBatch(w, r, generated.IngestEventBatchParams{
-					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-				})
-			})
-			ingest.With(maxBodyBytes(2<<20)).Post("/telemetry/rule-overhead", func(w http.ResponseWriter, r *http.Request) {
-				strict.IngestRuleOverhead(w, r, generated.IngestRuleOverheadParams{
-					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-				})
-			})
-			ingest.Post("/events/attack", func(w http.ResponseWriter, r *http.Request) {
-				strict.IngestAttackEvent(w, r, generated.IngestAttackEventParams{
-					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-				})
-			})
-			ingest.Post("/events/hook", func(w http.ResponseWriter, r *http.Request) {
-				strict.IngestHookEvent(w, r, generated.IngestHookEventParams{
-					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-				})
-			})
-			ingest.Post("/events/performance", func(w http.ResponseWriter, r *http.Request) {
-				strict.IngestPerformanceEvent(w, r, generated.IngestPerformanceEventParams{
-					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-				})
-			})
-			ingest.Post("/events/crash", func(w http.ResponseWriter, r *http.Request) {
-				strict.IngestCrashEvent(w, r, generated.IngestCrashEventParams{
-					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-				})
-			})
-			ingest.Post("/events/error", func(w http.ResponseWriter, r *http.Request) {
-				strict.IngestErrorEvent(w, r, generated.IngestErrorEventParams{
-					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-				})
-			})
-			ingest.Post("/dependencies", func(w http.ResponseWriter, r *http.Request) {
-				strict.IngestDependency(w, r, generated.IngestDependencyParams{
-					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-				})
-			})
-			ingest.Post("/baseline-findings", func(w http.ResponseWriter, r *http.Request) {
-				strict.IngestBaselineFinding(w, r, generated.IngestBaselineFindingParams{
-					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
-					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
-				})
-			})
-		})
-	})
-
 	return router
+}
+
+// edge runs a route's transport checks once chi has matched it and before the
+// generated router binds its parameters. Probes pass untouched; everything
+// else is rate limited by client IP; every /api/v1 operation except sign-in
+// authenticates first, so a caller without credentials learns nothing about
+// which parameters would have been accepted.
+func (s *Server) edge(next http.Handler) http.Handler {
+	public := s.limitByClientIP(next)
+	metrics := s.limitByClientIP(s.authorizeMetrics(next))
+	login := s.limitByClientIP(s.throttleLogin(next.ServeHTTP))
+	api := s.limitByClientIP(s.authenticate(next))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch pattern := chi.RouteContext(r.Context()).RoutePattern(); {
+		case pattern == "/healthz" || pattern == "/readyz":
+			next.ServeHTTP(w, r)
+		case pattern == "/metrics":
+			metrics.ServeHTTP(w, r)
+		case pattern == loginPath:
+			login.ServeHTTP(w, r)
+		case strings.HasPrefix(pattern, "/api/v1/"):
+			api.ServeHTTP(w, r)
+		default:
+			public.ServeHTTP(w, r)
+		}
+	})
+}
+
+// authenticate identifies the caller of an /api/v1 operation. A request that
+// names an application is an agent or daemon proving itself with the
+// application secret; any other needs a user's session token. Which kind of
+// caller an operation serves is the operation registry's decision.
+func (s *Server) authenticate(next http.Handler) http.Handler {
+	agent := s.authenticateAgent(s.limitAuthenticatedAgent(limitAgentBody(next)))
+	user := s.authenticateUser(s.limitAuthenticatedUser(next))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(appIDHeader) != "" {
+			agent.ServeHTTP(w, r)
+			return
+		}
+		user.ServeHTTP(w, r)
+	})
+}
+
+func limitAgentBody(next http.Handler) http.Handler {
+	limited := make(map[string]http.Handler, len(agentBodyLimits))
+	for pattern, limit := range agentBodyLimits {
+		limited[pattern] = maxBodyBytes(limit)(next)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if handler, ok := limited[chi.RouteContext(r.Context()).RoutePattern()]; ok {
+			handler.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) limitByClientIP(next http.Handler) http.Handler {
@@ -718,23 +229,14 @@ func (s *Server) limitAuthenticatedUser(next http.Handler) http.Handler {
 	})(next)
 }
 
+// limitAuthenticatedAgent gives each agent its own bucket on the routes that
+// name it, and each application one on the others.
 func (s *Server) limitAuthenticatedAgent(next http.Handler) http.Handler {
 	return s.limitByKey(func(r *http.Request) string {
-		agentID := chi.URLParam(r, "agentID")
-		if agentID == "" {
-			return ""
+		if agentID := chi.URLParam(r, "agentID"); agentID != "" {
+			return "agent:" + agentID
 		}
-		return "agent:" + agentID
-	})(next)
-}
-
-func (s *Server) limitAuthenticatedApp(next http.Handler) http.Handler {
-	return s.limitByKey(func(r *http.Request) string {
-		appID := r.Header.Get("X-OhMyRasp-App-ID")
-		if appID == "" {
-			return ""
-		}
-		return "app:" + appID
+		return "app:" + r.Header.Get(appIDHeader)
 	})(next)
 }
 
@@ -788,59 +290,45 @@ func shouldRateLimit(path string) bool {
 	}
 }
 
-// handleMetrics renders the Prometheus exposition, optionally gated by a bearer
-// token and served from a short-lived cache so repeated scrapes do not run the
-// expensive store queries on every request.
-func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	token := bearerToken(r)
-	switch {
-	case s.metricsToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.metricsToken)) == 1:
-		// The configured scraper is organization-wide.
-	case s.metricsToken != "":
-		w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
-		s.writeError(w, control.ErrUnauthorized)
-		return
-	case token != "":
-		user, err := s.store.UserForToken(ctx, token)
-		if err != nil {
-			s.writeError(w, err)
+// authorizeMetrics gates /metrics. With a configured token only that token
+// scrapes, organization-wide. Without one, a session token scrapes the
+// caller's applications, and an anonymous scrape is allowed only while no
+// operator is restricted to some applications.
+func (s *Server) authorizeMetrics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		token := bearerToken(r)
+		switch {
+		case s.metricsToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.metricsToken)) == 1:
+			// The configured scraper is organization-wide.
+		case s.metricsToken != "":
+			s.refuseMetrics(w)
 			return
+		case token != "":
+			user, err := s.store.UserForToken(ctx, token)
+			if err != nil {
+				s.writeError(w, err)
+				return
+			}
+			ctx = tenancy.WithScope(ctx, entitlementScope(withUser(ctx, user)))
+		default:
+			restricted, err := s.store.HasRestrictedOperators(ctx)
+			if err != nil {
+				s.writeError(w, err)
+				return
+			}
+			if restricted {
+				s.refuseMetrics(w)
+				return
+			}
 		}
-		ctx = tenancy.WithScope(ctx, entitlementScope(withUser(ctx, user)))
-	default:
-		restricted, err := s.store.HasRestrictedOperators(ctx)
-		if err != nil {
-			s.writeError(w, err)
-			return
-		}
-		if restricted {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
-			s.writeError(w, control.ErrUnauthorized)
-			return
-		}
-	}
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-	_, _ = w.Write([]byte(s.metrics.renderCached(ctx, s.store, s.clock, s.metricsCacheTTL)))
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
-type readinessChecker interface {
-	CheckReadiness(ctx context.Context) error
-}
-
-// handleReadyz reports readiness by pinging required dependencies. /healthz stays
-// a cheap liveness probe; readiness returns 503 when a dependency is unreachable.
-func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
-	if checker, ok := s.store.(readinessChecker); ok {
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-		if err := checker.CheckReadiness(ctx); err != nil {
-			s.logger.Warn("readiness check failed", "error", err)
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unavailable"})
-			return
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ready"})
+func (s *Server) refuseMetrics(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
+	s.writeError(w, control.ErrUnauthorized)
 }
 
 func (s *Server) clock() time.Time {
@@ -875,11 +363,11 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) requireAuthenticatedUser(next http.Handler) http.Handler {
+// authenticateUser resolves the session token to its user.
+func (s *Server) authenticateUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		token := strings.TrimPrefix(auth, "Bearer ")
-		if token == auth || token == "" {
+		token := bearerToken(r)
+		if token == "" {
 			s.writeError(w, control.ErrUnauthorized)
 			return
 		}
@@ -888,40 +376,17 @@ func (s *Server) requireAuthenticatedUser(next http.Handler) http.Handler {
 			s.writeError(w, err)
 			return
 		}
-		ctx := withSessionToken(withUser(r.Context(), user), token)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(withSessionToken(withUser(r.Context(), user), token)))
 	})
 }
 
-func (s *Server) requirePermission(permission permission) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !userHasPermission(userFromContext(r.Context()), permission) {
-				s.writeError(w, control.ErrForbidden)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-}
-
-func hasAnyRole(user control.User, roles []control.Role) bool {
-	for _, have := range user.Roles {
-		for _, want := range roles {
-			if have == want {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (s *Server) requireAuthenticatedAgent(next http.Handler) http.Handler {
+// authenticateAgent checks the application credentials and, on routes that
+// name an agent, that the agent belongs to the application.
+func (s *Server) authenticateAgent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		appID, appSecret := r.Header.Get(appIDHeader), r.Header.Get(appSecretHeader)
 		agentID := chi.URLParam(r, "agentID")
-		appID := r.Header.Get("X-OhMyRasp-App-ID")
-		appSecret := r.Header.Get("X-OhMyRasp-App-Secret")
-		if appID == "" || appSecret == "" || agentID == "" {
+		if appID == "" || appSecret == "" {
 			s.writeError(w, control.ErrUnauthorized)
 			return
 		}
@@ -929,23 +394,11 @@ func (s *Server) requireAuthenticatedAgent(next http.Handler) http.Handler {
 			s.writeError(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(withAgentClient(withAuthenticatedAgent(r.Context(), appID, agentID))))
-	})
-}
-
-func (s *Server) requireAuthenticatedApp(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		appID := r.Header.Get("X-OhMyRasp-App-ID")
-		appSecret := r.Header.Get("X-OhMyRasp-App-Secret")
-		if appID == "" || appSecret == "" {
-			s.writeError(w, control.ErrUnauthorized)
-			return
+		ctx := withAgentClient(r.Context())
+		if agentID != "" {
+			ctx = withAuthenticatedAgent(ctx, appID, agentID)
 		}
-		if err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", ""); err != nil {
-			s.writeError(w, err)
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(withAgentClient(r.Context())))
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

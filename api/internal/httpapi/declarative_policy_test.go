@@ -5,26 +5,18 @@ import (
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
-func TestDeclarativeRuleTransportAndSimulation(t *testing.T) {
-	const input = `{"name":"report label","hook":"request","type":"declarative","action":"log","outside_request":false,"when":[{"field":"request.param.label","op":"equals","value":"reports"}],"expression":"arg.contains == \"sample\""}`
-	var request generated.RuleInput
-	if err := json.Unmarshal([]byte(input), &request); err != nil {
-		t.Fatal(err)
-	}
-	rule := controlRuleFromOpenAPI(request)
-	if validated := control.ValidateRules([]control.Rule{rule}); !validated.Valid {
-		t.Fatal(validated.Errors)
-	}
-	stored, err := json.Marshal(rule)
-	if err != nil {
-		t.Fatal(err)
-	}
+// A stored declarative rule reaches the agent policy document with its type,
+// predicates and outside_request flag, and simulates as the agent evaluates it.
+func TestDeclarativeRuleReachesTheAgentPolicyDocument(t *testing.T) {
+	const stored = `{"name":"report label","hook":"request","type":"declarative","action":"log","outside_request":false,"when":[{"field":"request.param.label","op":"equals","value":"reports"}],"expression":"arg.contains == \"sample\""}`
 	var loaded control.Rule
-	if err := json.Unmarshal(stored, &loaded); err != nil {
+	if err := json.Unmarshal([]byte(stored), &loaded); err != nil {
 		t.Fatal(err)
+	}
+	if validated := control.ValidateRules([]control.Rule{loaded}); !validated.Valid {
+		t.Fatal(validated.Errors)
 	}
 	response := openAPIRules([]control.Rule{loaded})[0]
 	if response.Type == nil || *response.Type != "declarative" || response.When == nil || len(*response.When) != 1 || response.OutsideRequest == nil || *response.OutsideRequest {

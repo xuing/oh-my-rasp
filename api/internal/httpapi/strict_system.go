@@ -3,20 +3,51 @@ package httpapi
 import (
 	"context"
 	"fmt"
-	"strings"
+	"net/http"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
-const maxRuleOverheadTelemetryBatch = 500
-
 func (s *strictServer) GetHealth(context.Context, generated.GetHealthRequestObject) (generated.GetHealthResponseObject, error) {
 	return generated.GetHealth200JSONResponse{Status: "ok"}, nil
 }
 
-func (s *strictServer) GetReadiness(context.Context, generated.GetReadinessRequestObject) (generated.GetReadinessResponseObject, error) {
+type readinessChecker interface {
+	CheckReadiness(ctx context.Context) error
+}
+
+// GetReadiness pings the store's dependencies. /healthz stays a cheap
+// liveness probe; readiness answers 503 when a dependency is unreachable.
+func (s *strictServer) GetReadiness(ctx context.Context, _ generated.GetReadinessRequestObject) (generated.GetReadinessResponseObject, error) {
+	if checker, ok := s.server.store.(readinessChecker); ok {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if err := checker.CheckReadiness(ctx); err != nil {
+			s.server.logger.Warn("readiness check failed", "error", err)
+			return nil, fmt.Errorf("%w: a required dependency is unreachable", control.ErrUnavailable)
+		}
+	}
 	return generated.GetReadiness200JSONResponse{Status: "ready"}, nil
+}
+
+// GetMetrics renders the Prometheus exposition for the scope the edge
+// authorized, from a short-lived cache so repeated scrapes do not rerun the
+// store queries.
+func (s *strictServer) GetMetrics(ctx context.Context, _ generated.GetMetricsRequestObject) (generated.GetMetricsResponseObject, error) {
+	return prometheusText(s.server.metrics.renderCached(ctx, s.server.store, s.server.clock, s.server.metricsCacheTTL)), nil
+}
+
+// prometheusText is the Prometheus text exposition, a body the contract
+// leaves undeclared.
+type prometheusText string
+
+func (body prometheusText) VisitGetMetricsResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write([]byte(body))
+	return err
 }
 
 func (s *strictServer) GetVersion(context.Context, generated.GetVersionRequestObject) (generated.GetVersionResponseObject, error) {
@@ -27,317 +58,22 @@ func (s *strictServer) GetSystemVersion(context.Context, generated.GetSystemVers
 	return generated.GetSystemVersion200JSONResponse(systemVersion()), nil
 }
 
-func (s *strictServer) GetOverviewAnalytics(ctx context.Context, request generated.GetOverviewAnalyticsRequestObject) (generated.GetOverviewAnalyticsResponseObject, error) {
-	overview, err := s.server.store.Overview(ctx, control.OverviewQuery{Scope: entitlementScope(ctx),
-		ApplicationID: stringFromPointer(request.Params.ApplicationId),
-		EnvironmentID: stringFromPointer(request.Params.EnvironmentId),
-	})
-	if err != nil {
-		return nil, err
-	}
-	return generated.GetOverviewAnalytics200JSONResponse(openAPIOverview(overview)), nil
+func (s *strictServer) GetSystemSettings(context.Context, generated.GetSystemSettingsRequestObject) (generated.GetSystemSettingsResponseObject, error) {
+	return nil, control.ErrNotImplemented
 }
 
-func (s *strictServer) GetObservabilityAnalytics(ctx context.Context, request generated.GetObservabilityAnalyticsRequestObject) (generated.GetObservabilityAnalyticsResponseObject, error) {
-	query := control.ObservabilityQuery{Scope: entitlementScope(ctx)}
-	if request.Params.ApplicationId != nil {
-		query.ApplicationID = *request.Params.ApplicationId
-	}
-	if request.Params.PolicyId != nil {
-		query.PolicyID = *request.Params.PolicyId
-	}
-	report, err := s.server.store.Observability(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	return generated.GetObservabilityAnalytics200JSONResponse(openAPIObservabilityReport(report)), nil
+func (s *strictServer) UpdateSystemSettings(context.Context, generated.UpdateSystemSettingsRequestObject) (generated.UpdateSystemSettingsResponseObject, error) {
+	return nil, control.ErrNotImplemented
 }
 
-func (s *strictServer) IngestRuleOverhead(ctx context.Context, request generated.IngestRuleOverheadRequestObject) (generated.IngestRuleOverheadResponseObject, error) {
-	if request.Body == nil {
-		return nil, control.ErrInvalid
-	}
-	body := request.Body
-	appID := strings.TrimSpace(body.ApplicationId)
-	envID := strings.TrimSpace(body.EnvironmentId)
-	agentID := strings.TrimSpace(body.AgentId)
-	if appID == "" || envID == "" || agentID == "" {
-		return nil, fmt.Errorf("%w: application_id, environment_id, and agent_id are required", control.ErrInvalid)
-	}
-	if len(body.Samples) == 0 || len(body.Samples) > maxRuleOverheadTelemetryBatch {
-		return nil, fmt.Errorf("%w: samples must contain between 1 and %d items", control.ErrInvalid, maxRuleOverheadTelemetryBatch)
-	}
-	if err := s.authorizeAgentReport(ctx, request.Params.XOhMyRaspAppID, request.Params.XOhMyRaspAppSecret, appID, envID, agentID); err != nil {
-		return nil, err
-	}
-
-	samples := make([]control.RuleOverheadSample, 0, len(body.Samples))
-	for _, sample := range body.Samples {
-		ruleID := strings.TrimSpace(sample.RuleId)
-		hook := strings.TrimSpace(sample.Hook)
-		if ruleID == "" || hook == "" || sample.Executions < 0 {
-			return nil, fmt.Errorf("%w: rule_id, hook, and non-negative executions are required", control.ErrInvalid)
-		}
-		out := control.RuleOverheadSample{
-			BucketStart:   timeFromPointer(sample.BucketStart),
-			ApplicationID: appID,
-			EnvironmentID: envID,
-			PolicyID:      strings.TrimSpace(stringFromPointer(sample.PolicyId)),
-			RuleID:        ruleID,
-			Hook:          hook,
-			Executions:    uint64(sample.Executions),
-		}
-		if sample.PolicyVersion != nil && *sample.PolicyVersion > 0 {
-			out.PolicyVersion = uint32(*sample.PolicyVersion)
-		}
-		if sample.Blocked != nil && *sample.Blocked > 0 {
-			out.Blocked = uint64(*sample.Blocked)
-		}
-		if sample.TotalNs != nil && *sample.TotalNs > 0 {
-			out.TotalNS = uint64(*sample.TotalNs)
-		}
-		if sample.MaxNs != nil && *sample.MaxNs > 0 {
-			out.MaxNS = uint64(*sample.MaxNs)
-		}
-		samples = append(samples, out)
-	}
-
-	if err := s.server.store.RecordRuleOverhead(ctx, samples); err != nil {
-		return nil, err
-	}
-	return generated.IngestRuleOverhead202JSONResponse{Accepted: len(samples)}, nil
+func (s *strictServer) CleanupOperationalData(context.Context, generated.CleanupOperationalDataRequestObject) (generated.CleanupOperationalDataResponseObject, error) {
+	return nil, control.ErrNotImplemented
 }
 
-func (s *strictServer) ListAuditLogs(ctx context.Context, _ generated.ListAuditLogsRequestObject) (generated.ListAuditLogsResponseObject, error) {
-	logs, err := s.server.store.ListAuditLogs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return generated.ListAuditLogs200JSONResponse{
-		Items: openAPIAuditLogs(logs),
-	}, nil
+func (s *strictServer) ListAuditLogs(context.Context, generated.ListAuditLogsRequestObject) (generated.ListAuditLogsResponseObject, error) {
+	return nil, control.ErrNotImplemented
 }
 
-func (s *strictServer) ListSystemSettings(ctx context.Context, _ generated.ListSystemSettingsRequestObject) (generated.ListSystemSettingsResponseObject, error) {
-	settings, err := s.server.store.ListSystemSettings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return generated.ListSystemSettings200JSONResponse{Items: openAPISystemSettings(settings)}, nil
-}
-
-func (s *strictServer) GetSystemEdition(context.Context, generated.GetSystemEditionRequestObject) (generated.GetSystemEditionResponseObject, error) {
-	return generated.GetSystemEdition200JSONResponse(openAPIEditionStatus()), nil
-}
-
-func (s *strictServer) UpdateSystemSetting(ctx context.Context, request generated.UpdateSystemSettingRequestObject) (generated.UpdateSystemSettingResponseObject, error) {
-	if request.Body == nil {
-		return nil, control.ErrInvalid
-	}
-	setting, err := s.server.store.UpsertSystemSetting(ctx, userFromContext(ctx).ID, control.SystemSetting{
-		Key:   request.Key,
-		Value: copyStringAnyMap(request.Body.Value),
-	})
-	if err != nil {
-		return nil, err
-	}
-	return generated.UpdateSystemSetting200JSONResponse(openAPISystemSetting(setting)), nil
-}
-
-func (s *strictServer) CleanupOperationalData(ctx context.Context, request generated.CleanupOperationalDataRequestObject) (generated.CleanupOperationalDataResponseObject, error) {
-	if request.Body == nil {
-		return nil, control.ErrInvalid
-	}
-	report, err := s.server.store.MaintenanceCleanup(ctx, userFromContext(ctx).ID, controlMaintenanceCleanupRequestFromOpenAPI(*request.Body))
-	if err != nil {
-		return nil, err
-	}
-	return generated.CleanupOperationalData200JSONResponse(openAPIMaintenanceCleanupReport(report)), nil
-}
-
-func openAPIObservabilityReport(report control.ObservabilityReport) generated.ObservabilityReport {
-	return generated.ObservabilityReport{
-		RuleOverhead:      openAPIRuleOverhead(report.RuleOverhead),
-		HookLatency:       openAPIHookLatency(report.HookLatency),
-		AgentOverhead:     openAPIAgentOverhead(report.AgentOverhead),
-		PolicyPerformance: openAPIPolicyPerformance(report.PolicyPerformance),
-	}
-}
-
-func openAPIRuleOverhead(samples []control.RuleOverhead) []generated.RuleOverhead {
-	result := make([]generated.RuleOverhead, 0, len(samples))
-	for _, sample := range samples {
-		result = append(result, generated.RuleOverhead{
-			PolicyId:         sample.PolicyID,
-			PolicyVersion:    sample.PolicyVersion,
-			RuleId:           sample.RuleID,
-			Hook:             sample.Hook,
-			Executions:       sample.Executions,
-			Blocked:          sample.Blocked,
-			AverageLatencyUs: float32(sample.AverageLatencyUS),
-			P95LatencyUs:     sample.P95LatencyUS,
-			MaxLatencyUs:     sample.MaxLatencyUS,
-		})
-	}
-	return result
-}
-
-func openAPIHookLatency(samples []control.HookLatency) []generated.HookLatency {
-	result := make([]generated.HookLatency, 0, len(samples))
-	for _, sample := range samples {
-		result = append(result, generated.HookLatency{
-			Hook:             sample.Hook,
-			Calls:            sample.Calls,
-			AverageLatencyUs: float32(sample.AverageLatencyUS),
-			P50LatencyUs:     sample.P50LatencyUS,
-			P95LatencyUs:     sample.P95LatencyUS,
-			MaxLatencyUs:     sample.MaxLatencyUS,
-		})
-	}
-	return result
-}
-
-func openAPIAgentOverhead(samples []control.AgentOverhead) []generated.AgentOverhead {
-	result := make([]generated.AgentOverhead, 0, len(samples))
-	for _, sample := range samples {
-		result = append(result, generated.AgentOverhead{
-			AgentId:             sample.AgentID,
-			Samples:             sample.Samples,
-			CpuOverheadPct:      float32(sample.CPUOverheadPCT),
-			MemoryOverheadBytes: sample.MemoryOverheadBytes,
-			HookLatencyP95Us:    sample.HookLatencyP95US,
-			RuleEvalP95Us:       sample.RuleEvalP95US,
-		})
-	}
-	return result
-}
-
-func openAPIPolicyPerformance(samples []control.PolicyPerformance) []generated.PolicyPerformance {
-	result := make([]generated.PolicyPerformance, 0, len(samples))
-	for _, sample := range samples {
-		result = append(result, generated.PolicyPerformance{
-			PolicyId:         sample.PolicyID,
-			PolicyVersion:    sample.PolicyVersion,
-			Samples:          sample.Samples,
-			CpuOverheadPct:   float32(sample.CPUOverheadPCT),
-			HookLatencyP95Us: sample.HookLatencyP95US,
-			RuleEvalP95Us:    sample.RuleEvalP95US,
-		})
-	}
-	return result
-}
-
-func openAPIOverview(overview control.Overview) generated.Overview {
-	return generated.Overview{
-		ApplicationCount:   overview.ApplicationCount,
-		AgentCount:         overview.AgentCount,
-		OnlineAgents:       overview.OnlineAgents,
-		EventCount:         overview.EventCount,
-		EventsByType:       copyStringIntMap(overview.EventsByType),
-		EventsBySeverity:   copyStringIntMap(overview.EventsBySeverity),
-		AttackTrend:        openAPITrendPoints(overview.AttackTrend),
-		AttacksByHook:      copyStringIntMap(overview.AttacksByHook),
-		AttacksByAlgorithm: copyStringIntMap(overview.AttacksByAlgorithm),
-		AttacksByUserAgent: copyStringIntMap(overview.AttacksByUserAgent),
-		CrashCount:         overview.CrashCount,
-	}
-}
-
-func openAPITrendPoints(points []control.TrendPoint) []generated.TrendPoint {
-	result := make([]generated.TrendPoint, 0, len(points))
-	for _, point := range points {
-		result = append(result, generated.TrendPoint{
-			BucketStart: point.BucketStart,
-			Count:       point.Count,
-		})
-	}
-	return result
-}
-
-func openAPIAuditLogs(logs []control.AuditLog) []generated.AuditLog {
-	result := make([]generated.AuditLog, 0, len(logs))
-	for _, log := range logs {
-		result = append(result, openAPIAuditLog(log))
-	}
-	return result
-}
-
-func openAPIAuditLog(log control.AuditLog) generated.AuditLog {
-	var details *map[string]interface{}
-	if log.Details != nil {
-		copied := copyStringAnyMap(log.Details)
-		details = &copied
-	}
-	return generated.AuditLog{
-		Id:        log.ID,
-		ActorId:   log.ActorID,
-		Action:    log.Action,
-		Resource:  log.Resource,
-		Details:   details,
-		CreatedAt: log.CreatedAt,
-	}
-}
-
-func openAPISystemSettings(settings []control.SystemSetting) []generated.SystemSetting {
-	result := make([]generated.SystemSetting, 0, len(settings))
-	for _, setting := range settings {
-		result = append(result, openAPISystemSetting(setting))
-	}
-	return result
-}
-
-func openAPISystemSetting(setting control.SystemSetting) generated.SystemSetting {
-	var updatedBy *string
-	if setting.UpdatedBy != "" {
-		updatedBy = &setting.UpdatedBy
-	}
-	return generated.SystemSetting{
-		Key:       setting.Key,
-		Value:     copyStringAnyMap(setting.Value),
-		UpdatedBy: updatedBy,
-		UpdatedAt: setting.UpdatedAt,
-	}
-}
-
-func openAPIEditionStatus() generated.EditionStatus {
-	note := "Open-source self-hosted deployments do not require a license key and do not enforce license limits."
-	return generated.EditionStatus{
-		Edition:            generated.OssSelfHosted,
-		DisplayName:        "Open Source Self-Hosted",
-		DeploymentModel:    generated.SingleOrganizationSelfHosted,
-		LicenseRequired:    false,
-		LicenseEnforcement: generated.None,
-		LicenseStatus:      generated.NotApplicable,
-		Note:               &note,
-	}
-}
-
-func controlMaintenanceCleanupRequestFromOpenAPI(input generated.MaintenanceCleanupRequest) control.MaintenanceCleanupRequest {
-	includeEvents := boolFromPointerDefault(input.IncludeEvents, true)
-	includeDependencies := boolFromPointerDefault(input.IncludeDependencies, true)
-	includeBaselineFindings := boolFromPointerDefault(input.IncludeBaselineFindings, true)
-	includeAlertDeliveries := boolFromPointerDefault(input.IncludeAlertDeliveries, true)
-	return control.MaintenanceCleanupRequest{
-		ApplicationID:           stringFromPointer(input.ApplicationId),
-		Before:                  input.Before,
-		DryRun:                  boolFromPointerDefault(input.DryRun, true),
-		IncludeEvents:           includeEvents,
-		IncludeDependencies:     includeDependencies,
-		IncludeBaselineFindings: includeBaselineFindings,
-		IncludeAlertDeliveries:  includeAlertDeliveries,
-		Confirmation:            stringFromPointer(input.Confirmation),
-	}
-}
-
-func openAPIMaintenanceCleanupReport(report control.MaintenanceCleanupReport) generated.MaintenanceCleanupReport {
-	var applicationID *string
-	if report.ApplicationID != "" {
-		applicationID = &report.ApplicationID
-	}
-	return generated.MaintenanceCleanupReport{
-		ApplicationId: applicationID,
-		Before:        report.Before,
-		Counts:        copyStringIntMap(report.Counts),
-		DryRun:        report.DryRun,
-	}
+func (s *strictServer) ExportAuditLogs(context.Context, generated.ExportAuditLogsRequestObject) (generated.ExportAuditLogsResponseObject, error) {
+	return nil, control.ErrNotImplemented
 }

@@ -205,7 +205,6 @@ func TestReadyzReflectsDependencyHealth(t *testing.T) {
 	down := NewServer(readinessStore{MemoryStore: testMemoryStore(time.Now), readyErr: errors.New("postgres down")}, discardLogger()).Routes()
 	rec = httptest.NewRecorder()
 	down.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected 503 when a dependency is down, got %d: %s", rec.Code, rec.Body.String())
-	}
+	// The shared envelope, without the dependency's own error text.
+	assertErrorBody(t, rec, http.StatusServiceUnavailable, map[string]any{"error": "unavailable", "message": "A required dependency is unreachable."})
 }
