@@ -338,12 +338,20 @@ func TestUndeclaredQueryParametersAreIgnored(t *testing.T) {
 // The sign-in throttle counts failures against the account the sign-in
 // checked: it reads the email from the same document the handler binds, so
 // a member that differs only in case cannot move the failures elsewhere.
+// A reader that matched names case-insensitively, the last match winning,
+// over the document the binder is handed, whose keys are sorted, would take
+// a decoy: "EMAIL" sorts before "email", and "emaİl" after it, which
+// strings.ToLower makes "email" (Go's own decoder does not fold U+0130).
 func TestSignInThrottleCountsTheAccountSignInChecks(t *testing.T) {
-	client := newTestClient(t)
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
 	for i := range defaultLoginMaxFailures {
-		body := `{"email":"admin@ohmyrasp.local","EMAIL":"decoy-` + string(rune('a'+i)) + `@example.test","password":"wrong-password"}`
+		decoy := "decoy-" + string(rune('a'+i))
+		body := `{"EMAIL":"` + decoy + `-before@example.test","email":"admin@ohmyrasp.local","emaİl":"` + decoy + `-after@example.test","password":"wrong-password"}`
 		if rec := client.rawBody(t, http.MethodPost, "/api/v1/auth/login", "", nil, body); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: expected 401, got %d: %s", i, rec.Code, rec.Body.String())
+		}
+		if requests := dispatched.take("Login"); len(requests) != 1 || string(requests[0].(generated.LoginRequestObject).Body.Email) != "admin@ohmyrasp.local" {
+			t.Fatalf("attempt %d: expected sign-in to check admin@ohmyrasp.local, it received %v", i, requests)
 		}
 	}
 	rec := client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, map[string]any{"email": "admin@ohmyrasp.local", "password": "change-me"})
@@ -648,5 +656,45 @@ func TestBothPathAccessorsReadTheCanonicalParameter(t *testing.T) {
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/items/a%2Fb%20c", nil))
 	if viaChi != "a/b c" || viaRequest != "a/b c" {
 		t.Fatalf("expected both accessors to read %q, got chi.URLParam %q and Request.PathValue %q", "a/b c", viaChi, viaRequest)
+	}
+}
+
+// Requests the contract allows at its edges reach their handlers with the
+// values given: a listed enum value, a limit at its maximum, an RFC 3339
+// date-time with fractional seconds and an offset, and a condition value
+// that holds a single &.
+func TestRequestsAtTheContractsEdgesReachTheirHandlers(t *testing.T) {
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	token := client.login(t)
+	alertRule := map[string]any{"enabled": true, "name": "r", "event_type": "attack", "severity": "high", "target": "https://example.test/hook",
+		"conditions": []any{map[string]any{"field": "hook", "operator": "contains", "value": "a&b&"}}}
+	for _, tc := range []struct {
+		name, method, target string
+		body                 any
+		operation, bound     string
+		read                 func(any) any
+	}{
+		{"a listed delivery status", http.MethodGet, "/api/v1/alert-deliveries?status=delivered", nil, "ListAlertDeliveries", `"delivered"`,
+			func(request any) any { return request.(generated.ListAlertDeliveriesRequestObject).Params.Status }},
+		{"a listed severity", http.MethodGet, "/api/v1/dependencies?min_severity=high", nil, "ListDependencies", `"high"`,
+			func(request any) any { return request.(generated.ListDependenciesRequestObject).Params.MinSeverity }},
+		{"a limit at its maximum", http.MethodGet, "/api/v1/agents?limit=500", nil, "ListAgents", `500`,
+			func(request any) any { return request.(generated.ListAgentsRequestObject).Params.Limit }},
+		{"an RFC 3339 date-time", http.MethodGet, "/api/v1/events?from=2026-05-01T00:00:00.5%2B09:00", nil, "ListEvents", `"2026-05-01T00:00:00.5+09:00"`,
+			func(request any) any { return request.(generated.ListEventsRequestObject).Params.From }},
+		{"a single & in a condition value", http.MethodPost, "/api/v1/alert-rules", alertRule, "CreateAlertRule", `"a\u0026b\u0026"`,
+			func(request any) any {
+				return request.(generated.CreateAlertRuleRequestObject).Body.Conditions[0].Value
+			}},
+	} {
+		rec := client.raw(t, tc.method, tc.target, token, nil, tc.body)
+		requests := dispatched.take(tc.operation)
+		if len(requests) != 1 {
+			t.Errorf("%s: expected its handler reached once, %d times, answering %d: %s", tc.name, len(requests), rec.Code, rec.Body.String())
+			continue
+		}
+		if bound := string(mustJSON(t, tc.read(requests[0]))); bound != tc.bound {
+			t.Errorf("%s: expected the handler to receive %s, got %s", tc.name, tc.bound, bound)
+		}
 	}
 }

@@ -182,9 +182,11 @@ func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
 }
 
 // The edge refuses each request the contract refuses, at the member that
-// breaks it, with the field code of the keyword it breaks, and lets through
-// the requests the contract allows. The cases named after a slice are the
-// requests its handler used to accept although the contract refuses them.
+// breaks it, with the field code of the keyword it breaks. The cases named
+// after a slice are the requests its handler used to accept although the
+// contract refuses them. That the requests the contract allows reach their
+// handlers is shown where dispatch can be observed, in httpapi
+// (TestRequestsAtTheContractsEdgesReachTheirHandlers).
 func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 	onBothStores(t, func(t *testing.T, f edgeFixture) {
 		ids := make([]string, 501)
@@ -235,20 +237,8 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"inventory: a search over its limit before trimming", http.MethodGet, "/api/v1/dependencies?q=" + strings.Repeat("a", 200) + "%20", "", [][2]string{{"/q", "too_long"}}},
 			{"users: selected access without application ids", http.MethodPost, "/api/v1/users", `{` + user + `,"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
 			{"users: selected access without application ids, on update", http.MethodPatch, "/api/v1/users/" + f.admin.UserID, `{"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
-
-			{"allowed: a listed delivery status", http.MethodGet, "/api/v1/alert-deliveries?status=delivered", "", nil},
-			{"allowed: a listed severity", http.MethodGet, "/api/v1/dependencies?min_severity=high", "", nil},
-			{"allowed: a limit at its maximum", http.MethodGet, "/api/v1/agents?limit=500", "", nil},
-			{"allowed: an RFC 3339 date-time", http.MethodGet, "/api/v1/events?from=2026-05-01T00:00:00.5%2B09:00", "", nil},
-			{"allowed: a single & in a condition value", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, `"conditions":[]`, `"conditions":[{"field":"hook","operator":"contains","value":"a&b&"}]`, 1) + `}`, nil},
 		} {
 			rec := f.serve(tc.method, tc.target, session(f.admin), tc.body)
-			if tc.want == nil {
-				if rec.Code == http.StatusBadRequest {
-					t.Errorf("%s: expected the request to pass the edge, got %d: %s", tc.name, rec.Code, rec.Body.String())
-				}
-				continue
-			}
 			if code, fields := decodeFields(rec.Body.Bytes()); rec.Code != http.StatusBadRequest || code != "invalid_request" || !reflect.DeepEqual(fields, tc.want) {
 				t.Errorf("%s: expected 400 invalid_request with %v, got %d %s with %v: %s", tc.name, tc.want, rec.Code, code, fields, rec.Body.String())
 			}

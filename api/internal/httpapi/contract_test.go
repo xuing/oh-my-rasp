@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -13,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -72,26 +72,17 @@ func TestRequestSchemasNeedNoJSONSchema2020(t *testing.T) {
 	}
 }
 
-// Every console operation has a contract the edge reads, and the smallest
-// request that contract allows passes the edge and the generated binder and
-// reaches the operation, so no request the contract allows is refused.
-// Public operations pass the edge too.
+// Every console and public operation has a contract the edge reads, and the
+// smallest request that contract allows passes the edge, the generated
+// binder and authorization, and reaches the operation's handler once, so no
+// request the contract allows is refused.
 func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
-	client := newTestClient(t)
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
 	token := client.login(t)
-	reached := map[string]bool{}
-	for name, op := range operations {
-		if op.principal != principalUser {
-			continue
-		}
-		original := op
-		op.scope.check = func(context.Context, *access, any) error {
-			reached[name] = true
-			return nil
-		}
-		operations[name] = op
-		t.Cleanup(func() { operations[name] = original })
-	}
+	dispatched.take("Login")
+	// An environment's scope is found from the environment, so its
+	// operations name one that exists; every other id may name none.
+	existing := map[string]string{"appID": "app_default", "envID": "env_default"}
 	var routes []routeContract
 	for pattern, item := range spec.Paths.Map() {
 		for method := range item.Operations() {
@@ -120,6 +111,9 @@ func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
 				continue
 			}
 			text := strings.Trim(string(mustJSON(t, minimalValue(t, parameter.Value.Schema.Value))), `"`)
+			if id, ok := existing[parameter.Value.Name]; ok && strings.Contains(contract.pattern, "{envID}") {
+				text = id
+			}
 			if parameter.Value.In == openapi3.ParameterInPath {
 				target = strings.Replace(target, "{"+parameter.Value.Name+"}", text, 1)
 			} else {
@@ -140,8 +134,8 @@ func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		client.handler.ServeHTTP(rec, request)
-		if op.principal == principalUser && !reached[contract.operation] || rec.Code == http.StatusBadRequest {
-			t.Errorf("%s %s %s: expected the operation to be reached, got %d: %s", contract.operation, contract.method, target, rec.Code, rec.Body.String())
+		if requests := dispatched.take(contract.operation); len(requests) != 1 {
+			t.Errorf("%s %s %s: expected its handler reached once, %d times, answering %d: %s", contract.operation, contract.method, target, len(requests), rec.Code, rec.Body.String())
 		}
 	}
 }

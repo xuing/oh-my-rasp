@@ -112,13 +112,23 @@ func TestEveryKeywordAnswersWithItsFieldCode(t *testing.T) {
 	}
 }
 
-// An error that is not a verdict on the request is the server's, returned
-// as it is rather than reported as a member the caller got wrong.
+// An error that is not a verdict on the request is the server's: a schema
+// the engine cannot apply, here a pattern no regular expression compiles
+// from, answers 500, not a member the caller got wrong, and the handler is
+// not reached.
 func TestAnEngineFaultIsNotAFieldError(t *testing.T) {
-	fault := errors.New("the engine could not apply the schema")
-	report := newFieldReport()
-	if err := describeSchemaViolations(fault, "", report); err != fault || report.err() != nil {
-		t.Fatalf("expected the fault returned and no field, got %v and %v", err, report.err())
+	broken := openapi3.NewObjectSchema().WithProperty("name", openapi3.NewStringSchema().WithPattern("("))
+	contract := routeContract{method: http.MethodPost, pattern: "/broken", operation: "Broken", body: broken, bodyRequired: true}
+	reached := false
+	edge := NewServer(testMemoryStore(time.Now), discardLogger()).canonicalInputs(contract, smallForm, true)
+	handler := edge(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	request := httptest.NewRequest(http.MethodPost, "/broken", strings.NewReader(`{"name":"x"}`))
+	request.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, request)
+	assertErrorBody(t, rec, http.StatusInternalServerError, map[string]any{"error": "internal_error", "message": "The server could not complete the request."})
+	if reached {
+		t.Error("expected the handler not reached")
 	}
 }
 
