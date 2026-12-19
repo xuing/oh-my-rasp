@@ -280,8 +280,8 @@ func (s *Store) AuthorizeAgent(ctx context.Context, appID string, appSecret stri
 		if err := s.db.QueryRowContext(ctx, `
 			SELECT application_id, environment_id
 			FROM agents
-			WHERE id = $1
-		`, agentID).Scan(&agentAppID, &agentEnvID); err != nil {
+			WHERE id = $1 AND `+liveApplicationOf("agents", 2)+`
+		`, agentID, s.organizationID).Scan(&agentAppID, &agentEnvID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return control.ErrAgentNotFound
 			}

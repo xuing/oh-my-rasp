@@ -353,6 +353,10 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
+	survivor, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Survivor " + control.NewID("app")})
+	if err != nil {
+		t.Fatalf("create second application: %v", err)
+	}
 	env := app.Environments[0]
 	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "gone-1", Version: "1.0.0"})
 	if err != nil {
@@ -412,6 +416,14 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	}
 	if err := store.AuthorizeAgent(ctx, app.ID, app.Secret, env.ID, agent.ID); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a deleted application's agent: expected ErrUnauthorized, got %v", err)
+	}
+	// A live application's credentials do not reach a deleted application's
+	// agent: it answers as an id that never existed does.
+	if err := store.AuthorizeAgent(ctx, survivor.ID, survivor.Secret, "", agent.ID); !errors.Is(err, control.ErrAgentNotFound) {
+		t.Fatalf("a deleted application's agent under another application's credentials: expected ErrAgentNotFound, got %v", err)
+	}
+	if err := store.AuthorizeAgent(ctx, survivor.ID, survivor.Secret, "", "agt_missing"); !errors.Is(err, control.ErrAgentNotFound) {
+		t.Fatalf("an agent that never existed: expected ErrAgentNotFound, got %v", err)
 	}
 	for _, kind := range []control.ResourceKind{control.ResourceEnvironment, control.ResourceAgent} {
 		owners, err := store.ResourceOwners(ctx, kind, []string{env.ID, agent.ID})

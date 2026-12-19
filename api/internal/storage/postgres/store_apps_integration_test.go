@@ -358,6 +358,14 @@ func TestPostgresStoreStaysInsideItsOrganization(t *testing.T) {
 	if _, err := store.RegisterAgent(ctx, "app_other", foreignSecret, control.Agent{EnvironmentID: "env_other", Hostname: "x", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("registering into another organization's application: expected ErrUnauthorized, got %v", err)
 	}
+	// This organization's credentials with another organization's agent id
+	// answer exactly as they do for an id that does not exist.
+	missing := store.AuthorizeAgent(ctx, app.ID, app.Secret, "", "agt_missing")
+	for _, environmentID := range []string{"", env.ID} {
+		if foreign := store.AuthorizeAgent(ctx, app.ID, app.Secret, environmentID, "agt_other"); !errors.Is(foreign, control.ErrAgentNotFound) || foreign != missing {
+			t.Fatalf("another organization's agent id (environment %q): expected %v as for a missing id, got %v", environmentID, missing, foreign)
+		}
+	}
 	if _, err := store.HeartbeatAgent(ctx, "agt_other", "online"); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("heartbeat of another organization's agent: expected ErrAgentNotFound, got %v", err)
 	}
