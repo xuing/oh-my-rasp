@@ -71,6 +71,8 @@ pub const MAX_DIAGNOSTIC_LIST: usize = 16;
 pub const MAX_RULE_TIMING_ENTRIES_PER_LINE: usize = 512;
 /// Maximum character length of `hook` or `algorithm` labels inside `rule_timing` telemetry.
 pub const MAX_RULE_TIMING_LABEL_CHARS: usize = 128;
+/// Maximum samples per `POST /api/v1/telemetry/rule-overhead` request (matching API limit).
+pub const MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST: usize = 500;
 
 /// The most JSON values, and the deepest nesting, of an event upload the API reads (a value's
 /// depth is the members and items on the way to it, the document's own members at depth 1): it

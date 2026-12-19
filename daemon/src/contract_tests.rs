@@ -25,12 +25,12 @@ use crate::cloud::{
 };
 use crate::config::CloudConfig;
 use crate::control::{ControlState, Controller, Mode, OutsideRequest};
+use crate::model::MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST;
 use crate::model::{
     AgentEvent, CloudIdentity, DiagnosticFormat, EventClass, MAX_DIAGNOSTIC_CHARS,
     MAX_RULE_TIMING_LABEL_CHARS, MAX_UPLOAD_DEPTH, MAX_UPLOAD_VALUES, json_values,
 };
 use crate::store::EventStore;
-use crate::uploader::telemetry::MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST;
 
 /// What `updated_at` is replaced with in a golden control document.
 const FIXED_UPDATED_AT: &str = "2026-01-01T00:00:00Z";
