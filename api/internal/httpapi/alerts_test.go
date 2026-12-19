@@ -161,23 +161,23 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 		overrides map[string]any
 		want      map[string]string
 	}{
-		"missing name":            {map[string]any{"name": ""}, map[string]string{"/name": "required"}},
+		"missing name":            {map[string]any{"name": ""}, map[string]string{"/name": "too_short"}},
 		"long name":               {map[string]any{"name": strings.Repeat("n", 121)}, map[string]string{"/name": "too_long"}},
 		"long description":        {map[string]any{"description": strings.Repeat("d", 501)}, map[string]string{"/description": "too_long"}},
 		"missing conditions":      {map[string]any{"conditions": nil}, map[string]string{"/conditions": "required"}},
-		"missing severity":        {map[string]any{"severity": ""}, map[string]string{"/severity": "required"}},
-		"unknown event type":      {map[string]any{"event_type": "audit"}, map[string]string{"/event_type": "invalid_format"}},
-		"severity info":           {map[string]any{"severity": "info"}, map[string]string{"/severity": "invalid_format"}},
+		"missing severity":        {map[string]any{"severity": ""}, map[string]string{"/severity": "invalid"}},
+		"unknown event type":      {map[string]any{"event_type": "audit"}, map[string]string{"/event_type": "invalid"}},
+		"severity info":           {map[string]any{"severity": "info"}, map[string]string{"/severity": "invalid"}},
 		"ftp target":              {map[string]any{"target": "ftp://hooks.example.test/a"}, map[string]string{"/target": "invalid_format"}},
 		"target without a scheme": {map[string]any{"target": "security-operations"}, map[string]string{"/target": "invalid_format"}},
 		"target with credentials": {map[string]any{"target": "https://user:pass@hooks.example.test/a"}, map[string]string{"/target": "invalid_format"}},
 		"long target":             {map[string]any{"target": "https://hooks.example.test/" + strings.Repeat("a", 2048)}, map[string]string{"/target": "too_long"}},
 		"unknown application":     {map[string]any{"application_id": "app_missing"}, map[string]string{"/application_id": "not_found"}},
-		"bad operator":            {map[string]any{"conditions": condition("hook", "==", "sql")}, map[string]string{"/conditions/0/operator": "invalid_format"}},
+		"bad operator":            {map[string]any{"conditions": condition("hook", "==", "sql")}, map[string]string{"/conditions/0/operator": "invalid"}},
 		"conjunction in value":    {map[string]any{"conditions": condition("hook", "equals", "a && b")}, map[string]string{"/conditions/0/value": "invalid_format"}},
 		"bad regular expression":  {map[string]any{"conditions": condition("hook", "matches", "(sql")}, map[string]string{"/conditions/0/value": "invalid_format"}},
 		"at_least on a hook":      {map[string]any{"conditions": condition("hook", "at_least", "high")}, map[string]string{"/conditions/0/operator": "not_allowed"}},
-		"several at once":         {map[string]any{"name": "", "target": "ops", "conditions": condition("colour", "equals", "red")}, map[string]string{"/name": "required", "/target": "invalid_format", "/conditions/0/field": "invalid_format"}},
+		"several at once":         {map[string]any{"name": "", "target": "ops", "conditions": condition("colour", "equals", "red")}, map[string]string{"/name": "too_short", "/target": "invalid_format", "/conditions/0/field": "invalid"}},
 	} {
 		status, answer := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(tc.overrides))
 		got := fieldProblems(t, answer)
@@ -195,10 +195,10 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 		body map[string]any
 		want map[string]string
 	}{
-		"empty patch":    {map[string]any{}, map[string]string{"": "required"}},
+		"empty patch":    {map[string]any{}, map[string]string{"": "too_short"}},
 		"bad target":     {map[string]any{"target": "ops"}, map[string]string{"/target": "invalid_format"}},
 		"bad condition":  {map[string]any{"conditions": condition("hook", "matches", "(")}, map[string]string{"/conditions/0/value": "invalid_format"}},
-		"bad event type": {map[string]any{"event_type": "audit"}, map[string]string{"/event_type": "invalid_format"}},
+		"bad event type": {map[string]any{"event_type": "audit"}, map[string]string{"/event_type": "invalid"}},
 	} {
 		status, answer := client.call(t, http.MethodPatch, path, token, tc.body)
 		if status != http.StatusBadRequest || fmt.Sprint(fieldProblems(t, answer)) != fmt.Sprint(tc.want) {
@@ -716,7 +716,7 @@ func TestDeliveryStatusFilterKnowsCancelledAndRefusesOtherValues(t *testing.T) {
 	}
 	for _, status := range []string{"sent", "CANCELLED", "dispatching"} {
 		code, answer := client.call(t, http.MethodGet, "/api/v1/alert-deliveries?status="+status, token, nil)
-		if code != http.StatusBadRequest || fieldProblems(t, answer)["/status"] != "invalid_format" {
+		if code != http.StatusBadRequest || fieldProblems(t, answer)["/status"] != "invalid" {
 			t.Errorf("status=%s must be refused with a field error, got %d %v", status, code, answer)
 		}
 	}

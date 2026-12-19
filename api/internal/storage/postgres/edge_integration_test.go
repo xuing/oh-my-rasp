@@ -232,7 +232,7 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"apps: explicit null environments are not omitted ones", http.MethodPost, "/api/v1/applications", `{"name":"nulls","environments":null}`, [][2]string{{"/environments", "invalid_type"}}},
 			{"alerts: enabled left out", http.MethodPost, "/api/v1/alert-rules", `{` + alertRule + `}`, [][2]string{{"/enabled", "required"}}},
 			{"alerts: an event type in the wrong case", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, `"attack"`, `"ATTACK"`, 1) + `}`, [][2]string{{"/event_type", "invalid"}}},
-			{"alerts: a delivery status the contract does not list", http.MethodGet, "/api/v1/alert-deliveries?status=cancelled", "", [][2]string{{"/status", "invalid"}}},
+			{"alerts: a delivery status the contract does not list", http.MethodGet, "/api/v1/alert-deliveries?status=sent", "", [][2]string{{"/status", "invalid"}}},
 			{"inventory: a severity in the wrong case", http.MethodGet, "/api/v1/dependencies?min_severity=HIGH", "", [][2]string{{"/min_severity", "invalid"}}},
 			{"inventory: a search over its limit before trimming", http.MethodGet, "/api/v1/dependencies?q=" + strings.Repeat("a", 200) + "%20", "", [][2]string{{"/q", "too_long"}}},
 			{"users: selected access without application ids", http.MethodPost, "/api/v1/users", `{` + user + `,"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
