@@ -28,7 +28,8 @@ import { useDiscardGuard } from "@/ui/discard-guard";
 import { useLastShown } from "@/ui/overlay";
 
 /** Where the rule form shows each problem inside a rule (a pointer below `/rules/N`); any other is said above the form. */
-const errorPlaces: ErrorPlaces = {
+/** Where the rule form shows each problem, among the controls it renders: conditions only for a declarative rule. */
+const errorPlaces = (values: { type: string }): ErrorPlaces => ({
   "/name": "name",
   "/type": "type",
   "/hook": "hook",
@@ -36,15 +37,14 @@ const errorPlaces: ErrorPlaces = {
   "/action": "action",
   "/severity": "severity",
   "/expression": "expression",
-  "/when": "when.root",
-  "/when/#/field": "when.#.base",
-  "/when/#/op": "when.#.op",
-  "/when/#/value": "when.#.value",
+  ...(values.type === "declarative"
+    ? { "/when": "when.root", "/when/#/field": "when.#.base", "/when/#/op": "when.#.op", "/when/#/value": "when.#.value" }
+    : {}),
   "/tags": "tags",
   "/tags/#": "tags",
   "/outside_request": "outside_request",
   "/description": "description",
-};
+});
 
 const hookDefault = "default";
 const namedFields = new Set<string>(["request.header.", "request.param."]);
@@ -225,9 +225,10 @@ function RuleEditor({
   // The draft's last validation, placed like a refused save: beside the control that shows it, or above the form.
   const problems = JSON.stringify(mode.kind === "edit" ? mode.problems.map(({ pointer, problem }) => [pointer, problem.code]) : []);
   useEffect(() => {
+    const values = form.getValues();
     for (const [pointer, code] of JSON.parse(problems) as [string, string][]) {
       const message = fieldMessage(t, { code });
-      const name = placeOf(errorPlaces, pointer);
+      const name = placeOf(errorPlaces(values), pointer, values);
       if (name) form.setError(name as FieldPath<RuleForm>, { type: "server", message });
       else form.setError("root.server", { type: "server", message: pointer ? `${pointer.slice(1)}: ${message}` : message });
     }

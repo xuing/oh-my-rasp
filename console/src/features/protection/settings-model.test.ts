@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ScopeSettings } from "@/api/gen/types.gen";
 import { placeOf } from "../../lib/form.ts";
-import { errorPlaces, toPatch, toState } from "./settings-model.ts";
+import { errorPlacesFor, toPatch, toState } from "./settings-model.ts";
 
 const decision = {
   enabled: true,
@@ -89,11 +89,21 @@ test("configuring an unconfigured model here starts from the value the server re
 });
 
 test("server pointers land on the form field that shows them, and the rest at the form level", () => {
-  assert.equal(placeOf(errorPlaces, "/hardening/mode"), "mode.value");
-  assert.equal(placeOf(errorPlaces, "/allowlist/entries/3"), "allowlist_entries.value");
-  assert.equal(placeOf(errorPlaces, "/decision_model/endpoint"), "decision.value.endpoint");
-  assert.equal(placeOf(errorPlaces, "/decision_model/enabled_hooks/1"), "decision.value.enabled_hooks");
-  assert.equal(placeOf(errorPlaces, "/decision_model"), undefined);
-  assert.equal(placeOf(errorPlaces, "/clear/0"), undefined);
-  assert.equal(placeOf(errorPlaces, "/expected_revision"), undefined);
+  const state = toState(settings(), "environment");
+  state.decision = { here: true, value: state.decision.value };
+  const places = errorPlacesFor(state);
+  assert.equal(placeOf(places, "/hardening/mode", state), "mode.value");
+  assert.equal(placeOf(places, "/allowlist/entries/3", state), "allowlist_entries.value");
+  assert.equal(placeOf(places, "/decision_model/endpoint", state), "decision.value.endpoint");
+  assert.equal(placeOf(places, "/decision_model/enabled_hooks/1", state), "decision.value.enabled_hooks");
+  assert.equal(placeOf(places, "/decision_model", state), undefined);
+  assert.equal(placeOf(places, "/clear/0", state), undefined);
+  assert.equal(placeOf(places, "/expected_revision", state), undefined);
+});
+
+test("a decision model this scope inherits shows no controls, so its errors are said at the form level", () => {
+  const state = toState(settings(), "environment");
+  state.decision = { here: false, value: state.decision.value };
+  assert.equal(placeOf(errorPlacesFor(state), "/decision_model/endpoint", state), undefined);
+  assert.equal(placeOf(errorPlacesFor(state), "/hardening/mode", state), "mode.value");
 });

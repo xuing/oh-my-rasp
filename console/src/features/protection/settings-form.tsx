@@ -20,7 +20,7 @@ import { Panel } from "@/ui/page";
 import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { Notice } from "@/ui/states";
-import { errorPlaces, type Own, type ScopeLevel, type SettingsChange, type SettingsState, toPatch, toState } from "./settings-model";
+import { errorPlacesFor, type Own, type ScopeLevel, type SettingsChange, type SettingsState, toPatch, toState } from "./settings-model";
 import { applyFieldErrors } from "@/lib/form";
 import { FormError } from "@/ui/form-error";
 
@@ -176,7 +176,7 @@ export function SettingsForm({
           setStale(true);
           return;
         }
-        applyFieldErrors(form, error, t, errorPlaces);
+        applyFieldErrors(form, error, t, errorPlacesFor(form.getValues()));
       },
     },
     "inline",

@@ -110,3 +110,22 @@ test("your own row says You, and your role and access cannot be changed", async 
     await expect(sheet.getByRole("button", { name: action, exact: true })).toHaveCount(0);
   }
 });
+
+test("a refusal about a control the form is not showing is said at the form level", async ({ page, seed }) => {
+  // The access list is hidden while the user may see every application; the refusal still names it.
+  await page.route(/\/api\/v1\/users$/, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await route.fulfill({
+      status: 400,
+      json: { error: "invalid_request", message: "", fields: [{ path: "/access/application_ids/0", code: "invalid", message: "" }] },
+    });
+  });
+  await page.goto("/admin/users?create=true");
+  const form = page.getByRole("dialog", { name: t.users.addUser });
+  await form.getByLabel(t.users.nameLabel, { exact: true }).fill(`${seed.tag} refused`);
+  await form.getByLabel(t.users.emailLabel, { exact: true }).fill(`${seed.tag}-refused@example.com`);
+  await form.getByLabel(t.users.initialPassword, { exact: true }).fill(`${seed.tag}-password`);
+  await form.getByRole("radio", { name: t.users.accessModes.all }).check();
+  await form.getByRole("button", { name: t.users.addUser }).click();
+  await expect(form.getByText(t.errors.invalidFields(1))).toBeVisible();
+});

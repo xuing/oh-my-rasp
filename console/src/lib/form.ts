@@ -7,12 +7,26 @@ import type { Catalog } from "@/i18n/catalog";
  * Where a form shows each server field error: the pointers its controls render, with `#` for a list index, mapped to
  * the form field whose control shows the message, each `#` filled with the pointer's indexes in turn
  * (`"/conditions/#/operator": "conditions.#.operator"`). Listing a pointer is a promise that a control renders its
- * error; every other pointer is said at the form level.
+ * error, so a form whose controls depend on its values lists, for those values, only what it renders; every other
+ * pointer is said at the form level.
  */
 export type ErrorPlaces = Readonly<Record<string, string>>;
 
-/** The form field that shows the error at `pointer`, if the form lists it. */
-export function placeOf(places: ErrorPlaces, pointer: string): string | undefined {
+/** Whether each list index in a form field name points at a row `values` has. */
+function rowsExist(values: unknown, name: string) {
+  let at = values;
+  for (const segment of name.split(".")) {
+    if (/^\d+$/.test(segment) && !(Array.isArray(at) && Number(segment) < at.length)) return false;
+    at = typeof at === "object" && at !== null ? (at as Record<string, unknown>)[segment] : undefined;
+  }
+  return true;
+}
+
+/**
+ * The form field that shows the error at `pointer`: the one `places` lists for it, when each list index filled into
+ * it names a row of `values`. An index past the rows would put the message beside no control.
+ */
+export function placeOf(places: ErrorPlaces, pointer: string, values: unknown): string | undefined {
   const segments = pointer.split("/").slice(1);
   for (const [pattern, field] of Object.entries(places)) {
     const parts = pattern.split("/").slice(1);
@@ -24,7 +38,9 @@ export function placeOf(places: ErrorPlaces, pointer: string): string | undefine
       indexes.push(segment);
       return /^(0|[1-9]\d*)$/.test(segment);
     });
-    if (matches) return field.replace(/#/g, () => indexes.shift() ?? "");
+    if (!matches) continue;
+    const name = field.replace(/#/g, () => indexes.shift() ?? "");
+    return rowsExist(values, name) ? name : undefined;
   }
   return undefined;
 }
@@ -40,7 +56,7 @@ export function listError(errors: { message?: string; root?: { message?: string 
  * submit clears, so a refused submit always says why.
  */
 export function applyFieldErrors<T extends FieldValues>(
-  form: { setError: UseFormSetError<T> },
+  form: { setError: UseFormSetError<T>; getValues: () => T },
   error: unknown,
   t: Catalog,
   places: ErrorPlaces,
@@ -48,8 +64,9 @@ export function applyFieldErrors<T extends FieldValues>(
 ) {
   const problems = error instanceof ApiError ? error.fields : [];
   let unplaced = problems.length === 0;
+  const values = form.getValues();
   for (const problem of problems) {
-    const name = placeOf(places, problem.path);
+    const name = placeOf(places, problem.path, values);
     if (name) form.setError(name as Path<T>, { type: "server", message: fieldMessage(t, problem) }, { shouldFocus: true });
     else unplaced = true;
   }

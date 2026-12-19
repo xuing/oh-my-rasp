@@ -4,9 +4,9 @@ import { ApiError } from "../api/errors.ts";
 import { en } from "../i18n/en.ts";
 import { acknowledge, applyFieldErrors, changedFields, placeOf, rebase, reconcile, sameValue, startSync } from "./form.ts";
 
-function form() {
+function form(values: object = { name: "", rules: [{ hook: "", when: [{ base: "" }] }], role: "" }) {
   const set: Record<string, string | undefined> = {};
-  return { set, setError: (name: string, error: { message?: string }) => void (set[name] = error.message) };
+  return { set, getValues: () => values, setError: (name: string, error: { message?: string }) => void (set[name] = error.message) };
 }
 
 const refused = (...paths: string[]) =>
@@ -20,14 +20,22 @@ const refused = (...paths: string[]) =>
 const places = { "/name": "name", "/rules/#/hook": "rules.#.hook", "/rules/#/when/#/field": "rules.#.when.#.base", "/roles/#": "role" };
 
 test("a listed pointer names the control that shows it, list indexes filled in", () => {
-  assert.equal(placeOf(places, "/name"), "name");
-  assert.equal(placeOf(places, "/rules/3/hook"), "rules.3.hook");
-  assert.equal(placeOf(places, "/rules/1/when/0/field"), "rules.1.when.0.base");
-  assert.equal(placeOf(places, "/roles/0"), "role");
-  assert.equal(placeOf(places, "/rules/x/hook"), undefined, "an index is a number");
-  assert.equal(placeOf(places, "/rules/01/hook"), undefined, "written as JSON writes it");
-  assert.equal(placeOf(places, "/rules/0"), undefined);
-  assert.equal(placeOf(places, "/description"), undefined);
+  const values = { name: "", rules: [{ hook: "", when: [{ base: "" }] }, { hook: "", when: [{ base: "" }] }, {}, { hook: "" }], role: "" };
+  assert.equal(placeOf(places, "/name", values), "name");
+  assert.equal(placeOf(places, "/rules/3/hook", values), "rules.3.hook");
+  assert.equal(placeOf(places, "/rules/1/when/0/field", values), "rules.1.when.0.base");
+  assert.equal(placeOf(places, "/roles/0", values), "role");
+  assert.equal(placeOf(places, "/rules/x/hook", values), undefined, "an index is a number");
+  assert.equal(placeOf(places, "/rules/01/hook", values), undefined, "written as JSON writes it");
+  assert.equal(placeOf(places, "/rules/0", values), undefined);
+  assert.equal(placeOf(places, "/description", values), undefined);
+});
+
+test("a pointer into a row the form does not have names no control", () => {
+  const values = { name: "", rules: [{ hook: "", when: [] }], role: "" };
+  assert.equal(placeOf(places, "/rules/0/hook", values), "rules.0.hook");
+  assert.equal(placeOf(places, "/rules/4/hook", values), undefined);
+  assert.equal(placeOf(places, "/rules/0/when/0/field", values), undefined);
 });
 
 test("each field error lands beside its control, and nothing more is said", () => {
@@ -121,4 +129,10 @@ test("a refetch that confirms the save leaves an edit typed after submitting as 
   assert.deepEqual(changedFields(confirmed!.sync.base, confirmed!.draft), new Set(["description"]));
   // A later poll with the same answer moves nothing.
   assert.equal(reconcile(confirmed!.sync, { name: "B", description: "" }, 2, draft), null);
+});
+
+test("an error for a row the form no longer has is said at the form level", () => {
+  const target = form({ name: "", rules: [], role: "" });
+  applyFieldErrors(target, refused("/rules/0/hook"), en, places);
+  assert.deepEqual(Object.keys(target.set), ["root.server"]);
 });

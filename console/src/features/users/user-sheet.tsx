@@ -31,17 +31,23 @@ import { useLastShown } from "@/ui/overlay";
 import { PasswordInput } from "@/ui/password-input";
 
 /** Where this form shows each server field error; any other is said at the form level. */
-const errorPlaces: ErrorPlaces = {
+/**
+ * Where the user form shows each server field error, among the controls it renders: email and password only while
+ * creating, access only for a role it limits, the application list only when access is limited to some.
+ */
+const errorPlaces = (creating: boolean, values: { role: string; mode: string }): ErrorPlaces => ({
   "/name": "name",
-  "/email": "email",
-  "/password": "password",
+  ...(creating ? { "/email": "email", "/password": "password" } : {}),
   "/roles": "role",
   "/roles/#": "role",
-  "/access": "mode",
-  "/access/mode": "mode",
-  "/access/application_ids": "application_ids",
-  "/access/application_ids/#": "application_ids",
-};
+  ...(values.role === "admin"
+    ? {}
+    : {
+        "/access": "mode",
+        "/access/mode": "mode",
+        ...(values.mode === "selected" ? { "/access/application_ids": "application_ids", "/access/application_ids/#": "application_ids" } : {}),
+      }),
+});
 
 const lastAdmin = (t: Catalog) => ({ conflict: t.users.lastAdmin });
 
@@ -99,7 +105,7 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
     {
       ...createUserMutation(),
       onSuccess: (saved) => finish(t.users.created(saved.name)),
-      onError: (error) => applyFieldErrors(form, error, t, errorPlaces, lastAdmin(t)),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces(!user, form.getValues()), lastAdmin(t)),
     },
     "inline",
   );
@@ -110,7 +116,7 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
         saved();
         return finish(t.users.saved(user.name));
       },
-      onError: (error) => applyFieldErrors(form, error, t, errorPlaces, lastAdmin(t)),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces(!user, form.getValues()), lastAdmin(t)),
     },
     "inline",
   );

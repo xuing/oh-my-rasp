@@ -105,7 +105,7 @@ export function toPatch(settings: ScopeSettings, level: ScopeLevel, state: Setti
  * Where the settings form shows each server field error: every member it edits, beside its control. Anything else (the
  * revision, a `clear` entry, a whole section) is said at the form level.
  */
-export const errorPlaces: ErrorPlaces = {
+const errorPlaces: ErrorPlaces = {
   "/hardening/mode": "mode.value",
   "/hardening/block_reflection_abuse": "block_reflection_abuse.value",
   "/hardening/block_process_execution": "block_process_execution.value",
@@ -130,3 +130,7 @@ export const errorPlaces: ErrorPlaces = {
   "/decision_model/uri_excludelist": "decision.value.uri_excludelist",
   "/decision_model/uri_excludelist/#": "decision.value.uri_excludelist",
 };
+
+/** The places among the controls the form renders now: the decision model's only while this scope sets its own. */
+export const errorPlacesFor = (state: { decision: { here: boolean } }): ErrorPlaces =>
+  state.decision.here ? errorPlaces : Object.fromEntries(Object.entries(errorPlaces).filter(([pointer]) => !pointer.startsWith("/decision_model/")));
