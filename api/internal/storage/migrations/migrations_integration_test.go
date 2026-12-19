@@ -139,6 +139,48 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 	}
 }
 
+// dependencyInventoryMigration is the index of the migration that moves
+// dependencies, found by its name because its number changes when slices merge.
+func dependencyInventoryMigration(t *testing.T, all []Migration) int {
+	t.Helper()
+	move := slices.IndexFunc(all, func(m Migration) bool {
+		return strings.HasSuffix(m.Name, "_move_dependencies_to_environment_inventory.sql")
+	})
+	if move < 0 {
+		t.Fatal("dependency inventory migration not found")
+	}
+	return move
+}
+
+func currentSchema(t *testing.T, conn *sql.Conn) string {
+	t.Helper()
+	var schema string
+	if err := conn.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	return schema
+}
+
+// siblingConn is another connection to a scratch schema.
+func siblingConn(t *testing.T, schema string) *sql.Conn {
+	t.Helper()
+	ctx := t.Context()
+	db, err := sql.Open("pgx", os.Getenv("OHMYRASP_POSTGRES_TEST_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	sibling, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sibling.Close() })
+	if _, err := sibling.ExecContext(ctx, `SET search_path TO `+schema+`, public`); err != nil {
+		t.Fatal(err)
+	}
+	return sibling
+}
+
 // Dependencies move to the environment-aware table in one transaction: every
 // row is converted with its id, agent and timestamps, its environment stays
 // unknown until re-observed, its risk columns are computed from the stored
@@ -148,10 +190,7 @@ func TestDependencyInventoryMigrationConvertsRowsAndRetiresTheOldTable(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	move := slices.IndexFunc(all, func(m Migration) bool { return strings.HasPrefix(m.Name, "040_") })
-	if move < 0 {
-		t.Fatal("dependency inventory migration not found")
-	}
+	move := dependencyInventoryMigration(t, all)
 	conn := scratchConn(t)
 	ctx := t.Context()
 	if err := applyPostgresMigrations(ctx, conn, all[:move]); err != nil {
@@ -232,4 +271,91 @@ func TestDependencyInventoryMigrationConvertsRowsAndRetiresTheOldTable(t *testin
 	if _, err := conn.ExecContext(ctx, `INSERT INTO application_dependencies (id, application_id, environment_id, name, version, ecosystem) VALUES ('dep_env', 'app_1', 'env_1', 'clean', '1', 'npm')`); err != nil {
 		t.Fatalf("the same package in an environment is its own row: %v", err)
 	}
+}
+
+// A report an old API replica is still writing when the move starts is either
+// in the copy or refused: the move waits for the writer in flight, copies its
+// committed change, and a writer arriving meanwhile fails once the old table is
+// gone, instead of committing into a table that was copied away.
+func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
+	all, err := List(Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	move := dependencyInventoryMigration(t, all)
+	conn := scratchConn(t)
+	ctx := t.Context()
+	if err := applyPostgresMigrations(ctx, conn, all[:move]); err != nil {
+		t.Fatalf("apply migrations before the move: %v", err)
+	}
+	for _, statement := range []string{
+		`INSERT INTO organizations (id, name) VALUES ('org_1', 'Org')`,
+		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_1', 'App', 'h', 'p')`,
+		`INSERT INTO dependency_inventory (id, application_id, name, version, ecosystem, vulnerabilities)
+			VALUES ('dep_1', 'app_1', 'lib', '1', 'maven', '[]')`,
+	} {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("seed legacy data: %v", err)
+		}
+	}
+
+	// The old replica has its report open when the move starts.
+	schema := currentSchema(t, conn)
+	inFlight, err := siblingConn(t, schema).BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inFlight.Rollback() }()
+	if _, err := inFlight.ExecContext(ctx, `UPDATE dependency_inventory SET vulnerabilities = '[{"id":"CVE-NEW","severity":"critical"}]' WHERE id = 'dep_1'`); err != nil {
+		t.Fatal(err)
+	}
+	moved := make(chan error, 1)
+	go func() { moved <- applyPostgresMigrations(ctx, conn, all) }()
+	observer := siblingConn(t, schema)
+	waitForLockWait(t, observer, "LOCK TABLE dependency_inventory")
+
+	late := siblingConn(t, schema)
+	lateWrite := make(chan error, 1)
+	go func() {
+		_, err := late.ExecContext(ctx, `UPDATE dependency_inventory SET package_path = 'late' WHERE id = 'dep_1'`)
+		lateWrite <- err
+	}()
+	waitForLockWait(t, observer, "UPDATE dependency_inventory SET package_path")
+
+	if err := inFlight.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-moved; err != nil {
+		t.Fatalf("apply the move: %v", err)
+	}
+	if err := <-lateWrite; err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("a writer that arrives during the move must fail loudly, got %v", err)
+	}
+	var vulnerabilities string
+	if err := conn.QueryRowContext(ctx, `SELECT vulnerabilities::text FROM application_dependencies WHERE id = 'dep_1'`).Scan(&vulnerabilities); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(vulnerabilities, "CVE-NEW") {
+		t.Fatalf("the committed report was lost in the move: %s", vulnerabilities)
+	}
+}
+
+// waitForLockWait returns once a statement containing fragment is waiting for
+// a lock on another connection of the test's database.
+func waitForLockWait(t *testing.T, conn *sql.Conn, fragment string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting bool
+		if err := conn.QueryRowContext(t.Context(), `
+			SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%')`, fragment).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("no statement containing %q is waiting for a lock", fragment)
 }

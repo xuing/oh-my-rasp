@@ -4,6 +4,13 @@
 -- The risk columns are computed when a report is stored (control.Dependency
 -- Assess) and let the list sort and filter in SQL: severity_rank is 0 for no
 -- vulnerability, 1 unknown, 2 low, 3 medium, 4 high, 5 critical.
+
+-- Old API replicas may still be writing. The lock waits for the writers in
+-- flight, so their committed reports are in the copy, and holds off new ones
+-- until the old table is gone, which makes them fail instead of committing
+-- into a table that was already copied away.
+LOCK TABLE dependency_inventory IN ACCESS EXCLUSIVE MODE;
+
 CREATE TABLE application_dependencies (
 	id TEXT PRIMARY KEY,
 	application_id TEXT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
