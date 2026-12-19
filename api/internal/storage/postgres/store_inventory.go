@@ -9,14 +9,24 @@ import (
 	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
+
+// dependencyListOrder is the list order, which control.compareDependencies
+// mirrors: worst severity, highest CVSS, then name. The rest breaks ties so
+// paging never repeats or skips a row.
+const dependencyListOrder = `
+	ORDER BY d.severity_rank DESC, d.max_cvss DESC, d.name COLLATE "C", d.version COLLATE "C",
+		d.ecosystem COLLATE "C", COALESCE(d.environment_id, '') COLLATE "C", d.id COLLATE "C"`
+
+const dependencyColumns = `d.id, d.application_id, COALESCE(d.environment_id, ''), COALESCE(d.agent_id, ''), d.name, d.version,
+	d.ecosystem, d.package_path, d.licenses::text, d.vulnerabilities::text, d.last_observed_at`
 
 func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (control.Dependency, error) {
 	dep = control.NormalizeDependency(dep)
-	if strings.TrimSpace(dep.Name) == "" {
-		return control.Dependency{}, fmt.Errorf("%w: dependency name is required", control.ErrInvalid)
+	if err := control.ValidateDependency(dep); err != nil {
+		return control.Dependency{}, err
 	}
-	dep.ID = control.NewID("dep")
 	if dep.ObservedAt.IsZero() {
 		dep.ObservedAt = s.now().UTC()
 	}
@@ -36,42 +46,76 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 	if err != nil {
 		return control.Dependency{}, err
 	}
-	var agentID any
-	var environmentID string
-	if dep.AgentID != "" {
-		agentEnv, err := s.agentEnvironmentID(ctx, dep.AgentID)
-		if err != nil && !errors.Is(err, control.ErrNotFound) {
-			return control.Dependency{}, err
-		}
-		if err == nil {
-			agentID = dep.AgentID
-			environmentID = agentEnv
-		}
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.Dependency{}, err
 	}
 	defer rollback(tx)
-	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO dependency_inventory (
-			id, application_id, agent_id, name, version, ecosystem,
-			package_path, licenses, vulnerabilities, first_observed_at, last_observed_at
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $10)
-		ON CONFLICT (application_id, name, version, ecosystem)
-		DO UPDATE SET
-			agent_id = COALESCE(EXCLUDED.agent_id, dependency_inventory.agent_id),
-			package_path = EXCLUDED.package_path,
-			licenses = EXCLUDED.licenses,
-			vulnerabilities = EXCLUDED.vulnerabilities,
-			last_observed_at = EXCLUDED.last_observed_at
-		RETURNING id
-	`, dep.ID, dep.ApplicationID, agentID, dep.Name, dep.Version, dep.Ecosystem, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.ObservedAt.UTC()).Scan(&dep.ID); err != nil {
-		return control.Dependency{}, mapConstraintError(err)
+	// Reports of one package are serialized, so two environments (or two
+	// agents of one) cannot both insert or both claim the same legacy row.
+	lockKey := strings.Join([]string{dep.ApplicationID, dep.Name, dep.Version, dep.Ecosystem}, "\x1f")
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		return control.Dependency{}, err
+	}
+	var agentID any
+	dep.EnvironmentID = ""
+	if dep.AgentID != "" {
+		err := tx.QueryRowContext(ctx, `SELECT environment_id FROM agents WHERE id = $1 AND application_id = $2`, dep.AgentID, dep.ApplicationID).Scan(&dep.EnvironmentID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return control.Dependency{}, err
+		}
+		if err == nil {
+			agentID = dep.AgentID
+		}
+	}
+	// A package is one row per application and environment. A row recorded
+	// before environments were tracked has none; the first environment to
+	// report the package takes it over.
+	values := []any{agentID, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.SeverityRank(), dep.MaxCVSS(), dep.KnownExploited, dep.ObservedAt.UTC()}
+	update := `
+		UPDATE application_dependencies SET
+			environment_id = $9,
+			agent_id = COALESCE($1, agent_id),
+			package_path = $2,
+			licenses = $3::jsonb,
+			vulnerabilities = $4::jsonb,
+			severity_rank = $5,
+			max_cvss = $6,
+			known_exploited = $7,
+			last_observed_at = $8
+		WHERE application_id = $10 AND name = $11 AND version = $12 AND ecosystem = $13
+			AND COALESCE(environment_id, '') = $14
+		RETURNING id`
+	environment := nullIfEmpty(dep.EnvironmentID)
+	found := false
+	for _, current := range []string{dep.EnvironmentID, ""} {
+		err := tx.QueryRowContext(ctx, update, append(values, environment, dep.ApplicationID, dep.Name, dep.Version, dep.Ecosystem, current)...).Scan(&dep.ID)
+		if err == nil {
+			found = true
+			break
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return control.Dependency{}, mapConstraintError(err)
+		}
+		if dep.EnvironmentID == "" {
+			break
+		}
+	}
+	if !found {
+		dep.ID = control.NewID("dep")
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO application_dependencies (
+				id, application_id, environment_id, agent_id, name, version, ecosystem, package_path,
+				licenses, vulnerabilities, severity_rank, max_cvss, known_exploited, first_observed_at, last_observed_at
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $14)
+		`, dep.ID, dep.ApplicationID, environment, agentID, dep.Name, dep.Version, dep.Ecosystem, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.SeverityRank(), dep.MaxCVSS(), dep.KnownExploited, dep.ObservedAt.UTC()); err != nil {
+			return control.Dependency{}, mapConstraintError(err)
+		}
 	}
 	if err := s.audit(ctx, tx, auditActorForAgent(dep.AgentID), "dependency.ingest", dep.ID, map[string]any{
 		"application_id":  dep.ApplicationID,
+		"environment_id":  dep.EnvironmentID,
 		"ecosystem":       dep.Ecosystem,
 		"package_path":    dep.PackagePath,
 		"name":            dep.Name,
@@ -84,15 +128,15 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 		return control.Dependency{}, err
 	}
 	if s.analytics != nil {
-		_ = s.analytics.IngestDependency(ctx, dep, environmentID)
+		_ = s.analytics.IngestDependency(ctx, dep, dep.EnvironmentID)
 	}
 	return dep, nil
 }
 
 func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.BaselineFinding) (control.BaselineFinding, error) {
 	finding = control.NormalizeBaselineFinding(finding)
-	if finding.CheckID == "" || finding.Title == "" || finding.ApplicationID == "" || finding.EnvironmentID == "" || finding.AgentID == "" {
-		return control.BaselineFinding{}, fmt.Errorf("%w: baseline finding scope, check, and title are required", control.ErrInvalid)
+	if err := control.ValidateBaselineFinding(finding); err != nil {
+		return control.BaselineFinding{}, err
 	}
 	if finding.ObservedAt.IsZero() {
 		finding.ObservedAt = s.now().UTC()
@@ -107,6 +151,7 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 		return control.BaselineFinding{}, err
 	}
 	defer rollback(tx)
+	// Re-reporting a finding updates its row and keeps its id.
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO baseline_findings (
 			id, application_id, environment_id, agent_id, check_id, title, category,
@@ -115,7 +160,6 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14)
 		ON CONFLICT (application_id, environment_id, agent_id, check_id, resource)
 		DO UPDATE SET
-			id = EXCLUDED.id,
 			title = EXCLUDED.title,
 			category = EXCLUDED.category,
 			severity = EXCLUDED.severity,
@@ -145,185 +189,202 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 	return finding, nil
 }
 
-func (s *Store) ListDependencies(ctx context.Context, query control.DependencyQuery) ([]control.Dependency, error) {
-	query = control.NormalizeDependencyQuery(query)
-	sqlQuery := `
-		SELECT id, application_id, COALESCE(agent_id, ''), name, version, ecosystem, package_path, licenses::text, vulnerabilities::text, last_observed_at
-		FROM dependency_inventory
-	`
-	where, args := query.Scope.PostgreSQL("application_id", nil, nil)
-	addFilter := func(column string, value any) {
+// dependencyWhere is the filter set list, summary and export share, with the
+// caller's applications from the context.
+func dependencyWhere(ctx context.Context, query control.DependencyQuery) (string, []any) {
+	clauses, args := tenancy.FromContext(ctx).PostgreSQL("d.application_id", nil, nil)
+	add := func(clause string, value any) {
 		args = append(args, value)
-		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
+		clauses = append(clauses, fmt.Sprintf(clause, len(args)))
 	}
 	if query.ApplicationID != "" {
-		addFilter("application_id", query.ApplicationID)
-	}
-	if query.AgentID != "" {
-		addFilter("agent_id", query.AgentID)
-	}
-	if query.Name != "" {
-		addFilter("name", query.Name)
-	}
-	if query.Ecosystem != "" {
-		addFilter("ecosystem", query.Ecosystem)
-	}
-	if query.VulnerabilitySeverity != "" {
-		selector, err := json.Marshal([]map[string]string{{"severity": query.VulnerabilitySeverity}})
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, string(selector))
-		where = append(where, fmt.Sprintf("vulnerabilities @> $%d::jsonb", len(args)))
-	}
-	if !query.ObservedAfter.IsZero() {
-		args = append(args, query.ObservedAfter.UTC())
-		where = append(where, fmt.Sprintf("last_observed_at >= $%d", len(args)))
-	}
-	if !query.ObservedBefore.IsZero() {
-		args = append(args, query.ObservedBefore.UTC())
-		where = append(where, fmt.Sprintf("last_observed_at <= $%d", len(args)))
-	}
-	if len(where) > 0 {
-		sqlQuery += ` WHERE ` + strings.Join(where, " AND ")
-	}
-	args = append(args, query.Limit)
-	sqlQuery += fmt.Sprintf(` ORDER BY last_observed_at DESC LIMIT $%d`, len(args))
-	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var dependencies []control.Dependency
-	for rows.Next() {
-		dep, err := scanDependencyRows(rows)
-		if err != nil {
-			return nil, err
-		}
-		dependencies = append(dependencies, dep)
-	}
-	return dependencies, rows.Err()
-}
-
-func (s *Store) DependencySummary(ctx context.Context, queries ...control.DependencyQuery) (control.DependencySummary, error) {
-	query := control.NormalizeDependencyQuery(first(queries))
-	summary := control.DependencySummary{
-		DependenciesByEcosystem:   map[string]int{},
-		VulnerabilitiesBySeverity: map[string]int{},
-	}
-	where, args := dependencySummaryScopeWhere(query)
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dependency_inventory`+where, args...).Scan(&summary.DependencyCount); err != nil {
-		return control.DependencySummary{}, err
-	}
-	vulnerableWhere := whereClauseWith(where, "jsonb_array_length(vulnerabilities) > 0")
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dependency_inventory`+vulnerableWhere, args...).Scan(&summary.VulnerableDependencyCount); err != nil {
-		return control.DependencySummary{}, err
-	}
-	knownExploitedWhere := whereClauseWith(where, "COALESCE((vulnerability->>'known_exploited')::boolean, false)")
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*)
-		FROM dependency_inventory, jsonb_array_elements(vulnerabilities) AS vulnerability
-	`+knownExploitedWhere, args...).Scan(&summary.KnownExploitedCount); err != nil {
-		return control.DependencySummary{}, err
-	}
-	ecosystemWhere := whereClauseWith(where, "ecosystem <> ''")
-	if err := scanCounts(ctx, s.db, `
-		SELECT ecosystem, COUNT(*)
-		FROM dependency_inventory
-	`+ecosystemWhere+`
-		GROUP BY ecosystem
-		ORDER BY COUNT(*) DESC, ecosystem ASC
-	`, summary.DependenciesByEcosystem, args...); err != nil {
-		return control.DependencySummary{}, err
-	}
-	vulnerabilityWhere := whereClauseWith(where, "COALESCE(vulnerability->>'severity', '') <> ''")
-	if err := scanCounts(ctx, s.db, `
-		SELECT vulnerability->>'severity', COUNT(*)
-		FROM dependency_inventory, jsonb_array_elements(vulnerabilities) AS vulnerability
-	`+vulnerabilityWhere+`
-		GROUP BY vulnerability->>'severity'
-		ORDER BY COUNT(*) DESC, vulnerability->>'severity' ASC
-	`, summary.VulnerabilitiesBySeverity, args...); err != nil {
-		return control.DependencySummary{}, err
-	}
-	return summary, nil
-}
-
-func (s *Store) ListBaselineFindings(ctx context.Context, query control.BaselineFindingQuery) ([]control.BaselineFinding, error) {
-	query = control.NormalizeBaselineFindingQuery(query)
-	sqlQuery := `
-		SELECT id, application_id, environment_id, agent_id, check_id, title, category,
-			severity, status, resource, remediation, attributes::text, observed_at
-		FROM baseline_findings
-	`
-	where, args := query.Scope.PostgreSQL("application_id", nil, nil)
-	addFilter := func(column string, value any) {
-		args = append(args, value)
-		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
-	}
-	if query.ApplicationID != "" {
-		addFilter("application_id", query.ApplicationID)
+		add("d.application_id = $%d", query.ApplicationID)
 	}
 	if query.EnvironmentID != "" {
-		addFilter("environment_id", query.EnvironmentID)
+		add("d.environment_id = $%d", query.EnvironmentID)
 	}
-	if query.AgentID != "" {
-		addFilter("agent_id", query.AgentID)
+	if query.Q != "" {
+		add("strpos(lower(d.name), lower($%d)) > 0", query.Q)
 	}
-	if query.Severity != "" {
-		addFilter("severity", query.Severity)
+	if query.Ecosystem != "" {
+		add("d.ecosystem = $%d", query.Ecosystem)
 	}
-	if query.Status != "" {
-		addFilter("status", query.Status)
+	if query.MinSeverity != "" {
+		add("d.severity_rank >= $%d", control.SeverityRank(query.MinSeverity))
 	}
-	if query.Category != "" {
-		addFilter("category", query.Category)
+	if query.Vulnerable != nil {
+		clauses = append(clauses, map[bool]string{true: "d.severity_rank > 0", false: "d.severity_rank = 0"}[*query.Vulnerable])
 	}
-	if !query.ObservedAfter.IsZero() {
-		args = append(args, query.ObservedAfter.UTC())
-		where = append(where, fmt.Sprintf("observed_at >= $%d", len(args)))
+	if query.KnownExploited != nil {
+		clauses = append(clauses, map[bool]string{true: "d.known_exploited", false: "NOT d.known_exploited"}[*query.KnownExploited])
 	}
-	if !query.ObservedBefore.IsZero() {
-		args = append(args, query.ObservedBefore.UTC())
-		where = append(where, fmt.Sprintf("observed_at <= $%d", len(args)))
+	if len(clauses) == 0 {
+		return "", args
 	}
-	if len(where) > 0 {
-		sqlQuery += ` WHERE ` + strings.Join(where, " AND ")
-	}
-	args = append(args, query.Limit)
-	sqlQuery += fmt.Sprintf(` ORDER BY observed_at DESC LIMIT $%d`, len(args))
-	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	findings := []control.BaselineFinding{}
-	for rows.Next() {
-		finding, err := scanBaselineFindingRows(rows)
-		if err != nil {
-			return nil, err
-		}
-		findings = append(findings, finding)
-	}
-	return findings, rows.Err()
+	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
-func scanDependencyRows(rows *sql.Rows) (control.Dependency, error) {
+// snapshot runs reads against one consistent view of the database.
+func (s *Store) snapshot(ctx context.Context, read func(q queryer) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	return read(tx)
+}
+
+func (s *Store) ListDependencies(ctx context.Context, query control.DependencyQuery) (control.DependencyPage, error) {
+	query, err := control.NormalizeDependencyQuery(query)
+	if err != nil {
+		return control.DependencyPage{}, err
+	}
+	where, args := dependencyWhere(ctx, query)
+	page := control.DependencyPage{Items: []control.Dependency{}}
+	err = s.snapshot(ctx, func(q queryer) error {
+		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM application_dependencies d`+where, args...).Scan(&page.Total); err != nil {
+			return err
+		}
+		listArgs := append(args[:len(args):len(args)], query.Limit, query.Offset)
+		rows, err := q.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM application_dependencies d%s%s LIMIT $%d OFFSET $%d`,
+			dependencyColumns, where, dependencyListOrder, len(args)+1, len(args)+2), listArgs...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			dep, err := scanDependency(rows)
+			if err != nil {
+				return err
+			}
+			page.Items = append(page.Items, dep)
+		}
+		return rows.Err()
+	})
+	return page, err
+}
+
+func (s *Store) StreamDependencies(ctx context.Context, query control.DependencyQuery, visit func(control.Dependency) error) error {
+	query, err := control.NormalizeDependencyQuery(query)
+	if err != nil {
+		return err
+	}
+	where, args := dependencyWhere(ctx, query)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+dependencyColumns+` FROM application_dependencies d`+where+dependencyListOrder, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		dep, err := scanDependency(rows)
+		if err != nil {
+			return err
+		}
+		if err := visit(dep); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (s *Store) DependencySummary(ctx context.Context, query control.DependencyQuery) (control.DependencySummary, error) {
+	query, err := control.NormalizeDependencyQuery(query)
+	if err != nil {
+		return control.DependencySummary{}, err
+	}
+	where, args := dependencyWhere(ctx, query)
+	summary := control.DependencySummary{BySeverity: control.NewSeverityCounts()}
+	err = s.snapshot(ctx, func(q queryer) error {
+		var critical, high, medium, low, unknown int
+		if err := q.QueryRowContext(ctx, `
+			SELECT COUNT(*),
+				COUNT(*) FILTER (WHERE d.severity_rank > 0),
+				COUNT(*) FILTER (WHERE d.known_exploited),
+				COUNT(*) FILTER (WHERE d.severity_rank = 5),
+				COUNT(*) FILTER (WHERE d.severity_rank = 4),
+				COUNT(*) FILTER (WHERE d.severity_rank = 3),
+				COUNT(*) FILTER (WHERE d.severity_rank = 2),
+				COUNT(*) FILTER (WHERE d.severity_rank = 1)
+			FROM application_dependencies d`+where, args...).Scan(&summary.DependencyCount, &summary.VulnerableCount, &summary.KnownExploitedCount, &critical, &high, &medium, &low, &unknown); err != nil {
+			return err
+		}
+		summary.BySeverity["critical"], summary.BySeverity["high"], summary.BySeverity["medium"], summary.BySeverity["low"], summary.BySeverity["unknown"] = critical, high, medium, low, unknown
+		ecosystems := map[string]int{}
+		if err := scanCounts(ctx, q, `
+			SELECT d.ecosystem, COUNT(*) FROM application_dependencies d`+whereClauseWith(where, "d.ecosystem <> ''")+` GROUP BY d.ecosystem`, ecosystems, args...); err != nil {
+			return err
+		}
+		summary.ByEcosystem = control.SortedEcosystemCounts(ecosystems)
+		return nil
+	})
+	return summary, err
+}
+
+func (s *Store) ListBaselineFindings(ctx context.Context, query control.BaselineFindingQuery) (control.BaselineFindingPage, error) {
+	query, err := control.NormalizeBaselineFindingQuery(query)
+	if err != nil {
+		return control.BaselineFindingPage{}, err
+	}
+	clauses, args := tenancy.FromContext(ctx).PostgreSQL("f.application_id", nil, nil)
+	add := func(clause string, value any) {
+		args = append(args, value)
+		clauses = append(clauses, fmt.Sprintf(clause, len(args)))
+	}
+	if query.ApplicationID != "" {
+		add("f.application_id = $%d", query.ApplicationID)
+	}
+	if query.EnvironmentID != "" {
+		add("f.environment_id = $%d", query.EnvironmentID)
+	}
+	if query.Severity != "" {
+		add("f.severity = $%d", query.Severity)
+	}
+	if query.Status != "" {
+		add("f.status = $%d", query.Status)
+	}
+	if query.Q != "" {
+		add("(strpos(lower(f.title), lower($%[1]d)) > 0 OR strpos(lower(f.check_id), lower($%[1]d)) > 0 OR strpos(lower(f.resource), lower($%[1]d)) > 0)", query.Q)
+	}
+	where := ""
+	if len(clauses) > 0 {
+		where = " WHERE " + strings.Join(clauses, " AND ")
+	}
+	page := control.BaselineFindingPage{Items: []control.BaselineFinding{}}
+	err = s.snapshot(ctx, func(q queryer) error {
+		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM baseline_findings f`+where, args...).Scan(&page.Total); err != nil {
+			return err
+		}
+		listArgs := append(args[:len(args):len(args)], query.Limit, query.Offset)
+		rows, err := q.QueryContext(ctx, fmt.Sprintf(`
+			SELECT f.id, f.application_id, f.environment_id, f.agent_id, COALESCE(a.hostname, ''), COALESCE(a.alias, ''),
+				f.check_id, f.title, f.category, f.severity, f.status, f.resource, f.remediation, f.attributes::text, f.observed_at
+			FROM baseline_findings f
+			LEFT JOIN agents a ON a.id = f.agent_id%s
+			ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
+				CASE f.status WHEN 'failed' THEN 0 WHEN 'warning' THEN 1 WHEN 'passed' THEN 2 ELSE 3 END,
+				f.check_id COLLATE "C", f.resource COLLATE "C", f.agent_id COLLATE "C"
+			LIMIT $%d OFFSET $%d`, where, len(args)+1, len(args)+2), listArgs...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			finding, err := scanBaselineFinding(rows)
+			if err != nil {
+				return err
+			}
+			page.Items = append(page.Items, finding)
+		}
+		return rows.Err()
+	})
+	return page, err
+}
+
+func scanDependency(rows *sql.Rows) (control.Dependency, error) {
 	var dep control.Dependency
-	var licensesJSON string
-	var vulnerabilitiesJSON string
-	if err := rows.Scan(
-		&dep.ID,
-		&dep.ApplicationID,
-		&dep.AgentID,
-		&dep.Name,
-		&dep.Version,
-		&dep.Ecosystem,
-		&dep.PackagePath,
-		&licensesJSON,
-		&vulnerabilitiesJSON,
-		&dep.ObservedAt,
-	); err != nil {
+	var licensesJSON, vulnerabilitiesJSON string
+	if err := rows.Scan(&dep.ID, &dep.ApplicationID, &dep.EnvironmentID, &dep.AgentID, &dep.Name, &dep.Version, &dep.Ecosystem,
+		&dep.PackagePath, &licensesJSON, &vulnerabilitiesJSON, &dep.ObservedAt); err != nil {
 		return control.Dependency{}, err
 	}
 	if err := json.Unmarshal([]byte(licensesJSON), &dep.Licenses); err != nil {
@@ -332,47 +393,20 @@ func scanDependencyRows(rows *sql.Rows) (control.Dependency, error) {
 	if err := json.Unmarshal([]byte(vulnerabilitiesJSON), &dep.Vulnerabilities); err != nil {
 		return control.Dependency{}, err
 	}
+	dep.Assess()
 	return dep, nil
 }
 
-func scanBaselineFindingRows(rows *sql.Rows) (control.BaselineFinding, error) {
+func scanBaselineFinding(rows *sql.Rows) (control.BaselineFinding, error) {
 	var finding control.BaselineFinding
 	var attributes string
-	if err := rows.Scan(
-		&finding.ID,
-		&finding.ApplicationID,
-		&finding.EnvironmentID,
-		&finding.AgentID,
-		&finding.CheckID,
-		&finding.Title,
-		&finding.Category,
-		&finding.Severity,
-		&finding.Status,
-		&finding.Resource,
-		&finding.Remediation,
-		&attributes,
-		&finding.ObservedAt,
-	); err != nil {
+	if err := rows.Scan(&finding.ID, &finding.ApplicationID, &finding.EnvironmentID, &finding.AgentID, &finding.AgentHostname, &finding.AgentAlias,
+		&finding.CheckID, &finding.Title, &finding.Category, &finding.Severity, &finding.Status, &finding.Resource, &finding.Remediation,
+		&attributes, &finding.ObservedAt); err != nil {
 		return control.BaselineFinding{}, err
 	}
 	if err := json.Unmarshal([]byte(attributes), &finding.Attributes); err != nil {
 		return control.BaselineFinding{}, err
 	}
 	return finding, nil
-}
-
-func dependencySummaryScopeWhere(query control.DependencyQuery) (string, []any) {
-	clauses, args := query.Scope.PostgreSQL("application_id", nil, nil)
-	if query.ApplicationID != "" {
-		args = append(args, query.ApplicationID)
-		clauses = append(clauses, fmt.Sprintf("application_id = $%d", len(args)))
-	}
-	if query.AgentID != "" {
-		args = append(args, query.AgentID)
-		clauses = append(clauses, fmt.Sprintf("agent_id = $%d", len(args)))
-	}
-	if len(clauses) == 0 {
-		return "", args
-	}
-	return " WHERE " + strings.Join(clauses, " AND "), args
 }

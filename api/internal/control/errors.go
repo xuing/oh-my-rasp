@@ -33,6 +33,8 @@ const (
 	FieldInvalidFormat = "invalid_format"
 	FieldNotFound      = "not_found"
 	FieldConflict      = "conflict"
+	FieldTooLong       = "too_long"
+	FieldOutOfRange    = "out_of_range"
 )
 
 // FieldError is one invalid request member. Path is a JSON pointer into the

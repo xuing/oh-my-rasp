@@ -262,13 +262,13 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request 
 		}
 	}
 	if request.IncludeDependencies {
-		count, err := s.countCleanupRows(ctx, tx, "dependency_inventory", "last_observed_at", request)
+		count, err := s.countCleanupRows(ctx, tx, "application_dependencies", "last_observed_at", request)
 		if err != nil {
 			return control.MaintenanceCleanupReport{}, err
 		}
 		report.Counts["dependencies"] = count
 		if !request.DryRun {
-			if err := s.deleteCleanupRows(ctx, tx, "dependency_inventory", "last_observed_at", request); err != nil {
+			if err := s.deleteCleanupRows(ctx, tx, "application_dependencies", "last_observed_at", request); err != nil {
 				return control.MaintenanceCleanupReport{}, err
 			}
 		}

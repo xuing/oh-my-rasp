@@ -378,31 +378,18 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("ingest dependency: %v", err)
 	}
 	dependencies, err := store.ListDependencies(ctx, control.DependencyQuery{
-		ApplicationID:         app.ID,
-		AgentID:               agent.ID,
-		Name:                  "spring-web",
-		Ecosystem:             "maven",
-		VulnerabilitySeverity: "critical",
-		ObservedAfter:         now().Add(-time.Hour),
-		ObservedBefore:        now().Add(time.Hour),
-		Limit:                 1,
+		ApplicationID: app.ID,
+		EnvironmentID: env.ID,
+		Q:             "spring",
+		Ecosystem:     "maven",
+		MinSeverity:   "critical",
+		Limit:         1,
 	})
 	if err != nil {
 		t.Fatalf("list dependencies: %v", err)
 	}
-	if len(dependencies) != 1 || dependencies[0].Name != "spring-web" || dependencies[0].AgentID != agent.ID || dependencies[0].PackagePath == "" || len(dependencies[0].Vulnerabilities) != 1 {
+	if dependencies.Total != 1 || len(dependencies.Items) != 1 || dependencies.Items[0].Name != "spring-web" || dependencies.Items[0].AgentID != agent.ID || dependencies.Items[0].EnvironmentID != env.ID || dependencies.Items[0].PackagePath == "" || len(dependencies.Items[0].Vulnerabilities) != 1 {
 		t.Fatalf("expected filtered dependency inventory to include spring-web for agent %s, got %#v", agent.ID, dependencies)
-	}
-	dependencies, err = store.ListDependencies(ctx, control.DependencyQuery{
-		ApplicationID:         app.ID,
-		VulnerabilitySeverity: "low",
-		Limit:                 1,
-	})
-	if err != nil {
-		t.Fatalf("list dependencies by nonmatching vulnerability: %v", err)
-	}
-	if len(dependencies) != 0 {
-		t.Fatalf("expected low severity dependency query to be empty, got %#v", dependencies)
 	}
 	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
 		ApplicationID: app.ID,
@@ -420,20 +407,17 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("ingest baseline finding: %v", err)
 	}
 	findings, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{
-		ApplicationID:  app.ID,
-		EnvironmentID:  env.ID,
-		AgentID:        agent.ID,
-		Severity:       "medium",
-		Status:         "warning",
-		Category:       "runtime",
-		ObservedAfter:  now().Add(-time.Hour),
-		ObservedBefore: now().Add(time.Hour),
-		Limit:          1,
+		ApplicationID: app.ID,
+		EnvironmentID: env.ID,
+		Severity:      "medium",
+		Status:        "warning",
+		Q:             "SECURITY_MANAGER",
+		Limit:         1,
 	})
 	if err != nil {
 		t.Fatalf("list baseline findings: %v", err)
 	}
-	if len(findings) != 1 || findings[0].CheckID != "jvm.security_manager" || findings[0].Attributes["runtime"] != "java" {
+	if len(findings.Items) != 1 || findings.Items[0].CheckID != "jvm.security_manager" || findings.Items[0].Attributes["runtime"] != "java" || findings.Items[0].AgentHostname != agent.Hostname {
 		t.Fatalf("expected filtered baseline finding for agent %s, got %#v", agent.ID, findings)
 	}
 	findings, err = store.ListBaselineFindings(ctx, control.BaselineFindingQuery{
@@ -444,7 +428,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list nonmatching baseline findings: %v", err)
 	}
-	if len(findings) != 0 {
+	if findings.Total != 0 || len(findings.Items) != 0 {
 		t.Fatalf("expected failed baseline query to be empty, got %#v", findings)
 	}
 	overview, err := store.Overview(ctx)
@@ -630,15 +614,6 @@ func containsUser(users []control.User, userID string) bool {
 func containsPolicy(policies []control.PolicySet, policyID string) bool {
 	for _, policy := range policies {
 		if policy.ID == policyID {
-			return true
-		}
-	}
-	return false
-}
-
-func containsDependency(dependencies []control.Dependency, name string) bool {
-	for _, dep := range dependencies {
-		if dep.Name == name {
 			return true
 		}
 	}

@@ -138,3 +138,98 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 		})
 	}
 }
+
+// Dependencies move to the environment-aware table in one transaction: every
+// row is converted with its id, agent and timestamps, its environment stays
+// unknown until re-observed, its risk columns are computed from the stored
+// vulnerabilities, and the old table is gone.
+func TestDependencyInventoryMigrationConvertsRowsAndRetiresTheOldTable(t *testing.T) {
+	all, err := List(Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	move := slices.IndexFunc(all, func(m Migration) bool { return strings.HasPrefix(m.Name, "040_") })
+	if move < 0 {
+		t.Fatal("dependency inventory migration not found")
+	}
+	conn := scratchConn(t)
+	ctx := t.Context()
+	if err := applyPostgresMigrations(ctx, conn, all[:move]); err != nil {
+		t.Fatalf("apply migrations before the move: %v", err)
+	}
+	const (
+		first = "2026-01-02T03:04:05Z"
+		last  = "2026-06-07T08:09:10Z"
+	)
+	for _, statement := range []string{
+		`INSERT INTO organizations (id, name) VALUES ('org_1', 'Org')`,
+		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_1', 'App', 'h', 'p')`,
+		`INSERT INTO environments (id, application_id, name, kind) VALUES ('env_1', 'app_1', 'production', 'production')`,
+		`INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at) VALUES ('agt_1', 'app_1', 'env_1', 'host', 'java', '1', 'online', now())`,
+		`INSERT INTO dependency_inventory (id, application_id, agent_id, name, version, ecosystem, package_path, licenses, vulnerabilities, first_observed_at, last_observed_at)
+			VALUES ('dep_risky', 'app_1', 'agt_1', 'log4j-core', '2.14', 'maven', 'a/b.jar', '["Apache-2.0"]',
+			'[{"id":"CVE-LOW","severity":"low","cvss":3.1},{"id":"CVE-KEV","severity":"critical","cvss":9.800000190734863,"known_exploited":true},{"id":"X","severity":""}]',
+			'` + first + `', '` + last + `')`,
+		`INSERT INTO dependency_inventory (id, application_id, agent_id, name, version, ecosystem, vulnerabilities, first_observed_at, last_observed_at)
+			VALUES ('dep_odd', 'app_1', NULL, 'odd', '1', 'npm', '[{"id":"GHSA","severity":"bogus"}]', '` + first + `', '` + last + `')`,
+		`INSERT INTO dependency_inventory (id, application_id, name, version, ecosystem, first_observed_at, last_observed_at)
+			VALUES ('dep_clean', 'app_1', 'clean', '1', 'npm', '` + first + `', '` + last + `')`,
+	} {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("seed legacy data: %v\n%s", err, statement)
+		}
+	}
+	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+		t.Fatalf("apply the move: %v", err)
+	}
+
+	var legacy sql.NullString
+	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('dependency_inventory')::text`).Scan(&legacy); err != nil || legacy.Valid {
+		t.Fatalf("the old table must be gone: %v %v", legacy, err)
+	}
+	type converted struct {
+		environment sql.NullString
+		agent       sql.NullString
+		rank        int
+		cvss        float64
+		exploited   bool
+		path        string
+		first, last string
+	}
+	want := map[string]converted{
+		"dep_risky": {agent: sql.NullString{String: "agt_1", Valid: true}, rank: 5, cvss: 9.8, exploited: true, path: "a/b.jar", first: first, last: last},
+		"dep_odd":   {rank: 1, first: first, last: last},
+		"dep_clean": {first: first, last: last},
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT id, environment_id, agent_id, severity_rank, max_cvss, known_exploited, package_path,
+		to_char(first_observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), to_char(last_observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+		FROM application_dependencies`)
+	if err != nil {
+		t.Fatalf("read converted rows: %v", err)
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var id string
+		var got converted
+		if err := rows.Scan(&id, &got.environment, &got.agent, &got.rank, &got.cvss, &got.exploited, &got.path, &got.first, &got.last); err != nil {
+			t.Fatal(err)
+		}
+		if got != want[id] {
+			t.Fatalf("%s: converted to %+v, want %+v", id, got, want[id])
+		}
+		seen++
+	}
+	if seen != len(want) {
+		t.Fatalf("converted %d rows, want %d", seen, len(want))
+	}
+
+	// One row per application, environment, package, version and ecosystem,
+	// where an unknown environment counts as one value.
+	if _, err := conn.ExecContext(ctx, `INSERT INTO application_dependencies (id, application_id, name, version, ecosystem) VALUES ('dep_dup', 'app_1', 'clean', '1', 'npm')`); err == nil {
+		t.Fatal("a second row of the same grain must be refused")
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO application_dependencies (id, application_id, environment_id, name, version, ecosystem) VALUES ('dep_env', 'app_1', 'env_1', 'clean', '1', 'npm')`); err != nil {
+		t.Fatalf("the same package in an environment is its own row: %v", err)
+	}
+}

@@ -23,3 +23,11 @@ func TestMemoryStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 func TestMemoryStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	storetest.ResourceOwnersByPrimaryKey(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreDependencyInventory(t *testing.T) {
+	storetest.DependencyInventory(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStoreBaselineFindings(t *testing.T) {
+	storetest.BaselineFindings(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
