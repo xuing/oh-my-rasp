@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -131,5 +132,116 @@ func OverviewCounts(t *testing.T, store control.Store, actorID string) {
 		if scope != nil && len(hidden.AttackTrend) != 6 {
 			t.Errorf("scope %v: the trend stays zero-filled, got %+v", scope, hidden.AttackTrend)
 		}
+	}
+}
+
+// OverviewFoldsSpellings ingests attacks whose severity, hook, algorithm and
+// action are spelled in ways the overview must fold together: the historical
+// severity names, case and padding, and more than 500 distinct unrecognized
+// values that a cap applied before folding would cut off. It returns the
+// application whose events it ingested, so a store that keeps them in a shared
+// database can remove them.
+func OverviewFoldsSpellings(t *testing.T, store control.Store, actorID string) (applicationID string) {
+	t.Helper()
+	ctx := t.Context()
+	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Spellings " + control.NewID("app")})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+	prod, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "prod", Kind: "production"})
+	if err != nil {
+		t.Fatalf("create environment: %v", err)
+	}
+	from := time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
+	window := control.AnalyticsWindow{From: from, To: from.Add(2 * time.Hour), Bucket: control.BucketHour}
+	ingest := func(severity, hook, algorithm, action string) {
+		t.Helper()
+		if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+			Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: severity, Hook: hook,
+			Algorithm: algorithm, Message: "m", Attributes: map[string]any{"action": action}, OccurredAt: from.Add(time.Minute),
+		}); err != nil {
+			t.Fatalf("ingest: %v", err)
+		}
+	}
+	for i := range 501 {
+		ingest(fmt.Sprintf("sev%03d", i), fmt.Sprintf("a%03d", i), fmt.Sprintf("alg%03d", i), fmt.Sprintf("act%03d", i))
+	}
+	// Hooks and algorithms that sort after all the others and are spelled three
+	// ways each, so they rank first only once they are folded.
+	for _, padding := range []string{"", " ", "\t"} {
+		ingest(padding+"CRITICAL", "zz"+padding, "sql_userinput"+padding, "BLOCK"+padding)
+	}
+	for _, severity := range []string{"fatal", "Error", "warning", " WARN ", "notice", "debug", ""} {
+		ingest(severity, "", "", "")
+	}
+
+	overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, Window: window})
+	if err != nil {
+		t.Fatalf("overview: %v", err)
+	}
+	if want := (control.AttackCounts{Total: 511, Blocked: 3, Unknown: 508}); overview.Attacks != want {
+		t.Errorf("attacks: want %+v, got %+v", want, overview.Attacks)
+	}
+	// 3 critical + fatal; Error; warning and WARN; notice; debug. Unknown is
+	// the 501 invented spellings and the empty one.
+	if want := (control.SeverityCounts{Critical: 4, High: 1, Medium: 2, Low: 1, Info: 1, Unknown: 502}); overview.AttacksBySeverity != want {
+		t.Errorf("severity: want %+v, got %+v", want, overview.AttacksBySeverity)
+	}
+	wantHooks := []control.KeyCount{{Key: "zz", Count: 3}}
+	wantAlgorithms := []control.KeyCount{{Key: control.CanonicalAlgorithm("sql_userinput"), Count: 3}}
+	for i := range control.OverviewTopCount - 1 {
+		wantHooks = append(wantHooks, control.KeyCount{Key: fmt.Sprintf("a%03d", i), Count: 1})
+		wantAlgorithms = append(wantAlgorithms, control.KeyCount{Key: fmt.Sprintf("alg%03d", i), Count: 1})
+	}
+	if !reflect.DeepEqual(overview.AttacksByHook, wantHooks) {
+		t.Errorf("hooks:\nwant %+v\ngot  %+v", wantHooks, overview.AttacksByHook)
+	}
+	if !reflect.DeepEqual(overview.AttacksByAlgorithm, wantAlgorithms) {
+		t.Errorf("algorithms:\nwant %+v\ngot  %+v", wantAlgorithms, overview.AttacksByAlgorithm)
+	}
+	return app.ID
+}
+
+// RuleOverheadPolicyNames checks that a policy is named only where the caller
+// may see it. An agent chooses the policy id it reports with its telemetry, so
+// an application can report another application's policy id. seed makes the
+// store hold rule overhead of app attributed to each of the policy ids.
+func RuleOverheadPolicyNames(t *testing.T, store control.Store, actorID string, seed func(applicationID string, policyIDs []string)) {
+	t.Helper()
+	ctx := t.Context()
+	newApp := func(label string) control.Application {
+		app, err := store.CreateApplication(ctx, actorID, control.Application{Name: label + " " + control.NewID("app")})
+		if err != nil {
+			t.Fatalf("create application: %v", err)
+		}
+		return app
+	}
+	appA, appB := newApp("A"), newApp("B")
+	newPolicy := func(applicationID, name string) control.PolicySet {
+		policy, err := store.CreatePolicy(ctx, actorID, control.PolicySet{ApplicationID: applicationID, Name: name + " " + control.NewID("pol")})
+		if err != nil {
+			t.Fatalf("create policy: %v", err)
+		}
+		return policy
+	}
+	own, foreign, shared := newPolicy(appA.ID, "own"), newPolicy(appB.ID, "foreign"), newPolicy("", "shared")
+	seed(appA.ID, []string{own.ID, foreign.ID, shared.ID})
+
+	names := func(scope []string) map[string]string {
+		report, err := store.Observability(ctx, control.ObservabilityQuery{Scope: scope, ApplicationID: appA.ID})
+		if err != nil {
+			t.Fatalf("observability: %v", err)
+		}
+		named := map[string]string{}
+		for _, item := range report.RuleOverhead.Items {
+			named[item.PolicyID] = item.PolicyName
+		}
+		return named
+	}
+	if got, want := names([]string{appA.ID}), (map[string]string{own.ID: own.Name, foreign.ID: "", shared.ID: shared.Name}); !reflect.DeepEqual(got, want) {
+		t.Errorf("an application-scoped caller: want %v, got %v", want, got)
+	}
+	if got, want := names(nil), (map[string]string{own.ID: own.Name, foreign.ID: foreign.Name, shared.ID: shared.Name}); !reflect.DeepEqual(got, want) {
+		t.Errorf("an organization-wide caller: want %v, got %v", want, got)
 	}
 }

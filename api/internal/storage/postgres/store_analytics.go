@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -10,93 +11,185 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-// rawGroupLimit bounds the distinct raw hook and algorithm spellings read
-// before they merge into canonical names, so a flood of invented names cannot
-// make the overview unbounded.
-const rawGroupLimit = 500
+// argList numbers query parameters as they are added.
+type argList []any
+
+func (a *argList) add(value any) string {
+	*a = append(*a, value)
+	return fmt.Sprintf("$%d", len(*a))
+}
+
+// where is the WHERE clause of an overview query: the caller's scope, the
+// application and environment it names, and any further conditions.
+func (a *argList) where(query control.OverviewQuery, conditions ...string) string {
+	clauses, args := query.Scope.PostgreSQL("application_id", nil, *a)
+	*a = args
+	if query.ApplicationID != "" {
+		clauses = append(clauses, "application_id = "+a.add(query.ApplicationID))
+	}
+	if query.EnvironmentID != "" {
+		clauses = append(clauses, "environment_id = "+a.add(query.EnvironmentID))
+	}
+	return " WHERE " + strings.Join(append(clauses, conditions...), " AND ")
+}
+
+// joinSpellings joins a subquery named a, whose name column holds a lowered
+// spelling, to the class of that spelling (m.class, null when unlisted). The
+// spelling table lives in control; here it only travels as two arrays.
+func (a *argList) joinSpellings(spellings []control.Spelling) string {
+	names := make([]string, len(spellings))
+	classes := make([]string, len(spellings))
+	for i, spelling := range spellings {
+		names[i], classes[i] = spelling.Name, spelling.Class
+	}
+	return fmt.Sprintf("LEFT JOIN unnest(%s::text[], %s::text[]) AS m(name, class) ON m.name = a.name", a.add(names), a.add(classes))
+}
+
+// asciiLowerTrimSQL is control's asciiLowerTrim as an expression: it strips
+// bytes up to the space from both ends and lowers A-Z only, so SQL and Go
+// classify the same strings alike whatever the database locale.
+func asciiLowerTrimSQL(expr string) string {
+	return `translate(regexp_replace(` + expr + `, '^[\x01-\x20]+|[\x01-\x20]+$', '', 'g'), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')`
+}
 
 // Overview counts events in the outbox, the system of record, so a new event
 // shows at once and the numbers do not depend on analytics storage. The recycle
 // bin is counted: analytics hide only purged events.
+//
+// Every figure is read in one snapshot, so the totals, the trend and the
+// rankings describe the same events however much is ingested meanwhile. The
+// action, severity, hook and algorithm of each event are folded into their
+// classes in SQL, so no query returns more rows than there are classes, buckets
+// or ranks, whatever spellings the stored events carry.
 func (s *Store) Overview(ctx context.Context, query control.OverviewQuery) (control.Overview, error) {
-	window := query.Window
-	tally := control.NewOverviewTally(window)
-	filters, args := query.Scope.PostgreSQL("application_id", nil, nil)
-	if query.ApplicationID != "" {
-		args = append(args, query.ApplicationID)
-		filters = append(filters, fmt.Sprintf("application_id = $%d", len(args)))
-	}
-	if query.EnvironmentID != "" {
-		args = append(args, query.EnvironmentID)
-		filters = append(filters, fmt.Sprintf("environment_id = $%d", len(args)))
-	}
-	scoped := func(extra ...string) string {
-		return " WHERE " + strings.Join(append(append([]string{}, filters...), extra...), " AND ")
-	}
-	argsFrom := func(bounds ...any) []any { return append(append([]any{}, args...), bounds...) }
-	next := len(args)
-	from := fmt.Sprintf("occurred_at >= $%d AND occurred_at < $%d", next+1, next+2)
+	return s.overview(ctx, query, nil)
+}
 
-	// Attacks of the window and of the one before, per bucket and action.
-	step := int64(window.Bucket.Width() / time.Second)
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT to_timestamp((floor(extract(epoch FROM occurred_at) / $%d::bigint) * $%d::bigint)::double precision),
-			lower(btrim(COALESCE(attributes->>'action', ''))), COUNT(*)
-		FROM event_ingest_outbox`, next+3, next+3)+scoped("type = 'attack'", from)+`
-		GROUP BY 1, 2`, argsFrom(window.Previous().From, window.To, step)...)
+// overview is Overview with a hook run after each query, given the number of
+// rows it returned, so a test can commit an event between two queries and see
+// that no query returns more rows than its class, bucket or rank count.
+func (s *Store) overview(ctx context.Context, query control.OverviewQuery, afterQuery func(rows int)) (control.Overview, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return control.Overview{}, err
 	}
-	for rows.Next() {
-		var bucket time.Time
-		var action string
-		var count int
-		if err := rows.Scan(&bucket, &action, &count); err != nil {
-			rows.Close()
-			return control.Overview{}, err
+	defer tx.Rollback()
+
+	window := query.Window
+	tally := control.NewOverviewTally(window)
+	run := func(statement string, args argList, scan func(*sql.Rows) error) error {
+		rows, err := tx.QueryContext(ctx, statement, args...)
+		if err != nil {
+			return err
 		}
-		tally.AddAttack(bucket.UTC(), action, count)
+		returned := 0
+		for rows.Next() {
+			returned++
+			if err := scan(rows); err != nil {
+				rows.Close()
+				return err
+			}
+		}
+		if err := closeRows(rows); err != nil {
+			return err
+		}
+		if afterQuery != nil {
+			afterQuery(returned)
+		}
+		return nil
 	}
-	if err := closeRows(rows); err != nil {
+	// Attacks of the window and of the one before, per bucket and action class.
+	var args argList
+	step := args.add(int64(window.Bucket.Width() / time.Second))
+	join := args.joinSpellings(control.ActionSpellings())
+	where := args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.Previous().From), "occurred_at < "+args.add(window.To))
+	err = run(fmt.Sprintf(`
+		SELECT a.bucket, COALESCE(m.class, 'unknown'), COUNT(*)
+		FROM (
+			SELECT to_timestamp((floor(extract(epoch FROM occurred_at) / %[1]s::bigint) * %[1]s::bigint)::double precision) AS bucket,
+				%[2]s AS name
+			FROM event_ingest_outbox%[3]s
+		) a %[4]s
+		GROUP BY 1, 2`, step, asciiLowerTrimSQL("COALESCE(attributes->>'action', '')"), where, join), args, func(rows *sql.Rows) error {
+		var bucket time.Time
+		var class string
+		var count int
+		if err := rows.Scan(&bucket, &class, &count); err != nil {
+			return err
+		}
+		tally.AddAttack(bucket.UTC(), class, count)
+		return nil
+	})
+	if err != nil {
 		return control.Overview{}, err
 	}
 
-	inWindow := argsFrom(window.From, window.To)
-	rankings := []struct {
-		column string
-		add    func(string, int)
-	}{
-		{"lower(btrim(severity))", tally.AddSeverity},
-		{"hook", tally.AddHook},
-		{"algorithm", tally.AddAlgorithm},
+	// The rest describe the attacks of the window itself.
+	inWindow := func(args *argList) string {
+		return args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
 	}
-	for _, ranking := range rankings {
-		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
-			SELECT %s AS name, COUNT(*)
-			FROM event_ingest_outbox`, ranking.column)+scoped("type = 'attack'", from)+fmt.Sprintf(`
-			GROUP BY name ORDER BY COUNT(*) DESC, name ASC LIMIT %d`, rawGroupLimit), inWindow...)
-		if err != nil {
-			return control.Overview{}, err
-		}
-		for rows.Next() {
+	scanNamed := func(add func(string, int)) func(*sql.Rows) error {
+		return func(rows *sql.Rows) error {
 			var name string
 			var count int
 			if err := rows.Scan(&name, &count); err != nil {
-				rows.Close()
-				return control.Overview{}, err
+				return err
 			}
-			ranking.add(name, count)
-		}
-		if err := closeRows(rows); err != nil {
-			return control.Overview{}, err
+			add(name, count)
+			return nil
 		}
 	}
 
-	var errorCount int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox`+scoped("type = 'error'", from), inWindow...).Scan(&errorCount); err != nil {
+	args = nil
+	join = args.joinSpellings(control.SeveritySpellings())
+	err = run(fmt.Sprintf(`
+		SELECT COALESCE(m.class, 'unknown'), COUNT(*)
+		FROM (SELECT %s AS name FROM event_ingest_outbox%s) a %s
+		GROUP BY 1`, asciiLowerTrimSQL("severity"), inWindow(&args), join), args, scanNamed(tally.AddSeverity))
+	if err != nil {
 		return control.Overview{}, err
 	}
-	tally.AddErrors(errorCount)
+
+	// Rankings group first and cut afterwards; ties break by bytes, as in Go.
+	args = nil
+	err = run(fmt.Sprintf(`
+		SELECT name, count FROM (
+			SELECT name, COUNT(*) AS count
+			FROM (SELECT %s AS name FROM event_ingest_outbox%s) a
+			WHERE name <> ''
+			GROUP BY name
+		) ranked
+		ORDER BY count DESC, name COLLATE "C" ASC LIMIT %d`, asciiLowerTrimSQL("hook"), inWindow(&args), control.OverviewTopCount), args, scanNamed(tally.AddHook))
+	if err != nil {
+		return control.Overview{}, err
+	}
+	args = nil
+	join = args.joinSpellings(control.AlgorithmSpellings())
+	err = run(fmt.Sprintf(`
+		SELECT name, count FROM (
+			SELECT COALESCE(m.class, a.name) AS name, COUNT(*) AS count
+			FROM (SELECT %s AS name FROM event_ingest_outbox%s) a %s
+			WHERE a.name <> ''
+			GROUP BY 1
+		) ranked
+		ORDER BY count DESC, name COLLATE "C" ASC LIMIT %d`, asciiLowerTrimSQL("algorithm"), inWindow(&args), join, control.OverviewTopCount), args, scanNamed(tally.AddAlgorithm))
+	if err != nil {
+		return control.Overview{}, err
+	}
+
+	args = nil
+	where = args.where(query, "type = 'error'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
+	err = run(`SELECT COUNT(*) FROM event_ingest_outbox`+where, args, func(rows *sql.Rows) error {
+		var count int
+		if err := rows.Scan(&count); err != nil {
+			return err
+		}
+		tally.AddErrors(count)
+		return nil
+	})
+	if err != nil {
+		return control.Overview{}, err
+	}
 	return tally.Overview(), nil
 }
 
@@ -144,14 +237,17 @@ func (s *Store) Observability(ctx context.Context, query control.ObservabilityQu
 	if err != nil {
 		return control.ObservabilityReport{}, err
 	}
-	if err := s.namePolicies(ctx, report.RuleOverhead.Items); err != nil {
+	if err := s.namePolicies(ctx, query.Scope, report.RuleOverhead.Items); err != nil {
 		return control.ObservabilityReport{}, err
 	}
 	return report, nil
 }
 
-// namePolicies sets the name of every policy that rule overhead is attributed to.
-func (s *Store) namePolicies(ctx context.Context, items []control.RuleOverhead) error {
+// namePolicies sets the name of every policy that rule overhead is attributed
+// to, but only where the caller may see the policy: an agent supplies the id
+// with its telemetry, so an id of another application's policy must stay
+// anonymous.
+func (s *Store) namePolicies(ctx context.Context, scope tenancy.Scope, items []control.RuleOverhead) error {
 	var ids []string
 	for _, item := range items {
 		if item.PolicyID != "" {
@@ -161,7 +257,13 @@ func (s *Store) namePolicies(ctx context.Context, items []control.RuleOverhead) 
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name FROM policies WHERE organization_id = $1 AND id = ANY($2::text[])`, s.organizationID, ids)
+	statement := `SELECT id, name FROM policies WHERE organization_id = $1 AND id = ANY($2::text[])`
+	args := []any{s.organizationID, ids}
+	if scope != nil {
+		statement += ` AND (application_id IS NULL OR application_id = ANY($3::text[]))`
+		args = append(args, []string(scope))
+	}
+	rows, err := s.db.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return err
 	}
