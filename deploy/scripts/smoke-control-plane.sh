@@ -185,13 +185,22 @@ request_json POST /api/v1/events/attack "$tmp_dir/event.json" '{"application_id"
 request_json POST /api/v1/events/hook "$tmp_dir/hook-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"servlet","algorithm":"request_trace","severity":"low","message":"Smoke Hook event","attributes":{"latency_us":1200}}' "${app_auth[@]}"
 request_json POST /api/v1/events/performance "$tmp_dir/performance-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"sql","algorithm":"overhead_sample","severity":"low","message":"Smoke performance sample","attributes":{"cpu_overhead_pct":1.2}}' "${app_auth[@]}"
 request_json POST /api/v1/events/crash "$tmp_dir/crash-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"transform","algorithm":"crash_report","severity":"high","message":"Smoke crash report","attributes":{"exception":"SmokeException"}}' "${app_auth[@]}"
-request_json GET "/api/v1/events/attack?application_id=$app_id&environment_id=$env_id&agent_id=$agent_id&policy_id=$policy_id&severity=critical&hook=sql&limit=1" "$tmp_dir/event-filtered.json" "" "${auth[@]}"
-attack_event_id="$(json_get "$tmp_dir/event-filtered.json" items.0.id)"
-require_non_empty "filtered attack event" "$attack_event_id"
-if [[ "$(json_get "$tmp_dir/event-filtered.json" items.0.policy_id)" != "$policy_id" || "$(json_get "$tmp_dir/event-filtered.json" items.0.policy_version)" != "$policy_version" ]]; then
-  echo "the attack event was not attributed to the assigned policy version $policy_version" >&2
-  exit 1
-fi
+# Each event is read back by the id its ingestion answered, and must carry
+# the policy version the agent pulled.
+for event in attack:event hook:hook-event performance:performance-event crash:crash-event; do
+  event_type="${event%%:*}"
+  ingested="$tmp_dir/${event#*:}.json"
+  event_id="$(json_get "$ingested" id)"
+  require_non_empty "$event_type event id" "$event_id"
+  request_json GET "/api/v1/events/$event_id" "$tmp_dir/$event_type-read.json" "" "${auth[@]}"
+  if [[ "$(json_get "$tmp_dir/$event_type-read.json" type)" != "$event_type" \
+    || "$(json_get "$tmp_dir/$event_type-read.json" policy_id)" != "$policy_id" \
+    || "$(json_get "$tmp_dir/$event_type-read.json" policy_version)" != "$policy_version" ]]; then
+    echo "the $event_type event $event_id was not stored as a $event_type event of policy $policy_id version $policy_version" >&2
+    exit 1
+  fi
+done
+attack_event_id="$(json_get "$tmp_dir/event.json" id)"
 request_json POST /api/v1/events/recycle-bin/delete "$tmp_dir/event-recycle-delete.json" '{"ids":["'"$attack_event_id"'"]}' "${auth[@]}"
 if [[ "$(json_get "$tmp_dir/event-recycle-delete.json" count)" != "1" ]]; then
   echo "event recycle delete did not affect one event" >&2
