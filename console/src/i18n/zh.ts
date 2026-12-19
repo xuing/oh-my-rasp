@@ -390,6 +390,7 @@ export const zh: Catalog = {
     description: "探针执行的规则集。可分配给整个组织、某个应用或某个环境。",
     create: "新建策略",
     search: "搜索策略",
+    rules: "规则",
     active: "使用中",
     archived: "已归档",
     archivedBadge: "已归档",

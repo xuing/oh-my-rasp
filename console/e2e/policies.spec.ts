@@ -65,6 +65,19 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await expect(page.getByText(t.policies.saved(name, 2))).toBeVisible();
   await expect(page.getByRole("heading", { name: t.policies.version(2) })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: rule })).toBeVisible();
+
+  // The rule filter and the open rule live in the URL, so a reload (or a shared link) shows the same view.
+  await page.getByRole("searchbox", { name: t.policies.filterRules }).fill(rule);
+  await expect(page).toHaveURL(/[?&]q=/);
+  await page.getByRole("row").filter({ hasText: rule }).getByRole("link").click();
+  const viewing = page.getByRole("dialog", { name: rule });
+  await expect(viewing).toBeVisible();
+  await page.reload();
+  await expect(viewing).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: t.policies.filterRules })).toHaveValue(rule);
+  await page.keyboard.press("Escape");
+  await expect(viewing).toBeHidden();
+  await expect(page).not.toHaveURL(/[?&]rule=/);
 });
 
 test("JSON edits are the draft, and text that is not rules holds Save and asks before the table drops it", async ({ page, seed }) => {

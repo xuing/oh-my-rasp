@@ -72,7 +72,7 @@ function PolicyDetail({ policy }: { policy: Policy }) {
   const [dialog, setDialog] = useState<"details" | "restore" | "archive" | null>(null);
   const editable = can("policies:manage") && !policy.archived_at;
   const shown = version.isPlaceholderData ? undefined : version.data;
-  const select = (next: number) => void navigate({ search: { version: next === latest ? undefined : next }, replace: true });
+  const select = (next: number) => void navigate({ search: (previous) => ({ ...previous, version: next === latest ? undefined : next }), replace: true });
 
   const restore = useAction(restorePolicyDefaultsMutation(), "inline");
   const archive = useAction(updatePolicyMutation(), "inline");
@@ -287,11 +287,13 @@ const matchesRule = (rule: RuleInput, query: string) =>
 
 function RulesView({ version, loading, onEdit }: { version: PolicyVersion | undefined; loading: boolean; onEdit?: () => void }) {
   const { t } = useI18n();
-  const [query, setQuery] = useState("");
-  const [viewing, setViewing] = useState<RuleInput | null>(null);
-  const needle = query.trim().toLowerCase();
+  const navigate = route.useNavigate();
+  const { q = "", rule: open } = route.useSearch();
+  const setSearch = (patch: { q?: string; rule?: string }) => void navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const needle = q.trim().toLowerCase();
   const rules = useMemo(() => version?.rules.map(normalizeRule), [version]);
   const rows = rules?.filter((rule) => !needle || matchesRule(rule, needle));
+  const viewing = open === undefined ? undefined : rules?.find((rule) => rule.id === open);
   return (
     <Panel
       title={version ? t.policies.version(version.version) : t.policies.versions}
@@ -299,7 +301,7 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
       flush
       actions={
         <>
-          <SearchBox value={query} onCommit={setQuery} label={t.policies.filterRules} className="w-52 max-sm:w-full" />
+          <SearchBox value={q} onCommit={(next) => setSearch({ q: next || undefined })} label={t.policies.filterRules} className="w-52 max-sm:w-full" />
           {onEdit ? (
             <Button size="sm" variant="primary" onClick={onEdit}>
               <Pencil />
@@ -310,15 +312,19 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
       }
     >
       <DataTable
-        label={t.policies.versions}
+        label={t.policies.rules}
         columns={ruleColumns(t)}
         rows={loading ? undefined : rows}
         loading={loading}
         getRowId={(rule) => rule.id ?? rule.name}
-        onRowClick={setViewing}
+        rowLink={(rule) => ({ to: ".", search: (previous) => ({ ...previous, rule: rule.id }) })}
         empty={needle ? t.policies.noMatch : t.policies.noRules}
       />
-      <RuleSheet mode={viewing ? { kind: "view", rule: viewing } : null} onClose={() => setViewing(null)} onApply={() => setViewing(null)} />
+      <RuleSheet
+        mode={viewing ? { kind: "view", rule: viewing } : null}
+        onClose={() => setSearch({ rule: undefined })}
+        onApply={() => setSearch({ rule: undefined })}
+      />
     </Panel>
   );
 }

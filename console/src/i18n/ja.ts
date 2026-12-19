@@ -392,6 +392,7 @@ export const ja: Catalog = {
     description: "エージェントが実行するルールセット。組織、アプリケーション、環境のいずれかに割り当てます。",
     create: "新しいポリシー",
     search: "ポリシーを検索",
+    rules: "ルール",
     active: "使用中",
     archived: "アーカイブ済み",
     archivedBadge: "アーカイブ済み",

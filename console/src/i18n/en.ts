@@ -390,6 +390,7 @@ export const en = {
     description: "Rule sets that agents enforce. Assign one to the organization, an application or an environment.",
     create: "New policy",
     search: "Search policies",
+    rules: "Rules",
     active: "Active",
     archived: "Archived",
     archivedBadge: "Archived",
