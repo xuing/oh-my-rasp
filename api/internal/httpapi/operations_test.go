@@ -213,7 +213,10 @@ func TestTheEdgeNamesTheOperationOfEveryRoute(t *testing.T) {
 	}
 	named := map[string]bool{}
 	err := chi.Walk(routes, func(method string, route string, endpoint http.Handler, _ ...func(http.Handler) http.Handler) error {
-		name := operationName(endpoint)
+		name, err := operationName(endpoint)
+		if err != nil {
+			t.Errorf("%s %s: %v", method, route, err)
+		}
 		if _, known := operations[name]; !known {
 			t.Errorf("%s %s: the edge names its operation %q, which has no registry entry", method, route, name)
 		}
@@ -225,6 +228,50 @@ func TestTheEdgeNamesTheOperationOfEveryRoute(t *testing.T) {
 	}
 	if len(named) != len(operations) {
 		t.Fatalf("expected the routes to serve all %d operations, they serve %d", len(operations), len(named))
+	}
+}
+
+// The edge fails closed: a route whose operation it cannot name, or whose
+// operation has no registry entry, stops the router from being built, so the
+// server never serves a route without knowing its checks.
+func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	wrapper := generated.ServerInterfaceWrapper{Handler: server.openAPIStrictHandler()}
+	inner := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.ServeHTTP(w, r) })
+	}
+	for _, tc := range []struct {
+		name     string
+		register func(chi.Router)
+		want     string
+	}{
+		{"an endpoint that is not a generated wrapper method", func(r chi.Router) {
+			r.Get("/api/v1/me", func(http.ResponseWriter, *http.Request) {})
+		}, "edge: GET /api/v1/me: the endpoint "},
+		{"a generated endpoint behind an inner middleware", func(r chi.Router) {
+			r.With(inner).Get("/api/v1/me", wrapper.GetMe)
+		}, "edge: GET /api/v1/me: 1 middleware wrap the generated endpoint"},
+		{"a generated endpoint wrapped by hand", func(r chi.Router) {
+			r.Get("/api/v1/me", inner(http.HandlerFunc(wrapper.GetMe)).ServeHTTP)
+		}, "edge: GET /api/v1/me: the endpoint "},
+		{"an operation without a registry entry", func(r chi.Router) {
+			r.Get("/api/v1/me", wrapper.GetMe)
+			entry := operations["GetMe"]
+			delete(operations, "GetMe")
+			t.Cleanup(func() { operations["GetMe"] = entry })
+		}, "edge: GET /api/v1/me: operation GetMe has no registry entry"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			routes := chi.NewRouter()
+			tc.register(routes)
+			defer func() {
+				message, _ := recover().(string)
+				if !strings.HasPrefix(message, tc.want) {
+					t.Fatalf("expected building the router to panic with %q, got %q", tc.want, message)
+				}
+			}()
+			server.serveBehindEdge(chi.NewRouter(), routes)
+		})
 	}
 }
 

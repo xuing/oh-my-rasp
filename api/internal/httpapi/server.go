@@ -146,48 +146,79 @@ var agentBodyLimits = map[string]int64{
 }
 
 // Routes serves the contract: the router generated from api/openapi.yaml binds
-// every operation to the strict handler, behind the edge checks.
+// every operation to the strict handler, and each of its routes is served
+// behind the edge checks of its operation.
 func (s *Server) Routes() http.Handler {
+	operationRoutes := chi.NewRouter()
+	generated.HandlerWithOptions(s.openAPIStrictHandler(), generated.ChiServerOptions{
+		BaseRouter:       operationRoutes,
+		ErrorHandlerFunc: s.writeParameterError,
+	})
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
 	router.Use(s.logRequests)
 	router.Use(middleware.Recoverer)
-	generated.HandlerWithOptions(s.openAPIStrictHandler(), generated.ChiServerOptions{
-		BaseRouter:       router.With(s.edge),
-		ErrorHandlerFunc: s.writeParameterError,
-	})
+	s.serveBehindEdge(router, operationRoutes)
 	return router
 }
 
-// edge runs a route's transport checks before the generated router binds its
-// parameters. chi builds a route's inline middleware once, when the generated
-// router registers the route with its endpoint as next, so the edge learns the
-// route's operation there and takes its checks from the registry. Probes pass
-// untouched; everything else is rate limited by client IP; every operation
-// that serves an agent or a user authenticates that kind of caller first, so
-// a caller without its credentials learns nothing about which parameters, or
-// which agents, would have been accepted.
-func (s *Server) edge(next http.Handler) http.Handler {
-	name := operationName(next)
-	op, known := operations[name]
-	switch {
-	case name == "GetHealth" || name == "GetReadiness":
-		return next
-	case name == "GetMetrics":
-		return s.limitByClientIP(s.authorizeMetrics(next))
-	case name == "Login":
-		return s.limitByClientIP(s.throttleLogin(next.ServeHTTP))
-	case known && op.principal == principalPublic:
-		return s.limitByClientIP(next)
-	case known && op.principal == principalAgent:
-		if limit, ok := agentBodyLimits[name]; ok {
-			next = maxBodyBytes(limit)(next)
+// serveBehindEdge registers every route of routes on router behind the edge
+// of its operation. Walking the routes, rather than handing the generator a
+// router, gives the edge each route whatever way it was registered. A
+// middleware between the edge and the endpoint would run before the edge
+// checks and hide which operation the route serves, so it panics.
+func (s *Server) serveBehindEdge(router chi.Router, routes chi.Routes) {
+	err := chi.Walk(routes, func(method string, route string, endpoint http.Handler, middlewares ...func(http.Handler) http.Handler) error {
+		if len(middlewares) > 0 {
+			panic(fmt.Sprintf("edge: %s %s: %d middleware wrap the generated endpoint", method, route, len(middlewares)))
 		}
-		return s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(next)))
-	default:
-		// A user operation, or one the registry does not know, which
-		// authorize then refuses.
-		return s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(next)))
+		router.With(s.edge(method, route)).Method(method, route, endpoint)
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+}
+
+// edge runs a route's transport checks before the generated router binds its
+// parameters. chi builds it once, when the route is registered, with the
+// route's endpoint as next; the edge names the operation there and takes its
+// checks from the registry. An endpoint it cannot name, or an operation
+// without an entry, panics, so the server never starts with a route whose
+// checks are unknown. Probes pass untouched; everything else is rate limited
+// by client IP; every operation that serves an agent or a user authenticates
+// that kind of caller first, so a caller without its credentials learns
+// nothing about which parameters, or which agents, would have been accepted.
+func (s *Server) edge(method string, route string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		name, err := operationName(next)
+		if err != nil {
+			panic(fmt.Sprintf("edge: %s %s: %v", method, route, err))
+		}
+		op, known := operations[name]
+		if !known {
+			panic(fmt.Sprintf("edge: %s %s: operation %s has no registry entry", method, route, name))
+		}
+		switch {
+		case name == "GetHealth" || name == "GetReadiness":
+			return next
+		case name == "GetMetrics":
+			return s.limitByClientIP(s.authorizeMetrics(next))
+		case name == "Login":
+			return s.limitByClientIP(s.throttleLogin(next.ServeHTTP))
+		}
+		switch op.principal {
+		case principalPublic:
+			return s.limitByClientIP(next)
+		case principalAgent:
+			if limit, ok := agentBodyLimits[name]; ok {
+				next = maxBodyBytes(limit)(next)
+			}
+			return s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(next)))
+		case principalUser:
+			return s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(next)))
+		}
+		panic(fmt.Sprintf("edge: %s %s: operation %s serves no known principal", method, route, name))
 	}
 }
 
@@ -197,21 +228,24 @@ var wrapperMethodPrefix = reflect.TypeFor[generated.ServerInterfaceWrapper]().Pk
 
 // operationName names the operation a generated endpoint serves: the method
 // of generated.ServerInterfaceWrapper it calls is named after the operation.
-// Anything else names no operation.
-func operationName(endpoint http.Handler) string {
+// The name comes from how the pinned toolchain spells a method value's
+// function ("pkg.(*T).Method-fm"). A toolchain that spells it otherwise makes
+// every route unnameable, which panics when the router is built: CI fails and
+// the server does not start, so a naming break never serves an open route.
+func operationName(endpoint http.Handler) (string, error) {
 	handler, ok := endpoint.(http.HandlerFunc)
 	if !ok {
-		return ""
+		return "", fmt.Errorf("the endpoint is a %T, not a method of generated.ServerInterfaceWrapper", endpoint)
 	}
 	function := runtime.FuncForPC(reflect.ValueOf(handler).Pointer())
 	if function == nil {
-		return ""
+		return "", errors.New("the endpoint has no function name")
 	}
 	method, ok := strings.CutPrefix(function.Name(), wrapperMethodPrefix)
 	if !ok {
-		return ""
+		return "", fmt.Errorf("the endpoint %s is not a method of generated.ServerInterfaceWrapper", function.Name())
 	}
-	return strings.TrimSuffix(method, "-fm")
+	return strings.TrimSuffix(method, "-fm"), nil
 }
 
 func (s *Server) limitByClientIP(next http.Handler) http.Handler {
