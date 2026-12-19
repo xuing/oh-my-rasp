@@ -60,19 +60,21 @@ const formSchema = (t: Catalog) =>
       action: z.enum(ruleActions),
       severity: z.string(),
       expression: z.string().trim().max(4000, t.validation.atMost(4000)),
-      when: z
-        .array(z.object({ base: z.string(), name: z.string().trim(), op: z.string(), value: z.string().min(1, t.errors.field.required) }))
-        .max(maxPredicates),
+      when: z.array(z.object({ base: z.string(), name: z.string().trim(), op: z.string(), value: z.string() })).max(maxPredicates),
       tags: z.string(),
       outside_request: z.boolean(),
     })
     .superRefine((rule, context) => {
-      if (!rule.expression && rule.when.length === 0) context.addIssue({ code: "custom", path: ["expression"], message: t.errors.field.required });
+      // A built-in rule keeps the conditions typed while it was declarative, for switching back, but neither checks
+      // nor sends them.
+      const conditions = rule.type === "declarative" ? rule.when : [];
+      if (!rule.expression && conditions.length === 0) context.addIssue({ code: "custom", path: ["expression"], message: t.errors.field.required });
       if (rule.type === "declarative" && rule.action === "ignore")
         context.addIssue({ code: "custom", path: ["action"], message: t.policies.declarativeNoIgnore });
-      rule.when.forEach((predicate, index) => {
+      conditions.forEach((predicate, index) => {
         if (namedFields.has(predicate.base) && !predicate.name)
           context.addIssue({ code: "custom", path: ["when", index, "name"], message: t.errors.field.required });
+        if (!predicate.value) context.addIssue({ code: "custom", path: ["when", index, "value"], message: t.errors.field.required });
       });
     });
 

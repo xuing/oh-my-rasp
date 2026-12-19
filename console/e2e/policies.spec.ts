@@ -380,3 +380,32 @@ test("an earlier organization default is listed and restoring it asks first", as
   await expect(confirm).toBeHidden();
   expect(changes).toEqual([]);
 });
+
+test("conditions left behind by switching a rule to built-in neither hold Apply nor go into the rule", async ({ page, seed, api: client }) => {
+  const { data: policy } = await createPolicy({
+    client,
+    throwOnError: true,
+    body: {
+      name: `${seed.tag} switched type`,
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+    },
+  });
+  const rule = `${seed.tag} built-in after all`;
+  await page.goto(`/policies/${policy.id}`);
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("button", { name: t.policies.addRule }).click();
+  const sheet = page.getByRole("dialog", { name: t.policies.newRule });
+  await sheet.getByLabel(t.policies.name, { exact: true }).fill(rule);
+  await sheet.getByRole("combobox", { name: t.policies.hook }).click();
+  await page.getByRole("option", { name: "sql", exact: true }).click();
+  await sheet.getByRole("radio", { name: t.policies.ruleType.declarative }).click();
+  await sheet.getByRole("button", { name: t.policies.addCondition }).click();
+  await sheet.getByRole("radio", { name: t.policies.ruleType.builtin }).click();
+  await sheet.getByLabel(t.policies.expression, { exact: true }).fill("' OR '1'='1");
+  await sheet.getByRole("button", { name: t.policies.apply }).click();
+  await expect(sheet).toBeHidden();
+
+  await page.getByRole("radio", { name: t.policies.viewJson }).click();
+  const rules = JSON.parse(await page.getByRole("textbox", { name: t.policies.viewJson }).inputValue()) as { name: string; when?: unknown }[];
+  expect(rules.find((candidate) => candidate.name === rule)).not.toHaveProperty("when");
+});
