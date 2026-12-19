@@ -29,3 +29,8 @@ func TestMemoryStoreFleet(t *testing.T) {
 		t.Run(name, func(t *testing.T) { check(t, control.NewMemoryStore(time.Now), "usr_admin") })
 	}
 }
+
+func TestMemoryStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
+	store := control.NewMemoryStore(time.Now)
+	storetest.InconsistentAssignmentsAreUnavailable(t, store, "usr_admin", store.EmptyPolicyVersion)
+}

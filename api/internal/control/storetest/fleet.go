@@ -3,6 +3,7 @@ package storetest
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -493,8 +494,11 @@ func PreviewCountsTheBlastRadius(t *testing.T, store control.Store, actorID stri
 	if err != nil {
 		t.Fatalf("preview unassign: %v", err)
 	}
-	if unassign.UnprotectedAgents < len(decided) || unassign.Target != nil {
-		t.Fatalf("unassigning the organization leaves %d agents unprotected, want at least %d", unassign.UnprotectedAgents, len(decided))
+	// The store is the organization's only one: of the agents, the six decided
+	// by the organization lose it, the staging agent keeps its environment's
+	// and the ignored one is not counted.
+	if unassign.Target != nil || unassign.AffectedAgents != len(decided) || unassign.UnprotectedAgents != len(decided) || unassign.TargetAgents != 0 || unassign.BaselineAgents != 0 {
+		t.Fatalf("unassigning the organization: %#v, want %d affected and unprotected agents", unassign, len(decided))
 	}
 	if f.revision() != preview.Revision {
 		t.Fatal("a preview changed the revision")
@@ -632,11 +636,15 @@ func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID stri
 		query control.AgentQuery
 		want  []string
 	}{
-		"policy statuses":  {control.AgentQuery{PolicyStatuses: []string{control.PolicyDrift, control.PolicyRefused}}, []string{"drifted", "refused"}},
-		"version statuses": {control.AgentQuery{VersionStatuses: []string{control.VersionUnknown}}, []string{"refused"}},
-		"connectivity":     {control.AgentQuery{Connectivity: control.AgentOffline}, []string{"refused"}},
-		"search":           {control.AgentQuery{Search: "SIL"}, []string{"Silent"}},
-		"page":             {control.AgentQuery{Limit: 2, Offset: 1}, []string{"Silent", "synced"}},
+		"policy statuses":    {control.AgentQuery{PolicyStatuses: []string{control.PolicyDrift, control.PolicyRefused}}, []string{"drifted", "refused"}},
+		"in sync":            {control.AgentQuery{PolicyStatuses: []string{control.PolicyInSync}}, []string{"synced"}},
+		"unknown":            {control.AgentQuery{PolicyStatuses: []string{control.PolicyUnknown}}, []string{"Silent"}},
+		"in sync or unknown": {control.AgentQuery{PolicyStatuses: []string{control.PolicyInSync, control.PolicyUnknown}}, []string{"Silent", "synced"}},
+		"no agent has none":  {control.AgentQuery{PolicyStatuses: []string{control.PolicyUnassigned}}, nil},
+		"version statuses":   {control.AgentQuery{VersionStatuses: []string{control.VersionUnknown}}, []string{"refused"}},
+		"connectivity":       {control.AgentQuery{Connectivity: control.AgentOffline}, []string{"refused"}},
+		"search":             {control.AgentQuery{Search: "SIL"}, []string{"Silent"}},
+		"page":               {control.AgentQuery{Limit: 2, Offset: 1}, []string{"Silent", "synced"}},
 	} {
 		tc.query.ApplicationID = app.ID
 		page, err := store.ListAgents(ctx, tc.query)
@@ -646,6 +654,32 @@ func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID stri
 		var got []string
 		for _, view := range page.Items {
 			got = append(got, view.Hostname)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: got %v, want %v", label, got, tc.want)
+		}
+	}
+
+	bare, bareEnv := f.application("Bare")
+	f.agent(bare, bareEnv, "bare")
+	for label, tc := range map[string]struct {
+		query control.AgentQuery
+		want  []string
+	}{
+		"unassigned":                       {control.AgentQuery{PolicyStatuses: []string{control.PolicyUnassigned}}, []string{"bare"}},
+		"unassigned is not in sync":        {control.AgentQuery{PolicyStatuses: []string{control.PolicyInSync}}, []string{"synced"}},
+		"unassigned with drift or refused": {control.AgentQuery{PolicyStatuses: []string{control.PolicyUnassigned, control.PolicyDrift}}, []string{"bare", "drifted"}},
+	} {
+		tc.query.ApplicationID = ""
+		page, err := store.ListAgents(ctx, tc.query)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		var got []string
+		for _, view := range page.Items {
+			if view.ApplicationID == app.ID || view.ApplicationID == bare.ID {
+				got = append(got, view.Hostname)
+			}
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Fatalf("%s: got %v, want %v", label, got, tc.want)
@@ -669,6 +703,121 @@ func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID stri
 	requireField(t, "unknown heartbeat status", err, "/status", control.FieldInvalidFormat)
 	if _, err := store.HeartbeatAgent(ctx, "agt_missing", "online"); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("heartbeat of a missing agent: %v", err)
+	}
+}
+
+// InconsistentAssignmentsAreUnavailable checks what every read does when a
+// stored assignment names a version that holds no rules, which no write can
+// make: the store is unavailable for each agent, whatever its canary bucket,
+// and never answers with a guess. corrupt empties a stored version.
+func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, actorID string, corrupt func(policyID string, version int)) {
+	f := newFleet(t, store, actorID)
+	ctx := t.Context()
+	for _, emptied := range []string{"baseline", "target"} {
+		app, env := f.application("Broken " + emptied)
+		target, baseline := f.policy("Target", "", logRule("target")), f.policy("Baseline", "", logRule("baseline"))
+		f.assign(full(organization, baseline.ID, 1))
+		f.assign(canary(applicationScope(app), target.ID, 1, 50))
+		var inTarget, inBaseline *control.Agent
+		for i := 0; (inTarget == nil || inBaseline == nil) && i < 64; i++ {
+			agent := f.agent(app, env, fmt.Sprintf("broken-%d", i))
+			if control.CanaryBucket(agent.ID) < 50 && inTarget == nil {
+				inTarget = &agent
+			} else if control.CanaryBucket(agent.ID) >= 50 && inBaseline == nil {
+				inBaseline = &agent
+			}
+		}
+		if inTarget == nil || inBaseline == nil {
+			t.Fatal("no agent fell in each bucket")
+		}
+
+		if emptied == "baseline" {
+			corrupt(baseline.ID, 1)
+		} else {
+			corrupt(target.ID, 1)
+		}
+		for _, agent := range []*control.Agent{inTarget, inBaseline} {
+			what := fmt.Sprintf("%s emptied, agent in bucket %d", emptied, control.CanaryBucket(agent.ID))
+			if _, err := store.GetAgentPolicy(ctx, agent.ID); !errors.Is(err, control.ErrInconsistentAssignment) {
+				t.Fatalf("%s: pull: %v", what, err)
+			}
+			if heartbeat, err := store.HeartbeatAgent(ctx, agent.ID, "online"); !errors.Is(err, control.ErrInconsistentAssignment) || heartbeat.ID != agent.ID {
+				t.Fatalf("%s: heartbeat: %#v, %v", what, heartbeat, err)
+			}
+			if _, err := store.GetAgent(ctx, agent.ID); !errors.Is(err, control.ErrInconsistentAssignment) {
+				t.Fatalf("%s: view: %v", what, err)
+			}
+		}
+		if _, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID}); !errors.Is(err, control.ErrInconsistentAssignment) {
+			t.Fatalf("%s emptied: list: %v", emptied, err)
+		}
+	}
+}
+
+// ArchivingAdvancesTheAssignmentRevision checks that archiving a policy
+// stales a change prepared before it, since it changes what may be assigned.
+func ArchivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, actorID string) {
+	f := newFleet(t, store, actorID)
+	ctx := t.Context()
+	keep, retire := f.policy("Keep", ""), f.policy("Retire", "")
+	prepared := f.revision()
+	archived := true
+	if _, err := store.UpdatePolicy(ctx, actorID, retire.ID, control.PolicyPatch{Archived: &archived}); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	if got := f.revision(); got != prepared+1 {
+		t.Fatalf("archiving must advance the revision to %d, got %d", prepared+1, got)
+	}
+	_, err := store.ChangePolicyAssignment(ctx, actorID, full(organization, keep.ID, 1), prepared)
+	var conflict control.ConflictError
+	if !errors.As(err, &conflict) || conflict.Field != "/expected_revision" {
+		t.Fatalf("a change prepared before the archive must be stale, got %v", err)
+	}
+	if _, err := store.UpdatePolicy(ctx, actorID, retire.ID, control.PolicyPatch{Archived: &archived}); err != nil || f.revision() != prepared+1 {
+		t.Fatalf("archiving an archived policy changes nothing: revision %d, %v", f.revision(), err)
+	}
+	if _, err := store.ChangePolicyAssignment(ctx, actorID, full(organization, keep.ID, 1), prepared+1); err != nil {
+		t.Fatalf("a change prepared after the archive: %v", err)
+	}
+}
+
+// AgentsAreRegisteredAndDeletedWithTheirDefaults checks what registering fills
+// in, that an empty runtime report is none, and that deleting an agent leaves
+// no finding of it and no dependency that names it.
+func AgentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.Store, actorID string) {
+	f := newFleet(t, store, actorID)
+	ctx := t.Context()
+	app, env := f.application("Defaults")
+	policy := f.policy("Defaults", "")
+	f.assign(full(applicationScope(app), policy.ID, 1))
+	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "defaults", Version: "1.4.0"})
+	if err != nil || agent.Runtime != control.DefaultAgentRuntime {
+		t.Fatalf("an agent that names no runtime runs %q: %#v, %v", control.DefaultAgentRuntime, agent, err)
+	}
+	if _, err := store.HeartbeatAgent(ctx, agent.ID, "online", &control.AgentRuntimeState{}); err != nil {
+		t.Fatalf("heartbeat with an empty report: %v", err)
+	}
+	view, err := store.GetAgent(ctx, agent.ID)
+	if err != nil || view.RuntimeState != nil || view.PolicyStatus != control.PolicyUnknown {
+		t.Fatalf("an empty report is none: state %#v status %q, %v", view.RuntimeState, view.PolicyStatus, err)
+	}
+
+	if _, err := store.IngestDependency(ctx, control.Dependency{ApplicationID: app.ID, AgentID: agent.ID, Name: "left-pad", Version: "1.0.0", Ecosystem: "npm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, CheckID: "tls", Title: "TLS", Severity: "high", Status: "failed"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeleteAgents(ctx, actorID, []string{agent.ID}); err != nil {
+		t.Fatalf("delete agent: %v", err)
+	}
+	dependencies, err := store.ListDependencies(ctx, control.DependencyQuery{ApplicationID: app.ID})
+	if err != nil || len(dependencies) != 1 || dependencies[0].AgentID != "" {
+		t.Fatalf("the dependency stays and forgets its agent: %#v, %v", dependencies, err)
+	}
+	findings, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: app.ID})
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("a deleted agent's findings are deleted with it: %#v, %v", findings, err)
 	}
 }
 
@@ -802,17 +951,19 @@ func StoredRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, act
 
 // Fleet holds the checks above by name; each needs a fresh store.
 var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
-	"AgentsOfDeletedApplicationsAreGone":      AgentsOfDeletedApplicationsAreGone,
-	"PolicyVersionsAreImmutableAndShared":     PolicyVersionsAreImmutableAndShared,
-	"ConcurrentIdenticalVersionsAllocateOnce": ConcurrentIdenticalVersionsAllocateOnce,
-	"PoliciesAreVisibleByScope":               PoliciesAreVisibleByScope,
-	"AssignmentChangesSerializeOnOneRevision": AssignmentChangesSerializeOnOneRevision,
-	"CanaryAssignmentsFollowTheTreeRules":     CanaryAssignmentsFollowTheTreeRules,
-	"OnlyAssignablePoliciesAreAssigned":       OnlyAssignablePoliciesAreAssigned,
-	"PreviewCountsTheBlastRadius":             PreviewCountsTheBlastRadius,
-	"AssignmentHistoryListsEveryChange":       AssignmentHistoryListsEveryChange,
-	"AgentsResolveTheirAssignments":           AgentsResolveTheirAssignments,
-	"AgentViewsDeriveTheirStates":             AgentViewsDeriveTheirStates,
-	"RuleIDsAreCheckedAsStored":               RuleIDsAreCheckedAsStored,
-	"StoredRulesAndMetadataAreNeverShared":    StoredRulesAndMetadataAreNeverShared,
+	"AgentsOfDeletedApplicationsAreGone":             AgentsOfDeletedApplicationsAreGone,
+	"PolicyVersionsAreImmutableAndShared":            PolicyVersionsAreImmutableAndShared,
+	"ConcurrentIdenticalVersionsAllocateOnce":        ConcurrentIdenticalVersionsAllocateOnce,
+	"PoliciesAreVisibleByScope":                      PoliciesAreVisibleByScope,
+	"AssignmentChangesSerializeOnOneRevision":        AssignmentChangesSerializeOnOneRevision,
+	"CanaryAssignmentsFollowTheTreeRules":            CanaryAssignmentsFollowTheTreeRules,
+	"OnlyAssignablePoliciesAreAssigned":              OnlyAssignablePoliciesAreAssigned,
+	"PreviewCountsTheBlastRadius":                    PreviewCountsTheBlastRadius,
+	"AssignmentHistoryListsEveryChange":              AssignmentHistoryListsEveryChange,
+	"AgentsResolveTheirAssignments":                  AgentsResolveTheirAssignments,
+	"AgentViewsDeriveTheirStates":                    AgentViewsDeriveTheirStates,
+	"RuleIDsAreCheckedAsStored":                      RuleIDsAreCheckedAsStored,
+	"StoredRulesAndMetadataAreNeverShared":           StoredRulesAndMetadataAreNeverShared,
+	"ArchivingAdvancesTheAssignmentRevision":         ArchivingAdvancesTheAssignmentRevision,
+	"AgentsAreRegisteredAndDeletedWithTheirDefaults": AgentsAreRegisteredAndDeletedWithTheirDefaults,
 }

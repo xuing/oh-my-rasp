@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -136,8 +137,13 @@ func TestRestoringAnotherScopesAssignmentIsRefused(t *testing.T) {
 	draft := map[string]any{"scope": map[string]any{"kind": "application", "application_id": "app_default"}, "action": "restore", "assignment_id": organizationRow.ID}
 
 	requireStatus(t, "preview", client.raw(t, http.MethodPost, "/api/v1/policy-assignments/preview", token, nil, draft), http.StatusNotFound)
-	draft["expected_revision"] = 1
-	requireStatus(t, "create", client.raw(t, http.MethodPost, "/api/v1/policy-assignments", token, nil, draft), http.StatusForbidden)
+	for _, revision := range []int{1, 0} {
+		draft["expected_revision"] = revision
+		draft["assignment_id"] = organizationRow.ID
+		requireStatus(t, fmt.Sprintf("foreign source at revision %d", revision), client.raw(t, http.MethodPost, "/api/v1/policy-assignments", token, nil, draft), http.StatusForbidden)
+		draft["assignment_id"] = "pas_missing"
+		requireStatus(t, fmt.Sprintf("missing source at revision %d", revision), client.raw(t, http.MethodPost, "/api/v1/policy-assignments", token, nil, draft), http.StatusForbidden)
+	}
 	if !client.hasAuditAction(t, "access.denied") {
 		t.Fatal("refusing a restore of another scope's assignment must be audited")
 	}

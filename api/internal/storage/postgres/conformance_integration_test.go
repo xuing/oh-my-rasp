@@ -34,3 +34,12 @@ func TestPostgresStoreFleet(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
+	store, adminID := openFreshStore(t)
+	storetest.InconsistentAssignmentsAreUnavailable(t, store, adminID, func(policyID string, version int) {
+		if _, err := store.db.ExecContext(t.Context(), `UPDATE policy_versions SET rules = '[]' WHERE policy_id = $1 AND version = $2`, policyID, version); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

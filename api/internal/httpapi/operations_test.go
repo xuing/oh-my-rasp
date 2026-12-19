@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -435,7 +436,42 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 // passedAuthorization reports an answer from the operation itself: authorize
 // answers 401, 403 or 404.
 func passedAuthorization(rec *httptest.ResponseRecorder) bool {
+	if rec.Code >= http.StatusInternalServerError && rec.Code != http.StatusNotImplemented {
+		return false
+	}
 	return rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound
+}
+
+// A restore names an assignment of its own scope. The caller who may not name
+// another scope's, or any that does not exist, is refused the same way whether
+// the change was prepared at the current revision or a stale one: the answer
+// never says more than the revision would.
+func TestRestoreSourceIsCheckedBeforeTheRevision(t *testing.T) {
+	f := newScopeFixture(t)
+	foreign := f.client.assign(t, organizationScope, f.orgPolicy, 1)
+	list, err := f.client.store.ListPolicyAssignments(t.Context(), control.AssignmentQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal string
+	for _, revision := range []int64{list.Revision, 0} {
+		for _, source := range []string{foreign.ID, "pas_missing"} {
+			t.Run(fmt.Sprintf("revision %d source %s", revision, source), func(t *testing.T) {
+				before := f.deniedWrites(t, "CreatePolicyAssignment")
+				rec := f.client.raw(t, http.MethodPost, "/api/v1/policy-assignments", f.token, nil, map[string]any{
+					"scope": map[string]any{"kind": "application", "application_id": "app_default"}, "action": "restore", "assignment_id": source, "expected_revision": revision,
+				})
+				assertErrorBody(t, rec, http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
+				if refusal != "" && rec.Body.String() != refusal {
+					t.Fatalf("the refusal differs between cases: %s and %s", refusal, rec.Body.String())
+				}
+				refusal = rec.Body.String()
+				if denied := f.deniedWrites(t, "CreatePolicyAssignment") - before; denied != 1 {
+					t.Fatalf("expected one access.denied entry, got %d", denied)
+				}
+			})
+		}
+	}
 }
 
 // A batch naming one resource outside the caller's applications is refused
