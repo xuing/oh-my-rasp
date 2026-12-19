@@ -449,6 +449,8 @@ export const zh: Catalog = {
     startCopy: "复制另一个策略",
     copyOf: "要复制的策略",
     copyGone: "该策略已无法复制（已归档或已删除），请另选一个。",
+    assignPolicyGone: "所选策略已无法分配（已归档或已删除），请重新选择。",
+    assignVersionGone: "所选版本已不可用，请重新选择。",
     copyHint: "复制它最新版本的规则。",
     created: (name) => `已创建策略 ${name}`,
     orgDefault: "组织默认策略",

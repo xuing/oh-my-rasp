@@ -451,6 +451,8 @@ export const en = {
     startCopy: "A copy of another policy",
     copyOf: "Policy to copy",
     copyGone: "This policy can no longer be copied (archived or deleted). Pick another.",
+    assignPolicyGone: "The policy chosen here can no longer be assigned (archived or deleted). Choose again.",
+    assignVersionGone: "The version chosen here is no longer available. Choose again.",
     copyHint: "Copies the rules of its latest version.",
     created: (name: string) => `Policy ${name} created`,
     orgDefault: "Organization default",

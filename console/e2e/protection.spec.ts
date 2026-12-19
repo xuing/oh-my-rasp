@@ -1,5 +1,5 @@
-import { createApplication, createEnvironment, createPolicyAssignment, previewPolicyAssignment } from "../src/api/gen/sdk.gen";
-import { expect, t, test } from "./fixtures";
+import { createApplication, createEnvironment, createPolicy, createPolicyAssignment, previewPolicyAssignment, updatePolicy } from "../src/api/gen/sdk.gen";
+import { expect, refetchInBackground, t, test } from "./fixtures";
 
 test("the effective policy is the seeded one, assigned to the application", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/protection`);
@@ -115,4 +115,35 @@ test("assigning through the console previews and writes a full rollout of the ch
   expect((await write).postDataJSON()).toEqual({ ...draft, expected_revision: expect.any(Number) });
   await expect(dialog).toBeHidden();
   await expect(page.getByText(t.protection.assignedHere)).toBeVisible();
+});
+
+test("a policy chosen in the assign dialog and archived elsewhere is not replaced by another: the field asks again", async ({ page, seed, api: client }) => {
+  const { data: environment } = await createEnvironment({
+    client,
+    throwOnError: true,
+    path: { appID: seed.application.id },
+    body: { name: `${seed.tag}-archived-choice`, kind: "development" },
+  });
+  const { data: policy } = await createPolicy({
+    client,
+    throwOnError: true,
+    body: {
+      name: `${seed.tag} archived while chosen`,
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+    },
+  });
+  await page.clock.install();
+  await page.goto(`/apps/${seed.application.id}/protection?env=${environment.id}`);
+  await page.getByRole("button", { name: t.policies.assign, exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const choice = dialog.getByRole("combobox", { name: t.policies.policy });
+  await choice.click();
+  await page.getByRole("option", { name: new RegExp(policy.name) }).click();
+  await expect(choice).toContainText(policy.name);
+
+  await updatePolicy({ client, throwOnError: true, path: { policyID: policy.id }, body: { archived: true } });
+  await refetchInBackground(page);
+  await expect(dialog.getByText(t.policies.assignPolicyGone)).toBeVisible();
+  await expect(choice).toContainText(t.common.choose);
+  await expect(dialog.getByRole("button", { name: t.policies.assignAction })).toBeDisabled();
 });

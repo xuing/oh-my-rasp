@@ -43,12 +43,18 @@ function AssignForm({ scope, current, close }: { scope: PolicyScopeView; current
   const label = scopeName(t, scope);
   const policies = useQuery(listPoliciesOptions());
   const assignable = policies.data?.items.filter(assignableTo(scope)) ?? [];
-  const [policyId, setPolicyId] = useState(current?.target?.policy_id ?? "");
-  const chosen = assignable.find((policy) => policy.id === policyId) ?? assignable[0];
+  // A default is taken once, when its list first loads. After that a choice that disappears (a policy archived
+  // elsewhere, a version that no longer has rules) empties its field and says so, rather than another taking its place.
+  const [policyId, setPolicyId] = useState(current?.target?.policy_id);
+  if (policyId === undefined && assignable[0]) setPolicyId(assignable[0].id);
+  const chosen = assignable.find((policy) => policy.id === policyId);
+  const policyGone = policyId !== undefined && policies.isSuccess && chosen === undefined;
   const detail = useQuery({ ...getPolicyOptions({ path: { policyID: chosen?.id ?? "" } }), enabled: Boolean(chosen) });
   const versions = detail.data?.versions.filter((version) => version.rule_count > 0) ?? [];
   const [versionChoice, setVersionChoice] = useState<number | undefined>(current?.target?.version);
-  const version = versions.find((candidate) => candidate.version === versionChoice)?.version ?? versions[0]?.version;
+  if (versionChoice === undefined && detail.isSuccess && versions[0]) setVersionChoice(versions[0].version);
+  const version = versions.find((candidate) => candidate.version === versionChoice)?.version;
+  const versionGone = versionChoice !== undefined && detail.isSuccess && version === undefined;
   const currentPercent = current?.canary_percent;
   const [rollout, setRollout] = useState<Rollout>(currentPercent !== undefined && currentPercent < 100 ? "canary" : "full");
   const [percentText, setPercentText] = useState(String(currentPercent !== undefined && currentPercent < 100 ? currentPercent : 10));
@@ -93,10 +99,11 @@ function AssignForm({ scope, current, close }: { scope: PolicyScopeView; current
       ) : (
         <div className="grid gap-4">
           <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
-            <Field label={t.policies.policy}>
+            <Field label={t.policies.policy} error={policyGone ? t.policies.assignPolicyGone : undefined}>
               {(control) => (
                 <Select
                   {...control}
+                  placeholder={t.common.choose}
                   value={chosen?.id ?? ""}
                   onValueChange={(value) => {
                     setPolicyId(value);
@@ -106,10 +113,11 @@ function AssignForm({ scope, current, close }: { scope: PolicyScopeView; current
                 />
               )}
             </Field>
-            <Field label={t.policies.versionLabel}>
+            <Field label={t.policies.versionLabel} error={versionGone ? t.policies.assignVersionGone : undefined}>
               {(control) => (
                 <Select
                   {...control}
+                  placeholder={t.common.choose}
                   value={version === undefined ? "" : String(version)}
                   onValueChange={(value) => setVersionChoice(Number(value))}
                   options={versions.map((candidate) => ({

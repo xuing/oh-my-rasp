@@ -452,6 +452,8 @@ export const ja: Catalog = {
     startCopy: "別のポリシーのコピー",
     copyOf: "コピーするポリシー",
     copyGone: "このポリシーはコピーできなくなりました（アーカイブまたは削除済み）。別のものを選んでください。",
+    assignPolicyGone: "選択したポリシーは割り当てられなくなりました（アーカイブまたは削除済み）。選び直してください。",
+    assignVersionGone: "選択したバージョンは利用できなくなりました。選び直してください。",
     copyHint: "最新バージョンのルールをコピーします。",
     created: (name) => `ポリシー ${name} を作成しました`,
     orgDefault: "組織のデフォルト",
