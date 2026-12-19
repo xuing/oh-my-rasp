@@ -151,7 +151,7 @@ func (s *Store) ListDependencies(ctx context.Context, query control.DependencyQu
 		SELECT id, application_id, COALESCE(agent_id, ''), name, version, ecosystem, package_path, licenses::text, vulnerabilities::text, last_observed_at
 		FROM dependency_inventory
 	`
-	where, args := query.Scope.PostgreSQL("application_id", nil, nil)
+	where, args := query.Scope.PostgreSQL("application_id", []string{liveApplicationOf("dependency_inventory", 1)}, []any{s.organizationID})
 	addFilter := func(column string, value any) {
 		args = append(args, value)
 		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
@@ -211,7 +211,7 @@ func (s *Store) DependencySummary(ctx context.Context, queries ...control.Depend
 		DependenciesByEcosystem:   map[string]int{},
 		VulnerabilitiesBySeverity: map[string]int{},
 	}
-	where, args := dependencySummaryScopeWhere(query)
+	where, args := s.dependencySummaryScopeWhere(query)
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dependency_inventory`+where, args...).Scan(&summary.DependencyCount); err != nil {
 		return control.DependencySummary{}, err
 	}
@@ -256,7 +256,7 @@ func (s *Store) ListBaselineFindings(ctx context.Context, query control.Baseline
 			severity, status, resource, remediation, attributes::text, observed_at
 		FROM baseline_findings
 	`
-	where, args := query.Scope.PostgreSQL("application_id", nil, nil)
+	where, args := query.Scope.PostgreSQL("application_id", []string{liveApplicationOf("baseline_findings", 1)}, []any{s.organizationID})
 	addFilter := func(column string, value any) {
 		args = append(args, value)
 		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
@@ -361,8 +361,8 @@ func scanBaselineFindingRows(rows *sql.Rows) (control.BaselineFinding, error) {
 	return finding, nil
 }
 
-func dependencySummaryScopeWhere(query control.DependencyQuery) (string, []any) {
-	clauses, args := query.Scope.PostgreSQL("application_id", nil, nil)
+func (s *Store) dependencySummaryScopeWhere(query control.DependencyQuery) (string, []any) {
+	clauses, args := query.Scope.PostgreSQL("application_id", []string{liveApplicationOf("dependency_inventory", 1)}, []any{s.organizationID})
 	if query.ApplicationID != "" {
 		args = append(args, query.ApplicationID)
 		clauses = append(clauses, fmt.Sprintf("application_id = $%d", len(args)))
@@ -370,9 +370,6 @@ func dependencySummaryScopeWhere(query control.DependencyQuery) (string, []any) 
 	if query.AgentID != "" {
 		args = append(args, query.AgentID)
 		clauses = append(clauses, fmt.Sprintf("agent_id = $%d", len(args)))
-	}
-	if len(clauses) == 0 {
-		return "", args
 	}
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }

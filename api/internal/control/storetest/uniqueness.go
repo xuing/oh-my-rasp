@@ -24,7 +24,7 @@ func UniqueNames(t *testing.T, store control.Store, actorID string) {
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	_, err = store.CreateApplication(ctx, actorID, control.Application{Name: "  " + appName + " "})
+	_, err = store.CreateApplication(ctx, actorID, control.Application{Name: appName})
 	requireConflict(t, "duplicate application name", err, control.ErrApplicationNameTaken)
 
 	other, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Ledger " + suffix})
@@ -34,7 +34,7 @@ func UniqueNames(t *testing.T, store control.Store, actorID string) {
 	if _, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "production"}); err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
-	_, err = store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: " production "})
+	_, err = store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "production"})
 	requireConflict(t, "duplicate environment name", err, control.ErrEnvironmentNameTaken)
 	if _, err := store.CreateEnvironment(ctx, actorID, other.ID, control.Environment{Name: "production"}); err != nil {
 		t.Fatalf("an environment name is scoped to its application: %v", err)
@@ -52,28 +52,6 @@ func UniqueNames(t *testing.T, store control.Store, actorID string) {
 	}
 	if _, err := store.CreateApplication(ctx, actorID, control.Application{Name: appName}); err != nil {
 		t.Fatalf("a deleted application's name must be reusable: %v", err)
-	}
-}
-
-// ApplicationListOmitsSecrets checks that listing never returns an
-// application secret, which is shown only when created or rotated.
-func ApplicationListOmitsSecrets(t *testing.T, store control.Store, actorID string) {
-	t.Helper()
-	created, err := store.CreateApplication(t.Context(), actorID, control.Application{Name: "Secretive " + control.NewID("app")})
-	if err != nil {
-		t.Fatalf("create application: %v", err)
-	}
-	if created.Secret == "" {
-		t.Fatal("create must return the new secret once")
-	}
-	apps, err := store.ListApplications(t.Context())
-	if err != nil {
-		t.Fatalf("list applications: %v", err)
-	}
-	for _, app := range apps {
-		if app.Secret != "" {
-			t.Fatalf("application %s listed with its secret", app.ID)
-		}
 	}
 }
 

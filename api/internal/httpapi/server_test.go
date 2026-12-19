@@ -45,7 +45,7 @@ func TestAgentRegistrationHeartbeatAndPolicyPull(t *testing.T) {
 	if pulled["version"].(float64) != 1 {
 		t.Fatalf("expected policy version 1, got %#v", pulled)
 	}
-	rotated, err := client.store.RotateApplicationSecret(t.Context(), testAdminID, app.ID)
+	rotated, err := client.store.RotateApplicationSecret(t.Context(), testAdminID, app.ID, 1)
 	if err != nil || rotated.Secret == app.Secret {
 		t.Fatalf("expected rotated secret to change, got %#v (%v)", rotated, err)
 	}
@@ -112,7 +112,7 @@ func TestApplicationDeleteAnswersNoContentThenNotFound(t *testing.T) {
 	if deleted.Code != http.StatusNoContent {
 		t.Fatalf("expected application delete to return 204, got %d: %s", deleted.Code, deleted.Body.String())
 	}
-	applications, err := client.store.ListApplications(t.Context())
+	applications, err := client.store.ListApplications(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

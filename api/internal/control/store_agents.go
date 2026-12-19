@@ -142,6 +142,9 @@ func (s *MemoryStore) RegisterAgent(_ context.Context, appID string, appSecret s
 		input.PolicyID = s.organization.PolicyID
 		input.PolicyVersion = s.organization.PolicyVersion
 	}
+	if strings.TrimSpace(input.Runtime) == "" {
+		input.Runtime = "java"
+	}
 	input.ID = newID("agt")
 	input.ApplicationID = appID
 	input.Status = "online"

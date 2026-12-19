@@ -47,15 +47,21 @@ type Session struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// Application is an application and, on reads, its environments and fleet
+// counts. Secret holds the plaintext only in the answer to the request that
+// minted it; the memory store also keeps it, to authenticate agents.
 type Application struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Description    string    `json:"description"`
-	Secret         string    `json:"secret,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	PolicyID       string    `json:"policy_id,omitempty"`
-	PolicyVersion  int       `json:"policy_version,omitempty"`
-	EnvironmentIDs []string  `json:"environment_ids"`
+	ID            string        `json:"id"`
+	Name          string        `json:"name"`
+	Description   string        `json:"description"`
+	Secret        string        `json:"secret,omitempty"`
+	SecretPreview string        `json:"secret_preview,omitempty"`
+	SecretVersion int64         `json:"secret_version"`
+	CreatedAt     time.Time     `json:"created_at"`
+	PolicyID      string        `json:"policy_id,omitempty"`
+	PolicyVersion int           `json:"policy_version,omitempty"`
+	Environments  []Environment `json:"environments"`
+	Fleet         FleetCounts   `json:"fleet"`
 }
 
 type Environment struct {
