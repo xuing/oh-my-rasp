@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Rule } from "@/api/gen/types.gen";
-import { diffRules, fromDraft, hasChanges, normalizeRule, splitPredicateField, splitProblems, toDraft } from "./rules.ts";
+import { diffRules, fromDraft, hasChanges, normalizeRule, parseRules, splitPredicateField, splitProblems, toDraft } from "./rules.ts";
 
 const rule = (overrides: Partial<Rule> = {}): Rule => ({
   id: "rul_1",
@@ -86,4 +86,27 @@ test("header and param predicate fields split into the prefix and the name", () 
   assert.deepEqual(splitPredicateField("request.header.user-agent"), { base: "request.header.", name: "user-agent" });
   assert.deepEqual(splitPredicateField("request.uri"), { base: "request.uri", name: "" });
   assert.deepEqual(splitPredicateField("payload"), { base: "other", name: "payload" });
+});
+
+const typed = (rules: unknown) => parseRules(JSON.stringify(rules));
+
+test("JSON that would mean something else than it says is refused where it says it", () => {
+  // The review's rule: a misspelled member and a built-in type with conditions.
+  const sql = { name: "SQL", hook: "sql", expression: "x", type: "builtin", when: [{ field: "arg", op: "contains", value: "x" }] };
+  assert.deepEqual(typed([{ ...sql, actoin: "block" }]), { error: "unknown", pointer: "/0", keys: ["actoin"] });
+  assert.deepEqual(typed([{ name: "ok", hook: "sql", expression: "x" }, sql]), { error: "contradiction", pointer: "/1/when" });
+  assert.deepEqual(typed([{ ...sql, type: "declarative", when: [{ field: "arg", op: "contains", value: "x", negate: true }] }]), {
+    error: "unknown",
+    pointer: "/0/when/0",
+    keys: ["negate"],
+  });
+  assert.deepEqual(typed([{ ...sql, action: "drop" }]), { error: "invalid", pointer: "/0/action" });
+  assert.deepEqual(typed([]), { error: "count" });
+  assert.deepEqual(parseRules("[{"), { error: "syntax" });
+});
+
+test("JSON that says exactly a rule reads as that rule", () => {
+  const parsed = typed([{ name: " SQL ", hook: "sql", expression: "x", type: "declarative", when: [{ field: "arg", op: "contains", value: "x" }] }]);
+  assert.ok("rules" in parsed);
+  assert.deepEqual(parsed.rules, [{ name: "SQL", hook: "sql", expression: "x", type: "declarative", when: [{ field: "arg", op: "contains", value: "x" }] }]);
 });

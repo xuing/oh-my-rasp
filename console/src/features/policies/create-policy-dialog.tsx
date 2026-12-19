@@ -1,12 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Controller } from "react-hook-form";
 import { toast } from "@/ui/toaster";
 import { z } from "zod";
-import { getPolicyVersionOptions, listPoliciesOptions } from "@/api/gen/@tanstack/react-query.gen";
-import { createPolicy } from "@/api/gen/sdk.gen";
+import { ApiError } from "@/api/errors";
+import { listPoliciesOptions } from "@/api/gen/@tanstack/react-query.gen";
+import { createPolicy, getPolicyVersion } from "@/api/gen/sdk.gen";
 import { useApplications } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
@@ -30,6 +31,8 @@ const errorPlaces: ErrorPlaces = {
 };
 
 const organization = "*";
+/** The copy's source was archived or deleted between the pick and the read. */
+const sourceGone = new Error("the policy to copy is gone");
 
 export function CreatePolicyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
@@ -41,11 +44,14 @@ export function CreatePolicyDialog({ open, onOpenChange }: { open: boolean; onOp
 
 function CreatePolicyForm({ close }: { close: () => void }) {
   const { t } = useI18n();
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const applications = useApplications();
   const policies = useQuery(listPoliciesOptions());
   const copyable = policies.data?.items.filter((policy) => policy.latest_version !== undefined) ?? [];
+  // A copy names a policy that can still be copied: one archived or deleted since it was picked is said on the
+  // picker, never quietly replaced by the defaults.
+  const sourceOf = (id: string) => copyable.find((policy) => policy.id === id);
+  const sources = copyable.map((policy) => policy.id).join(" ");
   const schema = useMemo(
     () =>
       z
@@ -56,22 +62,39 @@ function CreatePolicyForm({ close }: { close: () => void }) {
           start: z.enum(["defaults", "copy"]),
           copyFrom: z.string(),
         })
-        .refine((values) => values.start === "defaults" || values.copyFrom !== "", { path: ["copyFrom"], message: t.errors.field.required }),
-    [t],
+        .refine((values) => values.start === "defaults" || values.copyFrom !== "", { path: ["copyFrom"], message: t.errors.field.required })
+        .refine((values) => values.start === "defaults" || values.copyFrom === "" || sources.split(" ").includes(values.copyFrom), {
+          path: ["copyFrom"],
+          message: t.policies.copyGone,
+        }),
+    [t, sources],
   );
   type Values = z.input<typeof schema>;
   const defaults: Values = { name: "", description: "", owner: organization, start: "defaults", copyFrom: "" };
   const { form, changed, submit, saved } = useEditForm(defaults, zodResolver(schema));
+  // Leaving the page mid-copy (the operator confirmed it) abandons the copy: a read still waiting is cancelled,
+  // nothing is created once they have gone, and a create already sent does not pull them back to its policy.
+  const abandoned = useRef<AbortSignal | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    abandoned.current = controller.signal;
+    return () => controller.abort();
+  }, []);
   // Copying reads the source's latest version and creates the policy as one action, so Cancel cannot fall between
   // the read and the create, and the dialog stays open until both are done.
   const create = useAction(
     {
-      mutationFn: async (values: z.output<typeof schema>) => {
-        const source = values.start === "copy" ? copyable.find((policy) => policy.id === values.copyFrom) : undefined;
-        const version =
-          source?.latest_version === undefined
-            ? undefined
-            : await queryClient.fetchQuery(getPolicyVersionOptions({ path: { policyID: source.id, version: source.latest_version } }));
+      mutationFn: async ({ values, source }: { values: z.output<typeof schema>; source: { id: string; version: number } | undefined }) => {
+        const signal = abandoned.current ?? undefined;
+        const version = source
+          ? await getPolicyVersion({ path: { policyID: source.id, version: source.version }, signal, throwOnError: true }).then(
+              (read) => read.data,
+              (error: unknown) => {
+                throw error instanceof ApiError && error.code === "not_found" ? sourceGone : error;
+              },
+            )
+          : undefined;
+        signal?.throwIfAborted();
         const { data } = await createPolicy({
           body: {
             name: values.name,
@@ -87,21 +110,30 @@ function CreatePolicyForm({ close }: { close: () => void }) {
         return data;
       },
       onSuccess: (policy) => {
-        saved();
         toast.success(t.policies.created(policy.name));
+        if (abandoned.current?.aborted) return;
+        saved();
         return guard.leave(() => {
           close();
           return navigate({ to: "/policies/$policyId", params: { policyId: policy.id } });
         });
       },
-      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
+      onError: (error) => {
+        if (abandoned.current?.aborted) return;
+        if (error === sourceGone) form.setError("copyFrom", { type: "server", message: t.policies.copyGone });
+        else applyFieldErrors(form, error, t, errorPlaces);
+      },
     },
     "inline",
   );
   const guard = useDiscardGuard(changed.size > 0, { busy: create.isPending });
-  const onSubmit = submit((values) => create.run(values));
+  const onSubmit = submit((values) => {
+    const source = values.start === "copy" ? sourceOf(values.copyFrom) : undefined;
+    create.run({ values, source: source?.latest_version === undefined ? undefined : { id: source.id, version: source.latest_version } });
+  });
+  const [start, copyFrom] = form.watch(["start", "copyFrom"]);
+  const gone = start === "copy" && copyFrom !== "" && policies.isSuccess && !sourceOf(copyFrom);
   const { errors } = form.formState;
-  const start = form.watch("start");
 
   return (
     <>
@@ -162,7 +194,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
             )}
           </Field>
           {start === "copy" ? (
-            <Field label={t.policies.copyOf} hint={t.policies.copyHint} error={errors.copyFrom?.message}>
+            <Field label={t.policies.copyOf} hint={t.policies.copyHint} error={errors.copyFrom?.message ?? (gone ? t.policies.copyGone : undefined)}>
               {(control) => (
                 <Controller
                   control={form.control}

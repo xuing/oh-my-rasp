@@ -173,7 +173,7 @@ function RuleView({ rule }: { rule: RuleInput }) {
           <h3 className="text-sm font-medium">{t.policies.conditions}</h3>
           <ul className="grid gap-1.5 text-sm">
             {rule.when.map((predicate, index) => (
-              <li key={index} className="flex flex-wrap items-baseline gap-1.5 rounded-md border bg-surface-2 px-3 py-2">
+              <li key={index} className="rounded-md border bg-surface-2 px-3 py-2">
                 <PredicateText field={predicate.field} op={predicate.op} value={predicate.value} />
               </li>
             ))}
@@ -185,18 +185,13 @@ function RuleView({ rule }: { rule: RuleInput }) {
   );
 }
 
+/** A condition as one sentence in the reader's word order: "Header user-agent contains sqlmap", "引数に「x」を含む". */
 function PredicateText({ field, op, value }: { field: string; op: string; value: string }) {
   const { t } = useI18n();
   const { base, name } = splitPredicateField(field);
+  const subject = base === "other" ? name : name ? `${t.policies.predicateField[base]} ${name}` : t.policies.predicateField[base];
   const known = predicateOps.find((candidate) => candidate === op);
-  return (
-    <>
-      <span className="text-fg-muted">{base === "other" ? name : t.policies.predicateField[base]}</span>
-      {name && base !== "other" ? <code className="font-mono text-[13px]">{name}</code> : null}
-      <span className="text-fg-muted">{known ? t.policies.predicateOp[known] : op}</span>
-      <code className="font-mono text-[13px] break-all">{value}</code>
-    </>
-  );
+  return <span className="break-words">{known ? t.policies.predicateText[known](subject, value) : `${subject} ${op} ${value}`}</span>;
 }
 
 function RuleEditor({

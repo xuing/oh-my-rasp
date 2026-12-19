@@ -3,7 +3,19 @@ import type { Catalog } from "@/i18n/catalog";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
 import { eventSeverities, SeverityBadge } from "../events/presentation";
-import { ruleActions } from "./rules";
+import { type RuleDiff, ruleActions } from "./rules";
+
+/** What saving a draft changes, in one line ("2 added · 1 changed"); empty when it changes nothing. */
+export function describeChanges(t: Catalog, diff: RuleDiff): string {
+  return [
+    diff.added && t.policies.added(diff.added),
+    diff.removed && t.policies.removed(diff.removed),
+    diff.changed && t.policies.changed(diff.changed),
+    diff.reordered && t.policies.reordered,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 const actionTones = { block: "danger", log: "neutral", ignore: "outline" } as const;
 

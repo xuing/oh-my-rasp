@@ -1,27 +1,28 @@
-import { z } from "zod";
-import { zRuleInput } from "@/api/gen/zod.gen";
 import type { FieldError, RuleInput } from "@/api/gen/types.gen";
 import { fieldMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";
 import { Textarea } from "@/ui/input";
-import { maxRules, normalizeRule, type RuleProblem } from "./rules";
+import { maxRules, type ParsedRules, type RuleProblem } from "./rules";
 
-const ruleList = z.array(zRuleInput).min(1).max(maxRules);
-
-export const formatRules = (rules: readonly RuleInput[]) => JSON.stringify(rules, null, 2);
-
-/** What JSON text says: the rules it holds, or why it holds none (not JSON at all, or JSON of the wrong shape). */
-export type ParsedRules = { rules: RuleInput[] } | { error: "syntax" | "shape" };
-
-export function parseRules(text: string): ParsedRules {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return { error: "syntax" };
+function ShapeProblem({ parsed }: { parsed: Exclude<ParsedRules, { rules: RuleInput[] }> }) {
+  const { t } = useI18n();
+  switch (parsed.error) {
+    case "syntax":
+      return t.policies.jsonInvalid;
+    case "count":
+      return t.policies.jsonShape(maxRules);
+    default:
+      return (
+        <>
+          <code className="mr-1.5 font-mono text-[13px]">{parsed.pointer}</code>
+          {parsed.error === "unknown"
+            ? t.policies.jsonUnknown(parsed.keys.join(", "))
+            : parsed.error === "contradiction"
+              ? t.policies.jsonContradiction
+              : t.policies.jsonMember}
+        </>
+      );
   }
-  const result = ruleList.safeParse(value);
-  return result.success ? { rules: result.data.map(normalizeRule) } : { error: "shape" };
 }
 
 /**
@@ -54,7 +55,9 @@ export function RulesJson({
         className="font-mono text-[13px] leading-5"
       />
       {"error" in parsed ? (
-        <p className="text-sm text-danger-text">{parsed.error === "syntax" ? t.policies.jsonInvalid : t.policies.jsonShape(maxRules)}</p>
+        <p className="text-sm text-danger-text">
+          <ShapeProblem parsed={parsed} />
+        </p>
       ) : null}
       {problems.overall.length + problems.byRule.length > 0 ? (
         <ul className="grid gap-1 text-sm">

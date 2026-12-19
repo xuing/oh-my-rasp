@@ -171,3 +171,41 @@ test("a problem inside a rule lands beside the control that shows it, and one no
   await expect(sheet.getByRole("combobox", { name: t.policies.conditionControl.operator(1) })).toHaveAccessibleDescription(t.errors.field.not_allowed);
   await expect(sheet.getByText(`priority: ${t.errors.field.invalid}`)).toBeVisible();
 });
+
+test("JSON that would mean something other than it says holds Save and says where", async ({ page, seed }) => {
+  await page.goto(`/policies/${seed.policy.id}`);
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("radio", { name: t.policies.viewJson }).click();
+  const json = page.getByRole("textbox", { name: t.policies.viewJson });
+  const saveVersion = page.getByRole("button", { name: t.policies.saveVersion });
+  const when = [{ field: "arg", op: "contains", value: "x" }];
+
+  // A misspelled member would be dropped, and a built-in rule with conditions read as declarative: both are refused.
+  await json.fill(JSON.stringify([{ name: "SQL", hook: "sql", expression: "x", type: "declarative", actoin: "block", when }]));
+  await expect(page.getByText(t.policies.jsonUnknown("actoin"))).toBeVisible();
+  await expect(saveVersion).toBeDisabled();
+  await json.fill(JSON.stringify([{ name: "SQL", hook: "sql", expression: "x", type: "builtin", when }]));
+  await expect(page.getByText(t.policies.jsonContradiction)).toBeVisible();
+  await expect(page.getByText("/0/when", { exact: true })).toBeVisible();
+  await expect(saveVersion).toBeDisabled();
+});
+
+test("a draft changed while offline is never shown as checked, and checks once back online", async ({ page, seed }) => {
+  await page.goto(`/policies/${seed.policy.id}`);
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("radio", { name: t.policies.viewJson }).click();
+  const json = page.getByRole("textbox", { name: t.policies.viewJson });
+  const original = await json.inputValue();
+  const saveVersion = page.getByRole("button", { name: t.policies.saveVersion });
+
+  await json.fill(original.replace('"action": "block"', '"action": "log"'));
+  await expect(page.getByText(t.policies.allValid)).toBeVisible();
+  await page.context().setOffline(true);
+  // The previous draft's verdict does not stand in for this one.
+  await json.fill(original.replace('"action": "block"', '"action": "ignore"'));
+  await expect(page.getByText(t.policies.checkFailed)).toBeVisible();
+  await expect(saveVersion).toBeDisabled();
+  await page.context().setOffline(false);
+  await expect(page.getByText(t.policies.allValid)).toBeVisible();
+  await expect(saveVersion).toBeEnabled();
+});

@@ -27,10 +27,23 @@ import { Segmented } from "@/ui/segmented";
 import { ErrorState, Notice, Skeleton } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { PolicyDetailsDialog } from "./policy-details-dialog";
-import { OwnerLabel, rolloutText, RuleActionBadge, RuleSeverity, scopeName } from "./presentation";
+import { describeChanges, OwnerLabel, rolloutText, RuleActionBadge, RuleSeverity, scopeName } from "./presentation";
 import { RuleSheet, type RuleSheetMode } from "./rule-sheet";
-import { formatRules, parseRules, RulesJson } from "./rules-json";
-import { type DraftRule, diffRules, fromDraft, hasChanges, normalizeRule, type RuleDiff, type RuleProblem, splitProblems, toDraft } from "./rules";
+import { RulesJson } from "./rules-json";
+import {
+  type DraftRule,
+  diffRules,
+  formatRules,
+  fromDraft,
+  hasChanges,
+  normalizeRule,
+  type ParsedRules,
+  parseRules,
+  type RuleDiff,
+  type RuleProblem,
+  splitProblems,
+  toDraft,
+} from "./rules";
 import { SaveVersionDialog } from "./save-version-dialog";
 
 const route = getRouteApi("/_app/policies/$policyId");
@@ -331,14 +344,7 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
 
 function ChangeSummary({ diff }: { diff: RuleDiff }) {
   const { t } = useI18n();
-  if (!hasChanges(diff)) return <span className="text-fg-subtle">{t.policies.noChanges}</span>;
-  const parts = [
-    diff.added && t.policies.added(diff.added),
-    diff.removed && t.policies.removed(diff.removed),
-    diff.changed && t.policies.changed(diff.changed),
-    diff.reordered && t.policies.reordered,
-  ];
-  return <span>{parts.filter(Boolean).join(" · ")}</span>;
+  return hasChanges(diff) ? <span>{describeChanges(t, diff)}</span> : <span className="text-fg-subtle">{t.policies.noChanges}</span>;
 }
 
 const newKey = () => crypto.randomUUID();
@@ -372,36 +378,38 @@ function DraftEditor({
   const { t } = useI18n();
   const { can } = useMe();
   const evaluates = can("policies:evaluate");
-  // The JSON view's text while it is open; the table view shows the draft itself.
-  const [json, setJson] = useState<string | null>(null);
+  // The JSON view's text while it is open, read once per edit; the table view shows the draft itself.
+  const [json, setJson] = useState<{ text: string; parsed: ParsedRules } | null>(null);
   const [discardingJson, setDiscardingJson] = useState(false);
   const [sheet, setSheet] = useState<{ mode: RuleSheetMode; index?: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const inputs = fromDraft(rules);
   const diff = diffRules(base.rules, inputs);
   const dirty = hasChanges(diff);
-  const parsed = json === null ? undefined : parseRules(json);
-  const unparsed = parsed !== undefined && "error" in parsed;
+  const unparsed = json !== null && "error" in json.parsed;
 
   const debounced = useDebounced(inputs, 400);
   const validation = useQuery({
     ...postReadOptions("validatePolicyRules", validatePolicyRules, { rules: debounced.value }),
     enabled: evaluates && debounced.value.length > 0,
-    placeholderData: keepPreviousData,
   });
+  // Only an answer for this exact draft counts (the query key is the draft): no previous draft's result stands in
+  // while a check waits, a refetch of this draft keeps its answer, and a check that cannot run (offline) has failed.
   const verdict: Verdict = unparsed
     ? { kind: "unparsed" }
     : rules.length === 0
       ? { kind: "empty" }
       : !evaluates
         ? { kind: "unchecked" }
-        : !debounced.settled || validation.isFetching
+        : !debounced.settled
           ? { kind: "checking" }
-          : validation.isError
-            ? { kind: "failed" }
-            : validation.data
-              ? checked(splitProblems(validation.data))
-              : { kind: "checking" };
+          : validation.data
+            ? checked(splitProblems(validation.data))
+            : validation.isFetching
+              ? { kind: "checking" }
+              : validation.isError || validation.isPaused
+                ? { kind: "failed" }
+                : { kind: "checking" };
   const problems = verdict.kind === "problems" ? verdict : { byRule: [], overall: [] };
   const problemsFor = (index: number) => problems.byRule.filter((problem) => problem.index === index);
   const indexOf = new Map(rules.map((entry, index) => [entry.key, index]));
@@ -418,8 +426,8 @@ function DraftEditor({
     onChange([...rules.slice(0, index + 1), { key: newKey(), rule: { ...copy, name: `${copy.name} ${t.policies.copySuffix}` } }, ...rules.slice(index + 1)]);
   };
   const editJson = (text: string) => {
-    setJson(text);
     const next = parseRules(text);
+    setJson({ text, parsed: next });
     if ("error" in next) return;
     // A rule keeps its table row by id; a second copy of one id is a new row.
     const byId = new Map(rules.map((entry) => [entry.rule.id, entry.key]));
@@ -434,7 +442,7 @@ function DraftEditor({
     );
   };
   const showView = (view: "table" | "json") => {
-    if (view === "json") setJson(formatRules(inputs));
+    if (view === "json") setJson({ text: formatRules(inputs), parsed: { rules: inputs } });
     else if (unparsed) setDiscardingJson(true);
     else setJson(null);
   };
@@ -556,7 +564,7 @@ function DraftEditor({
           />
         </>
       ) : (
-        <RulesJson text={json} onTextChange={editJson} parsed={parsed ?? { rules: inputs }} rules={inputs} problems={problems} />
+        <RulesJson text={json.text} onTextChange={editJson} parsed={json.parsed} rules={inputs} problems={problems} />
       )}
       <RuleSheet
         mode={sheet?.mode ?? null}
@@ -573,6 +581,7 @@ function DraftEditor({
         policy={policy}
         rules={inputs}
         diff={diff}
+        eligible={canSave}
         onSaved={(saved) => guard.leave(() => onDone(saved))}
       />
       <ConfirmDialog

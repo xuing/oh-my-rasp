@@ -1,4 +1,6 @@
+import { z } from "zod";
 import type { FieldError, Rule, RuleInput } from "@/api/gen/types.gen";
+import { zRuleInput, zRulePredicate } from "@/api/gen/zod.gen";
 
 export const ruleActions = ["log", "block", "ignore"] as const;
 export const ruleSeverities = ["critical", "high", "medium", "low", "info"] as const;
@@ -63,25 +65,67 @@ export function fromDraft(draft: readonly DraftRule[]): RuleInput[] {
   return draft.map((entry) => normalizeRule(entry.rule));
 }
 
+/**
+ * The rules as the editor reads them: the transport schema, closed. A member the editor would drop (a typo such as
+ * `actoin`) is refused rather than lost, and a built-in rule with conditions is refused rather than read as
+ * declarative, so the text never means something other than what Save sends.
+ */
+const editorRule = z
+  .strictObject({ ...zRuleInput.shape, when: z.array(z.strictObject(zRulePredicate.shape)).max(maxPredicates).optional() })
+  .refine((rule) => !(rule.type === "builtin" && rule.when?.length), { path: ["when"], params: { contradiction: true } });
+const ruleList = z.array(editorRule).min(1).max(maxRules);
+
+export const formatRules = (rules: readonly RuleInput[]) => JSON.stringify(rules, null, 2);
+
+/**
+ * What JSON text says: the rules it holds, or why it holds none. A shape problem names where it is (a JSON pointer
+ * into the list) and what: members the editor does not know, a built-in rule with conditions, or any other value
+ * that is not a rule's.
+ */
+export type ParsedRules =
+  | { rules: RuleInput[] }
+  | { error: "syntax" }
+  | { error: "count" }
+  | { error: "unknown"; pointer: string; keys: string[] }
+  | { error: "contradiction" | "invalid"; pointer: string };
+
+export function parseRules(text: string): ParsedRules {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { error: "syntax" };
+  }
+  const result = ruleList.safeParse(value);
+  if (result.success) return { rules: result.data.map(normalizeRule) };
+  const [issue] = result.error.issues;
+  if (!issue || issue.path.length === 0) return { error: "count" };
+  const pointer = `/${issue.path.join("/")}`;
+  if (issue.code === "unrecognized_keys") return { error: "unknown", pointer, keys: issue.keys };
+  if (issue.code === "custom" && issue.params?.contradiction) return { error: "contradiction", pointer };
+  return { error: "invalid", pointer };
+}
+
 export type RuleDiff = { added: number; removed: number; changed: number; reordered: boolean };
 
 /** What saving the draft changes against the version it started from. Rules are matched by id; a rule without one is new. */
 export function diffRules(base: readonly Rule[], draft: readonly RuleInput[]): RuleDiff {
   const before = new Map(base.map((rule) => [rule.id, fingerprint(rule)]));
-  const kept: string[] = [];
+  const kept = new Set<string>();
   let added = 0;
   let changed = 0;
   for (const rule of draft) {
     const previous = rule.id === undefined ? undefined : before.get(rule.id);
-    if (rule.id === undefined || previous === undefined || kept.includes(rule.id)) {
+    if (rule.id === undefined || previous === undefined || kept.has(rule.id)) {
       added += 1;
       continue;
     }
-    kept.push(rule.id);
+    kept.add(rule.id);
     if (previous !== fingerprint(rule)) changed += 1;
   }
-  const survivors = base.filter((rule) => kept.includes(rule.id)).map((rule) => rule.id);
-  return { added, removed: base.length - survivors.length, changed, reordered: survivors.some((id, index) => kept[index] !== id) };
+  const survivors = base.filter((rule) => kept.has(rule.id)).map((rule) => rule.id);
+  const order = [...kept];
+  return { added, removed: base.length - survivors.length, changed, reordered: survivors.some((id, index) => order[index] !== id) };
 }
 
 export const hasChanges = (diff: RuleDiff) => diff.added + diff.removed + diff.changed > 0 || diff.reordered;
