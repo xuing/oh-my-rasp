@@ -1,0 +1,1385 @@
+[
+  {
+    "name": "no legacy rows",
+    "application": {},
+    "environment": {},
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "rows seeded by migration 033 (hardening without outside_request)",
+    "application": {
+      "alerts.delivery": {
+        "interval_seconds": 300
+      },
+      "dependency.vulnerability_policy": {
+        "block_known_exploited": true,
+        "fail_on_severity": "critical"
+      },
+      "protection.allowlist": {
+        "enabled": false,
+        "entries": [],
+        "mode": "monitor"
+      },
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "monitor"
+      }
+    },
+    "environment": {},
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "rows seeded at application creation",
+    "application": {
+      "alerts.delivery": {
+        "interval_seconds": 300
+      },
+      "dependency.vulnerability_policy": {
+        "block_known_exploited": true,
+        "fail_on_severity": "critical"
+      },
+      "protection.allowlist": {
+        "enabled": false,
+        "entries": [],
+        "mode": "monitor"
+      },
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "monitor",
+        "outside_request": "block"
+      }
+    },
+    "environment": {},
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "application hardening with mode only (Java reads the missing block flags as false)",
+    "application": {
+      "protection.hardening": {
+        "mode": "enforce"
+      }
+    },
+    "environment": {},
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "mode": "enforce",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "mode": "enforce",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "environment row overriding only mode inherits outside_request",
+    "application": {
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "monitor",
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "mode": "enforce"
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "log"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "mode": "enforce",
+          "outside_request": "log"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "environment row with one block flag and its own outside_request",
+    "application": {
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "enforce",
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "block_reflection_abuse": true,
+        "mode": "monitor",
+        "outside_request": "block"
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "enforce",
+          "outside_request": "log"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "environment outside_request no agent accepts keeps the host's setting",
+    "application": {
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "monitor",
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": false,
+        "mode": "monitor",
+        "outside_request": "sometimes"
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "log"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": false,
+          "mode": "monitor",
+          "outside_request": "sometimes"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "environment outside_request stored as null",
+    "application": {
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "monitor",
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "enforce",
+        "outside_request": null
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "log"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "enforce",
+          "outside_request": null
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "members stored with the wrong JSON type",
+    "application": {
+      "protection.hardening": {
+        "block_process_execution": "yes",
+        "block_reflection_abuse": " TRUE\t",
+        "mode": "ENFORCE",
+        "outside_request": " LOG "
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "block_process_execution": null,
+        "block_reflection_abuse": 1,
+        "mode": 1,
+        "outside_request": "\tLoG"
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": "yes",
+          "block_reflection_abuse": " TRUE\t",
+          "mode": "ENFORCE",
+          "outside_request": " LOG "
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": null,
+          "block_reflection_abuse": 1,
+          "mode": 1,
+          "outside_request": "\tLoG"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "application hardening without outside_request takes the default block",
+    "application": {
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": false,
+        "mode": "enforce"
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "block_process_execution": false,
+        "block_reflection_abuse": true,
+        "mode": "enforce"
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": false,
+          "mode": "enforce",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": false,
+          "block_reflection_abuse": true,
+          "mode": "enforce",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "allowlist at the application, partial allowlist at the environment",
+    "application": {
+      "protection.allowlist": {
+        "enabled": true,
+        "entries": [
+          "/health",
+          "/metrics*",
+          "id=42"
+        ],
+        "mode": "enforce"
+      }
+    },
+    "environment": {
+      "protection.allowlist": {
+        "enabled": true
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": true,
+          "entries": [
+            "/health",
+            "/metrics*",
+            "id=42"
+          ],
+          "mode": "enforce"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": true
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "allowlist entries of other JSON types",
+    "application": {
+      "protection.allowlist": {
+        "enabled": "true",
+        "entries": [
+          "/a",
+          "  ",
+          8080,
+          -3,
+          true,
+          false,
+          null
+        ]
+      }
+    },
+    "environment": {},
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": "true",
+          "entries": [
+            "/a",
+            "  ",
+            8080,
+            -3,
+            true,
+            false,
+            null
+          ]
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": "true",
+          "entries": [
+            "/a",
+            "  ",
+            8080,
+            -3,
+            true,
+            false,
+            null
+          ]
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "allowlist at the environment only",
+    "application": {},
+    "environment": {
+      "protection.allowlist": {
+        "enabled": false,
+        "entries": [
+          "/internal/*"
+        ]
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [
+            "/internal/*"
+          ]
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "decision model at the application is inherited",
+    "application": {
+      "protection.decision_model": {
+        "block_threshold": 0.88,
+        "enabled": true,
+        "enabled_hooks": [
+          "command",
+          "request",
+          "sql"
+        ],
+        "endpoint": "https://api.typesafe.ai/v1/systemone",
+        "fail_mode": "open",
+        "log_threshold": 0.52,
+        "model": "jev-latest",
+        "provider": "jev",
+        "require_suspicious": true,
+        "timeout_ms": 1500,
+        "trigger_mode": "suspicious_miss",
+        "uri_allowlist": [
+          "/api/admin/*"
+        ],
+        "uri_excludelist": [
+          "/healthz"
+        ]
+      }
+    },
+    "environment": {},
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "decision_model": {
+          "api_key_configured": false,
+          "block_threshold": 0.88,
+          "enabled": true,
+          "enabled_hooks": [
+            "command",
+            "request",
+            "sql"
+          ],
+          "endpoint": "https://api.typesafe.ai/v1/systemone",
+          "fail_mode": "open",
+          "log_threshold": 0.52,
+          "model": "jev-latest",
+          "provider": "jev",
+          "require_suspicious": true,
+          "timeout_ms": 1500,
+          "trigger_mode": "suspicious_miss",
+          "uri_allowlist": [
+            "/api/admin/*"
+          ],
+          "uri_excludelist": [
+            "/healthz"
+          ]
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "decision_model": {
+          "api_key_configured": false,
+          "block_threshold": 0.88,
+          "enabled": true,
+          "enabled_hooks": [
+            "command",
+            "request",
+            "sql"
+          ],
+          "endpoint": "https://api.typesafe.ai/v1/systemone",
+          "fail_mode": "open",
+          "log_threshold": 0.52,
+          "model": "jev-latest",
+          "provider": "jev",
+          "require_suspicious": true,
+          "timeout_ms": 1500,
+          "trigger_mode": "suspicious_miss",
+          "uri_allowlist": [
+            "/api/admin/*"
+          ],
+          "uri_excludelist": [
+            "/healthz"
+          ]
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "decision model at the environment only",
+    "application": {},
+    "environment": {
+      "protection.decision_model": {
+        "block_threshold": 0.9,
+        "enabled": false,
+        "enabled_hooks": [
+          "sql"
+        ],
+        "endpoint": "https://scorer.example.com/v1/score",
+        "fail_mode": "closed",
+        "log_threshold": 0.5,
+        "model": "",
+        "provider": "generic_http",
+        "require_suspicious": false,
+        "timeout_ms": 900,
+        "trigger_mode": "both",
+        "uri_allowlist": [],
+        "uri_excludelist": []
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "decision_model": {
+          "api_key_configured": false,
+          "block_threshold": 0.9,
+          "enabled": false,
+          "enabled_hooks": [
+            "sql"
+          ],
+          "endpoint": "https://scorer.example.com/v1/score",
+          "fail_mode": "closed",
+          "log_threshold": 0.5,
+          "model": "",
+          "provider": "generic_http",
+          "require_suspicious": false,
+          "timeout_ms": 900,
+          "trigger_mode": "both",
+          "uri_allowlist": [],
+          "uri_excludelist": []
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "decision model at both scopes, the environment's carrying a legacy api_key and endpoint credentials",
+    "application": {
+      "protection.decision_model": {
+        "block_threshold": 0.85,
+        "enabled": true,
+        "enabled_hooks": [
+          "sql"
+        ],
+        "endpoint": "https://api.typesafe.ai/v1/systemone",
+        "fail_mode": "open",
+        "log_threshold": 0.5,
+        "model": "jev-latest",
+        "provider": "jev",
+        "require_suspicious": true,
+        "timeout_ms": 1500,
+        "trigger_mode": "suspicious_miss",
+        "uri_allowlist": [],
+        "uri_excludelist": []
+      }
+    },
+    "environment": {
+      "protection.decision_model": {
+        "api_key": "sk-legacy",
+        "api_key_configured": true,
+        "block_threshold": 0.95,
+        "enabled": true,
+        "enabled_hooks": [
+          "command",
+          "sql"
+        ],
+        "endpoint": "https://user:pass@llm.example.com/v1/chat?token=x#frag",
+        "fail_mode": "open",
+        "log_threshold": 0.6,
+        "model": "small",
+        "provider": "openai_compatible",
+        "require_suspicious": true,
+        "timeout_ms": 3000,
+        "trigger_mode": "adjudicate_findings",
+        "uri_allowlist": [],
+        "uri_excludelist": [
+          "/static/*"
+        ]
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "decision_model": {
+          "api_key_configured": false,
+          "block_threshold": 0.85,
+          "enabled": true,
+          "enabled_hooks": [
+            "sql"
+          ],
+          "endpoint": "https://api.typesafe.ai/v1/systemone",
+          "fail_mode": "open",
+          "log_threshold": 0.5,
+          "model": "jev-latest",
+          "provider": "jev",
+          "require_suspicious": true,
+          "timeout_ms": 1500,
+          "trigger_mode": "suspicious_miss",
+          "uri_allowlist": [],
+          "uri_excludelist": []
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "decision_model": {
+          "api_key_configured": false,
+          "block_threshold": 0.95,
+          "enabled": true,
+          "enabled_hooks": [
+            "command",
+            "sql"
+          ],
+          "endpoint": "https://llm.example.com/v1/chat",
+          "fail_mode": "open",
+          "log_threshold": 0.6,
+          "model": "small",
+          "provider": "openai_compatible",
+          "require_suspicious": true,
+          "timeout_ms": 3000,
+          "trigger_mode": "adjudicate_findings",
+          "uri_allowlist": [],
+          "uri_excludelist": [
+            "/static/*"
+          ]
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "removed keys only",
+    "application": {
+      "alerts.delivery": {
+        "interval_seconds": 60
+      },
+      "dependency.vulnerability_policy": {
+        "block_known_exploited": false,
+        "fail_on_severity": "high"
+      }
+    },
+    "environment": {
+      "alerts.delivery": {
+        "interval_seconds": 30
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 60
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": false,
+          "fail_on_severity": "high"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "alert_delivery": {
+          "interval_seconds": 30
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": false,
+          "fail_on_severity": "high"
+        }
+      }
+    }
+  },
+  {
+    "name": "everything at both scopes",
+    "application": {
+      "protection.allowlist": {
+        "enabled": true,
+        "entries": [
+          "/a"
+        ],
+        "mode": "monitor"
+      },
+      "protection.decision_model": {
+        "block_threshold": 0.85,
+        "enabled": false,
+        "enabled_hooks": [],
+        "endpoint": "https://api.typesafe.ai/v1/systemone",
+        "fail_mode": "open",
+        "log_threshold": 0.5,
+        "model": "jev-latest",
+        "provider": "jev",
+        "require_suspicious": true,
+        "timeout_ms": 1500,
+        "trigger_mode": "suspicious_miss",
+        "uri_allowlist": [],
+        "uri_excludelist": []
+      },
+      "protection.hardening": {
+        "block_process_execution": false,
+        "block_reflection_abuse": false,
+        "mode": "enforce",
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.allowlist": {
+        "enabled": false,
+        "entries": [],
+        "mode": "monitor"
+      },
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "monitor",
+        "outside_request": "block"
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": true,
+          "entries": [
+            "/a"
+          ],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": false,
+          "block_reflection_abuse": false,
+          "mode": "enforce",
+          "outside_request": "log"
+        },
+        "decision_model": {
+          "api_key_configured": false,
+          "block_threshold": 0.85,
+          "enabled": false,
+          "enabled_hooks": [],
+          "endpoint": "https://api.typesafe.ai/v1/systemone",
+          "fail_mode": "open",
+          "log_threshold": 0.5,
+          "model": "jev-latest",
+          "provider": "jev",
+          "require_suspicious": true,
+          "timeout_ms": 1500,
+          "trigger_mode": "suspicious_miss",
+          "uri_allowlist": [],
+          "uri_excludelist": []
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": true,
+          "mode": "monitor",
+          "outside_request": "block"
+        },
+        "decision_model": {
+          "api_key_configured": false,
+          "block_threshold": 0.85,
+          "enabled": false,
+          "enabled_hooks": [],
+          "endpoint": "https://api.typesafe.ai/v1/systemone",
+          "fail_mode": "open",
+          "log_threshold": 0.5,
+          "model": "jev-latest",
+          "provider": "jev",
+          "require_suspicious": true,
+          "timeout_ms": 1500,
+          "trigger_mode": "suspicious_miss",
+          "uri_allowlist": [],
+          "uri_excludelist": []
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  },
+  {
+    "name": "environment rows without hardening inherit the application's outside_request log",
+    "application": {
+      "protection.hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": false,
+        "mode": "enforce",
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.allowlist": {
+        "enabled": true,
+        "entries": [
+          "/internal/*"
+        ],
+        "mode": "monitor"
+      },
+      "protection.decision_model": {
+        "block_threshold": 0.9,
+        "enabled": false,
+        "enabled_hooks": [
+          "sql"
+        ],
+        "endpoint": "https://scorer.example.com/v1/score",
+        "fail_mode": "closed",
+        "log_threshold": 0.5,
+        "model": "m",
+        "provider": "generic_http",
+        "require_suspicious": false,
+        "timeout_ms": 900,
+        "trigger_mode": "both",
+        "uri_allowlist": [],
+        "uri_excludelist": []
+      }
+    },
+    "before": {
+      "application": {
+        "allowlist": {
+          "enabled": false,
+          "entries": [],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": false,
+          "mode": "enforce",
+          "outside_request": "log"
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      },
+      "environment": {
+        "allowlist": {
+          "enabled": true,
+          "entries": [
+            "/internal/*"
+          ],
+          "mode": "monitor"
+        },
+        "hardening": {
+          "block_process_execution": true,
+          "block_reflection_abuse": false,
+          "mode": "enforce",
+          "outside_request": "log"
+        },
+        "decision_model": {
+          "api_key_configured": false,
+          "block_threshold": 0.9,
+          "enabled": false,
+          "enabled_hooks": [
+            "sql"
+          ],
+          "endpoint": "https://scorer.example.com/v1/score",
+          "fail_mode": "closed",
+          "log_threshold": 0.5,
+          "model": "m",
+          "provider": "generic_http",
+          "require_suspicious": false,
+          "timeout_ms": 900,
+          "trigger_mode": "both",
+          "uri_allowlist": [],
+          "uri_excludelist": []
+        },
+        "alert_delivery": {
+          "interval_seconds": 300
+        },
+        "dependency_vulnerability_policy": {
+          "block_known_exploited": true,
+          "fail_on_severity": "critical"
+        }
+      }
+    }
+  }
+]

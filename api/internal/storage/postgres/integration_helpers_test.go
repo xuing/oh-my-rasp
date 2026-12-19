@@ -46,8 +46,20 @@ func openSeededStore(t *testing.T) (*Store, string) {
 
 // openScratchDB migrates a fresh schema of the integration database and drops
 // it when the test ends, for tests that need an uninitialized installation or
-// delete records other tests rely on. Extensions resolve from public.
+// delete records other tests rely on.
 func openScratchDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db := openEmptyScratchDB(t)
+	if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	return db
+}
+
+// openEmptyScratchDB returns a fresh schema of the integration database with
+// no migrations applied, dropped when the test ends. Extensions resolve from
+// public.
+func openEmptyScratchDB(t *testing.T) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
 	if dsn == "" {
@@ -77,8 +89,5 @@ func openScratchDB(t *testing.T) *sql.DB {
 		t.Fatalf("open scratch schema: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
 	return db
 }
