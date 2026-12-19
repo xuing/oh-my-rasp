@@ -3,8 +3,10 @@ package storetest
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -42,15 +44,32 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	other, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Reads other " + control.NewID("app")})
+	other, err := store.CreateApplication(ctx, actorID, control.Application{
+		Name:         "Reads other " + control.NewID("app"),
+		Environments: []control.Environment{{Name: "b", Kind: "test"}, {Name: "B", Kind: "test"}, {Name: "a", Kind: "test"}},
+	})
 	if err != nil {
 		t.Fatalf("create second application: %v", err)
+	}
+	// Names order by byte, in a create answer and in a read, in either store.
+	otherRead, err := store.GetApplication(ctx, other.ID)
+	if err != nil {
+		t.Fatalf("get second application: %v", err)
+	}
+	for _, app := range []control.Application{other, otherRead} {
+		var order []string
+		for _, env := range app.Environments {
+			order = append(order, env.Name)
+		}
+		if !reflect.DeepEqual(order, []string{"B", "a", "b"}) {
+			t.Fatalf("environments must order by byte, got %v", order)
+		}
 	}
 	if created.Secret == "" || created.SecretVersion != 1 || created.SecretPreview != control.SecretPreview(created.Secret) {
 		t.Fatalf("create must return the secret once with version 1, got %#v", created)
 	}
-	if len(created.Environments) != 2 {
-		t.Fatalf("create must return its environments, got %#v", created.Environments)
+	if len(created.Environments) != 2 || created.Environments[0].Name != "production" || created.Environments[1].Name != "staging" {
+		t.Fatalf("create must return its environments by name, as a read does, got %#v", created.Environments)
 	}
 
 	got, err := store.GetApplication(ctx, created.ID)
@@ -73,8 +92,10 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 	if got.Fleet != (control.FleetCounts{}) {
 		t.Fatalf("an application without agents has an empty fleet, got %#v", got.Fleet)
 	}
-	if _, err := store.GetApplication(ctx, "app_missing"); !errors.Is(err, control.ErrNotFound) {
-		t.Fatalf("unknown application: expected ErrNotFound, got %v", err)
+	for _, id := range []string{"app_missing", ""} {
+		if _, err := store.GetApplication(ctx, id); !errors.Is(err, control.ErrNotFound) {
+			t.Fatalf("application %q: expected ErrNotFound, got %v", id, err)
+		}
 	}
 
 	envID := got.Environments[0].ID
@@ -111,6 +132,33 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 	}
 	if _, ok := listedApplication(t, store, tenancy.Scope{}, created.ID); ok {
 		t.Fatal("an empty scope grants no application")
+	}
+}
+
+// ApplicationCreationIsAtomic checks that an application whose initial
+// environments cannot all be stored is refused whole: two environments of one
+// name are a conflict on the environment's name, and nothing is left behind,
+// not even the application's own name.
+func ApplicationCreationIsAtomic(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	name := "Atomic " + control.NewID("app")
+	_, err := store.CreateApplication(ctx, actorID, control.Application{Name: name, Environments: []control.Environment{
+		{Name: "qa", Kind: "test"}, {Name: "qa", Kind: "staging"},
+	}})
+	requireConflict(t, "duplicate initial environments", err, control.ErrEnvironmentNameTaken)
+	apps, err := store.ListApplications(ctx, nil)
+	if err != nil {
+		t.Fatalf("list applications: %v", err)
+	}
+	for _, app := range apps {
+		if app.Name == name {
+			t.Fatalf("the refused application was stored: %#v", app)
+		}
+	}
+	created, err := store.CreateApplication(ctx, actorID, control.Application{Name: name, Environments: []control.Environment{{Name: "qa", Kind: "test"}}})
+	if err != nil || len(created.Environments) != 1 {
+		t.Fatalf("the name must be free after the refusal, got %#v (%v)", created, err)
 	}
 }
 
@@ -242,7 +290,8 @@ func SecretRotation(t *testing.T, store control.Store, actorID string) {
 		t.Fatalf("a read shows the new version and preview, never the secret, got %#v (%v)", read, err)
 	}
 
-	for _, stale := range []int{1, 3} {
+	// Versions are not bounded by the database's int range.
+	for _, stale := range []int64{1, 3, 2147483648, 1 << 40} {
 		_, err = store.RotateApplicationSecret(ctx, actorID, app.ID, stale)
 		requireConflict(t, "stale rotation", err, control.ErrSecretVersionStale)
 	}
@@ -251,34 +300,45 @@ func SecretRotation(t *testing.T, store control.Store, actorID string) {
 	}
 
 	const racers = 8
-	results := make(chan error, racers)
+	type outcome struct {
+		secret control.ApplicationSecret
+		err    error
+	}
+	results := make(chan outcome, racers)
 	var wg sync.WaitGroup
 	for range racers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := store.RotateApplicationSecret(ctx, actorID, app.ID, 2)
-			results <- err
+			secret, err := store.RotateApplicationSecret(ctx, actorID, app.ID, 2)
+			results <- outcome{secret, err}
 		}()
 	}
 	wg.Wait()
 	close(results)
-	won := 0
-	for err := range results {
+	var winners []control.ApplicationSecret
+	for result := range results {
 		switch {
-		case err == nil:
-			won++
-		case errors.Is(err, control.ErrConflict):
-			requireConflict(t, "losing rotation", err, control.ErrSecretVersionStale)
+		case result.err == nil:
+			winners = append(winners, result.secret)
+		case errors.Is(result.err, control.ErrConflict):
+			requireConflict(t, "losing rotation", result.err, control.ErrSecretVersionStale)
 		default:
-			t.Fatalf("unexpected rotation error %v", err)
+			t.Fatalf("unexpected rotation error %v", result.err)
 		}
 	}
-	if won != 1 {
-		t.Fatalf("exactly one of %d rotations on the same version must win, %d did", racers, won)
+	if len(winners) != 1 {
+		t.Fatalf("exactly one of %d rotations on the same version must win, %d did", racers, len(winners))
 	}
-	if read, _ := store.GetApplication(ctx, app.ID); read.SecretVersion != 3 {
-		t.Fatalf("the version must advance once, got %d", read.SecretVersion)
+	winner := winners[0]
+	if read, _ := store.GetApplication(ctx, app.ID); read.SecretVersion != 3 || winner.Version != 3 || read.SecretPreview != winner.Preview {
+		t.Fatalf("the version must advance once to the winner's, got %#v for the winner %#v", read, winner)
+	}
+	if _, err := store.RegisterAgent(ctx, app.ID, winner.Secret, control.Agent{EnvironmentID: envID, Hostname: "winner-1", Version: "1.0.0"}); err != nil {
+		t.Fatalf("the winner's secret must be the stored one: %v", err)
+	}
+	if _, err := store.RegisterAgent(ctx, app.ID, rotated.Secret, control.Agent{EnvironmentID: envID, Hostname: "previous-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
+		t.Fatalf("the secret the race replaced must stop working, got %v", err)
 	}
 }
 
@@ -300,6 +360,9 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	}
 	if _, err := store.ListApplicationSettings(ctx, app.ID, env.ID); err != nil {
 		t.Fatalf("settings of a live application: %v", err)
+	}
+	if _, err := store.GetAgentPolicy(ctx, agent.ID); err != nil {
+		t.Fatalf("policy of a live application's agent: %v", err)
 	}
 	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
@@ -333,6 +396,8 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	notFound("environment settings", err)
 	_, err = store.ResolveApplicationConfig(ctx, app.ID, env.ID)
 	notFound("resolved config", err)
+	_, err = store.GetAgentPolicy(ctx, agent.ID)
+	notFound("agent policy", err)
 	_, err = store.UpdateAgentAlias(ctx, actorID, agent.ID, "alias")
 	notFound("agent alias", err)
 	_, err = store.SetAgentIgnored(ctx, actorID, agent.ID, true)
@@ -354,16 +419,18 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 			t.Fatalf("%s owners of a deleted application: %v (%v)", kind, owners, err)
 		}
 	}
-	for _, query := range []control.AgentQuery{{}, {ApplicationID: app.ID}, {EnvironmentID: env.ID}, {Scope: tenancy.Scope{app.ID}}} {
+	for _, query := range []control.AgentQuery{{ApplicationID: app.ID}, {EnvironmentID: env.ID}, {Scope: tenancy.Scope{app.ID}}} {
 		agents, err := store.ListAgents(ctx, query)
-		if err != nil {
-			t.Fatalf("list agents: %v", err)
+		if err != nil || len(agents) != 0 {
+			t.Fatalf("a deleted application has no agents for %#v, got %#v (%v)", query, agents, err)
 		}
-		for _, listed := range agents {
-			if listed.ID == agent.ID {
-				t.Fatalf("a deleted application's agent was listed for %#v", query)
-			}
-		}
+	}
+	all, err := store.ListAgents(ctx)
+	if err != nil {
+		t.Fatalf("list agents: %v", err)
+	}
+	if slices.ContainsFunc(all, func(listed control.Agent) bool { return listed.ID == agent.ID }) {
+		t.Fatal("a deleted application's agent was listed")
 	}
 
 	reborn, err := store.CreateApplication(ctx, actorID, control.Application{Name: name})
@@ -377,9 +444,11 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 }
 
 // RegistrationRacesEnvironmentDeletion checks that registrations and the
-// deletion of their environment each end cleanly: a registration succeeds or
-// finds the environment gone, a deletion succeeds or is refused for agents,
-// and no agent is left in an environment that was deleted.
+// deletion of their environment end as some serial order of them would: the
+// deletion goes first (it succeeds and every registration finds the
+// environment gone) or it is refused for the agents registered before it
+// (their number is one the registrations reached), and the environment then
+// holds exactly the agents whose registrations reported success.
 func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, actorID string) {
 	t.Helper()
 	ctx := t.Context()
@@ -387,52 +456,90 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
+	const registrations = 3
 	for round := range 8 {
 		env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "race", Kind: "test"})
 		if err != nil {
 			t.Fatalf("round %d: create environment: %v", round, err)
 		}
-		errs := make(chan error, 4)
+		type registration struct {
+			agent control.Agent
+			err   error
+		}
+		results := make(chan registration, registrations)
+		// Everyone starts together, and the deletion is released ahead of the
+		// registrations in every other round, so both serial orders occur.
+		start := make(chan struct{})
 		var wg sync.WaitGroup
-		for range 3 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				_, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "racer", Version: "1.0.0"})
-				if err != nil && !errors.Is(err, control.ErrNotFound) {
-					errs <- err
-				}
-			}()
+		register := func() {
+			defer wg.Done()
+			<-start
+			agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "racer", Version: "1.0.0"})
+			results <- registration{agent, err}
 		}
 		var deleteErr error
-		wg.Add(1)
-		go func() {
+		deleteEnvironment := func() {
 			defer wg.Done()
+			<-start
 			deleteErr = store.DeleteEnvironment(ctx, actorID, app.ID, env.ID)
-		}()
+		}
+		if round%2 == 0 {
+			wg.Add(1)
+			go deleteEnvironment()
+		}
+		for range registrations {
+			wg.Add(1)
+			go register()
+		}
+		if round%2 == 1 {
+			wg.Add(1)
+			go deleteEnvironment()
+		}
+		close(start)
 		wg.Wait()
-		close(errs)
-		for err := range errs {
-			t.Fatalf("round %d: a registration must succeed or find the environment gone, got %v", round, err)
+		close(results)
+		var registered []string
+		for result := range results {
+			switch {
+			case result.err == nil:
+				registered = append(registered, result.agent.ID)
+			case !errors.Is(result.err, control.ErrNotFound):
+				t.Fatalf("round %d: a registration must succeed or find the environment gone, got %v", round, result.err)
+			}
 		}
 		agents, err := store.ListAgents(ctx, control.AgentQuery{EnvironmentID: env.ID})
 		if err != nil {
 			t.Fatalf("round %d: list agents: %v", round, err)
 		}
+		stored := make([]string, 0, len(agents))
+		for _, agent := range agents {
+			stored = append(stored, agent.ID)
+		}
+		slices.Sort(registered)
+		slices.Sort(stored)
 		switch {
 		case deleteErr == nil:
-			if len(agents) != 0 {
-				t.Fatalf("round %d: %d agents remain in a deleted environment", round, len(agents))
+			if len(registered) != 0 || len(stored) != 0 {
+				t.Fatalf("round %d: the deletion succeeded, yet registrations %v succeeded and agents %v remain", round, registered, stored)
 			}
 		case errors.Is(deleteErr, control.ErrConflict):
-			if len(agents) == 0 {
-				t.Fatalf("round %d: the deletion was refused for agents but none are registered", round)
+			var conflict control.ConflictError
+			if !errors.As(deleteErr, &conflict) || conflict.Field != "" || len(registered) == 0 {
+				t.Fatalf("round %d: the deletion was refused as %#v with %d successful registrations", round, deleteErr, len(registered))
 			}
-			ids := make([]string, 0, len(agents))
-			for _, agent := range agents {
-				ids = append(ids, agent.ID)
+			if !slices.Equal(registered, stored) {
+				t.Fatalf("round %d: registrations %v succeeded but the environment holds %v", round, registered, stored)
 			}
-			if _, err := store.DeleteAgents(ctx, actorID, ids); err != nil {
+			// The deletion saw the agents registered before it: at least one,
+			// at most all of them.
+			reached := false
+			for n := 1; n <= len(registered); n++ {
+				reached = reached || conflict == control.ErrEnvironmentInUse(n)
+			}
+			if !reached {
+				t.Fatalf("round %d: the refusal %#v names a count no serial order reaches (%d registered)", round, conflict, len(registered))
+			}
+			if _, err := store.DeleteAgents(ctx, actorID, stored); err != nil {
 				t.Fatalf("round %d: clear agents: %v", round, err)
 			}
 			if err := store.DeleteEnvironment(ctx, actorID, app.ID, env.ID); err != nil {
@@ -441,6 +548,87 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 		default:
 			t.Fatalf("round %d: unexpected deletion error %v", round, deleteErr)
 		}
+	}
+}
+
+// DeletedApplicationKeepsInventory checks that a deleted application's
+// dependencies and baseline findings are not served by any read, in the
+// application's own or in an unrestricted one, but stay until a cleanup
+// removes them, which counts them. It cleans up unrestricted, so the store
+// must belong to this test alone.
+func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Inventory " + control.NewID("app"), Environments: []control.Environment{{Name: "production", Kind: "production"}}})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+	env := app.Environments[0]
+	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "inventory-1", Version: "1.0.0"})
+	if err != nil {
+		t.Fatalf("register agent: %v", err)
+	}
+	if _, err := store.IngestDependency(ctx, control.Dependency{ApplicationID: app.ID, AgentID: agent.ID, Name: "log4j-core", Version: "2.14.0", Ecosystem: "maven"}); err != nil {
+		t.Fatalf("ingest dependency: %v", err)
+	}
+	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+		ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID,
+		CheckID: "jvm.debug", Title: "Debug port open", Severity: "high", Status: "failed", Resource: "jvm",
+	}); err != nil {
+		t.Fatalf("ingest baseline finding: %v", err)
+	}
+	served := func() (dependencies int, summarized int, findings int) {
+		t.Helper()
+		for _, applicationID := range []string{"", app.ID} {
+			listed, err := store.ListDependencies(ctx, control.DependencyQuery{ApplicationID: applicationID})
+			if err != nil {
+				t.Fatalf("list dependencies: %v", err)
+			}
+			dependencies += len(listed)
+			summary, err := store.DependencySummary(ctx, control.DependencyQuery{ApplicationID: applicationID})
+			if err != nil {
+				t.Fatalf("dependency summary: %v", err)
+			}
+			summarized += summary.DependencyCount
+			baselines, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: applicationID})
+			if err != nil {
+				t.Fatalf("list baseline findings: %v", err)
+			}
+			findings += len(baselines)
+		}
+		return dependencies, summarized, findings
+	}
+	if dependencies, summarized, findings := served(); dependencies != 2 || summarized != 2 || findings != 2 {
+		t.Fatalf("a live application's inventory must be served, got %d dependencies, %d summarized, %d findings", dependencies, summarized, findings)
+	}
+
+	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
+		t.Fatalf("delete application: %v", err)
+	}
+	if dependencies, summarized, findings := served(); dependencies != 0 || summarized != 0 || findings != 0 {
+		t.Fatalf("a deleted application's inventory must not be served, got %d dependencies, %d summarized, %d findings", dependencies, summarized, findings)
+	}
+
+	cleanup := control.MaintenanceCleanupRequest{
+		Before:                  time.Now().Add(time.Hour),
+		DryRun:                  true,
+		IncludeDependencies:     true,
+		IncludeBaselineFindings: true,
+	}
+	report, err := store.MaintenanceCleanup(ctx, actorID, cleanup)
+	if err != nil {
+		t.Fatalf("cleanup preview: %v", err)
+	}
+	if report.Counts["dependencies"] != 1 || report.Counts["baseline_findings"] != 1 {
+		t.Fatalf("the inventory must stay until a cleanup removes it, the preview counts %v", report.Counts)
+	}
+	cleanup.DryRun, cleanup.Confirmation = false, "CLEAR_OPERATIONAL_DATA"
+	if _, err := store.MaintenanceCleanup(ctx, actorID, cleanup); err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	cleanup.DryRun = true
+	if report, err = store.MaintenanceCleanup(ctx, actorID, cleanup); err != nil || report.Counts["dependencies"] != 0 || report.Counts["baseline_findings"] != 0 {
+		t.Fatalf("a cleanup must remove the inventory, the next preview counts %v (%v)", report.Counts, err)
 	}
 }
 

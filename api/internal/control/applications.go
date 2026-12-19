@@ -1,7 +1,9 @@
 package control
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -31,7 +33,7 @@ type EnvironmentPatch struct {
 type ApplicationSecret struct {
 	Secret  string
 	Preview string
-	Version int
+	Version int64
 }
 
 // Environment kinds. Anything else a row holds (the retired "custom", a
@@ -61,12 +63,24 @@ func NormalizeEnvironmentKind(stored string) string {
 	return EnvironmentKindOther
 }
 
-// SecretPreview is the tail of a secret, enough to recognise it.
+const secretPreviewTail = 8
+
+// SecretPreview is the tail of a secret, enough to recognise it. A secret is
+// never shown beyond its last half: one shorter than twice the tail (an
+// operator-chosen bootstrap secret) is masked whole.
 func SecretPreview(secret string) string {
-	if len(secret) <= 8 {
-		return secret
+	if len(secret) < 2*secretPreviewTail {
+		return strings.Repeat("*", secretPreviewTail)
 	}
-	return secret[len(secret)-8:]
+	return secret[len(secret)-secretPreviewTail:]
+}
+
+// SortEnvironments puts environments in the order every read and every
+// create response shows them: by name.
+func SortEnvironments(environments []Environment) {
+	slices.SortFunc(environments, func(a, b Environment) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID))
+	})
 }
 
 // ErrSecretVersionStale answers a rotation that read an older secret version

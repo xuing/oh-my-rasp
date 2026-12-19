@@ -50,3 +50,13 @@ func TestPostgresStoreDefaultsAgentRuntime(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.AgentRegistrationDefaults(t, store, adminID)
 }
+
+func TestPostgresStoreCreatesApplicationsAtomically(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ApplicationCreationIsAtomic(t, store, adminID)
+}
+
+func TestPostgresStoreKeepsADeletedApplicationsInventoryUntilCleanup(t *testing.T) {
+	store, adminID := openScratchStore(t)
+	storetest.DeletedApplicationKeepsInventory(t, store, adminID)
+}

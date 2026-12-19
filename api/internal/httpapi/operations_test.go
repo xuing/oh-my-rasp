@@ -343,12 +343,16 @@ const (
 	inScope = iota
 	hiddenRead
 	refusedWrite
+	// succeeds is inScope for an operation that is implemented: it must
+	// answer 200 and not merely get past authorization.
+	succeeds
 )
 
 // Each resolver kind hides another application's resource from a read with
 // 404 and refuses a write with 403 and an access.denied audit entry. In
 // scope, the request passes authorization and reaches the operation: it
-// answers anything but 403 or 404 (501 while its slice has not landed).
+// answers anything but 403 or 404 (501 while its slice has not landed); an
+// operation that has landed must answer 200 (succeeds).
 func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 	f := newScopeFixture(t)
 	for _, tc := range []struct {
@@ -361,7 +365,7 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 	}{
 		{"application path read", "GetApplication", http.MethodGet, "/api/v1/applications/" + f.app, nil, hiddenRead},
 		{"application path write", "UpdateApplication", http.MethodPatch, "/api/v1/applications/" + f.app, map[string]any{}, refusedWrite},
-		{"own application", "GetApplication", http.MethodGet, "/api/v1/applications/app_default", nil, inScope},
+		{"own application", "GetApplication", http.MethodGet, "/api/v1/applications/app_default", nil, succeeds},
 		{"application body write", "CreateAlertRule", http.MethodPost, "/api/v1/alert-rules", map[string]any{"application_id": f.app}, refusedWrite},
 		{"organization policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Global"}, refusedWrite},
 		{"own application policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Mine", "application_id": "app_default"}, inScope},
@@ -393,8 +397,8 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"environment delete in another application", "DeleteEnvironment", http.MethodDelete, "/api/v1/applications/" + f.app + "/environments/" + f.env, nil, refusedWrite},
 		{"environment of another application under an own path", "DeleteEnvironment", http.MethodDelete, "/api/v1/applications/app_default/environments/" + f.env, nil, hiddenRead},
 		{"secret rotation of another application", "RotateApplicationSecret", http.MethodPost, "/api/v1/applications/" + f.app + "/secret/rotate", map[string]any{"expected_secret_version": 1}, refusedWrite},
-		{"own environment update", "UpdateEnvironment", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"kind": "staging"}, inScope},
-		{"own secret rotation", "RotateApplicationSecret", http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{"expected_secret_version": 1}, inScope},
+		{"own environment update", "UpdateEnvironment", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"kind": "staging"}, succeeds},
+		{"own secret rotation", "RotateApplicationSecret", http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{"expected_secret_version": 1}, succeeds},
 		{"assignment to another application", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "application", "application_id": f.app}}, refusedWrite},
 		{"assignment to the organization", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "organization"}}, refusedWrite},
 		{"assignment preview reads", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"scope": map[string]any{"kind": "environment", "application_id": f.app, "environment_id": f.env}}, hiddenRead},
@@ -421,6 +425,10 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 			case inScope:
 				if rec.Code == http.StatusForbidden || rec.Code == http.StatusNotFound {
 					t.Fatalf("expected the request to pass authorization, got %d: %s", rec.Code, rec.Body.String())
+				}
+			case succeeds:
+				if rec.Code != http.StatusOK {
+					t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 				}
 			case hiddenRead:
 				assertErrorBody(t, rec, http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})

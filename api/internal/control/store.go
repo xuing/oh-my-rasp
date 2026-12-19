@@ -20,7 +20,7 @@ type Store interface {
 	CreateApplication(ctx context.Context, actorID string, input Application) (Application, error)
 	UpdateApplication(ctx context.Context, actorID string, appID string, patch ApplicationPatch) (Application, error)
 	DeleteApplication(ctx context.Context, actorID string, appID string) error
-	RotateApplicationSecret(ctx context.Context, actorID string, appID string, expectedVersion int) (ApplicationSecret, error)
+	RotateApplicationSecret(ctx context.Context, actorID string, appID string, expectedVersion int64) (ApplicationSecret, error)
 	CreateEnvironment(ctx context.Context, actorID string, appID string, input Environment) (Environment, error)
 	UpdateEnvironment(ctx context.Context, actorID string, appID string, envID string, patch EnvironmentPatch) (Environment, error)
 	DeleteEnvironment(ctx context.Context, actorID string, appID string, envID string) error

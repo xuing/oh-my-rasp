@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
@@ -281,5 +284,29 @@ func decode(t *testing.T, body []byte, into *map[string]any) {
 	t.Helper()
 	if err := json.Unmarshal(body, into); err != nil {
 		t.Fatalf("decode response: %v; body=%s", err, body)
+	}
+}
+
+// A bootstrap secret an operator chose too short to show a tail of is never
+// disclosed through the preview, whoever reads it.
+func TestShortBootstrapSecretIsNotDisclosedToAViewer(t *testing.T) {
+	const secret = "demo1234"
+	now := func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }
+	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+		AdminEmail:        "admin@ohmyrasp.local",
+		AdminPassword:     "change-me",
+		ApplicationSecret: secret,
+	})
+	client := newTestClientWithServer(t, NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil))))
+	_, token := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
+
+	for _, path := range []string{"/api/v1/applications", "/api/v1/applications/app_default"} {
+		rec := client.raw(t, http.MethodGet, path, token, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: expected 200, got %d: %s", path, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), secret) || strings.Contains(rec.Body.String(), secret[4:]) {
+			t.Fatalf("GET %s discloses the secret: %s", path, rec.Body.String())
+		}
 	}
 }

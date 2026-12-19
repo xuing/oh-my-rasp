@@ -14,20 +14,54 @@ import (
 )
 
 // liveApplicationOf restricts a query on a table that carries application_id
-// to applications that are not deleted. A deleted application's rows stay in
-// the tables, but nothing serves them, as in the memory store.
-func liveApplicationOf(table string) string {
-	return "EXISTS (SELECT 1 FROM applications live WHERE live.id = " + table + ".application_id AND live.deleted_at IS NULL)"
+// to applications of the store's organization that are not deleted; the
+// organization id is the query's parameter number organizationArg. A deleted
+// application's rows stay in the tables, but nothing serves them, as in the
+// memory store.
+func liveApplicationOf(table string, organizationArg int) string {
+	return fmt.Sprintf("EXISTS (SELECT 1 FROM applications live WHERE live.id = %s.application_id AND live.organization_id = $%d AND live.deleted_at IS NULL)", table, organizationArg)
+}
+
+// lockOrganization is the first lock of every writer that affects the scope
+// of a policy assignment (organization, then application, then environment),
+// so that two of them never wait on each other in opposite orders.
+func (s *Store) lockOrganization(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, s.organizationID)
+	return err
 }
 
 func (s *Store) ListApplications(ctx context.Context, scope tenancy.Scope) ([]control.Application, error) {
-	return s.readApplications(ctx, s.db, scope, "")
+	return s.readApplicationsSnapshot(ctx, scope, "")
 }
 
 func (s *Store) GetApplication(ctx context.Context, appID string) (control.Application, error) {
-	return s.readApplication(ctx, s.db, appID)
+	if appID == "" {
+		return control.Application{}, control.ErrNotFound
+	}
+	apps, err := s.readApplicationsSnapshot(ctx, nil, appID)
+	if err != nil {
+		return control.Application{}, err
+	}
+	if len(apps) == 0 {
+		return control.Application{}, control.ErrNotFound
+	}
+	return apps[0], nil
 }
 
+// readApplicationsSnapshot reads applications, their fleet counts and their
+// environments in one repeatable-read transaction, so the answer is a state
+// the database was in even while agents and environments change meanwhile.
+func (s *Store) readApplicationsSnapshot(ctx context.Context, scope tenancy.Scope, appID string) ([]control.Application, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer rollback(tx)
+	return s.readApplications(ctx, tx, scope, appID)
+}
+
+// readApplication reads one application inside the writer's own transaction,
+// which holds its row.
 func (s *Store) readApplication(ctx context.Context, q queryer, appID string) (control.Application, error) {
 	apps, err := s.readApplications(ctx, q, nil, appID)
 	if err != nil {
@@ -83,7 +117,7 @@ func (s *Store) readApplications(ctx context.Context, q queryer, scope tenancy.S
 		SELECT id, application_id, name, kind, created_at
 		FROM environments
 		WHERE application_id = ANY($1::text[])
-		ORDER BY name, id
+		ORDER BY name COLLATE "C", id
 	`, ids)
 	if err != nil {
 		return nil, err
@@ -156,6 +190,7 @@ func (s *Store) CreateApplication(ctx context.Context, actorID string, input con
 	if err := tx.Commit(); err != nil {
 		return control.Application{}, err
 	}
+	control.SortEnvironments(app.Environments)
 	app.Secret = secret
 	return app, nil
 }
@@ -201,7 +236,7 @@ func (s *Store) UpdateApplication(ctx context.Context, actorID string, appID str
 
 // RotateApplicationSecret replaces the secret and bumps its version in one
 // statement that applies only to the version the caller read.
-func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, appID string, expectedVersion int) (control.ApplicationSecret, error) {
+func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, appID string, expectedVersion int64) (control.ApplicationSecret, error) {
 	secret := control.NewSecret()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -209,7 +244,7 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, app
 	}
 	defer rollback(tx)
 	var name string
-	var version int
+	var version int64
 	err = tx.QueryRowContext(ctx, `
 		UPDATE applications
 		SET secret_hash = $1, secret_preview = $2, secret_version = secret_version + 1, updated_at = $3
@@ -249,7 +284,7 @@ func (s *Store) DeleteApplication(ctx context.Context, actorID string, appID str
 		return err
 	}
 	defer rollback(tx)
-	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, s.organizationID); err != nil {
+	if err := s.lockOrganization(ctx, tx); err != nil {
 		return err
 	}
 	var name string
@@ -368,20 +403,26 @@ func (s *Store) UpdateEnvironment(ctx context.Context, actorID string, appID str
 	return env, nil
 }
 
-// DeleteEnvironment holds the application row FOR UPDATE, which registrations
-// (FOR SHARE) wait on, so the agent count it checks cannot grow before the
-// environment is gone. Settings of the environment go with it by cascade.
+// DeleteEnvironment locks the organization, then the application row FOR
+// UPDATE, which registrations (FOR SHARE) wait on, so the agent count it
+// checks cannot grow before the environment is gone, and then the environment
+// itself. What it validated stays true until it commits: an assignment holding
+// the organization row has finished first. Settings of the environment go with
+// it by cascade.
 func (s *Store) DeleteEnvironment(ctx context.Context, actorID string, appID string, envID string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer rollback(tx)
+	if err := s.lockOrganization(ctx, tx); err != nil {
+		return err
+	}
 	if err := s.lockLiveApplication(ctx, tx, appID, "UPDATE"); err != nil {
 		return err
 	}
 	var name string
-	if err := tx.QueryRowContext(ctx, `SELECT name FROM environments WHERE id = $1 AND application_id = $2`, envID, appID).Scan(&name); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT name FROM environments WHERE id = $1 AND application_id = $2 FOR UPDATE`, envID, appID).Scan(&name); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.ErrNotFound
 		}

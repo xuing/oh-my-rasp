@@ -97,3 +97,19 @@ func TestApplicationValidatorsReportEveryConstraintAtItsPointer(t *testing.T) {
 		t.Fatalf("duplicate initial environments must be a conflict, got %v", err)
 	}
 }
+
+// A preview shows at most the last half of a secret.
+func TestSecretPreviewNeverShowsMoreThanTheLastHalf(t *testing.T) {
+	for _, tc := range []struct{ secret, want string }{
+		{"", "********"},
+		{"demo1234", "********"},
+		{"dev-app-secret", "********"},
+		{"0123456789abcde", "********"},
+		{"0123456789abcdef", "89abcdef"},
+		{"00112233445566778899aabbccddeeff", "ccddeeff"},
+	} {
+		if got := SecretPreview(tc.secret); got != tc.want {
+			t.Errorf("SecretPreview(%q) = %q, want %q", tc.secret, got, tc.want)
+		}
+	}
+}

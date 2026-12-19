@@ -42,12 +42,7 @@ func (s *MemoryStore) applicationViewLocked(app Application) Application {
 			app.Environments = append(app.Environments, env)
 		}
 	}
-	sort.Slice(app.Environments, func(i, j int) bool {
-		if app.Environments[i].Name != app.Environments[j].Name {
-			return app.Environments[i].Name < app.Environments[j].Name
-		}
-		return app.Environments[i].ID < app.Environments[j].ID
-	})
+	SortEnvironments(app.Environments)
 	now := s.now().UTC()
 	for _, agent := range s.agents {
 		if agent.ApplicationID != app.ID || !agent.IgnoredAt.IsZero() {
@@ -69,6 +64,14 @@ func (s *MemoryStore) CreateApplication(_ context.Context, actorID string, input
 	defer s.mu.Unlock()
 	if s.applicationNameTakenLocked(input.Name, "") {
 		return Application{}, ErrApplicationNameTaken
+	}
+	// Refuse before the first write, as the database's transaction does.
+	named := make(map[string]bool, len(input.Environments))
+	for _, env := range input.Environments {
+		if named[env.Name] {
+			return Application{}, ErrEnvironmentNameTaken
+		}
+		named[env.Name] = true
 	}
 	environments := input.Environments
 	input.Environments = nil
@@ -117,6 +120,14 @@ func (s *MemoryStore) UpdateApplication(_ context.Context, actorID string, appID
 	return s.applicationViewLocked(app), nil
 }
 
+// liveApplicationLocked reports whether the application is not deleted.
+// Inventory outlives its application until a cleanup removes it, but nothing
+// serves it meanwhile.
+func (s *MemoryStore) liveApplicationLocked(appID string) bool {
+	_, ok := s.applications[appID]
+	return ok
+}
+
 func (s *MemoryStore) applicationNameTakenLocked(name string, exceptID string) bool {
 	for id, existing := range s.applications {
 		if id != exceptID && existing.Name == name {
@@ -126,7 +137,7 @@ func (s *MemoryStore) applicationNameTakenLocked(name string, exceptID string) b
 	return false
 }
 
-func (s *MemoryStore) RotateApplicationSecret(_ context.Context, actorID string, appID string, expectedVersion int) (ApplicationSecret, error) {
+func (s *MemoryStore) RotateApplicationSecret(_ context.Context, actorID string, appID string, expectedVersion int64) (ApplicationSecret, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	app, ok := s.applications[appID]
@@ -163,16 +174,6 @@ func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID
 	for id, agent := range s.agents {
 		if agent.ApplicationID == appID {
 			delete(s.agents, id)
-		}
-	}
-	for id, dependency := range s.dependencies {
-		if dependency.ApplicationID == appID {
-			delete(s.dependencies, id)
-		}
-	}
-	for id, finding := range s.baselineFindings {
-		if finding.ApplicationID == appID {
-			delete(s.baselineFindings, id)
 		}
 	}
 	for id, setting := range s.applicationSettings {

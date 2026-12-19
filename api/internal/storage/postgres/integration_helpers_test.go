@@ -33,6 +33,19 @@ func openSeededStore(t *testing.T) (*Store, string) {
 	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
+	return seedStore(t, db)
+}
+
+// openScratchStore is openSeededStore on a schema of its own, for tests that
+// lock whole tables or need an installation no other test writes to.
+func openScratchStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	return seedStore(t, openScratchDB(t))
+}
+
+func seedStore(t *testing.T, db *sql.DB) (*Store, string) {
+	t.Helper()
+	ctx := t.Context()
 	store := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)

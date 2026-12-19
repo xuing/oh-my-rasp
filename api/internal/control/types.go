@@ -55,7 +55,7 @@ type Application struct {
 	Description   string        `json:"description"`
 	Secret        string        `json:"secret,omitempty"`
 	SecretPreview string        `json:"secret_preview"`
-	SecretVersion int           `json:"secret_version"`
+	SecretVersion int64         `json:"secret_version"`
 	CreatedAt     time.Time     `json:"created_at"`
 	PolicyID      string        `json:"policy_id,omitempty"`
 	PolicyVersion int           `json:"policy_version,omitempty"`

@@ -65,7 +65,7 @@ func (s *MemoryStore) ListDependencies(_ context.Context, query DependencyQuery)
 	defer s.mu.RUnlock()
 	dependencies := make([]Dependency, 0, len(s.dependencies))
 	for _, dep := range s.dependencies {
-		if DependencyMatchesQuery(dep, query) {
+		if s.liveApplicationLocked(dep.ApplicationID) && DependencyMatchesQuery(dep, query) {
 			dependencies = append(dependencies, dep)
 		}
 	}
@@ -85,7 +85,7 @@ func (s *MemoryStore) DependencySummary(_ context.Context, queries ...Dependency
 		VulnerabilitiesBySeverity: map[string]int{},
 	}
 	for _, dep := range s.dependencies {
-		if !query.Scope.Matches(dep.ApplicationID, query.ApplicationID) {
+		if !s.liveApplicationLocked(dep.ApplicationID) || !query.Scope.Matches(dep.ApplicationID, query.ApplicationID) {
 			continue
 		}
 		if query.AgentID != "" && dep.AgentID != query.AgentID {
@@ -145,7 +145,7 @@ func (s *MemoryStore) ListBaselineFindings(_ context.Context, query BaselineFind
 	defer s.mu.RUnlock()
 	findings := make([]BaselineFinding, 0, len(s.baselineFindings))
 	for _, finding := range s.baselineFindings {
-		if BaselineFindingMatchesQuery(finding, query) {
+		if s.liveApplicationLocked(finding.ApplicationID) && BaselineFindingMatchesQuery(finding, query) {
 			findings = append(findings, finding)
 		}
 	}
