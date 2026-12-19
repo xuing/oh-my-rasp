@@ -51,7 +51,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 	now := time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)
 	target := "security-operations"
 
-	login := PostApiV1AuthLogin200JSONResponse{
+	login := Login200JSONResponse{
 		Session: Session{
 			Token:     "sess_contract",
 			UserId:    "usr_contract",
@@ -69,18 +69,18 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 	if login.Session.UserId != login.User.Id || !login.User.Roles[0].Valid() {
 		t.Fatalf("unexpected login contract: %#v", login)
 	}
-	me := GetApiV1Me200JSONResponse{User: login.User}
+	me := GetMe200JSONResponse{User: login.User}
 	if me.User.Email != "admin@example.test" {
 		t.Fatalf("unexpected me contract: %#v", me)
 	}
 
 	description := "PCI scoped service"
-	appCreate := PostApiV1ApplicationsJSONRequestBody{
+	appCreate := CreateApplicationJSONRequestBody{
 		Name:        "Payments API",
 		Description: &description,
 	}
 	appSecret := "app_secret_contract"
-	appResponse := PostApiV1Applications201JSONResponse{
+	appResponse := CreateApplication201JSONResponse{
 		Id:             "app_contract",
 		Name:           appCreate.Name,
 		Description:    *appCreate.Description,
@@ -92,7 +92,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		t.Fatalf("unexpected application contract: %#v", appResponse)
 	}
 	rotatedAppSecret := "rotated_app_secret_contract"
-	rotatedApp := PostApiV1ApplicationsAppIDSecretRotate200JSONResponse{
+	rotatedApp := RotateApplicationSecret200JSONResponse{
 		Id:             appResponse.Id,
 		Name:           appResponse.Name,
 		Description:    appResponse.Description,
@@ -105,11 +105,11 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 	}
 
 	environmentKind := "staging"
-	environmentCreate := PostApiV1ApplicationsAppIDEnvironmentsJSONRequestBody{
+	environmentCreate := CreateEnvironmentJSONRequestBody{
 		Name: "staging",
 		Kind: &environmentKind,
 	}
-	environmentResponse := PostApiV1ApplicationsAppIDEnvironments201JSONResponse{
+	environmentResponse := CreateEnvironment201JSONResponse{
 		Id:            "env_contract",
 		ApplicationId: "app_contract",
 		Name:          environmentCreate.Name,
@@ -121,13 +121,13 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 	}
 
 	runtime := "java"
-	agentCreate := PostApiV1AgentsRegisterJSONRequestBody{
+	agentCreate := RegisterAgentJSONRequestBody{
 		EnvironmentId: "env_contract",
 		Hostname:      "payments-1",
 		Runtime:       &runtime,
 		Version:       "1.0.0",
 	}
-	agentResponse := PostApiV1AgentsRegister201JSONResponse{
+	agentResponse := RegisterAgent201JSONResponse{
 		Id:            "agt_contract",
 		ApplicationId: "app_contract",
 		EnvironmentId: agentCreate.EnvironmentId,
@@ -137,10 +137,10 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		Status:        "online",
 		LastSeenAt:    now,
 	}
-	heartbeat := PostApiV1AgentsAgentIDHeartbeatJSONRequestBody{Status: "online"}
-	heartbeatParams := PostApiV1AgentsAgentIDHeartbeatParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
-	heartbeatResponse := PostApiV1AgentsAgentIDHeartbeat200JSONResponse(agentResponse)
-	policyPullParams := GetApiV1AgentsAgentIDPolicyParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
+	heartbeat := HeartbeatAgentJSONRequestBody{Status: "online"}
+	heartbeatParams := HeartbeatAgentParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
+	heartbeatResponse := HeartbeatAgent200JSONResponse(agentResponse)
+	policyPullParams := GetAgentPolicyParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
 	if heartbeat.Status != heartbeatResponse.Status || heartbeatParams.XOhMyRaspAppID != agentResponse.ApplicationId || policyPullParams.XOhMyRaspAppSecret == "" {
 		t.Fatalf("unexpected Agent operation contract: %#v %#v %#v", heartbeat, heartbeatParams, policyPullParams)
 	}
@@ -162,14 +162,14 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 	if !(*rule.Action).Valid() {
 		t.Fatalf("expected generated rule action enum to be valid")
 	}
-	policyCreate := PostApiV1PoliciesJSONRequestBody{Name: "Default Web Protection"}
-	policyVersion := PostApiV1PoliciesPolicyIDVersionsJSONRequestBody{Rules: []RuleInput{rule}}
-	policyRulesUpdate := PutApiV1PoliciesPolicyIDVersionsVersionRulesJSONRequestBody{Rules: []RuleInput{rule}}
-	ruleValidation := PostApiV1PoliciesValidate200JSONResponse{Valid: true, Errors: []string{}}
-	ruleTest := PostApiV1PoliciesTest200JSONResponse{Matched: true, Action: string(action), Algorithm: algorithm, Confidence: 80}
+	policyCreate := CreatePolicyJSONRequestBody{Name: "Default Web Protection"}
+	policyVersion := CreatePolicyVersionJSONRequestBody{Rules: []RuleInput{rule}}
+	policyRulesUpdate := UpdatePolicyVersionRulesJSONRequestBody{Rules: []RuleInput{rule}}
+	ruleValidation := ValidatePolicyRules200JSONResponse{Valid: true, Errors: []string{}}
+	ruleTest := TestPolicyRule200JSONResponse{Matched: true, Action: string(action), Algorithm: algorithm, Confidence: 80}
 	rolloutApplication := "app_contract"
-	rollout := PostApiV1PoliciesPolicyIDRolloutJSONRequestBody{Version: 1, CanaryPercent: 25, ApplicationId: &rolloutApplication}
-	policyResponse := PostApiV1PoliciesPolicyIDVersions201JSONResponse{
+	rollout := RolloutPolicyJSONRequestBody{Version: 1, CanaryPercent: 25, ApplicationId: &rolloutApplication}
+	policyResponse := CreatePolicyVersion201JSONResponse{
 		Id:          "pol_contract",
 		Name:        policyCreate.Name,
 		Description: "",
@@ -190,8 +190,8 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 
 	eventHook := "sql"
 	attrs := map[string]interface{}{"path": "/checkout"}
-	reportParams := PostApiV1EventsAttackParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
-	eventCreate := PostApiV1EventsAttackJSONRequestBody{
+	reportParams := IngestAttackEventParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
+	eventCreate := IngestAttackEventJSONRequestBody{
 		ApplicationId: "app_contract",
 		EnvironmentId: "env_contract",
 		AgentId:       "agt_contract",
@@ -201,7 +201,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		Message:       "SQL injection probe detected",
 		Attributes:    &attrs,
 	}
-	eventResponse := PostApiV1EventsAttack202JSONResponse{
+	eventResponse := IngestAttackEvent202JSONResponse{
 		Id:            "evt_contract",
 		Type:          SecurityEventTypeAttack,
 		ApplicationId: eventCreate.ApplicationId,
@@ -221,7 +221,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		t.Fatalf("unexpected event report params: %#v", reportParams)
 	}
 	eventLimit := EventLimit(50)
-	eventQueryParams := GetApiV1EventsAttackParams{
+	eventQueryParams := ListAttackEventsParams{
 		ApplicationId:  &eventCreate.ApplicationId,
 		EnvironmentId:  &eventCreate.EnvironmentId,
 		AgentId:        &eventCreate.AgentId,
@@ -234,19 +234,19 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 	if eventQueryParams.ApplicationId == nil || eventQueryParams.Limit == nil || *eventQueryParams.Limit != eventLimit {
 		t.Fatalf("unexpected event query params: %#v", eventQueryParams)
 	}
-	recycleType := GetApiV1EventsRecycleBinParamsTypeAttack
-	recycleQueryParams := GetApiV1EventsRecycleBinParams{
+	recycleType := ListDeletedEventsParamsTypeAttack
+	recycleQueryParams := ListDeletedEventsParams{
 		Type:          &recycleType,
 		ApplicationId: &eventCreate.ApplicationId,
 		Limit:         &eventLimit,
 	}
 	recycleAction := EventRecycleBinAction{Ids: []string{eventResponse.Id}}
-	recycleReport := PostApiV1EventsRecycleBinDelete200JSONResponse{
+	recycleReport := DeleteEvents200JSONResponse{
 		Ids:   recycleAction.Ids,
 		Count: 1,
 	}
 	deletedBy := "usr_contract"
-	recycledEvent := GetApiV1EventsRecycleBin200JSONResponse{
+	recycledEvent := ListDeletedEvents200JSONResponse{
 		Items: []SecurityEvent{{
 			Id:            eventResponse.Id,
 			Type:          SecurityEventTypeAttack,
@@ -273,8 +273,8 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		Id:       "CVE-2021-45046",
 		Severity: DependencyVulnerabilitySeverityHigh,
 	}}
-	dependencyParams := PostApiV1DependenciesParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
-	dependencyCreate := PostApiV1DependenciesJSONRequestBody{
+	dependencyParams := IngestDependencyParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
+	dependencyCreate := IngestDependencyJSONRequestBody{
 		ApplicationId:   "app_contract",
 		AgentId:         &dependencyAgent,
 		Name:            "log4j-core",
@@ -285,7 +285,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		Vulnerabilities: &dependencyVulnerabilities,
 		ObservedAt:      &now,
 	}
-	dependencyResponse := PostApiV1Dependencies202JSONResponse{
+	dependencyResponse := IngestDependency202JSONResponse{
 		Id:              "dep_contract",
 		ApplicationId:   dependencyCreate.ApplicationId,
 		AgentId:         dependencyAgent,
@@ -304,8 +304,8 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		t.Fatalf("unexpected dependency report params: %#v", dependencyParams)
 	}
 	dependencyLimit := DependencyLimit(25)
-	vulnerabilitySeverity := GetApiV1DependenciesParamsVulnerabilitySeverityHigh
-	dependencyQueryParams := GetApiV1DependenciesParams{
+	vulnerabilitySeverity := ListDependenciesParamsVulnerabilitySeverityHigh
+	dependencyQueryParams := ListDependenciesParams{
 		ApplicationId:         &dependencyCreate.ApplicationId,
 		AgentId:               dependencyCreate.AgentId,
 		Name:                  &dependencyCreate.Name,
@@ -323,8 +323,8 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 	baselineResource := "contract-agent"
 	baselineRemediation := "Enable explicit runtime hardening before rollout."
 	baselineAttributes := map[string]interface{}{"runtime": "java"}
-	baselineParams := PostApiV1BaselineFindingsParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
-	baselineCreate := PostApiV1BaselineFindingsJSONRequestBody{
+	baselineParams := IngestBaselineFindingParams{XOhMyRaspAppID: "app_contract", XOhMyRaspAppSecret: "app_secret_contract"}
+	baselineCreate := IngestBaselineFindingJSONRequestBody{
 		ApplicationId: "app_contract",
 		EnvironmentId: "env_contract",
 		AgentId:       dependencyAgent,
@@ -338,7 +338,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		Attributes:    &baselineAttributes,
 		ObservedAt:    &now,
 	}
-	baselineResponse := PostApiV1BaselineFindings202JSONResponse{
+	baselineResponse := IngestBaselineFinding202JSONResponse{
 		Id:            "bsl_contract",
 		ApplicationId: baselineCreate.ApplicationId,
 		EnvironmentId: baselineCreate.EnvironmentId,
@@ -360,9 +360,9 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		t.Fatalf("unexpected baseline report params: %#v", baselineParams)
 	}
 	baselineLimit := BaselineLimit(25)
-	baselineSeverity := GetApiV1BaselineFindingsParamsSeverityMedium
-	baselineStatus := GetApiV1BaselineFindingsParamsStatusWarning
-	baselineQueryParams := GetApiV1BaselineFindingsParams{
+	baselineSeverity := ListBaselineFindingsParamsSeverityMedium
+	baselineStatus := ListBaselineFindingsParamsStatusWarning
+	baselineQueryParams := ListBaselineFindingsParams{
 		ApplicationId:  &baselineCreate.ApplicationId,
 		EnvironmentId:  &baselineCreate.EnvironmentId,
 		AgentId:        &baselineCreate.AgentId,
@@ -377,7 +377,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		t.Fatalf("unexpected baseline query params: %#v", baselineQueryParams)
 	}
 
-	overview := GetApiV1AnalyticsOverview200JSONResponse{
+	overview := GetOverviewAnalytics200JSONResponse{
 		ApplicationCount: 1,
 		AgentCount:       1,
 		OnlineAgents:     1,
@@ -386,7 +386,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		EventsBySeverity: map[string]int{"critical": 1},
 	}
 	editionNote := "Open-source self-hosted deployments do not require a license key."
-	edition := GetApiV1SystemEdition200JSONResponse{
+	edition := GetSystemEdition200JSONResponse{
 		Edition:            OssSelfHosted,
 		DisplayName:        "Open Source Self-Hosted",
 		DeploymentModel:    SingleOrganizationSelfHosted,
@@ -396,21 +396,21 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		Note:               &editionNote,
 	}
 	details := map[string]interface{}{"application_id": "app_contract"}
-	audit := GetApiV1AuditLogs200JSONResponse{
+	audit := ListAuditLogs200JSONResponse{
 		Items: []AuditLog{{Id: "aud_contract", ActorId: "usr_contract", Action: "application.create", Resource: "app_contract", Details: &details, CreatedAt: now}},
 	}
 	cleanupApplicationID := "app_contract"
 	cleanupDryRun := true
 	cleanupIncludeDependencies := true
 	cleanupConfirmation := "CLEAR_OPERATIONAL_DATA"
-	cleanupRequest := PostApiV1MaintenanceCleanupJSONRequestBody{
+	cleanupRequest := CleanupOperationalDataJSONRequestBody{
 		ApplicationId:       &cleanupApplicationID,
 		Before:              now,
 		DryRun:              &cleanupDryRun,
 		IncludeDependencies: &cleanupIncludeDependencies,
 		Confirmation:        &cleanupConfirmation,
 	}
-	cleanupReport := PostApiV1MaintenanceCleanup200JSONResponse{
+	cleanupReport := CleanupOperationalData200JSONResponse{
 		ApplicationId: cleanupRequest.ApplicationId,
 		Before:        now,
 		DryRun:        cleanupDryRun,
@@ -420,7 +420,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		t.Fatalf("unexpected overview/edition/audit/maintenance contract: %#v %#v %#v %#v %#v", overview, edition, audit, cleanupRequest, cleanupReport)
 	}
 
-	encoded, err := json.Marshal(GetApiV1AlertDeliveries200JSONResponse{
+	encoded, err := json.Marshal(ListAlertDeliveries200JSONResponse{
 		Items: []AlertDelivery{
 			{
 				Id:            "adl_contract",
@@ -447,7 +447,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		t.Fatalf("unexpected decoded alert delivery contract: %#v", decoded)
 	}
 
-	userCreate := PostApiV1UsersJSONRequestBody{
+	userCreate := CreateUserJSONRequestBody{
 		Email:    "security@example.test",
 		Name:     "Security Engineer",
 		Password: "change-me-2",
@@ -457,7 +457,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		t.Fatalf("expected generated user role enum to be valid")
 	}
 
-	alertRule := PostApiV1AlertRulesJSONRequestBody{
+	alertRule := CreateAlertRuleJSONRequestBody{
 		Name:      "Critical attack event",
 		Enabled:   true,
 		EventType: AlertRuleInputEventTypeAttack,
@@ -468,7 +468,7 @@ func TestGeneratedContractsCoverControlPlaneResponses(t *testing.T) {
 		t.Fatalf("expected generated alert rule enums to be valid")
 	}
 
-	report := GetApiV1AnalyticsObservability200JSONResponse{
+	report := GetObservabilityAnalytics200JSONResponse{
 		RuleOverhead: []RuleOverhead{{PolicyId: "pol_web", PolicyVersion: 1, RuleId: "rul_sql", Hook: "sql", Executions: 12, Blocked: 1, AverageLatencyUs: 410, P95LatencyUs: 1800, MaxLatencyUs: 4200}},
 		HookLatency:  []HookLatency{{Hook: "sql", Calls: 12, AverageLatencyUs: 410, P95LatencyUs: 1800, MaxLatencyUs: 4200}},
 		AgentOverhead: []AgentOverhead{{

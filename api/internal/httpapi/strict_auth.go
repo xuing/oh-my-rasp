@@ -9,7 +9,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
-func (s *strictServer) PostApiV1AuthLogin(ctx context.Context, request generated.PostApiV1AuthLoginRequestObject) (generated.PostApiV1AuthLoginResponseObject, error) {
+func (s *strictServer) Login(ctx context.Context, request generated.LoginRequestObject) (generated.LoginResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -17,32 +17,32 @@ func (s *strictServer) PostApiV1AuthLogin(ctx context.Context, request generated
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1AuthLogin200JSONResponse{
+	return generated.Login200JSONResponse{
 		Session: openAPISession(session),
 		User:    openAPIUser(user),
 	}, nil
 }
 
-func (s *strictServer) PostApiV1AuthLogout(ctx context.Context, _ generated.PostApiV1AuthLogoutRequestObject) (generated.PostApiV1AuthLogoutResponseObject, error) {
+func (s *strictServer) Logout(ctx context.Context, _ generated.LogoutRequestObject) (generated.LogoutResponseObject, error) {
 	if err := s.server.store.Logout(ctx, sessionTokenFromContext(ctx)); err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1AuthLogout204Response{}, nil
+	return generated.Logout204Response{}, nil
 }
 
-func (s *strictServer) GetApiV1Me(ctx context.Context, _ generated.GetApiV1MeRequestObject) (generated.GetApiV1MeResponseObject, error) {
-	return generated.GetApiV1Me200JSONResponse{User: openAPIUser(userFromContext(ctx))}, nil
+func (s *strictServer) GetMe(ctx context.Context, _ generated.GetMeRequestObject) (generated.GetMeResponseObject, error) {
+	return generated.GetMe200JSONResponse{User: openAPIUser(userFromContext(ctx))}, nil
 }
 
-func (s *strictServer) GetApiV1Users(ctx context.Context, request generated.GetApiV1UsersRequestObject) (generated.GetApiV1UsersResponseObject, error) {
+func (s *strictServer) ListUsers(ctx context.Context, request generated.ListUsersRequestObject) (generated.ListUsersResponseObject, error) {
 	users, err := s.server.store.ListUsers(ctx, controlUserQueryFromParams(request.Params))
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1Users200JSONResponse{Items: openAPIUsers(users)}, nil
+	return generated.ListUsers200JSONResponse{Items: openAPIUsers(users)}, nil
 }
 
-func (s *strictServer) PostApiV1Users(ctx context.Context, request generated.PostApiV1UsersRequestObject) (generated.PostApiV1UsersResponseObject, error) {
+func (s *strictServer) CreateUser(ctx context.Context, request generated.CreateUserRequestObject) (generated.CreateUserResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -55,10 +55,10 @@ func (s *strictServer) PostApiV1Users(ctx context.Context, request generated.Pos
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1Users201JSONResponse(openAPIUser(user)), nil
+	return generated.CreateUser201JSONResponse(openAPIUser(user)), nil
 }
 
-func (s *strictServer) PutApiV1UsersUserID(ctx context.Context, request generated.PutApiV1UsersUserIDRequestObject) (generated.PutApiV1UsersUserIDResponseObject, error) {
+func (s *strictServer) UpdateUser(ctx context.Context, request generated.UpdateUserRequestObject) (generated.UpdateUserResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -75,7 +75,7 @@ func (s *strictServer) PutApiV1UsersUserID(ctx context.Context, request generate
 	if err != nil {
 		return nil, err
 	}
-	return generated.PutApiV1UsersUserID200JSONResponse(openAPIUser(user)), nil
+	return generated.UpdateUser200JSONResponse(openAPIUser(user)), nil
 }
 
 func openAPISession(session control.Session) generated.Session {
@@ -141,7 +141,7 @@ func controlRolesFromUserUpdate(roles []generated.UserUpdateRoles) []control.Rol
 	return result
 }
 
-func controlUserQueryFromParams(params generated.GetApiV1UsersParams) control.UserQuery {
+func controlUserQueryFromParams(params generated.ListUsersParams) control.UserQuery {
 	query := control.UserQuery{}
 	if params.Search != nil {
 		query.Search = *params.Search

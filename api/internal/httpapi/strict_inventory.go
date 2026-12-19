@@ -7,27 +7,27 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
-func (s *strictServer) GetApiV1Dependencies(ctx context.Context, request generated.GetApiV1DependenciesRequestObject) (generated.GetApiV1DependenciesResponseObject, error) {
+func (s *strictServer) ListDependencies(ctx context.Context, request generated.ListDependenciesRequestObject) (generated.ListDependenciesResponseObject, error) {
 	dependencies, err := s.server.store.ListDependencies(ctx, controlDependencyQueryFromParams(ctx, dependencyQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1Dependencies200JSONResponse{
+	return generated.ListDependencies200JSONResponse{
 		Items: openAPIDependencies(dependencies),
 	}, nil
 }
 
-func (s *strictServer) GetApiV1DependenciesExport(ctx context.Context, _ generated.GetApiV1DependenciesExportRequestObject) (generated.GetApiV1DependenciesExportResponseObject, error) {
+func (s *strictServer) ExportDependencies(ctx context.Context, _ generated.ExportDependenciesRequestObject) (generated.ExportDependenciesResponseObject, error) {
 	dependencies, err := s.server.store.ListDependencies(ctx, control.DependencyQuery{Scope: entitlementScope(ctx), Limit: 1000})
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1DependenciesExport200JSONResponse{
+	return generated.ExportDependencies200JSONResponse{
 		Items: openAPIDependencies(dependencies),
 	}, nil
 }
 
-func (s *strictServer) GetApiV1DependenciesSummary(ctx context.Context, request generated.GetApiV1DependenciesSummaryRequestObject) (generated.GetApiV1DependenciesSummaryResponseObject, error) {
+func (s *strictServer) GetDependencySummary(ctx context.Context, request generated.GetDependencySummaryRequestObject) (generated.GetDependencySummaryResponseObject, error) {
 	summary, err := s.server.store.DependencySummary(ctx, control.DependencyQuery{Scope: entitlementScope(ctx),
 		ApplicationID: stringFromPointer(request.Params.ApplicationId),
 		AgentID:       stringFromPointer(request.Params.AgentId),
@@ -35,10 +35,10 @@ func (s *strictServer) GetApiV1DependenciesSummary(ctx context.Context, request 
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1DependenciesSummary200JSONResponse(openAPIDependencySummary(summary)), nil
+	return generated.GetDependencySummary200JSONResponse(openAPIDependencySummary(summary)), nil
 }
 
-func (s *strictServer) PostApiV1Dependencies(ctx context.Context, request generated.PostApiV1DependenciesRequestObject) (generated.PostApiV1DependenciesResponseObject, error) {
+func (s *strictServer) IngestDependency(ctx context.Context, request generated.IngestDependencyRequestObject) (generated.IngestDependencyResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -50,20 +50,20 @@ func (s *strictServer) PostApiV1Dependencies(ctx context.Context, request genera
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1Dependencies202JSONResponse(openAPIDependency(dependency)), nil
+	return generated.IngestDependency202JSONResponse(openAPIDependency(dependency)), nil
 }
 
-func (s *strictServer) GetApiV1BaselineFindings(ctx context.Context, request generated.GetApiV1BaselineFindingsRequestObject) (generated.GetApiV1BaselineFindingsResponseObject, error) {
+func (s *strictServer) ListBaselineFindings(ctx context.Context, request generated.ListBaselineFindingsRequestObject) (generated.ListBaselineFindingsResponseObject, error) {
 	findings, err := s.server.store.ListBaselineFindings(ctx, controlBaselineFindingQueryFromParams(ctx, baselineFindingQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1BaselineFindings200JSONResponse{
+	return generated.ListBaselineFindings200JSONResponse{
 		Items: openAPIBaselineFindings(findings),
 	}, nil
 }
 
-func (s *strictServer) PostApiV1BaselineFindings(ctx context.Context, request generated.PostApiV1BaselineFindingsRequestObject) (generated.PostApiV1BaselineFindingsResponseObject, error) {
+func (s *strictServer) IngestBaselineFinding(ctx context.Context, request generated.IngestBaselineFindingRequestObject) (generated.IngestBaselineFindingResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -75,7 +75,7 @@ func (s *strictServer) PostApiV1BaselineFindings(ctx context.Context, request ge
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1BaselineFindings202JSONResponse(openAPIBaselineFinding(finding)), nil
+	return generated.IngestBaselineFinding202JSONResponse(openAPIBaselineFinding(finding)), nil
 }
 
 func controlDependencyFromOpenAPI(dependency generated.DependencyInput) control.Dependency {

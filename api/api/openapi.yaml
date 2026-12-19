@@ -4,12 +4,13 @@ info:
   version: 0.1.0
   summary: Self-hosted single-organization RASP control platform API.
 servers:
-  - url: http://localhost:8080
+  - url: /
 security:
   - bearerAuth: []
 paths:
   /healthz:
     get:
+      operationId: getHealth
       security: []
       responses:
         "200":
@@ -20,6 +21,7 @@ paths:
                 $ref: "#/components/schemas/HealthResponse"
   /readyz:
     get:
+      operationId: getReadiness
       security: []
       responses:
         "200":
@@ -30,12 +32,14 @@ paths:
                 $ref: "#/components/schemas/ReadyResponse"
   /metrics:
     get:
+      operationId: getMetrics
       security: []
       responses:
         "200":
           description: Prometheus text metrics.
   /v1/version:
     get:
+      operationId: getVersion
       security: []
       responses:
         "200":
@@ -46,6 +50,7 @@ paths:
                 $ref: "#/components/schemas/SystemVersion"
   /api/v1/auth/login:
     post:
+      operationId: login
       security: []
       requestBody:
         required: true
@@ -62,11 +67,13 @@ paths:
                 $ref: "#/components/schemas/LoginResponse"
   /api/v1/auth/logout:
     post:
+      operationId: logout
       responses:
         "204":
           description: Current session revoked.
   /api/v1/me:
     get:
+      operationId: getMe
       responses:
         "200":
           description: Current user.
@@ -76,6 +83,7 @@ paths:
                 $ref: "#/components/schemas/MeResponse"
   /api/v1/users:
     get:
+      operationId: listUsers
       parameters:
         - name: search
           in: query
@@ -101,6 +109,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserList"
     post:
+      operationId: createUser
       requestBody:
         required: true
         content:
@@ -116,6 +125,7 @@ paths:
                 $ref: "#/components/schemas/User"
   /api/v1/users/{userID}:
     put:
+      operationId: updateUser
       parameters:
         - name: userID
           in: path
@@ -136,6 +146,7 @@ paths:
                 $ref: "#/components/schemas/User"
   /api/v1/applications:
     get:
+      operationId: listApplications
       responses:
         "200":
           description: Application list.
@@ -144,6 +155,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApplicationList"
     post:
+      operationId: createApplication
       requestBody:
         required: true
         content:
@@ -159,6 +171,7 @@ paths:
                 $ref: "#/components/schemas/Application"
   /api/v1/applications/export:
     get:
+      operationId: exportApplications
       responses:
         "200":
           description: Exportable application inventory.
@@ -168,6 +181,7 @@ paths:
                 $ref: "#/components/schemas/ApplicationList"
   /api/v1/applications/{appID}:
     delete:
+      operationId: deleteApplication
       parameters:
         - $ref: "#/components/parameters/AppID"
       responses:
@@ -175,6 +189,7 @@ paths:
           description: Application removed from active inventory.
   /api/v1/applications/{appID}/environments:
     post:
+      operationId: createEnvironment
       parameters:
         - $ref: "#/components/parameters/AppID"
       requestBody:
@@ -192,6 +207,7 @@ paths:
                 $ref: "#/components/schemas/Environment"
   /api/v1/applications/{appID}/settings:
     get:
+      operationId: listApplicationSettings
       parameters:
         - $ref: "#/components/parameters/AppID"
       responses:
@@ -202,6 +218,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApplicationSettingList"
     put:
+      operationId: updateApplicationSetting
       parameters:
         - $ref: "#/components/parameters/AppID"
       requestBody:
@@ -219,6 +236,7 @@ paths:
                 $ref: "#/components/schemas/ApplicationSetting"
   /api/v1/applications/{appID}/settings/{key}:
     delete:
+      operationId: deleteApplicationSetting
       parameters:
         - $ref: "#/components/parameters/AppID"
         - name: key
@@ -230,6 +248,7 @@ paths:
           description: Application setting override removed.
   /api/v1/applications/{appID}/environments/{envID}/settings:
     get:
+      operationId: listEnvironmentSettings
       parameters:
         - $ref: "#/components/parameters/AppID"
         - $ref: "#/components/parameters/EnvironmentID"
@@ -241,6 +260,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApplicationSettingList"
     put:
+      operationId: updateEnvironmentSetting
       parameters:
         - $ref: "#/components/parameters/AppID"
         - $ref: "#/components/parameters/EnvironmentID"
@@ -259,6 +279,7 @@ paths:
                 $ref: "#/components/schemas/ApplicationSetting"
   /api/v1/applications/{appID}/environments/{envID}/settings/{key}:
     delete:
+      operationId: deleteEnvironmentSetting
       parameters:
         - $ref: "#/components/parameters/AppID"
         - $ref: "#/components/parameters/EnvironmentID"
@@ -271,6 +292,7 @@ paths:
           description: Environment setting override removed.
   /api/v1/applications/{appID}/secret/rotate:
     post:
+      operationId: rotateApplicationSecret
       parameters:
         - $ref: "#/components/parameters/AppID"
       responses:
@@ -282,6 +304,7 @@ paths:
                 $ref: "#/components/schemas/Application"
   /api/v1/agents:
     get:
+      operationId: listAgents
       parameters:
         - name: application_id
           in: query
@@ -300,6 +323,7 @@ paths:
                 $ref: "#/components/schemas/AgentList"
   /api/v1/agents/batch-delete:
     post:
+      operationId: deleteAgents
       requestBody:
         required: true
         content:
@@ -315,6 +339,7 @@ paths:
                 $ref: "#/components/schemas/AgentBatchOperationReport"
   /api/v1/agents/{agentID}:
     delete:
+      operationId: deleteAgent
       parameters:
         - $ref: "#/components/parameters/AgentID"
       responses:
@@ -326,6 +351,7 @@ paths:
                 $ref: "#/components/schemas/AgentBatchOperationReport"
   /api/v1/agents/{agentID}/alias:
     put:
+      operationId: updateAgentAlias
       parameters:
         - $ref: "#/components/parameters/AgentID"
       requestBody:
@@ -343,6 +369,7 @@ paths:
                 $ref: "#/components/schemas/Agent"
   /api/v1/agents/{agentID}/ignore:
     post:
+      operationId: setAgentIgnored
       parameters:
         - $ref: "#/components/parameters/AgentID"
       requestBody:
@@ -360,6 +387,7 @@ paths:
                 $ref: "#/components/schemas/Agent"
   /api/v1/agents/register:
     post:
+      operationId: registerAgent
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -385,6 +413,7 @@ paths:
                 $ref: "#/components/schemas/Agent"
   /api/v1/agents/{agentID}/heartbeat:
     post:
+      operationId: heartbeatAgent
       security: []
       parameters:
         - $ref: "#/components/parameters/AgentID"
@@ -411,6 +440,7 @@ paths:
                 $ref: "#/components/schemas/Agent"
   /api/v1/agents/{agentID}/policy:
     get:
+      operationId: getAgentPolicy
       security: []
       parameters:
         - $ref: "#/components/parameters/AgentID"
@@ -431,6 +461,7 @@ paths:
                 $ref: "#/components/schemas/PolicyVersion"
   /api/v1/policies:
     get:
+      operationId: listPolicies
       responses:
         "200":
           description: Policy set list.
@@ -439,6 +470,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/PolicySetList"
     post:
+      operationId: createPolicy
       requestBody:
         required: true
         content:
@@ -454,6 +486,7 @@ paths:
                 $ref: "#/components/schemas/PolicySet"
   /api/v1/policies/algorithms:
     get:
+      operationId: listPolicyAlgorithms
       responses:
         "200":
           description: Supported policy hook and algorithm catalog.
@@ -463,6 +496,7 @@ paths:
                 $ref: "#/components/schemas/PolicyAlgorithmCatalog"
   /api/v1/policies/{policyID}/restore-default:
     post:
+      operationId: restoreDefaultPolicy
       parameters:
         - $ref: "#/components/parameters/PolicyID"
       responses:
@@ -474,6 +508,7 @@ paths:
                 $ref: "#/components/schemas/PolicySet"
   /api/v1/policies/{policyID}/versions:
     post:
+      operationId: createPolicyVersion
       parameters:
         - $ref: "#/components/parameters/PolicyID"
       requestBody:
@@ -491,6 +526,7 @@ paths:
                 $ref: "#/components/schemas/PolicySet"
   /api/v1/policies/{policyID}/versions/{version}/rules:
     put:
+      operationId: updatePolicyVersionRules
       parameters:
         - $ref: "#/components/parameters/PolicyID"
         - $ref: "#/components/parameters/PolicyVersionNumber"
@@ -509,6 +545,7 @@ paths:
                 $ref: "#/components/schemas/PolicySet"
   /api/v1/policies/validate:
     post:
+      operationId: validatePolicyRules
       requestBody:
         required: true
         content:
@@ -524,6 +561,7 @@ paths:
                 $ref: "#/components/schemas/RuleValidation"
   /api/v1/policies/test:
     post:
+      operationId: testPolicyRule
       requestBody:
         required: true
         content:
@@ -539,6 +577,7 @@ paths:
                 $ref: "#/components/schemas/RuleTestResult"
   /api/v1/policies/{policyID}/rollout:
     post:
+      operationId: rolloutPolicy
       parameters:
         - $ref: "#/components/parameters/PolicyID"
       requestBody:
@@ -556,6 +595,7 @@ paths:
                 $ref: "#/components/schemas/PolicySet"
   /api/v1/policies/{policyID}/rollback:
     post:
+      operationId: rollbackPolicy
       parameters:
         - $ref: "#/components/parameters/PolicyID"
       responses:
@@ -567,6 +607,7 @@ paths:
                 $ref: "#/components/schemas/PolicySet"
   /api/v1/events/batch:
     post:
+      operationId: ingestEventBatch
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -592,6 +633,7 @@ paths:
                 $ref: "#/components/schemas/SecurityEventBatchResponse"
   /api/v1/telemetry/rule-overhead:
     post:
+      operationId: ingestRuleOverhead
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -617,6 +659,7 @@ paths:
                 $ref: "#/components/schemas/RuleOverheadTelemetryResponse"
   /api/v1/events/attack:
     get:
+      operationId: listAttackEvents
       parameters:
         - $ref: "#/components/parameters/EventApplicationID"
         - $ref: "#/components/parameters/EventEnvironmentID"
@@ -635,6 +678,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
     post:
+      operationId: ingestAttackEvent
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -660,6 +704,7 @@ paths:
                 $ref: "#/components/schemas/SecurityEvent"
   /api/v1/events/hook:
     get:
+      operationId: listHookEvents
       parameters:
         - $ref: "#/components/parameters/EventApplicationID"
         - $ref: "#/components/parameters/EventEnvironmentID"
@@ -678,6 +723,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
     post:
+      operationId: ingestHookEvent
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -703,6 +749,7 @@ paths:
                 $ref: "#/components/schemas/SecurityEvent"
   /api/v1/events/performance:
     get:
+      operationId: listPerformanceEvents
       parameters:
         - $ref: "#/components/parameters/EventApplicationID"
         - $ref: "#/components/parameters/EventEnvironmentID"
@@ -721,6 +768,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
     post:
+      operationId: ingestPerformanceEvent
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -746,6 +794,7 @@ paths:
                 $ref: "#/components/schemas/SecurityEvent"
   /api/v1/events/crash:
     get:
+      operationId: listCrashEvents
       parameters:
         - $ref: "#/components/parameters/EventApplicationID"
         - $ref: "#/components/parameters/EventEnvironmentID"
@@ -764,6 +813,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
     post:
+      operationId: ingestCrashEvent
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -789,6 +839,7 @@ paths:
                 $ref: "#/components/schemas/SecurityEvent"
   /api/v1/events/error:
     get:
+      operationId: listErrorEvents
       parameters:
         - $ref: "#/components/parameters/EventApplicationID"
         - $ref: "#/components/parameters/EventEnvironmentID"
@@ -807,6 +858,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
     post:
+      operationId: ingestErrorEvent
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -832,6 +884,7 @@ paths:
                 $ref: "#/components/schemas/SecurityEvent"
   /api/v1/events/{event_id}/export-case:
     post:
+      operationId: exportEventCase
       parameters:
         - name: event_id
           in: path
@@ -853,6 +906,7 @@ paths:
                 $ref: "#/components/schemas/EventCaseExportResponse"
   /api/v1/events/recycle-bin:
     get:
+      operationId: listDeletedEvents
       parameters:
         - $ref: "#/components/parameters/EventType"
         - $ref: "#/components/parameters/EventApplicationID"
@@ -873,6 +927,7 @@ paths:
                 $ref: "#/components/schemas/SecurityEventList"
   /api/v1/events/recycle-bin/delete:
     post:
+      operationId: deleteEvents
       requestBody:
         required: true
         content:
@@ -888,6 +943,7 @@ paths:
                 $ref: "#/components/schemas/EventRecycleBinReport"
   /api/v1/events/recycle-bin/restore:
     post:
+      operationId: restoreEvents
       requestBody:
         required: true
         content:
@@ -903,6 +959,7 @@ paths:
                 $ref: "#/components/schemas/EventRecycleBinReport"
   /api/v1/events/recycle-bin/purge:
     post:
+      operationId: purgeEvents
       requestBody:
         required: true
         content:
@@ -918,6 +975,7 @@ paths:
                 $ref: "#/components/schemas/EventRecycleBinReport"
   /api/v1/dependencies:
     get:
+      operationId: listDependencies
       parameters:
         - $ref: "#/components/parameters/DependencyApplicationID"
         - $ref: "#/components/parameters/DependencyAgentID"
@@ -935,6 +993,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/DependencyList"
     post:
+      operationId: ingestDependency
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -960,6 +1019,7 @@ paths:
                 $ref: "#/components/schemas/Dependency"
   /api/v1/dependencies/export:
     get:
+      operationId: exportDependencies
       responses:
         "200":
           description: Dependency observations export.
@@ -969,6 +1029,7 @@ paths:
                 $ref: "#/components/schemas/DependencyList"
   /api/v1/dependencies/summary:
     get:
+      operationId: getDependencySummary
       parameters:
         - $ref: "#/components/parameters/DependencyApplicationID"
         - $ref: "#/components/parameters/DependencyAgentID"
@@ -981,6 +1042,7 @@ paths:
                 $ref: "#/components/schemas/DependencySummary"
   /api/v1/baseline-findings:
     get:
+      operationId: listBaselineFindings
       parameters:
         - $ref: "#/components/parameters/BaselineApplicationID"
         - $ref: "#/components/parameters/BaselineEnvironmentID"
@@ -999,6 +1061,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/BaselineFindingList"
     post:
+      operationId: ingestBaselineFinding
       security: []
       parameters:
         - name: X-OhMyRasp-App-ID
@@ -1024,6 +1087,7 @@ paths:
                 $ref: "#/components/schemas/BaselineFinding"
   /api/v1/analytics/overview:
     get:
+      operationId: getOverviewAnalytics
       parameters:
         - name: application_id
           in: query
@@ -1042,6 +1106,7 @@ paths:
                 $ref: "#/components/schemas/Overview"
   /api/v1/analytics/observability:
     get:
+      operationId: getObservabilityAnalytics
       parameters:
         - name: application_id
           in: query
@@ -1060,6 +1125,7 @@ paths:
                 $ref: "#/components/schemas/ObservabilityReport"
   /api/v1/system-settings:
     get:
+      operationId: listSystemSettings
       responses:
         "200":
           description: System setting list.
@@ -1069,6 +1135,7 @@ paths:
                 $ref: "#/components/schemas/SystemSettingList"
   /api/v1/system/edition:
     get:
+      operationId: getSystemEdition
       responses:
         "200":
           description: Self-hosted edition and license status.
@@ -1078,6 +1145,7 @@ paths:
                 $ref: "#/components/schemas/EditionStatus"
   /api/v1/system/version:
     get:
+      operationId: getSystemVersion
       responses:
         "200":
           description: Control plane component version metadata.
@@ -1087,6 +1155,7 @@ paths:
                 $ref: "#/components/schemas/SystemVersion"
   /api/v1/system-settings/{key}:
     put:
+      operationId: updateSystemSetting
       parameters:
         - name: key
           in: path
@@ -1107,6 +1176,7 @@ paths:
                 $ref: "#/components/schemas/SystemSetting"
   /api/v1/maintenance/cleanup:
     post:
+      operationId: cleanupOperationalData
       requestBody:
         required: true
         content:
@@ -1122,6 +1192,7 @@ paths:
                 $ref: "#/components/schemas/MaintenanceCleanupReport"
   /api/v1/alert-rules:
     get:
+      operationId: listAlertRules
       parameters:
         - name: application_id
           in: query
@@ -1135,6 +1206,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AlertRuleList"
     post:
+      operationId: createAlertRule
       requestBody:
         required: true
         content:
@@ -1150,6 +1222,7 @@ paths:
                 $ref: "#/components/schemas/AlertRule"
   /api/v1/alert-rules/{alertRuleID}:
     put:
+      operationId: updateAlertRule
       parameters:
         - name: alertRuleID
           in: path
@@ -1170,6 +1243,7 @@ paths:
                 $ref: "#/components/schemas/AlertRule"
   /api/v1/alert-deliveries:
     get:
+      operationId: listAlertDeliveries
       parameters:
         - name: application_id
           in: query
@@ -1184,6 +1258,7 @@ paths:
                 $ref: "#/components/schemas/AlertDeliveryList"
   /api/v1/audit-logs:
     get:
+      operationId: listAuditLogs
       responses:
         "200":
           description: Operation audit logs.

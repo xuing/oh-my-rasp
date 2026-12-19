@@ -95,7 +95,7 @@ func (s *Server) authorizeScope(ctx context.Context, scope tenancy.Scope, r *htt
 		}
 		for _, p := range policies {
 			if p.ID == policyID && scope.Allows(p.ApplicationID) && p.ApplicationID != "" {
-				if rollout, ok := request.(generated.PostApiV1PoliciesPolicyIDRolloutRequestObject); ok &&
+				if rollout, ok := request.(generated.RolloutPolicyRequestObject); ok &&
 					(rollout.Body == nil || stringFromPointer(rollout.Body.ApplicationId) != p.ApplicationID) {
 					return control.ErrForbidden
 				}
@@ -108,31 +108,31 @@ func (s *Server) authorizeScope(ctx context.Context, scope tenancy.Scope, r *htt
 		return s.authorizeAgents(ctx, scope, []string{id})
 	}
 	switch req := request.(type) {
-	case generated.PostApiV1AlertRulesRequestObject:
+	case generated.CreateAlertRuleRequestObject:
 		if req.Body != nil && scope.Allows(stringFromPointer(req.Body.ApplicationId)) {
 			return nil
 		}
-	case generated.PutApiV1AlertRulesAlertRuleIDRequestObject:
+	case generated.UpdateAlertRuleRequestObject:
 		if req.Body != nil && scope.Allows(stringFromPointer(req.Body.ApplicationId)) {
 			return nil
 		}
-	case generated.PostApiV1PoliciesRequestObject:
+	case generated.CreatePolicyRequestObject:
 		if req.Body != nil && scope.Allows(stringFromPointer(req.Body.ApplicationId)) {
 			return nil
 		}
-	case generated.PostApiV1AgentsBatchDeleteRequestObject:
+	case generated.DeleteAgentsRequestObject:
 		if req.Body != nil {
 			return s.authorizeAgents(ctx, scope, req.Body.Ids)
 		}
-	case generated.PostApiV1EventsRecycleBinDeleteRequestObject:
+	case generated.DeleteEventsRequestObject:
 		if req.Body != nil {
 			return s.authorizeEvents(ctx, scope, req.Body.Ids)
 		}
-	case generated.PostApiV1EventsRecycleBinRestoreRequestObject:
+	case generated.RestoreEventsRequestObject:
 		if req.Body != nil {
 			return s.authorizeEvents(ctx, scope, req.Body.Ids)
 		}
-	case generated.PostApiV1EventsRecycleBinPurgeRequestObject:
+	case generated.PurgeEventsRequestObject:
 		if req.Body != nil {
 			return s.authorizeEvents(ctx, scope, req.Body.Ids)
 		}
@@ -140,12 +140,12 @@ func (s *Server) authorizeScope(ctx context.Context, scope tenancy.Scope, r *htt
 		// Each listing below applies its scope before pagination or aggregation.
 		// Organization administration and future operations require an explicit access decision.
 		switch operation {
-		case "GetApiV1Me", "PostApiV1AuthLogout", "GetApiV1Applications", "GetApiV1ApplicationsExport",
-			"GetApiV1Agents", "GetApiV1Policies", "GetApiV1PoliciesAlgorithms", "PostApiV1PoliciesTest", "PostApiV1PoliciesValidate",
-			"GetApiV1EventsAttack", "GetApiV1EventsHook", "GetApiV1EventsPerformance", "GetApiV1EventsCrash", "GetApiV1EventsError",
-			"GetApiV1EventsRecycleBin", "PostApiV1EventsEventIdExportCase", "GetApiV1Dependencies", "GetApiV1DependenciesExport",
-			"GetApiV1DependenciesSummary", "GetApiV1BaselineFindings", "GetApiV1AnalyticsOverview", "GetApiV1AnalyticsObservability",
-			"GetApiV1SystemVersion", "GetApiV1SystemEdition", "GetApiV1AlertRules", "GetApiV1AlertDeliveries":
+		case "GetMe", "Logout", "ListApplications", "ExportApplications",
+			"ListAgents", "ListPolicies", "ListPolicyAlgorithms", "TestPolicyRule", "ValidatePolicyRules",
+			"ListAttackEvents", "ListHookEvents", "ListPerformanceEvents", "ListCrashEvents", "ListErrorEvents",
+			"ListDeletedEvents", "ExportEventCase", "ListDependencies", "ExportDependencies",
+			"GetDependencySummary", "ListBaselineFindings", "GetOverviewAnalytics", "GetObservabilityAnalytics",
+			"GetSystemVersion", "GetSystemEdition", "ListAlertRules", "ListAlertDeliveries":
 			return nil
 		}
 	}

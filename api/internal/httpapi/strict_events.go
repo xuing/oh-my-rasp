@@ -22,7 +22,7 @@ var validBatchEventTypes = map[string]bool{
 	"error":       true,
 }
 
-func (s *strictServer) PostApiV1EventsBatch(ctx context.Context, request generated.PostApiV1EventsBatchRequestObject) (generated.PostApiV1EventsBatchResponseObject, error) {
+func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.IngestEventBatchRequestObject) (generated.IngestEventBatchResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -105,64 +105,64 @@ func (s *strictServer) PostApiV1EventsBatch(ctx context.Context, request generat
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsBatch202JSONResponse{
+	return generated.IngestEventBatch202JSONResponse{
 		Accepted:     result.Accepted,
 		Deduplicated: result.Deduplicated,
 		Rejected:     rejected,
 	}, nil
 }
 
-func (s *strictServer) GetApiV1EventsAttack(ctx context.Context, request generated.GetApiV1EventsAttackRequestObject) (generated.GetApiV1EventsAttackResponseObject, error) {
+func (s *strictServer) ListAttackEvents(ctx context.Context, request generated.ListAttackEventsRequestObject) (generated.ListAttackEventsResponseObject, error) {
 	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "attack", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1EventsAttack200JSONResponse{
+	return generated.ListAttackEvents200JSONResponse{
 		Items: openAPISecurityEvents(events),
 	}, nil
 }
 
-func (s *strictServer) GetApiV1EventsHook(ctx context.Context, request generated.GetApiV1EventsHookRequestObject) (generated.GetApiV1EventsHookResponseObject, error) {
+func (s *strictServer) ListHookEvents(ctx context.Context, request generated.ListHookEventsRequestObject) (generated.ListHookEventsResponseObject, error) {
 	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "hook", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1EventsHook200JSONResponse{
+	return generated.ListHookEvents200JSONResponse{
 		Items: openAPISecurityEvents(events),
 	}, nil
 }
 
-func (s *strictServer) GetApiV1EventsPerformance(ctx context.Context, request generated.GetApiV1EventsPerformanceRequestObject) (generated.GetApiV1EventsPerformanceResponseObject, error) {
+func (s *strictServer) ListPerformanceEvents(ctx context.Context, request generated.ListPerformanceEventsRequestObject) (generated.ListPerformanceEventsResponseObject, error) {
 	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "performance", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1EventsPerformance200JSONResponse{
+	return generated.ListPerformanceEvents200JSONResponse{
 		Items: openAPISecurityEvents(events),
 	}, nil
 }
 
-func (s *strictServer) GetApiV1EventsCrash(ctx context.Context, request generated.GetApiV1EventsCrashRequestObject) (generated.GetApiV1EventsCrashResponseObject, error) {
+func (s *strictServer) ListCrashEvents(ctx context.Context, request generated.ListCrashEventsRequestObject) (generated.ListCrashEventsResponseObject, error) {
 	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "crash", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1EventsCrash200JSONResponse{
+	return generated.ListCrashEvents200JSONResponse{
 		Items: openAPISecurityEvents(events),
 	}, nil
 }
 
-func (s *strictServer) GetApiV1EventsError(ctx context.Context, request generated.GetApiV1EventsErrorRequestObject) (generated.GetApiV1EventsErrorResponseObject, error) {
+func (s *strictServer) ListErrorEvents(ctx context.Context, request generated.ListErrorEventsRequestObject) (generated.ListErrorEventsResponseObject, error) {
 	events, err := s.server.store.ListEvents(ctx, controlSecurityEventQueryFromParams(ctx, "error", eventQueryParameterSet(request.Params)))
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1EventsError200JSONResponse{
+	return generated.ListErrorEvents200JSONResponse{
 		Items: openAPISecurityEvents(events),
 	}, nil
 }
 
-func (s *strictServer) PostApiV1EventsEventIdExportCase(ctx context.Context, request generated.PostApiV1EventsEventIdExportCaseRequestObject) (generated.PostApiV1EventsEventIdExportCaseResponseObject, error) {
+func (s *strictServer) ExportEventCase(ctx context.Context, request generated.ExportEventCaseRequestObject) (generated.ExportEventCaseResponseObject, error) {
 	if request.Body == nil || strings.TrimSpace(request.EventId) == "" {
 		return nil, control.ErrInvalid
 	}
@@ -177,20 +177,20 @@ func (s *strictServer) PostApiV1EventsEventIdExportCase(ctx context.Context, req
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsEventIdExportCase200JSONResponse(exported), nil
+	return generated.ExportEventCase200JSONResponse(exported), nil
 }
 
-func (s *strictServer) GetApiV1EventsRecycleBin(ctx context.Context, request generated.GetApiV1EventsRecycleBinRequestObject) (generated.GetApiV1EventsRecycleBinResponseObject, error) {
+func (s *strictServer) ListDeletedEvents(ctx context.Context, request generated.ListDeletedEventsRequestObject) (generated.ListDeletedEventsResponseObject, error) {
 	events, err := s.server.store.ListEvents(ctx, controlRecycleBinEventQueryFromParams(ctx, request.Params))
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1EventsRecycleBin200JSONResponse{
+	return generated.ListDeletedEvents200JSONResponse{
 		Items: openAPISecurityEvents(events),
 	}, nil
 }
 
-func (s *strictServer) PostApiV1EventsRecycleBinDelete(ctx context.Context, request generated.PostApiV1EventsRecycleBinDeleteRequestObject) (generated.PostApiV1EventsRecycleBinDeleteResponseObject, error) {
+func (s *strictServer) DeleteEvents(ctx context.Context, request generated.DeleteEventsRequestObject) (generated.DeleteEventsResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -198,10 +198,10 @@ func (s *strictServer) PostApiV1EventsRecycleBinDelete(ctx context.Context, requ
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsRecycleBinDelete200JSONResponse(openAPIEventRecycleBinReport(report)), nil
+	return generated.DeleteEvents200JSONResponse(openAPIEventRecycleBinReport(report)), nil
 }
 
-func (s *strictServer) PostApiV1EventsRecycleBinRestore(ctx context.Context, request generated.PostApiV1EventsRecycleBinRestoreRequestObject) (generated.PostApiV1EventsRecycleBinRestoreResponseObject, error) {
+func (s *strictServer) RestoreEvents(ctx context.Context, request generated.RestoreEventsRequestObject) (generated.RestoreEventsResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -209,10 +209,10 @@ func (s *strictServer) PostApiV1EventsRecycleBinRestore(ctx context.Context, req
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsRecycleBinRestore200JSONResponse(openAPIEventRecycleBinReport(report)), nil
+	return generated.RestoreEvents200JSONResponse(openAPIEventRecycleBinReport(report)), nil
 }
 
-func (s *strictServer) PostApiV1EventsRecycleBinPurge(ctx context.Context, request generated.PostApiV1EventsRecycleBinPurgeRequestObject) (generated.PostApiV1EventsRecycleBinPurgeResponseObject, error) {
+func (s *strictServer) PurgeEvents(ctx context.Context, request generated.PurgeEventsRequestObject) (generated.PurgeEventsResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -220,10 +220,10 @@ func (s *strictServer) PostApiV1EventsRecycleBinPurge(ctx context.Context, reque
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsRecycleBinPurge200JSONResponse(openAPIEventRecycleBinReport(report)), nil
+	return generated.PurgeEvents200JSONResponse(openAPIEventRecycleBinReport(report)), nil
 }
 
-func (s *strictServer) PostApiV1EventsAttack(ctx context.Context, request generated.PostApiV1EventsAttackRequestObject) (generated.PostApiV1EventsAttackResponseObject, error) {
+func (s *strictServer) IngestAttackEvent(ctx context.Context, request generated.IngestAttackEventRequestObject) (generated.IngestAttackEventResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -235,10 +235,10 @@ func (s *strictServer) PostApiV1EventsAttack(ctx context.Context, request genera
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsAttack202JSONResponse(openAPISecurityEvent(event)), nil
+	return generated.IngestAttackEvent202JSONResponse(openAPISecurityEvent(event)), nil
 }
 
-func (s *strictServer) PostApiV1EventsHook(ctx context.Context, request generated.PostApiV1EventsHookRequestObject) (generated.PostApiV1EventsHookResponseObject, error) {
+func (s *strictServer) IngestHookEvent(ctx context.Context, request generated.IngestHookEventRequestObject) (generated.IngestHookEventResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -250,10 +250,10 @@ func (s *strictServer) PostApiV1EventsHook(ctx context.Context, request generate
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsHook202JSONResponse(openAPISecurityEvent(event)), nil
+	return generated.IngestHookEvent202JSONResponse(openAPISecurityEvent(event)), nil
 }
 
-func (s *strictServer) PostApiV1EventsPerformance(ctx context.Context, request generated.PostApiV1EventsPerformanceRequestObject) (generated.PostApiV1EventsPerformanceResponseObject, error) {
+func (s *strictServer) IngestPerformanceEvent(ctx context.Context, request generated.IngestPerformanceEventRequestObject) (generated.IngestPerformanceEventResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -265,10 +265,10 @@ func (s *strictServer) PostApiV1EventsPerformance(ctx context.Context, request g
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsPerformance202JSONResponse(openAPISecurityEvent(event)), nil
+	return generated.IngestPerformanceEvent202JSONResponse(openAPISecurityEvent(event)), nil
 }
 
-func (s *strictServer) PostApiV1EventsCrash(ctx context.Context, request generated.PostApiV1EventsCrashRequestObject) (generated.PostApiV1EventsCrashResponseObject, error) {
+func (s *strictServer) IngestCrashEvent(ctx context.Context, request generated.IngestCrashEventRequestObject) (generated.IngestCrashEventResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -280,10 +280,10 @@ func (s *strictServer) PostApiV1EventsCrash(ctx context.Context, request generat
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsCrash202JSONResponse(openAPISecurityEvent(event)), nil
+	return generated.IngestCrashEvent202JSONResponse(openAPISecurityEvent(event)), nil
 }
 
-func (s *strictServer) PostApiV1EventsError(ctx context.Context, request generated.PostApiV1EventsErrorRequestObject) (generated.PostApiV1EventsErrorResponseObject, error) {
+func (s *strictServer) IngestErrorEvent(ctx context.Context, request generated.IngestErrorEventRequestObject) (generated.IngestErrorEventResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -295,7 +295,7 @@ func (s *strictServer) PostApiV1EventsError(ctx context.Context, request generat
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1EventsError202JSONResponse(openAPISecurityEvent(event)), nil
+	return generated.IngestErrorEvent202JSONResponse(openAPISecurityEvent(event)), nil
 }
 
 func controlSecurityEventQueryFromParams(ctx context.Context, eventType string, params eventQueryParameterSet) control.SecurityEventQuery {
@@ -330,7 +330,7 @@ func controlSecurityEventQueryFromParams(ctx context.Context, eventType string, 
 	return query
 }
 
-func controlRecycleBinEventQueryFromParams(ctx context.Context, params generated.GetApiV1EventsRecycleBinParams) control.SecurityEventQuery {
+func controlRecycleBinEventQueryFromParams(ctx context.Context, params generated.ListDeletedEventsParams) control.SecurityEventQuery {
 	query := control.SecurityEventQuery{Scope: entitlementScope(ctx), DeletedOnly: true}
 	if params.Type != nil {
 		query.Type = string(*params.Type)

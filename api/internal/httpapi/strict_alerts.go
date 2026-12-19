@@ -7,15 +7,15 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
-func (s *strictServer) GetApiV1AlertRules(ctx context.Context, request generated.GetApiV1AlertRulesRequestObject) (generated.GetApiV1AlertRulesResponseObject, error) {
+func (s *strictServer) ListAlertRules(ctx context.Context, request generated.ListAlertRulesRequestObject) (generated.ListAlertRulesResponseObject, error) {
 	rules, err := s.server.store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: entitlementScope(ctx), ApplicationID: stringFromPointer(request.Params.ApplicationId)})
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1AlertRules200JSONResponse{Items: openAPIAlertRules(rules)}, nil
+	return generated.ListAlertRules200JSONResponse{Items: openAPIAlertRules(rules)}, nil
 }
 
-func (s *strictServer) PostApiV1AlertRules(ctx context.Context, request generated.PostApiV1AlertRulesRequestObject) (generated.PostApiV1AlertRulesResponseObject, error) {
+func (s *strictServer) CreateAlertRule(ctx context.Context, request generated.CreateAlertRuleRequestObject) (generated.CreateAlertRuleResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -23,10 +23,10 @@ func (s *strictServer) PostApiV1AlertRules(ctx context.Context, request generate
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1AlertRules201JSONResponse(openAPIAlertRule(rule)), nil
+	return generated.CreateAlertRule201JSONResponse(openAPIAlertRule(rule)), nil
 }
 
-func (s *strictServer) PutApiV1AlertRulesAlertRuleID(ctx context.Context, request generated.PutApiV1AlertRulesAlertRuleIDRequestObject) (generated.PutApiV1AlertRulesAlertRuleIDResponseObject, error) {
+func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.UpdateAlertRuleRequestObject) (generated.UpdateAlertRuleResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -34,15 +34,15 @@ func (s *strictServer) PutApiV1AlertRulesAlertRuleID(ctx context.Context, reques
 	if err != nil {
 		return nil, err
 	}
-	return generated.PutApiV1AlertRulesAlertRuleID200JSONResponse(openAPIAlertRule(rule)), nil
+	return generated.UpdateAlertRule200JSONResponse(openAPIAlertRule(rule)), nil
 }
 
-func (s *strictServer) GetApiV1AlertDeliveries(ctx context.Context, request generated.GetApiV1AlertDeliveriesRequestObject) (generated.GetApiV1AlertDeliveriesResponseObject, error) {
+func (s *strictServer) ListAlertDeliveries(ctx context.Context, request generated.ListAlertDeliveriesRequestObject) (generated.ListAlertDeliveriesResponseObject, error) {
 	deliveries, err := s.server.store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: entitlementScope(ctx), ApplicationID: stringFromPointer(request.Params.ApplicationId)})
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1AlertDeliveries200JSONResponse{Items: openAPIAlertDeliveries(deliveries)}, nil
+	return generated.ListAlertDeliveries200JSONResponse{Items: openAPIAlertDeliveries(deliveries)}, nil
 }
 
 func openAPIAlertRules(rules []control.AlertRule) []generated.AlertRule {

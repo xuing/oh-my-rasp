@@ -9,21 +9,21 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
-func (s *strictServer) GetApiV1Policies(ctx context.Context, _ generated.GetApiV1PoliciesRequestObject) (generated.GetApiV1PoliciesResponseObject, error) {
+func (s *strictServer) ListPolicies(ctx context.Context, _ generated.ListPoliciesRequestObject) (generated.ListPoliciesResponseObject, error) {
 	policies, err := s.visiblePolicies(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1Policies200JSONResponse{
+	return generated.ListPolicies200JSONResponse{
 		Items: openAPIPolicySets(policies),
 	}, nil
 }
 
-func (s *strictServer) GetApiV1PoliciesAlgorithms(context.Context, generated.GetApiV1PoliciesAlgorithmsRequestObject) (generated.GetApiV1PoliciesAlgorithmsResponseObject, error) {
-	return generated.GetApiV1PoliciesAlgorithms200JSONResponse(openAPIPolicyAlgorithmCatalog(control.SupportedPolicyAlgorithmCatalog())), nil
+func (s *strictServer) ListPolicyAlgorithms(context.Context, generated.ListPolicyAlgorithmsRequestObject) (generated.ListPolicyAlgorithmsResponseObject, error) {
+	return generated.ListPolicyAlgorithms200JSONResponse(openAPIPolicyAlgorithmCatalog(control.SupportedPolicyAlgorithmCatalog())), nil
 }
 
-func (s *strictServer) PostApiV1Policies(ctx context.Context, request generated.PostApiV1PoliciesRequestObject) (generated.PostApiV1PoliciesResponseObject, error) {
+func (s *strictServer) CreatePolicy(ctx context.Context, request generated.CreatePolicyRequestObject) (generated.CreatePolicyResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -35,10 +35,10 @@ func (s *strictServer) PostApiV1Policies(ctx context.Context, request generated.
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1Policies201JSONResponse(openAPIPolicySet(policy)), nil
+	return generated.CreatePolicy201JSONResponse(openAPIPolicySet(policy)), nil
 }
 
-func (s *strictServer) PostApiV1PoliciesPolicyIDVersions(ctx context.Context, request generated.PostApiV1PoliciesPolicyIDVersionsRequestObject) (generated.PostApiV1PoliciesPolicyIDVersionsResponseObject, error) {
+func (s *strictServer) CreatePolicyVersion(ctx context.Context, request generated.CreatePolicyVersionRequestObject) (generated.CreatePolicyVersionResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -46,10 +46,10 @@ func (s *strictServer) PostApiV1PoliciesPolicyIDVersions(ctx context.Context, re
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1PoliciesPolicyIDVersions201JSONResponse(openAPIPolicySet(policy)), nil
+	return generated.CreatePolicyVersion201JSONResponse(openAPIPolicySet(policy)), nil
 }
 
-func (s *strictServer) PutApiV1PoliciesPolicyIDVersionsVersionRules(ctx context.Context, request generated.PutApiV1PoliciesPolicyIDVersionsVersionRulesRequestObject) (generated.PutApiV1PoliciesPolicyIDVersionsVersionRulesResponseObject, error) {
+func (s *strictServer) UpdatePolicyVersionRules(ctx context.Context, request generated.UpdatePolicyVersionRulesRequestObject) (generated.UpdatePolicyVersionRulesResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -57,34 +57,34 @@ func (s *strictServer) PutApiV1PoliciesPolicyIDVersionsVersionRules(ctx context.
 	if err != nil {
 		return nil, err
 	}
-	return generated.PutApiV1PoliciesPolicyIDVersionsVersionRules200JSONResponse(openAPIPolicySet(policy)), nil
+	return generated.UpdatePolicyVersionRules200JSONResponse(openAPIPolicySet(policy)), nil
 }
 
-func (s *strictServer) PostApiV1PoliciesPolicyIDRestoreDefault(ctx context.Context, request generated.PostApiV1PoliciesPolicyIDRestoreDefaultRequestObject) (generated.PostApiV1PoliciesPolicyIDRestoreDefaultResponseObject, error) {
+func (s *strictServer) RestoreDefaultPolicy(ctx context.Context, request generated.RestoreDefaultPolicyRequestObject) (generated.RestoreDefaultPolicyResponseObject, error) {
 	policy, err := s.server.store.RestoreDefaultPolicy(ctx, userFromContext(ctx).ID, request.PolicyID)
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1PoliciesPolicyIDRestoreDefault200JSONResponse(openAPIPolicySet(policy)), nil
+	return generated.RestoreDefaultPolicy200JSONResponse(openAPIPolicySet(policy)), nil
 }
 
-func (s *strictServer) PostApiV1PoliciesValidate(ctx context.Context, request generated.PostApiV1PoliciesValidateRequestObject) (generated.PostApiV1PoliciesValidateResponseObject, error) {
+func (s *strictServer) ValidatePolicyRules(ctx context.Context, request generated.ValidatePolicyRulesRequestObject) (generated.ValidatePolicyRulesResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
 	validation := s.server.store.ValidateRules(ctx, controlRulesFromOpenAPI(request.Body.Rules))
-	return generated.PostApiV1PoliciesValidate200JSONResponse(openAPIRuleValidation(validation)), nil
+	return generated.ValidatePolicyRules200JSONResponse(openAPIRuleValidation(validation)), nil
 }
 
-func (s *strictServer) PostApiV1PoliciesTest(ctx context.Context, request generated.PostApiV1PoliciesTestRequestObject) (generated.PostApiV1PoliciesTestResponseObject, error) {
+func (s *strictServer) TestPolicyRule(ctx context.Context, request generated.TestPolicyRuleRequestObject) (generated.TestPolicyRuleResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
 	result := s.server.store.TestRule(ctx, controlRuleFromOpenAPI(request.Body.Rule), controlSecurityEventFromOpenAPI(request.Body.Event, ""))
-	return generated.PostApiV1PoliciesTest200JSONResponse(openAPIRuleTestResult(result)), nil
+	return generated.TestPolicyRule200JSONResponse(openAPIRuleTestResult(result)), nil
 }
 
-func (s *strictServer) PostApiV1PoliciesPolicyIDRollout(ctx context.Context, request generated.PostApiV1PoliciesPolicyIDRolloutRequestObject) (generated.PostApiV1PoliciesPolicyIDRolloutResponseObject, error) {
+func (s *strictServer) RolloutPolicy(ctx context.Context, request generated.RolloutPolicyRequestObject) (generated.RolloutPolicyResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -102,15 +102,15 @@ func (s *strictServer) PostApiV1PoliciesPolicyIDRollout(ctx context.Context, req
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1PoliciesPolicyIDRollout200JSONResponse(openAPIPolicySet(policy)), nil
+	return generated.RolloutPolicy200JSONResponse(openAPIPolicySet(policy)), nil
 }
 
-func (s *strictServer) PostApiV1PoliciesPolicyIDRollback(ctx context.Context, request generated.PostApiV1PoliciesPolicyIDRollbackRequestObject) (generated.PostApiV1PoliciesPolicyIDRollbackResponseObject, error) {
+func (s *strictServer) RollbackPolicy(ctx context.Context, request generated.RollbackPolicyRequestObject) (generated.RollbackPolicyResponseObject, error) {
 	policy, err := s.server.store.RollbackPolicy(ctx, userFromContext(ctx).ID, request.PolicyID)
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1PoliciesPolicyIDRollback200JSONResponse(openAPIPolicySet(policy)), nil
+	return generated.RollbackPolicy200JSONResponse(openAPIPolicySet(policy)), nil
 }
 
 func openAPIPolicySets(policies []control.PolicySet) []generated.PolicySet {

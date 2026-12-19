@@ -11,23 +11,23 @@ import (
 
 const maxRuleOverheadTelemetryBatch = 500
 
-func (s *strictServer) GetHealthz(context.Context, generated.GetHealthzRequestObject) (generated.GetHealthzResponseObject, error) {
-	return generated.GetHealthz200JSONResponse{Status: "ok"}, nil
+func (s *strictServer) GetHealth(context.Context, generated.GetHealthRequestObject) (generated.GetHealthResponseObject, error) {
+	return generated.GetHealth200JSONResponse{Status: "ok"}, nil
 }
 
-func (s *strictServer) GetReadyz(context.Context, generated.GetReadyzRequestObject) (generated.GetReadyzResponseObject, error) {
-	return generated.GetReadyz200JSONResponse{Status: "ready"}, nil
+func (s *strictServer) GetReadiness(context.Context, generated.GetReadinessRequestObject) (generated.GetReadinessResponseObject, error) {
+	return generated.GetReadiness200JSONResponse{Status: "ready"}, nil
 }
 
-func (s *strictServer) GetV1Version(context.Context, generated.GetV1VersionRequestObject) (generated.GetV1VersionResponseObject, error) {
-	return generated.GetV1Version200JSONResponse(systemVersion()), nil
+func (s *strictServer) GetVersion(context.Context, generated.GetVersionRequestObject) (generated.GetVersionResponseObject, error) {
+	return generated.GetVersion200JSONResponse(systemVersion()), nil
 }
 
-func (s *strictServer) GetApiV1SystemVersion(context.Context, generated.GetApiV1SystemVersionRequestObject) (generated.GetApiV1SystemVersionResponseObject, error) {
-	return generated.GetApiV1SystemVersion200JSONResponse(systemVersion()), nil
+func (s *strictServer) GetSystemVersion(context.Context, generated.GetSystemVersionRequestObject) (generated.GetSystemVersionResponseObject, error) {
+	return generated.GetSystemVersion200JSONResponse(systemVersion()), nil
 }
 
-func (s *strictServer) GetApiV1AnalyticsOverview(ctx context.Context, request generated.GetApiV1AnalyticsOverviewRequestObject) (generated.GetApiV1AnalyticsOverviewResponseObject, error) {
+func (s *strictServer) GetOverviewAnalytics(ctx context.Context, request generated.GetOverviewAnalyticsRequestObject) (generated.GetOverviewAnalyticsResponseObject, error) {
 	overview, err := s.server.store.Overview(ctx, control.OverviewQuery{Scope: entitlementScope(ctx),
 		ApplicationID: stringFromPointer(request.Params.ApplicationId),
 		EnvironmentID: stringFromPointer(request.Params.EnvironmentId),
@@ -35,10 +35,10 @@ func (s *strictServer) GetApiV1AnalyticsOverview(ctx context.Context, request ge
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1AnalyticsOverview200JSONResponse(openAPIOverview(overview)), nil
+	return generated.GetOverviewAnalytics200JSONResponse(openAPIOverview(overview)), nil
 }
 
-func (s *strictServer) GetApiV1AnalyticsObservability(ctx context.Context, request generated.GetApiV1AnalyticsObservabilityRequestObject) (generated.GetApiV1AnalyticsObservabilityResponseObject, error) {
+func (s *strictServer) GetObservabilityAnalytics(ctx context.Context, request generated.GetObservabilityAnalyticsRequestObject) (generated.GetObservabilityAnalyticsResponseObject, error) {
 	query := control.ObservabilityQuery{Scope: entitlementScope(ctx)}
 	if request.Params.ApplicationId != nil {
 		query.ApplicationID = *request.Params.ApplicationId
@@ -50,10 +50,10 @@ func (s *strictServer) GetApiV1AnalyticsObservability(ctx context.Context, reque
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1AnalyticsObservability200JSONResponse(openAPIObservabilityReport(report)), nil
+	return generated.GetObservabilityAnalytics200JSONResponse(openAPIObservabilityReport(report)), nil
 }
 
-func (s *strictServer) PostApiV1TelemetryRuleOverhead(ctx context.Context, request generated.PostApiV1TelemetryRuleOverheadRequestObject) (generated.PostApiV1TelemetryRuleOverheadResponseObject, error) {
+func (s *strictServer) IngestRuleOverhead(ctx context.Context, request generated.IngestRuleOverheadRequestObject) (generated.IngestRuleOverheadResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -105,32 +105,32 @@ func (s *strictServer) PostApiV1TelemetryRuleOverhead(ctx context.Context, reque
 	if err := s.server.store.RecordRuleOverhead(ctx, samples); err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1TelemetryRuleOverhead202JSONResponse{Accepted: len(samples)}, nil
+	return generated.IngestRuleOverhead202JSONResponse{Accepted: len(samples)}, nil
 }
 
-func (s *strictServer) GetApiV1AuditLogs(ctx context.Context, _ generated.GetApiV1AuditLogsRequestObject) (generated.GetApiV1AuditLogsResponseObject, error) {
+func (s *strictServer) ListAuditLogs(ctx context.Context, _ generated.ListAuditLogsRequestObject) (generated.ListAuditLogsResponseObject, error) {
 	logs, err := s.server.store.ListAuditLogs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1AuditLogs200JSONResponse{
+	return generated.ListAuditLogs200JSONResponse{
 		Items: openAPIAuditLogs(logs),
 	}, nil
 }
 
-func (s *strictServer) GetApiV1SystemSettings(ctx context.Context, _ generated.GetApiV1SystemSettingsRequestObject) (generated.GetApiV1SystemSettingsResponseObject, error) {
+func (s *strictServer) ListSystemSettings(ctx context.Context, _ generated.ListSystemSettingsRequestObject) (generated.ListSystemSettingsResponseObject, error) {
 	settings, err := s.server.store.ListSystemSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1SystemSettings200JSONResponse{Items: openAPISystemSettings(settings)}, nil
+	return generated.ListSystemSettings200JSONResponse{Items: openAPISystemSettings(settings)}, nil
 }
 
-func (s *strictServer) GetApiV1SystemEdition(context.Context, generated.GetApiV1SystemEditionRequestObject) (generated.GetApiV1SystemEditionResponseObject, error) {
-	return generated.GetApiV1SystemEdition200JSONResponse(openAPIEditionStatus()), nil
+func (s *strictServer) GetSystemEdition(context.Context, generated.GetSystemEditionRequestObject) (generated.GetSystemEditionResponseObject, error) {
+	return generated.GetSystemEdition200JSONResponse(openAPIEditionStatus()), nil
 }
 
-func (s *strictServer) PutApiV1SystemSettingsKey(ctx context.Context, request generated.PutApiV1SystemSettingsKeyRequestObject) (generated.PutApiV1SystemSettingsKeyResponseObject, error) {
+func (s *strictServer) UpdateSystemSetting(ctx context.Context, request generated.UpdateSystemSettingRequestObject) (generated.UpdateSystemSettingResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -141,10 +141,10 @@ func (s *strictServer) PutApiV1SystemSettingsKey(ctx context.Context, request ge
 	if err != nil {
 		return nil, err
 	}
-	return generated.PutApiV1SystemSettingsKey200JSONResponse(openAPISystemSetting(setting)), nil
+	return generated.UpdateSystemSetting200JSONResponse(openAPISystemSetting(setting)), nil
 }
 
-func (s *strictServer) PostApiV1MaintenanceCleanup(ctx context.Context, request generated.PostApiV1MaintenanceCleanupRequestObject) (generated.PostApiV1MaintenanceCleanupResponseObject, error) {
+func (s *strictServer) CleanupOperationalData(ctx context.Context, request generated.CleanupOperationalDataRequestObject) (generated.CleanupOperationalDataResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -152,7 +152,7 @@ func (s *strictServer) PostApiV1MaintenanceCleanup(ctx context.Context, request 
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1MaintenanceCleanup200JSONResponse(openAPIMaintenanceCleanupReport(report)), nil
+	return generated.CleanupOperationalData200JSONResponse(openAPIMaintenanceCleanupReport(report)), nil
 }
 
 func openAPIObservabilityReport(report control.ObservabilityReport) generated.ObservabilityReport {

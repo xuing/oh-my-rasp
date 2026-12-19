@@ -131,57 +131,57 @@ func (s *Server) WithMetricsCacheTTL(ttl time.Duration) *Server {
 	return s
 }
 
-type eventQueryParameterSet generated.GetApiV1EventsAttackParams
-type dependencyQueryParameterSet generated.GetApiV1DependenciesParams
-type baselineFindingQueryParameterSet generated.GetApiV1BaselineFindingsParams
+type eventQueryParameterSet generated.ListAttackEventsParams
+type dependencyQueryParameterSet generated.ListDependenciesParams
+type baselineFindingQueryParameterSet generated.ListBaselineFindingsParams
 
-func agentQueryParams(r *http.Request) generated.GetApiV1AgentsParams {
+func agentQueryParams(r *http.Request) generated.ListAgentsParams {
 	values := r.URL.Query()
-	return generated.GetApiV1AgentsParams{
+	return generated.ListAgentsParams{
 		ApplicationId: optionalString(values.Get("application_id")),
 		EnvironmentId: optionalString(values.Get("environment_id")),
 	}
 }
 
-func dependencySummaryQueryParams(r *http.Request) generated.GetApiV1DependenciesSummaryParams {
+func dependencySummaryQueryParams(r *http.Request) generated.GetDependencySummaryParams {
 	values := r.URL.Query()
-	return generated.GetApiV1DependenciesSummaryParams{
+	return generated.GetDependencySummaryParams{
 		ApplicationId: optionalString(values.Get("application_id")),
 		AgentId:       optionalString(values.Get("agent_id")),
 	}
 }
 
-func overviewQueryParams(r *http.Request) generated.GetApiV1AnalyticsOverviewParams {
+func overviewQueryParams(r *http.Request) generated.GetOverviewAnalyticsParams {
 	values := r.URL.Query()
-	return generated.GetApiV1AnalyticsOverviewParams{
+	return generated.GetOverviewAnalyticsParams{
 		ApplicationId: optionalString(values.Get("application_id")),
 		EnvironmentId: optionalString(values.Get("environment_id")),
 	}
 }
 
-func alertRuleQueryParams(r *http.Request) generated.GetApiV1AlertRulesParams {
-	return generated.GetApiV1AlertRulesParams{
+func alertRuleQueryParams(r *http.Request) generated.ListAlertRulesParams {
+	return generated.ListAlertRulesParams{
 		ApplicationId: optionalString(r.URL.Query().Get("application_id")),
 	}
 }
 
-func alertDeliveryQueryParams(r *http.Request) generated.GetApiV1AlertDeliveriesParams {
-	return generated.GetApiV1AlertDeliveriesParams{
+func alertDeliveryQueryParams(r *http.Request) generated.ListAlertDeliveriesParams {
+	return generated.ListAlertDeliveriesParams{
 		ApplicationId: optionalString(r.URL.Query().Get("application_id")),
 	}
 }
 
-func userQueryParams(r *http.Request) (generated.GetApiV1UsersParams, error) {
+func userQueryParams(r *http.Request) (generated.ListUsersParams, error) {
 	values := r.URL.Query()
 	role, err := userRoleQueryParam(values.Get("role"))
 	if err != nil {
-		return generated.GetApiV1UsersParams{}, err
+		return generated.ListUsersParams{}, err
 	}
 	status, err := userStatusQueryParam(values.Get("status"))
 	if err != nil {
-		return generated.GetApiV1UsersParams{}, err
+		return generated.ListUsersParams{}, err
 	}
-	return generated.GetApiV1UsersParams{
+	return generated.ListUsersParams{
 		Search: optionalString(values.Get("search")),
 		Role:   role,
 		Status: status,
@@ -280,25 +280,25 @@ func baselineFindingQueryParams(r *http.Request) (baselineFindingQueryParameterS
 	}, nil
 }
 
-func eventRecycleBinQueryParams(r *http.Request) (generated.GetApiV1EventsRecycleBinParams, error) {
+func eventRecycleBinQueryParams(r *http.Request) (generated.ListDeletedEventsParams, error) {
 	values := r.URL.Query()
 	occurredAfter, err := eventTimeQueryParam(values.Get("occurred_after"), "occurred_after")
 	if err != nil {
-		return generated.GetApiV1EventsRecycleBinParams{}, err
+		return generated.ListDeletedEventsParams{}, err
 	}
 	occurredBefore, err := eventTimeQueryParam(values.Get("occurred_before"), "occurred_before")
 	if err != nil {
-		return generated.GetApiV1EventsRecycleBinParams{}, err
+		return generated.ListDeletedEventsParams{}, err
 	}
 	limit, err := eventLimitQueryParam(values.Get("limit"))
 	if err != nil {
-		return generated.GetApiV1EventsRecycleBinParams{}, err
+		return generated.ListDeletedEventsParams{}, err
 	}
 	eventType, err := eventTypeQueryParam(values.Get("type"))
 	if err != nil {
-		return generated.GetApiV1EventsRecycleBinParams{}, err
+		return generated.ListDeletedEventsParams{}, err
 	}
-	return generated.GetApiV1EventsRecycleBinParams{
+	return generated.ListDeletedEventsParams{
 		Type:           eventType,
 		ApplicationId:  optionalString(values.Get("application_id")),
 		EnvironmentId:  optionalString(values.Get("environment_id")),
@@ -334,66 +334,66 @@ func eventLimitQueryParam(raw string) (*int, error) {
 	return &value, nil
 }
 
-func eventTypeQueryParam(raw string) (*generated.GetApiV1EventsRecycleBinParamsType, error) {
+func eventTypeQueryParam(raw string) (*generated.ListDeletedEventsParamsType, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	value := generated.GetApiV1EventsRecycleBinParamsType(strings.ToLower(strings.TrimSpace(raw)))
+	value := generated.ListDeletedEventsParamsType(strings.ToLower(strings.TrimSpace(raw)))
 	if !value.Valid() {
 		return nil, fmt.Errorf("%w: type must be one of attack, hook, performance, crash, error", control.ErrInvalid)
 	}
 	return &value, nil
 }
 
-func userRoleQueryParam(raw string) (*generated.GetApiV1UsersParamsRole, error) {
+func userRoleQueryParam(raw string) (*generated.ListUsersParamsRole, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	value := generated.GetApiV1UsersParamsRole(strings.ToLower(strings.TrimSpace(raw)))
+	value := generated.ListUsersParamsRole(strings.ToLower(strings.TrimSpace(raw)))
 	if !value.Valid() {
 		return nil, fmt.Errorf("%w: role must be one of admin, security_engineer, viewer", control.ErrInvalid)
 	}
 	return &value, nil
 }
 
-func userStatusQueryParam(raw string) (*generated.GetApiV1UsersParamsStatus, error) {
+func userStatusQueryParam(raw string) (*generated.ListUsersParamsStatus, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	value := generated.GetApiV1UsersParamsStatus(strings.ToLower(strings.TrimSpace(raw)))
+	value := generated.ListUsersParamsStatus(strings.ToLower(strings.TrimSpace(raw)))
 	if !value.Valid() {
 		return nil, fmt.Errorf("%w: status must be one of active, disabled", control.ErrInvalid)
 	}
 	return &value, nil
 }
 
-func dependencyVulnerabilitySeverityQueryParam(raw string) (*generated.GetApiV1DependenciesParamsVulnerabilitySeverity, error) {
+func dependencyVulnerabilitySeverityQueryParam(raw string) (*generated.ListDependenciesParamsVulnerabilitySeverity, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	value := generated.GetApiV1DependenciesParamsVulnerabilitySeverity(strings.ToLower(strings.TrimSpace(raw)))
+	value := generated.ListDependenciesParamsVulnerabilitySeverity(strings.ToLower(strings.TrimSpace(raw)))
 	if !value.Valid() {
 		return nil, fmt.Errorf("%w: vulnerability_severity must be one of critical, high, medium, low", control.ErrInvalid)
 	}
 	return &value, nil
 }
 
-func baselineSeverityQueryParam(raw string) (*generated.GetApiV1BaselineFindingsParamsSeverity, error) {
+func baselineSeverityQueryParam(raw string) (*generated.ListBaselineFindingsParamsSeverity, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	value := generated.GetApiV1BaselineFindingsParamsSeverity(strings.ToLower(strings.TrimSpace(raw)))
+	value := generated.ListBaselineFindingsParamsSeverity(strings.ToLower(strings.TrimSpace(raw)))
 	if !value.Valid() {
 		return nil, fmt.Errorf("%w: severity must be one of critical, high, medium, low, info", control.ErrInvalid)
 	}
 	return &value, nil
 }
 
-func baselineStatusQueryParam(raw string) (*generated.GetApiV1BaselineFindingsParamsStatus, error) {
+func baselineStatusQueryParam(raw string) (*generated.ListBaselineFindingsParamsStatus, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	value := generated.GetApiV1BaselineFindingsParamsStatus(strings.ToLower(strings.TrimSpace(raw)))
+	value := generated.ListBaselineFindingsParamsStatus(strings.ToLower(strings.TrimSpace(raw)))
 	if !value.Valid() {
 		return nil, fmt.Errorf("%w: status must be one of failed, warning, passed, suppressed", control.ErrInvalid)
 	}
@@ -415,39 +415,39 @@ func (s *Server) Routes() http.Handler {
 
 	strict := s.openAPIStrictHandler()
 
-	router.Get("/healthz", strict.GetHealthz)
+	router.Get("/healthz", strict.GetHealth)
 	router.Get("/readyz", s.handleReadyz)
 
 	router.Group(func(limited chi.Router) {
 		limited.Use(s.limitByClientIP)
-		limited.Get("/v1/version", strict.GetV1Version)
+		limited.Get("/v1/version", strict.GetVersion)
 		limited.Get("/metrics", s.handleMetrics)
 	})
 
 	router.Route("/api/v1", func(api chi.Router) {
-		api.With(s.limitByClientIP).Post("/auth/login", s.throttleLogin(strict.PostApiV1AuthLogin))
+		api.With(s.limitByClientIP).Post("/auth/login", s.throttleLogin(strict.Login))
 
 		api.Group(func(private chi.Router) {
 			private.Use(s.limitByClientIP)
 			private.Use(s.requireAuthenticatedUser)
 			private.Use(s.limitAuthenticatedUser)
-			private.With(s.requirePermission(permissionReadProfile)).Post("/auth/logout", strict.PostApiV1AuthLogout)
-			private.With(s.requirePermission(permissionReadProfile)).Get("/me", strict.GetApiV1Me)
-			private.With(s.requirePermission(permissionReadApplications)).Get("/applications", strict.GetApiV1Applications)
-			private.With(s.requirePermission(permissionReadApplications)).Get("/applications/export", strict.GetApiV1ApplicationsExport)
+			private.With(s.requirePermission(permissionReadProfile)).Post("/auth/logout", strict.Logout)
+			private.With(s.requirePermission(permissionReadProfile)).Get("/me", strict.GetMe)
+			private.With(s.requirePermission(permissionReadApplications)).Get("/applications", strict.ListApplications)
+			private.With(s.requirePermission(permissionReadApplications)).Get("/applications/export", strict.ExportApplications)
 			private.With(s.requirePermission(permissionReadAgents)).Get("/agents", func(w http.ResponseWriter, r *http.Request) {
-				strict.GetApiV1Agents(w, r, agentQueryParams(r))
+				strict.ListAgents(w, r, agentQueryParams(r))
 			})
-			private.With(s.requirePermission(permissionManageAgents)).Post("/agents/batch-delete", strict.PostApiV1AgentsBatchDelete)
-			private.With(s.requirePermission(permissionReadPolicies)).Get("/policies", strict.GetApiV1Policies)
-			private.With(s.requirePermission(permissionReadPolicies)).Get("/policies/algorithms", strict.GetApiV1PoliciesAlgorithms)
+			private.With(s.requirePermission(permissionManageAgents)).Post("/agents/batch-delete", strict.DeleteAgents)
+			private.With(s.requirePermission(permissionReadPolicies)).Get("/policies", strict.ListPolicies)
+			private.With(s.requirePermission(permissionReadPolicies)).Get("/policies/algorithms", strict.ListPolicyAlgorithms)
 			private.With(s.requirePermission(permissionReadEvents)).Get("/events/attack", func(w http.ResponseWriter, r *http.Request) {
 				params, err := eventQueryParams(r)
 				if err != nil {
 					s.writeError(w, err)
 					return
 				}
-				strict.GetApiV1EventsAttack(w, r, generated.GetApiV1EventsAttackParams(params))
+				strict.ListAttackEvents(w, r, generated.ListAttackEventsParams(params))
 			})
 			private.With(s.requirePermission(permissionReadEvents)).Get("/events/hook", func(w http.ResponseWriter, r *http.Request) {
 				params, err := eventQueryParams(r)
@@ -455,7 +455,7 @@ func (s *Server) Routes() http.Handler {
 					s.writeError(w, err)
 					return
 				}
-				strict.GetApiV1EventsHook(w, r, generated.GetApiV1EventsHookParams(params))
+				strict.ListHookEvents(w, r, generated.ListHookEventsParams(params))
 			})
 			private.With(s.requirePermission(permissionReadEvents)).Get("/events/performance", func(w http.ResponseWriter, r *http.Request) {
 				params, err := eventQueryParams(r)
@@ -463,7 +463,7 @@ func (s *Server) Routes() http.Handler {
 					s.writeError(w, err)
 					return
 				}
-				strict.GetApiV1EventsPerformance(w, r, generated.GetApiV1EventsPerformanceParams(params))
+				strict.ListPerformanceEvents(w, r, generated.ListPerformanceEventsParams(params))
 			})
 			private.With(s.requirePermission(permissionReadEvents)).Get("/events/crash", func(w http.ResponseWriter, r *http.Request) {
 				params, err := eventQueryParams(r)
@@ -471,7 +471,7 @@ func (s *Server) Routes() http.Handler {
 					s.writeError(w, err)
 					return
 				}
-				strict.GetApiV1EventsCrash(w, r, generated.GetApiV1EventsCrashParams(params))
+				strict.ListCrashEvents(w, r, generated.ListCrashEventsParams(params))
 			})
 			private.With(s.requirePermission(permissionReadEvents)).Get("/events/error", func(w http.ResponseWriter, r *http.Request) {
 				params, err := eventQueryParams(r)
@@ -479,7 +479,7 @@ func (s *Server) Routes() http.Handler {
 					s.writeError(w, err)
 					return
 				}
-				strict.GetApiV1EventsError(w, r, generated.GetApiV1EventsErrorParams(params))
+				strict.ListErrorEvents(w, r, generated.ListErrorEventsParams(params))
 			})
 			private.With(s.requirePermission(permissionReadEvents)).Get("/events/recycle-bin", func(w http.ResponseWriter, r *http.Request) {
 				params, err := eventRecycleBinQueryParams(r)
@@ -487,10 +487,10 @@ func (s *Server) Routes() http.Handler {
 					s.writeError(w, err)
 					return
 				}
-				strict.GetApiV1EventsRecycleBin(w, r, params)
+				strict.ListDeletedEvents(w, r, params)
 			})
 			private.With(s.requirePermission(permissionReadEvents)).Post("/events/{event_id}/export-case", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1EventsEventIdExportCase(w, r, chi.URLParam(r, "event_id"))
+				strict.ExportEventCase(w, r, chi.URLParam(r, "event_id"))
 			})
 			private.With(s.requirePermission(permissionReadEvents)).Get("/dependencies", func(w http.ResponseWriter, r *http.Request) {
 				params, err := dependencyQueryParams(r)
@@ -498,11 +498,11 @@ func (s *Server) Routes() http.Handler {
 					s.writeError(w, err)
 					return
 				}
-				strict.GetApiV1Dependencies(w, r, generated.GetApiV1DependenciesParams(params))
+				strict.ListDependencies(w, r, generated.ListDependenciesParams(params))
 			})
-			private.With(s.requirePermission(permissionReadEvents)).Get("/dependencies/export", strict.GetApiV1DependenciesExport)
+			private.With(s.requirePermission(permissionReadEvents)).Get("/dependencies/export", strict.ExportDependencies)
 			private.With(s.requirePermission(permissionReadEvents)).Get("/dependencies/summary", func(w http.ResponseWriter, r *http.Request) {
-				strict.GetApiV1DependenciesSummary(w, r, dependencySummaryQueryParams(r))
+				strict.GetDependencySummary(w, r, dependencySummaryQueryParams(r))
 			})
 			private.With(s.requirePermission(permissionReadEvents)).Get("/baseline-findings", func(w http.ResponseWriter, r *http.Request) {
 				params, err := baselineFindingQueryParams(r)
@@ -510,71 +510,71 @@ func (s *Server) Routes() http.Handler {
 					s.writeError(w, err)
 					return
 				}
-				strict.GetApiV1BaselineFindings(w, r, generated.GetApiV1BaselineFindingsParams(params))
+				strict.ListBaselineFindings(w, r, generated.ListBaselineFindingsParams(params))
 			})
 			private.With(s.requirePermission(permissionReadAnalytics)).Get("/analytics/overview", func(w http.ResponseWriter, r *http.Request) {
-				strict.GetApiV1AnalyticsOverview(w, r, overviewQueryParams(r))
+				strict.GetOverviewAnalytics(w, r, overviewQueryParams(r))
 			})
 			private.With(s.requirePermission(permissionReadAnalytics)).Get("/analytics/observability", func(w http.ResponseWriter, r *http.Request) {
-				params := generated.GetApiV1AnalyticsObservabilityParams{}
+				params := generated.GetObservabilityAnalyticsParams{}
 				if applicationID := r.URL.Query().Get("application_id"); applicationID != "" {
 					params.ApplicationId = &applicationID
 				}
 				if policyID := r.URL.Query().Get("policy_id"); policyID != "" {
 					params.PolicyId = &policyID
 				}
-				strict.GetApiV1AnalyticsObservability(w, r, params)
+				strict.GetObservabilityAnalytics(w, r, params)
 			})
-			private.With(s.requirePermission(permissionReadSettings)).Get("/system-settings", strict.GetApiV1SystemSettings)
-			private.With(s.requirePermission(permissionReadSettings)).Get("/system/edition", strict.GetApiV1SystemEdition)
-			private.With(s.requirePermission(permissionReadSettings)).Get("/system/version", strict.GetApiV1SystemVersion)
+			private.With(s.requirePermission(permissionReadSettings)).Get("/system-settings", strict.ListSystemSettings)
+			private.With(s.requirePermission(permissionReadSettings)).Get("/system/edition", strict.GetSystemEdition)
+			private.With(s.requirePermission(permissionReadSettings)).Get("/system/version", strict.GetSystemVersion)
 			private.With(s.requirePermission(permissionReadSettings)).Get("/applications/{appID}/settings", func(w http.ResponseWriter, r *http.Request) {
-				strict.GetApiV1ApplicationsAppIDSettings(w, r, chi.URLParam(r, "appID"))
+				strict.ListApplicationSettings(w, r, chi.URLParam(r, "appID"))
 			})
 			private.With(s.requirePermission(permissionReadSettings)).Get("/applications/{appID}/environments/{envID}/settings", func(w http.ResponseWriter, r *http.Request) {
-				strict.GetApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"))
+				strict.ListEnvironmentSettings(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"))
 			})
 			private.With(s.requirePermission(permissionReadAlertRules)).Get("/alert-rules", func(w http.ResponseWriter, r *http.Request) {
-				strict.GetApiV1AlertRules(w, r, alertRuleQueryParams(r))
+				strict.ListAlertRules(w, r, alertRuleQueryParams(r))
 			})
 			private.With(s.requirePermission(permissionReadAlertDeliveries)).Get("/alert-deliveries", func(w http.ResponseWriter, r *http.Request) {
-				strict.GetApiV1AlertDeliveries(w, r, alertDeliveryQueryParams(r))
+				strict.ListAlertDeliveries(w, r, alertDeliveryQueryParams(r))
 			})
-			private.With(s.requirePermission(permissionReadAuditLogs)).Get("/audit-logs", strict.GetApiV1AuditLogs)
+			private.With(s.requirePermission(permissionReadAuditLogs)).Get("/audit-logs", strict.ListAuditLogs)
 			private.With(s.requirePermission(permissionReadUsers)).Get("/users", func(w http.ResponseWriter, r *http.Request) {
 				params, err := userQueryParams(r)
 				if err != nil {
 					s.writeError(w, err)
 					return
 				}
-				strict.GetApiV1Users(w, r, params)
+				strict.ListUsers(w, r, params)
 			})
-			private.With(s.requirePermission(permissionManageUsers)).Post("/users", strict.PostApiV1Users)
+			private.With(s.requirePermission(permissionManageUsers)).Post("/users", strict.CreateUser)
 			private.With(s.requirePermission(permissionManageUsers)).Put("/users/{userID}", func(w http.ResponseWriter, r *http.Request) {
-				strict.PutApiV1UsersUserID(w, r, chi.URLParam(r, "userID"))
+				strict.UpdateUser(w, r, chi.URLParam(r, "userID"))
 			})
-			private.With(s.requirePermission(permissionManageApplications)).Post("/applications", strict.PostApiV1Applications)
+			private.With(s.requirePermission(permissionManageApplications)).Post("/applications", strict.CreateApplication)
 			private.With(s.requirePermission(permissionManageApplications)).Delete("/applications/{appID}", func(w http.ResponseWriter, r *http.Request) {
-				strict.DeleteApiV1ApplicationsAppID(w, r, chi.URLParam(r, "appID"))
+				strict.DeleteApplication(w, r, chi.URLParam(r, "appID"))
 			})
 			private.With(s.requirePermission(permissionManageApplications)).Post("/applications/{appID}/environments", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1ApplicationsAppIDEnvironments(w, r, chi.URLParam(r, "appID"))
+				strict.CreateEnvironment(w, r, chi.URLParam(r, "appID"))
 			})
 			private.With(s.requirePermission(permissionManageApplications)).Post("/applications/{appID}/secret/rotate", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1ApplicationsAppIDSecretRotate(w, r, chi.URLParam(r, "appID"))
+				strict.RotateApplicationSecret(w, r, chi.URLParam(r, "appID"))
 			})
 			private.With(s.requirePermission(permissionManageAgents)).Delete("/agents/{agentID}", func(w http.ResponseWriter, r *http.Request) {
-				strict.DeleteApiV1AgentsAgentID(w, r, chi.URLParam(r, "agentID"))
+				strict.DeleteAgent(w, r, chi.URLParam(r, "agentID"))
 			})
 			private.With(s.requirePermission(permissionManageAgents)).Put("/agents/{agentID}/alias", func(w http.ResponseWriter, r *http.Request) {
-				strict.PutApiV1AgentsAgentIDAlias(w, r, chi.URLParam(r, "agentID"))
+				strict.UpdateAgentAlias(w, r, chi.URLParam(r, "agentID"))
 			})
 			private.With(s.requirePermission(permissionManageAgents)).Post("/agents/{agentID}/ignore", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1AgentsAgentIDIgnore(w, r, chi.URLParam(r, "agentID"))
+				strict.SetAgentIgnored(w, r, chi.URLParam(r, "agentID"))
 			})
-			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies", strict.PostApiV1Policies)
+			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies", strict.CreatePolicy)
 			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies/{policyID}/versions", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1PoliciesPolicyIDVersions(w, r, chi.URLParam(r, "policyID"))
+				strict.CreatePolicyVersion(w, r, chi.URLParam(r, "policyID"))
 			})
 			private.With(s.requirePermission(permissionManagePolicies)).Put("/policies/{policyID}/versions/{version}/rules", func(w http.ResponseWriter, r *http.Request) {
 				version, err := strconv.Atoi(chi.URLParam(r, "version"))
@@ -582,58 +582,58 @@ func (s *Server) Routes() http.Handler {
 					s.writeError(w, control.ErrInvalid)
 					return
 				}
-				strict.PutApiV1PoliciesPolicyIDVersionsVersionRules(w, r, chi.URLParam(r, "policyID"), version)
+				strict.UpdatePolicyVersionRules(w, r, chi.URLParam(r, "policyID"), version)
 			})
 			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies/{policyID}/restore-default", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1PoliciesPolicyIDRestoreDefault(w, r, chi.URLParam(r, "policyID"))
+				strict.RestoreDefaultPolicy(w, r, chi.URLParam(r, "policyID"))
 			})
-			private.With(s.requirePermission(permissionEvaluatePolicies)).Post("/policies/validate", strict.PostApiV1PoliciesValidate)
-			private.With(s.requirePermission(permissionEvaluatePolicies)).Post("/policies/test", strict.PostApiV1PoliciesTest)
+			private.With(s.requirePermission(permissionEvaluatePolicies)).Post("/policies/validate", strict.ValidatePolicyRules)
+			private.With(s.requirePermission(permissionEvaluatePolicies)).Post("/policies/test", strict.TestPolicyRule)
 			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies/{policyID}/rollout", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1PoliciesPolicyIDRollout(w, r, chi.URLParam(r, "policyID"))
+				strict.RolloutPolicy(w, r, chi.URLParam(r, "policyID"))
 			})
 			private.With(s.requirePermission(permissionManagePolicies)).Post("/policies/{policyID}/rollback", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1PoliciesPolicyIDRollback(w, r, chi.URLParam(r, "policyID"))
+				strict.RollbackPolicy(w, r, chi.URLParam(r, "policyID"))
 			})
 			private.With(s.requirePermission(permissionManageSettings)).Put("/system-settings/{key}", func(w http.ResponseWriter, r *http.Request) {
-				strict.PutApiV1SystemSettingsKey(w, r, chi.URLParam(r, "key"))
+				strict.UpdateSystemSetting(w, r, chi.URLParam(r, "key"))
 			})
 			private.With(s.requirePermission(permissionManageSettings)).Put("/applications/{appID}/settings", func(w http.ResponseWriter, r *http.Request) {
-				strict.PutApiV1ApplicationsAppIDSettings(w, r, chi.URLParam(r, "appID"))
+				strict.UpdateApplicationSetting(w, r, chi.URLParam(r, "appID"))
 			})
 			private.With(s.requirePermission(permissionManageSettings)).Delete("/applications/{appID}/settings/{key}", func(w http.ResponseWriter, r *http.Request) {
-				strict.DeleteApiV1ApplicationsAppIDSettingsKey(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "key"))
+				strict.DeleteApplicationSetting(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "key"))
 			})
 			private.With(s.requirePermission(permissionManageSettings)).Put("/applications/{appID}/environments/{envID}/settings", func(w http.ResponseWriter, r *http.Request) {
-				strict.PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"))
+				strict.UpdateEnvironmentSetting(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"))
 			})
 			private.With(s.requirePermission(permissionManageSettings)).Delete("/applications/{appID}/environments/{envID}/settings/{key}", func(w http.ResponseWriter, r *http.Request) {
-				strict.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"), chi.URLParam(r, "key"))
+				strict.DeleteEnvironmentSetting(w, r, chi.URLParam(r, "appID"), chi.URLParam(r, "envID"), chi.URLParam(r, "key"))
 			})
-			private.With(s.requirePermission(permissionManageSettings)).Post("/maintenance/cleanup", strict.PostApiV1MaintenanceCleanup)
-			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/delete", strict.PostApiV1EventsRecycleBinDelete)
-			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/restore", strict.PostApiV1EventsRecycleBinRestore)
-			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/purge", strict.PostApiV1EventsRecycleBinPurge)
-			private.With(s.requirePermission(permissionManageAlertRules)).Post("/alert-rules", strict.PostApiV1AlertRules)
+			private.With(s.requirePermission(permissionManageSettings)).Post("/maintenance/cleanup", strict.CleanupOperationalData)
+			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/delete", strict.DeleteEvents)
+			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/restore", strict.RestoreEvents)
+			private.With(s.requirePermission(permissionManageEvents)).Post("/events/recycle-bin/purge", strict.PurgeEvents)
+			private.With(s.requirePermission(permissionManageAlertRules)).Post("/alert-rules", strict.CreateAlertRule)
 			private.With(s.requirePermission(permissionManageAlertRules)).Put("/alert-rules/{alertRuleID}", func(w http.ResponseWriter, r *http.Request) {
-				strict.PutApiV1AlertRulesAlertRuleID(w, r, chi.URLParam(r, "alertRuleID"))
+				strict.UpdateAlertRule(w, r, chi.URLParam(r, "alertRuleID"))
 			})
 		})
 
 		api.With(s.limitByClientIP, s.requireAuthenticatedApp, s.limitAuthenticatedApp).Post("/agents/register", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1AgentsRegister(w, r, generated.PostApiV1AgentsRegisterParams{
+			strict.RegisterAgent(w, r, generated.RegisterAgentParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
 		api.With(s.limitByClientIP, s.requireAuthenticatedAgent, s.limitAuthenticatedAgent).Post("/agents/{agentID}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
-			strict.PostApiV1AgentsAgentIDHeartbeat(w, r, chi.URLParam(r, "agentID"), generated.PostApiV1AgentsAgentIDHeartbeatParams{
+			strict.HeartbeatAgent(w, r, chi.URLParam(r, "agentID"), generated.HeartbeatAgentParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
 		})
 		api.With(s.limitByClientIP, s.requireAuthenticatedAgent, s.limitAuthenticatedAgent).Get("/agents/{agentID}/policy", func(w http.ResponseWriter, r *http.Request) {
-			strict.GetApiV1AgentsAgentIDPolicy(w, r, chi.URLParam(r, "agentID"), generated.GetApiV1AgentsAgentIDPolicyParams{
+			strict.GetAgentPolicy(w, r, chi.URLParam(r, "agentID"), generated.GetAgentPolicyParams{
 				XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 				XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 			})
@@ -643,55 +643,55 @@ func (s *Server) Routes() http.Handler {
 			ingest.Use(s.requireAuthenticatedApp)
 			ingest.Use(s.limitAuthenticatedApp)
 			ingest.With(maxBodyBytes(2<<20)).Post("/events/batch", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1EventsBatch(w, r, generated.PostApiV1EventsBatchParams{
+				strict.IngestEventBatch(w, r, generated.IngestEventBatchParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})
 			})
 			ingest.With(maxBodyBytes(2<<20)).Post("/telemetry/rule-overhead", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1TelemetryRuleOverhead(w, r, generated.PostApiV1TelemetryRuleOverheadParams{
+				strict.IngestRuleOverhead(w, r, generated.IngestRuleOverheadParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})
 			})
 			ingest.Post("/events/attack", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1EventsAttack(w, r, generated.PostApiV1EventsAttackParams{
+				strict.IngestAttackEvent(w, r, generated.IngestAttackEventParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})
 			})
 			ingest.Post("/events/hook", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1EventsHook(w, r, generated.PostApiV1EventsHookParams{
+				strict.IngestHookEvent(w, r, generated.IngestHookEventParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})
 			})
 			ingest.Post("/events/performance", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1EventsPerformance(w, r, generated.PostApiV1EventsPerformanceParams{
+				strict.IngestPerformanceEvent(w, r, generated.IngestPerformanceEventParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})
 			})
 			ingest.Post("/events/crash", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1EventsCrash(w, r, generated.PostApiV1EventsCrashParams{
+				strict.IngestCrashEvent(w, r, generated.IngestCrashEventParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})
 			})
 			ingest.Post("/events/error", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1EventsError(w, r, generated.PostApiV1EventsErrorParams{
+				strict.IngestErrorEvent(w, r, generated.IngestErrorEventParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})
 			})
 			ingest.Post("/dependencies", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1Dependencies(w, r, generated.PostApiV1DependenciesParams{
+				strict.IngestDependency(w, r, generated.IngestDependencyParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})
 			})
 			ingest.Post("/baseline-findings", func(w http.ResponseWriter, r *http.Request) {
-				strict.PostApiV1BaselineFindings(w, r, generated.PostApiV1BaselineFindingsParams{
+				strict.IngestBaselineFinding(w, r, generated.IngestBaselineFindingParams{
 					XOhMyRaspAppID:     r.Header.Get("X-OhMyRasp-App-ID"),
 					XOhMyRaspAppSecret: r.Header.Get("X-OhMyRasp-App-Secret"),
 				})

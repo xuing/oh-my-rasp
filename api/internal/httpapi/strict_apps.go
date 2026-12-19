@@ -8,17 +8,17 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
-func (s *strictServer) GetApiV1Applications(ctx context.Context, _ generated.GetApiV1ApplicationsRequestObject) (generated.GetApiV1ApplicationsResponseObject, error) {
+func (s *strictServer) ListApplications(ctx context.Context, _ generated.ListApplicationsRequestObject) (generated.ListApplicationsResponseObject, error) {
 	applications, err := s.visibleApplications(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1Applications200JSONResponse{
+	return generated.ListApplications200JSONResponse{
 		Items: openAPIApplications(applications),
 	}, nil
 }
 
-func (s *strictServer) PostApiV1Applications(ctx context.Context, request generated.PostApiV1ApplicationsRequestObject) (generated.PostApiV1ApplicationsResponseObject, error) {
+func (s *strictServer) CreateApplication(ctx context.Context, request generated.CreateApplicationRequestObject) (generated.CreateApplicationResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -30,27 +30,27 @@ func (s *strictServer) PostApiV1Applications(ctx context.Context, request genera
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1Applications201JSONResponse(openAPIApplication(application)), nil
+	return generated.CreateApplication201JSONResponse(openAPIApplication(application)), nil
 }
 
-func (s *strictServer) GetApiV1ApplicationsExport(ctx context.Context, _ generated.GetApiV1ApplicationsExportRequestObject) (generated.GetApiV1ApplicationsExportResponseObject, error) {
+func (s *strictServer) ExportApplications(ctx context.Context, _ generated.ExportApplicationsRequestObject) (generated.ExportApplicationsResponseObject, error) {
 	applications, err := s.visibleApplications(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1ApplicationsExport200JSONResponse{
+	return generated.ExportApplications200JSONResponse{
 		Items: openAPIApplications(applications),
 	}, nil
 }
 
-func (s *strictServer) DeleteApiV1ApplicationsAppID(ctx context.Context, request generated.DeleteApiV1ApplicationsAppIDRequestObject) (generated.DeleteApiV1ApplicationsAppIDResponseObject, error) {
+func (s *strictServer) DeleteApplication(ctx context.Context, request generated.DeleteApplicationRequestObject) (generated.DeleteApplicationResponseObject, error) {
 	if err := s.server.store.DeleteApplication(ctx, userFromContext(ctx).ID, request.AppID); err != nil {
 		return nil, err
 	}
-	return generated.DeleteApiV1ApplicationsAppID204Response{}, nil
+	return generated.DeleteApplication204Response{}, nil
 }
 
-func (s *strictServer) PostApiV1ApplicationsAppIDEnvironments(ctx context.Context, request generated.PostApiV1ApplicationsAppIDEnvironmentsRequestObject) (generated.PostApiV1ApplicationsAppIDEnvironmentsResponseObject, error) {
+func (s *strictServer) CreateEnvironment(ctx context.Context, request generated.CreateEnvironmentRequestObject) (generated.CreateEnvironmentResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -62,18 +62,18 @@ func (s *strictServer) PostApiV1ApplicationsAppIDEnvironments(ctx context.Contex
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1ApplicationsAppIDEnvironments201JSONResponse(openAPIEnvironment(environment)), nil
+	return generated.CreateEnvironment201JSONResponse(openAPIEnvironment(environment)), nil
 }
 
-func (s *strictServer) GetApiV1ApplicationsAppIDSettings(ctx context.Context, request generated.GetApiV1ApplicationsAppIDSettingsRequestObject) (generated.GetApiV1ApplicationsAppIDSettingsResponseObject, error) {
+func (s *strictServer) ListApplicationSettings(ctx context.Context, request generated.ListApplicationSettingsRequestObject) (generated.ListApplicationSettingsResponseObject, error) {
 	settings, err := s.server.store.ListApplicationSettings(ctx, request.AppID, "")
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1ApplicationsAppIDSettings200JSONResponse{Items: openAPIApplicationSettings(settings)}, nil
+	return generated.ListApplicationSettings200JSONResponse{Items: openAPIApplicationSettings(settings)}, nil
 }
 
-func (s *strictServer) PutApiV1ApplicationsAppIDSettings(ctx context.Context, request generated.PutApiV1ApplicationsAppIDSettingsRequestObject) (generated.PutApiV1ApplicationsAppIDSettingsResponseObject, error) {
+func (s *strictServer) UpdateApplicationSetting(ctx context.Context, request generated.UpdateApplicationSettingRequestObject) (generated.UpdateApplicationSettingResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -81,25 +81,25 @@ func (s *strictServer) PutApiV1ApplicationsAppIDSettings(ctx context.Context, re
 	if err != nil {
 		return nil, err
 	}
-	return generated.PutApiV1ApplicationsAppIDSettings200JSONResponse(openAPIApplicationSetting(setting)), nil
+	return generated.UpdateApplicationSetting200JSONResponse(openAPIApplicationSetting(setting)), nil
 }
 
-func (s *strictServer) DeleteApiV1ApplicationsAppIDSettingsKey(ctx context.Context, request generated.DeleteApiV1ApplicationsAppIDSettingsKeyRequestObject) (generated.DeleteApiV1ApplicationsAppIDSettingsKeyResponseObject, error) {
+func (s *strictServer) DeleteApplicationSetting(ctx context.Context, request generated.DeleteApplicationSettingRequestObject) (generated.DeleteApplicationSettingResponseObject, error) {
 	if err := s.server.store.DeleteApplicationSetting(ctx, userFromContext(ctx).ID, request.AppID, "", request.Key); err != nil {
 		return nil, err
 	}
-	return generated.DeleteApiV1ApplicationsAppIDSettingsKey204Response{}, nil
+	return generated.DeleteApplicationSetting204Response{}, nil
 }
 
-func (s *strictServer) GetApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(ctx context.Context, request generated.GetApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsRequestObject) (generated.GetApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsResponseObject, error) {
+func (s *strictServer) ListEnvironmentSettings(ctx context.Context, request generated.ListEnvironmentSettingsRequestObject) (generated.ListEnvironmentSettingsResponseObject, error) {
 	settings, err := s.server.store.ListApplicationSettings(ctx, request.AppID, request.EnvID)
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1ApplicationsAppIDEnvironmentsEnvIDSettings200JSONResponse{Items: openAPIApplicationSettings(settings)}, nil
+	return generated.ListEnvironmentSettings200JSONResponse{Items: openAPIApplicationSettings(settings)}, nil
 }
 
-func (s *strictServer) PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(ctx context.Context, request generated.PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsRequestObject) (generated.PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsResponseObject, error) {
+func (s *strictServer) UpdateEnvironmentSetting(ctx context.Context, request generated.UpdateEnvironmentSettingRequestObject) (generated.UpdateEnvironmentSettingResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -107,25 +107,25 @@ func (s *strictServer) PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings(ctx co
 	if err != nil {
 		return nil, err
 	}
-	return generated.PutApiV1ApplicationsAppIDEnvironmentsEnvIDSettings200JSONResponse(openAPIApplicationSetting(setting)), nil
+	return generated.UpdateEnvironmentSetting200JSONResponse(openAPIApplicationSetting(setting)), nil
 }
 
-func (s *strictServer) DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey(ctx context.Context, request generated.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyRequestObject) (generated.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKeyResponseObject, error) {
+func (s *strictServer) DeleteEnvironmentSetting(ctx context.Context, request generated.DeleteEnvironmentSettingRequestObject) (generated.DeleteEnvironmentSettingResponseObject, error) {
 	if err := s.server.store.DeleteApplicationSetting(ctx, userFromContext(ctx).ID, request.AppID, request.EnvID, request.Key); err != nil {
 		return nil, err
 	}
-	return generated.DeleteApiV1ApplicationsAppIDEnvironmentsEnvIDSettingsKey204Response{}, nil
+	return generated.DeleteEnvironmentSetting204Response{}, nil
 }
 
-func (s *strictServer) PostApiV1ApplicationsAppIDSecretRotate(ctx context.Context, request generated.PostApiV1ApplicationsAppIDSecretRotateRequestObject) (generated.PostApiV1ApplicationsAppIDSecretRotateResponseObject, error) {
+func (s *strictServer) RotateApplicationSecret(ctx context.Context, request generated.RotateApplicationSecretRequestObject) (generated.RotateApplicationSecretResponseObject, error) {
 	application, err := s.server.store.RotateApplicationSecret(ctx, userFromContext(ctx).ID, request.AppID)
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1ApplicationsAppIDSecretRotate200JSONResponse(openAPIApplication(application)), nil
+	return generated.RotateApplicationSecret200JSONResponse(openAPIApplication(application)), nil
 }
 
-func (s *strictServer) GetApiV1Agents(ctx context.Context, request generated.GetApiV1AgentsRequestObject) (generated.GetApiV1AgentsResponseObject, error) {
+func (s *strictServer) ListAgents(ctx context.Context, request generated.ListAgentsRequestObject) (generated.ListAgentsResponseObject, error) {
 	agents, err := s.server.store.ListAgents(ctx, control.AgentQuery{Scope: entitlementScope(ctx),
 		ApplicationID: stringFromPointer(request.Params.ApplicationId),
 		EnvironmentID: stringFromPointer(request.Params.EnvironmentId),
@@ -133,12 +133,12 @@ func (s *strictServer) GetApiV1Agents(ctx context.Context, request generated.Get
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1Agents200JSONResponse{
+	return generated.ListAgents200JSONResponse{
 		Items: openAPIAgents(agents),
 	}, nil
 }
 
-func (s *strictServer) PutApiV1AgentsAgentIDAlias(ctx context.Context, request generated.PutApiV1AgentsAgentIDAliasRequestObject) (generated.PutApiV1AgentsAgentIDAliasResponseObject, error) {
+func (s *strictServer) UpdateAgentAlias(ctx context.Context, request generated.UpdateAgentAliasRequestObject) (generated.UpdateAgentAliasResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -146,10 +146,10 @@ func (s *strictServer) PutApiV1AgentsAgentIDAlias(ctx context.Context, request g
 	if err != nil {
 		return nil, err
 	}
-	return generated.PutApiV1AgentsAgentIDAlias200JSONResponse(openAPIAgent(agent)), nil
+	return generated.UpdateAgentAlias200JSONResponse(openAPIAgent(agent)), nil
 }
 
-func (s *strictServer) PostApiV1AgentsAgentIDIgnore(ctx context.Context, request generated.PostApiV1AgentsAgentIDIgnoreRequestObject) (generated.PostApiV1AgentsAgentIDIgnoreResponseObject, error) {
+func (s *strictServer) SetAgentIgnored(ctx context.Context, request generated.SetAgentIgnoredRequestObject) (generated.SetAgentIgnoredResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -157,18 +157,18 @@ func (s *strictServer) PostApiV1AgentsAgentIDIgnore(ctx context.Context, request
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1AgentsAgentIDIgnore200JSONResponse(openAPIAgent(agent)), nil
+	return generated.SetAgentIgnored200JSONResponse(openAPIAgent(agent)), nil
 }
 
-func (s *strictServer) DeleteApiV1AgentsAgentID(ctx context.Context, request generated.DeleteApiV1AgentsAgentIDRequestObject) (generated.DeleteApiV1AgentsAgentIDResponseObject, error) {
+func (s *strictServer) DeleteAgent(ctx context.Context, request generated.DeleteAgentRequestObject) (generated.DeleteAgentResponseObject, error) {
 	report, err := s.server.store.DeleteAgents(ctx, userFromContext(ctx).ID, []string{request.AgentID})
 	if err != nil {
 		return nil, err
 	}
-	return generated.DeleteApiV1AgentsAgentID200JSONResponse(openAPIAgentBatchOperationReport(report)), nil
+	return generated.DeleteAgent200JSONResponse(openAPIAgentBatchOperationReport(report)), nil
 }
 
-func (s *strictServer) PostApiV1AgentsBatchDelete(ctx context.Context, request generated.PostApiV1AgentsBatchDeleteRequestObject) (generated.PostApiV1AgentsBatchDeleteResponseObject, error) {
+func (s *strictServer) DeleteAgents(ctx context.Context, request generated.DeleteAgentsRequestObject) (generated.DeleteAgentsResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -176,10 +176,10 @@ func (s *strictServer) PostApiV1AgentsBatchDelete(ctx context.Context, request g
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1AgentsBatchDelete200JSONResponse(openAPIAgentBatchOperationReport(report)), nil
+	return generated.DeleteAgents200JSONResponse(openAPIAgentBatchOperationReport(report)), nil
 }
 
-func (s *strictServer) PostApiV1AgentsRegister(ctx context.Context, request generated.PostApiV1AgentsRegisterRequestObject) (generated.PostApiV1AgentsRegisterResponseObject, error) {
+func (s *strictServer) RegisterAgent(ctx context.Context, request generated.RegisterAgentRequestObject) (generated.RegisterAgentResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -195,10 +195,10 @@ func (s *strictServer) PostApiV1AgentsRegister(ctx context.Context, request gene
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1AgentsRegister201JSONResponse(openAPIAgent(agent)), nil
+	return generated.RegisterAgent201JSONResponse(openAPIAgent(agent)), nil
 }
 
-func (s *strictServer) PostApiV1AgentsAgentIDHeartbeat(ctx context.Context, request generated.PostApiV1AgentsAgentIDHeartbeatRequestObject) (generated.PostApiV1AgentsAgentIDHeartbeatResponseObject, error) {
+func (s *strictServer) HeartbeatAgent(ctx context.Context, request generated.HeartbeatAgentRequestObject) (generated.HeartbeatAgentResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
@@ -209,10 +209,10 @@ func (s *strictServer) PostApiV1AgentsAgentIDHeartbeat(ctx context.Context, requ
 	if err != nil {
 		return nil, err
 	}
-	return generated.PostApiV1AgentsAgentIDHeartbeat200JSONResponse(openAPIAgent(agent)), nil
+	return generated.HeartbeatAgent200JSONResponse(openAPIAgent(agent)), nil
 }
 
-func (s *strictServer) GetApiV1AgentsAgentIDPolicy(ctx context.Context, request generated.GetApiV1AgentsAgentIDPolicyRequestObject) (generated.GetApiV1AgentsAgentIDPolicyResponseObject, error) {
+func (s *strictServer) GetAgentPolicy(ctx context.Context, request generated.GetAgentPolicyRequestObject) (generated.GetAgentPolicyResponseObject, error) {
 	started := time.Now()
 	var policy control.PolicyVersion
 	err := s.authorizeAgent(ctx, request.Params.XOhMyRaspAppID, request.Params.XOhMyRaspAppSecret, "", request.AgentID)
@@ -223,7 +223,7 @@ func (s *strictServer) GetApiV1AgentsAgentIDPolicy(ctx context.Context, request 
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetApiV1AgentsAgentIDPolicy200JSONResponse(openAPIPolicyVersion(policy)), nil
+	return generated.GetAgentPolicy200JSONResponse(openAPIPolicyVersion(policy)), nil
 }
 
 func openAPIApplications(applications []control.Application) []generated.Application {
