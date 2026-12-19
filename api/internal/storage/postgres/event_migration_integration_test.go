@@ -11,22 +11,23 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // installationBeforeEvents is an installation migrated up to, not including,
-// the events migration, seeded as such an installation would be: the schema
-// of a release that shipped before this change.
+// the events migration, holding the rows a release that shipped before this
+// change wrote when it started: its organization and bootstrap
+// administrator. They are written as that release wrote them, in SQL,
+// because this release's startup also reads and writes what later migrations
+// add.
 type installationBeforeEvents struct {
 	db      *sql.DB
-	dsn     string
-	store   *Store
-	adminID string
 	pending []migrations.Migration
 }
 
 func openInstallationBeforeEvents(t *testing.T) *installationBeforeEvents {
 	t.Helper()
-	db, dsn := openScratchSchema(t, false)
+	db, _ := openScratchSchema(t, false)
 	all, err := migrations.List(migrations.Postgres)
 	if err != nil {
 		t.Fatal(err)
@@ -40,40 +41,57 @@ func openInstallationBeforeEvents(t *testing.T) *installationBeforeEvents {
 			t.Fatalf("%s: %v", migration.Name, err)
 		}
 	}
-	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
-	if err := store.EnsureSeedData(t.Context()); err != nil {
-		t.Fatalf("seed: %v", err)
+	inst := &installationBeforeEvents{db: db, pending: all[i:]}
+	inst.exec(t, `INSERT INTO installation_state (id) VALUES (TRUE)`)
+	inst.exec(t, `INSERT INTO organizations (id, name) VALUES ($1, 'Default Organization')`, defaultOrganizationID)
+	inst.insertUser(t, defaultAdminID, "admin@ohmyrasp.local", integrationAdminPassword, "admin", "security_engineer")
+	return inst
+}
+
+func (inst *installationBeforeEvents) exec(t *testing.T, statement string, args ...any) {
+	t.Helper()
+	if _, err := inst.db.ExecContext(t.Context(), statement, args...); err != nil {
+		t.Fatalf("%s: %v", statement, err)
 	}
-	var adminID string
-	if err := db.QueryRowContext(t.Context(), `SELECT id FROM users WHERE email = 'admin@ohmyrasp.local'`).Scan(&adminID); err != nil {
+}
+
+// insertUser stores an account of the organization as the old release did.
+func (inst *installationBeforeEvents) insertUser(t *testing.T, id string, email string, password string, roles ...string) {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return &installationBeforeEvents{db: db, dsn: dsn, store: store, adminID: adminID, pending: all[i:]}
+	inst.exec(t, `INSERT INTO users (id, organization_id, email, name, password_hash, roles) VALUES ($1, $2, $3, $1, $4, $5)`,
+		id, defaultOrganizationID, email, string(hash), roles)
 }
 
 // insertEvent stores an event with the columns the old schema has; extra
 // sets more of them.
 func (inst *installationBeforeEvents) insertEvent(t *testing.T, id string, extra string, args ...any) {
 	t.Helper()
-	if _, err := inst.db.ExecContext(t.Context(), `
+	inst.exec(t, `
 		INSERT INTO event_ingest_outbox (id, type, application_id, environment_id, agent_id, severity, message, attributes, occurred_at)
-		VALUES ($1, 'hook', 'app_old', 'env_old', 'agt_old', ' FATAL ', 'old payload', '{}'::jsonb, now() - interval '1 day')`, id); err != nil {
-		t.Fatalf("insert %s: %v", id, err)
-	}
+		VALUES ($1, 'hook', 'app_old', 'env_old', 'agt_old', ' FATAL ', 'old payload', '{}'::jsonb, now() - interval '1 day')`, id)
 	if extra != "" {
-		if _, err := inst.db.ExecContext(t.Context(), `UPDATE event_ingest_outbox SET `+extra+` WHERE id = $1`, append([]any{id}, args...)...); err != nil {
-			t.Fatalf("update %s: %v", id, err)
-		}
+		inst.exec(t, `UPDATE event_ingest_outbox SET `+extra+` WHERE id = $1`, append([]any{id}, args...)...)
 	}
 }
 
-func (inst *installationBeforeEvents) upgrade(t *testing.T) {
+// upgrade applies the pending migrations and starts this release on the
+// result, as an upgrade does.
+func (inst *installationBeforeEvents) upgrade(t *testing.T) *Store {
 	t.Helper()
 	for _, migration := range inst.pending {
 		if _, err := inst.db.ExecContext(t.Context(), migration.SQL); err != nil {
 			t.Fatalf("%s: %v", migration.Name, err)
 		}
 	}
+	store := must(NewStore(inst.db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
+	if err := store.EnsureSeedData(t.Context()); err != nil {
+		t.Fatalf("start the upgraded installation: %v", err)
+	}
+	return store
 }
 
 // Upgrading gives every stored event a generation of its own and leaves each
@@ -86,7 +104,7 @@ func TestPostgresUpgradeReprojectsEveryStoredEvent(t *testing.T) {
 	ids := []string{"evt_delivered", "evt_never_sent", "evt_recycled"}
 	inst.insertEvent(t, ids[0], `delivered_to_clickhouse_at = now()`)
 	inst.insertEvent(t, ids[1], ``)
-	inst.insertEvent(t, ids[2], `delivered_to_clickhouse_at = now(), deleted_at = now(), deleted_by = $2`, inst.adminID)
+	inst.insertEvent(t, ids[2], `delivered_to_clickhouse_at = now(), deleted_at = now(), deleted_by = $2`, defaultAdminID)
 	inst.upgrade(t)
 
 	rows, err := inst.db.QueryContext(ctx, `SELECT id, generation FROM event_ingest_outbox WHERE projected_at IS NULL ORDER BY id`)
@@ -127,25 +145,20 @@ func TestPostgresUpgradeReprojectsEveryStoredEvent(t *testing.T) {
 func TestPostgresUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
 	ctx := t.Context()
 	inst := openInstallationBeforeEvents(t)
-	admin := storetest.SignIn(t, inst.store, "admin@ohmyrasp.local", integrationAdminPassword)
-	operator, err := inst.store.CreateUser(ctx, admin, control.NewUser{
-		Email: "early@example.test", Name: "Early", Password: "operator-password-1", Roles: []control.Role{control.RoleSecurityEngineer}, Access: control.UserAccess{Mode: control.AccessAll},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	inst.insertEvent(t, "evt_recycled_before", `deleted_at = now(), deleted_by = $2`, operator.ID)
-	inst.upgrade(t)
-	store := NewStore(inst.db, time.Now)
+	const operatorID = "usr_early"
+	inst.insertUser(t, operatorID, "early@example.test", "operator-password-1", "security_engineer")
+	inst.insertEvent(t, "evt_recycled_before", `deleted_at = now(), deleted_by = $2`, operatorID)
+	store := inst.upgrade(t)
+	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 	renamed := "Renamed"
-	if _, err := store.UpdateUser(ctx, admin, operator.ID, control.UserPatch{Name: &renamed}); err != nil {
+	if _, err := store.UpdateUser(ctx, admin, operatorID, control.UserPatch{Name: &renamed}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	if _, err := inst.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, operator.ID); err != nil {
+	if err := store.DeleteUser(ctx, admin, operatorID); err != nil {
 		t.Fatalf("delete user: %v", err)
 	}
 	event, err := store.GetEvent(ctx, "evt_recycled_before")
-	if err != nil || event.DeletedBy == nil || *event.DeletedBy != (control.EventDeleter{UserID: operator.ID, Email: "early@example.test"}) {
+	if err != nil || event.DeletedBy == nil || *event.DeletedBy != (control.EventDeleter{UserID: operatorID, Email: "early@example.test"}) {
 		t.Fatalf("expected the deleter recorded as they were, got %#v (%v)", event.DeletedBy, err)
 	}
 }
