@@ -86,9 +86,8 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 
 	now := s.now().UTC()
 	claim := s.inlineDeliveryClaim()
-	var result control.EventBatchIngestResult
-	inserted := make([]control.ProjectedEvent, 0, len(events))
-	for _, event := range events {
+	prepared := make([]control.ProjectedEvent, len(events))
+	for i, event := range events {
 		event.ID = control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
 		if event.ID == "" {
 			event.ID = control.NewID("evt")
@@ -96,15 +95,29 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 		if event.OccurredAt.IsZero() {
 			event.OccurredAt = now
 		}
+		prepared[i] = control.ProjectedEvent{SecurityEvent: event}
+	}
+	// Rows are inserted in id order, the order every batch uses, so two
+	// batches that share ids wait for each other instead of deadlocking on
+	// each other's uncommitted rows. A stable sort keeps the first of a
+	// repeated id the one that is stored.
+	order := make([]int, len(prepared))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(prepared[a].ID, prepared[b].ID) })
+	var result control.EventBatchIngestResult
+	stored := make([]bool, len(prepared))
+	for _, i := range order {
+		event := prepared[i].SecurityEvent
 		attrs, err := json.Marshal(emptyMap(event.Attributes))
 		if err != nil {
 			return control.EventBatchIngestResult{}, err
 		}
-		projected := control.ProjectedEvent{SecurityEvent: event}
 		err = tx.QueryRowContext(ctx, insertEventSQL+`
 			ON CONFLICT (id) DO NOTHING
 			RETURNING generation
-		`, eventInsertArgs(event, string(attrs), now, claim)...).Scan(&projected.Generation)
+		`, eventInsertArgs(event, string(attrs), now, claim)...).Scan(&prepared[i].Generation)
 		if errors.Is(err, sql.ErrNoRows) {
 			result.Deduplicated++
 			continue
@@ -113,7 +126,13 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 			return control.EventBatchIngestResult{}, mapConstraintError(err)
 		}
 		result.Accepted++
-		inserted = append(inserted, projected)
+		stored[i] = true
+	}
+	inserted := make([]control.ProjectedEvent, 0, result.Accepted)
+	for i, event := range prepared {
+		if stored[i] {
+			inserted = append(inserted, event)
+		}
 	}
 
 	// Evaluate alert_rules strictly for newly inserted events, caching rules per (type, application_id).
