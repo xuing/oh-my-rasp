@@ -710,10 +710,13 @@ func SessionsExpireAtTheirExpiryTime(t *testing.T, store control.Store, admin co
 	}
 }
 
-// UserRecordsTheLastSignIn checks that every successful sign-in is recorded
-// and listed, that a user who never signed in has none, and that a refused
-// sign-in changes nothing.
-func UserRecordsTheLastSignIn(t *testing.T, store control.Store, admin control.Actor) {
+// UserRecordsTheLastSignIn checks, at exact times of the store's clock, that
+// every successful sign-in is recorded and listed with the session expiring a
+// TTL after it, that a user who never signed in has none, that a refused
+// sign-in changes nothing, and that the recorded time never moves backwards:
+// a sign-in made while the clock reads earlier than the recorded one (another
+// replica running behind) keeps the later time. clock is the store's clock.
+func UserRecordsTheLastSignIn(t *testing.T, store control.Store, admin control.Actor, clock *Clock) {
 	t.Helper()
 	ctx := t.Context()
 	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
@@ -721,33 +724,39 @@ func UserRecordsTheLastSignIn(t *testing.T, store control.Store, admin control.A
 		t.Fatalf("a user who never signed in has no last sign-in, got %v", listed.LastLoginAt)
 	}
 
-	before := time.Now().Add(-time.Second)
-	_, signedIn, err := store.Login(ctx, person.Email, InitialPassword)
-	if err != nil {
-		t.Fatal(err)
-	}
-	listed, _ := userByID(t, store, person.ID)
-	if listed.LastLoginAt == nil || listed.LastLoginAt.Before(before) || listed.LastLoginAt.After(time.Now().Add(time.Second)) {
-		t.Fatalf("the sign-in must be listed with its time, got %v", listed.LastLoginAt)
-	}
-	if signedIn.LastLoginAt == nil || !signedIn.LastLoginAt.Equal(*listed.LastLoginAt) {
-		t.Fatalf("the sign-in answer must carry the same time: %v vs %v", signedIn.LastLoginAt, listed.LastLoginAt)
+	requireSignIn := func(step string, at time.Time, recorded time.Time) {
+		t.Helper()
+		clock.Set(at)
+		session, signedIn, err := store.Login(ctx, person.Email, InitialPassword)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		listed, _ := userByID(t, store, person.ID)
+		if listed.LastLoginAt == nil || !listed.LastLoginAt.Equal(recorded) {
+			t.Fatalf("%s: the list must show %v, got %v", step, recorded, listed.LastLoginAt)
+		}
+		if signedIn.LastLoginAt == nil || !signedIn.LastLoginAt.Equal(recorded) {
+			t.Fatalf("%s: the sign-in answer must carry %v, got %v", step, recorded, signedIn.LastLoginAt)
+		}
+		if want := recorded.Add(control.SessionTTL); !session.ExpiresAt.Equal(want) {
+			t.Fatalf("%s: the session must expire at %v, got %v", step, want, session.ExpiresAt)
+		}
 	}
 
+	first := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	requireSignIn("the first sign-in", first, first)
+
+	clock.Set(first.Add(time.Hour))
 	if _, _, err := store.Login(ctx, person.Email, "not-the-password"); !errors.Is(err, control.ErrInvalidCredentials) {
 		t.Fatal(err)
 	}
-	if again, _ := userByID(t, store, person.ID); !again.LastLoginAt.Equal(*listed.LastLoginAt) {
-		t.Fatalf("a refused sign-in must not be recorded: %v vs %v", again.LastLoginAt, listed.LastLoginAt)
+	if again, _ := userByID(t, store, person.ID); again.LastLoginAt == nil || !again.LastLoginAt.Equal(first) {
+		t.Fatalf("a refused sign-in must not be recorded: %v is not %v", again.LastLoginAt, first)
 	}
 
-	time.Sleep(20 * time.Millisecond)
-	if _, _, err := store.Login(ctx, person.Email, InitialPassword); err != nil {
-		t.Fatal(err)
-	}
-	if later, _ := userByID(t, store, person.ID); !later.LastLoginAt.After(*listed.LastLoginAt) {
-		t.Fatalf("every sign-in is recorded: %v is not after %v", later.LastLoginAt, listed.LastLoginAt)
-	}
+	second := first.Add(2 * time.Hour)
+	requireSignIn("a later sign-in", second, second)
+	requireSignIn("a sign-in while the clock runs behind", first.Add(time.Hour), second)
 }
 
 // UserResultsCannotChangeTheStore checks that nothing a store method returns

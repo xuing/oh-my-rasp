@@ -96,7 +96,7 @@ func NewStore(db *sql.DB, now func() time.Time) *Store {
 		organizationID:      defaultOrganizationID,
 		bootstrapAdminEmail: "admin@ohmyrasp.local",
 		bootstrapAdminName:  "Default Admin",
-		sessionTTL:          12 * time.Hour,
+		sessionTTL:          control.SessionTTL,
 		agentOfflineTTL:     control.DefaultAgentOfflineTTL,
 	}
 }

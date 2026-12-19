@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/entitlements"
@@ -32,38 +33,47 @@ func (s *Store) Login(ctx context.Context, email string, password string) (contr
 }
 
 // issueSession mints a session for a user whose password was checked against
-// verified.PasswordHash. Recording the sign-in re-checks that hash and the
-// disabled state under the user's row lock (the update waits for a writer
-// that holds it and then tests the new row), so a password change or disable
-// that commits after the check wins; one that commits after the insert finds
-// the session and revokes it. The row is locked for writing at once: two
-// sign-ins that held it shared and then updated it would deadlock.
+// verified.PasswordHash. The user's row is locked for writing first, with the
+// hash and the disabled state re-checked under the lock (the statement waits
+// for a writer that holds the row and then tests the new row), so a password
+// change or disable that commits after the check wins; one that commits after
+// the insert finds the session and revokes it. The lock is taken for writing
+// at once: two sign-ins that held the row shared and then updated it would
+// deadlock.
+//
+// The sign-in time is read only once the lock is held, and the stored time
+// never moves backwards: a sign-in that was stalled before its transaction,
+// or a replica whose clock runs behind, must not overwrite a later one. The
+// session expires a TTL after the time the account ends up recording.
 func (s *Store) issueSession(ctx context.Context, verified control.User) (control.Session, control.User, error) {
 	token := "ses_" + control.NewSecret() + control.NewSecret()
-	signedInAt := s.now().UTC()
-	session := control.Session{
-		Token:     token,
-		UserID:    verified.ID,
-		ExpiresAt: s.now().Add(s.sessionTTL).UTC(),
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.Session{}, control.User{}, err
 	}
 	defer rollback(tx)
-	result, err := tx.ExecContext(ctx, `
-		UPDATE users SET last_login_at = $3
-		WHERE id = $1 AND password_hash = $2 AND disabled_at IS NULL
-	`, verified.ID, verified.PasswordHash, signedInAt)
+	unchanged, err := rowExists(ctx, tx, `
+		SELECT 1 FROM users WHERE id = $1 AND password_hash = $2 AND disabled_at IS NULL
+		FOR NO KEY UPDATE
+	`, verified.ID, verified.PasswordHash)
 	if err != nil {
 		return control.Session{}, control.User{}, err
 	}
-	issued, err := result.RowsAffected()
-	if err != nil {
-		return control.Session{}, control.User{}, err
-	}
-	if issued == 0 {
+	if !unchanged {
 		return control.Session{}, control.User{}, control.ErrInvalidCredentials
+	}
+	var signedInAt time.Time
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE users SET last_login_at = GREATEST(COALESCE(last_login_at, '-infinity'), $2)
+		WHERE id = $1
+		RETURNING last_login_at
+	`, verified.ID, s.now().UTC()).Scan(&signedInAt); err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	session := control.Session{
+		Token:     token,
+		UserID:    verified.ID,
+		ExpiresAt: signedInAt.Add(s.sessionTTL).UTC(),
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`, hashSecret(token), verified.ID, session.ExpiresAt); err != nil {
 		return control.Session{}, control.User{}, err

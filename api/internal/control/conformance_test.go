@@ -52,7 +52,6 @@ func TestMemoryStoreUsers(t *testing.T) {
 			storetest.UserDeletionClearsAuthorReferences(t, s, a, "app_default")
 		},
 		"search matches name or email":    storetest.UserSearchMatchesNameOrEmail,
-		"last sign-in is recorded":        storetest.UserRecordsTheLastSignIn,
 		"results cannot change the store": storetest.UserResultsCannotChangeTheStore,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -65,6 +64,12 @@ func TestMemoryStoreUsers(t *testing.T) {
 func TestMemoryStoreLegacyShortCurrentPasswordStillWorks(t *testing.T) {
 	store := control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{AdminEmail: "admin@example.test", AdminPassword: "short"})
 	storetest.UserLegacyShortCurrentPasswordStillWorks(t, store, storetest.SignIn(t, store, "admin@example.test", "short"), "short")
+}
+
+func TestMemoryStoreRecordsTheLastSignIn(t *testing.T) {
+	clock := storetest.NewClock(time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC))
+	store := control.NewMemoryStoreWithSeed(clock.Now, control.MemorySeed{AdminEmail: "admin@example.test", AdminPassword: "admin-password"})
+	storetest.UserRecordsTheLastSignIn(t, store, storetest.SignIn(t, store, "admin@example.test", "admin-password"), clock)
 }
 
 func TestMemoryStoreSessionsExpireAtTheirExpiryTime(t *testing.T) {

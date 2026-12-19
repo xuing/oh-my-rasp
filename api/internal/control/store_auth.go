@@ -24,6 +24,10 @@ type OperatorStore interface {
 	HasRestrictedOperators(context.Context) (bool, error)
 }
 
+// SessionTTL is how long a session lives from the moment its user's sign-in
+// is recorded.
+const SessionTTL = 12 * time.Hour
+
 // DummyPasswordHash is compared when no enabled user has the email, so an
 // unknown email costs the same bcrypt work as a wrong password and the
 // response time does not reveal which emails exist.
@@ -66,7 +70,8 @@ func (s *MemoryStore) Login(_ context.Context, email string, password string) (S
 
 // issueSession mints a session for a user whose password was checked against
 // verified.PasswordHash outside the lock. A password change or disable that
-// landed since then wins.
+// landed since then wins. The recorded sign-in time never moves backwards,
+// matching the database store, and the session expires a TTL after it.
 func (s *MemoryStore) issueSession(verified User) (Session, User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -74,14 +79,17 @@ func (s *MemoryStore) issueSession(verified User) (Session, User, error) {
 	if !ok || current.PasswordHash != verified.PasswordHash || current.DisabledAt != nil {
 		return Session{}, User{}, ErrInvalidCredentials
 	}
-	now := s.now()
+	signedInAt := s.now()
+	if last := current.LastLoginAt; last != nil && last.After(signedInAt) {
+		signedInAt = *last
+	}
 	session := Session{
 		Token:     newID("ses"),
 		UserID:    current.ID,
-		ExpiresAt: now.Add(12 * time.Hour),
+		ExpiresAt: signedInAt.Add(SessionTTL),
 	}
 	s.sessions[session.Token] = session
-	current.LastLoginAt = &now
+	current.LastLoginAt = &signedInAt
 	s.users[current.ID] = current
 	s.audit(current.ID, "auth.login", "session", map[string]any{"email": current.Email})
 	return session, publicUser(current), nil

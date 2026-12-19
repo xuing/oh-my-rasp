@@ -62,7 +62,6 @@ func TestPostgresUsers(t *testing.T) {
 			storetest.UserDeletionClearsAuthorReferences(t, s, a, newApplication(t, s, a))
 		},
 		"search matches name or email":    storetest.UserSearchMatchesNameOrEmail,
-		"last sign-in is recorded":        storetest.UserRecordsTheLastSignIn,
 		"results cannot change the store": storetest.UserResultsCannotChangeTheStore,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -84,6 +83,12 @@ func newApplication(t *testing.T, store control.Store, actor control.Actor) stri
 func TestPostgresLegacyShortCurrentPasswordStillWorks(t *testing.T) {
 	store, actor := openScratchStoreWith(t, time.Now, "short")
 	storetest.UserLegacyShortCurrentPasswordStillWorks(t, store, actor, "short")
+}
+
+func TestPostgresRecordsTheLastSignIn(t *testing.T) {
+	clock := storetest.NewClock(time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC))
+	store, admin := openScratchStoreWith(t, clock.Now, integrationAdminPassword)
+	storetest.UserRecordsTheLastSignIn(t, store, admin, clock)
 }
 
 func TestPostgresSessionsExpireAtTheirExpiryTime(t *testing.T) {
