@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
@@ -39,7 +40,7 @@ func openInstallationBeforeEvents(t *testing.T) *installationBeforeEvents {
 			t.Fatalf("%s: %v", migration.Name, err)
 		}
 	}
-	store := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(t.Context()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -126,14 +127,18 @@ func TestPostgresUpgradeReprojectsEveryStoredEvent(t *testing.T) {
 func TestPostgresUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
 	ctx := t.Context()
 	inst := openInstallationBeforeEvents(t)
-	operator, err := inst.store.CreateUser(ctx, inst.adminID, control.User{Email: "early@example.test", Name: "Early", Roles: []control.Role{control.RoleSecurityEngineer}}, "operator-password-1")
+	admin := storetest.SignIn(t, inst.store, "admin@ohmyrasp.local", integrationAdminPassword)
+	operator, err := inst.store.CreateUser(ctx, admin, control.NewUser{
+		Email: "early@example.test", Name: "Early", Password: "operator-password-1", Roles: []control.Role{control.RoleSecurityEngineer}, Access: control.UserAccess{Mode: control.AccessAll},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	inst.insertEvent(t, "evt_recycled_before", `deleted_at = now(), deleted_by = $2`, operator.ID)
 	inst.upgrade(t)
 	store := NewStore(inst.db, time.Now)
-	if _, err := store.UpdateUser(ctx, inst.adminID, operator.ID, control.User{Name: "Renamed", Roles: operator.Roles}); err != nil {
+	renamed := "Renamed"
+	if _, err := store.UpdateUser(ctx, admin, operator.ID, control.UserPatch{Name: &renamed}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	if _, err := inst.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, operator.ID); err != nil {

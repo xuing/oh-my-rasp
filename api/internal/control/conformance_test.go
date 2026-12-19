@@ -211,7 +211,8 @@ func TestMemoryStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
 }
 
 func TestMemoryStoreEventRecycleBin(t *testing.T) {
-	storetest.EventRecycleBin(t, control.NewMemoryStore(time.Now), "usr_admin")
+	store, admin := memoryAdmin(t)
+	storetest.EventRecycleBin(t, store, admin)
 }
 
 func TestMemoryStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
@@ -227,11 +228,13 @@ func TestMemoryStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
 }
 
 func TestMemoryStoreEventDeletersAreRecordedAsTheyWere(t *testing.T) {
-	storetest.EventDeletersAreRecordedAsTheyWere(t, control.NewMemoryStore(time.Now), "usr_admin")
+	store, admin := memoryAdmin(t)
+	storetest.EventDeletersAreRecordedAsTheyWere(t, store, admin)
 }
 
 func TestMemoryStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
-	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, control.NewMemoryStore(time.Now), "usr_admin")
+	store, admin := memoryAdmin(t)
+	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, store, admin)
 }
 
 func TestMemoryStoreEventsOfADeletedApplicationShowNoAgent(t *testing.T) {

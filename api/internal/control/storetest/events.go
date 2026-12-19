@@ -258,8 +258,9 @@ func sameFacets(a, b control.EventFacets) bool {
 // changed in request order; restore needs a deleted event that is not purged
 // and purge a deleted one; a purged event is gone from every read; and a
 // caller's scope bounds every batch.
-func EventRecycleBin(t *testing.T, store control.Store, actorID string) {
+func EventRecycleBin(t *testing.T, store control.Store, admin control.Actor) {
 	t.Helper()
+	actorID := admin.UserID
 	ctx := t.Context()
 	source := newEventSource(t, store, actorID)
 	a := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "a"})
@@ -317,7 +318,7 @@ func EventRecycleBin(t *testing.T, store control.Store, actorID string) {
 		t.Fatalf("expected the restored event as it was, got %#v (%v)", restored, err)
 	}
 
-	stranger := scopedOperator(t, store, actorID, "stranger", newEventSource(t, store, actorID).app.ID)
+	stranger := scopedOperator(t, store, admin, "stranger", newEventSource(t, store, actorID).app.ID)
 	_, err = store.DeleteEvents(ctx, stranger.ID, []string{b.ID})
 	if !errors.Is(err, control.ErrForbidden) {
 		t.Fatalf("expected an operator of another application to be refused, got %v", err)
@@ -333,11 +334,12 @@ func EventRecycleBin(t *testing.T, store control.Store, actorID string) {
 }
 
 // scopedOperator creates a user who may see only the applications named.
-func scopedOperator(t *testing.T, store control.Store, actorID string, name string, applicationIDs ...string) control.User {
+func scopedOperator(t *testing.T, store control.Store, admin control.Actor, name string, applicationIDs ...string) control.User {
 	t.Helper()
-	user, err := store.CreateUser(t.Context(), actorID, control.User{
-		Email: name + "-" + control.NewID("u") + "@example.test", Name: name, Roles: []control.Role{control.RoleSecurityEngineer}, AllowedApplicationIDs: applicationIDs,
-	}, "operator-password-1")
+	user, err := store.CreateUser(t.Context(), admin, control.NewUser{
+		Email: name + "-" + control.NewID("u") + "@example.test", Name: name, Password: "operator-password-1",
+		Roles: []control.Role{control.RoleSecurityEngineer}, Access: control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: applicationIDs},
+	})
 	if err != nil {
 		t.Fatalf("create %s: %v", name, err)
 	}
@@ -468,8 +470,9 @@ func CleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T, store control.Store,
 // that manages events, an actor who is gone or disabled. Ids that name no
 // event refuse the batch for an actor who sees every application too, naming
 // each such id.
-func EventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T, store control.Store, actorID string) {
+func EventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T, store control.Store, admin control.Actor) {
 	t.Helper()
+	actorID := admin.UserID
 	ctx := t.Context()
 	own, doomed := newEventSource(t, store, actorID), newEventSource(t, store, actorID)
 	ownEvents := []string{
@@ -480,7 +483,7 @@ func EventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T, store control.S
 	if changed, err := store.DeleteEvents(ctx, actorID, append(slices.Clone(ownEvents), doomedEvent)); err != nil || len(changed) != 3 {
 		t.Fatalf("recycle: %v (%v)", changed, err)
 	}
-	operator := scopedOperator(t, store, actorID, "operator", own.app.ID, doomed.app.ID)
+	operator := scopedOperator(t, store, admin, "operator", own.app.ID, doomed.app.ID)
 	inBin := func(want ...string) {
 		t.Helper()
 		var got []string
@@ -537,8 +540,9 @@ func EventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T, store control.S
 		t.Fatalf("expected an administrator to restore the event of a deleted application, got %v (%v)", changed, err)
 	}
 
-	demoted := scopedOperator(t, store, actorID, "demoted", own.app.ID)
-	if _, err := store.UpdateUser(ctx, actorID, demoted.ID, control.User{Name: demoted.Name, Roles: []control.Role{control.RoleViewer}, AllowedApplicationIDs: demoted.AllowedApplicationIDs}); err != nil {
+	demoted := scopedOperator(t, store, admin, "demoted", own.app.ID)
+	viewer := []control.Role{control.RoleViewer}
+	if _, err := store.UpdateUser(ctx, admin, demoted.ID, control.UserPatch{Roles: &viewer}); err != nil {
 		t.Fatalf("demote: %v", err)
 	}
 	if changed, err := store.PurgeEvents(ctx, demoted.ID, ownEvents[1:]); !errors.Is(err, control.ErrForbidden) || len(changed) != 0 {
@@ -546,9 +550,9 @@ func EventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T, store control.S
 	}
 	inBin(ownEvents[1])
 
-	disabled := scopedOperator(t, store, actorID, "disabled", own.app.ID)
-	now := time.Now()
-	if _, err := store.UpdateUser(ctx, actorID, disabled.ID, control.User{Name: disabled.Name, Roles: disabled.Roles, DisabledAt: &now}); err != nil {
+	disabled := scopedOperator(t, store, admin, "disabled", own.app.ID)
+	off := true
+	if _, err := store.UpdateUser(ctx, admin, disabled.ID, control.UserPatch{Disabled: &off}); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	for name, actor := range map[string]string{"disabled": disabled.ID, "unknown": "usr_gone"} {
@@ -778,16 +782,18 @@ func EventsKeepTheSeverityTheAgentReported(t *testing.T, store control.Store, ac
 // EventDeletersAreRecordedAsTheyWere checks that an event in the recycle bin
 // names the user who put it there by the id and email recorded then, which a
 // later change to the user does not alter.
-func EventDeletersAreRecordedAsTheyWere(t *testing.T, store control.Store, actorID string) {
+func EventDeletersAreRecordedAsTheyWere(t *testing.T, store control.Store, admin control.Actor) {
 	t.Helper()
+	actorID := admin.UserID
 	ctx := t.Context()
 	source := newEventSource(t, store, actorID)
 	event := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "recorded"})
-	operator := scopedOperator(t, store, actorID, "recorder", source.app.ID)
+	operator := scopedOperator(t, store, admin, "recorder", source.app.ID)
 	if changed, err := store.DeleteEvents(ctx, operator.ID, []string{event.ID}); err != nil || len(changed) != 1 {
 		t.Fatalf("recycle: %v (%v)", changed, err)
 	}
-	if _, err := store.UpdateUser(ctx, actorID, operator.ID, control.User{Name: "Renamed", Roles: operator.Roles, AllowedApplicationIDs: operator.AllowedApplicationIDs}); err != nil {
+	renamed := "Renamed"
+	if _, err := store.UpdateUser(ctx, admin, operator.ID, control.UserPatch{Name: &renamed}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	got, err := store.GetEvent(ctx, event.ID)

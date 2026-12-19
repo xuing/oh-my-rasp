@@ -6,15 +6,21 @@ import (
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 // createOperator creates a user who is not an administrator, entitled to the
 // applications named (every one when none is).
-func createOperator(t *testing.T, store *Store, adminID string, name string, applicationIDs ...string) control.User {
+func createOperator(t *testing.T, store *Store, name string, applicationIDs ...string) control.User {
 	t.Helper()
-	user, err := store.CreateUser(t.Context(), adminID, control.User{
-		Email: name + "@example.test", Name: name, Roles: []control.Role{control.RoleSecurityEngineer}, AllowedApplicationIDs: applicationIDs,
-	}, "operator-password-1")
+	access := control.UserAccess{Mode: control.AccessAll}
+	if len(applicationIDs) > 0 {
+		access = control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: applicationIDs}
+	}
+	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
+	user, err := store.CreateUser(t.Context(), admin, control.NewUser{
+		Email: name + "@example.test", Name: name, Password: "operator-password-1", Roles: []control.Role{control.RoleSecurityEngineer}, Access: access,
+	})
 	if err != nil {
 		t.Fatalf("create %s: %v", name, err)
 	}
@@ -88,7 +94,7 @@ func TestPostgresBatchRefusedWhenAnApplicationIsDeletedUnderIt(t *testing.T) {
 	if _, err := store.DeleteEvents(ctx, r.adminID, []string{own, foreign}); err != nil {
 		t.Fatal(err)
 	}
-	operator := createOperator(t, store, r.adminID, "scoped", r.fixture.app.ID, other.app.ID)
+	operator := createOperator(t, store, "scoped", r.fixture.app.ID, other.app.ID)
 
 	// The deletion of the other application is in flight: it holds the
 	// application's row and has not committed.
@@ -119,7 +125,7 @@ func TestPostgresUserDeletionDuringABatchDoesNotDeadlock(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
 	store := r.plain
-	operator := createOperator(t, store, r.adminID, "leaving")
+	operator := createOperator(t, store, "leaving")
 	first, second := "evt_a_"+control.NewID("t"), "evt_b_"+control.NewID("t")
 	insertEventRow(t, store, r.fixture, first, `) VALUES ($1, 'hook', $2, $3, $4, 0, 'sql', '', 'low', 'x', '{}'::jsonb, now(), now()`)
 	insertEventRow(t, store, r.fixture, second, `) VALUES ($1, 'hook', $2, $3, $4, 0, 'sql', '', 'low', 'x', '{}'::jsonb, now(), now()`)
@@ -203,7 +209,7 @@ func TestPostgresBatchRefusedWhenTheActorIsDemotedUnderIt(t *testing.T) {
 	r := openEventReplicas(t)
 	store := r.plain
 	id := r.recycled(t, 1)[0]
-	operator := createOperator(t, store, r.adminID, "demoted")
+	operator := createOperator(t, store, "demoted")
 	demotion := beginEventLockHolder(t, store.db)
 	demotion.exec(t, `UPDATE users SET roles = '{viewer}' WHERE id = $1`, operator.ID)
 	purger := r.named(t, "purger", false)

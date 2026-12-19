@@ -155,7 +155,7 @@ func openIsolatedStore(t *testing.T, now func() time.Time) (*Store, string) {
 
 func seedIsolatedStore(t *testing.T, db *sql.DB, now func() time.Time) (*Store, string) {
 	t.Helper()
-	store := NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	store := must(NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(t.Context()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

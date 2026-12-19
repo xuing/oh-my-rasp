@@ -175,8 +175,8 @@ func TestPostgresStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
 }
 
 func TestPostgresStoreEventRecycleBin(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventRecycleBin(t, store, adminID)
+	store, _ := openIsolatedStore(t, time.Now)
+	storetest.EventRecycleBin(t, store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword))
 }
 
 func TestPostgresStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
@@ -190,8 +190,8 @@ func TestPostgresStoreCleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T) {
 }
 
 func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, store, adminID)
+	store, _ := openIsolatedStore(t, time.Now)
+	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword))
 }
 
 func TestPostgresStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
@@ -200,8 +200,8 @@ func TestPostgresStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
 }
 
 func TestPostgresStoreEventDeletersAreRecordedAsTheyWere(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventDeletersAreRecordedAsTheyWere(t, store, adminID)
+	store, _ := openIsolatedStore(t, time.Now)
+	storetest.EventDeletersAreRecordedAsTheyWere(t, store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword))
 }
 
 func TestPostgresStoreEventsOfADeletedApplicationShowNoAgent(t *testing.T) {
