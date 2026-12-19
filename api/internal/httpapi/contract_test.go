@@ -352,8 +352,10 @@ func largestBody(schema *openapi3.Schema, depth int) bodyBound {
 // rules, the most the contract allows, from the built-in catalogue, each
 // with its own id and name and a description long enough that their
 // encoding is just under 512 KiB. The rule validator accepts them, and the
-// edge passes them to the handler written compactly, as the console sends
-// them, and indented with HTML escaped, as another client may.
+// edge passes them to the handlers, which validate and store them, written
+// compactly, as the console sends them, and indented with HTML escaped, as
+// another client may: the second stores the same rules, so it creates
+// nothing and answers with the first's version.
 func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 	const encodedRulesLimit = 512 << 10
 	catalogue := control.DefaultPolicyRules()
@@ -386,11 +388,18 @@ func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 	}
 	client := newTestClient(t)
 	token := client.login(t)
-	for _, body := range []*bytes.Buffer{&compact, &indented} {
+	policyID := client.createPolicy(t, "Largest", []control.Rule{{Name: "Log", Hook: "command", Action: "log", Expression: "x"}})
+	for i, body := range []*bytes.Buffer{&compact, &indented} {
 		t.Logf("a policy version of %d bytes with rules of %d, of a budget of %d", body.Len(), encoded, rules.bytes)
-		for _, target := range []string{"/api/v1/policies/pol_largest/versions", "/api/v1/policies/validate"} {
-			rec := client.rawBody(t, http.MethodPost, target, token, nil, body.String())
-			assertErrorBody(t, rec, http.StatusNotImplemented, map[string]any{"error": "not_implemented", "message": "This operation is not available on this server yet."})
+		if rec := client.rawBody(t, http.MethodPost, "/api/v1/policies/validate", token, nil, body.String()); rec.Code != http.StatusOK {
+			t.Fatalf("validate: expected 200, got %d: %.300s", rec.Code, rec.Body.String())
+		}
+		rec := client.rawBody(t, http.MethodPost, "/api/v1/policies/"+policyID+"/versions", token, nil, body.String())
+		if want := []int{http.StatusCreated, http.StatusOK}[i]; rec.Code != want {
+			t.Fatalf("create version: expected %d, got %d: %.300s", want, rec.Code, rec.Body.String())
+		}
+		if version := decodeBody(t, rec)["version"]; version != float64(2) {
+			t.Fatalf("expected the rules stored as version 2, got %v", version)
 		}
 	}
 }
