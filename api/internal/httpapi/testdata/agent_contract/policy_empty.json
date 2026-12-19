@@ -1,0 +1,30 @@
+{
+  "body": {
+    "canary_percent": 0,
+    "config": {
+      "alert_delivery": {
+        "interval_seconds": 300
+      },
+      "allowlist": {
+        "enabled": false,
+        "entries": [],
+        "mode": "monitor"
+      },
+      "dependency_vulnerability_policy": {
+        "block_known_exploited": true,
+        "fail_on_severity": "critical"
+      },
+      "hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "monitor",
+        "outside_request": "block"
+      }
+    },
+    "created_at": "<timestamp>",
+    "rules": [],
+    "status": "empty",
+    "version": 0
+  },
+  "status": 200
+}

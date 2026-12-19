@@ -1,0 +1,43 @@
+{
+  "body": {
+    "canary_percent": 100,
+    "config": {
+      "alert_delivery": {
+        "interval_seconds": 300
+      },
+      "allowlist": {
+        "enabled": false,
+        "entries": [],
+        "mode": "monitor"
+      },
+      "dependency_vulnerability_policy": {
+        "block_known_exploited": true,
+        "fail_on_severity": "critical"
+      },
+      "hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "monitor",
+        "outside_request": "block"
+      }
+    },
+    "created_at": "<timestamp>",
+    "published_at": "<timestamp>",
+    "rules": [
+      {
+        "action": "block",
+        "algorithm": "sql_userinput",
+        "description": "",
+        "expression": "algorithm == \"sql_userinput\"",
+        "hook": "sql",
+        "id": "<rul_id>",
+        "name": "Block SQL user input",
+        "severity": "high",
+        "tags": []
+      }
+    ],
+    "status": "active",
+    "version": 1
+  },
+  "status": 200
+}

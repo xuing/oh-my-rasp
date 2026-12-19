@@ -1,0 +1,21 @@
+{
+  "body": {
+    "accepted": 1,
+    "deduplicated": 1,
+    "rejected": [
+      {
+        "client_event_id": "evt_client_3",
+        "code": "invalid_type",
+        "index": 1,
+        "message": "event type must be one of attack, hook, performance, crash, error"
+      },
+      {
+        "client_event_id": "evt_client_4",
+        "code": "missing_message",
+        "index": 2,
+        "message": "message is required"
+      }
+    ]
+  },
+  "status": 202
+}

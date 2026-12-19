@@ -1,0 +1,142 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"testing"
+	"time"
+)
+
+// The Java agent and the daemon parse these responses and branch on their
+// status and error codes, and agents in the field are not upgraded in step
+// with the control plane. A diff in testdata/agent_contract is a breaking
+// change to them, not a fixture to refresh.
+func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
+	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
+	client := newTestClientWithServer(t, NewServer(testMemoryStore(now), discardLogger()))
+	token := client.login(t)
+	app := defaultAppHeaders()
+
+	register := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
+		"environment_id": "env_default", "hostname": "checkout-1", "runtime": "java", "version": "1.4.0",
+	})
+	assertAgentGolden(t, "register", register)
+	var agent struct{ ID string }
+	if err := json.Unmarshal(register.Body.Bytes(), &agent); err != nil || agent.ID == "" {
+		t.Fatalf("register returned no agent id: %v %s", err, register.Body.String())
+	}
+	agentPath := "/api/v1/agents/" + agent.ID
+
+	assertAgentGolden(t, "policy_empty", client.raw(t, http.MethodGet, agentPath+"/policy", "", app, nil))
+	assertAgentGolden(t, "heartbeat", client.raw(t, http.MethodPost, agentPath+"/heartbeat", "", app, map[string]any{"status": "online"}))
+
+	policy := client.request(t, http.MethodPost, "/api/v1/policies", token, map[string]any{"name": "Checkout protection"})
+	policyPath := "/api/v1/policies/" + stringValue(t, policy, "id")
+	client.request(t, http.MethodPost, policyPath+"/versions", token, map[string]any{
+		"rules": []map[string]any{{
+			"name": "Block SQL user input", "hook": "sql", "algorithm": "sql_userinput",
+			"action": "block", "severity": "high", "expression": `algorithm == "sql_userinput"`,
+		}},
+	})
+	client.request(t, http.MethodPost, policyPath+"/rollout", token, map[string]any{"version": 1, "canary_percent": 100, "application_id": "app_default"})
+	assertAgentGolden(t, "policy_active", client.raw(t, http.MethodGet, agentPath+"/policy", "", app, nil))
+
+	batch := func(events ...map[string]any) *httptest.ResponseRecorder {
+		return client.raw(t, http.MethodPost, "/api/v1/events/batch", "", app, map[string]any{
+			"application_id": "app_default", "environment_id": "env_default", "agent_id": agent.ID, "events": events,
+		})
+	}
+	assertAgentGolden(t, "batch_accepted", batch(
+		map[string]any{"client_event_id": "evt_client_1", "type": "attack", "hook": "sql", "algorithm": "sql_userinput", "severity": "critical", "message": "SQL injection blocked"},
+		map[string]any{"client_event_id": "evt_client_2", "type": "crash", "severity": "high", "message": "agent restarted"},
+	))
+	assertAgentGolden(t, "batch_partial", batch(
+		map[string]any{"client_event_id": "evt_client_1", "type": "attack", "severity": "critical", "message": "retried"},
+		map[string]any{"client_event_id": "evt_client_3", "type": "bogus", "severity": "high", "message": "unknown type"},
+		map[string]any{"client_event_id": "evt_client_4", "type": "error", "severity": "low", "message": ""},
+		map[string]any{"type": "performance", "severity": "low", "message": "slow request"},
+	))
+
+	assertAgentGolden(t, "agent_not_found", client.raw(t, http.MethodPost, "/api/v1/agents/agt_missing/heartbeat", "", app, map[string]any{"status": "online"}))
+	badSecret := map[string]string{"X-OhMyRasp-App-ID": app["X-OhMyRasp-App-ID"], "X-OhMyRasp-App-Secret": "wrong-secret"}
+	assertAgentGolden(t, "bad_app_secret", client.raw(t, http.MethodPost, "/api/v1/agents/register", "", badSecret, map[string]any{
+		"environment_id": "env_default", "hostname": "checkout-1", "version": "1.4.0",
+	}))
+
+	limited := newTestClientWithServer(t, NewServer(testMemoryStore(now), discardLogger()).
+		WithRateLimiter(staticLimiter{allowed: false}, 1, 30*time.Second))
+	rateLimited := limited.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
+		"environment_id": "env_default", "hostname": "checkout-1", "version": "1.4.0",
+	})
+	assertAgentGolden(t, "rate_limited", rateLimited)
+	if got := rateLimited.Header().Get("Retry-After"); got != "30" {
+		t.Fatalf("agents back off by the Retry-After header: expected 30, got %q", got)
+	}
+}
+
+var (
+	generatedID = regexp.MustCompile(`^([a-z]+)_[0-9a-f]{8,}$`)
+	timestamp   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$`)
+)
+
+// assertAgentGolden compares the status and body with testdata/agent_contract/<name>.json.
+// Generated IDs become "<prefix_id>" and timestamps "<timestamp>"; every
+// other member name and value must match exactly.
+func assertAgentGolden(t *testing.T, name string, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	var body any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("%s: response is not JSON: %v; body=%s", name, err, rec.Body.String())
+	}
+	got := map[string]any{"status": float64(rec.Code), "body": normalizeContractValue(body)}
+	path := filepath.Join("testdata", "agent_contract", name+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%s: read golden file: %v", name, err)
+	}
+	var want any
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatalf("%s: golden file is not JSON: %v", name, err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		var pretty bytes.Buffer
+		encoder := json.NewEncoder(&pretty)
+		encoder.SetIndent("", "  ")
+		encoder.SetEscapeHTML(false)
+		_ = encoder.Encode(got)
+		t.Fatalf("%s: agent contract changed; response is now:\n%s", name, pretty.String())
+	}
+}
+
+func normalizeContractValue(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = normalizeContractValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = normalizeContractValue(item)
+		}
+		return out
+	case string:
+		if match := generatedID.FindStringSubmatch(v); match != nil {
+			return "<" + match[1] + "_id>"
+		}
+		if timestamp.MatchString(v) {
+			return "<timestamp>"
+		}
+		return v
+	default:
+		return v
+	}
+}
