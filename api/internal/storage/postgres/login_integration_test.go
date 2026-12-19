@@ -68,11 +68,11 @@ func TestPostgresSessionIssueRechecksTheVerifiedUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load user: %v", err)
 	}
-
 	newHash, err := bcrypt.GenerateFromPassword([]byte("a-new-password"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if _, err := store.db.ExecContext(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, analyst.ID, string(newHash)); err != nil {
 		t.Fatalf("change password: %v", err)
 	}
@@ -83,34 +83,41 @@ func TestPostgresSessionIssueRechecksTheVerifiedUser(t *testing.T) {
 		t.Fatalf("restore password: %v", err)
 	}
 
-	// A disable that holds the row lock while the session is issued: the
-	// insert must wait for it and then see the disabled row.
-	tx, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollback(tx)
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, analyst.ID); err != nil {
-		t.Fatalf("disable user: %v", err)
-	}
-	issued := make(chan error, 1)
-	go func() {
-		_, _, err := store.issueSession(ctx, verified)
-		issued <- err
-	}()
-	select {
-	case err := <-issued:
-		t.Fatalf("session issue did not wait for the concurrent disable: %v", err)
-	case <-time.After(300 * time.Millisecond):
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit disable: %v", err)
-	}
-	if err := <-issued; err != control.ErrInvalidCredentials {
-		t.Fatalf("a disable committed during the issue must win, got %v", err)
-	}
-	if n := countSessions(t, store, analyst.ID); n != 0 {
-		t.Fatalf("expected no sessions for the user, found %d", n)
+	// A change that holds the row lock, uncommitted, while the session is
+	// issued: the sign-in must be seen waiting for it, and then see the row
+	// the change left.
+	for name, change := range map[string]struct {
+		statement string
+		args      []any
+	}{
+		"a disable":        {`UPDATE users SET disabled_at = now() WHERE id = $1`, []any{analyst.ID}},
+		"a password reset": {`UPDATE users SET password_hash = $2 WHERE id = $1`, []any{analyst.ID, string(newHash)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			worker := newWorker(t, store)
+			writer := beginLocked(t, store, change.statement, change.args...)
+			signIn := pending(func() error {
+				_, _, err := worker.issueSession(ctx, verified)
+				return err
+			})
+			requireBlocked(t, store, "the session issue", writer, worker, signIn)
+			if err := writer.tx.Commit(); err != nil {
+				t.Fatalf("commit the change: %v", err)
+			}
+			if err := requireFinished(t, "the session issue", signIn); err != control.ErrInvalidCredentials {
+				t.Fatalf("%s committed during the issue must win, got %v", name, err)
+			}
+			if n := countSessions(t, store, analyst.ID); n != 0 {
+				t.Fatalf("expected no sessions for the user, found %d", n)
+			}
+			if never := countRows(t, store, `SELECT count(*) FROM users WHERE id = $1 AND last_login_at IS NULL`, analyst.ID); never != 1 {
+				t.Fatal("a refused sign-in must not be recorded")
+			}
+			// The next case starts from the original account.
+			if _, err := store.db.ExecContext(ctx, `UPDATE users SET disabled_at = NULL, password_hash = $2 WHERE id = $1`, analyst.ID, verified.PasswordHash); err != nil {
+				t.Fatalf("restore the account: %v", err)
+			}
+		})
 	}
 }
 

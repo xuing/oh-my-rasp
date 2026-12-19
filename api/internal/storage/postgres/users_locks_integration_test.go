@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -111,25 +113,47 @@ func TestPostgresLogoutWaitsForARequestOfTheSameUser(t *testing.T) {
 	}
 }
 
+// installStatementBarrier makes every statement that updates the column wait,
+// before it touches a row, for the advisory lock the returned key names. A test
+// that holds the lock (SELECT pg_advisory_xact_lock) parks such a statement at
+// that exact point, which no row or table lock can: the statement's own lock on
+// the row comes after the barrier. The trigger lives in the test's schema.
+func installStatementBarrier(t *testing.T, store *Store, table string, column string) int64 {
+	t.Helper()
+	key := rand.Int64()
+	name := fmt.Sprintf("barrier_%d", key)
+	for _, statement := range []string{
+		fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(%d); RETURN NULL; END $$`, name, key),
+		fmt.Sprintf(`CREATE TRIGGER %s BEFORE UPDATE OF %s ON %s FOR EACH STATEMENT EXECUTE FUNCTION %s()`, name, column, table, name),
+	} {
+		if _, err := store.db.ExecContext(t.Context(), statement); err != nil {
+			t.Fatalf("install the barrier: %v", err)
+		}
+	}
+	return key
+}
+
 // The same for the self password change: logout cannot delete the session
-// between the change's last session check and its update.
+// between the change's last session check and its update. The change is parked
+// right after that check, before its UPDATE of the password starts; the logout
+// must queue behind the user row the change already holds, and once both have
+// run neither original token works and the new password does.
 func TestPostgresLogoutWaitsForTheOwnPasswordChange(t *testing.T) {
 	store, admin := openScratchStore(t)
 	person := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
 	here := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
 	elsewhere := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
 
-	// The change revokes the other session after it has checked this one; a
-	// lock on that session row parks it there.
+	barrier := installStatementBarrier(t, store, "users", "password_hash")
 	changer, loggingOut := newWorker(t, store), newWorker(t, store)
-	first := beginLocked(t, store, `SELECT 1 FROM sessions WHERE token_hash = $1 FOR UPDATE`, hashSecret(elsewhere.SessionToken))
+	parked := beginLocked(t, store, `SELECT pg_advisory_xact_lock($1)`, barrier)
 	change := pending(func() error {
 		return changer.ChangeOwnPassword(context.Background(), here, storetest.InitialPassword, "brand-new-password")
 	})
-	requireBlocked(t, store, "the password change", first, changer, change)
+	requireBlocked(t, store, "the password change", parked, changer, change)
 	logout := pending(func() error { return loggingOut.Logout(context.Background(), here.SessionToken) })
 	requireBlocked(t, store, "the logout", heldLock{pid: changer.pid}, loggingOut, logout)
-	if err := first.tx.Commit(); err != nil {
+	if err := parked.tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,6 +162,14 @@ func TestPostgresLogoutWaitsForTheOwnPasswordChange(t *testing.T) {
 	}
 	if err := requireFinished(t, "the logout", logout); err != nil {
 		t.Fatal(err)
+	}
+	for name, token := range map[string]string{"the session that changed the password": here.SessionToken, "the other session": elsewhere.SessionToken} {
+		if _, err := store.UserForToken(t.Context(), token); !errors.Is(err, control.ErrUnauthorized) {
+			t.Fatalf("%s must be unusable, got %v", name, err)
+		}
+	}
+	if _, _, err := store.Login(t.Context(), person.Email, storetest.InitialPassword); !errors.Is(err, control.ErrInvalidCredentials) {
+		t.Fatalf("the old password must not sign in, got %v", err)
 	}
 	storetest.SignIn(t, store, person.Email, "brand-new-password")
 }
