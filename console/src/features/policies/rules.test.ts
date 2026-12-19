@@ -64,10 +64,10 @@ test("server problems split into the rule they point into and the rules as a who
     ],
   });
   assert.deepEqual(
-    byRule.map(({ index, field }) => [index, field]),
+    byRule.map(({ index, pointer }) => [index, pointer]),
     [
-      [3, "expression"],
-      [0, "when.2.value"],
+      [3, "/expression"],
+      [0, "/when/2/value"],
       [1, ""],
     ],
   );

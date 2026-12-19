@@ -7,13 +7,19 @@ import type { Policy, PolicyPatch } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { useDiscardGuard } from "@/ui/discard-guard";
-import { applyFieldErrors, useEditForm } from "@/lib/form";
+import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { FormError } from "@/ui/form-error";
+
+/** Where this form shows each server field error; any other is said at the form level. */
+const errorPlaces: ErrorPlaces = {
+  "/name": "name",
+  "/description": "description",
+};
 
 export function PolicyDetailsDialog({ policy, open, onOpenChange }: { policy: Policy; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
@@ -37,7 +43,7 @@ function PolicyDetails({ policy, close }: { policy: Policy; close: () => void })
         toast.success(t.policies.detailsSaved(updated.name));
         return guard.leave(close);
       },
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );

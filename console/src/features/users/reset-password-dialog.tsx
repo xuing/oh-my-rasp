@@ -6,7 +6,7 @@ import { resetUserPasswordMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { User } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors } from "@/lib/form";
+import { applyFieldErrors, type ErrorPlaces } from "@/lib/form";
 import { passwordSchema } from "@/lib/password";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
@@ -14,6 +14,11 @@ import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
+
+/** Where this form shows each server field error; any other is said at the form level. */
+const errorPlaces: ErrorPlaces = {
+  "/password": "password",
+};
 
 export function ResetPasswordDialog({ user, open, onOpenChange }: { user: User; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
@@ -34,7 +39,7 @@ function ResetPasswordForm({ user, close }: { user: User; close: () => void }) {
         toast.success(t.users.resetDone(user.name));
         close();
       },
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );

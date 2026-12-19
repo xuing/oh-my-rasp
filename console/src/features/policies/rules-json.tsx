@@ -63,10 +63,10 @@ export function RulesJson({
               <span className="font-medium">{t.policies.wholeSet}</span> {fieldMessage(t, problem)}
             </li>
           ))}
-          {problems.byRule.map(({ index, field, problem }) => (
-            <li key={`${index}:${field}:${problem.code}`} className="text-danger-text">
+          {problems.byRule.map(({ index, pointer, problem }) => (
+            <li key={`${index}:${pointer}:${problem.code}`} className="text-danger-text">
               <span className="font-medium">{rules[index]?.name ?? `#${index + 1}`}</span>
-              {field ? <code className="mx-1.5 font-mono text-[13px]">{field}</code> : " "}
+              {pointer ? <code className="mx-1.5 font-mono text-[13px]">{pointer}</code> : " "}
               {fieldMessage(t, problem)}
             </li>
           ))}

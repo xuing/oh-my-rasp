@@ -86,10 +86,10 @@ export function diffRules(base: readonly Rule[], draft: readonly RuleInput[]): R
 
 export const hasChanges = (diff: RuleDiff) => diff.added + diff.removed + diff.changed > 0 || diff.reordered;
 
-/** A server problem pointing into the submitted rules, split into the rule's index and the member inside it. */
-export type RuleProblem = { index: number; field: string; problem: FieldError };
+/** A server problem pointing into the submitted rules: the rule's index, and the pointer inside that rule ("" for the rule itself). */
+export type RuleProblem = { index: number; pointer: string; problem: FieldError };
 
-const pointer = /^\/rules\/(\d+)(?:\/(.*))?$/;
+const intoRule = /^\/rules\/(\d+)(\/.*)?$/;
 
 /**
  * A validation's problems, split into those inside one rule and those about the rules as a whole (an encoded size, a
@@ -99,8 +99,8 @@ export function splitProblems({ valid, problems }: { valid: boolean; problems: r
   const byRule: RuleProblem[] = [];
   const overall: FieldError[] = [];
   for (const problem of problems) {
-    const match = pointer.exec(problem.path);
-    if (match) byRule.push({ index: Number(match[1]), field: (match[2] ?? "").replaceAll("/", "."), problem });
+    const match = intoRule.exec(problem.path);
+    if (match) byRule.push({ index: Number(match[1]), pointer: match[2] ?? "", problem });
     else overall.push(problem);
   }
   if (!valid && problems.length === 0) overall.push({ path: "/rules", code: "invalid", message: "" });

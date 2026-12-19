@@ -12,13 +12,13 @@ import { useApplications, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { applyFieldErrors, useEditForm } from "@/lib/form";
+import { applyFieldErrors, type ErrorPlaces, listError, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/controls";
 import { ConfirmDialog } from "@/ui/dialog";
 import { useDiscardGuard } from "@/ui/discard-guard";
-import { Field } from "@/ui/field";
+import { Field, FieldProblem, RowProblems, rowProblems } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { Select } from "@/ui/select";
 import { Sheet } from "@/ui/sheet";
@@ -28,6 +28,20 @@ import { FormError } from "@/ui/form-error";
 import { blankCondition, eventTypes, operatorOptions, valuesFor, withField } from "./conditions";
 import { conditionValueLabel, eventTypeLabel, scopeLabel } from "./presentation";
 import { useLastShown } from "@/ui/overlay";
+
+/** Where this form shows each server field error; any other is said at the form level. */
+const errorPlaces: ErrorPlaces = {
+  "/name": "name",
+  "/description": "description",
+  "/application_id": "scope",
+  "/event_type": "event_type",
+  "/severity": "severity",
+  "/target": "target",
+  "/conditions": "conditions.root",
+  "/conditions/#/field": "conditions.#.field",
+  "/conditions/#/operator": "conditions.#.operator",
+  "/conditions/#/value": "conditions.#.value",
+};
 
 const organization = "*";
 
@@ -111,6 +125,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const [target, scope] = useWatch({ control: form.control, name: ["target", "scope"] });
   const [deleting, setDeleting] = useState(false);
   const enabledId = useId();
+  const conditionsId = useId();
 
   // In the write's own onSuccess, so the sheet is gone before the refetch, and past the guard: a delete is what the
   // operator asked for even with edits unsaved.
@@ -122,7 +137,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
     {
       ...createAlertRuleMutation(),
       onSuccess: (created) => finish(t.alerts.created(created.name)),
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );
@@ -133,7 +148,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
         saved();
         return finish(t.alerts.saved(updated.name));
       },
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );
@@ -188,7 +203,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
           {(props) => <Textarea {...props} {...form.register("description")} rows={2} />}
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t.alerts.scope}>
+          <Field label={t.alerts.scope} error={errors.scope?.message}>
             {(props) =>
               rule ? (
                 <p id={props.id} className="py-2 text-sm">
@@ -203,7 +218,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
               )
             }
           </Field>
-          <Field label={t.alerts.eventType}>
+          <Field label={t.alerts.eventType} error={errors.event_type?.message}>
             {(props) => (
               <Controller
                 control={form.control}
@@ -220,7 +235,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
             )}
           </Field>
         </div>
-        <fieldset className="grid gap-2" hidden={unreadable}>
+        <fieldset className="grid gap-2" hidden={unreadable} aria-describedby={listError(errors.conditions) ? conditionsId : undefined}>
           <legend className="text-sm font-medium">{t.alerts.conditions}</legend>
           <p className="text-xs text-fg-subtle">{conditions.fields.length ? t.alerts.conditionsHint : t.alerts.everyEvent}</p>
           <ul className="grid gap-2">
@@ -229,13 +244,13 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
                 key={item.id}
                 index={index}
                 control={form.control}
-                error={errors.conditions?.[index]?.value?.message}
+                errors={errors.conditions?.[index]}
                 onRemove={() => conditions.remove(index)}
                 onField={(field) => conditions.update(index, withField(form.getValues(`conditions.${index}`), field))}
               />
             ))}
           </ul>
-          {errors.conditions?.message ? <p className="text-xs text-danger-text">{errors.conditions.message}</p> : null}
+          <FieldProblem id={conditionsId} error={{ message: listError(errors.conditions) }} />
           <Button
             size="sm"
             variant="ghost"
@@ -247,7 +262,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
             {t.alerts.addCondition}
           </Button>
         </fieldset>
-        <Field label={t.alerts.label} hint={t.alerts.labelHint}>
+        <Field label={t.alerts.label} hint={t.alerts.labelHint} error={errors.severity?.message}>
           {(props) => (
             <Controller
               control={form.control}
@@ -334,17 +349,18 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
 function ConditionRow({
   index,
   control,
-  error,
+  errors,
   onRemove,
   onField,
 }: {
   index: number;
   control: Control<FormValues>;
-  error: string | undefined;
+  errors: Partial<Record<"field" | "operator" | "value", { message?: string }>> | undefined;
   onRemove: () => void;
   onField: (field: AlertCondition["field"]) => void;
 }) {
   const { t } = useI18n();
+  const { shown, describe } = rowProblems(useId(), errors, ["field", "operator", "value"]);
   const condition = useWatch({ control, name: `conditions.${index}` });
   const values = valuesFor[condition.field];
   return (
@@ -352,6 +368,7 @@ function ConditionRow({
       <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,10rem)_minmax(0,1fr)_auto] items-start gap-2">
         <Select
           aria-label={t.alerts.conditionControl.field(index + 1)}
+          {...describe("field")}
           value={condition.field}
           onValueChange={onField}
           options={zAlertConditionField.options.map((field) => ({ value: field, label: t.alerts.conditionField[field] }))}
@@ -362,6 +379,7 @@ function ConditionRow({
           render={({ field }) => (
             <Select
               aria-label={t.alerts.conditionControl.operator(index + 1)}
+              {...describe("operator")}
               value={field.value}
               onValueChange={field.onChange}
               options={operatorOptions(condition).map((operator) => ({ value: operator, label: t.alerts.operators[operator] }))}
@@ -375,6 +393,7 @@ function ConditionRow({
             values ? (
               <Select
                 aria-label={t.alerts.conditionControl.value(index + 1)}
+                {...describe("value")}
                 value={field.value}
                 onValueChange={field.onChange}
                 options={values.map((value) => ({ value, label: conditionValueLabel(t, condition.field, value) }))}
@@ -382,7 +401,7 @@ function ConditionRow({
             ) : (
               <Input
                 aria-label={t.alerts.conditionControl.value(index + 1)}
-                aria-invalid={error ? true : undefined}
+                {...describe("value")}
                 {...field}
                 spellCheck={false}
                 className="font-mono text-[13px]"
@@ -390,11 +409,11 @@ function ConditionRow({
             )
           }
         />
-        <Button size="icon" variant="ghost" onClick={onRemove} aria-label={t.alerts.removeCondition}>
+        <Button size="icon" variant="ghost" onClick={onRemove} aria-label={t.alerts.conditionControl.remove(index + 1)}>
           <X />
         </Button>
       </div>
-      {error ? <p className="text-xs text-danger-text">{error}</p> : null}
+      <RowProblems shown={shown} />
     </li>
   );
 }

@@ -2,17 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../api/errors.ts";
 import { en } from "../i18n/en.ts";
-import { applyFieldErrors, changedFields, rebase, sameValue } from "./form.ts";
+import { applyFieldErrors, changedFields, placeOf, rebase, sameValue } from "./form.ts";
 
-type Values = { name: string; rules: { hook: string }[] };
-
-function form(values: Values) {
+function form() {
   const set: Record<string, string | undefined> = {};
-  return {
-    set,
-    getValues: () => values,
-    setError: (name: string, error: { message?: string }) => void (set[name] = error.message),
-  };
+  return { set, setError: (name: string, error: { message?: string }) => void (set[name] = error.message) };
 }
 
 const refused = (...paths: string[]) =>
@@ -23,22 +17,35 @@ const refused = (...paths: string[]) =>
     paths.map((path) => ({ path, code: "required", message: "" })),
   );
 
-test("each field error lands on the field it names, and nothing more is said", () => {
-  const target = form({ name: "", rules: [{ hook: "" }] });
-  applyFieldErrors(target, refused("/name", "/rules/0/hook"), en);
+const places = { "/name": "name", "/rules/#/hook": "rules.#.hook", "/rules/#/when/#/field": "rules.#.when.#.base", "/roles/#": "role" };
+
+test("a listed pointer names the control that shows it, list indexes filled in", () => {
+  assert.equal(placeOf(places, "/name"), "name");
+  assert.equal(placeOf(places, "/rules/3/hook"), "rules.3.hook");
+  assert.equal(placeOf(places, "/rules/1/when/0/field"), "rules.1.when.0.base");
+  assert.equal(placeOf(places, "/roles/0"), "role");
+  assert.equal(placeOf(places, "/rules/x/hook"), undefined, "an index is a number");
+  assert.equal(placeOf(places, "/rules/01/hook"), undefined, "written as JSON writes it");
+  assert.equal(placeOf(places, "/rules/0"), undefined);
+  assert.equal(placeOf(places, "/description"), undefined);
+});
+
+test("each field error lands beside its control, and nothing more is said", () => {
+  const target = form();
+  applyFieldErrors(target, refused("/name", "/rules/0/hook"), en, places);
   assert.deepEqual(Object.keys(target.set).sort(), ["name", "rules.0.hook"]);
 });
 
-test("an error for a member the form does not edit is said at the form level", () => {
-  const target = form({ name: "x", rules: [] });
-  applyFieldErrors(target, refused("/name", "/roles/0"), en);
+test("an error no control shows is said at the form level, even when the form has a value there", () => {
+  const target = form();
+  applyFieldErrors(target, refused("/name", "/rules/0/when/0/operator"), en, places);
   assert.equal(target.set.name, en.errors.field.required);
   assert.equal(target.set["root.server"], en.errors.invalidFields(2));
 });
 
 test("a refusal without fields is said at the form level, with the caller's wording when it has one", () => {
-  const target = form({ name: "x", rules: [] });
-  applyFieldErrors(target, new ApiError(409, "conflict", ""), en, { conflict: "Taken" });
+  const target = form();
+  applyFieldErrors(target, new ApiError(409, "conflict", ""), en, places, { conflict: "Taken" });
   assert.deepEqual(target.set, { "root.server": "Taken" });
 });
 

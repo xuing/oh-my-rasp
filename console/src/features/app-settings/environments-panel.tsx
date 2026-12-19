@@ -6,7 +6,7 @@ import type { Application, Environment, EnvironmentKind } from "@/api/gen/types.
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { useDiscardGuard } from "@/ui/discard-guard";
-import { applyFieldErrors, useEditForm } from "@/lib/form";
+import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { type Column, DataTable } from "@/ui/data-table";
@@ -21,6 +21,12 @@ import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 import { environmentKinds, environmentSchema } from "../applications/schemas";
 import { useLastShown } from "@/ui/overlay";
+
+/** Where this form shows each server field error; any other is said at the form level. */
+const errorPlaces: ErrorPlaces = {
+  "/name": "name",
+  "/kind": "kind",
+};
 
 export function EnvironmentsPanel({ app, canManage }: { app: Application; canManage: boolean }) {
   const { t } = useI18n();
@@ -140,7 +146,7 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
     {
       ...createEnvironmentMutation(),
       onSuccess: () => done(t.appSettings.envCreated),
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );
@@ -151,7 +157,7 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
         saved();
         return done(t.appSettings.envSaved);
       },
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );
@@ -186,7 +192,7 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
           <Field label={t.applications.envName} hint={t.applications.envNameHint} error={errors.name?.message}>
             {(control) => <Input {...control} {...form.register("name")} maxLength={40} spellCheck={false} autoCapitalize="none" />}
           </Field>
-          <Field label={t.applications.envKind}>
+          <Field label={t.applications.envKind} error={errors.kind?.message}>
             {(control) => (
               <Select
                 {...control}

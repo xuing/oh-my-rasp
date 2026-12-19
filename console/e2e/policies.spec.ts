@@ -139,3 +139,35 @@ test("a problem with the rules as a whole holds Save, and a check that fails off
   await expect(page.getByText(t.policies.allValid)).toBeVisible();
   await expect(saveVersion).toBeEnabled();
 });
+
+test("a problem inside a rule lands beside the control that shows it, and one no control shows is said above the form", async ({ page, seed }) => {
+  await page.route(/\/api\/v1\/policies\/validate$/, (route) =>
+    route.fulfill({
+      json: {
+        valid: false,
+        problems: [
+          { path: "/rules/0/when/0/field", code: "invalid", message: "" },
+          { path: "/rules/0/when/0/op", code: "not_allowed", message: "" },
+          { path: "/rules/0/priority", code: "invalid", message: "" },
+        ],
+      },
+    }),
+  );
+  await page.goto(`/policies/${seed.policy.id}`);
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("radio", { name: t.policies.viewJson }).click();
+  const json = page.getByRole("textbox", { name: t.policies.viewJson });
+  const draft = JSON.parse(await json.inputValue()) as { rules: { name: string }[] };
+  const [first] = draft.rules;
+  if (!first) throw new Error("the seeded policy has no rule to edit");
+  draft.rules[0] = { ...first, type: "declarative", when: [{ field: "arg", op: "contains", value: "x" }] } as typeof first;
+  await json.fill(JSON.stringify(draft, null, 2));
+  await expect(page.getByText(t.policies.problemCount(3))).toBeVisible();
+
+  await page.getByRole("radio", { name: t.policies.viewTable }).click();
+  await page.getByRole("row", { name: new RegExp(first.name) }).click();
+  const sheet = page.getByRole("dialog", { name: t.policies.editRule });
+  await expect(sheet.getByRole("combobox", { name: t.policies.conditionControl.field(1) })).toHaveAccessibleDescription(t.errors.field.invalid);
+  await expect(sheet.getByRole("combobox", { name: t.policies.conditionControl.operator(1) })).toHaveAccessibleDescription(t.errors.field.not_allowed);
+  await expect(sheet.getByText(`priority: ${t.errors.field.invalid}`)).toBeVisible();
+});

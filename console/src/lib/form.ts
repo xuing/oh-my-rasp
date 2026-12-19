@@ -1,26 +1,59 @@
 import { type BaseSyntheticEvent, useLayoutEffect, useRef, useState } from "react";
-import { type DefaultValues, type FieldValues, get, type Path, type Resolver, useForm, type UseFormSetError } from "react-hook-form";
-import { type ErrorOverrides, errorMessage, fieldErrorMap } from "@/api/errors";
+import { type DefaultValues, type FieldValues, type Path, type Resolver, useForm, type UseFormSetError } from "react-hook-form";
+import { ApiError, type ErrorOverrides, errorMessage, fieldMessage } from "@/api/errors";
 import type { Catalog } from "@/i18n/catalog";
 
 /**
- * Puts each server field error on the form field it names. Whatever no field can show (a refusal without fields,
- * or an error for a member this form does not edit) becomes the form's root error, which <FormError> renders and
- * the next submit clears, so a refused submit always says why.
+ * Where a form shows each server field error: the pointers its controls render, with `#` for a list index, mapped to
+ * the form field whose control shows the message, each `#` filled with the pointer's indexes in turn
+ * (`"/conditions/#/operator": "conditions.#.operator"`). Listing a pointer is a promise that a control renders its
+ * error; every other pointer is said at the form level.
+ */
+export type ErrorPlaces = Readonly<Record<string, string>>;
+
+/** The form field that shows the error at `pointer`, if the form lists it. */
+export function placeOf(places: ErrorPlaces, pointer: string): string | undefined {
+  const segments = pointer.split("/").slice(1);
+  for (const [pattern, field] of Object.entries(places)) {
+    const parts = pattern.split("/").slice(1);
+    if (parts.length !== segments.length) continue;
+    const indexes: string[] = [];
+    const matches = parts.every((part, at) => {
+      const segment = segments[at] ?? "";
+      if (part !== "#") return part === segment;
+      indexes.push(segment);
+      return /^(0|[1-9]\d*)$/.test(segment);
+    });
+    if (matches) return field.replace(/#/g, () => indexes.shift() ?? "");
+  }
+  return undefined;
+}
+
+/** A list's own error (a count, a duplicate), which the resolver files under `root` once the list has rows. */
+export function listError(errors: { message?: string; root?: { message?: string } } | undefined): string | undefined {
+  return errors?.root?.message ?? errors?.message;
+}
+
+/**
+ * Puts each server field error beside the control `places` names for it. Whatever no control shows (a refusal without
+ * fields, or a pointer the form does not list) becomes the form's root error, which <FormError> renders and the next
+ * submit clears, so a refused submit always says why.
  */
 export function applyFieldErrors<T extends FieldValues>(
-  form: { getValues: () => T; setError: UseFormSetError<T> },
+  form: { setError: UseFormSetError<T> },
   error: unknown,
   t: Catalog,
+  places: ErrorPlaces,
   overrides?: ErrorOverrides,
 ) {
-  const values = form.getValues();
-  const entries = Object.entries(fieldErrorMap(error, t));
-  const placed = entries.filter(([name]) => get(values, name) !== undefined);
-  for (const [name, message] of placed) form.setError(name as Path<T>, { type: "server", message }, { shouldFocus: true });
-  if (placed.length < entries.length || entries.length === 0) {
-    form.setError("root.server", { type: "server", message: errorMessage(error, t, overrides) });
+  const problems = error instanceof ApiError ? error.fields : [];
+  let unplaced = problems.length === 0;
+  for (const problem of problems) {
+    const name = placeOf(places, problem.path);
+    if (name) form.setError(name as Path<T>, { type: "server", message: fieldMessage(t, problem) }, { shouldFocus: true });
+    else unplaced = true;
   }
+  if (unplaced) form.setError("root.server", { type: "server", message: errorMessage(error, t, overrides) });
 }
 
 /** Whether two form values are the same JSON-like value. A member holding `undefined` counts as absent. */

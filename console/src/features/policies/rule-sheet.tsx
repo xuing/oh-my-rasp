@@ -1,8 +1,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
-import { useEffect, useMemo } from "react";
-import { Controller, useFieldArray, useWatch } from "react-hook-form";
+import { useEffect, useId, useMemo } from "react";
+import { Controller, type FieldPath, useFieldArray, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { listPolicyAlgorithmsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { RuleInput } from "@/api/gen/types.gen";
@@ -12,7 +12,7 @@ import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/controls";
-import { Field } from "@/ui/field";
+import { Field, FieldProblem, RowProblems, rowProblems } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { DescriptionList } from "@/ui/page";
 import { Segmented } from "@/ui/segmented";
@@ -23,9 +23,28 @@ import { CodeBlock } from "@/ui/text";
 import { RuleActionBadge, RuleSeverity } from "./presentation";
 import { RuleTest } from "./rule-test";
 import { maxPredicates, predicateFields, predicateOps, type RuleProblem, ruleActions, ruleSeverities, splitPredicateField } from "./rules";
-import { useEditForm } from "@/lib/form";
+import { type ErrorPlaces, listError, placeOf, useEditForm } from "@/lib/form";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { useLastShown } from "@/ui/overlay";
+
+/** Where the rule form shows each problem inside a rule (a pointer below `/rules/N`); any other is said above the form. */
+const errorPlaces: ErrorPlaces = {
+  "/name": "name",
+  "/type": "type",
+  "/hook": "hook",
+  "/algorithm": "algorithm",
+  "/action": "action",
+  "/severity": "severity",
+  "/expression": "expression",
+  "/when": "when.root",
+  "/when/#/field": "when.#.base",
+  "/when/#/op": "when.#.op",
+  "/when/#/value": "when.#.value",
+  "/tags": "tags",
+  "/tags/#": "tags",
+  "/outside_request": "outside_request",
+  "/description": "description",
+};
 
 const hookDefault = "default";
 const namedFields = new Set<string>(["request.header.", "request.param."]);
@@ -197,6 +216,7 @@ function RuleEditor({
   const { form, changed } = useEditForm(toForm(original), zodResolver(schema));
   const guard = useDiscardGuard(changed.size > 0);
   const when = useFieldArray({ control: form.control, name: "when" });
+  const conditionsId = useId();
   const values = useWatch({ control: form.control }) as RuleForm;
   const hooks = catalog.data?.items ?? [];
   const hookOptions = hooks.map((entry) => entry.hook);
@@ -205,10 +225,14 @@ function RuleEditor({
   const algorithmOptions = values.algorithm && !algorithms.includes(values.algorithm) ? [...algorithms, values.algorithm] : algorithms;
   const declarative = values.type === "declarative";
 
-  const problems = JSON.stringify(mode.kind === "edit" ? mode.problems.map(({ field, problem }) => [field, problem.code]) : []);
+  // The draft's last validation, placed like a refused save: beside the control that shows it, or above the form.
+  const problems = JSON.stringify(mode.kind === "edit" ? mode.problems.map(({ pointer, problem }) => [pointer, problem.code]) : []);
   useEffect(() => {
-    for (const [field, code] of JSON.parse(problems) as [string, string][]) {
-      form.setError((field || "root") as Parameters<typeof form.setError>[0], { type: "server", message: fieldMessage(t, { code }) });
+    for (const [pointer, code] of JSON.parse(problems) as [string, string][]) {
+      const message = fieldMessage(t, { code });
+      const name = placeOf(errorPlaces, pointer);
+      if (name) form.setError(name as FieldPath<RuleForm>, { type: "server", message });
+      else form.setError("root", { type: "server", message: pointer ? `${pointer.slice(1)}: ${message}` : message });
     }
   }, [problems, form, t]);
 
@@ -223,14 +247,16 @@ function RuleEditor({
         <Field label={t.policies.name} error={errors.name?.message}>
           {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
         </Field>
-        <Field label={t.policies.type}>
-          {() => (
+        <Field label={t.policies.type} error={errors.type?.message}>
+          {(control) => (
             <Controller
               control={form.control}
               name="type"
               render={({ field }) => (
                 <Segmented
                   label={t.policies.type}
+                  aria-describedby={control["aria-describedby"]}
+                  aria-invalid={control["aria-invalid"]}
                   value={field.value}
                   onValueChange={(next) => {
                     field.onChange(next);
@@ -333,12 +359,12 @@ function RuleEditor({
           {(control) => <Textarea {...control} {...form.register("expression")} rows={3} spellCheck={false} className="font-mono text-[13px]" />}
         </Field>
         {declarative ? (
-          <fieldset className="grid gap-2">
+          <fieldset className="grid gap-2" aria-describedby={listError(whenErrors) ? conditionsId : undefined}>
             <legend className="text-sm font-medium">{t.policies.conditions}</legend>
             <p className="text-xs text-fg-muted">{t.policies.conditionsHint(maxPredicates)}</p>
             {when.fields.map((predicate, index) => {
               const base = values.when[index]?.base ?? "arg";
-              const rowErrors = whenErrors?.[index];
+              const { shown, describe } = rowProblems(`${conditionsId}-${index}`, whenErrors?.[index], ["base", "name", "op", "value"]);
               return (
                 <div key={predicate.id} className="grid items-start gap-2 rounded-lg border bg-surface-2 p-2 sm:grid-cols-[11rem_1fr_9rem_1fr_auto]">
                   <Controller
@@ -346,7 +372,8 @@ function RuleEditor({
                     name={`when.${index}.base`}
                     render={({ field }) => (
                       <Select
-                        aria-label={t.policies.field}
+                        aria-label={t.policies.conditionControl.field(index + 1)}
+                        {...describe("base")}
                         value={field.value}
                         onValueChange={field.onChange}
                         options={[...predicateFields, "other" as const].map((candidate) => ({ value: candidate, label: t.policies.predicateField[candidate] }))}
@@ -355,8 +382,8 @@ function RuleEditor({
                   />
                   {namedFields.has(base) || base === "other" ? (
                     <Input
-                      aria-label={t.policies.fieldName}
-                      aria-invalid={rowErrors?.name ? true : undefined}
+                      aria-label={t.policies.conditionControl.name(index + 1)}
+                      {...describe("name")}
                       placeholder={t.policies.fieldName}
                       {...form.register(`when.${index}.name`)}
                     />
@@ -368,7 +395,8 @@ function RuleEditor({
                     name={`when.${index}.op`}
                     render={({ field }) => (
                       <Select
-                        aria-label={t.policies.operator}
+                        aria-label={t.policies.conditionControl.operator(index + 1)}
+                        {...describe("op")}
                         value={field.value}
                         onValueChange={field.onChange}
                         options={predicateOps.map((op) => ({ value: op, label: t.policies.predicateOp[op] }))}
@@ -376,21 +404,26 @@ function RuleEditor({
                     )}
                   />
                   <Input
-                    aria-label={t.policies.value}
-                    aria-invalid={rowErrors?.value ? true : undefined}
+                    aria-label={t.policies.conditionControl.value(index + 1)}
+                    {...describe("value")}
                     placeholder={t.policies.value}
                     spellCheck={false}
                     {...form.register(`when.${index}.value`)}
                   />
-                  <Button type="button" variant="ghost" size="icon-sm" aria-label={t.policies.removeCondition} onClick={() => when.remove(index)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t.policies.conditionControl.remove(index + 1)}
+                    onClick={() => when.remove(index)}
+                  >
                     <X />
                   </Button>
-                  {rowErrors?.value?.message || rowErrors?.name?.message ? (
-                    <p className="text-xs text-danger-text sm:col-span-5">{rowErrors.value?.message ?? rowErrors.name?.message}</p>
-                  ) : null}
+                  <RowProblems shown={shown} className="sm:col-span-5" />
                 </div>
               );
             })}
+            <FieldProblem id={conditionsId} error={{ message: listError(whenErrors) }} />
             <div>
               <Button
                 type="button"
@@ -405,10 +438,10 @@ function RuleEditor({
           </fieldset>
         ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t.policies.tags} hint={t.policies.tagsHint}>
+          <Field label={t.policies.tags} hint={t.policies.tagsHint} error={errors.tags?.message}>
             {(control) => <Input {...control} {...form.register("tags")} autoComplete="off" />}
           </Field>
-          <Field label={t.policies.outsideRequest} hint={t.policies.outsideRequestHint}>
+          <Field label={t.policies.outsideRequest} hint={t.policies.outsideRequestHint} error={errors.outside_request?.message}>
             {(control) => (
               <Controller
                 control={form.control}

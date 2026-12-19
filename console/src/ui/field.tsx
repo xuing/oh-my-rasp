@@ -36,10 +36,8 @@ export function Field({ label, hint, error, aside, className, children }: FieldP
         {aside ? <div className="text-xs text-fg-subtle">{aside}</div> : null}
       </div>
       {children({ id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })}
-      {error ? (
-        <p id={errorId} className="text-xs text-danger-text">
-          {error}
-        </p>
+      {errorId ? (
+        <FieldProblem id={errorId} error={{ message: error }} />
       ) : hint ? (
         <p id={hintId} className="text-xs text-fg-subtle">
           {hint}
@@ -47,4 +45,37 @@ export function Field({ label, hint, error, aside, className, children }: FieldP
       ) : null}
     </div>
   );
+}
+
+/**
+ * A field's error where the control is not a single labelled input (a radio group, a row of selects): give the
+ * controls `aria-describedby={id}` so the message is read with them.
+ */
+export function FieldProblem({ id, error }: { id: string; error: { message?: string } | undefined }) {
+  return error?.message ? (
+    <p id={id} className="text-xs text-danger-text">
+      {error.message}
+    </p>
+  ) : null;
+}
+
+/**
+ * Errors of a row of controls labelled one by one (a condition: field, operator, value): `describe(part)` gives a
+ * control its aria props, and <RowProblems> lists the messages under the row, each read with its own control.
+ */
+export function rowProblems<P extends string>(id: string, errors: Partial<Record<P, { message?: string } | undefined>> | undefined, parts: readonly P[]) {
+  const shown = parts.flatMap((part) => {
+    const message = errors?.[part]?.message;
+    return message ? [{ id: `${id}-${part}`, message }] : [];
+  });
+  const describe = (part: P) => (errors?.[part]?.message ? { "aria-invalid": true as const, "aria-describedby": `${id}-${part}` } : {});
+  return { shown, describe };
+}
+
+export function RowProblems({ shown, className }: { shown: readonly { id: string; message: string }[]; className?: string }) {
+  return shown.map((problem) => (
+    <p key={problem.id} id={problem.id} className={cn("text-xs text-danger-text", className)}>
+      {problem.message}
+    </p>
+  ));
 }

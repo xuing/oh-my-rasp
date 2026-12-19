@@ -42,7 +42,7 @@ test("a rule for one application is created, tested, paused and deleted", async 
   // Removing the last condition is an edit like any other: the request says the list is now empty.
   await row.getByRole("link").click();
   const opened = page.getByRole("dialog", { name });
-  await opened.getByRole("button", { name: t.alerts.removeCondition }).click();
+  await opened.getByRole("button", { name: t.alerts.conditionControl.remove(1) }).click();
   const patch = page.waitForRequest((request) => request.method() === "PATCH" && request.url().includes("/alert-rules/"));
   await opened.getByRole("button", { name: t.common.saveChanges }).click();
   expect((await patch).postDataJSON()).toEqual({ conditions: [] });
@@ -77,13 +77,13 @@ test("an open rule keeps its edits through another administrator's change, and a
   await page.clock.install();
   await page.goto(`/alerts?rule=${rule.id}`);
   const sheet = page.getByRole("dialog", { name });
-  await sheet.getByRole("button", { name: t.alerts.removeCondition }).click();
+  await sheet.getByRole("button", { name: t.alerts.conditionControl.remove(1) }).click();
 
   // The other change reaches the field left alone; the removed condition stays removed, and nothing clashes.
   await updateAlertRule({ ...options, path: { alertRuleID: rule.id }, body: { description: "Second" } });
   await refetchInBackground(page);
   await expect(sheet.getByLabel(t.alerts.descriptionLabel)).toHaveValue("Second");
-  await expect(sheet.getByRole("button", { name: t.alerts.removeCondition })).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: t.alerts.conditionControl.remove(1) })).toHaveCount(0);
   await expect(sheet.getByText(t.common.changedElsewhere)).toHaveCount(0);
   const patch = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith(`/alert-rules/${rule.id}`));
   await sheet.getByRole("button", { name: t.common.saveChanges }).click();

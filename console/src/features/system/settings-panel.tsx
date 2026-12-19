@@ -7,7 +7,7 @@ import type { SystemSettings, SystemSettingsPatch } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { applyFieldErrors, useEditForm } from "@/lib/form";
+import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { Button } from "@/ui/button";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { Field } from "@/ui/field";
@@ -16,6 +16,12 @@ import { Panel } from "@/ui/page";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 import { Notice } from "@/ui/states";
+
+/** Where this form shows each server field error; any other is said at the form level. */
+const errorPlaces: ErrorPlaces = {
+  "/public_url": "public_url",
+  "/agent_minimum_version": "agent_minimum_version",
+};
 
 const versionPattern = /^v?\d+(\.\d+){0,2}([-+][0-9A-Za-z.-]+)?$/;
 
@@ -66,7 +72,7 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
         saved();
         toast.success(t.system.saved);
       },
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );

@@ -1,9 +1,9 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { type ReactNode, useEffect, useEffectEvent, useId, useMemo, useState } from "react";
-import { type Control, Controller, type FieldPath, get, useController, useForm, useFormState, useWatch } from "react-hook-form";
+import { type Control, Controller, get, useController, useForm, useFormState, useWatch } from "react-hook-form";
 import { toast } from "@/ui/toaster";
 import { z } from "zod";
-import { ApiError, errorMessage, fieldMessage, isStale } from "@/api/errors";
+import { isStale } from "@/api/errors";
 import { updateApplicationSettings, updateEnvironmentSettings } from "@/api/gen/sdk.gen";
 import type { DecisionModelInput, ScopeSettings, ScopeSettingsPatch, SettingSource } from "@/api/gen/types.gen";
 import { zAllowlistEntry, zDecisionModelInput, zHardeningMode, zOutsideRequestAction } from "@/api/gen/zod.gen";
@@ -14,13 +14,15 @@ import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Checkbox, Switch } from "@/ui/controls";
 import { useDiscardGuard } from "@/ui/discard-guard";
-import { type ControlProps, Field } from "@/ui/field";
+import { type ControlProps, Field, FieldProblem } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { Panel } from "@/ui/page";
 import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { Notice } from "@/ui/states";
-import { formField, type Own, type ScopeLevel, type SettingsState, toPatch, toState } from "./settings-model";
+import { errorPlaces, type Own, type ScopeLevel, type SettingsState, toPatch, toState } from "./settings-model";
+import { applyFieldErrors } from "@/lib/form";
+import { FormError } from "@/ui/form-error";
 
 const maxLines = 128;
 const { provider, fail_mode: failMode, trigger_mode: triggerMode } = zDecisionModelInput.shape;
@@ -174,11 +176,7 @@ export function SettingsForm({
           setStale(true);
           return;
         }
-        if (!(error instanceof ApiError)) return;
-        for (const field of error.fields) {
-          const name = formField(field.path);
-          if (name) form.setError(name as FieldPath<FormValues>, { type: "server", message: fieldMessage(t, field) });
-        }
+        applyFieldErrors(form, error, t, errorPlaces);
       },
     },
     "inline",
@@ -289,7 +287,7 @@ export function SettingsForm({
           <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface px-4 py-3 shadow-pop">
             <span className="text-sm font-medium">{t.protection.unsaved}</span>
             <span className="flex flex-wrap items-center gap-2">
-              {save.isError && !isStale(save.error) ? <span className="text-sm text-danger-text">{errorMessage(save.error, t)}</span> : null}
+              <FormError errors={form.formState.errors} inline />
               <Button variant="ghost" disabled={save.isPending} onClick={() => guard.confirm(() => form.reset(original))}>
                 {t.common.discard}
               </Button>
@@ -355,6 +353,8 @@ function OwnSetting<N extends OwnField>({
       </div>
     );
   const hintId = hint ? `${id}-hint` : undefined;
+  const errorId = error ? `${id}-error` : undefined;
+  const describedBy = [errorId, hintId].filter(Boolean).join(" ") || undefined;
   return (
     <div className="grid gap-x-6 gap-y-2 py-3 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
       <div className="grid justify-items-start gap-1">
@@ -367,8 +367,11 @@ function OwnSetting<N extends OwnField>({
           </span>
         ) : null}
         {tag}
+        {errorId ? <FieldProblem id={errorId} error={{ message: error }} /> : null}
       </div>
-      <div className="justify-self-start sm:justify-self-end">{children({ value: own.value, onChange, control: { id, "aria-describedby": hintId } })}</div>
+      <div className="justify-self-start sm:justify-self-end">
+        {children({ value: own.value, onChange, control: { id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined } })}
+      </div>
     </div>
   );
 }
@@ -392,6 +395,10 @@ function DecisionPanel({
   const value = useWatch({ control, name: "decision.value" });
   const { errors } = useFormState({ control, name: "decision" });
   const problem = (member: keyof DecisionText) => (get(errors, `decision.value.${member}`) as { message?: string } | undefined)?.message;
+  // For the controls that are not a labelled <Field>: the switches and the hook checkboxes.
+  const problemsId = useId();
+  const described = (member: keyof DecisionText) => (problem(member) ? { "aria-invalid": true as const, "aria-describedby": `${problemsId}-${member}` } : {});
+  const problemLine = (member: keyof DecisionText) => <FieldProblem id={`${problemsId}-${member}`} error={{ message: problem(member) }} />;
   const wasHere = scope.original.decision.here;
   const inherited =
     setting.configured && setting.source !== "default"
@@ -426,16 +433,19 @@ function DecisionPanel({
             control={control}
             name="decision.value.enabled"
             render={({ field }) => (
-              <div className="flex items-center gap-3">
-                <Switch id={enabledId} checked={field.value} onCheckedChange={field.onChange} />
-                <label htmlFor={enabledId} className="text-sm font-medium">
-                  {t.protection.decisionEnabled}
-                </label>
+              <div className="grid gap-1">
+                <div className="flex items-center gap-3">
+                  <Switch id={enabledId} checked={field.value} onCheckedChange={field.onChange} {...described("enabled")} />
+                  <label htmlFor={enabledId} className="text-sm font-medium">
+                    {t.protection.decisionEnabled}
+                  </label>
+                </div>
+                {problemLine("enabled")}
               </div>
             )}
           />
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={t.protection.provider}>
+            <Field label={t.protection.provider} error={problem("provider")}>
               {(props) => (
                 <Controller
                   control={control}
@@ -492,7 +502,7 @@ function DecisionPanel({
                 />
               )}
             </Field>
-            <Field label={t.protection.failMode}>
+            <Field label={t.protection.failMode} error={problem("fail_mode")}>
               {(props) => (
                 <Controller
                   control={control}
@@ -508,7 +518,7 @@ function DecisionPanel({
                 />
               )}
             </Field>
-            <Field label={t.protection.trigger}>
+            <Field label={t.protection.trigger} error={problem("trigger_mode")}>
               {(props) => (
                 <Controller
                   control={control}
@@ -528,16 +538,19 @@ function DecisionPanel({
               control={control}
               name="decision.value.require_suspicious"
               render={({ field }) => (
-                <div className="flex items-center gap-3 self-end pb-2">
-                  <Switch id={suspiciousId} checked={field.value} onCheckedChange={field.onChange} />
-                  <label htmlFor={suspiciousId} className="text-sm">
-                    {t.protection.requireSuspicious}
-                  </label>
+                <div className="grid gap-1 self-end pb-2">
+                  <div className="flex items-center gap-3">
+                    <Switch id={suspiciousId} checked={field.value} onCheckedChange={field.onChange} {...described("require_suspicious")} />
+                    <label htmlFor={suspiciousId} className="text-sm">
+                      {t.protection.requireSuspicious}
+                    </label>
+                  </div>
+                  {problemLine("require_suspicious")}
                 </div>
               )}
             />
           </div>
-          <fieldset className="grid gap-2">
+          <fieldset className="grid gap-2" {...described("enabled_hooks")}>
             <legend className="mb-2 text-sm font-medium">{t.protection.hooks}</legend>
             <Controller
               control={control}
@@ -555,6 +568,7 @@ function DecisionPanel({
                 </div>
               )}
             />
+            {problemLine("enabled_hooks")}
           </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t.protection.uriAllowlist} hint={t.protection.listHint} error={problem("uri_allowlist")}>

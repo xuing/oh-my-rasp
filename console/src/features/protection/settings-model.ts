@@ -9,6 +9,7 @@ import type {
   SettingField,
   SettingSource,
 } from "@/api/gen/types.gen";
+import type { ErrorPlaces } from "@/lib/form";
 
 /** The scope a settings page edits. Its own values have this source; anything else is inherited. */
 export type ScopeLevel = Exclude<SettingSource, "default">;
@@ -95,12 +96,32 @@ export function toPatch(settings: ScopeSettings, level: ScopeLevel, state: Setti
   return Object.keys(patch).length > 1 ? patch : null;
 }
 
-/** Where a server field error belongs in the form: "/hardening/mode" → "mode.value", "/decision_model/endpoint" → "decision.value.endpoint". */
-export function formField(pointer: string): string | undefined {
-  const parts = pointer.replace(/^\//, "").split("/");
-  const [section, member] = parts;
-  if (section === "hardening" && member) return `${member}.value`;
-  if (section === "allowlist" && member) return `allowlist_${member}.value`;
-  if (section === "decision_model") return member ? `decision.value.${member}` : "decision.value";
-  return undefined;
-}
+/**
+ * Where the settings form shows each server field error: every member it edits, beside its control. Anything else (the
+ * revision, a `clear` entry, a whole section) is said at the form level.
+ */
+export const errorPlaces: ErrorPlaces = {
+  "/hardening/mode": "mode.value",
+  "/hardening/block_reflection_abuse": "block_reflection_abuse.value",
+  "/hardening/block_process_execution": "block_process_execution.value",
+  "/hardening/outside_request": "outside_request.value",
+  "/allowlist/enabled": "allowlist_enabled.value",
+  "/allowlist/entries": "allowlist_entries.value",
+  "/allowlist/entries/#": "allowlist_entries.value",
+  "/decision_model/enabled": "decision.value.enabled",
+  "/decision_model/provider": "decision.value.provider",
+  "/decision_model/endpoint": "decision.value.endpoint",
+  "/decision_model/model": "decision.value.model",
+  "/decision_model/block_threshold": "decision.value.block_threshold",
+  "/decision_model/log_threshold": "decision.value.log_threshold",
+  "/decision_model/timeout_ms": "decision.value.timeout_ms",
+  "/decision_model/fail_mode": "decision.value.fail_mode",
+  "/decision_model/trigger_mode": "decision.value.trigger_mode",
+  "/decision_model/require_suspicious": "decision.value.require_suspicious",
+  "/decision_model/enabled_hooks": "decision.value.enabled_hooks",
+  "/decision_model/enabled_hooks/#": "decision.value.enabled_hooks",
+  "/decision_model/uri_allowlist": "decision.value.uri_allowlist",
+  "/decision_model/uri_allowlist/#": "decision.value.uri_allowlist",
+  "/decision_model/uri_excludelist": "decision.value.uri_excludelist",
+  "/decision_model/uri_excludelist/#": "decision.value.uri_excludelist",
+};

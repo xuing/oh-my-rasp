@@ -5,7 +5,7 @@ import { updateApplicationMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Application } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors, useEditForm } from "@/lib/form";
+import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { Button } from "@/ui/button";
 import { Field } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
@@ -15,6 +15,12 @@ import { FormError } from "@/ui/form-error";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { Notice } from "@/ui/states";
 import { applicationDescriptionSchema, applicationNameSchema } from "../applications/schemas";
+
+/** Where this form shows each server field error; any other is said at the form level. */
+const errorPlaces: ErrorPlaces = {
+  "/name": "name",
+  "/description": "description",
+};
 
 export function GeneralPanel({ app, canManage }: { app: Application; canManage: boolean }) {
   const { t } = useI18n();
@@ -28,7 +34,7 @@ export function GeneralPanel({ app, canManage }: { app: Application; canManage: 
         saved();
         toast.success(t.appSettings.saved);
       },
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );

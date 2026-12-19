@@ -10,7 +10,7 @@ import { createPolicy } from "@/api/gen/sdk.gen";
 import { useApplications } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors, useEditForm } from "@/lib/form";
+import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
@@ -21,6 +21,13 @@ import { Select } from "@/ui/select";
 import { FormError } from "@/ui/form-error";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { normalizeRule } from "./rules";
+
+/** Where this form shows each server field error; any other is said at the form level. */
+const errorPlaces: ErrorPlaces = {
+  "/name": "name",
+  "/description": "description",
+  "/application_id": "owner",
+};
 
 const organization = "*";
 
@@ -87,7 +94,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
           return navigate({ to: "/policies/$policyId", params: { policyId: policy.id } });
         });
       },
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );
@@ -119,7 +126,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
           <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
             {(control) => <Textarea {...control} {...form.register("description")} rows={2} />}
           </Field>
-          <Field label={t.policies.owner} hint={t.policies.ownerHint}>
+          <Field label={t.policies.owner} hint={t.policies.ownerHint} error={errors.owner?.message}>
             {(control) => (
               <Controller
                 control={form.control}

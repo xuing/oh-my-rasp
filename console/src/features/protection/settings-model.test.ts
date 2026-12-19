@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ScopeSettings } from "@/api/gen/types.gen";
-import { formField, toPatch, toState } from "./settings-model.ts";
+import { placeOf } from "../../lib/form.ts";
+import { errorPlaces, toPatch, toState } from "./settings-model.ts";
 
 const decision = {
   enabled: true,
@@ -87,10 +88,12 @@ test("configuring an unconfigured model here starts from the value the server re
   assert.deepEqual(toPatch(unconfigured, "environment", state)?.decision_model, decision);
 });
 
-test("server pointers land on the form field that shows them", () => {
-  assert.equal(formField("/hardening/mode"), "mode.value");
-  assert.equal(formField("/allowlist/entries/3"), "allowlist_entries.value");
-  assert.equal(formField("/decision_model/endpoint"), "decision.value.endpoint");
-  assert.equal(formField("/decision_model"), "decision.value");
-  assert.equal(formField("/expected_revision"), undefined);
+test("server pointers land on the form field that shows them, and the rest at the form level", () => {
+  assert.equal(placeOf(errorPlaces, "/hardening/mode"), "mode.value");
+  assert.equal(placeOf(errorPlaces, "/allowlist/entries/3"), "allowlist_entries.value");
+  assert.equal(placeOf(errorPlaces, "/decision_model/endpoint"), "decision.value.endpoint");
+  assert.equal(placeOf(errorPlaces, "/decision_model/enabled_hooks/1"), "decision.value.enabled_hooks");
+  assert.equal(placeOf(errorPlaces, "/decision_model"), undefined);
+  assert.equal(placeOf(errorPlaces, "/clear/0"), undefined);
+  assert.equal(placeOf(errorPlaces, "/expected_revision"), undefined);
 });

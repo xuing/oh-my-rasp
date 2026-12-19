@@ -1,23 +1,32 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useFieldArray } from "react-hook-form";
 import { z } from "zod";
 import { createApplicationMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { ApplicationCreated } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { applyFieldErrors, useEditForm } from "@/lib/form";
+import { applyFieldErrors, type ErrorPlaces, listError, useEditForm } from "@/lib/form";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
-import { Field } from "@/ui/field";
+import { Field, FieldProblem } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { Select } from "@/ui/select";
 import { FormError } from "@/ui/form-error";
 import { applicationDescriptionSchema, applicationNameSchema, environmentKinds, environmentSchema } from "./schemas";
 import { SecretReveal } from "./secret-reveal";
+
+/** Where this form shows each server field error; any other is said at the form level. */
+const errorPlaces: ErrorPlaces = {
+  "/name": "name",
+  "/description": "description",
+  "/environments": "environments.root",
+  "/environments/#/name": "environments.#.name",
+  "/environments/#/kind": "environments.#.kind",
+};
 
 export function CreateApplicationDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
@@ -54,6 +63,7 @@ function CreateApplicationForm({ close }: { close: () => void }) {
   const defaults: Values = { name: "", description: "", environments: [{ name: "production", kind: "production" }] };
   const { form, changed, submit, saved } = useEditForm(defaults, zodResolver(schema));
   const environments = useFieldArray({ control: form.control, name: "environments" });
+  const environmentsId = useId();
   const create = useAction(
     {
       ...createApplicationMutation(),
@@ -61,7 +71,7 @@ function CreateApplicationForm({ close }: { close: () => void }) {
         saved();
         setCreated(result);
       },
-      onError: (error) => applyFieldErrors(form, error, t),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
   );
@@ -123,14 +133,22 @@ function CreateApplicationForm({ close }: { close: () => void }) {
           <Field label={t.applications.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
             {(control) => <Textarea {...control} {...form.register("description")} rows={2} maxLength={500} />}
           </Field>
-          <fieldset className="grid gap-2">
+          <fieldset className="grid gap-2" aria-describedby={listError(errors.environments) ? environmentsId : undefined}>
             <legend className="mb-1.5 text-sm font-medium">{t.applications.environments}</legend>
             {environments.fields.map((field, index) => (
               <div key={field.id} className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-start gap-2">
-                <Field label={t.applications.envName} className="[&>label]:sr-only" error={errors.environments?.[index]?.name?.message}>
+                <Field
+                  label={t.applications.environmentControl.name(index + 1)}
+                  className="[&>label]:sr-only"
+                  error={errors.environments?.[index]?.name?.message}
+                >
                   {(control) => <Input {...control} {...form.register(`environments.${index}.name`)} spellCheck={false} autoCapitalize="none" />}
                 </Field>
-                <Field label={t.applications.envKind} className="[&>label]:sr-only">
+                <Field
+                  label={t.applications.environmentControl.kind(index + 1)}
+                  className="[&>label]:sr-only"
+                  error={errors.environments?.[index]?.kind?.message}
+                >
                   {(control) => (
                     <Select
                       {...control}
@@ -143,7 +161,7 @@ function CreateApplicationForm({ close }: { close: () => void }) {
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label={t.applications.removeEnvironment}
+                  aria-label={t.applications.environmentControl.remove(index + 1)}
                   disabled={environments.fields.length === 1}
                   onClick={() => environments.remove(index)}
                 >
@@ -152,6 +170,7 @@ function CreateApplicationForm({ close }: { close: () => void }) {
               </div>
             ))}
             <p className="text-xs text-fg-subtle">{t.applications.envNameHint}</p>
+            <FieldProblem id={environmentsId} error={{ message: listError(errors.environments) }} />
             {environments.fields.length < 10 ? (
               <Button variant="ghost" size="sm" className="w-fit" onClick={() => environments.append({ name: "", kind: "other" })}>
                 <Plus />

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { en } from "../i18n/en.ts";
 import { zh } from "../i18n/zh.ts";
 import { z } from "zod";
-import { errorMessage, fieldErrorMap, isStale, refusedBeforeSending, toApiError } from "./errors.ts";
+import { errorMessage, fieldMessage, isStale, refusedBeforeSending, toApiError } from "./errors.ts";
 import { zCreatePolicyBody } from "./gen/zod.gen.ts";
 
 const envelope = (error: string, message: string, fields?: unknown) => ({ error, message, ...(fields === undefined ? {} : { fields }) });
@@ -45,15 +45,9 @@ test("invalid requests count the fields that need attention", () => {
   assert.equal(errorMessage(two, en), en.errors.invalidFields(2));
 });
 
-test("field errors map JSON pointers to form names and codes to localized sentences", () => {
-  const error = toApiError(
-    400,
-    envelope("invalid_request", "", [
-      { path: "/rules/0/hook", code: "not_allowed", message: "" },
-      { path: "/name", code: "brand_new_code", message: "" },
-    ]),
-  );
-  assert.deepEqual(fieldErrorMap(error, zh), { "rules.0.hook": zh.errors.field.not_allowed, name: zh.errors.field.invalid });
+test("a field problem's code reads as a sentence in the reader's language, and an unknown code as not valid", () => {
+  assert.equal(fieldMessage(zh, { code: "not_allowed" }), zh.errors.field.not_allowed);
+  assert.equal(fieldMessage(zh, { code: "brand_new_code" }), zh.errors.field.invalid);
 });
 
 test("only a conflict naming an expected_ token is stale", () => {
@@ -72,7 +66,13 @@ test("a request the client refuses before sending lands on its fields and never 
   assert.ok(!refusal.success);
   const error = refusedBeforeSending(refusal.error);
   assert.equal(error.code, "invalid_request");
-  assert.deepEqual(fieldErrorMap(error, en), { name: en.errors.field.required, description: en.errors.field.too_long });
+  assert.deepEqual(
+    error.fields.map((field) => [field.path, field.code]),
+    [
+      ["/name", "required"],
+      ["/description", "too_long"],
+    ],
+  );
   assert.equal(errorMessage(error, en), en.errors.invalidFields(2));
   assert.notEqual(errorMessage(error, en), en.errors.network);
 });

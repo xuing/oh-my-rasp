@@ -11,14 +11,14 @@ import { useApplications, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { applyFieldErrors, useEditForm } from "@/lib/form";
+import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { passwordSchema } from "@/lib/password";
 import { nameSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Checkbox } from "@/ui/controls";
 import { ConfirmDialog } from "@/ui/dialog";
 import { useDiscardGuard } from "@/ui/discard-guard";
-import { Field } from "@/ui/field";
+import { Field, FieldProblem } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Segmented } from "@/ui/segmented";
 import { Sheet } from "@/ui/sheet";
@@ -28,6 +28,19 @@ import { FormError } from "@/ui/form-error";
 import { ResetPasswordDialog } from "./reset-password-dialog";
 import { primaryRole, roles } from "./roles";
 import { useLastShown } from "@/ui/overlay";
+
+/** Where this form shows each server field error; any other is said at the form level. */
+const errorPlaces: ErrorPlaces = {
+  "/name": "name",
+  "/email": "email",
+  "/password": "password",
+  "/roles": "role",
+  "/roles/#": "role",
+  "/access": "mode",
+  "/access/mode": "mode",
+  "/access/application_ids": "application_ids",
+  "/access/application_ids/#": "application_ids",
+};
 
 const lastAdmin = (t: Catalog) => ({ conflict: t.users.lastAdmin });
 
@@ -85,7 +98,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Pr
     {
       ...createUserMutation(),
       onSuccess: (saved) => finish(t.users.created(saved.name)),
-      onError: (error) => applyFieldErrors(form, error, t, lastAdmin(t)),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces, lastAdmin(t)),
     },
     "inline",
   );
@@ -96,7 +109,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Pr
         saved();
         return finish(t.users.saved(user.name));
       },
-      onError: (error) => applyFieldErrors(form, error, t, lastAdmin(t)),
+      onError: (error) => applyFieldErrors(form, error, t, errorPlaces, lastAdmin(t)),
     },
     "inline",
   );
@@ -232,8 +245,8 @@ function RolePicker({ control }: { control: Control<FormValues> }) {
     <Controller
       control={control}
       name="role"
-      render={({ field }) => (
-        <fieldset className="grid gap-2">
+      render={({ field, fieldState }) => (
+        <fieldset className="grid gap-2" aria-invalid={fieldState.error ? true : undefined} aria-describedby={fieldState.error ? `${name}-error` : undefined}>
           <legend className="mb-1.5 text-sm font-medium">{t.users.role}</legend>
           {roles.map((role: Role) => (
             <label
@@ -255,6 +268,7 @@ function RolePicker({ control }: { control: Control<FormValues> }) {
               </span>
             </label>
           ))}
+          <FieldProblem id={`${name}-error`} error={fieldState.error} />
         </fieldset>
       )}
     />
@@ -265,31 +279,41 @@ function AccessPicker({ control }: { control: Control<FormValues> }) {
   const { t } = useI18n();
   const applications = useApplications();
   const mode = useWatch({ control, name: "mode" });
+  const id = useId();
   return (
     <div className="grid gap-2">
       <p className="text-sm font-medium">{t.users.access}</p>
       <Controller
         control={control}
         name="mode"
-        render={({ field }) => (
-          <Segmented
-            label={t.users.access}
-            value={field.value}
-            onValueChange={field.onChange}
-            options={[
-              { value: "all", label: t.users.accessModes.all },
-              { value: "selected", label: t.users.accessModes.selected },
-            ]}
-          />
+        render={({ field, fieldState }) => (
+          <>
+            <Segmented
+              label={t.users.access}
+              aria-invalid={fieldState.error ? true : undefined}
+              aria-describedby={fieldState.error ? `${id}-mode` : undefined}
+              value={field.value}
+              onValueChange={field.onChange}
+              options={[
+                { value: "all", label: t.users.accessModes.all },
+                { value: "selected", label: t.users.accessModes.selected },
+              ]}
+            />
+            <FieldProblem id={`${id}-mode`} error={fieldState.error} />
+          </>
         )}
       />
       {mode === "selected" ? (
         <Controller
           control={control}
           name="application_ids"
-          render={({ field }) => (
+          render={({ field, fieldState }) => (
             <div className="grid gap-1">
-              <ul className="grid max-h-64 gap-0.5 overflow-y-auto rounded-md border p-1">
+              <ul
+                className="grid max-h-64 gap-0.5 overflow-y-auto rounded-md border p-1"
+                aria-label={t.users.access}
+                aria-describedby={fieldState.error ? `${id}-applications` : undefined}
+              >
                 {applications.map((app) => (
                   <li key={app.id}>
                     <label className="flex cursor-pointer items-center gap-2.5 rounded px-2 py-1.5 text-sm hover:bg-surface-2">
@@ -307,6 +331,7 @@ function AccessPicker({ control }: { control: Control<FormValues> }) {
                 ))}
               </ul>
               {field.value.length === 0 ? <p className="text-xs text-fg-subtle">{t.users.noneSelected}</p> : null}
+              <FieldProblem id={`${id}-applications`} error={fieldState.error} />
             </div>
           )}
         />

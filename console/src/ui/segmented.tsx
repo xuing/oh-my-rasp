@@ -11,18 +11,22 @@ export function Segmented<V extends string>({
   options,
   label,
   className,
+  ...aria
 }: {
   value: V;
   onValueChange: (value: V) => void;
   options: readonly Option<V>[];
   label: string;
   className?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: true;
 }) {
   return (
     <ToggleGroup.Root
       type="single"
       value={value}
       aria-label={label}
+      {...aria}
       onValueChange={(next) => {
         const match = options.find((option) => option.value === next);
         if (match) onValueChange(match.value);
