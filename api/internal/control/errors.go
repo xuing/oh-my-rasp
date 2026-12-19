@@ -31,8 +31,14 @@ const (
 	FieldRequired      = "required"
 	FieldInvalidType   = "invalid_type"
 	FieldInvalidFormat = "invalid_format"
+	FieldTooShort      = "too_short"
+	FieldTooLong       = "too_long"
+	FieldOutOfRange    = "out_of_range"
 	FieldNotFound      = "not_found"
+	FieldNotAllowed    = "not_allowed"
 	FieldConflict      = "conflict"
+	FieldIncorrect     = "incorrect"
+	FieldInvalid       = "invalid"
 )
 
 // FieldError is one invalid request member. Path is a JSON pointer into the

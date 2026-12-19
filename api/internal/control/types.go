@@ -194,6 +194,11 @@ type SecurityEvent struct {
 	Attributes    map[string]any `json:"attributes,omitempty"`
 	DeletedAt     *time.Time     `json:"deleted_at,omitempty"`
 	DeletedBy     string         `json:"deleted_by,omitempty"`
+	// PurgedAt marks a purged event, kept as a tombstone so a replayed batch
+	// cannot recreate it. Stores never return purged events.
+	PurgedAt *time.Time `json:"-"`
+	// Agent is filled by browsing reads; nil when the agent no longer exists.
+	Agent *EventAgent `json:"-"`
 }
 
 const DefaultAgentOfflineTTL = 90 * time.Second
