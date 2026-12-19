@@ -19,7 +19,7 @@
 
 mod heartbeat;
 mod shipper;
-mod telemetry;
+pub(crate) mod telemetry;
 #[cfg(test)]
 mod tests;
 

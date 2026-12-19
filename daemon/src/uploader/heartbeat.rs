@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval, sleep};
 
-use crate::cloud::{AgentRuntimeState, CloudClient, UploadError};
+use crate::cloud::{AgentRuntimeState, CloudClient, UploadError, clamp_nonneg_i64};
 use crate::config::CloudConfig;
 use crate::control::Controller;
 use crate::model::CloudIdentity;
@@ -323,8 +323,8 @@ impl ControlHeartbeatTask {
         }
         if let Some(store) = &self.store {
             let summary = store.runtime_state_summary();
-            state.hook_misses_count = Some(summary.hook_misses_count);
-            state.hook_misses_suppressed = Some(summary.hook_misses_suppressed);
+            state.hook_misses_count = Some(clamp_nonneg_i64(summary.hook_misses_count));
+            state.hook_misses_suppressed = Some(clamp_nonneg_i64(summary.hook_misses_suppressed));
             if !summary.agent_line.is_empty() {
                 state.agent_line = Some(summary.agent_line);
             }

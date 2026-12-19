@@ -151,16 +151,39 @@ pub struct AgentRuntimeState {
     pub installed_policy_version: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control_write_refused: Option<bool>,
+    /// The hook-miss counters, clamped to `0..=i64::MAX` as the rule-overhead counters are: the
+    /// API reads them as signed 64-bit integers.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hook_misses_count: Option<u64>,
+    pub hook_misses_count: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hook_misses_suppressed: Option<u64>,
+    pub hook_misses_suppressed: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_line: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub java_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub daemon_version: Option<String>,
+}
+
+/// The body of `POST /api/v1/agents/register`.
+pub fn registration_body(cfg: &CloudConfig) -> Value {
+    serde_json::json!({
+        "environment_id": cfg.environment_id,
+        "hostname": cfg.hostname,
+        "runtime": cfg.runtime,
+        "version": cfg.version,
+    })
+}
+
+/// The body of `POST /api/v1/agents/{agent_id}/heartbeat`.
+pub fn heartbeat_body(runtime_state: Option<&AgentRuntimeState>) -> Value {
+    let mut payload = serde_json::json!({ "status": "online" });
+    if let Some(rs) = runtime_state
+        && let Ok(val) = serde_json::to_value(rs)
+    {
+        payload["runtime_state"] = val;
+    }
+    payload
 }
 
 /// Envelope for `POST /api/v1/events/batch` (`SecurityEventBatchRequest`).
@@ -320,12 +343,7 @@ impl CloudClient {
 
     /// Register the host with the control plane and return its assigned identity.
     pub async fn register(&self) -> Result<Assignment> {
-        let body = serde_json::json!({
-            "environment_id": self.cfg.environment_id,
-            "hostname": self.cfg.hostname,
-            "runtime": self.cfg.runtime,
-            "version": self.cfg.version,
-        });
+        let body = registration_body(&self.cfg);
         let resp = self
             .http
             .post(self.url("/agents/register"))
@@ -354,12 +372,7 @@ impl CloudClient {
         agent_id: &str,
         runtime_state: Option<&AgentRuntimeState>,
     ) -> std::result::Result<Assignment, UploadError> {
-        let mut payload = serde_json::json!({ "status": "online" });
-        if let Some(rs) = runtime_state
-            && let Ok(val) = serde_json::to_value(rs)
-        {
-            payload["runtime_state"] = val;
-        }
+        let payload = heartbeat_body(runtime_state);
         let resp = self
             .http
             .post(self.url(&format!("/agents/{}/heartbeat", encode_segment(agent_id))))

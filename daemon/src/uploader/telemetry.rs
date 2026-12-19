@@ -21,7 +21,7 @@ const MAX_PENDING_TELEMETRY_BUCKETS: usize = 8;
 /// `POST /api/v1/telemetry/rule-overhead`.
 const DEFAULT_TELEMETRY_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 /// Maximum samples per `POST /api/v1/telemetry/rule-overhead` request (matching API limit).
-const MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST: usize = 500;
+pub(crate) const MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST: usize = 500;
 
 /// Sealed telemetry rollup bucket preserving its original `bucket_start` minute
 /// and policy attribution across retries without folding back into newer windows.

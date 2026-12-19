@@ -76,14 +76,19 @@ var (
 	// allows a policy, 16 tags to each of its 500 rules.
 	rules = bodyBudget{bytes: 1<<20 + 16<<10, values: 1 << 16, depth: 8}
 	// agentState: an agent's registration and heartbeat (308 bytes and 13
-	// values by the schema's bounds; their text is unbounded).
+	// values by the schema's bounds). Their text the schema leaves unbounded;
+	// the daemon cuts the agent's texts a heartbeat carries to 512
+	// characters, so its longest heartbeat is 6,461 bytes.
 	agentState = bodyBudget{bytes: 64 << 10, values: 1024, depth: 16}
 	// agentReport: event batches and single events, rule overhead,
 	// dependencies and baseline findings. The daemon sends a batch of at
-	// most 200 events in 2 MiB - 4,096 bytes (MAX_BATCH_PAYLOAD_BYTES) and
-	// a single event as a fallback for one that fits no batch, so a single
-	// report takes as much; 65,536 values leave each of 200 events 327, over
-	// its 16 members and the attributes an agent records.
+	// most 200 events in 2 MiB - 4,096 bytes (MAX_BATCH_PAYLOAD_BYTES),
+	// 65,536 values and 16 deep: the values and depth are the contract file
+	// java-agent/contracts/agent-daemon/control/limits.properties, which the
+	// daemon reads too, and it leaves out of an event what would not fit
+	// (TestTheDaemonsUploadsAtTheSharedLimitsPassTheEdge). It posts single
+	// events only to a server that does not serve batches, each an event it
+	// would have batched, so a single report takes as much as a batch.
 	agentReport = bodyBudget{bytes: 2 << 20, values: 1 << 16, depth: 16}
 )
 
