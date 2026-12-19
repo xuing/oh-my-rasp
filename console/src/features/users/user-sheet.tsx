@@ -12,7 +12,7 @@ import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
 import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
-import { passwordSchema } from "@/lib/password";
+import { passwordHint, passwordSchema } from "@/lib/password";
 import { nameSchema } from "@/lib/text-schemas";
 import { Button } from "@/ui/button";
 import { Checkbox } from "@/ui/controls";
@@ -28,6 +28,7 @@ import { FormError } from "@/ui/form-error";
 import { ResetPasswordDialog } from "./reset-password-dialog";
 import { primaryRole, roles } from "./roles";
 import { useLastShown } from "@/ui/overlay";
+import { PasswordInput } from "@/ui/password-input";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -156,8 +157,8 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Pr
             <Field label={t.users.emailLabel} error={errors.email?.message}>
               {(props) => <Input {...props} {...form.register("email")} type="email" autoComplete="off" spellCheck={false} />}
             </Field>
-            <Field label={t.users.initialPassword} hint={t.shell.passwordHint} error={errors.password?.message}>
-              {(props) => <Input {...props} {...form.register("password")} type="password" autoComplete="new-password" />}
+            <Field label={t.users.initialPassword} hint={passwordHint(t)} error={errors.password?.message}>
+              {(props) => <PasswordInput {...props} {...form.register("password")} autoComplete="new-password" />}
             </Field>
           </>
         )}
@@ -198,7 +199,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Pr
               </Button>
             </span>
           ) : null}
-          <FormError errors={errors} inline />
+          <FormError form={form} inline />
           {status.isError ? <span className="text-sm text-danger-text">{errorMessage(status.error, t, lastAdmin(t))}</span> : null}
           <span className="ml-auto flex gap-2">
             <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>

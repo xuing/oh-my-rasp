@@ -42,6 +42,7 @@ test("an instance opens from the keyboard, and its alias shows in the list", asy
   await renaming.getByRole("button", { name: t.common.cancel }).click();
 
   await rename(alias);
+  await expect(page.getByText(t.instances.renamed(seed.agent.hostname, alias))).toBeVisible();
   await expect(page.getByRole("dialog", { name: alias })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page).not.toHaveURL(/[?&]agent=/);

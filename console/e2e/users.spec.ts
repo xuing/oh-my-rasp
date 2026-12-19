@@ -16,7 +16,14 @@ test("a user is added, reset, disabled, enabled and deleted", async ({ page, see
   const form = page.getByRole("dialog", { name: t.users.addUser });
   await form.getByLabel(t.users.nameLabel, { exact: true }).fill(name);
   await form.getByLabel(t.users.emailLabel, { exact: true }).fill(email);
-  await form.getByLabel(t.users.initialPassword, { exact: true }).fill(password);
+  const initial = form.getByLabel(t.users.initialPassword, { exact: true });
+  await initial.fill(password);
+  // Typed for someone else, so it can be checked by eye before it is handed over.
+  await expect(initial).toHaveAttribute("type", "password");
+  await form.getByRole("button", { name: t.common.showPassword }).click();
+  await expect(initial).toHaveAttribute("type", "text");
+  await expect(initial).toHaveValue(password);
+  await expect(initial).toHaveAccessibleDescription(t.shell.passwordHint(8, 72));
   await form.getByRole("radio", { name: t.users.roles.security_engineer }).check();
   await form.getByRole("checkbox", { name: seed.application.name, exact: true }).check();
   await form.getByRole("button", { name: t.users.addUser }).click();

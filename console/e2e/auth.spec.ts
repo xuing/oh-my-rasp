@@ -15,7 +15,9 @@ test.describe("signed out", () => {
     await page.getByLabel(t.auth.email).fill(email);
     await page.getByLabel(t.auth.password).fill(`${password}-wrong`);
     await page.getByRole("button", { name: t.auth.signIn }).click();
-    await expect(page.getByText(t.errors.invalidCredentials)).toBeVisible();
+    // The rejection belongs to the password: announced on it, focused, and gone once it is retyped.
+    await expect(page.getByLabel(t.auth.password)).toHaveAccessibleDescription(t.errors.invalidCredentials);
+    await expect(page.getByLabel(t.auth.password)).toBeFocused();
 
     await page.getByLabel(t.auth.password).fill(password);
     await page.getByRole("button", { name: t.auth.signIn }).click();

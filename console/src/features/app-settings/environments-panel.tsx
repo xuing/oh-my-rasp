@@ -8,7 +8,7 @@ import { useI18n } from "@/i18n";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { Badge } from "@/ui/badge";
-import { Button } from "@/ui/button";
+import { Button, IconButton } from "@/ui/button";
 import { type Column, DataTable } from "@/ui/data-table";
 import { ConfirmDialog, SubjectDialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
@@ -36,8 +36,9 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
   const remove = useAction(
     {
       ...deleteEnvironmentMutation(),
-      onSuccess: () => {
-        toast.success(t.appSettings.envDeleted);
+      onSuccess: (_, { path }) => {
+        const name = app.environments.find((environment) => environment.id === path.envID)?.name;
+        toast.success(name ? t.appSettings.envDeleted(name) : t.appSettings.envDeletedUnnamed);
       },
     },
     "inline",
@@ -68,9 +69,9 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
             cell: (environment: Environment) => (
               <Menu>
                 <MenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label={t.common.edit}>
+                  <IconButton label={t.common.actionsFor(environment.name)}>
                     <MoreHorizontal />
-                  </Button>
+                  </IconButton>
                 </MenuTrigger>
                 <MenuContent>
                   <MenuItem onSelect={() => setEditing(environment)}>
@@ -145,7 +146,7 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
   const create = useAction(
     {
       ...createEnvironmentMutation(),
-      onSuccess: () => done(t.appSettings.envCreated),
+      onSuccess: (environment) => done(t.appSettings.envCreated(environment.name)),
       onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
     "inline",
@@ -153,9 +154,9 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
   const update = useAction(
     {
       ...updateEnvironmentMutation(),
-      onSuccess: () => {
+      onSuccess: (environment) => {
         saved();
-        return done(t.appSettings.envSaved);
+        return done(t.appSettings.envSaved(environment.name));
       },
       onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
     },
@@ -202,7 +203,7 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
               />
             )}
           </Field>
-          <FormError errors={errors} />
+          <FormError form={form} />
         </form>
       </DialogContent>
       {guard.dialog}

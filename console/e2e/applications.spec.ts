@@ -52,7 +52,7 @@ test("an application is created, renamed, given an environment, rotated and dele
   await environment.getByRole("combobox", { name: t.applications.envKind }).click();
   await page.getByRole("option", { name: t.environmentKind.test, exact: true }).click();
   await environment.getByRole("button", { name: t.common.create, exact: true }).click();
-  await expect(page.getByText(t.appSettings.envCreated)).toBeVisible();
+  await expect(page.getByText(t.appSettings.envCreated("qa"))).toBeVisible();
   const added = page.getByRole("table", { name: t.applications.environments }).getByRole("row").filter({ hasText: "qa" });
   await expect(added).toContainText(t.environmentKind.test);
 
@@ -126,6 +126,30 @@ test("a rotation confirmation held open while someone else rotates says so and r
     await refetchInBackground(page);
     await expect(confirmation.getByText(t.appSettings.rotatedMeanwhile(String(created.application.secret_version + 1)))).toBeVisible();
     await expect(confirmation.getByRole("button", { name: t.appSettings.rotate })).toBeDisabled();
+  } finally {
+    await deleteApplication({ ...options, path: { appID } });
+  }
+});
+
+test("a refused save is explained until the next edit, not after it", async ({ page, seed }) => {
+  const { client } = await adminClient();
+  const options = { client, throwOnError: true } as const;
+  const { data: created } = await createApplication({
+    ...options,
+    body: { name: `${seed.tag} refused save`, environments: [{ name: "production", kind: "production" }] },
+  });
+  const appID = created.application.id;
+  try {
+    await page.route(
+      (url) => url.pathname.endsWith(`/applications/${appID}`),
+      (route) => (route.request().method() === "PATCH" ? route.fulfill({ status: 500, json: { error: "internal_error", message: "boom" } }) : route.fallback()),
+    );
+    await page.goto(`/apps/${appID}/settings`);
+    await page.getByLabel(t.applications.descriptionLabel).fill("First try");
+    await page.getByRole("button", { name: t.common.saveChanges }).click();
+    await expect(page.getByText(t.errors.server)).toBeVisible();
+    await page.getByLabel(t.applications.descriptionLabel).fill("Second try");
+    await expect(page.getByText(t.errors.server)).toHaveCount(0);
   } finally {
     await deleteApplication({ ...options, path: { appID } });
   }

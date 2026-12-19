@@ -212,7 +212,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
               )}
             </Field>
           ) : null}
-          <FormError errors={errors} />
+          <FormError form={form} />
         </form>
       </DialogContent>
       {guard.dialog}

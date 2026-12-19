@@ -121,8 +121,12 @@ function AssignForm({ scope, current, close }: { scope: PolicyScopeView; current
               )}
             </Field>
           </div>
-          <Field label={t.policies.rollout} hint={rollout === "canary" ? t.policies.canaryHint : undefined}>
-            {() => (
+          <Field
+            label={t.policies.rollout}
+            hint={rollout === "canary" ? t.policies.canaryHint : undefined}
+            error={rollout === "canary" && !percentValid ? t.policies.canaryRange : undefined}
+          >
+            {(control) => (
               <div className="flex flex-wrap items-center gap-3">
                 <Segmented
                   label={t.policies.rollout}
@@ -144,7 +148,8 @@ function AssignForm({ scope, current, close }: { scope: PolicyScopeView; current
                       value={percentText}
                       onChange={(event) => setPercentText(event.target.value)}
                       aria-label={t.policies.canaryShare}
-                      aria-invalid={!percentValid || undefined}
+                      aria-describedby={control["aria-describedby"]}
+                      aria-invalid={control["aria-invalid"]}
                       className="w-20 text-right tnum"
                     />
                     %

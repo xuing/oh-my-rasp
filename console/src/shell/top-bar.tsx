@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Menu as MenuIcon, Search } from "lucide-react";
 import { useI18n } from "@/i18n";
-import { Button } from "@/ui/button";
+import { IconButton } from "@/ui/button";
 import { Select } from "@/ui/select";
 import { Kbd } from "@/ui/text";
 import { BrandMark } from "./brand";
@@ -35,9 +35,9 @@ export function TopBar({ onOpenNav, onOpenCommand }: { onOpenNav: () => void; on
   const mod = navigator.platform.toLowerCase().includes("mac") ? "⌘" : "Ctrl";
   return (
     <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-2 border-b bg-bg/85 px-3 backdrop-blur-md sm:px-4">
-      <Button variant="ghost" size="icon-sm" className="lg:hidden" aria-label={t.nav.openMenu} onClick={onOpenNav}>
+      <IconButton className="lg:hidden" label={t.nav.openMenu} onClick={onOpenNav}>
         <MenuIcon />
-      </Button>
+      </IconButton>
       <Link to="/" className="lg:hidden" aria-label={t.product}>
         <BrandMark className="size-6" />
       </Link>

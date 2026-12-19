@@ -103,6 +103,7 @@ export function DialogContent({ title, description, children, footer, className,
       <D.Overlay className={overlay} />
       <D.Content
         {...overlayContent(opener)}
+        aria-modal
         onEscapeKeyDown={dismissible ? undefined : keepOpen}
         onPointerDownOutside={dismissible ? undefined : keepOpen}
         onInteractOutside={dismissible ? undefined : keepOpen}

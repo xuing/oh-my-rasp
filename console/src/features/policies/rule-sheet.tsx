@@ -10,15 +10,15 @@ import { useMe } from "@/api/me";
 import { fieldMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
-import { Button } from "@/ui/button";
+import { Button, IconButton } from "@/ui/button";
 import { Switch } from "@/ui/controls";
+import { FormError } from "@/ui/form-error";
 import { Field, FieldProblem, RowProblems, rowProblems } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { DescriptionList } from "@/ui/page";
 import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { Sheet } from "@/ui/sheet";
-import { Notice } from "@/ui/states";
 import { CodeBlock } from "@/ui/text";
 import { RuleActionBadge, RuleSeverity } from "./presentation";
 import { RuleTest } from "./rule-test";
@@ -227,7 +227,7 @@ function RuleEditor({
       const message = fieldMessage(t, { code });
       const name = placeOf(errorPlaces, pointer);
       if (name) form.setError(name as FieldPath<RuleForm>, { type: "server", message });
-      else form.setError("root", { type: "server", message: pointer ? `${pointer.slice(1)}: ${message}` : message });
+      else form.setError("root.server", { type: "server", message: pointer ? `${pointer.slice(1)}: ${message}` : message });
     }
   }, [problems, form, t]);
 
@@ -238,7 +238,7 @@ function RuleEditor({
   return (
     <div className="grid">
       <form id="rule-form" onSubmit={(event) => void submit(event)} noValidate className="grid gap-5 p-5">
-        {errors.root ? <Notice tone="danger">{errors.root.message}</Notice> : null}
+        <FormError form={form} />
         <Field label={t.policies.name} error={errors.name?.message}>
           {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
         </Field>
@@ -405,15 +405,9 @@ function RuleEditor({
                     spellCheck={false}
                     {...form.register(`when.${index}.value`)}
                   />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t.policies.conditionControl.remove(index + 1)}
-                    onClick={() => when.remove(index)}
-                  >
+                  <IconButton label={t.policies.conditionControl.remove(index + 1)} onClick={() => when.remove(index)}>
                     <X />
-                  </Button>
+                  </IconButton>
                   <RowProblems shown={shown} className="sm:col-span-5" />
                 </div>
               );

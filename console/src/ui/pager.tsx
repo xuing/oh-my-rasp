@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useEffectEvent } from "react";
 import { useI18n } from "@/i18n";
-import { Button } from "./button";
+import { IconButton } from "./button";
 
 /**
  * Pages of a counted list; `total` is undefined until the first count arrives. Hidden when everything fits on one
@@ -33,18 +33,12 @@ export function Pager({
       className="flex items-center justify-end gap-2 text-sm text-fg-muted"
     >
       <span className="tnum">{t.common.pageRange(fmt.number(first), fmt.number(last), fmt.number(total))}</span>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={t.common.previousPage}
-        disabled={offset === 0}
-        onClick={() => onOffsetChange(Math.max(0, offset - limit))}
-      >
+      <IconButton label={t.common.previousPage} disabled={offset === 0} onClick={() => onOffsetChange(Math.max(0, offset - limit))}>
         <ChevronLeft />
-      </Button>
-      <Button size="icon-sm" variant="ghost" aria-label={t.common.nextPage} disabled={last >= total} onClick={() => onOffsetChange(offset + limit)}>
+      </IconButton>
+      <IconButton label={t.common.nextPage} disabled={last >= total} onClick={() => onOffsetChange(offset + limit)}>
         <ChevronRight />
-      </Button>
+      </IconButton>
     </nav>
   );
 }

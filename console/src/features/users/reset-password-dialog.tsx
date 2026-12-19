@@ -7,13 +7,13 @@ import type { User } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors, type ErrorPlaces } from "@/lib/form";
-import { passwordSchema } from "@/lib/password";
+import { passwordHint, passwordSchema } from "@/lib/password";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
-import { Input } from "@/ui/input";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
+import { PasswordInput } from "@/ui/password-input";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -64,10 +64,10 @@ function ResetPasswordForm({ user, close }: { user: User; close: () => void }) {
       }
     >
       <form id={id} onSubmit={(event) => void submit(event)} noValidate className="grid gap-4">
-        <Field label={t.users.newPassword} hint={t.shell.passwordHint} error={errors.password?.message}>
-          {(control) => <Input {...control} {...form.register("password")} type="password" autoComplete="new-password" />}
+        <Field label={t.users.newPassword} hint={passwordHint(t)} error={errors.password?.message}>
+          {(control) => <PasswordInput {...control} {...form.register("password")} autoComplete="new-password" />}
         </Field>
-        <FormError errors={errors} />
+        <FormError form={form} />
       </form>
     </DialogContent>
   );

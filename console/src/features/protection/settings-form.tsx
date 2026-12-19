@@ -287,7 +287,7 @@ export function SettingsForm({
           <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface px-4 py-3 shadow-pop">
             <span className="text-sm font-medium">{t.protection.unsaved}</span>
             <span className="flex flex-wrap items-center gap-2">
-              <FormError errors={form.formState.errors} inline />
+              <FormError form={form} inline />
               <Button variant="ghost" disabled={save.isPending} onClick={() => guard.confirm(() => form.reset(original))}>
                 {t.common.discard}
               </Button>

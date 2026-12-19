@@ -1,6 +1,7 @@
 import { Slot } from "radix-ui";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/cn";
+import { Tooltip } from "./controls";
 import { Spinner } from "./spinner";
 
 const variants = {
@@ -57,5 +58,22 @@ export function Button({
       {pending ? <Spinner /> : null}
       {children}
     </button>
+  );
+}
+
+/**
+ * A button that shows only an icon. `label` is both its accessible name and the tooltip a pointer or keyboard user
+ * sees, so the two never disagree and neither is left out.
+ */
+export function IconButton({
+  label,
+  size = "icon-sm",
+  variant = "ghost",
+  ...props
+}: Omit<ButtonProps, "aria-label" | "size" | "asChild"> & { label: string; size?: "icon" | "icon-sm" }) {
+  return (
+    <Tooltip content={label}>
+      <Button size={size} variant={variant} aria-label={label} {...props} />
+    </Tooltip>
   );
 }

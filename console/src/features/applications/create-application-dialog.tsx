@@ -10,7 +10,7 @@ import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors, type ErrorPlaces, listError, useEditForm } from "@/lib/form";
 import { useDiscardGuard } from "@/ui/discard-guard";
-import { Button } from "@/ui/button";
+import { Button, IconButton } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field, FieldProblem } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
@@ -158,15 +158,14 @@ function CreateApplicationForm({ close }: { close: () => void }) {
                     />
                   )}
                 </Field>
-                <Button
-                  variant="ghost"
+                <IconButton
                   size="icon"
-                  aria-label={t.applications.environmentControl.remove(index + 1)}
+                  label={t.applications.environmentControl.remove(index + 1)}
                   disabled={environments.fields.length === 1}
                   onClick={() => environments.remove(index)}
                 >
                   <X />
-                </Button>
+                </IconButton>
               </div>
             ))}
             <p className="text-xs text-fg-subtle">{t.applications.envNameHint}</p>
@@ -178,7 +177,7 @@ function CreateApplicationForm({ close }: { close: () => void }) {
               </Button>
             ) : null}
           </fieldset>
-          <FormError errors={errors} />
+          <FormError form={form} />
         </form>
       </DialogContent>
       {guard.dialog}

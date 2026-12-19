@@ -71,3 +71,18 @@ test("history pages past its first twenty changes, and a failed page can be retr
   await expect(history.getByRole("listitem")).toHaveCount(21);
   await expect(page.getByRole("button", { name: t.common.loadMore })).toHaveCount(0);
 });
+
+test("a canary share outside 1–99 says why it cannot be assigned", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/protection`);
+  await page.getByRole("button", { name: t.policies.change }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: t.policies.rolloutCanaryOption }).click();
+  const share = dialog.getByRole("spinbutton", { name: t.policies.canaryShare });
+  for (const invalid of ["0", "150", "33.7", ""]) {
+    await share.fill(invalid);
+    await expect(share).toHaveAccessibleDescription(`${t.policies.canaryRange} ${t.policies.canaryHint}`);
+  }
+  await share.fill("25");
+  await expect(share).not.toHaveAttribute("aria-invalid");
+  await expect(dialog.getByText(t.policies.canaryRange)).toHaveCount(0);
+});

@@ -59,7 +59,7 @@ export function GeneralPanel({ app, canManage }: { app: Application; canManage: 
         <Field label={t.applications.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
           {(control) => <Textarea {...control} {...form.register("description")} rows={2} maxLength={500} readOnly={!canManage} />}
         </Field>
-        <FormError errors={errors} />
+        <FormError form={form} />
         {canManage ? (
           <div className="flex gap-2">
             <Button type="submit" variant="primary" disabled={!dirty} pending={save.isPending}>

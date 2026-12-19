@@ -1,7 +1,7 @@
 import { Languages, Monitor, Moon, Sun } from "lucide-react";
 import { isLocale, localeNames, locales, useI18n } from "@/i18n";
 import { useTheme, type ThemePreference } from "@/lib/theme";
-import { Button } from "@/ui/button";
+import { Button, IconButton } from "@/ui/button";
 import { Menu, MenuContent, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@/ui/menu";
 
 export const themeIcons = { light: Sun, dark: Moon, system: Monitor } as const satisfies Record<ThemePreference, unknown>;
@@ -45,9 +45,9 @@ export function PreferenceMenus() {
       </Menu>
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label={t.shell.theme}>
+          <IconButton label={t.shell.theme}>
             <ThemeIcon />
-          </Button>
+          </IconButton>
         </MenuTrigger>
         <MenuContent>
           <MenuLabel>{t.shell.theme}</MenuLabel>

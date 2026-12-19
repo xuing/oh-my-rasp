@@ -6,7 +6,7 @@ import { changeOwnPasswordMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors, type ErrorPlaces } from "@/lib/form";
-import { passwordSchema } from "@/lib/password";
+import { passwordHint, passwordSchema } from "@/lib/password";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
@@ -73,13 +73,13 @@ function ChangePasswordForm({ close }: { close: () => void }) {
         <Field label={t.shell.currentPassword} error={errors.current_password?.message}>
           {(control) => <Input {...control} {...form.register("current_password")} type="password" autoComplete="current-password" />}
         </Field>
-        <Field label={t.shell.newPassword} hint={t.shell.passwordHint} error={errors.new_password?.message}>
+        <Field label={t.shell.newPassword} hint={passwordHint(t)} error={errors.new_password?.message}>
           {(control) => <Input {...control} {...form.register("new_password")} type="password" autoComplete="new-password" />}
         </Field>
         <Field label={t.shell.confirmPassword} error={errors.confirm?.message}>
           {(control) => <Input {...control} {...form.register("confirm")} type="password" autoComplete="new-password" />}
         </Field>
-        <FormError errors={errors} />
+        <FormError form={form} />
       </form>
     </DialogContent>
   );

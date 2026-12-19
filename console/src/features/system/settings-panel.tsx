@@ -120,7 +120,7 @@ export function SettingsPanel({ settings }: { settings: SystemSettings }) {
           )}
         </Field>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <FormError errors={errors} inline className="mr-auto" />
+          <FormError form={form} inline className="mr-auto" />
           <Button onClick={() => guard.confirm(discard)} disabled={!dirty || save.isPending} variant="ghost">
             {t.common.discard}
           </Button>

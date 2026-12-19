@@ -10,7 +10,15 @@ export function AgentStatus({ agent }: { agent: Pick<Agent, "status" | "last_see
   return (
     <span className="flex items-center gap-2 whitespace-nowrap">
       <StatusDot tone={agent.status === "online" ? "ok" : "off"} />
-      {agent.status === "online" ? t.agents.status.online : <RelativeTime value={agent.last_seen_at} className="text-fg-muted" />}
+      {t.agents.status[agent.status]}
+      {agent.status === "offline" ? (
+        <>
+          <span aria-hidden className="text-fg-subtle">
+            ·
+          </span>
+          <RelativeTime value={agent.last_seen_at} className="text-fg-muted" />
+        </>
+      ) : null}
     </span>
   );
 }

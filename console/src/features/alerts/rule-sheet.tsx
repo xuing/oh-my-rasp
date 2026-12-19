@@ -14,7 +14,7 @@ import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
 import { applyFieldErrors, type ErrorPlaces, listError, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
-import { Button } from "@/ui/button";
+import { Button, IconButton } from "@/ui/button";
 import { Switch } from "@/ui/controls";
 import { ConfirmDialog } from "@/ui/dialog";
 import { useDiscardGuard } from "@/ui/discard-guard";
@@ -322,7 +322,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
               {t.alerts.deleteRule}
             </Button>
           ) : null}
-          <FormError errors={errors} inline />
+          <FormError form={form} inline />
           <span className="ml-auto flex gap-2">
             <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={saving}>
               {t.common.cancel}
@@ -412,9 +412,9 @@ function ConditionRow({
             )
           }
         />
-        <Button size="icon" variant="ghost" onClick={onRemove} aria-label={t.alerts.conditionControl.remove(index + 1)}>
+        <IconButton size="icon" onClick={onRemove} label={t.alerts.conditionControl.remove(index + 1)}>
           <X />
-        </Button>
+        </IconButton>
       </div>
       <RowProblems shown={shown} />
     </li>

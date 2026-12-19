@@ -15,7 +15,7 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { useDebounced } from "@/lib/use-debounced";
 import { Badge } from "@/ui/badge";
-import { Button } from "@/ui/button";
+import { Button, IconButton } from "@/ui/button";
 import { Tooltip } from "@/ui/controls";
 import { type Column, DataTable } from "@/ui/data-table";
 import { ConfirmDialog } from "@/ui/dialog";
@@ -114,9 +114,9 @@ function PolicyDetail({ policy }: { policy: Policy }) {
           can("policies:manage") ? (
             <Menu>
               <MenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label={t.common.more}>
+                <IconButton size="icon" label={t.common.more}>
                   <MoreHorizontal />
-                </Button>
+                </IconButton>
               </MenuTrigger>
               <MenuContent>
                 <MenuItem disabled={Boolean(policy.archived_at)} onSelect={() => setDialog("details")}>
@@ -473,9 +473,9 @@ function DraftEditor({
         return (
           <Menu>
             <MenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={`${t.common.more}: ${entry.rule.name}`}>
+              <IconButton label={t.common.actionsFor(entry.rule.name)}>
                 <MoreHorizontal />
-              </Button>
+              </IconButton>
             </MenuTrigger>
             <MenuContent>
               <MenuItem onSelect={() => setSheet({ mode: { kind: "edit", rule: entry.rule, problems: problemsFor(index) }, index })}>

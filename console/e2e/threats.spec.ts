@@ -12,6 +12,13 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
   await expect(sheet).toContainText(seed.attack.message);
   await expect(sheet.getByRole("link", { name: new RegExp(seed.policy.name) })).toBeVisible();
 
+  // A modal: announced as one, and Tab never leaves it for the rows behind.
+  await expect(sheet).toHaveAttribute("aria-modal", "true");
+  for (let step = 0; step < 12; step += 1) {
+    await page.keyboard.press("Tab");
+    expect(await sheet.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  }
+
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(page).not.toHaveURL(/[?&]event=/);

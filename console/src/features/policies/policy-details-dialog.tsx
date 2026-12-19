@@ -80,7 +80,7 @@ function PolicyDetails({ policy, close }: { policy: Policy; close: () => void })
           <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
             {(control) => <Textarea {...control} {...form.register("description")} rows={3} />}
           </Field>
-          <FormError errors={errors} />
+          <FormError form={form} />
         </form>
       </DialogContent>
       {guard.dialog}

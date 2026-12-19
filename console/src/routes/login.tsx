@@ -1,12 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { useForm } from "react-hook-form";
+import { type ErrorOption, type FieldError, useForm } from "react-hook-form";
 import { z } from "zod";
-import { errorMessage } from "@/api/errors";
+import { ApiError, errorMessage } from "@/api/errors";
 import { loginMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { useAction } from "@/api/use-action";
 import { zLoginRequest } from "@/api/gen/zod.gen";
 import { useI18n } from "@/i18n";
+import type { Catalog } from "@/i18n/catalog";
 import { internalPath } from "@/lib/internal-path";
 import { beginSession, sessionState } from "@/lib/session";
 import { Brand } from "@/shell/brand";
@@ -26,25 +27,39 @@ export const Route = createFileRoute("/login")({
 
 type Credentials = z.infer<typeof zLoginRequest>;
 
-export function useSignIn(onSignedIn?: () => void) {
-  return useAction(
+const rejected = (error: unknown) => error instanceof ApiError && error.code === "invalid_credentials";
+
+/**
+ * Signs in from a password form. Credentials the server rejects are the password field's error, announced and focused
+ * there and gone once the password changes; any other failure (a locked account, an unreachable server) is `formError`.
+ */
+export function useSignIn(setError: (name: "password", error: ErrorOption, options: { shouldFocus: boolean }) => void, onSignedIn?: () => void) {
+  const { t } = useI18n();
+  const signIn = useAction(
     {
       ...loginMutation(),
       onSuccess: ({ session }) => {
         beginSession({ token: session.token, userId: session.user_id, expiresAt: session.expires_at });
         onSignedIn?.();
       },
+      onError: (error) => {
+        if (rejected(error)) setError("password", { type: "server", message: errorMessage(error, t) }, { shouldFocus: true });
+      },
     },
     "inline",
   );
+  return { ...signIn, formError: signIn.isError && !rejected(signIn.error) ? errorMessage(signIn.error, t) : undefined };
 }
+
+/** The password field's error: what the server said about the credentials, or that the field is empty. */
+export const passwordError = (t: Catalog, error: FieldError | undefined) => error && (error.type === "server" ? error.message : t.auth.passwordRequired);
 
 function LoginPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const { redirect: target } = Route.useSearch();
-  const signIn = useSignIn(() => void navigate({ href: target ?? "/", replace: true }));
   const form = useForm<Credentials>({ resolver: zodResolver(zLoginRequest), defaultValues: { email: "", password: "" } });
+  const signIn = useSignIn(form.setError, () => void navigate({ href: target ?? "/", replace: true }));
   const submit = form.handleSubmit((body) => signIn.run({ body }));
 
   return (
@@ -67,10 +82,10 @@ function LoginPage() {
               <Input {...control} {...form.register("email")} type="email" autoComplete="username" autoFocus />
             )}
           </Field>
-          <Field label={t.auth.password} error={form.formState.errors.password && t.auth.passwordRequired}>
+          <Field label={t.auth.password} error={passwordError(t, form.formState.errors.password)}>
             {(control) => <Input {...control} {...form.register("password")} type="password" autoComplete="current-password" />}
           </Field>
-          {signIn.isError ? <Notice tone="danger">{errorMessage(signIn.error, t)}</Notice> : null}
+          {signIn.formError ? <Notice tone="danger">{signIn.formError}</Notice> : null}
           <Button type="submit" pending={signIn.isPending} className="w-full">
             {t.auth.signIn}
           </Button>

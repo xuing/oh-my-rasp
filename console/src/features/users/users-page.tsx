@@ -14,6 +14,7 @@ import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { EmptyState, ErrorState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
+import { Truncate } from "@/ui/text";
 import { primaryRole, roles } from "./roles";
 import type { UsersSearch } from "./search";
 import { UserSheet } from "./user-sheet";
@@ -38,11 +39,11 @@ export function UsersPage() {
       header: t.users.user,
       cell: (user) => (
         <span className="grid min-w-0 gap-0.5">
-          <span className="flex items-center gap-2 truncate font-medium text-fg">
-            {user.name}
+          <span className="flex min-w-0 items-center gap-2 font-medium text-fg">
+            <Truncate>{user.name}</Truncate>
             {user.id === me.id ? <Badge tone="accent">{t.users.you}</Badge> : null}
           </span>
-          <span className="truncate text-xs text-fg-subtle">{user.email}</span>
+          <Truncate className="text-xs text-fg-subtle">{user.email}</Truncate>
         </span>
       ),
     },

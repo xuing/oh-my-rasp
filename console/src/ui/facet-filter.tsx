@@ -2,7 +2,7 @@ import { Check, ChevronDown, X } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { Button } from "./button";
+import { Button, IconButton } from "./button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "./command";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
@@ -84,9 +84,9 @@ export function FilterChip({ label, value, onRemove }: { label: string; value: s
     <span className="flex h-8 items-center gap-1.5 rounded-md border border-accent/50 bg-accent-soft/40 pr-1 pl-2.5 text-sm">
       <span className="text-fg-muted">{label}</span>
       <code className="max-w-48 truncate font-mono text-[13px] font-medium text-accent-text">{value}</code>
-      <Button variant="ghost" size="icon-sm" className="size-6" aria-label={`${t.common.remove}: ${label}`} onClick={onRemove}>
+      <IconButton className="size-6" label={t.common.removeFilter(label)} onClick={onRemove}>
         <X />
-      </Button>
+      </IconButton>
     </span>
   );
 }

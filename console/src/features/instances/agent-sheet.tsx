@@ -8,7 +8,7 @@ import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { scoped, useAppScope } from "@/shell/app-scope";
 import { Badge } from "@/ui/badge";
-import { Button } from "@/ui/button";
+import { Button, IconButton } from "@/ui/button";
 import { ConfirmDialog, Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
@@ -145,7 +145,11 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => Pro
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const ignore = useAction(
-    { ...updateAgentMutation(), onSuccess: (_, variables) => toast.success(variables.body.ignored ? t.instances.ignoredDone : t.instances.unignoredDone) },
+    {
+      ...updateAgentMutation(),
+      onSuccess: (updated) =>
+        toast.success(updated.ignored_at ? t.instances.ignoredDone(updated.display_name) : t.instances.unignoredDone(updated.display_name)),
+    },
     "toast",
   );
   const remove = useAction(
@@ -172,9 +176,9 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => Pro
         {agent.ignored_at ? <Eye /> : <EyeOff />}
         <span className="max-sm:sr-only">{agent.ignored_at ? t.instances.unignore : t.instances.ignore}</span>
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => setRemoving(true)} aria-label={t.instances.delete}>
+      <IconButton onClick={() => setRemoving(true)} label={t.instances.delete}>
         <Trash2 />
-      </Button>
+      </IconButton>
       <RenameDialog agent={agent} open={renaming} onOpenChange={setRenaming} />
       <ConfirmDialog
         open={removing}
@@ -202,8 +206,8 @@ function Rename({ agent, close }: { agent: Agent; close: () => void }) {
   const save = useAction(
     {
       ...updateAgentMutation(),
-      onSuccess: () => {
-        toast.success(t.instances.renamed);
+      onSuccess: (updated) => {
+        toast.success(updated.alias ? t.instances.renamed(updated.hostname, updated.alias) : t.instances.aliasCleared(updated.hostname));
         close();
       },
     },

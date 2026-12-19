@@ -2,11 +2,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { errorMessage } from "@/api/errors";
 import { meQuery } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { useSession } from "@/lib/session";
-import { useSignIn } from "@/routes/login";
+import { passwordError, useSignIn } from "@/routes/login";
 import { useSignOut } from "./user-menu";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
@@ -29,7 +28,7 @@ function SignInAgain() {
   const { t } = useI18n();
   const email = useQueryClient().getQueryData(meQuery().queryKey)?.user.email ?? "";
   const form = useForm({ resolver: zodResolver(schema), defaultValues: { password: "" } });
-  const signIn = useSignIn();
+  const signIn = useSignIn(form.setError);
   const signOut = useSignOut();
   const submit = form.handleSubmit(({ password }) => signIn.run({ body: { email, password } }));
 
@@ -51,10 +50,10 @@ function SignInAgain() {
     >
       <form id="session-expired" onSubmit={submit} noValidate className="grid gap-4">
         <input type="email" value={email} readOnly hidden autoComplete="username" />
-        <Field label={t.auth.password} error={form.formState.errors.password && t.auth.passwordRequired}>
+        <Field label={t.auth.password} error={passwordError(t, form.formState.errors.password)}>
           {(control) => <Input {...control} {...form.register("password")} type="password" autoComplete="current-password" />}
         </Field>
-        {signIn.isError ? <Notice tone="danger">{errorMessage(signIn.error, t)}</Notice> : null}
+        {signIn.formError ? <Notice tone="danger">{signIn.formError}</Notice> : null}
       </form>
     </DialogContent>
   );
