@@ -114,6 +114,9 @@ func TestAssignmentConflictsNameOnlyStaleness(t *testing.T) {
 	}
 	stale := requireStatus(t, "stale", change(map[string]any{"scope": appScope, "action": "unassign", "expected_revision": 0}), http.StatusConflict)
 	requireFields(t, "stale", stale, "/expected_revision conflict")
+	if message := stale["fields"].([]any)[0].(map[string]any)["message"]; message != "is not the current revision" {
+		t.Fatalf("a stale revision is not a value in use: %v", message)
+	}
 	malformed := requireStatus(t, "unassign with a policy", change(map[string]any{"scope": appScope, "action": "unassign", "policy_id": policyID, "expected_revision": 1}), http.StatusBadRequest)
 	requireFields(t, "unassign with a policy", malformed, "/policy_id not_allowed")
 	for member, body := range map[string]map[string]any{

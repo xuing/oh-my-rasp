@@ -989,7 +989,8 @@ func DigestRules(policyID string, rules []Rule) string {
 }
 
 // ErrStaleAssignments refuses a change prepared against an earlier revision.
-var ErrStaleAssignments = ConflictError{Resource: "policy_assignment", Field: "/expected_revision", Message: "Policy assignments changed since this change was prepared. Review the change again."}
+var ErrStaleAssignments = ConflictError{Resource: "policy_assignment", Field: "/expected_revision", FieldMessage: "is not the current revision",
+	Message: "Policy assignments changed since this change was prepared. Review the change again."}
 
 // AssignmentAuditDetails describes an assignment change for the audit log.
 func AssignmentAuditDetails(draft AssignmentDraft, row PolicyAssignment) map[string]any {
