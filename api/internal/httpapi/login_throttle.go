@@ -231,12 +231,7 @@ func (s *Server) writeLoginLocked(w http.ResponseWriter, retryAfter time.Duratio
 		seconds = 1
 	}
 	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
-	writeJSON(w, http.StatusTooManyRequests, map[string]any{
-		"error":       "login_locked",
-		"message":     "too many failed login attempts, try again later",
-		"retry_after": retryAfter.String(),
-		"status":      strconv.Itoa(http.StatusTooManyRequests),
-	})
+	writeErrorResponse(w, http.StatusTooManyRequests, "login_locked", "Too many failed sign-in attempts. Try again later.", nil)
 }
 
 func loginThrottleKey(ip string, email string) string {

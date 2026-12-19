@@ -3,6 +3,7 @@ package generated
 import (
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -37,6 +38,46 @@ func TestSpecOperationIDsAreUniqueVerbNouns(t *testing.T) {
 	}
 	if len(seen) == 0 {
 		t.Fatal("spec has no operations")
+	}
+}
+
+func TestSpecErrorResponsesUseTheSharedComponents(t *testing.T) {
+	doc := loadSpec(t)
+	for name, response := range doc.Components.Responses {
+		media := response.Value.Content.Get("application/json")
+		if media == nil || media.Schema == nil || media.Schema.Ref != "#/components/schemas/Error" {
+			t.Errorf("shared response %s must carry the Error schema", name)
+		}
+	}
+	if doc.Components.Responses["TooManyRequests"].Value.Headers["Retry-After"] == nil {
+		t.Error("TooManyRequests must declare the Retry-After header")
+	}
+	for path, item := range doc.Paths.Map() {
+		for method, operation := range item.Operations() {
+			where := method + " " + path
+			declared := operation.Responses.Map()
+			for status, response := range declared {
+				// The readiness probe answers 503 with its own status body.
+				if status < "400" || path == "/readyz" {
+					continue
+				}
+				if !strings.HasPrefix(response.Ref, "#/components/responses/") {
+					t.Errorf("%s: %s must reference a shared error response", where, status)
+				}
+			}
+			var required []string
+			if operation.Security == nil {
+				required = append(required, "401", "403", "429", "500")
+			}
+			if operation.RequestBody != nil {
+				required = append(required, "400")
+			}
+			for _, status := range required {
+				if declared[status] == nil {
+					t.Errorf("%s: missing %s response", where, status)
+				}
+			}
+		}
 	}
 }
 

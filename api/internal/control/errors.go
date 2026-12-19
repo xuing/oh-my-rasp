@@ -1,0 +1,88 @@
+package control
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+var (
+	ErrNotFound      = errors.New("not found")
+	ErrAgentNotFound = fmt.Errorf("%w: agent not found", ErrNotFound)
+	ErrUnauthorized  = errors.New("unauthorized")
+	ErrForbidden     = errors.New("forbidden")
+	ErrInvalid       = errors.New("invalid")
+	ErrConflict      = errors.New("conflict")
+	ErrUnavailable   = errors.New("unavailable")
+	// ErrLeaseLost reaches only the background workers that hold leases; no
+	// request path returns it.
+	ErrLeaseLost = errors.New("lease lost")
+)
+
+// Machine-readable reasons for FieldError.Code.
+const (
+	FieldRequired      = "required"
+	FieldInvalidType   = "invalid_type"
+	FieldInvalidFormat = "invalid_format"
+	FieldTooShort      = "too_short"
+	FieldTooLong       = "too_long"
+	FieldOutOfRange    = "out_of_range"
+	FieldNotAllowed    = "not_allowed"
+	FieldConflict      = "conflict"
+	FieldInvalid       = "invalid"
+)
+
+// FieldError is one invalid request member. Path is a JSON pointer into the
+// request body ("/rules/0/hook", "" for the whole body) and Message reads after
+// the member's name ("must be a number").
+type FieldError struct {
+	Path    string
+	Code    string
+	Message string
+}
+
+// ValidationError reports invalid request members. It is ErrInvalid.
+type ValidationError struct {
+	Fields []FieldError
+}
+
+// InvalidField reports a single invalid request member.
+func InvalidField(path string, code string, message string) ValidationError {
+	return ValidationError{Fields: []FieldError{{Path: path, Code: code, Message: message}}}
+}
+
+func (e ValidationError) Error() string {
+	parts := make([]string, 0, len(e.Fields))
+	for _, field := range e.Fields {
+		parts = append(parts, FieldName(field.Path)+" "+field.Message)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func (e ValidationError) Is(target error) bool { return target == ErrInvalid }
+
+// FieldName renders a JSON pointer for people: "/rules/0/hook" is
+// "rules.0.hook" and the empty pointer, the whole body, is "Request body".
+func FieldName(pointer string) string {
+	if pointer == "" {
+		return "Request body"
+	}
+	tokens := strings.Split(strings.TrimPrefix(pointer, "/"), "/")
+	for i, token := range tokens {
+		tokens[i] = strings.NewReplacer("~1", "/", "~0", "~").Replace(token)
+	}
+	return strings.Join(tokens, ".")
+}
+
+// ConflictError reports a request that collides with stored state, such as a
+// name already in use. It is ErrConflict. Field is the JSON pointer of the
+// request member involved, empty when no single member is.
+type ConflictError struct {
+	Resource string
+	Field    string
+	Message  string
+}
+
+func (e ConflictError) Error() string { return e.Message }
+
+func (e ConflictError) Is(target error) bool { return target == ErrConflict }

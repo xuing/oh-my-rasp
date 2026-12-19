@@ -4,22 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"maps"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-)
-
-var (
-	ErrNotFound      = errors.New("not found")
-	ErrAgentNotFound = fmt.Errorf("%w: agent not found", ErrNotFound)
-	ErrUnauthorized  = errors.New("unauthorized")
-	ErrForbidden     = errors.New("forbidden")
-	ErrInvalid       = errors.New("invalid")
-	ErrLeaseLost     = errors.New("lease lost")
 )
 
 type Store interface {

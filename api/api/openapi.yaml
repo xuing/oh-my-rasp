@@ -30,6 +30,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReadyResponse"
+        "503":
+          description: A required dependency is unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
   /metrics:
     get:
       operationId: getMetrics
@@ -37,6 +43,12 @@ paths:
       responses:
         "200":
           description: Prometheus text metrics.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/version:
     get:
       operationId: getVersion
@@ -48,6 +60,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SystemVersion"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/auth/login:
     post:
       operationId: login
@@ -65,12 +79,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
   /api/v1/auth/logout:
     post:
       operationId: logout
       responses:
         "204":
           description: Current session revoked.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/me:
     get:
       operationId: getMe
@@ -81,6 +113,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MeResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/users:
     get:
       operationId: listUsers
@@ -108,6 +148,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: createUser
       requestBody:
@@ -123,6 +173,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/users/{userID}:
     put:
       operationId: updateUser
@@ -144,6 +206,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/applications:
     get:
       operationId: listApplications
@@ -154,6 +228,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApplicationList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: createApplication
       requestBody:
@@ -169,6 +251,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Application"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/applications/export:
     get:
       operationId: exportApplications
@@ -179,6 +273,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApplicationList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/applications/{appID}:
     delete:
       operationId: deleteApplication
@@ -187,6 +289,16 @@ paths:
       responses:
         "204":
           description: Application removed from active inventory.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/applications/{appID}/environments:
     post:
       operationId: createEnvironment
@@ -205,6 +317,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Environment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/applications/{appID}/settings:
     get:
       operationId: listApplicationSettings
@@ -217,6 +343,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApplicationSettingList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     put:
       operationId: updateApplicationSetting
       parameters:
@@ -234,6 +370,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApplicationSetting"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/applications/{appID}/settings/{key}:
     delete:
       operationId: deleteApplicationSetting
@@ -246,6 +394,18 @@ paths:
       responses:
         "204":
           description: Application setting override removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/applications/{appID}/environments/{envID}/settings:
     get:
       operationId: listEnvironmentSettings
@@ -259,6 +419,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApplicationSettingList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     put:
       operationId: updateEnvironmentSetting
       parameters:
@@ -277,6 +447,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApplicationSetting"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/applications/{appID}/environments/{envID}/settings/{key}:
     delete:
       operationId: deleteEnvironmentSetting
@@ -290,6 +472,18 @@ paths:
       responses:
         "204":
           description: Environment setting override removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/applications/{appID}/secret/rotate:
     post:
       operationId: rotateApplicationSecret
@@ -302,6 +496,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Application"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/agents:
     get:
       operationId: listAgents
@@ -321,6 +525,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/agents/batch-delete:
     post:
       operationId: deleteAgents
@@ -337,6 +549,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentBatchOperationReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/agents/{agentID}:
     delete:
       operationId: deleteAgent
@@ -349,6 +573,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentBatchOperationReport"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/agents/{agentID}/alias:
     put:
       operationId: updateAgentAlias
@@ -367,6 +601,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Agent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/agents/{agentID}/ignore:
     post:
       operationId: setAgentIgnored
@@ -385,6 +631,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Agent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/agents/register:
     post:
       operationId: registerAgent
@@ -411,6 +669,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Agent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/agents/{agentID}/heartbeat:
     post:
       operationId: heartbeatAgent
@@ -438,6 +706,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Agent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/agents/{agentID}/policy:
     get:
       operationId: getAgentPolicy
@@ -459,6 +737,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicyVersion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/policies:
     get:
       operationId: listPolicies
@@ -469,6 +755,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicySetList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: createPolicy
       requestBody:
@@ -484,6 +778,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicySet"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/policies/algorithms:
     get:
       operationId: listPolicyAlgorithms
@@ -494,6 +802,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicyAlgorithmCatalog"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/policies/{policyID}/restore-default:
     post:
       operationId: restoreDefaultPolicy
@@ -506,6 +822,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicySet"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/policies/{policyID}/versions:
     post:
       operationId: createPolicyVersion
@@ -524,6 +852,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicySet"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/policies/{policyID}/versions/{version}/rules:
     put:
       operationId: updatePolicyVersionRules
@@ -543,6 +885,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicySet"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/policies/validate:
     post:
       operationId: validatePolicyRules
@@ -559,6 +913,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RuleValidation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/policies/test:
     post:
       operationId: testPolicyRule
@@ -575,6 +939,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RuleTestResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/policies/{policyID}/rollout:
     post:
       operationId: rolloutPolicy
@@ -593,6 +967,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicySet"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/policies/{policyID}/rollback:
     post:
       operationId: rollbackPolicy
@@ -605,6 +991,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicySet"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/batch:
     post:
       operationId: ingestEventBatch
@@ -631,6 +1027,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEventBatchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/telemetry/rule-overhead:
     post:
       operationId: ingestRuleOverhead
@@ -657,6 +1063,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RuleOverheadTelemetryResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/attack:
     get:
       operationId: listAttackEvents
@@ -677,6 +1093,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: ingestAttackEvent
       security: []
@@ -702,6 +1128,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEvent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/hook:
     get:
       operationId: listHookEvents
@@ -722,6 +1158,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: ingestHookEvent
       security: []
@@ -747,6 +1193,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEvent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/performance:
     get:
       operationId: listPerformanceEvents
@@ -767,6 +1223,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: ingestPerformanceEvent
       security: []
@@ -792,6 +1258,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEvent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/crash:
     get:
       operationId: listCrashEvents
@@ -812,6 +1288,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: ingestCrashEvent
       security: []
@@ -837,6 +1323,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEvent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/error:
     get:
       operationId: listErrorEvents
@@ -857,6 +1353,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: ingestErrorEvent
       security: []
@@ -882,6 +1388,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEvent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/{event_id}/export-case:
     post:
       operationId: exportEventCase
@@ -904,6 +1420,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EventCaseExportResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/recycle-bin:
     get:
       operationId: listDeletedEvents
@@ -925,6 +1453,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SecurityEventList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/recycle-bin/delete:
     post:
       operationId: deleteEvents
@@ -941,6 +1479,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EventRecycleBinReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/recycle-bin/restore:
     post:
       operationId: restoreEvents
@@ -957,6 +1507,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EventRecycleBinReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/events/recycle-bin/purge:
     post:
       operationId: purgeEvents
@@ -973,6 +1535,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EventRecycleBinReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/dependencies:
     get:
       operationId: listDependencies
@@ -992,6 +1566,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DependencyList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: ingestDependency
       security: []
@@ -1017,6 +1601,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Dependency"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/dependencies/export:
     get:
       operationId: exportDependencies
@@ -1027,6 +1621,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DependencyList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/dependencies/summary:
     get:
       operationId: getDependencySummary
@@ -1040,6 +1642,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DependencySummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/baseline-findings:
     get:
       operationId: listBaselineFindings
@@ -1060,6 +1670,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BaselineFindingList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: ingestBaselineFinding
       security: []
@@ -1085,6 +1705,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BaselineFinding"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/analytics/overview:
     get:
       operationId: getOverviewAnalytics
@@ -1104,6 +1734,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Overview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/analytics/observability:
     get:
       operationId: getObservabilityAnalytics
@@ -1123,6 +1761,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ObservabilityReport"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/system-settings:
     get:
       operationId: listSystemSettings
@@ -1133,6 +1779,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SystemSettingList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/system/edition:
     get:
       operationId: getSystemEdition
@@ -1143,6 +1797,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EditionStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/system/version:
     get:
       operationId: getSystemVersion
@@ -1153,6 +1815,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SystemVersion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/system-settings/{key}:
     put:
       operationId: updateSystemSetting
@@ -1174,6 +1844,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SystemSetting"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/maintenance/cleanup:
     post:
       operationId: cleanupOperationalData
@@ -1190,6 +1870,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MaintenanceCleanupReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/alert-rules:
     get:
       operationId: listAlertRules
@@ -1205,6 +1895,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AlertRuleList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
     post:
       operationId: createAlertRule
       requestBody:
@@ -1220,6 +1918,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AlertRule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/alert-rules/{alertRuleID}:
     put:
       operationId: updateAlertRule
@@ -1241,6 +1951,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AlertRule"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/alert-deliveries:
     get:
       operationId: listAlertDeliveries
@@ -1256,6 +1978,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AlertDeliveryList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /api/v1/audit-logs:
     get:
       operationId: listAuditLogs
@@ -1266,11 +1996,74 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AuditLogList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
+  responses:
+    BadRequest:
+      description: The request body or a parameter is invalid (`invalid_request`, `invalid_json`, `batch_too_large`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: The caller may not perform this operation on this resource (`forbidden`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: A referenced resource does not exist (`not_found`, `agent_not_found`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: The request conflicts with existing state, such as a name already in use (`conflict`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyRequests:
+      description: Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InternalError:
+      description: The server failed to process the request (`internal_error`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unavailable:
+      description: A dependency the operation needs is unavailable (`unavailable`, `rate_limiter_unavailable`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   parameters:
     AppID:
       name: appID
@@ -1466,6 +2259,41 @@ components:
         minimum: 1
         maximum: 1000
   schemas:
+    Error:
+      type: object
+      description: Body of every error response.
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: >-
+            Machine-readable code: invalid_request, invalid_json, invalid_credentials,
+            unauthorized, forbidden, not_found, agent_not_found, conflict, rate_limited,
+            login_locked, batch_too_large, internal_error, unavailable,
+            rate_limiter_unavailable.
+        message:
+          type: string
+          description: A sentence for people; never parse it.
+        fields:
+          type: array
+          description: Present when the error concerns specific request members.
+          items:
+            $ref: "#/components/schemas/FieldError"
+    FieldError:
+      type: object
+      required: [path, code, message]
+      properties:
+        path:
+          type: string
+          description: JSON pointer (RFC 6901) to the request member, such as /rules/0/hook; empty for the whole body.
+        code:
+          type: string
+          description: >-
+            Machine-readable reason: required, invalid_type, invalid_format, too_short,
+            too_long, out_of_range, not_allowed, conflict, invalid.
+        message:
+          type: string
+          description: Reads after the member name, such as "must be a number".
     HealthResponse:
       type: object
       required: [status]

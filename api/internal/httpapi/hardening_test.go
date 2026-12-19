@@ -47,7 +47,7 @@ func TestWriteErrorDoesNotLeakInternalErrors(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode error body: %v", err)
 	}
-	if payload["error"] != "internal_error" || payload["message"] != "internal server error" {
+	if payload["error"] != "internal_error" || payload["message"] != "The server could not complete the request." {
 		t.Fatalf("unexpected generic error body: %#v", payload)
 	}
 	if !strings.Contains(logBuf.String(), "secret_table") {
@@ -60,7 +60,7 @@ func TestWriteErrorDoesNotLeakInternalErrors(t *testing.T) {
 	if typed.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid error, got %d", typed.Code)
 	}
-	if !strings.Contains(typed.Body.String(), "limit must be between 1 and 1000") {
+	if !strings.Contains(typed.Body.String(), "Limit must be between 1 and 1000.") {
 		t.Fatalf("expected typed error message to be preserved, got %s", typed.Body.String())
 	}
 }

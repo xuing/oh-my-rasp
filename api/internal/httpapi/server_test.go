@@ -492,115 +492,27 @@ func TestOpenAPIStrictContractRoutes(t *testing.T) {
 		t.Fatalf("unexpected health response: %#v", healthBody)
 	}
 
-	malformedLogin := client.rawBody(t, http.MethodPost, "/api/v1/auth/login", "", nil, `{"email":`)
-	if malformedLogin.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed login JSON, got %d: %s", malformedLogin.Code, malformedLogin.Body.String())
-	}
-	var errorBody map[string]any
-	if err := json.Unmarshal(malformedLogin.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed login error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict decode error body, got %#v", errorBody)
-	}
-
 	token := client.login(t)
-	malformedPolicy := client.rawBody(t, http.MethodPost, "/api/v1/policies", token, nil, `{"name":`)
-	if malformedPolicy.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed policy JSON, got %d: %s", malformedPolicy.Code, malformedPolicy.Body.String())
-	}
-	if err := json.Unmarshal(malformedPolicy.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed policy error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict policy decode error body, got %#v", errorBody)
-	}
-
-	malformedApplication := client.rawBody(t, http.MethodPost, "/api/v1/applications", token, nil, `{"name":`)
-	if malformedApplication.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed application JSON, got %d: %s", malformedApplication.Code, malformedApplication.Body.String())
-	}
-	if err := json.Unmarshal(malformedApplication.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed application error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict application decode error body, got %#v", errorBody)
-	}
-
-	malformedUser := client.rawBody(t, http.MethodPost, "/api/v1/users", token, nil, `{"email":`)
-	if malformedUser.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed user JSON, got %d: %s", malformedUser.Code, malformedUser.Body.String())
-	}
-	if err := json.Unmarshal(malformedUser.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed user error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict user decode error body, got %#v", errorBody)
-	}
-
-	malformedSetting := client.rawBody(t, http.MethodPut, "/api/v1/system-settings/alerts.delivery", token, nil, `{"value":`)
-	if malformedSetting.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed setting JSON, got %d: %s", malformedSetting.Code, malformedSetting.Body.String())
-	}
-	if err := json.Unmarshal(malformedSetting.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed setting error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict setting decode error body, got %#v", errorBody)
-	}
-
-	malformedCleanup := client.rawBody(t, http.MethodPost, "/api/v1/maintenance/cleanup", token, nil, `{"before":`)
-	if malformedCleanup.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed cleanup JSON, got %d: %s", malformedCleanup.Code, malformedCleanup.Body.String())
-	}
-	if err := json.Unmarshal(malformedCleanup.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed cleanup error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict cleanup decode error body, got %#v", errorBody)
-	}
-
-	malformedAlertRule := client.rawBody(t, http.MethodPost, "/api/v1/alert-rules", token, nil, `{"name":`)
-	if malformedAlertRule.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed alert rule JSON, got %d: %s", malformedAlertRule.Code, malformedAlertRule.Body.String())
-	}
-	if err := json.Unmarshal(malformedAlertRule.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed alert rule error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict alert rule decode error body, got %#v", errorBody)
-	}
-
-	malformedEvent := client.rawBody(t, http.MethodPost, "/api/v1/events/attack", "", defaultAppHeaders(), `{"application_id":`)
-	if malformedEvent.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed event JSON, got %d: %s", malformedEvent.Code, malformedEvent.Body.String())
-	}
-	if err := json.Unmarshal(malformedEvent.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed event error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict event decode error body, got %#v", errorBody)
-	}
-
-	malformedDependency := client.rawBody(t, http.MethodPost, "/api/v1/dependencies", "", defaultAppHeaders(), `{"application_id":`)
-	if malformedDependency.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed dependency JSON, got %d: %s", malformedDependency.Code, malformedDependency.Body.String())
-	}
-	if err := json.Unmarshal(malformedDependency.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed dependency error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict dependency decode error body, got %#v", errorBody)
-	}
-	malformedBaseline := client.rawBody(t, http.MethodPost, "/api/v1/baseline-findings", "", defaultAppHeaders(), `{"application_id":`)
-	if malformedBaseline.Code != http.StatusBadRequest {
-		t.Fatalf("expected generated strict request decoder to reject malformed baseline JSON, got %d: %s", malformedBaseline.Code, malformedBaseline.Body.String())
-	}
-	if err := json.Unmarshal(malformedBaseline.Body.Bytes(), &errorBody); err != nil {
-		t.Fatalf("decode malformed baseline error: %v", err)
-	}
-	if errorBody["error"] != "invalid_json" || !strings.Contains(errorBody["message"].(string), "can't decode JSON body") {
-		t.Fatalf("expected strict baseline decode error body, got %#v", errorBody)
+	for _, tc := range []struct {
+		method  string
+		path    string
+		token   string
+		headers map[string]string
+		body    string
+	}{
+		{http.MethodPost, "/api/v1/auth/login", "", nil, `{"email":`},
+		{http.MethodPost, "/api/v1/policies", token, nil, `{"name":`},
+		{http.MethodPost, "/api/v1/applications", token, nil, `{"name":`},
+		{http.MethodPost, "/api/v1/users", token, nil, `{"email":`},
+		{http.MethodPut, "/api/v1/system-settings/alerts.delivery", token, nil, `{"value":`},
+		{http.MethodPost, "/api/v1/maintenance/cleanup", token, nil, `{"before":`},
+		{http.MethodPost, "/api/v1/alert-rules", token, nil, `{"name":`},
+		{http.MethodPost, "/api/v1/events/attack", "", defaultAppHeaders(), `{"application_id":`},
+		{http.MethodPost, "/api/v1/dependencies", "", defaultAppHeaders(), `{"application_id":`},
+		{http.MethodPost, "/api/v1/baseline-findings", "", defaultAppHeaders(), `{"application_id":`},
+	} {
+		malformed := client.rawBody(t, tc.method, tc.path, tc.token, tc.headers, tc.body)
+		assertErrorBody(t, malformed, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Request body is not valid JSON."})
 	}
 
 	me := client.request(t, http.MethodGet, "/api/v1/me", token, nil)

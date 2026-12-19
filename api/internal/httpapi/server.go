@@ -757,7 +757,7 @@ func (s *Server) limitByKey(keyFn func(*http.Request) string) func(http.Handler)
 				// a backend outage cannot be used to bypass brute-force protection.
 				if isLoginRequest(r) {
 					s.logger.Warn("rate limiter unavailable, refusing login", "error", err)
-					writeErrorResponse(w, http.StatusServiceUnavailable, "rate_limiter_unavailable", "login temporarily unavailable")
+					writeErrorResponse(w, http.StatusServiceUnavailable, "rate_limiter_unavailable", "Sign-in is temporarily unavailable. Try again later.", nil)
 					return
 				}
 				s.logger.Warn("rate limiter failed open", "error", err)
@@ -768,12 +768,7 @@ func (s *Server) limitByKey(keyFn func(*http.Request) string) func(http.Handler)
 			w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(decision.Remaining, 10))
 			if !decision.Allowed {
 				w.Header().Set("Retry-After", strconv.FormatInt(maxInt64(1, int64(decision.RetryAfter/time.Second)), 10))
-				writeJSON(w, http.StatusTooManyRequests, map[string]any{
-					"error":       "rate_limited",
-					"message":     "too many requests",
-					"retry_after": decision.RetryAfter.String(),
-					"status":      strconv.Itoa(http.StatusTooManyRequests),
-				})
+				writeErrorResponse(w, http.StatusTooManyRequests, "rate_limited", "Too many requests. Try again later.", nil)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -934,7 +929,7 @@ func (s *Server) requireAuthenticatedAgent(next http.Handler) http.Handler {
 			s.writeError(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(withAuthenticatedAgent(r.Context(), appID, agentID)))
+		next.ServeHTTP(w, r.WithContext(withAgentClient(withAuthenticatedAgent(r.Context(), appID, agentID))))
 	})
 }
 
@@ -950,7 +945,7 @@ func (s *Server) requireAuthenticatedApp(next http.Handler) http.Handler {
 			s.writeError(w, err)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(withAgentClient(r.Context())))
 	})
 }
 
@@ -1046,7 +1041,7 @@ func maxBodyBytes(limit int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.ContentLength > limit {
-				writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "request body exceeds maximum size")
+				writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "Request body exceeds the maximum size.", nil)
 				return
 			}
 			limited := http.MaxBytesReader(w, r.Body, limit)
@@ -1054,22 +1049,22 @@ func maxBodyBytes(limit int64) func(http.Handler) http.Handler {
 			if err != nil {
 				var maxBytesErr *http.MaxBytesError
 				if errors.As(err, &maxBytesErr) {
-					writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "request body exceeds maximum size")
+					writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "Request body exceeds the maximum size.", nil)
 					return
 				}
-				writeErrorResponse(w, http.StatusBadRequest, "invalid_json", err.Error())
+				writeErrorResponse(w, http.StatusBadRequest, "invalid_json", "Request body could not be read.", nil)
 				return
 			}
 			if len(bytes.TrimSpace(raw)) > 0 {
 				dec := json.NewDecoder(bytes.NewReader(raw))
 				var first json.RawMessage
 				if err := dec.Decode(&first); err != nil {
-					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", err.Error())
+					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", "Request body is not valid JSON.", nil)
 					return
 				}
 				var trailing any
 				if err := dec.Decode(&trailing); err != io.EOF {
-					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", "unexpected trailing data after JSON body")
+					writeErrorResponse(w, http.StatusBadRequest, "invalid_json", "Request body must contain a single JSON value.", nil)
 					return
 				}
 			}
@@ -1078,31 +1073,4 @@ func maxBodyBytes(limit int64) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-func (s *Server) writeError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, control.ErrUnauthorized):
-		writeErrorResponse(w, http.StatusUnauthorized, "unauthorized", err.Error())
-	case errors.Is(err, control.ErrForbidden):
-		writeErrorResponse(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.Is(err, control.ErrAgentNotFound):
-		writeErrorResponse(w, http.StatusNotFound, "agent_not_found", "agent not found")
-	case errors.Is(err, control.ErrNotFound):
-		writeErrorResponse(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, control.ErrInvalid):
-		writeErrorResponse(w, http.StatusBadRequest, "invalid_request", err.Error())
-	default:
-		// Unmatched errors are treated as internal failures. The real error is
-		// logged server-side (structured) but never leaked to the client, which
-		// only receives a generic message to avoid disclosing internals.
-		if s != nil && s.logger != nil {
-			s.logger.Error("internal server error", "error", err.Error())
-		}
-		writeErrorResponse(w, http.StatusInternalServerError, "internal_error", "internal server error")
-	}
-}
-
-func writeErrorResponse(w http.ResponseWriter, status int, code string, message string) {
-	writeJSON(w, status, map[string]any{"error": code, "message": message, "status": strconv.Itoa(status)})
 }
