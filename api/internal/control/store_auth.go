@@ -116,10 +116,23 @@ func (s *MemoryStore) UserForToken(_ context.Context, token string) (User, error
 	return publicUser(user), nil
 }
 
+// publicUser is what the store hands out: no hash, and nothing a caller can
+// mutate to change the stored account.
 func publicUser(user User) User {
 	user.PasswordHash = ""
 	user.AllowedApplicationIDs = slices.Clone(user.AllowedApplicationIDs)
+	user.Roles = slices.Clone(user.Roles)
+	user.DisabledAt = cloneTime(user.DisabledAt)
+	user.LastLoginAt = cloneTime(user.LastLoginAt)
 	return user
+}
+
+func cloneTime(at *time.Time) *time.Time {
+	if at == nil {
+		return nil
+	}
+	copied := *at
+	return &copied
 }
 
 func mustHashMemoryPassword(password string) string {

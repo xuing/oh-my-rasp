@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -747,4 +748,101 @@ func UserRecordsTheLastSignIn(t *testing.T, store control.Store, admin control.A
 	if later, _ := userByID(t, store, person.ID); !later.LastLoginAt.After(*listed.LastLoginAt) {
 		t.Fatalf("every sign-in is recorded: %v is not after %v", later.LastLoginAt, listed.LastLoginAt)
 	}
+}
+
+// UserResultsCannotChangeTheStore checks that nothing a store method returns
+// aliases stored state: scribbling over every mutable field of each returned
+// user, from every method that returns one, leaves the account as it was.
+func UserResultsCannotChangeTheStore(t *testing.T, store control.Store, admin control.Actor) {
+	t.Helper()
+	ctx := t.Context()
+	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
+	if _, _, err := store.Login(ctx, person.Email, InitialPassword); err != nil {
+		t.Fatal(err)
+	}
+	away := NewUser(t, store, admin, viewerRoles(), AllApplications)
+	yes := true
+	if _, err := store.UpdateUser(ctx, admin, away.ID, control.UserPatch{Disabled: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	signedIn, _ := userByID(t, store, person.ID)
+	disabled, _ := userByID(t, store, away.ID)
+	if signedIn.LastLoginAt == nil || disabled.DisabledAt == nil || len(signedIn.Roles) == 0 {
+		t.Fatalf("the accounts must carry what the test scribbles over: %#v, %#v", signedIn, disabled)
+	}
+
+	scribble := func(user *control.User) {
+		if user.LastLoginAt != nil {
+			*user.LastLoginAt = time.Unix(1, 0)
+		}
+		if user.DisabledAt != nil {
+			*user.DisabledAt = time.Unix(2, 0)
+		}
+		for i := range user.Roles {
+			user.Roles[i] = control.RoleAdmin
+		}
+	}
+	// requireUntouched reads both accounts, lets the caller scribble over a
+	// result, and reads them again. What it reads is rendered to text at once:
+	// a copy that still aliased the store would change along with it.
+	requireUntouched := func(source string, scribbleOver func()) {
+		t.Helper()
+		render := func(id string) string {
+			user, _ := userByID(t, store, id)
+			return fmt.Sprintf("roles %v, signed in %s, disabled %s", user.Roles, formatTime(user.LastLoginAt), formatTime(user.DisabledAt))
+		}
+		before := map[string]string{person.ID: render(person.ID), away.ID: render(away.ID)}
+		scribbleOver()
+		for id, want := range before {
+			if got := render(id); got != want {
+				t.Fatalf("after changing what %s returned, %s reads %q, want %q", source, id, got, want)
+			}
+		}
+	}
+
+	_, loggedIn, err := store.Login(ctx, person.Email, InitialPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireUntouched("Login", func() { scribble(&loggedIn) })
+
+	listed, err := store.ListUsers(ctx, control.UserQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireUntouched("ListUsers", func() {
+		for i := range listed {
+			scribble(&listed[i])
+		}
+	})
+
+	session, _, err := store.Login(ctx, person.Email, InitialPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := store.UserForToken(ctx, session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireUntouched("UserForToken", func() { scribble(&read) })
+
+	name := "Renamed"
+	updated, err := store.UpdateUser(ctx, admin, away.ID, control.UserPatch{Name: &name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireUntouched("UpdateUser", func() { scribble(&updated) })
+
+	created := NewUser(t, store, admin, viewerRoles(), AllApplications)
+	requireUntouched("CreateUser", func() { scribble(&created) })
+	if again, _ := userByID(t, store, created.ID); !slices.Equal(again.Roles, viewerRoles()) {
+		t.Fatalf("after changing what CreateUser returned, the account reads %#v", again)
+	}
+}
+
+func formatTime(at *time.Time) string {
+	if at == nil {
+		return "never"
+	}
+	return at.UTC().Format(time.RFC3339Nano)
 }
