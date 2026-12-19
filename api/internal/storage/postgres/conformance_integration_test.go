@@ -11,11 +11,6 @@ func TestPostgresStoreRejectsDuplicateNames(t *testing.T) {
 	storetest.UniqueNames(t, store, adminID)
 }
 
-func TestPostgresStoreListsApplicationsWithoutSecrets(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.ApplicationListOmitsSecrets(t, store, adminID)
-}
-
 func TestPostgresStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.AgentRegistrationNeedsEnvironment(t, store, adminID)
@@ -24,4 +19,34 @@ func TestPostgresStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.ResourceOwnersByPrimaryKey(t, store, adminID)
+}
+
+func TestPostgresStoreReadsApplications(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ApplicationReads(t, store, adminID)
+}
+
+func TestPostgresStoreUpdatesApplicationsAndEnvironments(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ApplicationUpdates(t, store, adminID)
+}
+
+func TestPostgresStoreRotatesSecretsByVersion(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.SecretRotation(t, store, adminID)
+}
+
+func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.DeletedApplicationIsGone(t, store, adminID)
+}
+
+func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.RegistrationRacesEnvironmentDeletion(t, store, adminID)
+}
+
+func TestPostgresStoreDefaultsAgentRuntime(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.AgentRegistrationDefaults(t, store, adminID)
 }

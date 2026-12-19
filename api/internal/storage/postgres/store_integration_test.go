@@ -454,7 +454,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if overview.ApplicationCount < 1 || overview.AgentCount < 1 || overview.EventsByType["attack"] < 1 {
 		t.Fatalf("unexpected overview: %#v", overview)
 	}
-	audit, err := store.ListAuditLogs(ctx)
+	audit, err := workflowAuditLogs(ctx, db, now())
 	if err != nil {
 		t.Fatalf("audit: %v", err)
 	}
@@ -573,7 +573,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if len(eventsAfterCleanup) != 0 {
 		t.Fatalf("expected cleanup to purge application events, got %#v", eventsAfterCleanup)
 	}
-	audit, err = store.ListAuditLogs(ctx)
+	audit, err = workflowAuditLogs(ctx, db, now())
 	if err != nil {
 		t.Fatalf("audit after cleanup: %v", err)
 	}
@@ -582,7 +582,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}
 
 	reloaded := NewStore(db, now)
-	apps, err := reloaded.ListApplications(ctx)
+	apps, err := reloaded.ListApplications(ctx, nil)
 	if err != nil {
 		t.Fatalf("reload applications: %v", err)
 	}
@@ -801,4 +801,24 @@ func TestStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
 	if gotB.PolicyID != policyB.ID || gotB.PolicyVersion != 1 {
 		t.Fatalf("expected agent B untouched on policy B v1, got policy=%s v%d", gotB.PolicyID, gotB.PolicyVersion)
 	}
+}
+
+// workflowAuditLogs reads the entries stamped with the workflow test's fixed
+// clock. ListAuditLogs returns only the newest 500, and the shared database
+// holds more recent entries from other tests than that after a few runs.
+func workflowAuditLogs(ctx context.Context, db *sql.DB, at time.Time) ([]control.AuditLog, error) {
+	rows, err := db.QueryContext(ctx, `SELECT action FROM audit_logs WHERE created_at = $1`, at)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var logs []control.AuditLog
+	for rows.Next() {
+		var entry control.AuditLog
+		if err := rows.Scan(&entry.Action); err != nil {
+			return nil, err
+		}
+		logs = append(logs, entry)
+	}
+	return logs, rows.Err()
 }

@@ -2,58 +2,145 @@ package control
 
 import (
 	"context"
-	"fmt"
 	"sort"
-	"strings"
+
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-func (s *MemoryStore) ListApplications(_ context.Context) ([]Application, error) {
+func (s *MemoryStore) ListApplications(_ context.Context, scope tenancy.Scope) ([]Application, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	apps := make([]Application, 0, len(s.applications))
 	for _, app := range s.applications {
-		// The secret is shown once, on create and rotate; the Postgres store
-		// keeps only its hash.
-		app.Secret = ""
-		apps = append(apps, app)
+		if scope.Allows(app.ID) {
+			apps = append(apps, s.applicationViewLocked(app))
+		}
 	}
 	sort.Slice(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
 	return apps, nil
 }
 
-func (s *MemoryStore) CreateApplication(_ context.Context, actorID string, input Application) (Application, error) {
-	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" {
-		return Application{}, fmt.Errorf("%w: application name is required", ErrInvalid)
+func (s *MemoryStore) GetApplication(_ context.Context, appID string) (Application, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	app, ok := s.applications[appID]
+	if !ok {
+		return Application{}, ErrNotFound
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, existing := range s.applications {
-		if existing.Name == input.Name {
-			return Application{}, ErrApplicationNameTaken
-		}
-	}
-	input.ID = newID("app")
-	input.Secret = newSecret()
-	input.CreatedAt = s.now()
-	input.EnvironmentIDs = []string{}
-	s.applications[input.ID] = input
-	s.seedApplicationSettings(input.ID, "", input.CreatedAt)
-	s.audit(actorID, "application.create", input.ID, map[string]any{"name": input.Name})
-	return input, nil
+	return s.applicationViewLocked(app), nil
 }
 
-func (s *MemoryStore) RotateApplicationSecret(_ context.Context, actorID string, appID string) (Application, error) {
+// applicationViewLocked is what reads show of an application: no secret, its
+// environments by name, and its fleet counts.
+func (s *MemoryStore) applicationViewLocked(app Application) Application {
+	app.SecretPreview = SecretPreview(app.Secret)
+	app.Secret = ""
+	app.Environments = []Environment{}
+	for _, env := range s.environments {
+		if env.ApplicationID == app.ID {
+			env.Kind = NormalizeEnvironmentKind(env.Kind)
+			app.Environments = append(app.Environments, env)
+		}
+	}
+	sort.Slice(app.Environments, func(i, j int) bool {
+		if app.Environments[i].Name != app.Environments[j].Name {
+			return app.Environments[i].Name < app.Environments[j].Name
+		}
+		return app.Environments[i].ID < app.Environments[j].ID
+	})
+	now := s.now().UTC()
+	for _, agent := range s.agents {
+		if agent.ApplicationID != app.ID || !agent.IgnoredAt.IsZero() {
+			continue
+		}
+		app.Fleet.Total++
+		if EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL) == "online" {
+			app.Fleet.Online++
+		}
+	}
+	return app
+}
+
+// CreateApplication stores the application with the environments in
+// input.Environments. The request's defaults and validation belong to the
+// caller; this enforces only what depends on stored state.
+func (s *MemoryStore) CreateApplication(_ context.Context, actorID string, input Application) (Application, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.applicationNameTakenLocked(input.Name, "") {
+		return Application{}, ErrApplicationNameTaken
+	}
+	environments := input.Environments
+	input.Environments = nil
+	input.ID = newID("app")
+	input.Secret = newSecret()
+	input.SecretVersion = 1
+	input.CreatedAt = s.now()
+	s.applications[input.ID] = input
+	s.seedApplicationSettings(input.ID, "", input.CreatedAt)
+	for _, env := range environments {
+		env.ID = newID("env")
+		env.ApplicationID = input.ID
+		env.CreatedAt = input.CreatedAt
+		if env.Kind == "" {
+			env.Kind = EnvironmentKindOther
+		}
+		s.environments[env.ID] = env
+	}
+	s.audit(actorID, "application.create", input.ID, map[string]any{"name": input.Name})
+	created := s.applicationViewLocked(input)
+	created.Secret = input.Secret
+	return created, nil
+}
+
+func (s *MemoryStore) UpdateApplication(_ context.Context, actorID string, appID string, patch ApplicationPatch) (Application, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	app, ok := s.applications[appID]
 	if !ok {
 		return Application{}, ErrNotFound
 	}
+	changed := map[string]any{}
+	if patch.Name != nil {
+		if s.applicationNameTakenLocked(*patch.Name, appID) {
+			return Application{}, ErrApplicationNameTaken
+		}
+		app.Name = *patch.Name
+		changed["name"] = app.Name
+	}
+	if patch.Description != nil {
+		app.Description = *patch.Description
+		changed["description"] = app.Description
+	}
+	s.applications[appID] = app
+	s.audit(actorID, "application.update", appID, changed)
+	return s.applicationViewLocked(app), nil
+}
+
+func (s *MemoryStore) applicationNameTakenLocked(name string, exceptID string) bool {
+	for id, existing := range s.applications {
+		if id != exceptID && existing.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *MemoryStore) RotateApplicationSecret(_ context.Context, actorID string, appID string, expectedVersion int) (ApplicationSecret, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	app, ok := s.applications[appID]
+	if !ok {
+		return ApplicationSecret{}, ErrNotFound
+	}
+	if app.SecretVersion != expectedVersion {
+		return ApplicationSecret{}, ErrSecretVersionStale
+	}
 	app.Secret = newSecret()
+	app.SecretVersion++
 	s.applications[appID] = app
 	s.audit(actorID, "application.secret.rotate", appID, map[string]any{"name": app.Name})
-	return app, nil
+	return ApplicationSecret{Secret: app.Secret, Preview: SecretPreview(app.Secret), Version: app.SecretVersion}, nil
 }
 
 func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID string) error {
@@ -108,30 +195,84 @@ func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID
 }
 
 func (s *MemoryStore) CreateEnvironment(_ context.Context, actorID string, appID string, input Environment) (Environment, error) {
-	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" {
-		return Environment{}, fmt.Errorf("%w: environment name is required", ErrInvalid)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	app, ok := s.applications[appID]
-	if !ok {
+	if _, ok := s.applications[appID]; !ok {
 		return Environment{}, ErrNotFound
 	}
-	for _, existing := range s.environments {
-		if existing.ApplicationID == appID && existing.Name == input.Name {
-			return Environment{}, ErrEnvironmentNameTaken
-		}
+	if s.environmentNameTakenLocked(appID, input.Name, "") {
+		return Environment{}, ErrEnvironmentNameTaken
 	}
 	input.ID = newID("env")
 	input.ApplicationID = appID
 	input.CreatedAt = s.now()
-	if input.Kind == "" {
-		input.Kind = "custom"
-	}
+	input.Kind = NormalizeEnvironmentKind(input.Kind)
 	s.environments[input.ID] = input
-	app.EnvironmentIDs = append(app.EnvironmentIDs, input.ID)
-	s.applications[appID] = app
 	s.audit(actorID, "environment.create", input.ID, map[string]any{"application_id": appID, "name": input.Name})
 	return input, nil
+}
+
+func (s *MemoryStore) UpdateEnvironment(_ context.Context, actorID string, appID string, envID string, patch EnvironmentPatch) (Environment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	env, ok := s.environments[envID]
+	if !ok || env.ApplicationID != appID {
+		return Environment{}, ErrNotFound
+	}
+	changed := map[string]any{"application_id": appID}
+	if patch.Name != nil {
+		if s.environmentNameTakenLocked(appID, *patch.Name, envID) {
+			return Environment{}, ErrEnvironmentNameTaken
+		}
+		env.Name = *patch.Name
+		changed["name"] = env.Name
+	}
+	if patch.Kind != nil {
+		env.Kind = NormalizeEnvironmentKind(*patch.Kind)
+		changed["kind"] = env.Kind
+	}
+	s.environments[envID] = env
+	s.audit(actorID, "environment.update", envID, changed)
+	env.Kind = NormalizeEnvironmentKind(env.Kind)
+	return env, nil
+}
+
+func (s *MemoryStore) DeleteEnvironment(_ context.Context, actorID string, appID string, envID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	env, ok := s.environments[envID]
+	if !ok || env.ApplicationID != appID {
+		return ErrNotFound
+	}
+	agents := 0
+	for _, agent := range s.agents {
+		if agent.EnvironmentID == envID {
+			agents++
+		}
+	}
+	if agents > 0 {
+		return ErrEnvironmentInUse(agents)
+	}
+	delete(s.environments, envID)
+	for key, setting := range s.applicationSettings {
+		if setting.EnvironmentID == envID {
+			delete(s.applicationSettings, key)
+		}
+	}
+	for id, finding := range s.baselineFindings {
+		if finding.EnvironmentID == envID {
+			delete(s.baselineFindings, id)
+		}
+	}
+	s.audit(actorID, "environment.delete", envID, map[string]any{"application_id": appID, "name": env.Name})
+	return nil
+}
+
+func (s *MemoryStore) environmentNameTakenLocked(appID string, name string, exceptID string) bool {
+	for id, existing := range s.environments {
+		if id != exceptID && existing.ApplicationID == appID && existing.Name == name {
+			return true
+		}
+	}
+	return false
 }

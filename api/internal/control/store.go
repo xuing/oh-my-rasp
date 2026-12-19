@@ -9,15 +9,21 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 type Store interface {
 	OperatorStore
-	ListApplications(ctx context.Context) ([]Application, error)
+	ListApplications(ctx context.Context, scope tenancy.Scope) ([]Application, error)
+	GetApplication(ctx context.Context, appID string) (Application, error)
 	CreateApplication(ctx context.Context, actorID string, input Application) (Application, error)
+	UpdateApplication(ctx context.Context, actorID string, appID string, patch ApplicationPatch) (Application, error)
 	DeleteApplication(ctx context.Context, actorID string, appID string) error
-	RotateApplicationSecret(ctx context.Context, actorID string, appID string) (Application, error)
+	RotateApplicationSecret(ctx context.Context, actorID string, appID string, expectedVersion int) (ApplicationSecret, error)
 	CreateEnvironment(ctx context.Context, actorID string, appID string, input Environment) (Environment, error)
+	UpdateEnvironment(ctx context.Context, actorID string, appID string, envID string, patch EnvironmentPatch) (Environment, error)
+	DeleteEnvironment(ctx context.Context, actorID string, appID string, envID string) error
 	ListAgents(ctx context.Context, queries ...AgentQuery) ([]Agent, error)
 	UpdateAgentAlias(ctx context.Context, actorID string, agentID string, alias string) (Agent, error)
 	SetAgentIgnored(ctx context.Context, actorID string, agentID string, ignored bool) (Agent, error)
@@ -148,6 +154,7 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) *MemoryStore 
 		Secret:      seed.ApplicationSecret,
 		CreatedAt:   now(),
 	}
+	app.SecretVersion = 1
 	env := Environment{
 		ID:            seed.EnvironmentID,
 		ApplicationID: app.ID,
@@ -155,7 +162,6 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) *MemoryStore 
 		Kind:          seed.EnvironmentKind,
 		CreatedAt:     now(),
 	}
-	app.EnvironmentIDs = []string{env.ID}
 	store.applications[app.ID] = app
 	store.environments[env.ID] = env
 	for _, setting := range DefaultSystemSettings(now()) {

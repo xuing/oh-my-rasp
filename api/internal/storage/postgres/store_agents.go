@@ -19,7 +19,7 @@ func (s *Store) ListAgents(ctx context.Context, queries ...control.AgentQuery) (
 			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
 		FROM agents
 	`
-	where, args := query.Scope.PostgreSQL("application_id", nil, nil)
+	where, args := query.Scope.PostgreSQL("application_id", []string{liveApplicationOf("agents")}, nil)
 	if query.ApplicationID != "" {
 		args = append(args, query.ApplicationID)
 		where = append(where, fmt.Sprintf("application_id = $%d", len(args)))
@@ -61,7 +61,7 @@ func (s *Store) UpdateAgentAlias(ctx context.Context, actorID string, agentID st
 	row := tx.QueryRowContext(ctx, `
 		UPDATE agents
 		SET alias = $2, updated_at = $3
-		WHERE id = $1
+		WHERE id = $1 AND `+liveApplicationOf("agents")+`
 		RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
 			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
 	`, agentID, alias, s.now().UTC())
@@ -94,7 +94,7 @@ func (s *Store) SetAgentIgnored(ctx context.Context, actorID string, agentID str
 	row := tx.QueryRowContext(ctx, `
 		UPDATE agents
 		SET ignored_at = $2, updated_at = $3
-		WHERE id = $1
+		WHERE id = $1 AND `+liveApplicationOf("agents")+`
 		RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
 			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
 	`, agentID, ignoredAt, s.now().UTC())
@@ -132,7 +132,7 @@ func (s *Store) DeleteAgents(ctx context.Context, actorID string, agentIDs []str
 	}
 	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
 		DELETE FROM agents
-		WHERE id IN (%s)
+		WHERE id IN (%s) AND `+liveApplicationOf("agents")+`
 		RETURNING id
 	`, strings.Join(placeholders, ",")), args...)
 	if err != nil {
@@ -162,15 +162,24 @@ func (s *Store) DeleteAgents(ctx context.Context, actorID string, agentIDs []str
 	return control.AgentBatchOperationReport{IDs: deleted, Count: len(deleted)}, nil
 }
 
+// RegisterAgent holds the application row FOR SHARE until it commits, so an
+// environment or application deletion in flight finishes first (the lookups
+// below then fail cleanly) and one that starts later waits for the insert.
 func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret string, input control.Agent) (control.Agent, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return control.Agent{}, err
+	}
+	defer rollback(tx)
 	var storedSecretHash string
 	var appPolicyID string
 	var appPolicyVersion int
-	if err := s.db.QueryRowContext(ctx, `
+	if err := tx.QueryRowContext(ctx, `
 		SELECT secret_hash, COALESCE(policy_id, ''), COALESCE(policy_version, 0)
 		FROM applications
-		WHERE id = $1 AND deleted_at IS NULL
-	`, appID).Scan(&storedSecretHash, &appPolicyID, &appPolicyVersion); err != nil {
+		WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL
+		FOR SHARE
+	`, appID, s.organizationID).Scan(&storedSecretHash, &appPolicyID, &appPolicyVersion); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.Agent{}, control.ErrUnauthorized
 		}
@@ -184,7 +193,7 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	}
 	var envPolicyID string
 	var envPolicyVersion int
-	if err := s.db.QueryRowContext(ctx, `
+	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(policy_id, ''), COALESCE(policy_version, 0)
 		FROM environments
 		WHERE id = $1 AND application_id = $2
@@ -196,7 +205,7 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	}
 	var orgPolicyID string
 	var orgPolicyVersion int
-	if err := s.db.QueryRowContext(ctx, `
+	if err := tx.QueryRowContext(ctx, `
 		SELECT COALESCE(policy_id, ''), COALESCE(policy_version, 0)
 		FROM organizations
 		WHERE id = $1
@@ -221,11 +230,6 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	if strings.TrimSpace(agent.Runtime) == "" {
 		agent.Runtime = "java"
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.Agent{}, err
-	}
-	defer rollback(tx)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at, policy_id, policy_version, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, 0), $8, $8)
@@ -233,7 +237,7 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 		return control.Agent{}, mapConstraintError(err)
 	}
 	if err := s.audit(ctx, tx, "agent", "agent.register", agent.ID, map[string]any{"application_id": appID, "version": agent.Version}); err != nil {
-		return control.Agent{}, err
+		return control.Agent{}, mapConstraintError(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return control.Agent{}, err
@@ -309,7 +313,7 @@ func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status strin
 				last_seen_at = $3,
 				updated_at = $3,
 				labels = COALESCE(labels, '{}'::jsonb) || jsonb_build_object('runtime_state', $4::jsonb)
-			WHERE id = $1
+			WHERE id = $1 AND `+liveApplicationOf("agents")+`
 			RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
 				COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
 		`, agentID, status, s.now().UTC(), string(stateJSON))
@@ -317,7 +321,7 @@ func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status strin
 		row = s.db.QueryRowContext(ctx, `
 			UPDATE agents
 			SET status = $2, last_seen_at = $3, updated_at = $3
-			WHERE id = $1
+			WHERE id = $1 AND `+liveApplicationOf("agents")+`
 			RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
 				COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
 		`, agentID, status, s.now().UTC())
@@ -358,7 +362,7 @@ func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.Pol
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT application_id, environment_id, COALESCE(policy_id, ''), COALESCE(policy_version, 0)
 		FROM agents
-		WHERE id = $1
+		WHERE id = $1 AND `+liveApplicationOf("agents")+`
 	`, agentID).Scan(&applicationID, &environmentID, &policyID, &policyVersion); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.PolicyVersion{}, control.ErrNotFound
@@ -400,7 +404,7 @@ func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.Pol
 
 func (s *Store) agentEnvironmentID(ctx context.Context, agentID string) (string, error) {
 	var environmentID string
-	if err := s.db.QueryRowContext(ctx, `SELECT environment_id FROM agents WHERE id = $1`, agentID).Scan(&environmentID); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT environment_id FROM agents WHERE id = $1 AND `+liveApplicationOf("agents"), agentID).Scan(&environmentID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", control.ErrNotFound
 		}

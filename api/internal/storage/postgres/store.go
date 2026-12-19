@@ -220,7 +220,7 @@ func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 		INSERT INTO applications (id, organization_id, name, description, secret_hash, secret_preview)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (id) DO NOTHING
-	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), secretPreview(defaultAppSecret)); err != nil {
+	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), control.SecretPreview(defaultAppSecret)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -342,13 +342,6 @@ func rowExists(ctx context.Context, q queryer, query string, args ...any) (bool,
 func hashSecret(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
-}
-
-func secretPreview(value string) string {
-	if len(value) <= 8 {
-		return value
-	}
-	return value[len(value)-8:]
 }
 
 func emptyMap(value map[string]any) map[string]any {
