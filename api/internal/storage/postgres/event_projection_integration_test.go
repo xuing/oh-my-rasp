@@ -140,10 +140,11 @@ func TestPostgresRedeliveryAfterALostAcknowledgementCountsOnce(t *testing.T) {
 	}
 }
 
-// A retraction names a generation. A worker that stalled on a retraction,
-// lost it to another replica and resumes after maintenance removed the
-// tombstone and the agent replayed the event's id retracts only the old
-// generation: the replayed event stays in analytics.
+// A retraction names a generation. A worker that claimed a retraction and
+// stalled before running it, while another replica took it over and ended it,
+// maintenance removed the tombstone and the agent replayed the event's id,
+// retracts only the old generation when it resumes: the replayed event stays
+// in analytics.
 func TestPostgresStaleRetractionCannotReachAReplayedEvent(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
@@ -164,17 +165,13 @@ func TestPostgresStaleRetractionCannotReachAReplayedEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reached, release := r.analytics.holdNextRetraction()
-	stale := inBackground(func() error {
-		finished, err := r.withAnalytics().ProcessEventRetractions(ctx, "stale", 10, time.Minute)
-		if finished != 0 {
-			t.Errorf("expected the stale worker to end nothing, ended %d", finished)
-		}
-		return err
-	})
-	<-reached
+	staleWorker := r.withAnalytics()
+	stale, err := staleWorker.claimEventRetractions(ctx, "worker:"+control.NewID("claim"), 10, time.Minute)
+	if err != nil || len(stale.retractions) != 1 || stale.retractions[0].Generation != first {
+		t.Fatalf("expected the stale worker to claim generation %d, got %+v (%v)", first, stale.retractions, err)
+	}
 	r.advance(t, time.Hour)
-	if finished, err := r.withAnalytics().ProcessEventRetractions(ctx, "takeover", 10, time.Minute); err != nil || finished != 1 {
+	if finished, err := r.withAnalytics().ProcessEventRetractions(ctx, "worker", 10, time.Minute); err != nil || finished != 1 {
 		t.Fatalf("expected the takeover to end the retraction, ended %d (%v)", finished, err)
 	}
 	request := control.MaintenanceCleanupRequest{Before: time.Now().Add(time.Hour), IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"}
@@ -189,9 +186,8 @@ func TestPostgresStaleRetractionCannotReachAReplayedEvent(t *testing.T) {
 	if replayed == first {
 		t.Fatal("expected the replay to be a new generation")
 	}
-	close(release)
-	if err := stale.wait(t); err != nil {
-		t.Fatalf("stale worker: %v", err)
+	if finished, err := staleWorker.runEventRetractions(ctx, stale); err != nil || finished != 0 {
+		t.Fatalf("expected the resumed stale worker to end nothing, ended %d (%v)", finished, err)
 	}
 	if live := r.analytics.liveGenerations(id); !slices.Equal(live, []int64{replayed}) {
 		t.Fatalf("expected the replayed generation %d alone in analytics, got %v", replayed, live)
