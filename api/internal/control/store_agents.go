@@ -1,11 +1,13 @@
 package control
 
 import (
+	"cmp"
 	"context"
-	"fmt"
-	"sort"
+	"maps"
 	"strings"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *MemoryStore) WithAgentOfflineTTL(ttl time.Duration) *MemoryStore {
@@ -17,96 +19,173 @@ func (s *MemoryStore) WithAgentOfflineTTL(ttl time.Duration) *MemoryStore {
 	return s
 }
 
-func EffectiveAgentStatus(status string, lastSeenAt time.Time, now time.Time, offlineTTL time.Duration) string {
-	if offlineTTL <= 0 {
-		offlineTTL = DefaultAgentOfflineTTL
-	}
-	normalized := strings.ToLower(strings.TrimSpace(status))
-	if normalized != "online" {
-		if normalized == "" {
-			return "offline"
-		}
-		return normalized
-	}
-	cutoff := now.UTC().Add(-offlineTTL)
-	if lastSeenAt.IsZero() || lastSeenAt.UTC().Before(cutoff) {
-		return "offline"
-	}
-	return "online"
-}
-
-func (s *MemoryStore) ListAgents(_ context.Context, queries ...AgentQuery) ([]Agent, error) {
-	query := first(queries)
+func (s *MemoryStore) ListAgents(_ context.Context, query AgentQuery) (AgentPage, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	now := s.now().UTC()
 	agents := make([]Agent, 0, len(s.agents))
 	for _, agent := range s.agents {
-		if !query.Scope.Matches(agent.ApplicationID, query.ApplicationID) {
+		if _, ok := s.applications[agent.ApplicationID]; ok {
+			agents = append(agents, agent)
+		}
+	}
+	return s.agentFleet().Page(agents, s.currentAssignments(), query)
+}
+
+func (s *MemoryStore) AgentStatusGroups(_ context.Context, scope tenancy.Scope) ([]AgentStatusGroup, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fleet := s.agentFleet()
+	groups := map[[3]string]*AgentStatusGroup{}
+	for _, agent := range s.agents {
+		if _, live := s.applications[agent.ApplicationID]; !live || !scope.Allows(agent.ApplicationID) {
 			continue
 		}
-		if query.EnvironmentID != "" && agent.EnvironmentID != query.EnvironmentID {
-			continue
+		status := AgentStatus(agent.Status, AgentConnectivity(agent.Status, agent.LastSeenAt, fleet.Now, fleet.OfflineTTL))
+		key := [3]string{agent.ApplicationID, agent.EnvironmentID, status}
+		if groups[key] == nil {
+			groups[key] = &AgentStatusGroup{ApplicationID: agent.ApplicationID, EnvironmentID: agent.EnvironmentID, Status: status}
 		}
-		agent.Status = EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL)
-		agent.RuntimeState = agent.RuntimeState.Clone()
-		agents = append(agents, agent)
+		groups[key].Agents++
+		if agent.LastSeenAt.After(groups[key].LastSeenAt) {
+			groups[key].LastSeenAt = agent.LastSeenAt
+		}
 	}
-	sort.Slice(agents, func(i, j int) bool { return agents[i].LastSeenAt.After(agents[j].LastSeenAt) })
-	return agents, nil
+	result := make([]AgentStatusGroup, 0, len(groups))
+	for _, group := range groups {
+		result = append(result, *group)
+	}
+	return result, nil
 }
 
-func (s *MemoryStore) UpdateAgentAlias(_ context.Context, actorID string, agentID string, alias string) (Agent, error) {
+func (s *MemoryStore) GetAgent(_ context.Context, agentID string) (AgentView, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	agent, ok := s.liveAgent(agentID)
+	if !ok {
+		return AgentView{}, ErrNotFound
+	}
+	return s.agentView(s.agentFleet(), s.currentAssignments(), agent)
+}
+
+// UpdateAgent resolves the changed agent before it stores the change or its
+// audit, so an inconsistent assignment leaves both unwritten, as the
+// database's rollback does.
+func (s *MemoryStore) UpdateAgent(_ context.Context, actorID string, agentID string, patch AgentPatch) (AgentView, error) {
+	patch = patch.Normalized()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	agent, ok := s.agents[agentID]
+	agent, ok := s.liveAgent(agentID)
 	if !ok {
-		return Agent{}, ErrNotFound
+		return AgentView{}, ErrNotFound
 	}
-	agent.Alias = strings.TrimSpace(alias)
+	details := map[string]any{}
+	if patch.Alias != nil {
+		agent.Alias = *patch.Alias
+		details["alias"] = agent.Alias
+	}
+	if patch.Ignored != nil {
+		switch {
+		case !*patch.Ignored:
+			agent.IgnoredAt = time.Time{}
+		case agent.IgnoredAt.IsZero():
+			agent.IgnoredAt = s.now().UTC()
+		}
+		details["ignored"] = *patch.Ignored
+	}
+	view, err := s.agentView(s.agentFleet(), s.currentAssignments(), agent)
+	if err != nil {
+		return AgentView{}, err
+	}
 	s.agents[agentID] = agent
-	s.audit(actorID, "agent.alias.update", agentID, map[string]any{"alias": agent.Alias})
-	return agent, nil
+	s.audit(actorID, "agent.update", agentID, details)
+	return view, nil
 }
 
-func (s *MemoryStore) SetAgentIgnored(_ context.Context, actorID string, agentID string, ignored bool) (Agent, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	agent, ok := s.agents[agentID]
-	if !ok {
-		return Agent{}, ErrNotFound
-	}
-	if ignored {
-		agent.IgnoredAt = s.now().UTC()
-	} else {
-		agent.IgnoredAt = time.Time{}
-	}
-	s.agents[agentID] = agent
-	s.audit(actorID, "agent.ignore.update", agentID, map[string]any{"ignored": ignored})
-	return agent, nil
-}
-
+// DeleteAgents deletes the agents that exist and reports their ids.
 func (s *MemoryStore) DeleteAgents(_ context.Context, actorID string, agentIDs []string) (AgentBatchOperationReport, error) {
 	ids := NormalizeAgentIDs(agentIDs)
 	if len(ids) == 0 {
-		return AgentBatchOperationReport{}, fmt.Errorf("%w: agent ids are required", ErrInvalid)
+		return AgentBatchOperationReport{}, InvalidField("/ids", FieldTooShort, "must name at least one agent")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	deleted := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if _, ok := s.agents[id]; !ok {
+		if _, ok := s.liveAgent(id); !ok {
 			continue
 		}
 		delete(s.agents, id)
 		s.forgetAgentInventory(id)
 		deleted = append(deleted, id)
+		// What the database does to rows that name the agent: dependencies stay
+		// without it, its baseline findings go.
+		for key, dependency := range s.dependencies {
+			if dependency.AgentID == id {
+				dependency.AgentID = ""
+				s.dependencies[key] = dependency
+			}
+		}
+		maps.DeleteFunc(s.baselineFindings, func(_ string, finding BaselineFinding) bool { return finding.AgentID == id })
 	}
-	if len(deleted) == 0 {
-		return AgentBatchOperationReport{}, ErrNotFound
+	if len(deleted) > 0 {
+		s.audit(actorID, "agent.delete", "agents", map[string]any{"ids": deleted, "count": len(deleted)})
 	}
-	s.audit(actorID, "agent.delete", "agents", map[string]any{"ids": deleted, "count": len(deleted)})
 	return AgentBatchOperationReport{IDs: deleted, Count: len(deleted)}, nil
+}
+
+// liveAgent returns an agent whose application has not been deleted.
+func (s *MemoryStore) liveAgent(agentID string) (Agent, bool) {
+	agent, ok := s.agents[agentID]
+	if !ok {
+		return Agent{}, false
+	}
+	if _, ok := s.applications[agent.ApplicationID]; !ok {
+		return Agent{}, false
+	}
+	return agent, true
+}
+
+// placed is liveAgent for the paths that act for the agent: an agent whose
+// environment is not one of its application's has no placement to act on.
+func (s *MemoryStore) placed(agentID string) (Agent, error) {
+	agent, ok := s.liveAgent(agentID)
+	if !ok {
+		return Agent{}, ErrAgentNotFound
+	}
+	return agent, s.checkPlacement(agent)
+}
+
+func (s *MemoryStore) checkPlacement(agent Agent) error {
+	if env, ok := s.environments[agent.EnvironmentID]; !ok || env.ApplicationID != agent.ApplicationID {
+		return ErrInconsistentPlacement
+	}
+	return nil
+}
+
+func (s *MemoryStore) agentFleet() AgentFleet {
+	return AgentFleet{Now: s.now().UTC(), OfflineTTL: s.agentOfflineTTL, MinimumVersion: MinimumAgentVersion(s.settings[AgentMinimumVersionKey])}
+}
+
+func (s *MemoryStore) agentView(fleet AgentFleet, current Assignments, agent Agent) (AgentView, error) {
+	effective, err := current.Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID)
+	if err != nil {
+		return AgentView{}, err
+	}
+	agent.Effective = effective
+	agent.RuntimeState = agent.RuntimeState.Clone()
+	return fleet.View(agent), nil
+}
+
+// RegisteredAgent is the agent a registration stores, in every store: the
+// members the registration states (environment, host name, runtime, version)
+// and what the server owns. Nothing else of the caller's value is kept, its
+// runtime state pointer least of all.
+func RegisteredAgent(appID string, input Agent, registeredAt time.Time) Agent {
+	return Agent{
+		ID: newID("agt"), ApplicationID: appID, EnvironmentID: input.EnvironmentID,
+		Hostname: input.Hostname, Version: input.Version, Runtime: cmp.Or(strings.TrimSpace(input.Runtime), DefaultAgentRuntime),
+		Status: "online", LastSeenAt: registeredAt, RegisteredAt: registeredAt,
+	}
 }
 
 // ValidateAgentRegistration checks what a registration must name before a
@@ -122,8 +201,7 @@ func ValidateAgentRegistration(input Agent) error {
 func (s *MemoryStore) RegisterAgent(_ context.Context, appID string, appSecret string, input Agent) (Agent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	app, ok := s.applications[appID]
-	if !ok || app.Secret != appSecret {
+	if app, ok := s.applications[appID]; !ok || app.Secret != appSecret {
 		return Agent{}, ErrUnauthorized
 	}
 	if err := ValidateAgentRegistration(input); err != nil {
@@ -133,26 +211,15 @@ func (s *MemoryStore) RegisterAgent(_ context.Context, appID string, appSecret s
 	if !ok || env.ApplicationID != appID {
 		return Agent{}, ErrNotFound
 	}
-	if env.PolicyID != "" && env.PolicyVersion > 0 {
-		input.PolicyID = env.PolicyID
-		input.PolicyVersion = env.PolicyVersion
-	} else if app.PolicyID != "" && app.PolicyVersion > 0 {
-		input.PolicyID = app.PolicyID
-		input.PolicyVersion = app.PolicyVersion
-	} else if s.organization.PolicyID != "" && s.organization.PolicyVersion > 0 {
-		input.PolicyID = s.organization.PolicyID
-		input.PolicyVersion = s.organization.PolicyVersion
+	agent := RegisteredAgent(appID, input, s.now())
+	effective, err := s.currentAssignments().Resolve(agent.ID, appID, env.ID)
+	if err != nil {
+		return Agent{}, err
 	}
-	if strings.TrimSpace(input.Runtime) == "" {
-		input.Runtime = "java"
-	}
-	input.ID = newID("agt")
-	input.ApplicationID = appID
-	input.Status = "online"
-	input.LastSeenAt = s.now()
-	s.agents[input.ID] = input
-	s.audit("agent", "agent.register", input.ID, map[string]any{"application_id": appID, "version": input.Version})
-	return input, nil
+	s.agents[agent.ID] = agent
+	agent.Effective = effective
+	s.audit("agent", "agent.register", agent.ID, map[string]any{"application_id": appID, "version": agent.Version})
+	return agent, nil
 }
 
 func (s *MemoryStore) AuthorizeAgent(_ context.Context, appID string, appSecret string, environmentID string, agentID string) error {
@@ -182,68 +249,64 @@ func (s *MemoryStore) AuthorizeAgent(_ context.Context, appID string, appSecret 
 		if environmentID != "" && agent.EnvironmentID != environmentID {
 			return ErrUnauthorized
 		}
+		return s.checkPlacement(agent)
 	}
 	return nil
 }
 
 func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status string, runtimeState ...*AgentRuntimeState) (Agent, error) {
+	status, err := CheckReportedStatus(status)
+	if err != nil {
+		return Agent{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	agent, ok := s.agents[agentID]
-	if !ok {
-		return Agent{}, ErrAgentNotFound
-	}
-	status = strings.ToLower(strings.TrimSpace(status))
-	if status == "" {
-		status = "online"
+	agent, err := s.placed(agentID)
+	if err != nil {
+		return Agent{}, err
 	}
 	agent.Status = status
-	agent.LastSeenAt = s.now()
+	// Reports carry nothing the server could order them by but the order they
+	// arrive in, which the lock fixes, so the latest arrival replaces status and
+	// state whole. Only the timestamp is held back, so that a clock that steps
+	// back cannot make an agent that just reported look as if it stopped.
+	agent.LastSeenAt = latest(agent.LastSeenAt, s.now())
 	if len(runtimeState) > 0 && runtimeState[0] != nil {
-		agent.RuntimeState = runtimeState[0].Clone()
+		agent.RuntimeState = runtimeState[0].Normalized()
 	}
 	s.agents[agentID] = agent
 	agent.RuntimeState = agent.RuntimeState.Clone()
-	return agent, nil
+	agent.Effective, err = s.currentAssignments().Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID)
+	return agent, err
 }
 
-func (s *MemoryStore) GetAgentPolicy(_ context.Context, agentID string) (PolicyVersion, error) {
+func (s *MemoryStore) GetAgentPolicy(_ context.Context, agentID string) (AgentPolicy, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	agent, ok := s.agents[agentID]
+	agent, err := s.placed(agentID)
+	if err != nil {
+		return AgentPolicy{}, err
+	}
+	document := AgentPolicy{Config: s.resolveApplicationConfigLocked(agent.ApplicationID, agent.EnvironmentID)}
+	effective, err := s.currentAssignments().Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID)
+	if err != nil || effective == nil {
+		return document, err
+	}
+	version, ok := s.storedVersion(effective.PolicyID, effective.Version)
 	if !ok {
-		return PolicyVersion{}, ErrNotFound
+		return AgentPolicy{}, ErrInconsistentAssignment
 	}
-	policyID := agent.PolicyID
-	policyVersion := agent.PolicyVersion
-	if policyID == "" && s.organization.PolicyID != "" {
-		policyID = s.organization.PolicyID
-		policyVersion = s.organization.PolicyVersion
-	}
-	if policyID != "" {
-		policy := s.policies[policyID]
-		for _, version := range policy.Versions {
-			if version.Version == policyVersion {
-				config := s.resolveApplicationConfigLocked(agent.ApplicationID, agent.EnvironmentID)
-				version.Config = &config
-				return version, nil
-			}
-		}
-		if policy.Active != nil {
-			version := *policy.Active
-			config := s.resolveApplicationConfigLocked(agent.ApplicationID, agent.EnvironmentID)
-			version.Config = &config
-			return version, nil
-		}
-	}
-	config := s.resolveApplicationConfigLocked(agent.ApplicationID, agent.EnvironmentID)
-	return PolicyVersion{Version: 0, Status: "empty", Rules: []Rule{}, Config: &config}, nil
+	document.PolicyID, document.Version, document.AssignedAt = effective.PolicyID, effective.Version, effective.AssignedAt
+	document.Rules, document.CreatedAt = CloneRules(version.Rules), version.CreatedAt
+	return document, nil
 }
 
-func NormalizeAgentQuery(query AgentQuery) AgentQuery {
-	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
-	query.EnvironmentID = strings.TrimSpace(query.EnvironmentID)
-	return query
+// latest is the later of two instants.
+func latest(a time.Time, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func NormalizeAgentIDs(ids []string) []string { return normalizedIDs(ids) }

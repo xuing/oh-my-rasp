@@ -18,6 +18,12 @@ var (
 	ErrInvalid            = errors.New("invalid")
 	ErrConflict           = errors.New("conflict")
 	ErrUnavailable        = errors.New("unavailable")
+	// ErrInconsistentPlacement reports an agent stored under an environment
+	// that belongs to another application, which nothing the agent can do
+	// repairs. It is a server failure: an agent that read it as "not found"
+	// would withdraw the policy it runs, and a state the operator has to
+	// repair is no withdrawal.
+	ErrInconsistentPlacement = fmt.Errorf("%w: the agent's environment does not belong to its application", ErrUnavailable)
 	// ErrNotImplemented answers an operation the contract declares but this
 	// build does not serve yet.
 	ErrNotImplemented = errors.New("not implemented")
@@ -115,5 +121,4 @@ var (
 	ErrEnvironmentNameTaken = ConflictError{Resource: "environment", Field: "/name", Message: "This application already has an environment with this name."}
 	ErrPolicyNameTaken      = ConflictError{Resource: "policy", Field: "/name", Message: "A policy with this name already exists."}
 	ErrUserEmailTaken       = ConflictError{Resource: "user", Field: "/email", Message: "A user with this email already exists."}
-	ErrPolicyVersionTaken   = ConflictError{Resource: "policy_version", Message: "Another change created a version of this policy at the same time. Try again."}
 )

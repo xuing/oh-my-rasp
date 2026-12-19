@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql/driver"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -84,68 +83,6 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 	}
 	if auditInserts != 0 {
 		t.Fatalf("expected 0 audit_logs inserts during batch ingest, got %d", auditInserts)
-	}
-}
-
-func TestPostgresHeartbeatRuntimeStateAndUnknownAgent404(t *testing.T) {
-	db := openLeaseCaptureDB(t)
-	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
-
-	var capturedHeartbeatStatus string
-	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
-		lower := strings.ToLower(query)
-		if strings.Contains(lower, "select secret_hash") {
-			return &sliceRows{
-				cols: []string{"secret_hash"},
-				rows: [][]driver.Value{{hashSecret("valid-secret")}},
-			}, nil
-		}
-		if strings.Contains(lower, "select application_id, environment_id from agents") {
-			// Unknown agent row missing -> ErrAgentNotFound.
-			return &sliceRows{cols: []string{"application_id", "environment_id"}}, nil
-		}
-		if strings.Contains(lower, "update agents") && strings.Contains(lower, "jsonb_build_object('runtime_state'") {
-			capturedHeartbeatStatus = args[1].Value.(string)
-			return &sliceRows{
-				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "policy_id", "policy_version", "ignored_at", "runtime_state"},
-				rows: [][]driver.Value{{
-					"agt_1", "app_default", "env_default", "host-1", "", "java", "1.0", capturedHeartbeatStatus, now, "pol_1", int64(2), nil, args[3].Value.(string),
-				}},
-			}, nil
-		}
-		return &sliceRows{cols: []string{"ok"}}, nil
-	}
-
-	store := NewStore(db, func() time.Time { return now })
-
-	// Valid app secret + unknown agent -> ErrAgentNotFound (404).
-	err := store.AuthorizeAgent(context.Background(), "app_default", "valid-secret", "", "agt_deleted")
-	if !errors.Is(err, control.ErrAgentNotFound) {
-		t.Fatalf("expected ErrAgentNotFound, got %v", err)
-	}
-	// Bad secret -> ErrUnauthorized (401).
-	err = store.AuthorizeAgent(context.Background(), "app_default", "bad-secret", "", "agt_deleted")
-	if !errors.Is(err, control.ErrUnauthorized) {
-		t.Fatalf("expected ErrUnauthorized for bad secret, got %v", err)
-	}
-
-	refused := true
-	misses := 2
-	agent, err := store.HeartbeatAgent(context.Background(), "agt_1", "  ONLINE ", &control.AgentRuntimeState{
-		Mode:                "block",
-		OutsideRequest:      "log",
-		ControlWriteRefused: &refused,
-		HookMissesCount:     &misses,
-		AgentLine:           "java21",
-	})
-	if err != nil {
-		t.Fatalf("HeartbeatAgent: %v", err)
-	}
-	if capturedHeartbeatStatus != "online" || agent.Status != "online" {
-		t.Fatalf("expected heartbeat status lowercased on write to \"online\", got db=%q agent=%q", capturedHeartbeatStatus, agent.Status)
-	}
-	if agent.RuntimeState == nil || agent.RuntimeState.OutsideRequest != "log" || agent.RuntimeState.ControlWriteRefused == nil || !*agent.RuntimeState.ControlWriteRefused || *agent.RuntimeState.HookMissesCount != 2 {
-		t.Fatalf("expected runtime_state parsed from JSONB labels, got %#v", agent.RuntimeState)
 	}
 }
 

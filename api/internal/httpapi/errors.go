@@ -52,8 +52,7 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 	if errors.As(err, &conflict) && conflict.Message != "" {
 		var fields []control.FieldError
 		if conflict.Field != "" {
-			fieldMessage := cmp.Or(conflict.FieldMessage, "is already in use")
-			fields = []control.FieldError{{Path: conflict.Field, Code: control.FieldConflict, Message: fieldMessage}}
+			fields = []control.FieldError{{Path: conflict.Field, Code: control.FieldConflict, Message: cmp.Or(conflict.FieldMessage, "is already in use")}}
 		}
 		writeErrorResponse(w, http.StatusConflict, "conflict", conflict.Message, fields)
 		return

@@ -1246,7 +1246,7 @@ type Agent struct {
 	PolicyStatus AgentPolicyStatus `json:"policy_status"`
 	RegisteredAt time.Time         `json:"registered_at"`
 
-	// ReportedStatus Status string from the daemon's last heartbeat, as sent
+	// ReportedStatus Status string from the daemon's last heartbeat, as sent; `online` when it sent an empty one
 	ReportedStatus *string `json:"reported_status,omitempty"`
 	Runtime        string  `json:"runtime"`
 
@@ -1284,7 +1284,9 @@ type AgentEnrollment struct {
 type AgentHeartbeat struct {
 	// RuntimeState As reported by the daemon in its last heartbeat.
 	RuntimeState *AgentRuntimeState `json:"runtime_state,omitempty"`
-	Status       string             `json:"status"`
+
+	// Status online, offline, degraded or disabled, in any ASCII letter case and with surrounding ASCII whitespace, kept as sent. An empty string reports online and is recorded as `online`.
+	Status string `json:"status"`
 }
 
 // AgentList defines model for AgentList.
@@ -1317,10 +1319,13 @@ type AgentPolicyDocument struct {
 	CanaryPercent int                `json:"canary_percent"`
 	Config        *ApplicationConfig `json:"config,omitempty"`
 	CreatedAt     time.Time          `json:"created_at"`
-	PublishedAt   *time.Time         `json:"published_at,omitempty"`
-	Rules         []Rule             `json:"rules"`
-	Status        string             `json:"status"`
-	Version       int                `json:"version"`
+
+	// PolicyId The policy the version belongs to; absent when nothing is assigned. The daemon records it as the installed policy.
+	PolicyId    *string    `json:"policy_id,omitempty"`
+	PublishedAt *time.Time `json:"published_at,omitempty"`
+	Rules       []Rule     `json:"rules"`
+	Status      string     `json:"status"`
+	Version     int        `json:"version"`
 }
 
 // AgentPolicyStatus in_sync / drift: the daemon's reported installed policy matches / differs from the effective one. refused: the daemon could not write the policy file. unknown: no report yet. unassigned: no effective policy.
@@ -2345,11 +2350,13 @@ type PolicyAssignmentPreview struct {
 // PolicyCreate defines model for PolicyCreate.
 type PolicyCreate struct {
 	// ApplicationId Omit for an organization-wide policy
-	ApplicationId *string      `json:"application_id,omitempty"`
-	Description   *string      `json:"description,omitempty"`
-	Name          PolicyName   `json:"name"`
-	Note          *string      `json:"note,omitempty"`
-	Rules         *[]RuleInput `json:"rules,omitempty"`
+	ApplicationId *string    `json:"application_id,omitempty"`
+	Description   *string    `json:"description,omitempty"`
+	Name          PolicyName `json:"name"`
+	Note          *string    `json:"note,omitempty"`
+
+	// Rules Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
+	Rules *[]RuleInput `json:"rules,omitempty"`
 }
 
 // PolicyList defines model for PolicyList.
@@ -2434,7 +2441,9 @@ type PolicyVersion struct {
 
 // PolicyVersionCreate defines model for PolicyVersionCreate.
 type PolicyVersionCreate struct {
-	Note  *string     `json:"note,omitempty"`
+	Note *string `json:"note,omitempty"`
+
+	// Rules Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
 	Rules []RuleInput `json:"rules"`
 }
 
@@ -2531,6 +2540,7 @@ type RuleInputAction string
 
 // RuleListInput defines model for RuleListInput.
 type RuleListInput struct {
+	// Rules Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
 	Rules []RuleInput `json:"rules"`
 }
 
@@ -8915,6 +8925,20 @@ func (response HeartbeatAgent500JSONResponse) VisitHeartbeatAgentResponse(w http
 	return err
 }
 
+type HeartbeatAgent503JSONResponse struct{ UnavailableJSONResponse }
+
+func (response HeartbeatAgent503JSONResponse) VisitHeartbeatAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetAgentPolicyRequestObject struct {
 	AgentID AgentID `json:"agentID"`
 	Params  GetAgentPolicyParams
@@ -9013,6 +9037,20 @@ func (response GetAgentPolicy500JSONResponse) VisitGetAgentPolicyResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAgentPolicy503JSONResponse struct{ UnavailableJSONResponse }
+
+func (response GetAgentPolicy503JSONResponse) VisitGetAgentPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }

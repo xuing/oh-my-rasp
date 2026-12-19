@@ -33,6 +33,8 @@ pub struct ObserveEventSink {
     pub store: Arc<EventStore>,
     pub wal_notify: Arc<tokio::sync::Notify>,
     pub next_seq: Arc<AtomicU64>,
+    /// The policy installed when an observation is recorded is the one it is uploaded under.
+    pub installed: Arc<crate::installed_policy::InstalledPolicy>,
 }
 
 pub(super) struct ObserveJob {
@@ -502,6 +504,7 @@ impl DecisionBroker {
             client_event_id,
             received_at: scored_at.clone(),
             raw: raw_event.clone(),
+            policy: sink.installed.current(),
         };
         // Serialize publication + final generation check, and offload blocking WAL fsync onto
         // Tokio's blocking pool so async broker handlers (/challenge, /evaluate) are never stalled.

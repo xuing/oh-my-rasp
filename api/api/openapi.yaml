@@ -723,6 +723,8 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         '500':
           $ref: "#/components/responses/InternalError"
+        '503':
+          $ref: "#/components/responses/Unavailable"
   "/api/v1/agents/{agentID}/policy":
     get:
       operationId: getAgentPolicy
@@ -739,7 +741,7 @@ paths:
         schema: {type: string}
       responses:
         '200':
-          description: Active or canary policy for the Agent.
+          description: "The policy version the Agent's effective assignment selects, or `status: empty` with version 0 when nothing is assigned."
           content:
             application/json:
               schema:
@@ -754,6 +756,8 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         '500':
           $ref: "#/components/responses/InternalError"
+        '503':
+          $ref: "#/components/responses/Unavailable"
   /api/v1/policies:
     get:
       operationId: listPolicies
@@ -833,10 +837,10 @@ paths:
     post:
       operationId: restorePolicyDefaults
       tags: [policies]
-      description: "Creates a version holding the default rules, or returns the latest version with 200 if it already does."
+      description: "Creates a version holding the default rules, or returns the newest existing version whose stored rules are the defaults, whichever version that is, with 200."
       responses:
         '200':
-          description: Latest version already holds the defaults
+          description: An existing version already holds the defaults
           content:
             application/json:
               schema:
@@ -865,9 +869,14 @@ paths:
     post:
       operationId: createPolicyVersion
       tags: [policies]
-      description: "Versions are immutable. Rules identical to the latest version (after normalization, before ids are minted) return that version\
-        \ with 200 instead of creating one.\n The rules' encoded size is limited to 512 KiB, so the daemon's control file stays under its 1 MiB\
-        \ limit."
+      description: "Versions are immutable. Rules identical to those of any existing version, compared as stored (after normalization, with ids\
+        \ minted), return the newest such version with 200 instead of creating one.\n The rules' size is limited twice, measured as stored: their\
+        \ JSON encoding is at most 512 KiB, and what they cost in the daemon's control file is at most 1 MiB less 34 KiB. The daemon installs a\
+        \ policy by writing it into that file as a JSON string, so each quote and backslash of the policy costs one byte more there, and the\
+        \ agents ignore a file over 1 MiB. The 34 KiB is kept for what the daemon writes around the policy on a fully configured host and for\
+        \ the document around the rules. Rules over either limit are refused with `too_long` at `/rules`, so that a version this API accepts\
+        \ is one every daemon can install. Application settings beyond the defaults are not counted: a daemon whose control file would still\
+        \ not fit keeps the document it has and reports it."
       requestBody:
         required: true
         content:
@@ -876,7 +885,7 @@ paths:
               $ref: "#/components/schemas/PolicyVersionCreate"
       responses:
         '200':
-          description: Identical to the latest version; nothing created
+          description: Identical to an existing version; nothing created
           content:
             application/json:
               schema:
@@ -934,8 +943,8 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         '500':
           $ref: "#/components/responses/InternalError"
-      description: "Checks rules without saving them, including the encoded-size limit. The rules' encoded size is limited to 512 KiB, so the\
-        \ daemon's control file stays under its 1 MiB limit."
+      description: "Checks rules without saving them, including both size limits of a policy version: the JSON encoding at most 512 KiB, and the\
+        \ cost in the daemon's control file (where each quote and backslash counts twice) at most 1 MiB less 34 KiB. See createPolicyVersion."
   /api/v1/policies/test:
     post:
       operationId: testPolicyRule
@@ -2618,7 +2627,7 @@ components:
       name: version
       in: path
       required: true
-      schema: {type: integer, minimum: 1}
+      schema: {type: integer, minimum: 1, maximum: 2147483647}
     EnvID:
       name: envID
       in: path
@@ -2899,7 +2908,7 @@ components:
           $ref: "#/components/schemas/AgentRuntimeState"
         reported_status:
           type: string
-          description: "Status string from the daemon's last heartbeat, as sent"
+          description: "Status string from the daemon's last heartbeat, as sent; `online` when it sent an empty one"
     AgentRuntimeState:
       type: object
       description: As reported by the daemon in its last heartbeat.
@@ -2926,7 +2935,9 @@ components:
       type: object
       required: [status]
       properties:
-        status: {type: string}
+        status:
+          type: string
+          description: "online, offline, degraded or disabled, in any ASCII letter case and with surrounding ASCII whitespace, kept as sent. An empty string reports online and is recorded as `online`."
         runtime_state:
           $ref: "#/components/schemas/AgentRuntimeState"
     PolicyAlgorithmCatalog:
@@ -2997,6 +3008,7 @@ components:
           type: array
           minItems: 1
           maxItems: 500
+          description: "Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits."
           items:
             $ref: "#/components/schemas/RuleInput"
     RuleInput:
@@ -3602,6 +3614,7 @@ components:
       type: object
       required: [version, status, rules, canary_percent, created_at]
       properties:
+        policy_id: {type: string, description: "The policy the version belongs to; absent when nothing is assigned. The daemon records it as the installed policy."}
         version: {type: integer}
         status: {type: string}
         rules:
@@ -4205,6 +4218,7 @@ components:
           type: array
           minItems: 1
           maxItems: 500
+          description: "Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits."
           items:
             $ref: "#/components/schemas/RuleInput"
         note: {type: string, maxLength: 200}
@@ -4224,6 +4238,7 @@ components:
           type: array
           minItems: 1
           maxItems: 500
+          description: "Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits."
           items:
             $ref: "#/components/schemas/RuleInput"
         note: {type: string, maxLength: 200}
@@ -4635,7 +4650,7 @@ components:
           type: string
           enum: [assign, restore, unassign]
         policy_id: {type: string}
-        version: {type: integer, minimum: 1}
+        version: {type: integer, minimum: 1, maximum: 2147483647}
         canary_percent: {type: integer, minimum: 1, maximum: 100}
         assignment_id: {type: string}
     SecretRotation:

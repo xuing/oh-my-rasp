@@ -5,17 +5,36 @@ import (
 	"database/sql"
 	"fmt"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
 
-// pending starts work that is expected to wait on a row lock and reports its
-// outcome on the returned channel.
+// pending starts work that is expected to wait on a lock and reports its
+// error on the returned channel.
 func pending(work func() error) chan error {
 	done := make(chan error, 1)
 	go func() { done <- work() }()
 	return done
 }
+
+// pendingValue is pending for work that also returns a value.
+func pendingValue[T any](work func() (T, error)) chan outcome[T] {
+	done := make(chan outcome[T], 1)
+	go func() {
+		value, err := work()
+		done <- outcome[T]{value, err}
+	}()
+	return done
+}
+
+type outcome[T any] struct {
+	value T
+	err   error
+}
+
+// String is the outcome's error, which is what a failure reports.
+func (o outcome[T]) String() string { return fmt.Sprint(o.err) }
 
 // worker is the store on a connection of its own, so that a wait Postgres
 // reports can be attributed to the work this store runs and to nothing else.
@@ -45,7 +64,7 @@ func newWorker(t *testing.T, store *Store) worker {
 	return w
 }
 
-// heldLock is an open transaction holding a lock the test took, with the
+// heldLock is an open transaction holding locks the test took, with the
 // backend id other sessions' waits are attributed to.
 type heldLock struct {
 	tx  *sql.Tx
@@ -63,10 +82,25 @@ func beginLocked(t *testing.T, store *Store, lock string, args ...any) heldLock 
 	if err := tx.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&held.pid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(t.Context(), lock, args...); err != nil {
-		t.Fatalf("take lock: %v", err)
-	}
+	held.exec(t, lock, args...)
 	return held
+}
+
+// exec runs a statement inside the holder's transaction, so its locks and
+// its uncommitted changes are held with the rest.
+func (h heldLock) exec(t *testing.T, statement string, args ...any) {
+	t.Helper()
+	if _, err := h.tx.ExecContext(t.Context(), statement, args...); err != nil {
+		t.Fatalf("hold %q: %v", statement, err)
+	}
+}
+
+// release commits what the holder did and lets the waiters go on.
+func (h heldLock) release(t *testing.T) {
+	t.Helper()
+	if err := h.tx.Commit(); err != nil {
+		t.Fatalf("release: %v", err)
+	}
 }
 
 // requireBlocked waits until Postgres itself reports the worker's own backend
@@ -76,12 +110,12 @@ func beginLocked(t *testing.T, store *Store, lock string, args ...any) heldLock 
 // the worker counts as blocked by the holder when the holder is anywhere in its
 // chain of blockers. Its monitoring queries are bounded, so a stalled one fails
 // the test instead of hanging it.
-func requireBlocked(t *testing.T, store *Store, what string, holder heldLock, w worker, done chan error) {
+func requireBlocked[R any](t *testing.T, store *Store, what string, holder heldLock, w worker, done chan R) {
 	t.Helper()
 	requireBlockedWithin(t, 10*time.Second, store, what, holder, w, done)
 }
 
-func requireBlockedWithin(t testing.TB, within time.Duration, store *Store, what string, holder heldLock, w worker, done chan error) {
+func requireBlockedWithin[R any](t testing.TB, within time.Duration, store *Store, what string, holder heldLock, w worker, done chan R) {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	for {
@@ -102,8 +136,8 @@ func requireBlockedWithin(t testing.TB, within time.Duration, store *Store, what
 			break
 		}
 		select {
-		case err := <-done:
-			t.Fatalf("%s must wait for the lock, but finished with %v", what, err)
+		case got := <-done:
+			t.Fatalf("%s must wait for the lock, but finished with %v", what, got)
 		case <-time.After(10 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
@@ -111,20 +145,35 @@ func requireBlockedWithin(t testing.TB, within time.Duration, store *Store, what
 		}
 	}
 	select {
-	case err := <-done:
-		t.Fatalf("%s must wait for the lock, but finished with %v", what, err)
+	case got := <-done:
+		t.Fatalf("%s must wait for the lock, but finished with %v", what, got)
 	default:
 	}
 }
 
-func requireFinished(t *testing.T, what string, done chan error) error {
+// requireWaitingIn checks the statement the worker's backend is waiting in,
+// so a wait on some other lock, a foreign key check's for one, cannot pass
+// for the lock the test is about.
+func requireWaitingIn(t *testing.T, store *Store, what string, w worker, statement string) {
+	t.Helper()
+	var query, waitType string
+	if err := store.db.QueryRowContext(t.Context(), `SELECT query, COALESCE(wait_event_type, '') FROM pg_stat_activity WHERE pid = $1`, w.pid).Scan(&query, &waitType); err != nil {
+		t.Fatalf("%s: read backend %d: %v", what, w.pid, err)
+	}
+	if waitType != "Lock" || !strings.Contains(strings.Join(strings.Fields(query), " "), statement) {
+		t.Fatalf("%s must wait in %q, waits (%s) in %q", what, statement, waitType, query)
+	}
+}
+
+func requireFinished[R any](t *testing.T, what string, done chan R) R {
 	t.Helper()
 	select {
-	case err := <-done:
-		return err
+	case got := <-done:
+		return got
 	case <-time.After(10 * time.Second):
 		t.Fatalf("%s never finished after the lock was released", what)
-		return nil
+		var none R
+		return none
 	}
 }
 

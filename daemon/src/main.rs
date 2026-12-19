@@ -23,6 +23,8 @@ mod contract_tests;
 mod control;
 mod decision;
 mod declarative;
+mod identity_store;
+mod installed_policy;
 mod model;
 mod outbox;
 mod store;
@@ -42,6 +44,8 @@ use crate::cloud::CloudClient;
 use crate::config::Config;
 use crate::console::AppState;
 use crate::control::Controller;
+use crate::identity_store::{Deployment, identity_path};
+use crate::installed_policy::InstalledPolicy;
 use crate::model::{AgentEvent, EventClass, HookMiss};
 use crate::outbox::{Outbox, WalRecord};
 use crate::store::{DiagnosticOutcome, EventStore};
@@ -117,9 +121,31 @@ async fn main() -> Result<()> {
             sock_path.display()
         );
     }
+    // Cloud uplink (optional). Standalone when not usable.
+    let client = if config.cloud.usable() {
+        Some(Arc::new(CloudClient::new(config.cloud.clone())?))
+    } else {
+        if config.cloud.enabled {
+            tracing::warn!("cloud enabled but identity incomplete; running standalone");
+        } else {
+            tracing::info!("cloud uplink disabled; running standalone");
+        }
+        None
+    };
+    // Which policy the control file holds and whether this deployment installed it, settled
+    // before anything acts on the file or stamps an event.
+    let installed = Arc::new(match &client {
+        Some(client) => InstalledPolicy::recover(
+            &identity_path(&config.buffer.dir),
+            Deployment::of(client.base_url(), &config.cloud),
+            controller.snapshot().policy.as_deref(),
+            true,
+        ),
+        None => InstalledPolicy::standalone(),
+    });
     // Restore any previously saved trusted cloud overlay before publishing the initial
     // control projection so daemon restarts keep cloud semantic settings while offline.
-    decision_broker.restore_saved_cloud_policy(controller.snapshot().policy.as_deref());
+    restore_cloud_overlay(&decision_broker, &installed, &controller);
     let decision_bootstrap_cleanup = if decision_broker.evaluate_endpoint().is_some()
         || decision_broker.evaluate_unix_socket().is_some()
     {
@@ -177,19 +203,8 @@ async fn main() -> Result<()> {
         store: store.clone(),
         wal_notify: wal_notify.clone(),
         next_seq: shared_event_seq.clone(),
+        installed: installed.clone(),
     });
-
-    // Cloud uplink (optional). Standalone when not usable.
-    let client = if config.cloud.usable() {
-        Some(Arc::new(CloudClient::new(config.cloud.clone())?))
-    } else {
-        if config.cloud.enabled {
-            tracing::warn!("cloud enabled but identity incomplete; running standalone");
-        } else {
-            tracing::info!("cloud uplink disabled; running standalone");
-        }
-        None
-    };
 
     // Two-phase shutdown fan-out:
     //   1. `ingest_shutdown` stops the console servers and Task 1 (Tailer + WAL Writer).
@@ -204,6 +219,7 @@ async fn main() -> Result<()> {
         config.cloud.clone(),
         config.buffer.dir.clone(),
         client,
+        installed.clone(),
         Some(controller.clone()),
         Some(store.clone()),
         outbox.clone(),
@@ -224,6 +240,7 @@ async fn main() -> Result<()> {
     let notify_for_tail = wal_notify.clone();
     let hostname = config.cloud.hostname.clone();
     let seq_for_tail = shared_event_seq.clone();
+    let installed_for_tail = installed.clone();
     let spool_cfg = config.spool.clone();
     let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
     let tail_shutdown = ingest_shutdown_rx.clone();
@@ -237,6 +254,7 @@ async fn main() -> Result<()> {
                 &store_for_tail,
                 &outbox_for_tail,
                 &notify_for_tail,
+                &installed_for_tail,
                 Some(&diag_tx),
             )
         })
@@ -458,11 +476,22 @@ fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::Jo
     (tx, join)
 }
 
+/// Restores the decision-model overlay of the cloud policy saved in the control file, unless
+/// another deployment installed that policy: its settings are not this deployment's.
+fn restore_cloud_overlay(
+    broker: &decision::DecisionBroker,
+    installed: &InstalledPolicy,
+    controller: &Controller,
+) {
+    broker.restore_saved_cloud_policy(installed.vouched(controller.snapshot().policy.as_deref()));
+}
+
 /// Process one tailer batch: parse lines, stage detections and each *new*
 /// deduplicated `HookMiss` (bounded to 64/host) into the durable WAL *before*
 /// mutating [`EventStore`], commit to WAL, update local state, and notify the
 /// HTTP shipper. Returns `false` if WAL persistence fails so the tailer defers
 /// `spool.cursor.json` and retries cleanly.
+#[allow(clippy::too_many_arguments)]
 fn ingest_tail_lines(
     lines: &[tailer::TailLine],
     hostname: &str,
@@ -470,9 +499,13 @@ fn ingest_tail_lines(
     store: &EventStore,
     outbox: &Outbox,
     wal_notify: &Notify,
+    installed: &InstalledPolicy,
     diag_tx: Option<&mpsc::Sender<DiagnosticNotice>>,
 ) -> bool {
     let received_at = now_rfc3339();
+    // The policy these events are received under stays with them in the WAL, however long they
+    // wait there and whatever is installed when they are uploaded.
+    let policy = installed.current();
     let mut parsed = Vec::with_capacity(lines.len());
     let mut wal_batch = Vec::new();
     let mut batch_new_misses: Vec<HookMiss> = Vec::new();
@@ -489,6 +522,7 @@ fn ingest_tail_lines(
                         ),
                         received_at: event.received_at.clone(),
                         raw: event.raw.clone(),
+                        policy: policy.clone(),
                     });
                 }
                 EventClass::Diagnostic => {
@@ -505,6 +539,7 @@ fn ingest_tail_lines(
                             ),
                             received_at: event.received_at.clone(),
                             raw: event.raw.clone(),
+                            policy: policy.clone(),
                         });
                     }
                 }
@@ -767,6 +802,7 @@ mod tests {
             cloud_cfg,
             buf_dir.clone(),
             Some(client),
+            Arc::new(InstalledPolicy::standalone()),
             None,
             None,
             outbox.clone(),
@@ -809,6 +845,7 @@ mod tests {
                             ),
                             received_at: ev.received_at,
                             raw: ev.raw,
+                            policy: None,
                         })
                     })
                     .collect();
@@ -909,7 +946,14 @@ mod tests {
         ];
 
         assert!(ingest_tail_lines(
-            &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &batch,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
 
         // 1 detection + 2 distinct new HookMiss = 3 WAL records.
@@ -930,7 +974,14 @@ mod tests {
             r#"{"kind":"diagnostic","diagnostic":"hook_miss","unit":"U1","class":"a.C1","reason":"no_agent_call","code_source":"x.jar"}"#.into(),
         )];
         assert!(ingest_tail_lines(
-            &dup_batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &dup_batch,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
         assert_eq!(outbox.stats().pending, 3);
 
@@ -946,7 +997,14 @@ mod tests {
             })
             .collect();
         assert!(ingest_tail_lines(
-            &many, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &many,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
         assert_eq!(store.stats().hook_misses.len(), 64);
         assert_eq!(
@@ -991,7 +1049,14 @@ mod tests {
         ];
 
         assert!(ingest_tail_lines(
-            &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &batch,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
 
         // Only the 1 detection enters the WAL outbox (never rule_timing or hook_latency).
@@ -1034,7 +1099,14 @@ mod tests {
             let next_seq = std::sync::atomic::AtomicU64::new(1);
             let batch = vec![mk_line(0, "a.One"), mk_line(200, "a.Two")];
             assert!(ingest_tail_lines(
-                &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+                &batch,
+                "host-1",
+                &next_seq,
+                &store,
+                &outbox,
+                &notify,
+                &InstalledPolicy::standalone(),
+                None,
             ));
             assert_eq!(outbox.stats().pending, 2);
             // Simulate uploading & acking both before restart.
@@ -1063,7 +1135,14 @@ mod tests {
                 mk_line(800, "a.Three"),
             ];
             assert!(ingest_tail_lines(
-                &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+                &batch,
+                "host-1",
+                &next_seq,
+                &store,
+                &outbox,
+                &notify,
+                &InstalledPolicy::standalone(),
+                None,
             ));
             assert_eq!(
                 outbox.stats().pending,
@@ -1074,5 +1153,52 @@ mod tests {
             assert_eq!(pending[0].record.raw["class"], "a.Three");
             assert_eq!(store.stats().hook_misses.len(), 3);
         }
+    }
+
+    #[test]
+    fn a_cloud_overlay_that_another_deployment_installed_is_not_restored() {
+        use crate::identity_store::PolicyRef;
+
+        let dir = tempfile::tempdir().unwrap();
+        let identity_path = identity_path(dir.path());
+        let deployment = |app: &str| Deployment {
+            backend_url: "http://cp".into(),
+            app_id: app.into(),
+            environment_id: "env".into(),
+        };
+        let enabling = serde_json::json!({
+            "policy_id": "pol_dm",
+            "version": 1,
+            "config": { "decision_model": { "enabled": true, "provider": "jev" } },
+        })
+        .to_string();
+        let controller = Controller::load_or_init_with_mode(
+            &dir.path().join("control.json"),
+            crate::control::Mode::Monitor,
+            0o600,
+        )
+        .unwrap();
+        let ours = InstalledPolicy::recover(&identity_path, deployment("app_a"), None, true);
+        ours.install(&controller, Some(enabling), &PolicyRef::default())
+            .unwrap();
+
+        let restart = |app: &str| {
+            let broker = decision::DecisionBroker::disabled();
+            broker.set_bound_addr("127.0.0.1:19801".parse().unwrap());
+            let installed = InstalledPolicy::recover(
+                &identity_path,
+                deployment(app),
+                controller.snapshot().policy.as_deref(),
+                true,
+            );
+            restore_cloud_overlay(&broker, &installed, &controller);
+            broker.agent_control()
+        };
+        assert!(restart("app_a").expect("the overlay is restored").enabled);
+        assert_eq!(
+            restart("app_b"),
+            None,
+            "another deployment's settings must not shape this one"
+        );
     }
 }

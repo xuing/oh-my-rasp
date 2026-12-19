@@ -31,7 +31,7 @@ func TestAgentRegistrationHeartbeatAndPolicyPull(t *testing.T) {
 		Severity:   "high",
 		Expression: "' OR '1'='1",
 	}})
-	client.rollout(t, policyID, control.PolicyRollout{Version: 1, CanaryPercent: 25})
+	client.assign(t, organizationScope, policyID, 1)
 
 	agentID := client.registerAgent(t, appAuth, envID, "payments-1")
 	heartbeat := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/"+agentID+"/heartbeat", appAuth, map[string]any{
@@ -141,38 +141,40 @@ func TestPolicyAlgorithmCatalogListsDetectors(t *testing.T) {
 	}
 }
 
-func TestPolicyRollbackUpdatesAgentAssignmentAndPolicyPull(t *testing.T) {
+func TestRestoringAnAssignmentChangesWhatAgentsPull(t *testing.T) {
 	client := newTestClient(t)
-	app, envID := client.createApplication(t, "Rollback API")
+	token := client.login(t)
+	app, envID := client.createApplication(t, "Restore API")
 	appAuth := appHeaders(app.ID, app.Secret)
-	policyID := client.createPolicy(t, "Rollback Policy",
+	policyID := client.createPolicy(t, "Restore Policy",
 		[]control.Rule{{Name: "Block SQL", Hook: "sql", Action: "block", Expression: "' OR '1'='1"}},
 		[]control.Rule{{Name: "Log command", Hook: "command", Action: "log", Expression: "Runtime.exec"}},
 	)
-	client.rollout(t, policyID, control.PolicyRollout{Version: 1, CanaryPercent: 100})
-	agentID := client.registerAgent(t, appAuth, envID, "rollback-1")
-
-	client.rollout(t, policyID, control.PolicyRollout{Version: 2, CanaryPercent: 100})
-	pulledV2 := client.requestWithHeaders(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", appAuth, nil)
-	if pulledV2["version"].(float64) != 2 {
-		t.Fatalf("expected policy version 2 before rollback, got %#v", pulledV2)
+	first := client.assign(t, organizationScope, policyID, 1)
+	agentID := client.registerAgent(t, appAuth, envID, "restore-1")
+	client.assign(t, organizationScope, policyID, 2)
+	if pulled := client.requestWithHeaders(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", appAuth, nil); pulled["version"].(float64) != 2 {
+		t.Fatalf("expected policy version 2 before the restore, got %#v", pulled)
 	}
 
-	rolledBack, err := client.store.RollbackPolicy(t.Context(), testAdminID, policyID)
-	if err != nil || rolledBack.Active == nil || rolledBack.Active.Version != 1 || rolledBack.Active.CanaryPercent != 100 {
-		t.Fatalf("expected rollback to activate v1 at 100%%, got %#v (%v)", rolledBack.Active, err)
+	revision := client.request(t, http.MethodGet, "/api/v1/policy-assignments", token, nil)["revision"]
+	restored := client.request(t, http.MethodPost, "/api/v1/policy-assignments", token, map[string]any{
+		"scope": map[string]any{"kind": "organization"}, "action": "restore", "assignment_id": first.ID, "expected_revision": revision,
+	})
+	if restored["restored_from"] != first.ID || restored["target"].(map[string]any)["version"].(float64) != 1 {
+		t.Fatalf("expected the restore to assign version 1 again, got %#v", restored)
 	}
-	pulledV1 := client.requestWithHeaders(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", appAuth, nil)
-	if pulledV1["version"].(float64) != 1 {
-		t.Fatalf("expected policy version 1 after rollback, got %#v", pulledV1)
+	if pulled := client.requestWithHeaders(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", appAuth, nil); pulled["version"].(float64) != 1 || pulled["policy_id"] != policyID {
+		t.Fatalf("expected policy version 1 after the restore, got %#v", pulled)
 	}
-	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: app.ID})
-	if err != nil || len(agents) != 1 || agents[0].ID != agentID || agents[0].PolicyVersion != 1 {
-		t.Fatalf("expected Agent %s to record the rolled back policy version, got %#v (%v)", agentID, agents, err)
+	agent := client.request(t, http.MethodGet, "/api/v1/agents/"+agentID, token, nil)
+	effective := agent["effective_policy"].(map[string]any)
+	if effective["version"].(float64) != 1 || effective["assignment_id"] != restored["id"] || effective["rollout"] != "full" || effective["scope_kind"] != "organization" {
+		t.Fatalf("expected the agent view to carry the restored assignment, got %#v", effective)
 	}
 }
 
-func TestPolicyRolloutCanBeScopedToApplication(t *testing.T) {
+func TestApplicationAssignmentReachesOnlyItsAgents(t *testing.T) {
 	client := newTestClient(t)
 	appA, envAID := client.createApplication(t, "Scoped Payments API")
 	appAAuth := appHeaders(appA.ID, appA.Secret)
@@ -182,7 +184,7 @@ func TestPolicyRolloutCanBeScopedToApplication(t *testing.T) {
 	agentBID := client.registerAgent(t, appBAuth, envBID, "admin-scoped-1")
 
 	policyID := client.createPolicy(t, "Scoped Policy", []control.Rule{{Name: "Block SQL", Hook: "sql", Action: "block", Expression: "' OR '1'='1"}})
-	client.rollout(t, policyID, control.PolicyRollout{Version: 1, CanaryPercent: 100, ApplicationID: appA.ID})
+	client.assign(t, applicationScope(appA.ID), policyID, 1)
 
 	pulledA := client.requestWithHeaders(t, http.MethodGet, "/api/v1/agents/"+agentAID+"/policy", appAAuth, nil)
 	if pulledA["version"].(float64) != 1 {
@@ -205,7 +207,7 @@ func TestMetricsExposeOperationalSignals(t *testing.T) {
 	app, envID := client.createApplication(t, "Metrics API")
 	appAuth := appHeaders(app.ID, app.Secret)
 	policyID := client.createPolicy(t, "Metrics Policy", []control.Rule{{Name: "Block SQL", Hook: "sql", Action: "block", Expression: "' OR '1'='1"}})
-	client.rollout(t, policyID, control.PolicyRollout{Version: 1, CanaryPercent: 100})
+	client.assign(t, organizationScope, policyID, 1)
 	agent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", appAuth, map[string]any{
 		"environment_id": envID,
 		"hostname":       "metrics-1",
@@ -719,29 +721,40 @@ func (c *testClient) registerAgent(t *testing.T, headers map[string]string, envI
 	return stringValue(t, agent, "id")
 }
 
-// createPolicy stores an organization policy with one draft version per rule
-// set and returns its id.
+// createPolicy stores an organization policy with one version per rule set
+// and returns its id.
 func (c *testClient) createPolicy(t *testing.T, name string, versions ...[]control.Rule) string {
 	t.Helper()
-	policy, err := c.store.CreatePolicy(t.Context(), testAdminID, control.PolicySet{Name: name})
+	policy, err := c.store.CreatePolicy(t.Context(), testAdminID, control.PolicyDraft{Name: name, Rules: versions[0]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rules := range versions {
-		if _, err := c.store.AddPolicyVersion(t.Context(), testAdminID, policy.ID, rules); err != nil {
+	for _, rules := range versions[1:] {
+		if _, _, err := c.store.CreatePolicyVersion(t.Context(), testAdminID, policy.ID, rules, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return policy.ID
 }
 
-func (c *testClient) rollout(t *testing.T, policyID string, rollout control.PolicyRollout) control.PolicySet {
+var organizationScope = control.PolicyScope{Kind: control.ScopeOrganization}
+
+func applicationScope(appID string) control.PolicyScope {
+	return control.PolicyScope{Kind: control.ScopeApplication, ApplicationID: appID}
+}
+
+// assign assigns a policy version to every agent of the scope.
+func (c *testClient) assign(t *testing.T, scope control.PolicyScope, policyID string, version int) control.PolicyAssignment {
 	t.Helper()
-	policy, err := c.store.RolloutPolicy(t.Context(), testAdminID, policyID, rollout)
+	list, err := c.store.ListPolicyAssignments(t.Context(), control.AssignmentQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return policy
+	row, err := c.store.ChangePolicyAssignment(t.Context(), testAdminID, control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: new(policyID), Version: &version}, list.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
 }
 
 func (c *testClient) createAlertRule(t *testing.T, rule control.AlertRule) string {

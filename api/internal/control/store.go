@@ -25,23 +25,26 @@ type Store interface {
 	CreateEnvironment(ctx context.Context, actorID string, appID string, input Environment) (Environment, error)
 	UpdateEnvironment(ctx context.Context, actorID string, appID string, envID string, patch EnvironmentPatch) (Environment, error)
 	DeleteEnvironment(ctx context.Context, actorID string, appID string, envID string) error
-	ListAgents(ctx context.Context, queries ...AgentQuery) ([]Agent, error)
-	UpdateAgentAlias(ctx context.Context, actorID string, agentID string, alias string) (Agent, error)
-	SetAgentIgnored(ctx context.Context, actorID string, agentID string, ignored bool) (Agent, error)
+	ListAgents(ctx context.Context, query AgentQuery) (AgentPage, error)
+	GetAgent(ctx context.Context, agentID string) (AgentView, error)
+	AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]AgentStatusGroup, error)
+	UpdateAgent(ctx context.Context, actorID string, agentID string, patch AgentPatch) (AgentView, error)
 	DeleteAgents(ctx context.Context, actorID string, agentIDs []string) (AgentBatchOperationReport, error)
 	RegisterAgent(ctx context.Context, appID string, appSecret string, input Agent) (Agent, error)
 	AuthorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) error
 	HeartbeatAgent(ctx context.Context, agentID string, status string, runtimeState ...*AgentRuntimeState) (Agent, error)
-	GetAgentPolicy(ctx context.Context, agentID string) (PolicyVersion, error)
-	ListPolicies(ctx context.Context) ([]PolicySet, error)
-	CreatePolicy(ctx context.Context, actorID string, input PolicySet) (PolicySet, error)
-	AddPolicyVersion(ctx context.Context, actorID string, policyID string, rules []Rule) (PolicySet, error)
-	UpdatePolicyVersionRules(ctx context.Context, actorID string, policyID string, version int, rules []Rule) (PolicySet, error)
-	RestoreDefaultPolicy(ctx context.Context, actorID string, policyID string) (PolicySet, error)
-	ValidateRules(ctx context.Context, rules []Rule) RuleValidation
-	TestRule(ctx context.Context, rule Rule, event SecurityEvent) RuleTestResult
-	RolloutPolicy(ctx context.Context, actorID string, policyID string, rollout PolicyRollout) (PolicySet, error)
-	RollbackPolicy(ctx context.Context, actorID string, policyID string) (PolicySet, error)
+	GetAgentPolicy(ctx context.Context, agentID string) (AgentPolicy, error)
+	ListPolicies(ctx context.Context, query PolicyQuery) ([]PolicySummary, error)
+	GetPolicy(ctx context.Context, policyID string) (Policy, error)
+	CreatePolicy(ctx context.Context, actorID string, draft PolicyDraft) (Policy, error)
+	UpdatePolicy(ctx context.Context, actorID string, policyID string, patch PolicyPatch) (Policy, error)
+	CreatePolicyVersion(ctx context.Context, actorID string, policyID string, rules []Rule, note string) (PolicyVersion, bool, error)
+	RestorePolicyDefaults(ctx context.Context, actorID string, policyID string) (PolicyVersion, bool, error)
+	GetPolicyVersion(ctx context.Context, policyID string, version int) (PolicyVersion, error)
+	ListPolicyAssignments(ctx context.Context, query AssignmentQuery) (AssignmentList, error)
+	ListPolicyAssignmentHistory(ctx context.Context, query AssignmentHistoryQuery) (AssignmentPage, error)
+	PreviewPolicyAssignment(ctx context.Context, draft AssignmentDraft) (AssignmentPreview, error)
+	ChangePolicyAssignment(ctx context.Context, actorID string, draft AssignmentDraft, expectedRevision int64) (PolicyAssignment, error)
 	IngestEvent(ctx context.Context, event SecurityEvent) (SecurityEvent, error)
 	IngestEventsBatch(ctx context.Context, events []SecurityEvent) (EventBatchIngestResult, error)
 	RecordRuleOverhead(ctx context.Context, samples []RuleOverheadSample) error
@@ -97,7 +100,6 @@ type MemoryStore struct {
 	applications        map[string]Application
 	environments        map[string]Environment
 	agents              map[string]Agent
-	policies            map[string]PolicySet
 	events              map[string]SecurityEvent
 	dependencies        map[string]Dependency
 	baselineFindings    map[string]BaselineFinding
@@ -109,6 +111,7 @@ type MemoryStore struct {
 	checkPassword       PasswordCheck
 
 	analyticsState
+	policyState
 }
 
 type MemorySeed struct {
@@ -153,7 +156,6 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) (*MemoryStore
 		applications:        make(map[string]Application),
 		environments:        make(map[string]Environment),
 		agents:              make(map[string]Agent),
-		policies:            make(map[string]PolicySet),
 		events:              make(map[string]SecurityEvent),
 		dependencies:        make(map[string]Dependency),
 		baselineFindings:    make(map[string]BaselineFinding),

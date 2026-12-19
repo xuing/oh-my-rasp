@@ -42,9 +42,10 @@ func (s *MemoryStore) ResourceOwners(_ context.Context, kind ResourceKind, ids [
 			event, ok = s.events[id]
 			owner = event.ApplicationID
 		case ResourcePolicy:
-			var policy PolicySet
-			policy, ok = s.policies[id]
-			owner = policy.ApplicationID
+			var policy *memoryPolicy
+			if policy, ok = s.livePolicy(id); ok {
+				owner = policy.ApplicationID
+			}
 		case ResourceAlertRule:
 			var rule AlertRule
 			rule, ok = s.alertRules[id]

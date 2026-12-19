@@ -249,10 +249,10 @@ func TestHeartbeatPersistsRuntimeState(t *testing.T) {
 	})
 
 	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: "app_default"})
-	if err != nil || len(agents) != 1 {
+	if err != nil || len(agents.Items) != 1 {
 		t.Fatalf("expected 1 agent, got %#v (%v)", agents, err)
 	}
-	listed := agents[0].RuntimeState
+	listed := agents.Items[0].RuntimeState
 	if listed == nil || listed.AgentLine != "java21" || listed.InstalledPolicyVersion != 4 || listed.HookMissesCount == nil || *listed.HookMissesCount != 3 {
 		t.Fatalf("expected the runtime_state to persist, got %#v", listed)
 	}

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -64,16 +65,29 @@ func (s *strictServer) HeartbeatAgent(ctx context.Context, request generated.Hea
 
 func (s *strictServer) GetAgentPolicy(ctx context.Context, request generated.GetAgentPolicyRequestObject) (generated.GetAgentPolicyResponseObject, error) {
 	started := time.Now()
-	var policy control.PolicyVersion
+	var policy control.AgentPolicy
 	err := s.authorizeAgent(ctx, request.Params.XOhMyRaspAppID, request.Params.XOhMyRaspAppSecret, "", request.AgentID)
 	if err == nil {
 		policy, err = s.server.store.GetAgentPolicy(ctx, request.AgentID)
 	}
+	err = pullFailure(err)
 	s.server.metrics.observePolicyPull(time.Since(started), err)
 	if err != nil {
 		return nil, err
 	}
 	return generated.GetAgentPolicy200JSONResponse(openAPIAgentPolicyDocument(policy)), nil
+}
+
+// pullFailure keeps a policy pull to the answers the daemon acts on. Only
+// agent_not_found (register again) and an explicit empty document (withdraw)
+// change what the daemon runs; a bare not-found would read as the withdrawal
+// of a policy nobody withdrew, so any that reaches here is the server's
+// failure, not the agent's.
+func pullFailure(err error) error {
+	if errors.Is(err, control.ErrNotFound) && !errors.Is(err, control.ErrAgentNotFound) {
+		return fmt.Errorf("%w: the policy could not be resolved", control.ErrUnavailable)
+	}
+	return err
 }
 
 func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.IngestEventBatchRequestObject) (generated.IngestEventBatchResponseObject, error) {
@@ -324,14 +338,13 @@ func (s *strictServer) IngestBaselineFinding(ctx context.Context, request genera
 	return generated.IngestBaselineFinding202JSONResponse(openAPIReportedBaselineFinding(finding)), nil
 }
 
+// openAPIAgentEnrollment answers registration and heartbeat with the policy
+// version the agent's effective assignment selects.
 func openAPIAgentEnrollment(agent control.Agent) generated.AgentEnrollment {
 	var policyID *string
-	if agent.PolicyID != "" {
-		policyID = &agent.PolicyID
-	}
 	var policyVersion *int
-	if agent.PolicyVersion != 0 {
-		policyVersion = &agent.PolicyVersion
+	if agent.Effective != nil {
+		policyID, policyVersion = &agent.Effective.PolicyID, &agent.Effective.Version
 	}
 	var alias *string
 	if agent.Alias != "" {
@@ -426,27 +439,6 @@ func openAPIAgentRuntimeState(state *control.AgentRuntimeState) *generated.Agent
 		out.DaemonVersion = &v
 	}
 	return out
-}
-
-func openAPIAgentPolicyDocument(version control.PolicyVersion) generated.AgentPolicyDocument {
-	var publishedAt *time.Time
-	if !version.PublishedAt.IsZero() {
-		publishedAt = &version.PublishedAt
-	}
-	var config *generated.ApplicationConfig
-	if version.Config != nil {
-		converted := openAPIApplicationConfig(*version.Config)
-		config = &converted
-	}
-	return generated.AgentPolicyDocument{
-		Version:       version.Version,
-		Status:        version.Status,
-		Rules:         openAPIRules(version.Rules),
-		CanaryPercent: version.CanaryPercent,
-		CreatedAt:     version.CreatedAt,
-		PublishedAt:   publishedAt,
-		Config:        config,
-	}
 }
 
 func openAPIRules(rules []control.Rule) []generated.Rule {

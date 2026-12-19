@@ -1,6 +1,10 @@
 package control
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -10,42 +14,188 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/declarative"
 )
 
-func ensureRuleIDs(rules []Rule) {
-	for i := range rules {
-		if rules[i].ID == "" {
-			rules[i].ID = newID("rul")
-		}
-	}
+// A version holds 1..MaxRulesPerVersion rules whose JSON encoding is at most
+// MaxEncodedRulesBytes and whose cost in the daemon's control file is at most
+// MaxEscapedRulesBytes (control_file_budget.go).
+const (
+	MaxRulesPerVersion   = 500
+	MaxEncodedRulesBytes = 512 << 10
+)
+
+// RuleValidation lists the problems of a rule list; pointers are into the
+// submitted body.
+type RuleValidation struct {
+	Valid    bool
+	Problems []FieldError
 }
 
+// ValidateRules checks rules as a version would store them. One validator
+// serves validation requests and version creation; problems point at
+// /rules/{i}/{member}, and /rules/{i}/when/{j}/{field|op|value} for
+// declarative predicates. Ids are checked and the sizes are measured on the rules
+// as stored, minted ids included; a request with no policy cannot know which
+// ids a policy would mint, so only the room they take is accounted for.
 func ValidateRules(rules []Rule) RuleValidation {
-	var errors []string
+	_, problems := checkRules("", rules)
+	return RuleValidation{Valid: len(problems) == 0, Problems: problems}
+}
+
+// checkRules validates rules for a version of the policy and returns them as
+// stored.
+func checkRules(policyID string, rules []Rule) ([]Rule, []FieldError) {
+	problems := []FieldError{}
+	switch {
+	case len(rules) == 0:
+		return nil, append(problems, FieldError{Path: "/rules", Code: FieldTooShort, Message: "must hold at least one rule"})
+	case len(rules) > MaxRulesPerVersion:
+		return nil, append(problems, FieldError{Path: "/rules", Code: FieldTooLong, Message: fmt.Sprintf("must hold at most %d rules", MaxRulesPerVersion)})
+	}
 	for i, rule := range rules {
-		if strings.TrimSpace(rule.Name) == "" {
-			errors = append(errors, fmt.Sprintf("rules[%d].name is required", i))
+		problems = append(problems, ValidateRule(rule, fmt.Sprintf("/rules/%d", i))...)
+	}
+	stored := MintRuleIDs(policyID, NormalizeRules(rules))
+	ids := make(map[string]bool, len(stored))
+	for i, rule := range stored {
+		if ids[rule.ID] {
+			problems = append(problems, FieldError{Path: fmt.Sprintf("/rules/%d/id", i), Code: FieldConflict, Message: "repeats the id of an earlier rule"})
 		}
-		if strings.TrimSpace(rule.Hook) == "" {
-			errors = append(errors, fmt.Sprintf("rules[%d].hook is required", i))
-		}
-		if !isSupportedPolicyHook(rule.Hook) {
-			errors = append(errors, fmt.Sprintf("rules[%d].hook is not supported", i))
-		}
-		if strings.TrimSpace(rule.Expression) == "" && len(rule.When) == 0 {
-			errors = append(errors, fmt.Sprintf("rules[%d].expression is required", i))
-		} else if _, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When); err != nil {
-			errors = append(errors, fmt.Sprintf("rules[%d].expression %s", i, err.Error()))
-		}
-		if rule.Action != "" && !slices.Contains([]string{"log", "block", "ignore"}, rule.Action) {
-			errors = append(errors, fmt.Sprintf("rules[%d].action must be log, block, or ignore", i))
-		}
-		if rule.Severity != "" && !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
-			errors = append(errors, fmt.Sprintf("rules[%d].severity is not supported", i))
-		}
-		if rule.Algorithm != "" && !isSupportedPolicyAlgorithm(rule.Hook, rule.Algorithm) {
-			errors = append(errors, fmt.Sprintf("rules[%d].algorithm is not supported for hook %s", i, rule.Hook))
+		ids[rule.ID] = true
+	}
+	if len(problems) == 0 {
+		encoded, err := json.Marshal(stored)
+		switch escaped := EscapedRulesBytes(encoded); {
+		case err != nil || len(encoded) > MaxEncodedRulesBytes:
+			problems = append(problems, FieldError{Path: "/rules", Code: FieldTooLong, Message: "must encode to at most 512 KiB"})
+		case escaped > MaxEscapedRulesBytes:
+			problems = append(problems, FieldError{Path: "/rules", Code: FieldTooLong, Message: fmt.Sprintf(
+				"must fit the daemon's control file, where each quote and backslash costs a byte more: %d bytes there, at most %d", escaped, MaxEscapedRulesBytes)})
 		}
 	}
-	return RuleValidation{Valid: len(errors) == 0, Errors: errors}
+	return stored, problems
+}
+
+var ruleProblemCodes = map[declarative.Kind]string{
+	declarative.Invalid:     FieldInvalid,
+	declarative.Missing:     FieldRequired,
+	declarative.Unsupported: FieldInvalidFormat,
+	declarative.NotAllowed:  FieldNotAllowed,
+	declarative.TooLong:     FieldTooLong,
+}
+
+// ValidateRule checks one rule; its problems point below the pointer at.
+func ValidateRule(rule Rule, at string) []FieldError {
+	var problems []FieldError
+	add := func(member string, code string, message string) {
+		problems = append(problems, FieldError{Path: at + "/" + member, Code: code, Message: message})
+	}
+	if strings.TrimSpace(rule.Name) == "" {
+		add("name", FieldRequired, "is required")
+	}
+	switch {
+	case strings.TrimSpace(rule.Hook) == "":
+		add("hook", FieldRequired, "is required")
+	case !isSupportedPolicyHook(rule.Hook):
+		add("hook", FieldInvalidFormat, "is not a supported hook")
+	case isSupportedPolicyAlgorithm(rule.Hook, rule.Algorithm):
+	case AlgorithmHook(CanonicalAlgorithm(rule.Algorithm)) == "":
+		add("algorithm", FieldInvalidFormat, "is not a supported algorithm")
+	default:
+		add("algorithm", FieldNotAllowed, "is not an algorithm of this hook")
+	}
+	if rule.Action != "" && !slices.Contains([]string{"log", "block", "ignore"}, rule.Action) {
+		add("action", FieldInvalidFormat, "must be log, block or ignore")
+	}
+	if rule.Severity != "" && !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
+		add("severity", FieldInvalidFormat, "must be critical, high, medium, low or info")
+	}
+	if len(rule.When) > declarative.MaxPredicates {
+		add("when", FieldTooLong, fmt.Sprintf("must hold at most %d predicates", declarative.MaxPredicates))
+	} else if _, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When); err != nil {
+		var problem declarative.Problem
+		if errors.As(err, &problem) {
+			add(problem.Member, ruleProblemCodes[problem.Kind], problem.Reason)
+		} else {
+			add("expression", FieldInvalid, "is invalid")
+		}
+	}
+	return problems
+}
+
+// Clone returns the rule with tags, predicates and flags of its own.
+func (r Rule) Clone() Rule {
+	r.Tags, r.When = slices.Clone(r.Tags), slices.Clone(r.When)
+	if r.OutsideRequest != nil {
+		outside := *r.OutsideRequest
+		r.OutsideRequest = &outside
+	}
+	return r
+}
+
+// CloneRules returns copies of rules that share nothing with them, so a store
+// and its callers never see each other's later changes.
+func CloneRules(rules []Rule) []Rule {
+	if rules == nil {
+		return nil
+	}
+	cloned := make([]Rule, len(rules))
+	for i, rule := range rules {
+		cloned[i] = rule.Clone()
+	}
+	return cloned
+}
+
+// NormalizeRules returns rules as a version stores them: surrounding
+// whitespace trimmed and empty lists made canonical. Ids are kept as given;
+// MintRuleIDs then derives the blank ones from the content, before the digest
+// a version is found by, so the same rules submitted again find it.
+func NormalizeRules(rules []Rule) []Rule {
+	normalized := make([]Rule, len(rules))
+	for i, rule := range rules {
+		rule = rule.Clone()
+		rule.ID = strings.TrimSpace(rule.ID)
+		rule.Type = strings.TrimSpace(rule.Type)
+		rule.Name = strings.TrimSpace(rule.Name)
+		rule.Hook = strings.TrimSpace(rule.Hook)
+		rule.Algorithm = strings.TrimSpace(rule.Algorithm)
+		rule.Action = strings.TrimSpace(rule.Action)
+		rule.Severity = strings.TrimSpace(rule.Severity)
+		rule.Expression = strings.TrimSpace(rule.Expression)
+		rule.Description = strings.TrimSpace(rule.Description)
+		if rule.Tags == nil {
+			rule.Tags = []string{}
+		}
+		if len(rule.When) == 0 {
+			rule.When = nil
+		}
+		for j := range rule.When {
+			rule.When[j].Field, rule.When[j].Op = strings.TrimSpace(rule.When[j].Field), strings.TrimSpace(rule.When[j].Op)
+		}
+		normalized[i] = rule
+	}
+	return normalized
+}
+
+// RulesDigest identifies normalized rules by content, so a version with the
+// same rules is found instead of created again.
+func RulesDigest(rules []Rule) string {
+	encoded, _ := json.Marshal(rules)
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
+// MintRuleIDs gives each rule without an id one derived from the policy, the
+// rule's position and its content, so submitting the same rules again names
+// the same rules and finds the version that holds them.
+func MintRuleIDs(policyID string, normalized []Rule) []Rule {
+	minted := CloneRules(normalized)
+	for i := range minted {
+		if minted[i].ID == "" {
+			encoded, _ := json.Marshal(minted[i])
+			sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%s", policyID, i, encoded))
+			minted[i].ID = "rul_" + hex.EncodeToString(sum[:8])
+		}
+	}
+	return minted
 }
 
 func TestRule(rule Rule, event SecurityEvent) RuleTestResult {

@@ -10,13 +10,6 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-func sanitizeCachedPolicy(policy *control.PolicyVersion) {
-	if policy == nil || policy.Config == nil || policy.Config.DecisionModel == nil {
-		return
-	}
-	policy.Config.DecisionModel = control.MaskDecisionModelSetting(policy.Config.DecisionModel)
-}
-
 func (s *Store) DeleteApplicationSetting(ctx context.Context, actorID string, appID string, environmentID string, key string) error {
 	appID = strings.TrimSpace(appID)
 	environmentID = strings.TrimSpace(environmentID)
@@ -53,13 +46,7 @@ func (s *Store) DeleteApplicationSetting(ctx context.Context, actorID string, ap
 	if err := s.audit(ctx, tx, actorID, "application_settings.delete", appID, map[string]any{"environment_id": environmentID, "key": key}); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	if s.agentPolicyCache != nil {
-		_ = s.agentPolicyCache.InvalidateAgentPolicies(ctx)
-	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) attachSavedDecisionModel(ctx context.Context, q queryer, settings map[string]control.ApplicationSetting, appID string, environmentID string) error {

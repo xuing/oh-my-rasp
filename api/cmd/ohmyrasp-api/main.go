@@ -227,8 +227,8 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 	}
 	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
 	if valkeyCache != nil {
-		store.WithSessionCache(valkeyCache).WithAgentPolicyCache(valkeyCache)
-		logger.Info("postgres store valkey caches enabled")
+		store.WithSessionCache(valkeyCache)
+		logger.Info("postgres store valkey session cache enabled")
 	}
 	if clickHouseDSN != "" {
 		chDB, err := sql.Open("clickhouse", clickHouseDSN)

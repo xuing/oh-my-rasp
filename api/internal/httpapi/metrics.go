@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -121,11 +123,11 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 	scrapeErrors := map[string]float64{"agents": 0, "overview": 0, "events": 0, "observability": 0}
 
 	scope := tenancy.FromContext(ctx)
-	agents, err := store.ListAgents(ctx, control.AgentQuery{Scope: scope})
+	groups, err := store.AgentStatusGroups(ctx, scope)
 	if err != nil {
 		scrapeErrors["agents"] = 1
 	} else {
-		renderAgentMetrics(b, agents)
+		renderAgentMetrics(b, groups)
 	}
 
 	totals, err := store.EventTotals(ctx, scope)
@@ -169,90 +171,31 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 	}
 }
 
-type agentMetricGroupKey struct {
-	applicationID string
-	environmentID string
-	status        string
-}
-
-type agentMetricGroup struct {
-	count      int
-	maxSeenSec int64
-}
-
-func renderAgentMetrics(b *strings.Builder, agents []control.Agent) {
+func renderAgentMetrics(b *strings.Builder, groups []control.AgentStatusGroup) {
 	writeMetricHeader(b, "ohmyrasp_agents_total", "Registered Agent count", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agents_online", "Registered Agents currently online", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agents_by_status", "Registered Agent count by application, environment, and status", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agent_last_seen_timestamp_seconds", "Newest Agent heartbeat timestamp by application, environment, and status", "gauge")
 
-	online := 0
-	groups := make(map[agentMetricGroupKey]*agentMetricGroup)
-	for _, agent := range agents {
-		status := canonicalMetricAgentStatus(agent.Status)
-		if status == "online" {
-			online++
-		}
-		key := agentMetricGroupKey{
-			applicationID: agent.ApplicationID,
-			environmentID: agent.EnvironmentID,
-			status:        status,
-		}
-		seenSec := agent.LastSeenAt.Unix()
-		group, ok := groups[key]
-		if !ok {
-			groups[key] = &agentMetricGroup{count: 1, maxSeenSec: seenSec}
-			continue
-		}
-		group.count++
-		if seenSec > group.maxSeenSec {
-			group.maxSeenSec = seenSec
-		}
-	}
-
-	keys := make([]agentMetricGroupKey, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].applicationID != keys[j].applicationID {
-			return keys[i].applicationID < keys[j].applicationID
-		}
-		if keys[i].environmentID != keys[j].environmentID {
-			return keys[i].environmentID < keys[j].environmentID
-		}
-		return keys[i].status < keys[j].status
+	slices.SortFunc(groups, func(x, y control.AgentStatusGroup) int {
+		return cmp.Or(cmp.Compare(x.ApplicationID, y.ApplicationID), cmp.Compare(x.EnvironmentID, y.EnvironmentID), cmp.Compare(x.Status, y.Status))
 	})
-
-	for _, key := range keys {
-		group := groups[key]
-		metricLabels := labels{
-			"application_id": key.applicationID,
-			"environment_id": key.environmentID,
-			"status":         key.status,
+	total, online := 0, 0
+	for _, group := range groups {
+		total += group.Agents
+		if group.Status == control.AgentOnline {
+			online += group.Agents
 		}
-		writeMetric(b, "ohmyrasp_agents_by_status", metricLabels, float64(group.count))
-		writeMetric(b, "ohmyrasp_agent_last_seen_timestamp_seconds", metricLabels, float64(group.maxSeenSec))
+		metricLabels := labels{
+			"application_id": group.ApplicationID,
+			"environment_id": group.EnvironmentID,
+			"status":         group.Status,
+		}
+		writeMetric(b, "ohmyrasp_agents_by_status", metricLabels, float64(group.Agents))
+		writeMetric(b, "ohmyrasp_agent_last_seen_timestamp_seconds", metricLabels, float64(group.LastSeenAt.Unix()))
 	}
-	writeMetric(b, "ohmyrasp_agents_total", nil, float64(len(agents)))
+	writeMetric(b, "ohmyrasp_agents_total", nil, float64(total))
 	writeMetric(b, "ohmyrasp_agents_online", nil, float64(online))
-}
-
-func canonicalMetricAgentStatus(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "":
-		return "offline"
-	case "online":
-		return "online"
-	case "offline":
-		return "offline"
-	case "degraded":
-		return "degraded"
-	case "draining":
-		return "draining"
-	default:
-		return "unknown"
-	}
 }
 
 func renderEventTotalMetrics(b *strings.Builder, totals control.EventTotals) {

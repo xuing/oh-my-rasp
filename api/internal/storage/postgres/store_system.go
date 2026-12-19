@@ -151,9 +151,6 @@ func (s *Store) UpsertApplicationSetting(ctx context.Context, actorID string, se
 	if err := tx.Commit(); err != nil {
 		return control.ApplicationSetting{}, err
 	}
-	if s.agentPolicyCache != nil {
-		_ = s.agentPolicyCache.InvalidateAgentPolicies(ctx)
-	}
 	return updated, nil
 }
 
@@ -166,15 +163,23 @@ func (s *Store) ResolveApplicationConfig(ctx context.Context, appID string, envi
 	if err := s.validateApplicationSettingScope(ctx, s.db, appID, environmentID); err != nil {
 		return control.ApplicationConfig{}, err
 	}
+	return s.applicationConfig(ctx, s.db, appID, environmentID)
+}
+
+// applicationConfig resolves the settings of a scope that exists, read
+// through q so that a caller holding a snapshot gets its configuration. A
+// pull calls it with the placement it has just validated, so nothing in it
+// can answer an agent with a bare not-found.
+func (s *Store) applicationConfig(ctx context.Context, q queryer, appID string, environmentID string) (control.ApplicationConfig, error) {
 	settings := map[string]control.ApplicationSetting{}
 	for _, key := range control.MovedApplicationSettingKeys() {
 		if key == control.SettingKeyDecisionModel {
-			if err := s.attachSavedDecisionModel(ctx, s.db, settings, appID, environmentID); err != nil {
+			if err := s.attachSavedDecisionModel(ctx, q, settings, appID, environmentID); err != nil {
 				return control.ApplicationConfig{}, err
 			}
 			continue
 		}
-		setting, err := s.effectiveApplicationSetting(ctx, s.db, appID, environmentID, key)
+		setting, err := s.effectiveApplicationSetting(ctx, q, appID, environmentID, key)
 		if err != nil {
 			return control.ApplicationConfig{}, err
 		}

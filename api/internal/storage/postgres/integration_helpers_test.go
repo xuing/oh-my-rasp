@@ -51,6 +51,21 @@ func openSeededStore(t *testing.T) (*Store, string) {
 	return store, session.UserID
 }
 
+// openFreshStore seeds a store in a scratch schema, for checks that need an
+// organization nothing else has written to.
+func openFreshStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	store := NewStore(openScratchDB(t), time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	if err := store.EnsureSeedData(t.Context()); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	session, _, err := store.Login(t.Context(), "admin@ohmyrasp.local", integrationAdminPassword)
+	if err != nil {
+		t.Fatalf("login admin: %v", err)
+	}
+	return store, session.UserID
+}
+
 // openScratchDB migrates a fresh schema of the integration database and drops
 // it when the test ends, for tests that need an uninitialized installation or
 // delete records other tests rely on. Extensions resolve from public.
@@ -92,6 +107,7 @@ func openScratchSchema(t *testing.T, migrate bool) (*sql.DB, string) {
 	if err != nil {
 		t.Fatalf("open scratch schema: %v", err)
 	}
+	connectionStrings.Store(db, scratchDSN)
 	t.Cleanup(func() { _ = db.Close() })
 	connectionStrings.Store(db, scratchDSN)
 	if migrate {
@@ -109,4 +125,16 @@ func must[T any](value T, err error) T {
 		panic(err)
 	}
 	return value
+}
+
+// inOrganization returns a store of a second organization in store's
+// database, the state a multi-organization installation is in.
+func inOrganization(t *testing.T, store *Store, organizationID string) *Store {
+	t.Helper()
+	if _, err := store.db.ExecContext(t.Context(), `INSERT INTO organizations (id, name) VALUES ($1, $1)`, organizationID); err != nil {
+		t.Fatalf("create organization: %v", err)
+	}
+	other := *store
+	other.organizationID = organizationID
+	return &other
 }

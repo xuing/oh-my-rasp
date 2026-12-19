@@ -194,10 +194,27 @@ pub fn current_egid() -> u32 {
     unsafe { getegid() }
 }
 
-/// Read a trusted control file (`O_NOFOLLOW`, regular file, owned by daemon euid,
-/// strictly no group/world write bits, size bounded by `max_bytes`).
-pub fn read_trusted_control_file(path: &Path, max_bytes: u64) -> io::Result<String> {
-    let file = open_read_nofollow(path)?;
+/// `O_NONBLOCK`: opening a FIFO for reading then returns at once, so the file-type check below
+/// can refuse it instead of waiting for a writer.
+#[cfg(all(unix, target_os = "linux"))]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(all(unix, not(target_os = "linux")))]
+const O_NONBLOCK: i32 = 0x0004;
+
+/// Read a file the daemon trusts to say what it wrote itself: a control file, its backup, the
+/// agent identity or the installation record. `O_NOFOLLOW`, a regular file, owned by the daemon's
+/// euid, no group or world write bits, at most `max_bytes`.
+pub fn read_trusted_file(path: &Path, max_bytes: u64) -> io::Result<String> {
+    let file = {
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+        }
+        opts.open(path)?
+    };
     let meta = file.metadata()?;
     if !meta.file_type().is_file() {
         return Err(io::Error::new(
@@ -243,7 +260,7 @@ pub fn read_trusted_control_file(path: &Path, max_bytes: u64) -> io::Result<Stri
 /// Read a trusted sibling backup file (`O_NOFOLLOW`, regular file, owned by daemon euid,
 /// strictly no group/world write bits, size bounded).
 pub fn read_trusted_backup_file(bak: &Path) -> Option<String> {
-    match read_trusted_control_file(bak, MAX_TRUSTED_CONTROL_READ_BYTES) {
+    match read_trusted_file(bak, MAX_TRUSTED_CONTROL_READ_BYTES) {
         Ok(text) => Some(text),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => {
@@ -385,6 +402,8 @@ pub fn open_new_nofollow(path: &Path, mode: u32) -> io::Result<File> {
 /// 4. Atomically `rename`s the temp file into `path` (unlinking the temp file on any failure).
 /// 5. `fsync`s the parent directory so the rename is durable across power loss.
 pub fn atomic_write_file(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    #[cfg(test)]
+    crash::admit()?;
     if let Ok(meta) = std::fs::symlink_metadata(path)
         && meta.file_type().is_symlink()
     {
@@ -425,6 +444,45 @@ pub fn atomic_write_file(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()>
 
     sync_parent_dir(parent)?;
     Ok(())
+}
+
+/// Lets a test stop the durable writes of one thread after a chosen number of them, which is
+/// what a process that dies between two writes leaves behind: every write before the cut is on
+/// disk whole, every write after it never happened.
+#[cfg(test)]
+pub(crate) mod crash {
+    use std::cell::Cell;
+    use std::io;
+
+    thread_local! {
+        static BUDGET: Cell<Option<usize>> = const { Cell::new(None) };
+        static MADE: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Admit `writes` more durable writes on this thread and refuse the rest; `None` admits all.
+    pub(crate) fn allow_writes(writes: Option<usize>) {
+        BUDGET.set(writes);
+    }
+
+    /// The durable writes admitted on this thread since the last [`reset_count`].
+    pub(crate) fn writes_made() -> usize {
+        MADE.get()
+    }
+
+    pub(crate) fn reset_count() {
+        MADE.set(0);
+    }
+
+    pub(super) fn admit() -> io::Result<()> {
+        if let Some(left) = BUDGET.get() {
+            if left == 0 {
+                return Err(io::Error::other("injected crash: the process is gone"));
+            }
+            BUDGET.set(Some(left - 1));
+        }
+        MADE.set(MADE.get() + 1);
+        Ok(())
+    }
 }
 
 fn create_sibling_temp(
@@ -853,7 +911,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn read_trusted_control_file_rejects_group_world_writable_and_oversized() {
+    fn read_trusted_file_rejects_group_world_writable_and_oversized() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         // Make parent group/other traversable (like /var/lib/ohmyrasp 0755) to enforce group-write check.
@@ -862,23 +920,38 @@ mod tests {
         std::fs::write(&path, b"{\"mode\":\"block\"}").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
         assert_eq!(
-            read_trusted_control_file(&path, 1024).unwrap(),
+            read_trusted_file(&path, 1024).unwrap(),
             "{\"mode\":\"block\"}"
         );
 
         // Group-writable control file in a non-private directory must be rejected before parsing.
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).unwrap();
-        let err = read_trusted_control_file(&path, 1024).unwrap_err();
+        let err = read_trusted_file(&path, 1024).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
 
         // World-writable control file must always be rejected.
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o602)).unwrap();
-        let err = read_trusted_control_file(&path, 1024).unwrap_err();
+        let err = read_trusted_file(&path, 1024).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
 
         // Oversized control file must fail with InvalidData.
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let err = read_trusted_control_file(&path, 8).unwrap_err();
+        let err = read_trusted_file(&path, 8).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_trusted_file_refuses_what_is_not_a_regular_file_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.unwrap().success());
+        // No writer ever opens the FIFO: a blocking open would hang the test.
+        let err = read_trusted_file(&fifo, 1024).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+        let err = read_trusted_file(dir.path(), 1024).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     }
 }

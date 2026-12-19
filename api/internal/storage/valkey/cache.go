@@ -17,8 +17,6 @@ import (
 const (
 	keyRoot             = "ohmyrasp:"
 	sessionPrefix       = "session:"
-	agentPolicyPrefix   = "agent-policy:"
-	policyCacheEpoch    = "agent-policy:epoch"
 	rateLimitKeyPrefix  = "ratelimit:"
 	loginThrottlePrefix = "login-throttle:"
 )
@@ -79,9 +77,8 @@ func New(addr string, username string, password string) (*Cache, error) {
 	return &Cache{client: client, keyPrefix: keyRoot}, nil
 }
 
-// WithKeyNamespace scopes every key this cache reads or writes (sessions,
-// cached agent policies, the policy invalidation epoch and rate-limit
-// counters) under "ohmyrasp:<namespace>:", so independent users of one Valkey
+// WithKeyNamespace scopes every key this cache reads or writes (sessions and
+// rate-limit counters) under "ohmyrasp:<namespace>:", so independent users of one Valkey
 // (e.g. concurrently running integration-test packages) cannot observe each
 // other's invalidations. An empty namespace keeps the default "ohmyrasp:" keys.
 func (c *Cache) WithKeyNamespace(namespace string) *Cache {
@@ -120,30 +117,6 @@ func (c *Cache) SetSessionUser(ctx context.Context, tokenHash string, user contr
 
 func (c *Cache) DeleteSession(ctx context.Context, tokenHash string) error {
 	return c.client.Do(ctx, c.client.B().Del().Key(c.key(sessionPrefix+tokenHash)).Build()).Error()
-}
-
-// GetAgentPolicy looks up the cached policy for agentID under the current
-// invalidation epoch and also returns that epoch. On a miss, callers pass the
-// epoch back to SetAgentPolicy so a value loaded from the database is stored
-// under the epoch observed before the load: if an invalidation lands while the
-// load runs, the (possibly stale) value goes to the retired epoch and is never
-// served.
-func (c *Cache) GetAgentPolicy(ctx context.Context, agentID string) (control.PolicyVersion, string, bool, error) {
-	var policy control.PolicyVersion
-	epoch, err := c.policyEpoch(ctx)
-	if err != nil {
-		return control.PolicyVersion{}, "", false, err
-	}
-	found, err := c.getJSON(ctx, c.agentPolicyKey(epoch, agentID), &policy)
-	return policy, epoch, found, err
-}
-
-func (c *Cache) SetAgentPolicy(ctx context.Context, agentID string, epoch string, policy control.PolicyVersion, ttl time.Duration) error {
-	return c.setJSON(ctx, c.agentPolicyKey(epoch, agentID), policy, ttl)
-}
-
-func (c *Cache) InvalidateAgentPolicies(ctx context.Context) error {
-	return c.client.Do(ctx, c.client.B().Incr().Key(c.key(policyCacheEpoch)).Build()).Error()
 }
 
 func (c *Cache) Allow(ctx context.Context, key string, limit int64, window time.Duration) (control.RateLimitDecision, error) {
@@ -252,18 +225,6 @@ func (c *Cache) setJSON(ctx context.Context, key string, value any, ttl time.Dur
 		return err
 	}
 	return c.client.Do(ctx, c.client.B().Set().Key(key).Value(string(body)).Ex(ttl).Build()).Error()
-}
-
-func (c *Cache) policyEpoch(ctx context.Context) (string, error) {
-	epoch, err := c.client.Do(ctx, c.client.B().Get().Key(c.key(policyCacheEpoch)).Build()).ToString()
-	if valkeygo.IsValkeyNil(err) {
-		return "0", nil
-	}
-	return epoch, err
-}
-
-func (c *Cache) agentPolicyKey(epoch string, agentID string) string {
-	return fmt.Sprintf("%s%s:%s", c.key(agentPolicyPrefix), epoch, agentID)
 }
 
 func maxInt64(left int64, right int64) int64 {

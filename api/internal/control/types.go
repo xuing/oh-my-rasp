@@ -2,6 +2,7 @@ package control
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -19,10 +20,8 @@ const (
 )
 
 type Organization struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	PolicyID      string `json:"policy_id,omitempty"`
-	PolicyVersion int    `json:"policy_version,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type User struct {
@@ -79,8 +78,6 @@ type Application struct {
 	SecretPreview string        `json:"secret_preview,omitempty"`
 	SecretVersion int64         `json:"secret_version"`
 	CreatedAt     time.Time     `json:"created_at"`
-	PolicyID      string        `json:"policy_id,omitempty"`
-	PolicyVersion int           `json:"policy_version,omitempty"`
 	Environments  []Environment `json:"environments"`
 	Fleet         FleetCounts   `json:"fleet"`
 }
@@ -91,8 +88,6 @@ type Environment struct {
 	Name          string    `json:"name"`
 	Kind          string    `json:"kind"`
 	CreatedAt     time.Time `json:"created_at"`
-	PolicyID      string    `json:"policy_id,omitempty"`
-	PolicyVersion int       `json:"policy_version,omitempty"`
 }
 
 type AgentRuntimeState struct {
@@ -107,6 +102,27 @@ type AgentRuntimeState struct {
 	JavaVersion            string `json:"java_version,omitempty"`
 	DaemonVersion          string `json:"daemon_version,omitempty"`
 }
+
+// Normalized is the state as stored: nil when it reports nothing, so an empty
+// object and no report are the same state in every store.
+func (s *AgentRuntimeState) Normalized() *AgentRuntimeState {
+	if encoded, err := json.Marshal(s); s == nil || err != nil || string(encoded) == "{}" {
+		return nil
+	}
+	return s.Clone()
+}
+
+// ParseRuntimeState reads a stored runtime state; what is not a state is none.
+func ParseRuntimeState(encoded string) *AgentRuntimeState {
+	var state AgentRuntimeState
+	if err := json.Unmarshal([]byte(encoded), &state); err != nil {
+		return nil
+	}
+	return state.Normalized()
+}
+
+// DefaultAgentRuntime is the runtime of an agent that registers without one.
+const DefaultAgentRuntime = "java"
 
 func (s *AgentRuntimeState) Clone() *AgentRuntimeState {
 	if s == nil {
@@ -128,6 +144,8 @@ func (s *AgentRuntimeState) Clone() *AgentRuntimeState {
 	return &cp
 }
 
+// Agent is an agent as stored. Status is what the daemon last reported;
+// Effective is what its assignments make it run, nil for nothing.
 type Agent struct {
 	ID            string             `json:"id"`
 	ApplicationID string             `json:"application_id"`
@@ -138,16 +156,10 @@ type Agent struct {
 	Version       string             `json:"version"`
 	Status        string             `json:"status"`
 	LastSeenAt    time.Time          `json:"last_seen_at"`
-	PolicyID      string             `json:"policy_id,omitempty"`
-	PolicyVersion int                `json:"policy_version,omitempty"`
+	RegisteredAt  time.Time          `json:"registered_at"`
 	IgnoredAt     time.Time          `json:"ignored_at,omitempty"`
 	RuntimeState  *AgentRuntimeState `json:"runtime_state,omitempty"`
-}
-
-type AgentQuery struct {
-	tenancy.Scope `json:"-"`
-	ApplicationID string `json:"application_id,omitempty"`
-	EnvironmentID string `json:"environment_id,omitempty"`
+	Effective     *EffectivePolicy   `json:"-"`
 }
 
 type AgentBatchOperationReport struct {
@@ -168,33 +180,6 @@ type Rule struct {
 	Expression     string                  `json:"expression"`
 	Tags           []string                `json:"tags"`
 	Description    string                  `json:"description"`
-}
-
-type PolicySet struct {
-	ApplicationID string          `json:"application_id,omitempty"`
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Description   string          `json:"description"`
-	CreatedAt     time.Time       `json:"created_at"`
-	Active        *PolicyVersion  `json:"active,omitempty"`
-	Versions      []PolicyVersion `json:"versions"`
-}
-
-type PolicyVersion struct {
-	Version       int                `json:"version"`
-	Status        string             `json:"status"`
-	Rules         []Rule             `json:"rules"`
-	CanaryPercent int                `json:"canary_percent"`
-	CreatedAt     time.Time          `json:"created_at"`
-	PublishedAt   time.Time          `json:"published_at,omitempty"`
-	Config        *ApplicationConfig `json:"config,omitempty"`
-}
-
-type PolicyRollout struct {
-	Version       int    `json:"version"`
-	CanaryPercent int    `json:"canary_percent"`
-	ApplicationID string `json:"application_id,omitempty"`
-	EnvironmentID string `json:"environment_id,omitempty"`
 }
 
 type PolicyAlgorithm struct {
@@ -498,11 +483,6 @@ type RuleOverheadSample struct {
 	Blocked       uint64    `json:"blocked"`
 	TotalNS       uint64    `json:"total_ns"`
 	MaxNS         uint64    `json:"max_ns"`
-}
-
-type RuleValidation struct {
-	Valid  bool     `json:"valid"`
-	Errors []string `json:"errors"`
 }
 
 type RuleTestResult struct {

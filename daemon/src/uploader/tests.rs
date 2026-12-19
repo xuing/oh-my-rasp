@@ -8,10 +8,35 @@ use super::telemetry::*;
 use super::*;
 use crate::cloud::CloudClient;
 use crate::config::BufferConfig;
+use crate::identity_store::*;
+use crate::installed_policy::InstalledPolicy;
 use crate::model::AgentEvent;
 use crate::outbox::{WalRecord, client_event_id};
 use axum::http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
+
+/// A record the daemon received while `installed` held the policy it holds now.
+fn wal_event_under(installed: &InstalledPolicy, seq: u64, tag: &str) -> WalRecord {
+    WalRecord {
+        policy: installed.current(),
+        ..wal_event(seq, tag)
+    }
+}
+
+/// What `main` makes of the buffer directory and the control file at start-up.
+fn installed_for(
+    identity_path: &Path,
+    cfg: &CloudConfig,
+    client: &CloudClient,
+    controller: Option<&Controller>,
+) -> Arc<InstalledPolicy> {
+    Arc::new(InstalledPolicy::recover(
+        identity_path,
+        Deployment::of(client.base_url(), cfg),
+        controller.and_then(|c| c.snapshot().policy).as_deref(),
+        controller.is_some(),
+    ))
+}
 
 fn assignment(id: &str, version: i64) -> PolicyRef {
     PolicyRef {
@@ -31,6 +56,7 @@ fn wal_event(seq: u64, tag: &str) -> WalRecord {
             "message": tag,
             "seq": seq,
         }),
+        policy: None,
     }
 }
 
@@ -234,6 +260,12 @@ fn make_harness(
         cfg.clone(),
         dir.join("agent-identity.json"),
         client.clone(),
+        installed_for(
+            &dir.join("agent-identity.json"),
+            &cfg,
+            &client,
+            controller.as_deref(),
+        ),
         controller,
         None,
         id_tx,
@@ -290,7 +322,9 @@ async fn a_refused_policy_is_not_reported_as_the_active_version() {
     assert_eq!(status.snapshot().policy_id.as_deref(), Some("p1"));
     assert!(controller.policy_refused());
 
-    outbox.append_batch(&[wal_event(1, "ev1")]).unwrap();
+    outbox
+        .append_batch(&[wal_event_under(&control.installed, 1, "ev1")])
+        .unwrap();
     let ident = control.identity.clone();
     let _ = shipper.flush_once(&ident).await;
     let (_, body) = mock.lock().unwrap().uploads.pop().expect("upload");
@@ -332,7 +366,9 @@ async fn a_failed_policy_pull_after_a_new_assignment_still_reports_the_installed
     assert_eq!(status.snapshot().policy_version, 1);
     assert_eq!(status.snapshot().policy_id.as_deref(), Some("p1"));
 
-    outbox.append_batch(&[wal_event(1, "ev1")]).unwrap();
+    outbox
+        .append_batch(&[wal_event_under(&control.installed, 1, "ev1")])
+        .unwrap();
     let ident = control.identity.clone();
     let _ = shipper.flush_once(&ident).await;
     let (_, body) = mock.lock().unwrap().uploads.pop().expect("upload");
@@ -372,12 +408,386 @@ async fn a_console_write_clearing_a_refusal_does_not_make_the_refused_version_ac
     mock.lock().unwrap().fail_policy = true;
     control.heartbeat().await;
     assert_eq!(status.snapshot().policy_version, 1);
-    outbox.append_batch(&[wal_event(1, "ev1")]).unwrap();
+    outbox
+        .append_batch(&[wal_event_under(&control.installed, 1, "ev1")])
+        .unwrap();
     let ident = control.identity.clone();
     let _ = shipper.flush_once(&ident).await;
     let (_, body) = mock.lock().unwrap().uploads.pop().expect("upload");
     assert_eq!(body["policy_id"], json!("p1"));
     assert_eq!(body["policy_version"], json!(1));
+}
+
+/// The document the control plane serves for an assigned agent.
+fn policy_doc(id: &str, version: i64) -> String {
+    json!({
+        "policy_id": id,
+        "version": version,
+        "status": "active",
+        "canary_percent": 100,
+        "rules": [],
+    })
+    .to_string()
+}
+
+/// The document the control plane serves when nothing is assigned.
+fn empty_policy_doc() -> String {
+    json!({ "version": 0, "status": "empty", "rules": [], "canary_percent": 0 }).to_string()
+}
+
+fn queue_policy(mock: &Arc<Mutex<BatchMock>>, docs: &[String]) {
+    let mut m = mock.lock().unwrap();
+    for doc in docs {
+        m.policy_script.push_back((StatusCode::OK, doc.clone()));
+    }
+}
+
+fn fleet_controller(dir: &Path) -> Arc<Controller> {
+    Arc::new(
+        Controller::load_or_init(&dir.join("control.json"), crate::control::Mode::Monitor).unwrap(),
+    )
+}
+
+#[test]
+fn a_policy_document_names_its_own_identity() {
+    let named = |id: &str, version| DocumentPolicy::Named(assignment(id, version));
+    assert_eq!(document_policy(&policy_doc("pol_x", 3)), named("pol_x", 3));
+    assert_eq!(document_policy(&empty_policy_doc()), DocumentPolicy::Empty);
+    // `empty` wins over a stray `policy_id`.
+    assert_eq!(
+        document_policy(r#"{"policy_id":"pol_x","version":3,"status":"empty"}"#),
+        DocumentPolicy::Empty
+    );
+    for legacy in [
+        r#"{"version":3}"#,
+        r#"{"policy_id":"","version":3}"#,
+        r#"{"policy_id":7,"version":3}"#,
+        r#"{"policy_id":"pol_x"}"#,
+        r#"{"policy_id":"pol_x","version":"3"}"#,
+        r#"[]"#,
+        "not json",
+    ] {
+        assert_eq!(document_policy(legacy), DocumentPolicy::Unnamed, "{legacy}");
+    }
+}
+
+#[tokio::test]
+async fn the_pulled_document_not_the_heartbeat_names_the_installed_policy() {
+    // Registration and every heartbeat say pol_1@1, but the assignment moved to pol_2@2 before
+    // each pull: the daemon wrote pol_2@2 and must report pol_2@2.
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    queue_policy(&mock, &[policy_doc("pol_2", 2), policy_doc("pol_2", 2)]);
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let controller = fleet_controller(dir.path());
+    let (mut control, _shipper, _outbox, status) =
+        make_harness(dir.path(), addr, Some(controller.clone()));
+
+    control.ensure_registered().await;
+
+    let snapshot = status.snapshot();
+    assert_eq!(snapshot.policy_id.as_deref(), Some("pol_2"));
+    assert_eq!(snapshot.policy_version, 2);
+    assert_eq!(control.installed.current(), Some(assignment("pol_2", 2)));
+    let saved: PersistedIdentity =
+        serde_json::from_str(&std::fs::read_to_string(&control.identity_path).unwrap()).unwrap();
+    assert_eq!(saved.installed_policy_id.as_deref(), Some("pol_2"));
+    assert_eq!(saved.installed_policy_version, 2);
+
+    control.heartbeat().await;
+    let bodies = mock.lock().unwrap().heartbeat_bodies.clone();
+    let runtime_state = &bodies[0].1["runtime_state"];
+    assert_eq!(runtime_state["installed_policy_id"], json!("pol_2"));
+    assert_eq!(runtime_state["installed_policy_version"], json!(2));
+    assert_eq!(status.snapshot().policy_id.as_deref(), Some("pol_2"));
+}
+
+#[tokio::test]
+async fn a_refused_document_is_named_by_its_own_identity_and_keeps_the_installed_one() {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    queue_policy(&mock, &[policy_doc("pol_1", 1)]);
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let controller = fleet_controller(dir.path());
+    let (mut control, _shipper, _outbox, status) =
+        make_harness(dir.path(), addr, Some(controller.clone()));
+    control.ensure_registered().await;
+    assert_eq!(status.snapshot().policy_id.as_deref(), Some("pol_1"));
+
+    // The heartbeat still says pol_1@1; the document pulled is pol_2@2 and too large to write.
+    let oversized = json!({
+        "policy_id": "pol_2",
+        "version": 2,
+        "pad": "a".repeat(crate::control::MAX_CONTROL_BYTES),
+    })
+    .to_string();
+    queue_policy(&mock, &[oversized]);
+    control.heartbeat().await;
+
+    let refused = controller.status().write_refused.expect("refusal");
+    assert_eq!(refused.identity.as_deref(), Some("pol_2@2"));
+    assert_eq!(control.installed.current(), Some(assignment("pol_1", 1)));
+    assert_eq!(status.snapshot().policy_id.as_deref(), Some("pol_1"));
+    assert_eq!(status.snapshot().policy_version, 1);
+}
+
+#[tokio::test]
+async fn a_decision_model_refusal_keeps_the_installed_identity() {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    queue_policy(&mock, &[policy_doc("pol_1", 1)]);
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let controller = fleet_controller(dir.path());
+    controller.attach_decision_broker(Arc::new(
+        crate::decision::DecisionBroker::new(Default::default()).unwrap(),
+    ));
+    let (mut control, _shipper, _outbox, status) =
+        make_harness(dir.path(), addr, Some(controller.clone()));
+    control.ensure_registered().await;
+
+    let refused_doc = json!({
+        "policy_id": "pol_2",
+        "version": 2,
+        "config": { "decision_model": "not an object" },
+    })
+    .to_string();
+    queue_policy(&mock, &[refused_doc]);
+    control.heartbeat().await;
+
+    assert!(controller.policy_refused());
+    assert_eq!(control.installed.current(), Some(assignment("pol_1", 1)));
+    assert_eq!(status.snapshot().policy_id.as_deref(), Some("pol_1"));
+}
+
+#[tokio::test]
+async fn an_empty_document_clears_the_installed_identity_and_is_still_written() {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    // Registration installs pol_1@1; the next two pulls find nothing assigned although the
+    // heartbeat still names pol_1@1.
+    queue_policy(
+        &mock,
+        &[
+            policy_doc("pol_1", 1),
+            empty_policy_doc(),
+            empty_policy_doc(),
+        ],
+    );
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let controller = fleet_controller(dir.path());
+    let (mut control, _shipper, _outbox, status) =
+        make_harness(dir.path(), addr, Some(controller.clone()));
+    control.ensure_registered().await;
+    assert_eq!(control.installed.current(), Some(assignment("pol_1", 1)));
+
+    control.heartbeat().await;
+    assert_eq!(control.installed.current(), None);
+    assert_eq!(status.snapshot().policy_id, None);
+    assert_eq!(status.snapshot().policy_version, 0);
+    assert_eq!(
+        controller.snapshot().policy.as_deref(),
+        Some(empty_policy_doc().as_str())
+    );
+    let saved: PersistedIdentity =
+        serde_json::from_str(&std::fs::read_to_string(&control.identity_path).unwrap()).unwrap();
+    assert_eq!(saved.installed_policy_id, None);
+    assert_eq!(saved.installed_policy_version, 0);
+
+    control.heartbeat().await;
+    let bodies = mock.lock().unwrap().heartbeat_bodies.clone();
+    let runtime_state = bodies[1].1["runtime_state"].as_object().unwrap();
+    assert!(!runtime_state.contains_key("installed_policy_id"));
+    assert!(!runtime_state.contains_key("installed_policy_version"));
+}
+
+#[tokio::test]
+async fn a_document_without_policy_id_is_installed_as_the_heartbeat_assignment() {
+    // An older control plane: the document carries no identity, so the assignment stands.
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    queue_policy(&mock, &[r#"{"version":7}"#.to_string()]);
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let controller = fleet_controller(dir.path());
+    let (mut control, _shipper, _outbox, status) =
+        make_harness(dir.path(), addr, Some(controller.clone()));
+
+    control.ensure_registered().await;
+
+    assert_eq!(control.installed.current(), Some(assignment("pol_1", 1)));
+    assert_eq!(status.snapshot().policy_id.as_deref(), Some("pol_1"));
+    assert_eq!(status.snapshot().policy_version, 1);
+}
+
+#[tokio::test]
+async fn a_restart_prefers_the_identity_of_the_document_in_the_control_file() {
+    let published = identity_after_restart_with(policy_doc("pol_2", 2)).await;
+    assert_eq!(published.policy_id.as_deref(), Some("pol_2"));
+    assert_eq!(published.policy_version, 2);
+}
+
+#[tokio::test]
+async fn a_restart_with_an_empty_document_in_the_control_file_reports_no_policy() {
+    let published = identity_after_restart_with(empty_policy_doc()).await;
+    assert_eq!(published.policy_id, None);
+    assert_eq!(published.policy_version, 0);
+}
+
+/// Registers a daemon (persisted identity pol_1@1), writes `document` to its control file, and
+/// restarts it with the control plane unreachable: the identity it publishes is the one it read
+/// at startup.
+async fn identity_after_restart_with(document: String) -> CloudIdentity {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let controller = fleet_controller(dir.path());
+    let (mut first, _shipper, _outbox, _status) =
+        make_harness(dir.path(), addr, Some(controller.clone()));
+    first.ensure_registered().await;
+    let saved: PersistedIdentity =
+        serde_json::from_str(&std::fs::read_to_string(&first.identity_path).unwrap()).unwrap();
+    assert_eq!(saved.installed_policy_id.as_deref(), Some("pol_1"));
+
+    // The daemon installs `document` itself, as it does what a pull brings.
+    first
+        .installed
+        .install(&controller, Some(document.clone()), &assignment("pol_1", 1))
+        .unwrap();
+    // The restart reads the control file back from disk: nothing of the first run's
+    // controller survives it.
+    drop(first);
+    drop(controller);
+    let controller = fleet_controller(dir.path());
+    assert_eq!(
+        controller.snapshot().policy.as_deref(),
+        Some(document.as_str())
+    );
+    mock.lock().unwrap().heartbeat_script.push_back((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({ "error": "offline" }),
+    ));
+    let calls_before = mock.lock().unwrap().calls.len();
+    let published = restart_daemon(dir.path(), addr, controller).await;
+    // The saved identity is reused: one heartbeat, refused, and no pull after it.
+    assert_eq!(mock.lock().unwrap().calls[calls_before..], ["heartbeat"]);
+    published
+}
+
+/// Starts the heartbeat task as a fresh process would and returns the identity it publishes.
+async fn restart_daemon(
+    dir: &Path,
+    addr: std::net::SocketAddr,
+    controller: Arc<Controller>,
+) -> CloudIdentity {
+    let cfg = CloudConfig {
+        enabled: true,
+        backend_url: format!("http://{addr}"),
+        app_id: "app".into(),
+        app_secret: "secret".into(),
+        environment_id: "env".into(),
+        ..CloudConfig::default()
+    };
+    let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
+    let (id_tx, mut id_rx) = watch::channel(None);
+    let (sd_tx, sd_rx) = watch::channel(false);
+    let task = ControlHeartbeatTask::new(
+        cfg.clone(),
+        dir.join("agent-identity.json"),
+        client.clone(),
+        installed_for(
+            &dir.join("agent-identity.json"),
+            &cfg,
+            &client,
+            Some(&controller),
+        ),
+        Some(controller),
+        None,
+        id_tx,
+        ReregisterSignal::default(),
+        CloudStatusHandle::new(true),
+        sd_rx,
+    );
+    let join = tokio::spawn(task.run());
+    tokio::time::timeout(Duration::from_secs(2), id_rx.changed())
+        .await
+        .expect("the daemon published an identity within 2s")
+        .expect("the identity channel stayed open");
+    let published = id_rx.borrow().clone().expect("identity published");
+    let _ = sd_tx.send(true);
+    join.await.unwrap();
+    published
+}
+
+/// Runs a daemon that installs pol_a@4 (the heartbeat says pol_1@1), applies `lose` to its buffer
+/// directory, and restarts it with the control file reloaded from disk. Every policy pull of the
+/// restart fails, so the identity it publishes is what it believes is installed. With
+/// `other_deployment` the restart talks to a different control plane.
+async fn restart_with_failing_pulls(
+    lose: impl FnOnce(&Path),
+    other_deployment: bool,
+) -> CloudIdentity {
+    let offline = || (StatusCode::INTERNAL_SERVER_ERROR, String::new());
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    mock.lock().unwrap().policy_script = VecDeque::from([
+        (StatusCode::OK, policy_doc("pol_a", 4)),
+        offline(),
+        offline(),
+    ]);
+    let first_addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let (mut first, _shipper, _outbox, _status) =
+            make_harness(dir.path(), first_addr, Some(fleet_controller(dir.path())));
+        first.ensure_registered().await;
+        assert_eq!(first.installed.current(), Some(assignment("pol_a", 4)));
+    }
+    lose(dir.path());
+
+    let (addr, restarted) = if other_deployment {
+        let other = Arc::new(Mutex::new(BatchMock::default()));
+        other.lock().unwrap().policy_script = VecDeque::from([offline(), offline()]);
+        (mock_batch_control_plane(other.clone()).await, other)
+    } else {
+        (first_addr, mock)
+    };
+    let calls_before = restarted.lock().unwrap().calls.len();
+    let published = restart_daemon(dir.path(), addr, fleet_controller(dir.path())).await;
+    // Whatever was lost, the restart asked the control plane for the policy and was refused.
+    let calls = restarted.lock().unwrap().calls[calls_before..].to_vec();
+    assert_eq!(calls.last(), Some(&"pull"), "{calls:?}");
+    published
+}
+
+#[tokio::test]
+async fn a_lost_agent_identity_file_does_not_lose_the_installed_policy() {
+    let published = restart_with_failing_pulls(
+        |dir| std::fs::remove_file(dir.join("agent-identity.json")).unwrap(),
+        false,
+    )
+    .await;
+    assert_eq!(published.policy_id.as_deref(), Some("pol_a"));
+    assert_eq!(published.policy_version, 4);
+}
+
+#[tokio::test]
+async fn a_corrupt_agent_identity_file_does_not_lose_the_installed_policy() {
+    let published = restart_with_failing_pulls(
+        |dir| std::fs::write(dir.join("agent-identity.json"), "{not json").unwrap(),
+        false,
+    )
+    .await;
+    assert_eq!(published.policy_id.as_deref(), Some("pol_a"));
+    assert_eq!(published.policy_version, 4);
+}
+
+#[tokio::test]
+async fn a_control_file_from_another_deployment_is_not_trusted() {
+    let published = restart_with_failing_pulls(
+        |dir| std::fs::remove_file(dir.join("agent-identity.json")).unwrap(),
+        true,
+    )
+    .await;
+    assert_eq!(published.policy_id, None);
+    assert_eq!(published.policy_version, 0);
 }
 
 #[tokio::test]
@@ -576,10 +986,12 @@ async fn slow_http_does_not_block_or_drop_wal_appends() {
     let status = CloudStatusHandle::with_outbox(true, outbox.clone());
     let (sd_tx, sd_rx) = watch::channel(false);
 
+    let installed = installed_for(&identity_path(dir.path()), &cfg, &client, None);
     let joins = spawn_cloud_tasks(
         cfg,
         dir.path().to_path_buf(),
         Some(client),
+        installed,
         None,
         None,
         outbox.clone(),
@@ -643,9 +1055,10 @@ async fn agent_id_persists_across_restarts_and_reregisters_on_404() {
         let (id_tx, _id_rx) = watch::channel(None);
         let (sd_tx, sd_rx) = watch::channel(false);
         let task = ControlHeartbeatTask::new(
-            cfg,
+            cfg.clone(),
             id_path.clone(),
-            client,
+            client.clone(),
+            installed_for(&id_path, &cfg, &client, None),
             None,
             None,
             id_tx,
@@ -690,9 +1103,10 @@ async fn agent_id_persists_across_restarts_and_reregisters_on_404() {
         let (id_tx, mut id_rx) = watch::channel(None);
         let (sd_tx, sd_rx) = watch::channel(false);
         let task = ControlHeartbeatTask::new(
-            cfg,
+            cfg.clone(),
             id_path.clone(),
-            client,
+            client.clone(),
+            installed_for(&id_path, &cfg, &client, None),
             None,
             None,
             id_tx,
@@ -728,9 +1142,10 @@ async fn agent_id_persists_across_restarts_and_reregisters_on_404() {
         let (id_tx, id_rx) = watch::channel(None);
         let (sd_tx, sd_rx) = watch::channel(false);
         let task = ControlHeartbeatTask::new(
-            cfg,
+            cfg.clone(),
             id_path.clone(),
-            client,
+            client.clone(),
+            installed_for(&id_path, &cfg, &client, None),
             None,
             None,
             id_tx,
@@ -935,7 +1350,8 @@ async fn reused_identity_reconciles_installed_policy_before_publishing() {
         let task = ControlHeartbeatTask::new(
             cfg.clone(),
             id_path.clone(),
-            client,
+            client.clone(),
+            installed_for(&id_path, &cfg, &client, Some(&controller)),
             Some(controller.clone()),
             None,
             id_tx,
@@ -963,7 +1379,8 @@ async fn reused_identity_reconciles_installed_policy_before_publishing() {
         let task = ControlHeartbeatTask::new(
             cfg.clone(),
             id_path.clone(),
-            client,
+            client.clone(),
+            installed_for(&id_path, &cfg, &client, Some(&controller)),
             Some(controller.clone()),
             None,
             id_tx,
@@ -994,9 +1411,10 @@ async fn reused_identity_reconciles_installed_policy_before_publishing() {
         let (id_tx, mut id_rx) = watch::channel(None);
         let (sd_tx, sd_rx) = watch::channel(false);
         let task = ControlHeartbeatTask::new(
-            cfg,
-            id_path,
-            client,
+            cfg.clone(),
+            id_path.clone(),
+            client.clone(),
+            installed_for(&id_path, &cfg, &client, Some(&controller)),
             Some(controller),
             None,
             id_tx,
@@ -1093,6 +1511,10 @@ enum ScriptedBatch {
 struct BatchMock {
     next_agent_seq: u64,
     register_calls: usize,
+    /// Every registration, heartbeat and policy pull, in the order the control plane saw them.
+    calls: Vec<&'static str>,
+    /// Every policy pull fails (500), whatever `policy_script` holds.
+    policy_down: bool,
     heartbeat_bodies: Vec<(String, Value)>,
     heartbeat_script: VecDeque<(StatusCode, Value)>,
     policy_script: VecDeque<(StatusCode, String)>,
@@ -1110,6 +1532,8 @@ impl Default for BatchMock {
         Self {
             next_agent_seq: 1,
             register_calls: 0,
+            calls: Vec::new(),
+            policy_down: false,
             heartbeat_bodies: Vec::new(),
             heartbeat_script: VecDeque::new(),
             policy_script: VecDeque::new(),
@@ -1137,6 +1561,7 @@ async fn mock_batch_control_plane(mock: Arc<Mutex<BatchMock>>) -> std::net::Sock
                 post(|State(state): Shared| async move {
                     let mut m = state.lock().unwrap();
                     m.register_calls += 1;
+                    m.calls.push("register");
                     let id = format!("ag_{}", m.next_agent_seq);
                     m.next_agent_seq += 1;
                     (
@@ -1156,6 +1581,7 @@ async fn mock_batch_control_plane(mock: Arc<Mutex<BatchMock>>) -> std::net::Sock
                      AxumPath(id): AxumPath<String>,
                      Json(body): Json<Value>| async move {
                         let mut m = state.lock().unwrap();
+                        m.calls.push("heartbeat");
                         m.heartbeat_bodies.push((id.clone(), body));
                         if let Some((status, resp)) = m.heartbeat_script.pop_front() {
                             return (status, Json(resp));
@@ -1175,6 +1601,10 @@ async fn mock_batch_control_plane(mock: Arc<Mutex<BatchMock>>) -> std::net::Sock
                 "/api/v1/agents/{id}/policy",
                 get(|State(state): Shared| async move {
                     let mut m = state.lock().unwrap();
+                    m.calls.push("pull");
+                    if m.policy_down {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, String::new());
+                    }
                     if let Some((status, text)) = m.policy_script.pop_front() {
                         return (status, text);
                     }
@@ -1457,6 +1887,7 @@ async fn batch_fallback_on_404_and_405_routes_to_single_event_and_preserves_dead
                 "class": "org.example.Jdbc",
                 "reason": "no_agent_call",
             }),
+            policy: None,
         };
         outbox
             .append_batch(&[wal_event(1, "ok-attack"), wal_event(2, "bad-422"), hm])
@@ -1547,6 +1978,7 @@ async fn agent_not_found_404_reregisters_on_batch_and_policy_while_401_retains()
         cfg.clone(),
         id_path.clone(),
         client.clone(),
+        installed_for(&id_path, &cfg, &client, Some(&controller)),
         Some(controller.clone()),
         None,
         id_tx,
@@ -1671,6 +2103,7 @@ async fn hook_miss_uploads_via_batch_as_error_diagnostic_never_attack() {
             "looked_for": ["prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;"],
             "found": ["prepare(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;"]
         }),
+        policy: None,
     };
     let backport_hm = WalRecord {
         client_event_id: client_event_id("host-1", 1, 2, 20),
@@ -1683,6 +2116,7 @@ async fn hook_miss_uploads_via_batch_as_error_diagnostic_never_attack() {
             "reason": "transform_failed",
             "exception": "IllegalStateException"
         }),
+        policy: None,
     };
     outbox.append_batch(&[primary_hm, backport_hm]).unwrap();
 
@@ -1784,9 +2218,15 @@ async fn heartbeat_populates_runtime_state_matching_openapi_and_omits_agent_args
     let (id_tx, _id_rx) = watch::channel(None);
     let (_sd_tx, sd_rx) = watch::channel(false);
     let mut control = ControlHeartbeatTask::new(
-        cfg,
+        cfg.clone(),
         dir.path().join("agent-identity.json"),
-        client,
+        client.clone(),
+        installed_for(
+            &dir.path().join("agent-identity.json"),
+            &cfg,
+            &client,
+            Some(&controller),
+        ),
         Some(controller.clone()),
         Some(store),
         id_tx,
@@ -2297,9 +2737,10 @@ async fn stale_reregister_signal_does_not_invalidate_newer_agent_id() {
     let rereg = ReregisterSignal::default();
 
     let task = ControlHeartbeatTask::new(
-        cfg,
+        cfg.clone(),
         id_path.clone(),
-        client,
+        client.clone(),
+        installed_for(&id_path, &cfg, &client, None),
         None,
         None,
         id_tx,
@@ -2588,3 +3029,5 @@ async fn rule_overhead_clamps_i64_continues_after_chunk_reject_preserves_bucket_
         );
     }
 }
+
+mod provenance;

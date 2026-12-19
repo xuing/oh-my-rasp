@@ -42,8 +42,10 @@ func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 		Name: "Block SQL user input", Hook: "sql", Algorithm: "sql_userinput",
 		Action: "block", Severity: "high", Expression: `algorithm == "sql_userinput"`,
 	}})
-	client.rollout(t, policyID, control.PolicyRollout{Version: 1, CanaryPercent: 100, ApplicationID: "app_default"})
-	assertAgentGolden(t, "policy_active", client.raw(t, http.MethodGet, agentPath+"/policy", "", app, nil))
+	client.assign(t, applicationScope("app_default"), policyID, 1)
+	pulled := client.raw(t, http.MethodGet, agentPath+"/policy", "", app, nil)
+	assertAgentGolden(t, "policy_active", pulled)
+	assertPulledPolicy(t, pulled, policyID, 1)
 
 	batch := func(events ...map[string]any) *httptest.ResponseRecorder {
 		return client.raw(t, http.MethodPost, "/api/v1/events/batch", "", app, map[string]any{
@@ -104,7 +106,7 @@ func TestAgentContractAssignedAgentResponsesMatchGoldenFiles(t *testing.T) {
 		Action: "block", Severity: "high", Expression: `algorithm == "sql_userinput"`,
 	}})
 	const assignedVersion = 1
-	client.rollout(t, policyID, control.PolicyRollout{Version: assignedVersion, CanaryPercent: 100, ApplicationID: "app_default"})
+	client.assign(t, applicationScope("app_default"), policyID, assignedVersion)
 
 	register := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
 		"environment_id": "env_default", "hostname": "checkout-1", "runtime": "java", "version": "1.4.0",
@@ -140,6 +142,25 @@ func assertAssignment(t *testing.T, name string, rec *httptest.ResponseRecorder,
 	}
 	if body.PolicyVersion.String() != strconv.FormatInt(version, 10) {
 		t.Fatalf("%s: policy_version is %s, want the JSON integer %d", name, body.PolicyVersion, version)
+	}
+}
+
+// assertPulledPolicy checks the identity of the pulled document, which the
+// golden hides: the policy the agent was assigned and the integer version it
+// installs.
+func assertPulledPolicy(t *testing.T, rec *httptest.ResponseRecorder, policyID string, version int64) {
+	t.Helper()
+	var body struct {
+		PolicyID string      `json:"policy_id"`
+		Version  json.Number `json:"version"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(rec.Body.Bytes()))
+	decoder.UseNumber()
+	if err := decoder.Decode(&body); err != nil {
+		t.Fatalf("decode the pulled policy: %v; body=%s", err, rec.Body.String())
+	}
+	if body.PolicyID != policyID || body.Version.String() != strconv.FormatInt(version, 10) {
+		t.Fatalf("the pulled policy is %q version %s, want %q version %d", body.PolicyID, body.Version, policyID, version)
 	}
 }
 
