@@ -1,6 +1,7 @@
 package control
 
 import (
+	"container/heap"
 	"context"
 	"encoding/json"
 	"iter"
@@ -63,25 +64,46 @@ func (s *MemoryStore) RecordAuditLog(_ context.Context, actorID string, action s
 	return nil
 }
 
+// oldestAtTheRoot is a heap of entries whose root is the one that sorts last in
+// a list, the first to give way when a newer entry arrives.
+type oldestAtTheRoot []AuditLog
+
+func (h oldestAtTheRoot) Len() int           { return len(h) }
+func (h oldestAtTheRoot) Less(i, j int) bool { return CompareAuditNewestFirst(h[i], h[j]) > 0 }
+func (h oldestAtTheRoot) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *oldestAtTheRoot) Push(entry any)    { *h = append(*h, entry.(AuditLog)) }
+func (h *oldestAtTheRoot) Pop() any {
+	old := *h
+	entry := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return entry
+}
+
 // matchingAuditLogs is the entries f selects after the cursor, newest first,
-// at most limit of them.
+// at most limit of them. It keeps no more than limit entries while it reads
+// the whole log, so what it allocates scales with the limit and not with how
+// many entries match.
 func (s *MemoryStore) matchingAuditLogs(f AuditFilter, after *AuditCursor, limit int) []AuditLog {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var matching []AuditLog
+	newest := make(oldestAtTheRoot, 0, min(limit, len(s.auditLogs)))
 	for _, entry := range s.auditLogs {
-		if f.Matches(entry) && (after == nil || after.Precedes(entry)) {
-			matching = append(matching, entry)
+		if !f.Matches(entry) || (after != nil && !after.Precedes(entry)) {
+			continue
+		}
+		switch {
+		case len(newest) < limit:
+			heap.Push(&newest, entry)
+		case CompareAuditNewestFirst(entry, newest[0]) < 0:
+			newest[0] = entry
+			heap.Fix(&newest, 0)
 		}
 	}
-	slices.SortFunc(matching, CompareAuditNewestFirst)
-	if len(matching) > limit {
-		matching = matching[:limit]
+	slices.SortFunc(newest, CompareAuditNewestFirst)
+	for i := range newest {
+		newest[i] = cloneAuditLog(newest[i])
 	}
-	for i := range matching {
-		matching[i] = cloneAuditLog(matching[i])
-	}
-	return matching
+	return newest
 }
 
 func (s *MemoryStore) ListAuditLogs(_ context.Context, filter AuditFilter, after *AuditCursor, limit int) (AuditPage, error) {
