@@ -206,6 +206,70 @@ func TestAChunkedBodyIsBoundedOnTheWire(t *testing.T) {
 	}
 }
 
+// Over a real connection, a request refused before its body is read is
+// answered before the client sends a byte of the body, on a connection that
+// then closes: one over its budget, and one that does not authenticate. A
+// request whose body is read keeps its connection, and a client that
+// leaves while its body is read gives its room back.
+func TestARequestRefusedOrLeftEarlyHoldsNoRoom(t *testing.T) {
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	listener := httptest.NewServer(server.Routes())
+	defer listener.Close()
+	dial := func(head string) (net.Conn, *bufio.Reader) {
+		conn, err := net.Dial("tcp", listener.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(conn, head); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		return conn, bufio.NewReader(conn)
+	}
+	for _, tc := range []struct {
+		name, head string
+		want       int
+	}{
+		{"over its budget", "POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: 8193\r\n\r\n", http.StatusBadRequest},
+		{"without credentials", "POST /api/v1/policies/validate HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n", http.StatusUnauthorized},
+	} {
+		conn, reader := dial(tc.head)
+		response, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatalf("%s: expected an answer before any of the body was sent, got %v", tc.name, err)
+		}
+		response.Body.Close()
+		conn.Close()
+		if response.StatusCode != tc.want || !response.Close {
+			t.Errorf("%s: expected %d on a connection that closes, got %d, closing: %v", tc.name, tc.want, response.StatusCode, response.Close)
+		}
+	}
+	credentials := `{"email":"admin@ohmyrasp.local","password":"change-me"}`
+	conn, reader := dial(fmt.Sprintf("POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(credentials), credentials))
+	response, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	conn.Close()
+	if response.StatusCode != http.StatusOK || response.Close {
+		t.Errorf("a sign-in read whole: expected 200 on a connection kept, got %d, closing: %v", response.StatusCode, response.Close)
+	}
+
+	leaving, _ := dial("POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"email\":")
+	for deadline := time.Now().Add(5 * time.Second); server.bodies.held.Load() != 1; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("expected the request admitted while its body is read")
+		}
+	}
+	leaving.Close()
+	for deadline := time.Now().Add(5 * time.Second); !holdsNoBodies(server); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("expected the room of a request whose client left given back")
+		}
+	}
+}
+
 // A JSON body is read as exactly one document, and the request is rebuilt
 // from it, so the validator and the handler see the same members: data after
 // the document, a member given twice, raw bytes that are not UTF-8, half a

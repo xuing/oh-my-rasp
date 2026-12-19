@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -152,6 +153,37 @@ func (s *Server) Routes() http.Handler {
 	return s.serve(operationRoutes)
 }
 
+// closeUntilRead answers a request that declares a body on a connection
+// that closes after the answer, until the body has been read to its end.
+// The server otherwise reads an unread body of up to 256 KiB before it
+// writes any answer, to reuse the connection, so a refusal given without
+// reading the body (unauthenticated, undeclared, over its budget, no room)
+// would wait for the client to send what was refused.
+func closeUntilRead(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 {
+			w.Header().Set("Connection", "close")
+			r.Body = &readToEnd{ReadCloser: r.Body, header: w.Header()}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// readToEnd keeps the connection of a request once its body has been read
+// to its end (closeUntilRead).
+type readToEnd struct {
+	io.ReadCloser
+	header http.Header
+}
+
+func (b *readToEnd) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.header.Del("Connection")
+	}
+	return n, err
+}
+
 // serve returns the handler that serves the routes of source, each behind
 // the edge of its operation, on a router it builds privately and returns as
 // a plain http.Handler, so nothing can add a route, a middleware or a
@@ -163,7 +195,7 @@ func (s *Server) Routes() http.Handler {
 // error shape.
 func (s *Server) serve(source chi.Routes) http.Handler {
 	router := chi.NewRouter()
-	router.Use(middleware.RequestID, s.logRequests, middleware.Recoverer)
+	router.Use(middleware.RequestID, s.logRequests, middleware.Recoverer, closeUntilRead)
 	router.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		writeErrorResponse(w, http.StatusNotFound, "not_found", "No operation is served at this path.", nil)
 	})
