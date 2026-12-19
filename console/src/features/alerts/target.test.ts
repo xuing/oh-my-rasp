@@ -13,3 +13,20 @@ test("a target shows only its scheme and host, and nothing of text that is not a
   assert.equal(isTarget("https:/private-token/path"), false);
   assert.equal(isTarget("https://hooks.example.com/x"), true);
 });
+
+test("a target's authority names a host, and nothing a lenient parser would turn into one", () => {
+  // Each of these reaches the URL parser with a token where the host should be, or a credential beside it.
+  for (const text of [
+    "https:///private-token/path",
+    "https:////private-token/path",
+    "https://\\private-token/path",
+    "https://hooks.example.com\\private-token",
+    "https://user:password@hooks.example.com/x",
+    "https://@hooks.example.com/x",
+  ]) {
+    assert.equal(isTarget(text), false, text);
+    assert.equal(targetHost(en, text), en.alerts.targetUnreadable, text);
+  }
+  for (const text of ["https://[::1]:8443/hook", "http://hooks.example.com", "https://hooks.example.com?token=a@b", "https://hooks.example.com/a@b#c"])
+    assert.equal(isTarget(text), true, text);
+});
