@@ -414,8 +414,9 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	notFound("agent alias", err)
 	_, err = store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Ignored: new(true)})
 	notFound("agent ignore", err)
-	_, err = store.DeleteAgents(ctx, actorID, []string{agent.ID})
-	notFound("agent delete", err)
+	if report, err := store.DeleteAgents(ctx, actorID, []string{agent.ID}); err != nil || report.Count != 0 || len(report.IDs) != 0 {
+		t.Fatalf("a batch delete deletes no agent of a deleted application: %#v, %v", report, err)
+	}
 	if _, err := store.HeartbeatAgent(ctx, agent.ID, "online"); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("heartbeat of a deleted application's agent: expected ErrAgentNotFound, got %v", err)
 	}

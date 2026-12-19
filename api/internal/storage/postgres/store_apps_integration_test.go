@@ -351,8 +351,8 @@ func TestPostgresStoreStaysInsideItsOrganization(t *testing.T) {
 	if _, err := store.UpdateAgent(ctx, adminID, "agt_other", control.AgentPatch{Ignored: new(true)}); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("ignoring another organization's agent: expected ErrNotFound, got %v", err)
 	}
-	if _, err := store.DeleteAgents(ctx, adminID, []string{"agt_other"}); !errors.Is(err, control.ErrNotFound) {
-		t.Fatalf("deleting another organization's agent: expected ErrNotFound, got %v", err)
+	if report, err := store.DeleteAgents(ctx, adminID, []string{"agt_other"}); err != nil || report.Count != 0 || len(report.IDs) != 0 {
+		t.Fatalf("a batch delete deletes no agent of another organization: %#v, %v", report, err)
 	}
 	if _, err := store.GetAgentPolicy(ctx, "agt_other"); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("policy of another organization's agent: expected ErrNotFound, got %v", err)
