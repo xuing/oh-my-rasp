@@ -138,7 +138,7 @@ app_name="Smoke App $suffix"
 
 echo "Creating application, environment, policy, and Agent"
 request_json POST /api/v1/applications "$tmp_dir/app.json" "{\"name\":\"$app_name\",\"description\":\"Disposable smoke-test application\"}" "${auth[@]}"
-app_id="$(json_get "$tmp_dir/app.json" id)"
+app_id="$(json_get "$tmp_dir/app.json" application.id)"
 app_secret="$(json_get "$tmp_dir/app.json" secret)"
 require_non_empty "application id" "$app_id"
 require_non_empty "application secret" "$app_secret"
@@ -147,7 +147,7 @@ request_json POST "/api/v1/applications/$app_id/environments" "$tmp_dir/env.json
 env_id="$(json_get "$tmp_dir/env.json" id)"
 require_non_empty "environment id" "$env_id"
 
-request_json POST "/api/v1/applications/$app_id/secret/rotate" "$tmp_dir/app-secret.json" '{}' "${auth[@]}"
+request_json POST "/api/v1/applications/$app_id/secret/rotate" "$tmp_dir/app-secret.json" '{"expected_secret_version":1}' "${auth[@]}"
 app_secret="$(json_get "$tmp_dir/app-secret.json" secret)"
 require_non_empty "rotated application secret" "$app_secret"
 app_auth=(-H "X-OhMyRasp-App-ID: $app_id" -H "X-OhMyRasp-App-Secret: $app_secret")

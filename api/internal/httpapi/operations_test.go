@@ -265,7 +265,7 @@ func TestParameterBindingErrorsNameTheParameter(t *testing.T) {
 
 func TestDeclaredOperationsWithoutAHandlerAnswerNotImplemented(t *testing.T) {
 	client := newTestClient(t)
-	rec := client.raw(t, http.MethodGet, "/api/v1/applications", client.login(t), nil, nil)
+	rec := client.raw(t, http.MethodGet, "/api/v1/users", client.login(t), nil, nil)
 	assertErrorBody(t, rec, http.StatusNotImplemented, map[string]any{"error": "not_implemented", "message": "This operation is not available on this server yet."})
 }
 
@@ -347,8 +347,8 @@ const (
 
 // Each resolver kind hides another application's resource from a read with
 // 404 and refuses a write with 403 and an access.denied audit entry. In
-// scope, the request passes authorization and reaches the operation, which
-// answers 501 until its slice lands.
+// scope, the request passes authorization and reaches the operation: it
+// answers anything but 403 or 404 (501 while its slice has not landed).
 func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 	f := newScopeFixture(t)
 	for _, tc := range []struct {
@@ -388,6 +388,13 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"alert rule write", "DeleteAlertRule", http.MethodDelete, "/api/v1/alert-rules/" + f.rule, nil, refusedWrite},
 		{"organization alert rule read", "GetAlertRule", http.MethodGet, "/api/v1/alert-rules/" + f.orgRule, nil, hiddenRead},
 		{"organization write", "CreateApplication", http.MethodPost, "/api/v1/applications", map[string]any{"name": "Another"}, refusedWrite},
+		{"environment create in another application", "CreateEnvironment", http.MethodPost, "/api/v1/applications/" + f.app + "/environments", map[string]any{"name": "qa", "kind": "test"}, refusedWrite},
+		{"environment update in another application", "UpdateEnvironment", http.MethodPatch, "/api/v1/applications/" + f.app + "/environments/" + f.env, map[string]any{"name": "qa"}, refusedWrite},
+		{"environment delete in another application", "DeleteEnvironment", http.MethodDelete, "/api/v1/applications/" + f.app + "/environments/" + f.env, nil, refusedWrite},
+		{"environment of another application under an own path", "DeleteEnvironment", http.MethodDelete, "/api/v1/applications/app_default/environments/" + f.env, nil, hiddenRead},
+		{"secret rotation of another application", "RotateApplicationSecret", http.MethodPost, "/api/v1/applications/" + f.app + "/secret/rotate", map[string]any{"expected_secret_version": 1}, refusedWrite},
+		{"own environment update", "UpdateEnvironment", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"kind": "staging"}, inScope},
+		{"own secret rotation", "RotateApplicationSecret", http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{"expected_secret_version": 1}, inScope},
 		{"assignment to another application", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "application", "application_id": f.app}}, refusedWrite},
 		{"assignment to the organization", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "organization"}}, refusedWrite},
 		{"assignment preview reads", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"scope": map[string]any{"kind": "environment", "application_id": f.app, "environment_id": f.env}}, hiddenRead},
@@ -412,7 +419,7 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 			rec := f.client.raw(t, tc.method, tc.path, f.token, nil, tc.body)
 			switch tc.want {
 			case inScope:
-				if rec.Code != http.StatusNotImplemented {
+				if rec.Code == http.StatusForbidden || rec.Code == http.StatusNotFound {
 					t.Fatalf("expected the request to pass authorization, got %d: %s", rec.Code, rec.Body.String())
 				}
 			case hiddenRead:
@@ -567,7 +574,7 @@ func TestChangedGrantsApplyToTheNextRequest(t *testing.T) {
 	if _, err := f.client.store.UpdateUser(t.Context(), testAdminID, f.user.ID, control.User{Name: f.user.Name, Roles: f.user.Roles, AllowedApplicationIDs: []string{f.app}}); err != nil {
 		t.Fatal(err)
 	}
-	if rec := f.client.raw(t, http.MethodGet, path, f.token, nil, nil); rec.Code != http.StatusNotImplemented {
+	if rec := f.client.raw(t, http.MethodGet, path, f.token, nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("expected the new grant to apply, got %d: %s", rec.Code, rec.Body.String())
 	}
 	if rec := f.client.raw(t, http.MethodGet, "/api/v1/applications/app_default", f.token, nil, nil); rec.Code != http.StatusNotFound {
