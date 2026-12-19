@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -136,5 +137,156 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 				t.Fatalf("initialized=%v, want %v", initialized, want)
 			}
 		})
+	}
+}
+
+// stepLog is a table the migrations of a step test write to, in order.
+const stepLogTable = `CREATE TABLE step_log (seq SERIAL PRIMARY KEY, entry TEXT NOT NULL)`
+
+func stepLogEntries(t *testing.T, conn *sql.Conn) []string {
+	t.Helper()
+	rows, err := conn.QueryContext(t.Context(), `SELECT entry FROM step_log ORDER BY seq`)
+	if err != nil {
+		t.Fatalf("read step_log: %v", err)
+	}
+	defer rows.Close()
+	entries := []string{}
+	for rows.Next() {
+		var entry string
+		if err := rows.Scan(&entry); err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func logStep(entry string) Step {
+	return func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO step_log (entry) VALUES ($1)`, entry)
+		return err
+	}
+}
+
+func TestPostgresMigrationStepsRunAfterTheirSQLInVersionOrder(t *testing.T) {
+	conn := scratchConn(t)
+	ctx := t.Context()
+	err := applyPostgresMigrations(ctx, conn, []Migration{
+		{Version: 1, Name: "001_create_log.sql", Path: "test/001", SQL: stepLogTable},
+		{Version: 2, Name: "002_both.sql", Path: "test/002", SQL: `INSERT INTO step_log (entry) VALUES ('sql 2')`, Step: logStep("step 2")},
+		{Version: 3, Name: "003_sql.sql", Path: "test/003", SQL: `INSERT INTO step_log (entry) VALUES ('sql 3')`},
+		{Version: 4, Name: "004_step.sql", Path: "test/004", SQL: `SELECT 1`, Step: logStep("step 4")},
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if got, want := stepLogEntries(t, conn), []string{"sql 2", "step 2", "sql 3", "step 4"}; !slices.Equal(got, want) {
+		t.Fatalf("migrations ran as %v, expected %v", got, want)
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT version, name FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var recorded []string
+	for rows.Next() {
+		var version int
+		var name string
+		if err := rows.Scan(&version, &name); err != nil {
+			t.Fatal(err)
+		}
+		recorded = append(recorded, fmt.Sprintf("%d %s", version, name))
+	}
+	if want := []string{"1 001_create_log.sql", "2 002_both.sql", "3 003_sql.sql", "4 004_step.sql"}; !slices.Equal(recorded, want) {
+		t.Fatalf("recorded %v, expected %v", recorded, want)
+	}
+}
+
+func TestPostgresMigrationStepFailureUndoesItsVersionAndARerunResumes(t *testing.T) {
+	conn := scratchConn(t)
+	ctx := t.Context()
+	failing := func(ctx context.Context, tx *sql.Tx) error {
+		if err := logStep("failing step")(ctx, tx); err != nil {
+			return err
+		}
+		return errors.New("conversion failed")
+	}
+	migrations := []Migration{
+		{Version: 1, Name: "001_create_log.sql", Path: "test/001", SQL: stepLogTable},
+		{Version: 2, Name: "002_convert.sql", Path: "test/002", SQL: `CREATE TABLE converted (id INT); INSERT INTO step_log (entry) VALUES ('sql 2')`, Step: failing},
+		{Version: 3, Name: "003_after.sql", Path: "test/003", SQL: `INSERT INTO step_log (entry) VALUES ('sql 3')`},
+	}
+	err := applyPostgresMigrations(ctx, conn, migrations)
+	if err == nil || !strings.Contains(err.Error(), "apply test/002: conversion failed") {
+		t.Fatalf("expected migration 2's step to fail, got %v", err)
+	}
+	applied, err := appliedVersions(ctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !applied[1] || len(applied) != 1 {
+		t.Fatalf("expected only migration 1 recorded, got %v", applied)
+	}
+	var converted sql.NullString
+	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('converted')::text`).Scan(&converted); err != nil {
+		t.Fatal(err)
+	}
+	if converted.Valid || len(stepLogEntries(t, conn)) != 0 {
+		t.Fatalf("migration 2 left its SQL or its step's rows behind: table %v, log %v", converted, stepLogEntries(t, conn))
+	}
+
+	migrations[1].Step = logStep("step 2")
+	if err := applyPostgresMigrations(ctx, conn, migrations); err != nil {
+		t.Fatalf("rerun: %v", err)
+	}
+	if got, want := stepLogEntries(t, conn), []string{"sql 2", "step 2", "sql 3"}; !slices.Equal(got, want) {
+		t.Fatalf("the rerun ran %v, expected %v", got, want)
+	}
+}
+
+// A migration that waits, say for a table lock an old replica holds, must see
+// what that replica committed meanwhile. A transaction that kept the snapshot
+// of its first statement (REPEATABLE READ, which a session may default to)
+// would copy the table without those rows.
+func TestPostgresMigrationsSeeRowsCommittedWhileTheyRun(t *testing.T) {
+	conn := scratchConn(t)
+	ctx := t.Context()
+	if _, err := conn.ExecContext(ctx, `SET default_transaction_isolation = 'repeatable read'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyPostgresMigrations(ctx, conn, []Migration{
+		{Version: 1, Name: "001_create_source.sql", Path: "test/001", SQL: `CREATE TABLE source (id INT); CREATE TABLE copied (id INT)`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var schema string
+	if err := conn.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("pgx", os.Getenv("OHMYRASP_POSTGRES_TEST_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+
+	copyAfterAnotherCommit := func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := other.ExecContext(ctx, `INSERT INTO `+schema+`.source (id) VALUES (7)`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO copied SELECT id FROM source`)
+		return err
+	}
+	if err := applyPostgresMigrations(ctx, conn, []Migration{
+		{Version: 1, Name: "001_create_source.sql", Path: "test/001", SQL: `SELECT 1`},
+		{Version: 2, Name: "002_copy.sql", Path: "test/002", SQL: `SELECT count(*) FROM source`, Step: copyAfterAnotherCommit},
+	}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	var copied int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM copied`).Scan(&copied); err != nil {
+		t.Fatal(err)
+	}
+	if copied != 1 {
+		t.Fatalf("the migration copied %d rows; the row committed while it ran is missing", copied)
 	}
 }
