@@ -532,7 +532,7 @@ func (s *MemoryStore) matchingDependencies(ctx context.Context, query Dependency
 	defer s.mu.RUnlock()
 	matching := make([]Dependency, 0, len(s.dependencies))
 	for _, dep := range s.dependencies {
-		if dependencyMatches(dep, query, scope) {
+		if s.liveApplicationLocked(dep.ApplicationID) && dependencyMatches(dep, query, scope) {
 			matching = append(matching, dep)
 		}
 	}
@@ -631,7 +631,8 @@ func (s *MemoryStore) ListBaselineFindings(ctx context.Context, query BaselineFi
 	matching := make([]BaselineFinding, 0, len(s.baselineFindings))
 	for _, finding := range s.baselineFindings {
 		switch {
-		case !scope.Matches(finding.ApplicationID, query.ApplicationID),
+		case !s.liveApplicationLocked(finding.ApplicationID),
+			!scope.Matches(finding.ApplicationID, query.ApplicationID),
 			query.EnvironmentID != "" && finding.EnvironmentID != query.EnvironmentID,
 			query.Severity != "" && finding.Severity != query.Severity,
 			query.Status != "" && finding.Status != query.Status,

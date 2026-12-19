@@ -229,10 +229,11 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 	return finding, nil
 }
 
-// dependencyWhere is the filter set list, summary and export share, with the
-// caller's applications from the context.
-func dependencyWhere(ctx context.Context, query control.DependencyQuery) (string, []any) {
-	clauses, args := tenancy.FromContext(ctx).PostgreSQL("d.application_id", nil, nil)
+// dependencyWhere is the filter set list, summary and export share: the live
+// applications of the store's organization the caller may see (the context's
+// scope), then the query's filters.
+func (s *Store) dependencyWhere(ctx context.Context, query control.DependencyQuery) (string, []any) {
+	clauses, args := tenancy.FromContext(ctx).PostgreSQL("d.application_id", []string{liveApplicationOf("d", 1)}, []any{s.organizationID})
 	add := func(clause string, value any) {
 		args = append(args, value)
 		clauses = append(clauses, fmt.Sprintf(clause, len(args)))
@@ -258,9 +259,6 @@ func dependencyWhere(ctx context.Context, query control.DependencyQuery) (string
 	if query.KnownExploited != nil {
 		clauses = append(clauses, map[bool]string{true: "d.known_exploited", false: "NOT d.known_exploited"}[*query.KnownExploited])
 	}
-	if len(clauses) == 0 {
-		return "", args
-	}
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
@@ -279,7 +277,7 @@ func (s *Store) ListDependencies(ctx context.Context, query control.DependencyQu
 	if err != nil {
 		return control.DependencyPage{}, err
 	}
-	where, args := dependencyWhere(ctx, query)
+	where, args := s.dependencyWhere(ctx, query)
 	page := control.DependencyPage{Items: []control.Dependency{}}
 	err = s.snapshot(ctx, func(q queryer) error {
 		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM application_dependencies d`+where, args...).Scan(&page.Total); err != nil {
@@ -309,7 +307,7 @@ func (s *Store) StreamDependencies(ctx context.Context, query control.Dependency
 	if err != nil {
 		return err
 	}
-	where, args := dependencyWhere(ctx, query)
+	where, args := s.dependencyWhere(ctx, query)
 	rows, err := s.db.QueryContext(ctx, `SELECT `+dependencyColumns+` FROM application_dependencies d`+where+dependencyListOrder, args...)
 	if err != nil {
 		return err
@@ -332,7 +330,7 @@ func (s *Store) DependencySummary(ctx context.Context, query control.DependencyQ
 	if err != nil {
 		return control.DependencySummary{}, err
 	}
-	where, args := dependencyWhere(ctx, query)
+	where, args := s.dependencyWhere(ctx, query)
 	summary := control.DependencySummary{BySeverity: control.NewSeverityCounts()}
 	err = s.snapshot(ctx, func(q queryer) error {
 		var critical, high, medium, low, unknown int
@@ -365,7 +363,7 @@ func (s *Store) ListBaselineFindings(ctx context.Context, query control.Baseline
 	if err != nil {
 		return control.BaselineFindingPage{}, err
 	}
-	clauses, args := tenancy.FromContext(ctx).PostgreSQL("f.application_id", nil, nil)
+	clauses, args := tenancy.FromContext(ctx).PostgreSQL("f.application_id", []string{liveApplicationOf("f", 1)}, []any{s.organizationID})
 	add := func(clause string, value any) {
 		args = append(args, value)
 		clauses = append(clauses, fmt.Sprintf(clause, len(args)))
@@ -385,10 +383,7 @@ func (s *Store) ListBaselineFindings(ctx context.Context, query control.Baseline
 	if query.Q != "" {
 		add("(strpos(lower(f.title), lower($%[1]d)) > 0 OR strpos(lower(f.check_id), lower($%[1]d)) > 0 OR strpos(lower(f.resource), lower($%[1]d)) > 0)", query.Q)
 	}
-	where := ""
-	if len(clauses) > 0 {
-		where = " WHERE " + strings.Join(clauses, " AND ")
-	}
+	where := " WHERE " + strings.Join(clauses, " AND ")
 	page := control.BaselineFindingPage{Items: []control.BaselineFinding{}}
 	err = s.snapshot(ctx, func(q queryer) error {
 		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM baseline_findings f`+where, args...).Scan(&page.Total); err != nil {

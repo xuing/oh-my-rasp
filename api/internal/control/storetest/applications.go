@@ -616,7 +616,8 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 }
 
 // DeletedApplicationKeepsInventory checks that a deleted application's
-// dependencies and baseline findings are not served by any read, in the
+// dependencies and baseline findings are not served by any read (list,
+// summary, export), in the
 // application's own or in an unrestricted one, but stay until a cleanup
 // removes them, which counts them. It cleans up unrestricted, so the store
 // must belong to this test alone.
@@ -641,36 +642,42 @@ func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, actorID
 	}); err != nil {
 		t.Fatalf("ingest baseline finding: %v", err)
 	}
-	served := func() (dependencies int, summarized int, findings int) {
+	served := func() (dependencies int, summarized int, exported int, findings int) {
 		t.Helper()
 		for _, applicationID := range []string{"", app.ID} {
 			listed, err := store.ListDependencies(ctx, control.DependencyQuery{ApplicationID: applicationID})
-			if err != nil {
-				t.Fatalf("list dependencies: %v", err)
+			if err != nil || listed.Total != len(listed.Items) {
+				t.Fatalf("list dependencies: total %d with %d items (%v)", listed.Total, len(listed.Items), err)
 			}
-			dependencies += len(listed)
+			dependencies += len(listed.Items)
 			summary, err := store.DependencySummary(ctx, control.DependencyQuery{ApplicationID: applicationID})
 			if err != nil {
 				t.Fatalf("dependency summary: %v", err)
 			}
 			summarized += summary.DependencyCount
-			baselines, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: applicationID})
-			if err != nil {
-				t.Fatalf("list baseline findings: %v", err)
+			if err := store.StreamDependencies(ctx, control.DependencyQuery{ApplicationID: applicationID}, func(control.Dependency) error {
+				exported++
+				return nil
+			}); err != nil {
+				t.Fatalf("export dependencies: %v", err)
 			}
-			findings += len(baselines)
+			baselines, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: applicationID})
+			if err != nil || baselines.Total != len(baselines.Items) {
+				t.Fatalf("list baseline findings: total %d with %d items (%v)", baselines.Total, len(baselines.Items), err)
+			}
+			findings += len(baselines.Items)
 		}
-		return dependencies, summarized, findings
+		return dependencies, summarized, exported, findings
 	}
-	if dependencies, summarized, findings := served(); dependencies != 2 || summarized != 2 || findings != 2 {
-		t.Fatalf("a live application's inventory must be served, got %d dependencies, %d summarized, %d findings", dependencies, summarized, findings)
+	if dependencies, summarized, exported, findings := served(); dependencies != 2 || summarized != 2 || exported != 2 || findings != 2 {
+		t.Fatalf("a live application's inventory must be served, got %d dependencies, %d summarized, %d exported, %d findings", dependencies, summarized, exported, findings)
 	}
 
 	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
-	if dependencies, summarized, findings := served(); dependencies != 0 || summarized != 0 || findings != 0 {
-		t.Fatalf("a deleted application's inventory must not be served, got %d dependencies, %d summarized, %d findings", dependencies, summarized, findings)
+	if dependencies, summarized, exported, findings := served(); dependencies != 0 || summarized != 0 || exported != 0 || findings != 0 {
+		t.Fatalf("a deleted application's inventory must not be served, got %d dependencies, %d summarized, %d exported, %d findings", dependencies, summarized, exported, findings)
 	}
 
 	cleanup := control.MaintenanceCleanupRequest{
