@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -65,12 +66,15 @@ func writeInParts[T any](items []T, w analyticsWrite[T]) (int, error) {
 		settled += len(part)
 		return true
 	}
-	var alone []T
+	// Rows written one at a time go from the least to the most likely to fail,
+	// since the first failure ends the run: a month's only row, then the rows of
+	// a write that failed, then rows that failed alone before.
+	var lone, retried, suspects []T
 	months := map[int]int{}
 	var groups [][]T
 	for _, item := range items {
 		if w.failedBefore(item) {
-			alone = append(alone, item)
+			suspects = append(suspects, item)
 			continue
 		}
 		at := w.occurredAt(item).UTC()
@@ -85,11 +89,13 @@ func writeInParts[T any](items []T, w analyticsWrite[T]) (int, error) {
 	for _, group := range groups {
 		// A group of one is a single write already: sending it twice would only
 		// repeat the failure.
-		if len(group) == 1 || !send(group) {
-			alone = append(alone, group...)
+		if len(group) == 1 {
+			lone = append(lone, group...)
+		} else if !send(group) {
+			retried = append(retried, group...)
 		}
 	}
-	for _, item := range alone {
+	for _, item := range slices.Concat(lone, retried, suspects) {
 		if !send([]T{item}) {
 			errs = append(errs, w.fail(item))
 			break
