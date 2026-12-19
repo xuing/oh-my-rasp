@@ -603,6 +603,36 @@ async fn identity_after_restart_with(document: String) -> CloudIdentity {
     let addr = mock_batch_control_plane(mock.clone()).await;
     let dir = tempfile::tempdir().unwrap();
     let controller = fleet_controller(dir.path());
+    let (mut first, _shipper, _outbox, _status) =
+        make_harness(dir.path(), addr, Some(controller.clone()));
+    first.ensure_registered().await;
+    let saved: PersistedIdentity =
+        serde_json::from_str(&std::fs::read_to_string(&first.identity_path).unwrap()).unwrap();
+    assert_eq!(saved.installed_policy_id.as_deref(), Some("pol_1"));
+
+    controller.set_policy(Some(document.clone())).unwrap();
+    // The restart reads the control file back from disk: nothing of the first run's
+    // controller survives it.
+    drop(first);
+    drop(controller);
+    let controller = fleet_controller(dir.path());
+    assert_eq!(
+        controller.snapshot().policy.as_deref(),
+        Some(document.as_str())
+    );
+    mock.lock().unwrap().heartbeat_script.push_back((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({ "error": "offline" }),
+    ));
+    restart_daemon(dir.path(), addr, controller).await
+}
+
+/// Starts the heartbeat task as a fresh process would and returns the identity it publishes.
+async fn restart_daemon(
+    dir: &Path,
+    addr: std::net::SocketAddr,
+    controller: Arc<Controller>,
+) -> CloudIdentity {
     let cfg = CloudConfig {
         enabled: true,
         backend_url: format!("http://{addr}"),
@@ -611,24 +641,12 @@ async fn identity_after_restart_with(document: String) -> CloudIdentity {
         environment_id: "env".into(),
         ..CloudConfig::default()
     };
-    let (mut first, _shipper, _outbox, _status) =
-        make_harness(dir.path(), addr, Some(controller.clone()));
-    first.ensure_registered().await;
-    let saved: PersistedIdentity =
-        serde_json::from_str(&std::fs::read_to_string(&first.identity_path).unwrap()).unwrap();
-    assert_eq!(saved.installed_policy_id.as_deref(), Some("pol_1"));
-
-    controller.set_policy(Some(document)).unwrap();
-    mock.lock().unwrap().heartbeat_script.push_back((
-        StatusCode::INTERNAL_SERVER_ERROR,
-        json!({ "error": "offline" }),
-    ));
     let client = Arc::new(CloudClient::new(cfg.clone()).unwrap());
     let (id_tx, mut id_rx) = watch::channel(None);
     let (sd_tx, sd_rx) = watch::channel(false);
     let task = ControlHeartbeatTask::new(
         cfg,
-        first.identity_path.clone(),
+        dir.join("agent-identity.json"),
         client,
         Some(controller),
         None,
@@ -643,6 +661,123 @@ async fn identity_after_restart_with(document: String) -> CloudIdentity {
     let _ = sd_tx.send(true);
     join.await.unwrap();
     published
+}
+
+/// Runs a daemon that installs pol_a@4 (the heartbeat says pol_1@1), applies `lose` to its buffer
+/// directory, and restarts it with the control file reloaded from disk. Every policy pull of the
+/// restart fails, so the identity it publishes is what it believes is installed. With
+/// `other_deployment` the restart talks to a different control plane.
+async fn restart_with_failing_pulls(
+    lose: impl FnOnce(&Path),
+    other_deployment: bool,
+) -> CloudIdentity {
+    let offline = || (StatusCode::INTERNAL_SERVER_ERROR, String::new());
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    mock.lock().unwrap().policy_script = VecDeque::from([
+        (StatusCode::OK, policy_doc("pol_a", 4)),
+        offline(),
+        offline(),
+    ]);
+    let first_addr = mock_batch_control_plane(mock).await;
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let (mut first, _shipper, _outbox, _status) =
+            make_harness(dir.path(), first_addr, Some(fleet_controller(dir.path())));
+        first.ensure_registered().await;
+        assert_eq!(first.installed_policy, Some(assignment("pol_a", 4)));
+    }
+    lose(dir.path());
+
+    let addr = if other_deployment {
+        let other = Arc::new(Mutex::new(BatchMock::default()));
+        other.lock().unwrap().policy_script = VecDeque::from([offline(), offline()]);
+        mock_batch_control_plane(other).await
+    } else {
+        first_addr
+    };
+    restart_daemon(dir.path(), addr, fleet_controller(dir.path())).await
+}
+
+#[tokio::test]
+async fn a_lost_agent_identity_file_does_not_lose_the_installed_policy() {
+    let published = restart_with_failing_pulls(
+        |dir| std::fs::remove_file(dir.join("agent-identity.json")).unwrap(),
+        false,
+    )
+    .await;
+    assert_eq!(published.policy_id.as_deref(), Some("pol_a"));
+    assert_eq!(published.policy_version, 4);
+}
+
+#[tokio::test]
+async fn a_corrupt_agent_identity_file_does_not_lose_the_installed_policy() {
+    let published = restart_with_failing_pulls(
+        |dir| std::fs::write(dir.join("agent-identity.json"), "{not json").unwrap(),
+        false,
+    )
+    .await;
+    assert_eq!(published.policy_id.as_deref(), Some("pol_a"));
+    assert_eq!(published.policy_version, 4);
+}
+
+#[tokio::test]
+async fn a_control_file_from_another_deployment_is_not_trusted() {
+    let published = restart_with_failing_pulls(
+        |dir| std::fs::remove_file(dir.join("agent-identity.json")).unwrap(),
+        true,
+    )
+    .await;
+    assert_eq!(published.policy_id, None);
+    assert_eq!(published.policy_version, 0);
+}
+
+#[test]
+fn a_named_document_needs_a_saved_identity_or_a_record_of_this_deployment() {
+    let deployment = |app: &str, env: &str| Deployment {
+        backend_url: "http://cp".into(),
+        app_id: app.into(),
+        environment_id: env.into(),
+    };
+    let record = |d: Deployment, id: &str, version| InstalledRecord {
+        deployment: d,
+        policy: assignment(id, version),
+    };
+    let here = deployment("app", "env");
+    let doc = policy_doc("pol_a", 4);
+    let start = |saved: Option<&PersistedIdentity>, record: Option<&InstalledRecord>| {
+        startup_installed_policy(Some(&doc), true, saved, record, &here)
+    };
+    let a4 = Some(assignment("pol_a", 4));
+
+    assert_eq!(start(None, Some(&record(here.clone(), "pol_a", 4))), a4);
+    assert_eq!(start(None, None), None);
+    assert_eq!(
+        start(None, Some(&record(deployment("other", "env"), "pol_a", 4))),
+        None
+    );
+    assert_eq!(
+        start(None, Some(&record(deployment("app", "prod"), "pol_a", 4))),
+        None
+    );
+    // The record was written for a document that has since been replaced.
+    assert_eq!(start(None, Some(&record(here.clone(), "pol_a", 3))), None);
+
+    let saved = PersistedIdentity {
+        agent_id: "ag_1".into(),
+        backend_url: "http://cp".into(),
+        app_id: "app".into(),
+        environment_id: "env".into(),
+        installed_policy_id: Some("pol_old".into()),
+        installed_policy_version: 1,
+    };
+    assert_eq!(start(Some(&saved), None), a4);
+    // A document with no name is only as good as a saved identity.
+    let unnamed = r#"{"version":7}"#;
+    let legacy = |saved: Option<&PersistedIdentity>| {
+        startup_installed_policy(Some(unnamed), true, saved, None, &here)
+    };
+    assert_eq!(legacy(Some(&saved)), Some(assignment("pol_old", 1)));
+    assert_eq!(legacy(None), None);
 }
 
 #[tokio::test]

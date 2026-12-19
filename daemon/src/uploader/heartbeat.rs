@@ -11,8 +11,9 @@ use crate::cloud::{AgentRuntimeState, CloudClient, UploadError};
 use crate::config::CloudConfig;
 use crate::control::Controller;
 use crate::identity_store::{
-    DocumentPolicy, PersistedIdentity, PolicyRef, clear_persisted_identity, document_policy,
-    load_persisted_identity, reported_policy, save_persisted_identity,
+    Deployment, DocumentPolicy, InstalledRecord, PersistedIdentity, PolicyRef,
+    clear_persisted_identity, document_policy, load_installed_record, load_persisted_identity,
+    reported_policy, save_private_json, startup_installed_policy,
 };
 use crate::model::CloudIdentity;
 use crate::store::EventStore;
@@ -37,6 +38,7 @@ pub(super) struct ControlHeartbeatTask {
     status: CloudStatusHandle,
     pub(super) identity: CloudIdentity,
     pub(super) installed_policy: Option<PolicyRef>,
+    install_record: Option<InstalledRecord>,
     pub(super) backoff: BackoffPolicy,
     shutdown: watch::Receiver<bool>,
 }
@@ -70,6 +72,7 @@ impl ControlHeartbeatTask {
             status,
             identity,
             installed_policy: None,
+            install_record: None,
             backoff: BackoffPolicy::default(),
             shutdown,
         }
@@ -79,44 +82,36 @@ impl ControlHeartbeatTask {
         // Attempt to reuse persisted agent_id + installed policy metadata across
         // restarts. Reconcile policy via startup heartbeat BEFORE publishing the
         // identity to the shipper so uploads carry the true installed policy.
-        if let Some(saved) = load_persisted_identity(
+        let deployment = self.deployment();
+        let saved = load_persisted_identity(
             &self.identity_path,
-            self.client.base_url(),
-            &self.cfg.app_id,
-            &self.cfg.environment_id,
-        ) {
+            &deployment.backend_url,
+            &deployment.app_id,
+            &deployment.environment_id,
+        );
+        self.install_record = load_installed_record(&self.install_record_path());
+        // The control file keeps what it holds whether or not the agent identity survived, so
+        // the installed policy is recovered here and not only for a restored identity.
+        self.installed_policy = startup_installed_policy(
+            self.controller
+                .as_ref()
+                .and_then(|c| c.snapshot().policy)
+                .as_deref(),
+            self.controller.is_some(),
+            saved.as_ref(),
+            self.install_record.as_ref(),
+            &deployment,
+        );
+        if let Some(saved) = saved {
             tracing::info!(
                 agent_id = %saved.agent_id,
                 path = %self.identity_path.display(),
                 "reusing persisted agent identity"
             );
             self.identity.agent_id = saved.agent_id.clone();
-            let control_document = self
-                .controller
-                .as_ref()
-                .and_then(|c| c.snapshot().policy)
-                .map(|text| document_policy(&text));
-            let control_has_policy = self.controller.is_none() || control_document.is_some();
-            // The document in the control file knows what it is; the persisted identity only
-            // remembers what an earlier run believed.
-            let installed = match control_document {
-                Some(DocumentPolicy::Named(named)) => Some(named),
-                Some(DocumentPolicy::Empty) => None,
-                _ if control_has_policy
-                    && (saved.installed_policy_id.is_some()
-                        || saved.installed_policy_version > 0) =>
-                {
-                    Some(PolicyRef {
-                        id: saved.installed_policy_id.clone(),
-                        version: saved.installed_policy_version,
-                    })
-                }
-                _ => None,
-            };
-            if let Some(installed) = installed {
+            if let Some(installed) = &self.installed_policy {
                 self.identity.policy_id = installed.id.clone();
                 self.identity.policy_version = installed.version;
-                self.installed_policy = Some(installed);
             }
             self.status.update(|s| {
                 s.registered = true;
@@ -198,6 +193,32 @@ impl ControlHeartbeatTask {
         self.ensure_registered().await;
     }
 
+    fn deployment(&self) -> Deployment {
+        Deployment {
+            backend_url: self.client.base_url().to_string(),
+            app_id: self.cfg.app_id.clone(),
+            environment_id: self.cfg.environment_id.clone(),
+        }
+    }
+
+    fn install_record_path(&self) -> PathBuf {
+        self.identity_path.with_file_name("installed-policy.json")
+    }
+
+    fn record_install(&mut self, policy: &PolicyRef) {
+        let record = InstalledRecord {
+            deployment: self.deployment(),
+            policy: policy.clone(),
+        };
+        if self.install_record.as_ref() == Some(&record) {
+            return;
+        }
+        match save_private_json(&self.install_record_path(), &record) {
+            Ok(()) => self.install_record = Some(record),
+            Err(err) => tracing::warn!(%err, "failed to record the installed policy"),
+        }
+    }
+
     fn publish_identity(&self) {
         let value = if self.identity.agent_id.is_empty() {
             None
@@ -230,7 +251,7 @@ impl ControlHeartbeatTask {
             installed_policy_id: self.identity.policy_id.clone(),
             installed_policy_version: self.identity.policy_version,
         };
-        if let Err(err) = save_persisted_identity(&self.identity_path, &persisted) {
+        if let Err(err) = save_private_json(&self.identity_path, &persisted) {
             tracing::warn!(
                 %err,
                 path = %self.identity_path.display(),
@@ -411,7 +432,7 @@ impl ControlHeartbeatTask {
     /// Pull policy and apply it to `control.json`. Returns `true` when the control
     /// plane rejected the request with `404 agent_not_found`.
     async fn refresh_policy(&mut self, assigned: &PolicyRef) -> bool {
-        let Some(controller) = &self.controller else {
+        let Some(controller) = self.controller.clone() else {
             return false;
         };
         if self.identity.agent_id.is_empty() {
@@ -419,6 +440,10 @@ impl ControlHeartbeatTask {
         }
         match self.client.pull_policy(&self.identity.agent_id).await {
             Ok(policy) => {
+                let named_document = matches!(
+                    policy.as_deref().map(document_policy),
+                    Some(DocumentPolicy::Named(_))
+                );
                 let installed = match policy.as_deref().map(document_policy) {
                     None | Some(DocumentPolicy::Empty) => None,
                     Some(DocumentPolicy::Named(named)) => Some(named),
@@ -431,6 +456,9 @@ impl ControlHeartbeatTask {
                     Ok(changed) => {
                         if changed {
                             tracing::info!("distributed updated policy to the control file");
+                        }
+                        if let Some(named) = installed.as_ref().filter(|_| named_document) {
+                            self.record_install(named);
                         }
                         self.installed_policy = installed;
                     }
