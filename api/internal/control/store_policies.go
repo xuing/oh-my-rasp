@@ -48,7 +48,7 @@ func (s *MemoryStore) AddPolicyVersion(_ context.Context, actorID string, policy
 	if !ok {
 		return PolicySet{}, ErrNotFound
 	}
-	ensureRuleIDs(rules)
+	EnsureRuleIDs(rules)
 	version := PolicyVersion{
 		Version:   len(policy.Versions) + 1,
 		Status:    "draft",
@@ -82,7 +82,7 @@ func (s *MemoryStore) UpdatePolicyVersionRules(_ context.Context, actorID string
 		if policy.Versions[i].Status != "draft" {
 			return PolicySet{}, fmt.Errorf("%w: only draft policy versions can be edited", ErrInvalid)
 		}
-		ensureRuleIDs(rules)
+		EnsureRuleIDs(rules)
 		policy.Versions[i].Rules = rules
 		s.policies[policyID] = policy
 		s.audit(actorID, "policy.version.update", policyID, map[string]any{"version": version, "rule_count": len(rules)})
@@ -103,7 +103,7 @@ func (s *MemoryStore) RestoreDefaultPolicy(_ context.Context, actorID string, po
 	if !ok {
 		return PolicySet{}, ErrNotFound
 	}
-	ensureRuleIDs(rules)
+	EnsureRuleIDs(rules)
 	version := PolicyVersion{
 		Version:   len(policy.Versions) + 1,
 		Status:    "draft",
@@ -122,6 +122,22 @@ func (s *MemoryStore) ValidateRules(_ context.Context, rules []Rule) RuleValidat
 
 func (s *MemoryStore) TestRule(_ context.Context, rule Rule, event SecurityEvent) RuleTestResult {
 	return TestRule(rule, event)
+}
+
+// CheckUnverifiedURISources keeps target-dependent rules in draft when the target JVMs
+// have supplied no container URI capability receipt. A daemon heartbeat currently supplies
+// daemon-wide state and cannot establish support in every JVM receiving that control file.
+func CheckUnverifiedURISources(rules []Rule) error {
+	var missing []string
+	for i, rule := range rules {
+		if rule.URISource == "container" {
+			missing = append(missing, fmt.Sprintf("rules[%d] %q", i, rule.ID))
+		}
+	}
+	if len(missing) != 0 {
+		return fmt.Errorf("%w: target JVM container URI capability is unverified for %s", ErrInvalid, strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 func (s *MemoryStore) RolloutPolicy(_ context.Context, actorID string, policyID string, rollout PolicyRollout) (PolicySet, error) {
@@ -146,6 +162,9 @@ func (s *MemoryStore) RolloutPolicy(_ context.Context, actorID string, policyID 
 	}
 	for i := range policy.Versions {
 		if policy.Versions[i].Version == rollout.Version {
+			if err := CheckUnverifiedURISources(policy.Versions[i].Rules); err != nil {
+				return PolicySet{}, err
+			}
 			for j := range policy.Versions {
 				if j != i && (policy.Versions[j].Status == "active" || policy.Versions[j].Status == "canary") {
 					policy.Versions[j].Status = "rolled_back"
@@ -263,6 +282,9 @@ func (s *MemoryStore) RollbackPolicy(_ context.Context, actorID string, policyID
 	}
 	if targetIndex == -1 {
 		return PolicySet{}, ErrNotFound
+	}
+	if err := CheckUnverifiedURISources(policy.Versions[targetIndex].Rules); err != nil {
+		return PolicySet{}, err
 	}
 	for i := range policy.Versions {
 		if policy.Versions[i].Status == "active" || policy.Versions[i].Status == "canary" {

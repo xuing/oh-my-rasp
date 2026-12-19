@@ -15,10 +15,15 @@ class DetectorEngineDispatchTest {
     String basic = "Basic " + Base64.getEncoder().encodeToString("tomcat:tomcat".getBytes(StandardCharsets.UTF_8));
     var multiple = new RequestContext("GET", "/manager/html", "", Map.of(),
         Map.of("user-agent", "nikto", "authorization", basic));
-    assertEquals("request_default_credential", engine.detectRequest(multiple).orElseThrow().algorithm());
+    // The default-credential evidence heads the chain, but being alert-only it never decides the request:
+    // the first-match consumer sees the chain as if that rule had not matched.
+    var chain = engine.detectRequestEntryChain(multiple);
+    assertEquals("request_default_credential", chain.get(0).algorithm());
+    assertEquals(1, chain.size());
+    assertEquals(java.util.Optional.empty(), engine.detectRequest(multiple));
 
     var credentials = new RequestContext("GET", "/manager/html", "", Map.of(), Map.of("authorization", basic));
-    var finding = engine.detectRequest(credentials).orElseThrow();
+    var finding = engine.detectRequestEntryChain(credentials).get(0);
     assertEquals("request_default_credential", finding.algorithm());
     assertEquals("Basic [redacted]", finding.request().headers().get("authorization"));
   }

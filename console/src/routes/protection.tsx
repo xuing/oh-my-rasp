@@ -75,7 +75,7 @@ function ProtectionBody({ appId }: { appId: string }) {
   return (
     <QueryState isLoading={settings.isLoading} isError={settings.isError} error={settings.error}>
       {saveErrorMessage && saveErrorKey !== "protection.decision_model" && (
-        <p role="alert" className="mb-4 rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-300">
+        <p role="alert" className="mb-4 rounded-md border border-critical/40 bg-critical/5 px-3 py-2 text-[12px] text-critical">
           {saveErrorMessage}
         </p>
       )}
@@ -526,7 +526,7 @@ function DecisionModelCard({
         onSave={handleSave}
       >
         {errorMessage && (
-          <p role="alert" className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-300">
+          <p role="alert" className="rounded-md border border-critical/40 bg-critical/5 px-3 py-2 text-[12px] text-critical">
             {errorMessage}
           </p>
         )}
@@ -560,10 +560,10 @@ function DecisionModelCard({
           <TextInput value={endpoint} disabled={disabled} placeholder={DEFAULT_JEV_ENDPOINT} onChange={(e) => setEndpoint(e.target.value)} />
         </Field>
         {endpointValidationError === "invalid_url" && (
-          <p className="text-[12px] text-rose-400">{t("Cloud endpoints must use a public https:// URL without embedded credentials, query parameters, or fragments.")}</p>
+          <p className="text-[12px] text-critical">{t("Cloud endpoints must use a public https:// URL without embedded credentials, query parameters, or fragments.")}</p>
         )}
         {endpointValidationError === "disallowed_host" && (
-          <p className="text-[12px] text-rose-400">{t("Cloud endpoints cannot target loopback, local, or private hosts.")}</p>
+          <p className="text-[12px] text-critical">{t("Cloud endpoints cannot target loopback, local, or private hosts.")}</p>
         )}
 
         <p className="rounded-md border border-hairline bg-obsidian px-3 py-2 text-[12px] text-muted">
@@ -589,10 +589,10 @@ function DecisionModelCard({
         </div>
 
         {invalidThresholds && (
-          <p className="text-[12px] text-rose-400">{t("Thresholds must satisfy 0.00 <= log_threshold <= block_threshold <= 1.00 and block_threshold > 0.")}</p>
+          <p className="text-[12px] text-critical">{t("Thresholds must satisfy 0.00 <= log_threshold <= block_threshold <= 1.00 and block_threshold > 0.")}</p>
         )}
         {invalidTimeout && (
-          <p className="text-[12px] text-rose-400">{t("Timeout must be between 100 and 15000 ms.")}</p>
+          <p className="text-[12px] text-critical">{t("Timeout must be between 100 and 15000 ms.")}</p>
         )}
 
         <Field label={t("Trigger mode")}>
@@ -638,7 +638,7 @@ function DecisionModelCard({
             })}
           </div>
           {emptyHooksWarning && (
-            <p className="text-[12px] text-amber-400">
+            <p className="text-[12px] text-medium">
               {t("No hooks selected — semantic probing stays inactive until at least one hook entry point is enabled.")}
             </p>
           )}
@@ -668,7 +668,7 @@ function DecisionModelCard({
         </div>
 
         {invalidPatterns && (
-          <p className="text-[12px] text-rose-400">{t("URI patterns support up to 128 entries, each at most 256 bytes without control characters.")}</p>
+          <p className="text-[12px] text-critical">{t("URI patterns support up to 128 entries, each at most 256 bytes without control characters.")}</p>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2">

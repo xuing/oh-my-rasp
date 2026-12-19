@@ -10,14 +10,43 @@ import java.util.List;
 public final class SharedRequestEvaluator {
   private SharedRequestEvaluator() {}
 
-  /** Evaluates the shared request-entry rules in chain order, returning the first match or null. */
+  /**
+   * Evaluates the shared request-entry rules in chain order, returning the first match that is not alert-only,
+   * or null. An alert-only match (one whose {@link OutsideRequest} scope is ALERT_ONLY, such as the default
+   * credential rule) never ends the chain: it is collected for its own log event and the evaluation continues
+   * exactly as if that rule had not matched.
+   */
   public static RequestRuleMatch evaluateEntry(HttpRequestView request) {
-    if (request == null || !request.active()) {
-      return null;
+    for (RequestRuleMatch match : evaluateEntryChain(request)) {
+      if (!alertOnly(match)) {
+        return match;
+      }
     }
-    List<RequestRuleMatch> out = new ArrayList<RequestRuleMatch>(1);
+    return null;
+  }
+
+  /**
+   * The entry chain's matches up to and including the first non-alert-only one, in chain order: every leading
+   * alert-only match (each owed its own log event) and then the match that decides the request, when there is one.
+   */
+  public static List<RequestRuleMatch> evaluateEntryChain(HttpRequestView request) {
+    List<RequestRuleMatch> out = new ArrayList<RequestRuleMatch>(2);
+    if (request == null || !request.active()) {
+      return out;
+    }
     runChain(request, out, true);
-    return out.isEmpty() ? null : out.get(0);
+    return out;
+  }
+
+  /** Whether the match's rule is alert-only: recorded wherever it is seen, never ending the chain, never blocking. */
+  public static boolean alertOnly(RequestRuleMatch match) {
+    return match != null
+        && io.ohmyrasp.agent.rules.OutsideRequest.scope(match.family, match.detailValue == null ? null : basisOf(match))
+            == io.ohmyrasp.agent.rules.OutsideRequest.ALERT_ONLY;
+  }
+
+  private static String basisOf(RequestRuleMatch match) {
+    return match.evidence.get("decision_basis");
   }
 
   /**
@@ -38,7 +67,7 @@ public final class SharedRequestEvaluator {
       return false;
     }
     out.add(match);
-    return firstOnly;
+    return firstOnly && !alertOnly(match);
   }
 
   private static void runChain(

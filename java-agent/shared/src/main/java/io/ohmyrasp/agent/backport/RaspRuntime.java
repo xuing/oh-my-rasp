@@ -88,11 +88,25 @@ public final class RaspRuntime {
     }
 
     static Config resolveCurrent() {
-      return resolveCurrent(started().baked);
+      Started state = started();
+      return resolveCurrent(state.baked, state.environment);
     }
 
-    private static Config resolveCurrent(Properties baked) {
-      return resolve(baked, StartupSettings.systemProperties(), StartupSettings.systemEnv());
+    static Config resolveCurrent(Properties baked, StartupSettings.Lookup environment) {
+      return resolve(baked, StartupSettings.systemProperties(), environment);
+    }
+
+    // A library can replace the JVM's environment map during a test or a request.
+    // Keep the original fallback for this start, even when a system property masks it.
+    // Explicit properties still take effect on the next event and can be cleared.
+    static StartupSettings.Lookup captureLogEnvironment(final StartupSettings.Lookup source) {
+      final String log = source.get("OHMYRASP_LOG");
+      return new StartupSettings.Lookup() {
+        @Override
+        public String get(String key) {
+          return "OHMYRASP_LOG".equals(key) ? log : source.get(key);
+        }
+      };
     }
 
     static Config resolve(Properties baked, final Properties sysProps, final Map<String, String> env) {
@@ -420,6 +434,7 @@ public final class RaspRuntime {
   private static final class Started {
     final BackportLine line;
     final Properties baked;
+    final StartupSettings.Lookup environment;
     final Config initial;
     final Path controlPath;
     final ControlState control;
@@ -436,10 +451,11 @@ public final class RaspRuntime {
     // Set when this start is stopped: from then on it writes nothing. Its configuration stays readable.
     volatile boolean stopped;
 
-    Started(BackportLine line, Properties baked, Config initial, boolean sync) {
+    Started(BackportLine line, Properties baked, boolean sync) {
       this.line = line;
       this.baked = baked;
-      this.initial = initial;
+      this.environment = Config.captureLogEnvironment(StartupSettings.systemEnv());
+      this.initial = Config.resolveCurrent(baked, environment);
       this.controlPath = initial.controlPath;
       this.control =
           new ControlState(
@@ -550,7 +566,7 @@ public final class RaspRuntime {
       }
       BackportLine line = BackportLine.current();
       Properties baked = loadBakedProperties(line);
-      final Started state = new Started(line, baked, Config.resolveCurrent(baked), syncFlag());
+      final Started state = new Started(line, baked, syncFlag());
       // Load and initialise, before any hook runs, the classes a hook would otherwise load first:
       // the hooks run inside JDK classes, where loading a class can re-enter them. Mode is used by
       // every detectionOff() and is otherwise loaded only once a mode has been read.
@@ -878,7 +894,7 @@ public final class RaspRuntime {
         && !normalized.equals("none");
   }
 
-  /** Write a startup line synchronously, honoring stderr/stdout/none special targets. */
+  /** Write a startup line synchronously, honoring stderr/stdout/none special targets; stdout is an alias of stderr. */
   public static void writeStartupLine(String logPath, String line) {
     Started state = started();
     if (state.stopped) {
@@ -954,7 +970,7 @@ public final class RaspRuntime {
     if (normalized.length() == 0 || normalized.equals("stderr")) {
       stream = System.err;
     } else if (normalized.equals("stdout")) {
-      stream = System.out;
+      stream = System.err;
     } else {
       return normalized.equals("none");
     }

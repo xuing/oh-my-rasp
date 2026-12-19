@@ -223,6 +223,9 @@ func (s *strictServer) GetApiV1AgentsAgentIDPolicy(ctx context.Context, request 
 	if err != nil {
 		return nil, err
 	}
+	if err := control.CheckUnverifiedURISources(policy.Rules); err != nil {
+		return nil, err
+	}
 	return generated.GetApiV1AgentsAgentIDPolicy200JSONResponse(openAPIPolicyVersion(policy)), nil
 }
 

@@ -34,6 +34,11 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+if __package__:
+    from .report_observations import attach
+else:
+    from report_observations import attach
+
 ROOT = Path(__file__).resolve().parent.parent
 VULHUB_SCRIPTS_DIR = ROOT / "java-agent" / "acceptance" / "vulhub"
 
@@ -928,6 +933,7 @@ def write_reports(run_dir: Path, meta: dict, results: list[TargetResult]) -> tup
         "disk_abort": sum(1 for r in results if r.status == "disk_abort"),
     }
     payload = {"meta": meta, "counts": counts, "results": [asdict(r) for r in results]}
+    attach(run_dir, meta, payload["results"])
     summary_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
     lines = [

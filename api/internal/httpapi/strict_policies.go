@@ -193,8 +193,14 @@ func openAPIRules(rules []control.Rule) []generated.Rule {
 			}
 			when = &predicates
 		}
+		var uriSource *generated.RuleUriSource
+		if rule.URISource != "" {
+			value := generated.RuleUriSource(rule.URISource)
+			uriSource = &value
+		}
 		result = append(result, generated.Rule{
-			Type: kind, OutsideRequest: rule.OutsideRequest, When: when,
+			UriSource: uriSource,
+			Type:      kind, OutsideRequest: rule.OutsideRequest, When: when,
 			Id:          rule.ID,
 			Name:        rule.Name,
 			Hook:        rule.Hook,
@@ -222,6 +228,9 @@ func controlRuleFromOpenAPI(rule generated.RuleInput) control.Rule {
 		Name:       rule.Name,
 		Hook:       rule.Hook,
 		Expression: rule.Expression,
+	}
+	if rule.UriSource != nil {
+		output.URISource = string(*rule.UriSource)
 	}
 	output.OutsideRequest = rule.OutsideRequest
 	if rule.Type != nil {
@@ -262,6 +271,7 @@ func openAPIRuleValidation(validation control.RuleValidation) generated.RuleVali
 
 func openAPIRuleTestResult(result control.RuleTestResult) generated.RuleTestResult {
 	return generated.RuleTestResult{
+		Unobserved: optionalString(result.Unobserved),
 		Matched:    result.Matched,
 		Action:     result.Action,
 		Algorithm:  result.Algorithm,

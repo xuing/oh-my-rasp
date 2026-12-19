@@ -42,7 +42,33 @@ final class OhMyRaspHooksRequestBodyTest {
   }
 
   /** A request with a body: its metadata comes from the public servlet method names, as on a container. */
-  public static final class BodyRequest {
+  @Test
+  void forwardedBodyReadPreservesTheDispatchAndItsFormFields() {
+    byte[] bytes = "section=balances".getBytes(StandardCharsets.UTF_8);
+    System.setProperty("ohmyrasp.block", "true");
+    OhMyRaspHooks.enterHttpRequest(new ForwardedReport(bytes.length), null);
+    try {
+      Object stream = new Object();
+      Object token = OhMyRaspHooks.enterBodyRead(stream);
+      assertTrue(token != null, "the application body read must reach the capture hook");
+      OhMyRaspHooks.exitBodyRead(bytes.length, token, bytes, 0);
+      var context = OhMyRaspHooks.currentRequest();
+      for (var view : List.of(context.withBodyParameters(), context.withOnlyBodyParameters())) {
+        assertEquals("FORWARD", view.dispatcherType());
+        assertEquals("/ctx/daily/../receipt", view.uri());
+        assertEquals(List.of("balances"), view.parameters().get("section"));
+      }
+    } finally {
+      OhMyRaspHooks.exitHttpRequest();
+    }
+  }
+
+  public static final class ForwardedReport extends BodyRequest {
+    ForwardedReport(long length) { super("/ctx/daily/../receipt", "application/x-www-form-urlencoded", length); }
+    public String getDispatcherType() { return "FORWARD"; }
+  }
+
+  public static class BodyRequest {
     private final String method;
     private final String path;
     private final String contentType;
@@ -130,8 +156,12 @@ final class OhMyRaspHooksRequestBodyTest {
   @Test
   void aFormTheContainerParsedCountsAsABody() {
     System.setProperty("ohmyrasp.block", "true");
-    OhMyRaspHooks.enterHttpRequest(new FormRequest(Map.of("note", new String[] {"hunter2-Secret"},
-        "cmd", new String[] {"127.0.0.1; id"})), new OhMyRaspHooksPolicyTest.FakeResponse());
+    FormRequest request = new FormRequest(Map.of("note", new String[] {"hunter2-Secret"},
+        "cmd", new String[] {"127.0.0.1; id"}));
+    OhMyRaspHooks.enterHttpRequest(request, new OhMyRaspHooksPolicyTest.FakeResponse());
+    OhMyRaspHooks.beforeParameterAccess(request);
+    request.getParameter("cmd");
+    OhMyRaspHooks.afterParameterAccess(new Object());
     assertThrows(OhMyRaspBlockException.class,
         () -> OhMyRaspHooks.beforeProcessBuilderStart(new ProcessBuilder("sh", "-c", "echo 127.0.0.1; id")));
     String recorded = eventText();
@@ -155,6 +185,11 @@ final class OhMyRaspHooksRequestBodyTest {
       Map<String, String[]> all = new java.util.LinkedHashMap<>(parameters);
       all.put("lang", new String[] {"en"});
       return all;
+    }
+    public String getParameter(String name) {
+      if ("lang".equals(name)) return "en";
+      String[] values = parameters.get(name);
+      return values == null || values.length == 0 ? null : values[0];
     }
     public Enumeration<String> getHeaderNames() { return Collections.enumeration(List.of("content-type")); }
     public String getHeader(String name) {
@@ -206,6 +241,26 @@ final class OhMyRaspHooksRequestBodyTest {
     assertTrue(recorded.contains("request_json_patch_expression"), recorded);
     assertFalse(recorded.contains("hunter2"), "another field's value: " + recorded);
     assertFalse(recorded.contains("\"parameters\":{\"path\""), "a body field among the event's parameters: " + recorded);
+  }
+
+  @Test
+  void bodyInspectionDoesNotInventAnEntryReceiptAfterPolicyChanges() {
+    byte[] body = "{\"report\":\"weekly\"}".getBytes(StandardCharsets.UTF_8);
+    var request = new AgentRequest("POST", "/admin/reports", "application/json", body.length, "nacos-server");
+    try {
+      OhMyRaspHooks.installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.parse("""
+          {"rules":[{"algorithm":"request_internal_identity","action":"ignore"}]}
+          """), "reporting");
+      OhMyRaspHooks.enterHttpRequest(request, new OhMyRaspHooksPolicyTest.FakeResponse());
+      assertFalse(eventText().contains("request_internal_identity"), eventText());
+      OhMyRaspHooks.installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.parse("""
+          {"rules":[{"algorithm":"request_internal_identity","action":"log"}]}
+          """), "reporting");
+      read(body);
+      assertTrue(eventText().contains("request_internal_identity"), eventText());
+    } finally {
+      OhMyRaspHooks.installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.absent(), "");
+    }
   }
 
   @Test

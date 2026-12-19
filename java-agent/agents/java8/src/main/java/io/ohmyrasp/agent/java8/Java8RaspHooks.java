@@ -18,12 +18,32 @@ public final class Java8RaspHooks {
     BackportHooks.beforeHttpRequest(request);
   }
 
+  public static void beforeGenericHttpRequest(Object request) {
+    BackportHooks.beforeGenericHttpRequest(request);
+  }
+
   public static void beforeContainerRequest(Object request) {
     BackportHooks.beforeContainerRequest(request);
   }
 
   public static void afterHttpRequest() {
     BackportHooks.afterHttpRequest();
+  }
+
+  public static Object beforeParameterAccess(Object request) {
+    return BackportHooks.beforeParameterAccess(request);
+  }
+
+  public static void afterParameterAccess(Object token) {
+    BackportHooks.afterParameterAccess(token);
+  }
+
+  public static void afterParameterAccess(Object token, Object result) {
+    BackportHooks.afterParameterAccess(token, result);
+  }
+
+  public static void afterParameterAccessExceptionally(Object token) {
+    BackportHooks.afterParameterAccessExceptionally(token);
   }
 
   public static Object enterBodyRead(Object source) {

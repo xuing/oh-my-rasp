@@ -127,20 +127,7 @@ type AgentBatchOperationReport struct {
 	Count int      `json:"count"`
 }
 
-type Rule struct {
-	Type           string                  `json:"type,omitempty"`
-	OutsideRequest *bool                   `json:"outside_request,omitempty"`
-	When           []declarative.Predicate `json:"when,omitempty"`
-	ID             string                  `json:"id"`
-	Name           string                  `json:"name"`
-	Hook           string                  `json:"hook"`
-	Algorithm      string                  `json:"algorithm"`
-	Action         string                  `json:"action"`
-	Severity       string                  `json:"severity"`
-	Expression     string                  `json:"expression"`
-	Tags           []string                `json:"tags"`
-	Description    string                  `json:"description"`
-}
+type Rule = declarative.Rule
 
 type PolicySet struct {
 	ApplicationID string          `json:"application_id,omitempty"`
@@ -511,6 +498,7 @@ type RuleValidation struct {
 }
 
 type RuleTestResult struct {
+	Unobserved string `json:"unobserved,omitempty"`
 	Matched    bool   `json:"matched"`
 	Action     string `json:"action"`
 	Algorithm  string `json:"algorithm"`

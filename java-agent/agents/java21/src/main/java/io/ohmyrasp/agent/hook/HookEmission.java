@@ -93,19 +93,19 @@ final class HookEmission {
     RuleTimer.record(algorithm, blocked, Math.max(0L, System.nanoTime() - startedNanos));
   }
 
-  static void emitTimed(Optional<Detection> detection, int fallbackOrdinal, long startedNanos) {
-    emitTimed(detection, null, true, fallbackOrdinal, startedNanos);
+  static boolean emitTimed(Optional<Detection> detection, int fallbackOrdinal, long startedNanos) {
+    return emitTimed(detection, null, true, fallbackOrdinal, startedNanos);
   }
 
-  static void emitTimed(
+  static boolean emitTimed(
       Optional<Detection> detection,
       Predicate<String> repeatedObservation,
       int fallbackOrdinal,
       long startedNanos) {
-    emitTimed(detection, repeatedObservation, true, fallbackOrdinal, startedNanos);
+    return emitTimed(detection, repeatedObservation, true, fallbackOrdinal, startedNanos);
   }
 
-  static void emitTimed(
+  static boolean emitTimed(
       Optional<Detection> detection,
       Predicate<String> repeatedObservation,
       boolean mayRedirect,
@@ -113,9 +113,9 @@ final class HookEmission {
       long startedNanos) {
     if (detection.isEmpty()) {
       recordRuleTiming(fallbackOrdinal, false, startedNanos);
-      return;
+      return false;
     }
-    emitInternal(detection.orElseThrow(), repeatedObservation, mayRedirect, startedNanos);
+    return emitInternal(detection.orElseThrow(), repeatedObservation, mayRedirect, startedNanos);
   }
 
   static void emit(Optional<Detection> detection) {
@@ -162,11 +162,15 @@ final class HookEmission {
       return;
     }
     boolean inReq = activeRequest(value);
+    int scope =
+        OutsideRequest.scopeHere(
+            OutsideRequest.family(value.algorithm()), value.details().get("decision_basis"), inReq);
     boolean willBlock =
         blockRequested
             && runtime.blockingAllowed()
-            && (legacyBlockEnabled() || forceBlockEnabled())
-            && (inReq || (allowOutsideRequest && control.outsideRequestBlocks));
+            && (runtime.mode() == DetectionMode.BLOCK || legacyBlockEnabled() || forceBlockEnabled())
+            && (inReq || (allowOutsideRequest && control.outsideRequestBlocks))
+            && OutsideRequest.mayBlock(scope, inReq, control.outsideRequestBlocks);
     RuleTimer.recordDeclarative(value.algorithm(), willBlock, System.nanoTime() - started);
     Detection recorded = value.withAction(willBlock ? "block" : "log");
     if (!willBlock) {
@@ -186,18 +190,19 @@ final class HookEmission {
     } catch (Throwable redirectFailure) {
       // Block without the redirect.
     }
-    throw new OhMyRaspBlockException(blocked, redirected);
+    OhMyRaspBlockException block = new OhMyRaspBlockException(blocked, redirected);
+    throw block;
   }
 
-  private static void emitInternal(
+  private static boolean emitInternal(
       Detection value,
       Predicate<String> repeatedObservation,
       boolean mayRedirect,
       long hookStartedNanos) {
-    emitInternal(value, repeatedObservation, mayRedirect, hookStartedNanos, false);
+    return emitInternal(value, repeatedObservation, mayRedirect, hookStartedNanos, false);
   }
 
-  private static void emitInternal(
+  private static boolean emitInternal(
       Detection value,
       Predicate<String> repeatedObservation,
       boolean mayRedirect,
@@ -205,7 +210,7 @@ final class HookEmission {
       boolean forceLogOnly) {
     // The agent's own event and control I/O is neither reported nor blocked.
     if (AgentOwnIo.active()) {
-      return;
+      return false;
     }
     long started = System.nanoTime();
     long timingStart = hookStartedNanos >= 0L ? hookStartedNanos : started;
@@ -215,7 +220,7 @@ final class HookEmission {
     AgentRuntime.ControlState runtime = AgentRuntime.get().state();
     ControlSnapshot control = runtime.snapshot();
     if (!control.detectionEnabled() || !control.isAlgorithmEnabled(value.algorithm())) {
-      return;
+      return false;
     }
     long ruleEvaluationStarted = System.nanoTime();
     PolicyEvaluation policyEvaluation = runtime.policy().evaluate(value, runtime.policyAgentKey());
@@ -247,7 +252,7 @@ final class HookEmission {
                 forceBlockEnabled()));
     if (decision.suppressed()) {
       recordRuleTiming(event.algorithm(), false, timingStart);
-      return;
+      return false;
     }
     boolean willBlock = !forceLogOnly && decision.blocks();
     SemanticHooks.AdjudicationResult adjudicated =
@@ -261,7 +266,7 @@ final class HookEmission {
         if (!latestControl.detectionEnabled()
             || !latestControl.isAlgorithmEnabled(event.algorithm())) {
           recordRuleTiming(event.algorithm(), false, timingStart);
-          return;
+          return false;
         }
         PolicyEvaluation latestPolicyEval =
             latest.policy().evaluate(value, latest.policyAgentKey());
@@ -292,7 +297,7 @@ final class HookEmission {
                     forceBlockEnabled()));
         if (decision.suppressed()) {
           recordRuleTiming(event.algorithm(), false, timingStart);
-          return;
+          return false;
         }
         willBlock = !forceLogOnly && decision.blocks();
       } else {
@@ -302,23 +307,26 @@ final class HookEmission {
     }
     recordRuleTiming(event.algorithm(), willBlock, timingStart);
     if (!willBlock && repeatedObservation != null && repeatedObservation.test(event.algorithm())) {
-      return;
+      return false;
     }
     String finalAction =
         forceLogOnly
             ? "log"
             : (willBlock ? "block" : (decision.blocks() ? "log" : decision.action));
     Detection recorded = finalAction.equals(event.action()) ? event : event.withAction(finalAction);
-    if (!willBlock && "request".equals(recorded.hook()) && RequestHooks.dispatch().inspectingRequest()) {
-      RequestContext r = recorded.request();
-      if (RequestHooks.dispatch().repeatedAdmission(List.of(recorded.algorithm(), recorded.action(),
-          recorded.details(), r.method(), r.uri(), r.query(), r.headers(), r.parameters(), r.body()))) {
-        return;
-      }
-    }
     if (!willBlock) {
-      report(recorded, started, ruleEvaluationUs);
-      return;
+      List<Object> admission = null;
+      if ("request".equals(recorded.hook()) && RequestHooks.dispatch().inspectingRequest()) {
+        RequestContext r = recorded.request();
+        admission = List.of(recorded.algorithm(), recorded.action(), recorded.details(),
+            r.method(), r.uri(), r.query(), r.headers(), r.parameters(), r.body());
+        // The generic service frame already delivered this exact observation. Carry its
+        // receipt into the typed frame so later form adoption also knows it was reported.
+        if (RequestHooks.dispatch().consumeRepeatedAdmission(admission)) return true;
+      }
+      boolean accepted = report(recorded, started, ruleEvaluationUs);
+      if (accepted && admission != null) RequestHooks.dispatch().recordAdmission(admission);
+      return accepted;
     }
     // Blocking is decided. Nothing that fails while the event is redacted, scrubbed or recorded, or
     // while the response is redirected, stops the block: the block starts from the finding without
@@ -337,17 +345,16 @@ final class HookEmission {
     } catch (Throwable redirectFailure) {
       // Block without the redirect.
     }
-    throw new OhMyRaspBlockException(blocked, redirected);
+    OhMyRaspBlockException block = new OhMyRaspBlockException(blocked, redirected);
+    throw block;
   }
 
-  private static Detection report(Detection event, long started, long ruleEvaluationUs) {
-    Detection recorded = reportable(event);
-    record(recorded, started, ruleEvaluationUs);
-    return recorded;
+  private static boolean report(Detection event, long started, long ruleEvaluationUs) {
+    return record(reportable(event), started, ruleEvaluationUs);
   }
 
-  private static void record(Detection reportable, long started, long ruleEvaluationUs) {
-    events().record(redactHttpObservation(reportable), elapsedMicros(started), ruleEvaluationUs);
+  private static boolean record(Detection reportable, long started, long ruleEvaluationUs) {
+    return events().tryRecord(redactHttpObservation(reportable), elapsedMicros(started), ruleEvaluationUs);
   }
 
   private static Detection reportable(Detection event) {

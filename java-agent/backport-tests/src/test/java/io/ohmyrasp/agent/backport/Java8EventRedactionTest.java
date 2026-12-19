@@ -52,7 +52,7 @@ final class Java8EventRedactionTest {
 
     // 4. Direct finding whose message carries URL credentials without any request body.
     BackportEventWriter.writeDetection(
-        new BackportHooks.Finding(
+        new Finding(
             "java8_ssrf_request_parameter_url",
             90,
             "Referer https://alice:ref_secret@example.com/ triggered SSRF",
@@ -105,7 +105,7 @@ final class Java8EventRedactionTest {
     Java8RaspHooks.beforeSqlStatement(longSql);
 
     BackportEventWriter.writeDetection(
-        new BackportHooks.Finding(
+        new Finding(
             "java8_file_sensitive_read",
             85,
             "Read /srv/reports/Quarterly -preview final.txt via https%3A%2F%2Falice%3Abp_enc_secret%40example.com%2F",

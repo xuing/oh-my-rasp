@@ -120,6 +120,13 @@ final class ProcessHooks {
     }
   }
 
+  static void beforeProcessBuilderStart(ProcessBuilder processBuilder) {
+    if (HookEmission.detectionDisabled()) {
+      return;
+    }
+    beforeProcessBuilderStart(processBuilder, HookSupport.stackTraceClassNames());
+  }
+
   static void beforeProcessBuilderStart(ProcessBuilder processBuilder, List<String> stackClassNames) {
     if (HookEmission.detectionDisabled()) {
       return;

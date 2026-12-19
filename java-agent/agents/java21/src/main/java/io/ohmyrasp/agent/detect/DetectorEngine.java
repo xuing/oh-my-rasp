@@ -68,9 +68,23 @@ public final class DetectorEngine {
           "jsp", "view", "viewname", "forward", "forwardto", "dispatch", "dispatcher", "template");
 
   public Optional<Detection> detectRequest(RequestContext request) {
-    List<Detection> out = new ArrayList<>(1);
+    for (Detection finding : detectRequestEntryChain(request)) {
+      if (!alertOnly(finding)) {
+        return Optional.of(finding);
+      }
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * The entry chain's findings up to and including the first non-alert-only one, in chain order: every
+   * leading alert-only finding (each owed its own log event) and then the finding that decides the request,
+   * when there is one.
+   */
+  public List<Detection> detectRequestEntryChain(RequestContext request) {
+    List<Detection> out = new ArrayList<>(2);
     requestChain(request, out, true);
-    return out.isEmpty() ? Optional.empty() : Optional.of(out.get(0));
+    return out;
   }
 
   /**
@@ -84,10 +98,21 @@ public final class DetectorEngine {
     return out;
   }
 
-  /** Adds {@code finding}; true when the chain stops at it (first match only). */
+  /**
+   * Adds {@code finding}; true when the chain stops at it. An alert-only finding (one whose OutsideRequest
+   * scope is ALERT_ONLY, such as the default-credential rule) never ends the chain: it is collected for its
+   * own log event and the evaluation continues exactly as if that rule had not matched.
+   */
   private static boolean add(List<Detection> out, boolean firstOnly, Detection finding) {
     out.add(finding);
-    return firstOnly;
+    return firstOnly && !alertOnly(finding);
+  }
+
+  /** Whether the finding's rule is alert-only: recorded wherever it is seen, never ending the chain. */
+  public static boolean alertOnly(Detection finding) {
+    return io.ohmyrasp.agent.rules.OutsideRequest.scope(
+            finding.algorithm(), finding.details().get("decision_basis"))
+        == io.ohmyrasp.agent.rules.OutsideRequest.ALERT_ONLY;
   }
 
   private void requestChain(RequestContext request, List<Detection> out, boolean firstOnly) {
@@ -178,7 +203,11 @@ public final class DetectorEngine {
                   "uri", abbreviate(request.uri()),
                   "method", request.method())))) return;
     }
-    Optional<String> confusingPath = confusingRequestPath(request.uri());
+    // Only the client's own request line is judged: a relative forward or include is the application's own
+    // code. When the request object cannot say (Servlet 2.5), only the outermost dispatch counts.
+    boolean clientDispatch = request.dispatcherType() == null
+        ? request.outermostDispatch() : "REQUEST".equals(request.dispatcherType());
+    Optional<String> confusingPath = clientDispatch ? confusingRequestPath(request.uri()) : Optional.empty();
     if (confusingPath.isPresent()) {
       if (add(out, firstOnly, 
           Detection.log(
@@ -478,7 +507,41 @@ public final class DetectorEngine {
   }
 
   private static boolean hasDuplicateSlash(String path) {
-    return path != null && path.contains("//");
+    if (path == null) {
+      return false;
+    }
+    int at = path.indexOf("//");
+    if (at < 0) {
+      return false;
+    }
+    int url = path.indexOf("://");
+    // As on the backports: only a real scheme starting its path segment makes an embedded URL.
+    if (url >= 0 && at == url + 1 && urlSchemeStartsSegment(path, url)) {
+      return false;
+    }
+    return true;
+  }
+
+  private static boolean asciiLetter(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+  }
+
+  private static boolean urlSchemeStartsSegment(String path, int colon) {
+    int start = path.lastIndexOf('/', colon - 1) + 1;
+    if (colon - start < 1) {
+      return false;
+    }
+    char first = path.charAt(start);
+    if (!asciiLetter(first)) {
+      return false;
+    }
+    for (int i = start + 1; i < colon; i++) {
+      char c = path.charAt(i);
+      if (!asciiLetter(c) && !(c >= '0' && c <= '9') && c != '+' && c != '.' && c != '-') {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static boolean hasPathControlCharacter(String path) {

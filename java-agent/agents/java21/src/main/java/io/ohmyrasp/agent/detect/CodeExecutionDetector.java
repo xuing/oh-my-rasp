@@ -6,6 +6,7 @@ import static io.ohmyrasp.agent.rules.general.ExpressionSyntax.containsRuntimeEx
 
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.rules.general.JavaCompilation;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -173,21 +174,7 @@ public final class CodeExecutionDetector {
     }
     // Decided inside and outside a request, as on the backport lines.
     boolean requestControlled = request.hasParameterIn(source);
-    String normalized = lower(source);
-    String compact = normalized.replaceAll("\\s+", "");
-    boolean runtimeExec =
-        compact.contains("runtime.getruntime().exec")
-            || (compact.contains("java.lang.runtime")
-                && compact.contains("getruntime")
-                && compact.contains(".exec"));
-    boolean processBuilderStart =
-        compact.contains("processbuilder")
-            && (compact.contains(".start(")
-                || compact.contains("getmethod(\"start\"")
-                || compact.contains("getmethod('start'"));
-    boolean scriptEngineEval =
-        compact.contains("scriptenginemanager") && compact.contains(".eval(");
-    if (!runtimeExec && !processBuilderStart && !scriptEngineEval) {
+    if (JavaCompilation.classify(source) == JavaCompilation.NONE) {
       return Optional.empty();
     }
     return Optional.of(

@@ -71,6 +71,52 @@ public final class DeclarativeHotPushTest {
   }
 
   @Test
+  void formStreamReportsTheBuiltInAdvisoryBeforeApplyingTheIndependentReportRule(
+      @org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+    byte[] body = "username=admin&password=admin&label=sample".getBytes(StandardCharsets.UTF_8);
+    Path log = dir.resolve("form.jsonl");
+    PrintStream sink = new PrintStream(new ByteArrayOutputStream());
+    OhMyRaspHooks.reportTo(JsonEventLogger.newForTesting(null, log.toString(), 0, true, sink, sink));
+    System.setProperty("ohmyrasp.block", "true");
+    applyControl("{\"mode\":\"block\",\"custom_rules\":[{\"id\":\"report_label\",\"hook\":\"request\","
+        + "\"when\":[{\"field\":\"request.param.label\",\"op\":\"equals\",\"value\":\"sample\"}],\"action\":\"block\"}]}");
+    OhMyRaspHooks.enterHttpRequest(new OhMyRaspHooksRequestBodyTest.BodyRequest(
+        "/management/reports", "application/x-www-form-urlencoded", body.length), null);
+    Object token = OhMyRaspHooks.enterBodyRead(new Object());
+    var denial = assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.exitBodyRead(body.length, token, body, 0));
+    assertTrue("report_label".equals(denial.detection().algorithm()));
+    String recorded = Files.readString(log);
+    int advisory = recorded.indexOf("request_default_credential");
+    assertTrue(advisory >= 0 && recorded.indexOf("report_label") > advisory, recorded);
+  }
+
+  @Test
+  void aConfiguredReportRuleStillAppliesAfterASuppressedBuiltInAtEntryOrAdoption() throws Exception {
+    System.setProperty("ohmyrasp.block", "true");
+    applyControl("{\"mode\":\"block\",\"algorithms\":{\"request_internal_identity\":false},"
+        + "\"custom_rules\":[{\"id\":\"report_label\",\"hook\":\"request\",\"when\":[{\"field\":\"request.param.label\","
+        + "\"op\":\"equals\",\"value\":\"sample\"}],\"action\":\"block\"}]}");
+    for (String method : List.of("GET", "POST")) {
+      var request = new DeferredFormParametersTest.CountingRequest(method, "/admin/reports", "",
+          Map.of("label", new String[] {"sample"}),
+          Map.of("User-Agent", "nacos-server", "Content-Type", "application/x-www-form-urlencoded"));
+      try {
+        var denial = assertThrows(OhMyRaspBlockException.class, () -> {
+          OhMyRaspHooks.admitServletRequest(request, null);
+          if (method.equals("POST")) {
+            OhMyRaspHooks.beforeParameterAccess(request);
+            request.getParameter("label");
+            OhMyRaspHooks.afterParameterAccess(new Object());
+          }
+        });
+        assertTrue("report_label".equals(denial.detection().algorithm()));
+      } finally {
+        OhMyRaspHooks.exitHttpRequest();
+      }
+    }
+  }
+
+  @Test
   void hotRuleDecidesWhenJsonBodyArrives(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
     byte[] body = "{\"label\":\"sample\",\"password\":\"private-canary\"}".getBytes(StandardCharsets.UTF_8);
     Path log = dir.resolve("body.jsonl");

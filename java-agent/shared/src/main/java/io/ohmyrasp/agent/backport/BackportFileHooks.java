@@ -16,9 +16,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
-import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
-import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.*;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.*;
 import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
@@ -66,6 +63,9 @@ final class BackportFileHooks {
   static void afterMultipartLookup(Object result, Object request, int kind, boolean bulk) {
     if (inactive()) return;
     DISPATCH.multipartResult(request, result, kind, bulk);
+    if (kind == io.ohmyrasp.agent.http.MultipartFilename.SERVLET_REQUEST) {
+      BackportRequestHooks.adoptAfterMultipartLookup(request);
+    }
   }
 
   static void inspectMultipartFilename(String filename, boolean archiveOnly) {
@@ -414,7 +414,8 @@ final class BackportFileHooks {
 
   static Finding classifyFileWrite(String path) {
     String normalized = normalizePath(path);
-    if (!ScriptFileWrite.protectedWrite(normalized)) {
+    String basis = ScriptFileWrite.protectedWriteBasis(normalized);
+    if (basis == null) {
       return null;
     }
     return new Finding(
@@ -422,7 +423,8 @@ final class BackportFileHooks {
         90,
         "Script or executable file write reached a " + line().displayName + " file sink",
         "path",
-        normalized);
+        normalized,
+        basis);
   }
 
   static Finding classifyFileUpload(String filename) {

@@ -23,9 +23,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
-import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
-import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.*;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.*;
 import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
@@ -36,6 +33,11 @@ import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Process launch, JNDI, HTTP/SSRF transport, and Base64 hooks for the backport lines. */
 final class BackportProcessNetworkHooks {
+  static final Pattern REMOTE_JNDI_LOOKUP =
+      Pattern.compile(
+          "(?is)^(?:(ldap|ldaps|rmi|iiop|iiopname|corbaname|corbaloc|dns|nis)://[^\\s\\u0000]{1,2048}"
+              + "|(dns|iiopname):[^/\\s\\u0000][^\\s\\u0000]{0,2047})");
+
   private static final int ORD_COMMAND_EXPLOIT =
       RuleIds.ordinalOf("command_execution_exploit_primitive");
   private static final int ORD_JNDI_DISABLE_ALL = RuleIds.ordinalOf("jndi_disable_all");
@@ -565,12 +567,13 @@ final class BackportProcessNetworkHooks {
           joined, "configured_listener");
     } else if (isGroovyScriptStack(stack)) {
       // A general-purpose script engine starts processes on purpose too: script_evaluation follows outside_request.
+      // Elasticsearch's script service is the attack surface itself, so its scripts keep the context class.
       held = new Finding(
           rule("command_execution_exploit_primitive"),
           93,
           "Script evaluation reached a " + line().displayName + " process sink",
           "command",
-          joined, "script_evaluation");
+          joined, isElasticsearchScriptStack(stack) ? "search_script_evaluation" : "script_evaluation");
     } else if (isDatabaseJavaRoutineCommandStack(stack)) {
       held = new Finding(
           rule("command_execution_exploit_primitive"),
@@ -662,6 +665,15 @@ final class BackportProcessNetworkHooks {
     return false;
   }
 
+  static boolean isElasticsearchScriptStack(StackTraceElement[] stack) {
+    for (StackTraceElement element : stack) {
+      if (element.getClassName().startsWith("org.elasticsearch.script.")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static boolean isJiffleRuntimeCommandStack(StackTraceElement[] stack) {
     for (StackTraceElement element : stack) {
       String className = element.getClassName();
@@ -738,12 +750,16 @@ final class BackportProcessNetworkHooks {
       return new Finding(rule("jaas_jndi_remote_provider"), confidence,
           "JDK login module lookup selected a listed naming scheme", "lookup", lookup, LookupRoute.basis(operation));
     }
+    String basis = LookupRoute.basis(operation);
+    if ("rmi".equals(scheme) && io.ohmyrasp.agent.naming.JmxConnectorLookup.onStack()) {
+      basis = "jmx_connector_lookup";
+    }
     return new Finding(
         rule("jndi_remote_lookup"),
         confidence,
         "Remote JNDI lookup reached a " + line().displayName + " naming sink",
         "lookup",
-        lookup, LookupRoute.basis(operation));
+        lookup, basis);
   }
 
   static Finding classifyUrlOpen(Object url) {

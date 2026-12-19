@@ -55,6 +55,27 @@ public final class JndiRouteCheck {
     } finally {
       rmiStartupCtx.close();
     }
+    // A JMX client connecting to service:jmx:rmi:///jndi/rmi://host:port/jmxrmi: the JDK's RMI connector
+    // resolves the registry through InitialContext.lookup as the protocol's own plumbing. Outside a request
+    // that lookup must be recorded with basis jmx_connector_lookup and never blocked, so the client connects.
+    int jmxPort;
+    java.net.ServerSocket portProbe = new java.net.ServerSocket(0);
+    jmxPort = portProbe.getLocalPort();
+    portProbe.close();
+    java.rmi.registry.LocateRegistry.createRegistry(jmxPort);
+    javax.management.remote.JMXServiceURL jmxUrl = new javax.management.remote.JMXServiceURL(
+        "service:jmx:rmi:///jndi/rmi://127.0.0.1:" + jmxPort + "/jmxrmi");
+    javax.management.remote.JMXConnectorServer jmxServer = javax.management.remote.JMXConnectorServerFactory
+        .newJMXConnectorServer(jmxUrl, null, java.lang.management.ManagementFactory.getPlatformMBeanServer());
+    jmxServer.start();
+    javax.management.remote.JMXConnector jmxClient = javax.management.remote.JMXConnectorFactory.connect(jmxUrl);
+    Object vmVersion = jmxClient.getMBeanServerConnection().getAttribute(
+        new javax.management.ObjectName("java.lang:type=Runtime"), "VmVersion");
+    if (vmVersion == null) throw new AssertionError("jmx-connect read no attribute");
+    System.out.println("jmx-connect=ok");
+    jmxClient.close();
+    jmxServer.stop();
+
     Hashtable<String,Object> env = new Hashtable<>();
     env.put(Context.INITIAL_CONTEXT_FACTORY, ldapURLContextFactory.class.getName());
     env.put(Context.URL_PKG_PREFIXES, "fixture");

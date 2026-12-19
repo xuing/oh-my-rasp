@@ -73,14 +73,14 @@ public final class ProcessDetector {
       // The backports' bases for the same evidence: an expression language reaching the process API is expression
       // injection (intrinsic); a general-purpose script engine starts processes on purpose too (follows the setting).
       if (!isScriptEngine(expressionEngine)) {
-        return Optional.of(expressionFinding(expressionEngine, joined, request));
+        return Optional.of(expressionFinding(expressionEngine, joined, request, isElasticsearchScriptStack(stackClassNames)));
       }
       // A script engine nearer the sink than an expression language that drove it: the language decides.
       String language = expressionEngineFromStack(stackClassNames, true);
       if (!language.isBlank()) {
-        return Optional.of(expressionFinding(language, joined, request));
+        return Optional.of(expressionFinding(language, joined, request, isElasticsearchScriptStack(stackClassNames)));
       }
-      held = Optional.of(expressionFinding(expressionEngine, joined, request));
+      held = Optional.of(expressionFinding(expressionEngine, joined, request, isElasticsearchScriptStack(stackClassNames)));
     }
     String executableListener = held.isPresent() ? null : SolrExecutableListener.frame(stackClassNames);
     if (executableListener != null) {
@@ -178,11 +178,20 @@ public final class ProcessDetector {
     return "groovy".equals(engine) || "javascript".equals(engine) || "script".equals(engine);
   }
 
-  private static Detection expressionFinding(String engine, String joined, RequestContext request) {
+  private static Detection expressionFinding(String engine, String joined, RequestContext request, boolean searchScript) {
+    String basis = isScriptEngine(engine)
+        ? searchScript ? "search_script_evaluation" : "script_evaluation" : "expression_evaluation";
     return Detection.log(engine, expressionRuntimeAlgorithm(engine), 95,
         "Command execution reached from dynamic expression evaluation", request,
-        Map.of("command", abbreviate(joined),
-            "decision_basis", isScriptEngine(engine) ? "script_evaluation" : "expression_evaluation"));
+        Map.of("command", abbreviate(joined), "decision_basis", basis));
+  }
+
+  private static boolean isElasticsearchScriptStack(List<String> stackClassNames) {
+    if (stackClassNames == null) return false;
+    for (String className : stackClassNames) {
+      if (className != null && className.startsWith("org.elasticsearch.script.")) return true;
+    }
+    return false;
   }
 
   public static Optional<Detection> detectWebshellCommand(

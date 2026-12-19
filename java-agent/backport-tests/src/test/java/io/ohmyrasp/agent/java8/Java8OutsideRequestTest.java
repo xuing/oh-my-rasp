@@ -261,4 +261,21 @@ final class Java8OutsideRequestTest {
       throw new AssertionError(e);
     }
   }
+
+  /** Elasticsearch's script service is the attack surface itself: its Groovy launch blocks outside a request. */
+  @Test
+  void anElasticsearchScriptLaunchBlocksOutsideARequest() {
+    assertThrows(Java8RaspBlockException.class,
+        () -> org.elasticsearch.script.ScriptServiceStandIn.launch("ls", "-l", "/srv/reports"));
+    assertTrue(events().contains("\"decision_basis\":\"search_script_evaluation\""), events());
+  }
+
+  /** The Gradle evidence the request-only class exists for: an ordinary scripted build command logs. */
+  @Test
+  void aGradleScriptLaunchLogsOutsideARequest() {
+    org.gradle.execution.GradleScriptStandIn.launch("git", "rev-parse", "HEAD");
+
+    assertTrue(events().contains("\"decision_basis\":\"script_evaluation\""), events());
+    assertTrue(events().contains("\"action\":\"log\""), events());
+  }
 }

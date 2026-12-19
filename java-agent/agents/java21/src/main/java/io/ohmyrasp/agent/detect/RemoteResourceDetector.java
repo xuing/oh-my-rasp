@@ -100,6 +100,10 @@ public final class RemoteResourceDetector {
     }
     String matchedScheme = remote.group(1) != null ? remote.group(1) : remote.group(2);
     String scheme = matchedScheme.toLowerCase(Locale.ROOT);
+    String basis = LookupRoute.basis(operation);
+    if ("rmi".equals(scheme) && io.ohmyrasp.agent.naming.JmxConnectorLookup.onStack()) {
+      basis = "jmx_connector_lookup";
+    }
     return Optional.of(
         Detection.log(
             "jndi",
@@ -110,7 +114,7 @@ public final class RemoteResourceDetector {
             Map.of(
                 "name", abbreviate(name),
                 "operation", operation,
-                "decision_basis", LookupRoute.basis(operation),
+                "decision_basis", basis,
                 "scheme", scheme)));
   }
 

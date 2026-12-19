@@ -11,6 +11,7 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import jsxA11y from "eslint-plugin-jsx-a11y-x";
 import globals from "globals";
+import conventionsPlugin from "./eslint-rules/conventions.js";
 
 export default defineConfig(
   {
@@ -34,6 +35,15 @@ export default defineConfig(
       // exhaustive-deps flags intentional-omission effects in a few places;
       // surface as a warning rather than block the build.
       "react-hooks/exhaustive-deps": "warn"
+    }
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/i18n/messages.ts"],
+    plugins: { ohmyrasp: conventionsPlugin },
+    rules: {
+      "ohmyrasp/no-hardcoded-colors": "error",
+      "ohmyrasp/no-untranslated-jsx": "error"
     }
   },
   // Accessibility rules for JSX (scoped to component/route files).

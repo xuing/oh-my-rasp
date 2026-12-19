@@ -63,6 +63,7 @@ final class Java8InjectedCallsTest {
 
   /** Scope exits that take their entry's token and do nothing for null (see ScopedMethodAdvice). */
   private static final Set<String> TOKEN_EXITS = new HashSet<String>(Arrays.asList(
+      "JettyMappedDispatch.leave", "TomcatDispatchUri.leave",
       "AttachmentFileRead.endRead", "AttachmentFileRead.endReference", "HostDirectory.visited", "HostReadPath.endFacade",
       "HttpTransportObservation.exitAcquisition", "JdbcObservation.exit", "JmxWriteScope.exit", "LookupRoute.exit",
       "MultipartFilename.exit", "MyBatisSqlTrace.exitStatement", "PlotWrite.finished", "ProcessLaunch.exit",

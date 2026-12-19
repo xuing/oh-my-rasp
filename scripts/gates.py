@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import json
 import subprocess
+import shlex
 import sys
 import threading
 import time
@@ -50,14 +51,20 @@ GATES = (
           "python3 scripts/check-docs.py"), ci="docs.yml"),
     Gate("gates", "this table still matches the CI workflows",
          ("scripts/gates.py", "scripts/test_gates.py", "scripts/test-suite.py", "scripts/vulhub_runner.py",
-          "scripts/test_test_suite.py", ".github/workflows/"),
+          "scripts/test_test_suite.py", "scripts/project_storage.py", "scripts/test_project_storage.py", ".github/workflows/"),
          ("python3 -m unittest discover -s scripts -p 'test_gates.py'",
-          "python3 -m unittest discover -s scripts -p 'test_test_suite.py'"), ci="docs.yml"),
+          "python3 -m unittest discover -s scripts -p 'test_test_suite.py'",
+          "python3 -m unittest discover -s scripts -p 'test_project_storage.py'"), ci="docs.yml"),
+    Gate("offline-acceptance", "offline acceptance evidence, case selection and cross-build verdicts",
+         ("scripts/coverage-dashboard/", "scripts/vulhub_runner.py", "scripts/report_observations.py"),
+         ("python3 -m unittest discover -s scripts/coverage-dashboard -p 'test_*.py'",),
+         ci="docs.yml"),
     Gate("probe-registry", "probe manifests, agent lines, Gradle tasks and the CI matrix agree",
          ("java-agent/probes/", ".github/workflows/agent.yml", "java-agent/*build.gradle.kts", "java-agent/*/build.gradle.kts", "java-agent/agents/*/build.gradle.kts", "java-agent/playgrounds/*/build.gradle.kts"),
          ("python3 -m unittest discover -s java-agent/probes -p 'test_*.py'",), ci="agent.yml"),
-    Gate("agent-evidence", "offline Vulhub evidence tooling", ("java-agent/scripts/", "java-agent/acceptance/"),
-         ("python3 -m unittest discover -s java-agent/scripts/evidence -p 'test_*.py'",), ci="agent.yml"),
+    Gate("agent-evidence", "offline Vulhub evidence tooling and acceptance-script build discipline", ("java-agent/scripts/", "java-agent/acceptance/"),
+         ("python3 -m unittest discover -s java-agent/scripts/evidence -p 'test_*.py'",
+          "python3 java-agent/scripts/check-acceptance-build.py"), ci="agent.yml"),
     Gate("agent-parity", "the backport lines differ only where recorded; false-positive carve-outs exist in every line",
          ("java-agent/agents/", "java-agent/scripts/check-backport-drift.py", "java-agent/scripts/backport-drift."),
          ("python3 java-agent/scripts/check-backport-drift.py",
@@ -73,10 +80,23 @@ GATES = (
           "java-agent/scripts/dynamic-calls.baseline.json"),
          ("java-agent/scripts/check-agent.sh --line java8,java11,java17",), needs="docker",
          local="agent.yml runs the same tests with `gradle check`, then check-dynamic-calls.py --check"),
+    Gate("packaged-readers", "public offline policy, classifier and servlet controls against the universal JAR",
+         ("java-agent/agents/*/src/main/*", "java-agent/shared/src/main/", "java-agent/probes/common/servlet_fixture.py",
+          "scripts/coverage-dashboard/*.java", "scripts/coverage-dashboard/check-packaged-readers.sh",
+          "scripts/coverage-dashboard/check_packaged_readers.py", "scripts/coverage-dashboard/offline_acceptance.py",
+          "scripts/coverage-dashboard/detector_", "scripts/coverage-dashboard/acceptance_layers.py",
+          "scripts/coverage-dashboard/application_measurements.py", "scripts/coverage-dashboard/request_rule_controls.py",
+          "scripts/coverage-dashboard/compiler_inputs.py", "scripts/coverage-dashboard/worker_options.py",
+          "scripts/coverage-dashboard/verification_plan.py", "scripts/coverage-dashboard/stages.py", "scripts/coverage-dashboard/runner_findings.py", "scripts/coverage-dashboard/archive_reads.py", "scripts/coverage-dashboard/junit_inputs.py",
+          "scripts/coverage-dashboard/servlet_controls.py", "scripts/coverage-dashboard/jetty_fixture.py"),
+         ("scripts/coverage-dashboard/check-packaged-readers.sh",), ci="agent.yml", needs="docker"),
     Gate("agent-tooling", "unit tests of the Java agent checkers, and the rule-case files against the catalogue",
-         ("java-agent/scripts/", "java-agent/rules/", "java-agent/probes/common/rule_cases.py"),
+         ("java-agent/scripts/", "java-agent/rules/", "java-agent/probes/common/rule_cases.py",
+          "java-agent/agents/", "java-agent/shared/", "java-agent/acceptance/"),
          ("python3 -m unittest discover -s java-agent/scripts -p 'test_check_dynamic_calls.py'",
           "python3 -m unittest discover -s java-agent/scripts -p 'test_check_backport_drift.py'",
+          "python3 -m unittest discover -s java-agent/scripts -p 'test_check_agent_rules.py'",
+          "python3 java-agent/scripts/check-agent-rules.py",
           "python3 -m unittest discover -s java-agent/scripts -p 'test_rule_cases.py'"), ci="agent.yml"),
     Gate("agent-probes", "every packaged probe on every agent line, each on its own JDK, with the line's JAR and the universal JAR",
          ("java-agent/agents/", "java-agent/shared/", "java-agent/probes/"),
@@ -149,7 +169,41 @@ def select(paths: list[str], slow: bool) -> list[tuple[Gate, str]]:
     return chosen
 
 
-def _run_one(gate: Gate, capture: bool) -> dict:
+RATCHET_CHECK = "python3 scripts/ratchet_baseline.py --check"
+
+
+def valid_git_ref(ref: str | None) -> bool:
+    if not ref:
+        return False
+    probe = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+    )
+    return probe.returncode == 0
+
+
+def default_base() -> str | None:
+    """Best local PR-base ref, preferring the remote default branch and falling back to HEAD."""
+    for ref in ("origin/main", "main", "HEAD"):
+        if valid_git_ref(ref):
+            return ref
+    return None
+
+
+def _augment_command(command: str, base: str | None) -> str:
+    """Add the local monotonic-ratchet comparison ref without changing the CI-facing gate table."""
+    if command != RATCHET_CHECK:
+        return command
+    if valid_git_ref(base):
+        return f"{command} --against-git-ref {shlex.quote(base)}"
+    for ref in (default_base(), "HEAD"):
+        if valid_git_ref(ref):
+            return f"{command} --against-git-ref {shlex.quote(ref)}"
+    return command
+
+
+def _run_one(gate: Gate, capture: bool, base: str | None = None) -> dict:
     start = time.monotonic()
     ok = True
     output_chunks: list[str] = []
@@ -157,7 +211,8 @@ def _run_one(gate: Gate, capture: bool) -> dict:
         print(f"== {gate.id}: {gate.what}", flush=True)
     else:
         output_chunks.append(f"== {gate.id}: {gate.what}\n")
-    for command in gate.commands:
+    for static_command in gate.commands:
+        command = _augment_command(static_command, base)
         if not capture:
             print(f"$ {command}", flush=True)
             rc = subprocess.run(["bash", "-c", command], cwd=ROOT).returncode
@@ -194,18 +249,18 @@ def _run_one(gate: Gate, capture: bool) -> dict:
     }
 
 
-def run(gates: list[Gate], jobs: int = 1, json_out: Path | None = None) -> int:
+def run(gates: list[Gate], jobs: int = 1, json_out: Path | None = None, base: str | None = None) -> int:
     results: list[dict] = []
     if jobs <= 1 or len(gates) <= 1:
         for gate in gates:
-            results.append(_run_one(gate, capture=False))
+            results.append(_run_one(gate, capture=False, base=base))
     else:
         # Serialize docker-heavy gates to avoid Gradle/Docker contention while running fast gates concurrently.
         fast = [g for g in gates if g.needs != "docker"]
         docker_gates = [g for g in gates if g.needs == "docker"]
         print_lock = threading.Lock()
         with ThreadPoolExecutor(max_workers=min(jobs, max(1, len(fast)))) as pool:
-            futures = {pool.submit(_run_one, g, True): g for g in fast}
+            futures = {pool.submit(_run_one, g, True, base): g for g in fast}
             for fut in as_completed(futures):
                 gate = futures[fut]
                 try:
@@ -217,7 +272,7 @@ def run(gates: list[Gate], jobs: int = 1, json_out: Path | None = None) -> int:
                 with print_lock:
                     print(res["output"], end="", flush=True)
         for gate in docker_gates:
-            results.append(_run_one(gate, capture=False))
+            results.append(_run_one(gate, capture=False, base=base))
 
     order = {g.id: i for i, g in enumerate(gates)}
     results.sort(key=lambda r: order[r["id"]])
@@ -269,10 +324,10 @@ def main():
             print(f"  not selected (slow, add --slow): {', '.join(skipped)}")
         if args.action == "changed":
             return
-        sys.exit(run([gate for gate, _ in chosen], jobs=args.jobs, json_out=args.json))
+        sys.exit(run([gate for gate, _ in chosen], jobs=args.jobs, json_out=args.json, base=args.base))
     if not args.gates:
         parser.error("name at least one gate, or pass --changed")
-    sys.exit(run([BY_ID[name] for name in args.gates], jobs=args.jobs, json_out=args.json))
+    sys.exit(run([BY_ID[name] for name in args.gates], jobs=args.jobs, json_out=args.json, base=args.base))
 
 
 if __name__ == "__main__":

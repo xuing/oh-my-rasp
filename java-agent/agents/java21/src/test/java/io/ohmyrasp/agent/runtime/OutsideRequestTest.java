@@ -236,6 +236,47 @@ final class OutsideRequestTest {
     return failure != null;
   }
 
+
+  /** A build or deployment doing its own work outside a request is recorded, not stopped; inside one it still blocks. */
+  @Test
+  void compilationAndWebArchiveWritesAreRequestOnly() {
+    assertTrue(AgentRuntime.get().apply("{\"mode\":\"block\"}"));
+    String compilation =
+        "public class Demo { void run() throws Exception { Runtime.getRuntime().exec(\"id\"); } }";
+
+    assertDoesNotThrow(() -> OhMyRaspHooks.beforeJavaCompilationSource("javac", compilation));
+    assertDoesNotThrow(() -> OhMyRaspHooks.beforeFileWrite("/srv/app/webapps/ROOT/x.war"));
+    OhMyRaspHooks.enterHttpRequest(new ReportRequest(), new Object());
+    try {
+      assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeJavaCompilationSource("javac", compilation));
+      assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeFileWrite("/srv/app/webapps/ROOT/shell.jsp"));
+    } finally {
+      OhMyRaspHooks.exitHttpRequest();
+    }
+  }
+
+  /** An HTML upload is recorded without a block even in block mode unless a policy selects the rule with block. */
+  @Test
+  void anHtmlUploadIsAlertOnlyWithoutAPolicyBlock() {
+    assertTrue(AgentRuntime.get().apply("{\"mode\":\"block\"}"));
+    OhMyRaspHooks.enterHttpRequest(new ReportRequest(), new Object());
+    try {
+      assertDoesNotThrow(() -> OhMyRaspHooks.beforeFileUpload("test.html"));
+    } finally {
+      OhMyRaspHooks.exitHttpRequest();
+    }
+
+    String policy =
+        "{\"version\":9,\"status\":\"active\",\"rules\":[{\"algorithm\":\"fileUpload_multipart_html\",\"action\":\"block\"}]}";
+    assertTrue(AgentRuntime.get().apply("{\"mode\":\"block\",\"policy\":" + quoted(policy) + "}"));
+    OhMyRaspHooks.enterHttpRequest(new ReportRequest(), new Object());
+    try {
+      assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeFileUpload("test.html"));
+    } finally {
+      OhMyRaspHooks.exitHttpRequest();
+    }
+  }
+
   /**
    * The cloud's setting travels in the policy (config.hardening.outside_request) through the managed path, beside a
    * rule that blocks the finding: log in the policy makes it log outside a request, and withdrawing the policy (a

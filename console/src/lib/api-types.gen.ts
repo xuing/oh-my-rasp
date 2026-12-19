@@ -175,6 +175,7 @@ export interface components {
     };
     Rule: {
       type?: components["schemas"]["RuleType"];
+      uriSource?: "wrapper" | "container";
       outside_request?: boolean;
       when?: components["schemas"]["RulePredicate"][];
       id: string;
@@ -195,6 +196,7 @@ export interface components {
     };
     RuleInput: {
       type?: components["schemas"]["RuleType"];
+      uriSource?: "wrapper" | "container";
       outside_request?: boolean;
       when?: components["schemas"]["RulePredicate"][];
       id?: string;
@@ -216,6 +218,7 @@ export interface components {
       event: components["schemas"]["SecurityEventInput"];
     };
     RuleTestResult: {
+      unobserved?: string;
       matched: boolean;
       action: string;
       algorithm: string;

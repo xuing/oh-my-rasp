@@ -22,9 +22,10 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     env:
-      OHMYRASP_POSTGRES_TEST_DSN: postgres://ohmyrasp:ohmyrasp@localhost:55432/ohmyrasp?sslmode=disable
-      OHMYRASP_CLICKHOUSE_TEST_DSN: clickhouse://ohmyrasp:ohmyrasp@localhost:59000?database=default
-      OHMYRASP_VALKEY_TEST_ADDR: localhost:56379
+      COMPOSE_PROJECT_NAME: ohmyrasp-tests-${{ github.run_id }}-${{ github.run_attempt }}
+      TEST_POSTGRES_PORT: "0"
+      TEST_CLICKHOUSE_PORT: "0"
+      TEST_VALKEY_PORT: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -33,7 +34,23 @@ jobs:
           check-latest: true
           cache-dependency-path: api/go.sum
       - name: Start integration-test services
-        run: docker compose -f deploy/docker-compose.ci-services.yml up -d --wait
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose=(docker compose -f deploy/docker-compose.ci-services.yml)
+          "${compose[@]}" up -d --wait
+          # Let Docker allocate each port at bind time, then use that exact address.
+          postgres=$("${compose[@]}" port postgres 5432)
+          clickhouse=$("${compose[@]}" port clickhouse 9000)
+          valkey=$("${compose[@]}" port valkey 6379)
+          for address in "$postgres" "$clickhouse" "$valkey"; do
+            [[ "$address" =~ ^127\.0\.0\.1:[1-9][0-9]{0,4}$ ]] || exit 1
+          done
+          {
+            echo "OHMYRASP_POSTGRES_TEST_DSN=postgres://ohmyrasp:ohmyrasp@$postgres/ohmyrasp?sslmode=disable"
+            echo "OHMYRASP_CLICKHOUSE_TEST_DSN=clickhouse://ohmyrasp:ohmyrasp@$clickhouse?database=default"
+            echo "OHMYRASP_VALKEY_TEST_ADDR=$valkey"
+          } >> "$GITHUB_ENV"
       - name: Run API tests
         working-directory: api
         run: go test ./...

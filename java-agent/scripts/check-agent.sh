@@ -128,6 +128,8 @@ if [[ -n "$PROBE" && "$PROBE" != all ]]; then selection=("$PROBE"); fi
 IFS=, read -r -a line_ids <<<"$LINES"
 
 tasks=()
+# Every agent packages :shared. A line-specific --tests pattern may only exist on that line.
+if [[ -z "$TEST_FILTER" ]]; then tasks+=(:shared:test); fi
 primary=false
 backports=()
 for line in "${line_ids[@]}"; do

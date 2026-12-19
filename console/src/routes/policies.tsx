@@ -49,13 +49,10 @@ function PoliciesBody({ appId }: { appId: string }) {
   const activeVersion = assigned?.versions.find((v) => v.version === app?.policy_version) ?? assigned?.active ?? null;
   const [selectedPolicyId, setSelectedPolicyId] = useState("");
 
-  useEffect(() => {
-    const fallback = assignedId || policies.data?.[0]?.id || "";
-    if (!selectedPolicyId && fallback) setSelectedPolicyId(fallback);
-    if (selectedPolicyId && policies.data && !policies.data.some((p) => p.id === selectedPolicyId)) setSelectedPolicyId(fallback);
-  }, [assignedId, policies.data, selectedPolicyId]);
-
   const selectedPolicy = policies.data?.find((p) => p.id === selectedPolicyId) ?? assigned ?? policies.data?.[0] ?? null;
+  // The editor resets on a policy change. Don't mount a temporary draft while
+  // resolving the initial assignment, or unmount it during a background refresh.
+  const initialError = (!apps.data && apps.error) || (!policies.data && policies.error);
 
   const rollback = useMutation({
     mutationFn: (id: string) => api.rollbackPolicy(id),
@@ -104,17 +101,20 @@ function PoliciesBody({ appId }: { appId: string }) {
       {privileged && (
         <Grid className="xl:grid-cols-[0.85fr_1.15fr]">
           <CreatePolicyPanel appId={appId} restricted={restricted} />
-          <PolicyEditorPanel
-            key={selectedPolicy?.id}
-            restricted={restricted}
-            policies={policies.data ?? []}
-            selectedPolicy={selectedPolicy}
-            selectedPolicyId={selectedPolicyId}
-            onSelect={setSelectedPolicyId}
-            appId={appId}
-            environmentId={scope.environmentId}
-            sampleEvent={attacks.data?.[0]}
-          />
+          <Panel title={t("Rule authoring")} eyebrow={t("Validate · test · rollout")} data-section="algorithm" tabIndex={-1}>
+            <QueryState isLoading={apps.isPending || policies.isPending} isError={!!initialError} error={initialError}>
+              <PolicyEditor
+                key={selectedPolicy?.id}
+                restricted={restricted}
+                policies={policies.data ?? []}
+                selectedPolicy={selectedPolicy}
+                onSelect={setSelectedPolicyId}
+                appId={appId}
+                environmentId={scope.environmentId}
+                sampleEvent={attacks.data?.[0]}
+              />
+            </QueryState>
+          </Panel>
         </Grid>
       )}
       {!privileged && <p className="text-[12px] text-faint">{t("You have read-only access. Administrators and security engineers can manage policies.")}</p>}
@@ -236,11 +236,10 @@ function CreatePolicyPanel({ appId, restricted }: {appId: string; restricted: bo
   );
 }
 
-function PolicyEditorPanel({
+function PolicyEditor({
   restricted,
   policies,
   selectedPolicy,
-  selectedPolicyId,
   onSelect,
   appId,
   environmentId,
@@ -249,7 +248,6 @@ function PolicyEditorPanel({
   restricted: boolean;
   policies: PolicySet[];
   selectedPolicy: PolicySet | null;
-  selectedPolicyId: string;
   onSelect: (id: string) => void;
   appId: string;
   environmentId: string | null;
@@ -294,7 +292,7 @@ function PolicyEditorPanel({
       return api.testRule(rule, { application_id: appId, environment_id: environmentId ?? "", agent_id: "sample-agent",
         severity: rule.severity ?? "info", message: "", hook: rule.hook, attributes });
     },
-    onSuccess: (result) => setMessage(t("Rule test: {matched} · {action}", { matched: result.matched ? t("matched") : t("not matched"), action: result.action || "—" }))
+    onSuccess: (result) => setMessage(result.unobserved ? t("Rule test needs more evidence: {reason}", {reason: result.unobserved}) : t("Rule test: {matched} · {action}", { matched: result.matched ? t("matched") : t("not matched"), action: result.action || "—" }))
   });
   const addVersion = useMutation({
     mutationFn: async () => {
@@ -334,10 +332,9 @@ function PolicyEditorPanel({
 
   const disabled = !selectedPolicy || (restricted && selectedPolicy.application_id !== appId);
   return (
-    <Panel title={t("Rule authoring")} eyebrow={t("Validate · test · rollout")} data-section="algorithm" tabIndex={-1}>
       <div className="space-y-4">
         <Field label={t("Policy")}>
-          <SelectInput value={selectedPolicyId} onChange={(e) => onSelect(e.target.value)} disabled={policies.length === 0}>
+          <SelectInput value={selectedPolicy?.id ?? ""} onChange={(e) => onSelect(e.target.value)} disabled={policies.length === 0}>
             {policies.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -429,6 +426,13 @@ function PolicyEditorPanel({
             </div>)}
             <Button size="sm" onClick={() => setRule({ ...rule, when: [...(rule.when ?? []), {field:"arg", op:"contains", value:""}] })}>{t("Add condition")}</Button>
           </fieldset>
+          <Field label={t("URI source")}>
+            <SelectInput aria-label={t("URI source")} value={rule.uriSource ?? "wrapper"} onChange={e => setRule({ ...rule, uriSource: e.target.value === "container" ? "container" : undefined })}>
+              <option value="wrapper">{t("Application wrapper")}</option>
+              <option value="container">{t("Container dispatch")}</option>
+            </SelectInput>
+          </Field>
+          {rule.uriSource === "container" && <p className="text-sm text-muted-foreground">{t("Cloud rollout requires verified container URI support in each target JVM.")}</p>}
           <label className="flex gap-2"><input type="checkbox" checked={rule.outside_request ?? false}
             onChange={e => setRule({ ...rule, outside_request: e.target.checked })} />{t("Apply outside a request")}</label>
         </>}
@@ -470,7 +474,6 @@ function PolicyEditorPanel({
         {test.error && <p role="alert">{test.error.message}</p>}
         {message && <p className="text-[12px] text-signal">{message}</p>}
       </div>
-    </Panel>
   );
 }
 

@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -68,13 +69,37 @@ class GatesTest(unittest.TestCase):
         self.assertIn("--artifact all", commands[1])
         self.assertEqual(commands[0].replace("check-agent.sh ", "check-agent.sh --artifact all "), commands[1])
 
+    def test_ratchet_command_is_augmented_with_a_valid_base_ref(self):
+        command = "python3 scripts/ratchet_baseline.py --check"
+        with unittest.mock.patch.object(gates, "valid_git_ref", side_effect=lambda ref: ref == "origin/main"):
+            self.assertEqual(gates._augment_command(command, "origin/main"),
+                             command + " --against-git-ref origin/main")
+
+    def test_ratchet_command_falls_back_to_default_base_then_head(self):
+        command = "python3 scripts/ratchet_baseline.py --check"
+        with unittest.mock.patch.object(gates, "valid_git_ref", side_effect=lambda ref: ref == "origin/main"):
+            self.assertEqual(gates._augment_command(command, "missing-ref"),
+                             command + " --against-git-ref origin/main")
+        with unittest.mock.patch.object(gates, "valid_git_ref", side_effect=lambda ref: ref == "HEAD"):
+            self.assertEqual(gates._augment_command(command, None),
+                             command + " --against-git-ref HEAD")
+
+    def test_command_augmentation_leaves_other_commands_untouched(self):
+        command = "python3 scripts/check-docs.py"
+        with unittest.mock.patch.object(gates, "valid_git_ref", return_value=True):
+            self.assertEqual(gates._augment_command(command, "origin/main"), command)
+
     def test_changed_paths_pick_the_expected_gates(self):
         def ids(paths, slow=False):
             return [gate.id for gate, _ in gates.select(paths, slow)]
         self.assertEqual(ids(["README.md"]), ["docs"])
         self.assertEqual(ids(["daemon/src/main.rs"]), ["docs", "daemon"])
-        self.assertEqual(ids(["java-agent/agents/java11/src/main/java/X.java"]), ["docs", "agent-parity", "agent-backports"])
-        self.assertEqual(ids(["java-agent/shared/src/main/java/X.java"]), ["docs", "agent-primary", "agent-backports"])
+        self.assertEqual(ids(["java-agent/agents/java11/src/main/java/X.java"]),
+                         ["docs", "agent-parity", "agent-backports", "packaged-readers", "agent-tooling"])
+        self.assertEqual(ids(["java-agent/shared/src/main/java/X.java"]),
+                         ["docs", "agent-primary", "agent-backports", "packaged-readers", "agent-tooling"])
+        self.assertIn("packaged-readers", ids(["scripts/coverage-dashboard/ArchivedClassifiers.java"]))
+        self.assertNotIn("packaged-readers", ids(["scripts/coverage-dashboard/dashboard.css"]))
         self.assertIn("agent-probes", ids(["java-agent/shared/src/main/java/X.java"], slow=True))
         # The agent-daemon contract examples are read by the agent tests on every line and by the daemon tests.
         self.assertEqual(ids(["java-agent/contracts/agent-daemon/control/mode-block.json"]),

@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.decision.Decision;
+import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.file.ArchiveEntryContext;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
 import io.ohmyrasp.agent.jmx.JmxDispatch;
@@ -8,6 +10,7 @@ import io.ohmyrasp.agent.loading.ClassDefinitionOrigin;
 import io.ohmyrasp.agent.serialization.StreamTypeNames;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.ExpressionSyntax;
+import io.ohmyrasp.agent.rules.general.JavaCompilation;
 import io.ohmyrasp.agent.rules.product.beanshell.BeanShellTypes;
 import io.ohmyrasp.agent.jmx.JmxWriteScope;
 import io.ohmyrasp.agent.xml.XmlCatalogResolution;
@@ -20,9 +23,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
-import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
-import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.*;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.*;
 import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
@@ -283,14 +283,49 @@ final class BackportDeserExpressionHooks {
 
   static void beforeJavaCompilationSource(String compiler, Object source) {
     if (inactive()) return;
-    if (RaspRuntime.detectionOff()) return;
+    if (RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled("java_compile_runtime")) return;
     long started = System.nanoTime();
     emitJavaCompilationFinding(classifyJavaCompilation(compiler, javaSourceText(source)), started);
   }
 
+  static void observeJavac(CharSequence text, boolean requestOrigin, boolean currentOwner) {
+    if (text == null || RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled("java_compile_runtime")) return;
+    long started = System.nanoTime();
+    String content;
+    try {
+      content = text.toString();
+    } catch (Throwable unavailable) {
+      return;
+    }
+    Finding finding = classifyJavaCompilation("javac", content);
+    if (currentOwner) {
+      emitJavaCompilationFinding(finding, started);
+      return;
+    }
+    if (finding == null) {
+      recordRuleTiming(ORD_JAVA_COMPILE_RUNTIME, false, started);
+      return;
+    }
+    Decision decision = DecisionCore.decide(DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
+        RaspRuntime.controlSnapshot(), DecisionCore.RequestEvidence.forBackport(requestOrigin, RaspRuntime.inOwnIo(), RaspRuntime.legacyBlockFlag()));
+    if (requestOrigin) {
+      // A detached task cannot attribute its source to fields on the executing thread.
+      finding = BackportEventWriter.detachedOperand(finding);
+    }
+    decision = BackportSemanticHooks.adjudicate(finding, decision, requestOrigin, false);
+    recordRuleTiming(finding.algorithm, decision.blocks(), started);
+    if (decision.suppressed()) return;
+    try {
+      BackportEventWriter.writeDetection(finding, "JavaCompiler.getTask", decision.blocks() ? "block" : "log", null, -1, true);
+    } catch (Throwable reportingFailure) {
+      // Keep the enforcement decision if the event sink fails.
+    }
+    if (decision.blocks()) throw line().block("OhMyRASP blocked suspicious Java compilation");
+  }
+
   static void beforeJavaCompilationUnits(String compiler, Object units) {
     if (inactive()) return;
-    if (RaspRuntime.detectionOff()) return;
+    if (RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled("java_compile_runtime")) return;
     List<String> sources = javaSourceTexts(units);
     for (String source : sources) {
       long started = System.nanoTime();
@@ -702,26 +737,14 @@ final class BackportDeserExpressionHooks {
     if (normalized.length() == 0) {
       return null;
     }
-    String compact = normalized.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
-    boolean runtimeExec =
-        compact.indexOf("runtime.getruntime().exec") >= 0
-            || (compact.indexOf("java.lang.runtime") >= 0
-                && compact.indexOf("getruntime") >= 0
-                && compact.indexOf(".exec") >= 0);
-    boolean processBuilder =
-        compact.indexOf("processbuilder") >= 0
-            && (compact.indexOf(".start(") >= 0
-                || compact.indexOf("getmethod(\"start\"") >= 0
-                || compact.indexOf("getmethod('start'") >= 0);
-    boolean scriptEngineEval =
-        compact.indexOf("scriptenginemanager") >= 0 && compact.indexOf(".eval(") >= 0;
-    if (!runtimeExec && !processBuilder && !scriptEngineEval) {
+    JavaCompilation kind = JavaCompilation.classify(normalized);
+    if (kind == JavaCompilation.NONE) {
       return null;
     }
     String normalizedCompiler = compiler == null || compiler.trim().length() == 0 ? "java" : compiler.trim();
     return new Finding(
         rule("java_compile_runtime_execution"),
-        runtimeExec || processBuilder ? 94 : 88,
+        kind == JavaCompilation.PROCESS ? 94 : 88,
         "Java source compilation reached a " + line().displayName + " runtime execution primitive",
         "source",
         normalizedCompiler + " " + abbreviate(normalized, 1200));
@@ -870,13 +893,16 @@ final class BackportDeserExpressionHooks {
     if (value.length() == 0) {
       return null;
     }
+    boolean localUrl = io.ohmyrasp.agent.net.OutboundUrlRules.isFileOrJarFileUrl(value);
+    String effectiveBasis = localUrl && io.ohmyrasp.agent.net.OutboundUrlRules.isProtectedHostFileUrl(value)
+        ? "protected_host_entity" : localUrl ? "local_entity" : basis;
     if (value.startsWith("\\\\") || value.startsWith("//")) {
       return new Finding(
           rule("xxe_external_entity_protocol"),
           96,
           "XML external entity reached a " + line().displayName + " parser with SMB/UNC source",
           "entity",
-          String.valueOf(name) + " " + value, basis);
+          String.valueOf(name) + " " + value, effectiveBasis);
     }
     String scheme = uriScheme(value);
     if (scheme.length() == 0 || !isXxeExternalScheme(scheme)) {
@@ -887,7 +913,7 @@ final class BackportDeserExpressionHooks {
         xxeConfidence(scheme),
         "XML external entity reached a " + line().displayName + " parser with protocol " + scheme,
         "entity",
-        String.valueOf(name) + " " + abbreviate(value, 1200), basis);
+        String.valueOf(name) + " " + abbreviate(value, 1200), effectiveBasis);
   }
 
   static String xmlEntitySystemId(Object source) {

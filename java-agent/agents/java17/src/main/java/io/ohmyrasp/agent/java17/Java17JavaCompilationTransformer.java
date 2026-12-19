@@ -1,5 +1,8 @@
 package io.ohmyrasp.agent.java17;
 
+import io.ohmyrasp.agent.asm.JavacFileRead;
+import io.ohmyrasp.agent.asm.JavacTaskInputs;
+import io.ohmyrasp.agent.backport.JavacInputs;
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
 import org.objectweb.asm.ClassReader;
@@ -13,8 +16,7 @@ import org.objectweb.asm.commons.Method;
 
 public final class Java17JavaCompilationTransformer implements ClassFileTransformer {
   private static final Type HOOKS = Type.getType(Java17RaspHooks.class);
-  private static final Method BEFORE_JAVA_COMPILATION_UNITS =
-      Method.getMethod("void beforeJavaCompilationUnits(java.lang.String, java.lang.Object)");
+  private static final Type TRAVERSAL = Type.getType(JavacInputs.class);
   private static final Method BEFORE_JAVA_COMPILATION_SOURCE =
       Method.getMethod("void beforeJavaCompilationSource(java.lang.String, java.lang.Object)");
 
@@ -32,7 +34,8 @@ public final class Java17JavaCompilationTransformer implements ClassFileTransfor
     try {
       var reader = new ClassReader(classfileBuffer);
       var writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-      reader.accept(new JavaCompilationClassVisitor(className, writer), ClassReader.EXPAND_FRAMES);
+      JavacTaskInputs javac = JavacTaskInputs.TOOL.equals(className) ? new JavacTaskInputs(reader) : null;
+      reader.accept(new JavaCompilationClassVisitor(className, writer, javac), ClassReader.EXPAND_FRAMES);
       return writer.toByteArray();
     } catch (Throwable throwable) {
       if (Boolean.getBoolean("ohmyrasp.debug")) {
@@ -44,16 +47,18 @@ public final class Java17JavaCompilationTransformer implements ClassFileTransfor
   }
 
   private static boolean isTarget(String className) {
-    return "com/sun/tools/javac/api/JavacTool".equals(className)
+    return JavacFileRead.OWNER.equals(className) || JavacTaskInputs.TOOL.equals(className)
         || "org/codehaus/commons/compiler/Cookable".equals(className);
   }
 
   private static final class JavaCompilationClassVisitor extends ClassVisitor {
     private final String className;
+    private final JavacTaskInputs javac;
 
-    JavaCompilationClassVisitor(String className, ClassVisitor delegate) {
+    JavaCompilationClassVisitor(String className, ClassVisitor delegate, JavacTaskInputs javac) {
       super(Opcodes.ASM9, delegate);
       this.className = className;
+      this.javac = javac;
     }
 
     @Override
@@ -63,18 +68,9 @@ public final class Java17JavaCompilationTransformer implements ClassFileTransfor
       if (methodVisitor == null || (access & Opcodes.ACC_ABSTRACT) != 0) {
         return methodVisitor;
       }
-      if ("com/sun/tools/javac/api/JavacTool".equals(className) && "getTask".equals(name)) {
-        int unitsArg = javacCompilationUnitsArgument(descriptor);
-        if (unitsArg >= 0) {
-          return new AdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {
-            @Override
-            protected void onMethodEnter() {
-              push("javac");
-              loadArg(unitsArg);
-              invokeStatic(HOOKS, BEFORE_JAVA_COMPILATION_UNITS);
-            }
-          };
-        }
+      if (JavacFileRead.OWNER.equals(className)) return JavacFileRead.wrap(methodVisitor, access, name, descriptor, TRAVERSAL);
+      if (javac != null && "getTask".equals(name)) {
+        return javac.wrap(methodVisitor, access, descriptor, HOOKS, TRAVERSAL);
       }
       if ("org/codehaus/commons/compiler/Cookable".equals(className)
           && "cook".equals(name)
@@ -98,21 +94,5 @@ public final class Java17JavaCompilationTransformer implements ClassFileTransfor
       return methodVisitor;
     }
 
-    private static int javacCompilationUnitsArgument(String descriptor) {
-      Type[] arguments;
-      try {
-        arguments = Type.getArgumentTypes(descriptor);
-      } catch (RuntimeException e) {
-        return -1;
-      }
-      if (arguments.length < 6) {
-        return -1;
-      }
-      Type argument = arguments[5];
-      return argument.getSort() == Type.OBJECT
-              && "java/lang/Iterable".equals(argument.getInternalName())
-          ? 5
-          : -1;
-    }
   }
 }

@@ -140,7 +140,7 @@ public final class DecisionCore {
     if ("expression_evaluation".equals(decisionBasis)) {
       return "expression_runtime";
     }
-    if ("script_evaluation".equals(decisionBasis)) {
+    if ("script_evaluation".equals(decisionBasis) || "search_script_evaluation".equals(decisionBasis)) {
       return "expression_groovy";
     }
     if ("object_deserialization".equals(decisionBasis)) {
@@ -194,6 +194,9 @@ public final class DecisionCore {
     boolean blockScope = OutsideRequest.mayBlock(scope, evidence.inRequest, control.outsideRequestBlocks);
 
     if (evidence.primarySemantics) {
+      if (scope == OutsideRequest.ALERT_ONLY && finding.policyAction == PolicyAction.BLOCK) {
+        blockScope = true;
+      }
       boolean wantsBlock;
       if (finding.policyAction == PolicyAction.BLOCK) {
         wantsBlock = true;
