@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	pgstore "github.com/ohmyrasp/control-plane/internal/storage/postgres"
 )
 
 func TestBuildStoreRequiresExplicitMemoryModeWithoutPostgresDSN(t *testing.T) {
@@ -106,8 +108,8 @@ func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.
 	if _, _, cleanup, err := buildStore(context.Background(), testLogger()); err == nil {
 		cleanup()
 		t.Fatal("initializing an empty database without the bootstrap password must fail")
-	} else if !strings.Contains(strings.ToLower(err.Error()), "password") {
-		t.Fatalf("unexpected error: %v", err)
+	} else if !errors.Is(err, pgstore.ErrBootstrapPasswordRequired) || !strings.Contains(err.Error(), "OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD") {
+		t.Fatalf("expected the sentinel error naming OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD, got %v", err)
 	}
 
 	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")

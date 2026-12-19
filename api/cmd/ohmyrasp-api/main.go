@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -246,6 +247,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		logger.Info("clickhouse analytics enabled")
 	}
 	if err := store.EnsureSeedData(ctx); err != nil {
+		if errors.Is(err, pgstore.ErrBootstrapPasswordRequired) {
+			err = fmt.Errorf("set OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD to initialize an empty database: %w", err)
+		}
 		cleanup()
 		return nil, nil, func() {}, err
 	}
