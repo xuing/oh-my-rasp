@@ -23,6 +23,7 @@ export const en = {
     copied: "Copied",
     loading: "Loading…",
     loadFailed: "Could not load this.",
+    refreshFailed: (reason: string) => `Could not refresh: ${reason} What is on screen was loaded earlier.`,
     search: "Search",
     filter: "Filter",
     clearFilters: "Clear filters",

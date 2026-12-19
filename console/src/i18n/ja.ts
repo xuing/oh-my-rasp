@@ -25,6 +25,7 @@ export const ja: Catalog = {
     copied: "コピーしました",
     loading: "読み込み中…",
     loadFailed: "読み込めませんでした。",
+    refreshFailed: (reason) => `更新できませんでした：${reason} 表示中の内容は以前に読み込んだものです。`,
     search: "検索",
     filter: "絞り込み",
     clearFilters: "絞り込みを解除",

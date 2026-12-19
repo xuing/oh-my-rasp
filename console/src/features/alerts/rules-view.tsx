@@ -127,7 +127,7 @@ export function RulesView() {
           className="w-56"
         />
       </div>
-      {rules.isError ? (
+      {rules.isLoadingError ? (
         <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />
       ) : (
         <DataTable

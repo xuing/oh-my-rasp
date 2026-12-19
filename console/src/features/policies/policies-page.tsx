@@ -101,7 +101,7 @@ export function PoliciesPage() {
         />
         <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} placeholder={t.policies.search} className="w-64 max-sm:w-full" />
       </div>
-      {policies.isError ? (
+      {policies.isLoadingError ? (
         <ErrorState error={policies.error} onRetry={() => void policies.refetch()} />
       ) : policies.isSuccess && policies.data.items.length === 0 && !archived ? (
         <EmptyState
@@ -156,7 +156,7 @@ function OrganizationDefault() {
     >
       {assignments.isPending ? (
         <Skeleton className="h-5 w-64" />
-      ) : assignments.isError ? (
+      ) : assignments.isLoadingError ? (
         <ErrorState error={assignments.error} onRetry={() => void assignments.refetch()} className="py-2" />
       ) : target && current ? (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">

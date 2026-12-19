@@ -37,7 +37,7 @@ const route = getRouteApi("/_app/policies/$policyId");
 export function PolicyPage() {
   const { policyId } = route.useParams();
   const policy = useQuery(getPolicyOptions({ path: { policyID: policyId } }));
-  if (policy.isError) {
+  if (policy.isLoadingError) {
     return (
       <Page>
         <ErrorState error={policy.error} onRetry={() => void policy.refetch()} />
@@ -147,7 +147,7 @@ function PolicyDetail({ policy }: { policy: Policy }) {
                 if (saved !== undefined) select(saved);
               }}
             />
-          ) : version.isError ? (
+          ) : version.isLoadingError ? (
             <ErrorState error={version.error} onRetry={() => void version.refetch()} />
           ) : (
             <RulesView

@@ -1,9 +1,12 @@
+import { CancelledError, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { Dialog as D } from "radix-ui";
 import { useCallback, useEffect, useState } from "react";
+import { ApiError, errorMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";
 import { useModKey } from "@/lib/use-hotkey";
 import { useSession } from "@/lib/session";
+import { toast } from "@/ui/toaster";
 import { CommandMenu } from "./command-menu";
 import { SessionExpiredDialog } from "./session-expired-dialog";
 import { Sidebar } from "./sidebar";
@@ -19,12 +22,37 @@ function useLeaveWhenSignedOut() {
   }, [session.kind, navigate, href]);
 }
 
+/**
+ * A view keeps what it loaded when a refetch or the next page fails, so the failure is said here, once for however
+ * many queries fail together. An expired session is the session dialog's to say. Something deleted elsewhere is not
+ * kept on screen: its query starts over, and the view shows that it no longer exists.
+ */
+function useReportRefreshFailures() {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  useEffect(
+    () =>
+      queryClient.getQueryCache().subscribe((event) => {
+        if (event.type !== "updated" || event.action.type !== "error" || event.query.state.data === undefined) return;
+        const { error } = event.action;
+        if (error instanceof CancelledError || (error instanceof ApiError && error.code === "unauthorized")) return;
+        if (error instanceof ApiError && error.code === "not_found") {
+          void queryClient.resetQueries({ queryKey: event.query.queryKey, exact: true });
+          return;
+        }
+        toast.error(t.common.refreshFailed(errorMessage(error, t)), { id: "refresh-failed" });
+      }),
+    [queryClient, t],
+  );
+}
+
 export function AppShell() {
   const { t } = useI18n();
   const [navOpen, setNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const pathname = useLocation({ select: (location) => location.pathname });
   useLeaveWhenSignedOut();
+  useReportRefreshFailures();
   useModKey(
     "k",
     useCallback(() => setCommandOpen((open) => !open), []),

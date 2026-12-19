@@ -16,7 +16,7 @@ export function SystemPage() {
     <Page>
       <PageHeader title={t.nav.system} description={t.system.description} />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {settings.isError ? (
+        {settings.isLoadingError ? (
           <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
         ) : settings.data ? (
           <SettingsPanel settings={settings.data} />
@@ -24,7 +24,7 @@ export function SystemPage() {
           <Skeleton className="h-64" />
         )}
         <Panel title={t.system.version}>
-          {version.isError ? (
+          {version.isLoadingError ? (
             <ErrorState error={version.error} onRetry={() => void version.refetch()} />
           ) : version.data ? (
             <DescriptionList

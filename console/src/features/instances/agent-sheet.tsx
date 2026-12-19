@@ -36,7 +36,7 @@ export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; 
       description={agent?.alias ? agent.hostname : undefined}
       actions={agent ? <AgentActions agent={agent} onRemoved={onClose} /> : null}
     >
-      {query.isError ? (
+      {query.isLoadingError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} className="m-5" />
       ) : agent ? (
         <AgentDetail agent={agent} />

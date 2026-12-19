@@ -208,7 +208,7 @@ export function ThreatsPage() {
         </button>
       ) : null}
 
-      {list.isError ? (
+      {list.isLoadingError ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
       ) : (
         <DataTable

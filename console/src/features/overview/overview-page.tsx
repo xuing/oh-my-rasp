@@ -53,7 +53,7 @@ export function OverviewPage() {
           />
         }
       />
-      {query.isError ? (
+      {query.isLoadingError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : query.data ? (
         <div className={cn("grid gap-4 transition-opacity", query.isPlaceholderData && "opacity-60")}>

@@ -25,6 +25,7 @@ export const zh: Catalog = {
     copied: "已复制",
     loading: "加载中…",
     loadFailed: "无法加载。",
+    refreshFailed: (reason) => `刷新失败：${reason} 当前显示的是之前加载的内容。`,
     search: "搜索",
     filter: "筛选",
     clearFilters: "清除筛选",

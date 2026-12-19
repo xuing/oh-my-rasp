@@ -157,7 +157,7 @@ export function InstancesPage() {
               </div>
             ) : null}
           </div>
-          {query.isError ? (
+          {query.isLoadingError ? (
             <ErrorState error={query.error} onRetry={() => void query.refetch()} />
           ) : (
             <DataTable

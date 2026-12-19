@@ -32,7 +32,7 @@ export function ProtectionPage() {
         <PolicyPanel key={`policy:${app.id}:${environment?.id ?? ""}`} scope={scope} />
         {settings.isPending ? (
           <Skeleton className="h-96" />
-        ) : settings.isError ? (
+        ) : settings.isLoadingError ? (
           <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
         ) : (
           <SettingsForm

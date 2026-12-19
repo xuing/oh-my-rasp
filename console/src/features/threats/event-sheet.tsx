@@ -36,7 +36,7 @@ export function EventSheet({ eventId, onClose }: { eventId: string | undefined; 
       description={event?.message}
       actions={event ? <EventActions event={event} /> : null}
     >
-      {query.isError ? (
+      {query.isLoadingError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} className="m-5" />
       ) : event ? (
         <EventDetail event={event} />

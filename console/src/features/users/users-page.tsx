@@ -111,7 +111,7 @@ export function UsersPage() {
           ]}
         />
       </div>
-      {users.isError ? (
+      {users.isLoadingError ? (
         <ErrorState error={users.error} onRetry={() => void users.refetch()} />
       ) : (
         <DataTable

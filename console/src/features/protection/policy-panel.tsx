@@ -84,7 +84,7 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
     >
       {assignments.isPending ? (
         <Skeleton className="h-10 w-80" />
-      ) : assignments.isError ? (
+      ) : assignments.isLoadingError ? (
         <ErrorState error={assignments.error} onRetry={() => void assignments.refetch()} className="py-2" />
       ) : target && effective ? (
         <div className="grid gap-1">
@@ -147,7 +147,7 @@ function AssignmentHistory({ scope, onRestore }: { scope: PolicyScope; onRestore
     }),
   );
   if (history.isPending) return <Skeleton className="mt-4 h-24" />;
-  if (history.isError) return <ErrorState error={history.error} onRetry={() => void history.refetch()} className="py-2" />;
+  if (history.isLoadingError) return <ErrorState error={history.error} onRetry={() => void history.refetch()} className="py-2" />;
   const rows = history.data.items;
   return (
     <div className="mt-4 border-t pt-3">

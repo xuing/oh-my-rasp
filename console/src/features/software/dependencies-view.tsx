@@ -5,6 +5,7 @@ import { getDependencySummaryOptions, listDependenciesOptions } from "@/api/gen/
 import { exportDependencies } from "@/api/gen/sdk.gen";
 import type { Dependency } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
+import { errorMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";
 import { downloadText } from "@/lib/download";
 import { useAppScope } from "@/shell/app-scope";
@@ -16,7 +17,7 @@ import { Pager } from "@/ui/pager";
 import { SearchBox } from "@/ui/search-box";
 import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
-import { EmptyState, ErrorState, Skeleton } from "@/ui/states";
+import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { DependencySheet } from "./dependency-sheet";
 import { VulnerabilitySummary } from "./presentation";
@@ -108,7 +109,7 @@ export function DependenciesView() {
             <StatTile label={t.software.exploited} value={fmt.number(totals.known_exploited_count)} detail={t.software.exploitedHint} />
             <StatTile label={t.events.severity.critical} value={fmt.number(totals.by_max_severity.critical)} detail={t.software.criticalHint} />
           </>
-        ) : summary.isError ? (
+        ) : summary.isLoadingError ? (
           <ErrorState error={summary.error} onRetry={() => void summary.refetch()} className="sm:col-span-2 xl:col-span-4" />
         ) : (
           Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-24" />)
@@ -151,8 +152,8 @@ export function DependenciesView() {
           {t.software.exportCsv}
         </Button>
       </div>
-      {exporter.isError ? <ErrorState error={exporter.error} className="py-2" /> : null}
-      {list.isError ? (
+      {exporter.isError ? <Notice tone="danger">{errorMessage(exporter.error, t)}</Notice> : null}
+      {list.isLoadingError ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />
       ) : (
         <DataTable
