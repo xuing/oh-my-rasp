@@ -27,16 +27,19 @@ func (s *Store) Overview(ctx context.Context, queries ...control.OverviewQuery) 
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM applications `+applicationWhere, applicationArgs...).Scan(&overview.ApplicationCount); err != nil {
 		return control.Overview{}, err
 	}
+	// The agents counted are the organization's agents of live applications, the
+	// ones ListAgents and AgentStatusGroups read, in one statement so that
+	// a heartbeat or a deletion meanwhile cannot split the total from the online count.
+	agentFilters, agentArgs := overviewScope(query, "g.", []string{"a.organization_id = $1", "a.deleted_at IS NULL"}, []any{s.organizationID})
+	agentArgs = append(agentArgs, s.now().UTC().Add(-s.offlineTTL()))
+	online := connectivitySQL("g.status", "g.last_seen_at", fmt.Sprintf("$%d", len(agentArgs))) + " = 'online'"
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT count(*), count(*) FILTER (WHERE `+online+`)
+		FROM agents g JOIN applications a ON a.id = g.application_id
+		WHERE `+strings.Join(agentFilters, " AND "), agentArgs...).Scan(&overview.AgentCount, &overview.OnlineAgents); err != nil {
+		return control.Overview{}, err
+	}
 	scopeWhere, scopeArgs := overviewScopeWhere(query)
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`+scopeWhere, scopeArgs...).Scan(&overview.AgentCount); err != nil {
-		return control.Overview{}, err
-	}
-	onlineCutoff := s.now().UTC().Add(-s.offlineTTL())
-	onlineArgs := append(append([]any(nil), scopeArgs...), onlineCutoff)
-	onlineCondition := connectivitySQL("status", "last_seen_at", fmt.Sprintf("$%d", len(onlineArgs))) + " = 'online'"
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`+whereClauseWith(scopeWhere, onlineCondition), onlineArgs...).Scan(&overview.OnlineAgents); err != nil {
-		return control.Overview{}, err
-	}
 	activeEventWhere := whereClauseWith(scopeWhere, "deleted_at IS NULL")
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox`+activeEventWhere, scopeArgs...).Scan(&overview.EventCount); err != nil {
 		return control.Overview{}, err
@@ -153,19 +156,26 @@ func (s *Store) RecordRuleOverhead(ctx context.Context, samples []control.RuleOv
 }
 
 func overviewScopeWhere(query control.OverviewQuery) (string, []any) {
-	clauses, args := query.Scope.PostgreSQL("application_id", nil, nil)
-	if query.ApplicationID != "" {
-		args = append(args, query.ApplicationID)
-		clauses = append(clauses, fmt.Sprintf("application_id = $%d", len(args)))
-	}
-	if query.EnvironmentID != "" {
-		args = append(args, query.EnvironmentID)
-		clauses = append(clauses, fmt.Sprintf("environment_id = $%d", len(args)))
-	}
+	clauses, args := overviewScope(query, "", nil, nil)
 	if len(clauses) == 0 {
 		return "", args
 	}
 	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
+// overviewScope appends to clauses and args the conditions the query puts on
+// rows whose application and environment columns carry prefix.
+func overviewScope(query control.OverviewQuery, prefix string, clauses []string, args []any) ([]string, []any) {
+	clauses, args = query.Scope.PostgreSQL(prefix+"application_id", clauses, args)
+	if query.ApplicationID != "" {
+		args = append(args, query.ApplicationID)
+		clauses = append(clauses, fmt.Sprintf("%sapplication_id = $%d", prefix, len(args)))
+	}
+	if query.EnvironmentID != "" {
+		args = append(args, query.EnvironmentID)
+		clauses = append(clauses, fmt.Sprintf("%senvironment_id = $%d", prefix, len(args)))
+	}
+	return clauses, args
 }
 
 func scanTrendPoints(ctx context.Context, q queryer, query string, args ...any) ([]control.TrendPoint, error) {

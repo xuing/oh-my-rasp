@@ -303,3 +303,47 @@ func TestVersionsPastTheColumnNeverReachTheDatabase(t *testing.T) {
 		t.Fatalf("assigning a version past the column: %v", err)
 	}
 }
+
+// A store keys the agents of its own organization and no one else's: starting
+// the first organization's store leaves the second's legacy agents exactly as
+// they were, until that organization's store starts.
+func TestAgentKeyBackfillStaysInItsOrganization(t *testing.T) {
+	f := newFleetFixture(t)
+	ctx := t.Context()
+	other := inOrganization(t, f.store, "org_backfill_other")
+	foreign, err := other.CreateApplication(ctx, f.actor, control.Application{Name: "Foreign"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignEnv, err := other.CreateEnvironment(ctx, f.actor, foreign.ID, control.Environment{Name: "production", Kind: "production"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, placed := range []struct{ app, env string }{{f.app.ID, f.env.ID}, {foreign.ID, foreignEnv.ID}} {
+		if _, err := f.store.db.ExecContext(ctx, `
+			INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at)
+			SELECT 'agt_legacy_' || $1::text || '_' || n, $1, $2, 'LEGACY-' || n, 'java', '1.2.' || n, 'online', now()
+			FROM generate_series(1, 7) AS n`, placed.app, placed.env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unkeyed := func(applicationID string) (count int) {
+		t.Helper()
+		if err := f.store.db.QueryRowContext(ctx, `SELECT count(*) FROM agents WHERE application_id = $1 AND (search_key IS NULL OR sort_key IS NULL OR version_key IS NULL)`, applicationID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if err := f.store.keyAgents(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if mine, theirs := unkeyed(f.app.ID), unkeyed(foreign.ID); mine != 0 || theirs != 7 {
+		t.Fatalf("after the first organization's store keyed its agents: %d of its own left unkeyed, %d of the other's (want 0 and 7)", mine, theirs)
+	}
+	if err := other.keyAgents(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := unkeyed(foreign.ID); got != 0 {
+		t.Fatalf("the second organization's store left %d of its agents unkeyed", got)
+	}
+}

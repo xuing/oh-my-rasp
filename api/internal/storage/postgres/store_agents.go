@@ -638,13 +638,19 @@ func (s *Store) agentEnvironmentID(ctx context.Context, agentID string) (string,
 	return environmentID, nil
 }
 
-// keyAgents writes the keys Go derives for agents stored before agents had
-// them, a batch at a time. A row is keyed only while it still holds the
-// values its keys were derived from, so a concurrent change is never
-// overwritten with stale keys; it is picked up again instead.
+// keyAgents writes the keys Go derives for the organization's agents stored
+// before agents had them, a batch at a time, through their application's
+// organization: a store never reads or writes another organization's agents.
+// A row is keyed only while it still holds the values its keys were derived
+// from, so a concurrent change is never overwritten with stale keys; it is
+// picked up again instead.
 func (s *Store) keyAgents(ctx context.Context) error {
 	for {
-		rows, err := s.db.QueryContext(ctx, `SELECT id, hostname, COALESCE(alias, ''), version FROM agents WHERE search_key IS NULL ORDER BY id LIMIT 500`)
+		rows, err := s.db.QueryContext(ctx, `
+			SELECT g.id, g.hostname, COALESCE(g.alias, ''), g.version
+			FROM agents g JOIN applications a ON a.id = g.application_id
+			WHERE g.search_key IS NULL AND a.organization_id = $1
+			ORDER BY g.id LIMIT 500`, s.organizationID)
 		if err != nil {
 			return err
 		}
@@ -666,9 +672,10 @@ func (s *Store) keyAgents(ctx context.Context) error {
 			UPDATE agents g
 			SET search_key = k.search_key, sort_key = k.sort_key, version_key = NULLIF(k.version_key, '')
 			FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
-				AS k(id, hostname, alias, version, search_key, sort_key, version_key)
+				AS k(id, hostname, alias, version, search_key, sort_key, version_key), applications a
 			WHERE g.id = k.id AND g.search_key IS NULL AND g.hostname = k.hostname AND COALESCE(g.alias, '') = k.alias AND g.version = k.version
-		`, ids, hostnames, aliases, versions, searchKeys, sortKeys, versionKeys); err != nil {
+				AND a.id = g.application_id AND a.organization_id = $8
+		`, ids, hostnames, aliases, versions, searchKeys, sortKeys, versionKeys, s.organizationID); err != nil {
 			return err
 		}
 	}

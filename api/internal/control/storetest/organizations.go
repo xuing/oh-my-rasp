@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // OrganizationsKeepTheirAgents checks that a store resolves agents inside its
@@ -92,6 +93,35 @@ func OrganizationsKeepTheirAgents(t *testing.T, own control.Store, other control
 	page, err := own.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true})
 	if err != nil || page.Total != len(agents[0]) {
 		t.Fatalf("an unrestricted list holds this organization's %d agents only: %d, %v", len(agents[0]), page.Total, err)
+	}
+
+	// Every count agrees with the list: an organization's overview and status
+	// groups hold its own agents, and none of an application deleted from it.
+	gone, goneEnv := tenants[0].application("Gone")
+	tenants[0].agent(gone, goneEnv, "gone-1")
+	if err := own.DeleteApplication(ctx, actorID, gone.ID); err != nil {
+		t.Fatalf("delete application: %v", err)
+	}
+	for i, store := range []control.Store{own, other} {
+		overview, err := store.Overview(ctx)
+		if want := len(agents[i]); err != nil || overview.AgentCount != want || overview.OnlineAgents != want {
+			t.Fatalf("organization %d: the overview counts %d agents, %d online, want %d of both: %v", i, overview.AgentCount, overview.OnlineAgents, want, err)
+		}
+		scoped, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.Scope{tenants[i].app.ID}})
+		if want := len(agents[i]); err != nil || scoped.AgentCount != want {
+			t.Fatalf("organization %d: an overview scoped to its application counts %d agents, want %d: %v", i, scoped.AgentCount, want, err)
+		}
+		groups, err := store.AgentStatusGroups(ctx, nil)
+		counted := 0
+		for _, group := range groups {
+			counted += group.Agents
+			if group.ApplicationID != tenants[i].app.ID {
+				t.Fatalf("organization %d: a status group of application %s", i, group.ApplicationID)
+			}
+		}
+		if err != nil || counted != len(agents[i]) {
+			t.Fatalf("organization %d: status groups hold %d agents, want %d: %v", i, counted, len(agents[i]), err)
+		}
 	}
 }
 
