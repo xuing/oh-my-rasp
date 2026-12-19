@@ -212,8 +212,9 @@ var operations = map[string]operation{
 
 // authorize enforces the registry entry of each strict operation before its
 // handler runs. A resource outside an app-scoped user's applications answers
-// 404 to a read, so its existence stays hidden, and 403 to a write, which is
-// also recorded as an access.denied audit entry.
+// 404 to a read, so its existence stays hidden, and 403 to a write. A write
+// refused for either reason, scope or a missing capability, is also recorded
+// as an access.denied audit entry.
 func (s *Server) authorize(next generated.StrictHandlerFunc, name string) generated.StrictHandlerFunc {
 	op, known := operations[name]
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
@@ -229,10 +230,16 @@ func (s *Server) authorize(next generated.StrictHandlerFunc, name string) genera
 			return next(ctx, w, r, request)
 		}
 		caller := userFromContext(ctx)
-		if caller.ID == "" || !userHasPermission(caller, op.permission) {
+		if caller.ID == "" {
 			return nil, control.ErrForbidden
 		}
 		a := &access{store: s.store, user: caller, scope: entitlementScope(ctx), read: r.Method == http.MethodGet || op.reads}
+		if !userHasPermission(caller, op.permission) {
+			if a.read {
+				return nil, control.ErrForbidden
+			}
+			return nil, s.denyWrite(ctx, caller, name)
+		}
 		if a.scope != nil {
 			ctx = tenancy.WithScope(ctx, a.scope)
 		}

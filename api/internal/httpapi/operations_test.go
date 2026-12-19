@@ -427,6 +427,30 @@ func TestBatchesAreAuthorizedAsAWhole(t *testing.T) {
 	}
 }
 
+// A write refused because the caller lacks its capability is audited like
+// one refused for its scope, inside the caller's applications or outside
+// them; a refused read is not.
+func TestWritesRefusedForACapabilityAreAudited(t *testing.T) {
+	f := newScopeFixture(t)
+	viewer, token := f.client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, []string{"app_default"})
+	f.user, f.token = viewer, token
+	forbidden := map[string]any{"error": "forbidden", "message": "You do not have permission to do this."}
+	for _, tc := range []struct {
+		operation, method, path string
+		denied                  int
+	}{
+		{"DeleteApplication", http.MethodDelete, "/api/v1/applications/" + f.app, 1},
+		{"UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, 1},
+		{"ListAuditLogs", http.MethodGet, "/api/v1/audit-logs", 0},
+	} {
+		before := f.deniedWrites(t, tc.operation)
+		assertErrorBody(t, f.client.raw(t, tc.method, tc.path, f.token, nil, map[string]any{}), http.StatusForbidden, forbidden)
+		if denied := f.deniedWrites(t, tc.operation) - before; denied != tc.denied {
+			t.Fatalf("%s: expected %d access.denied entries, got %d", tc.operation, tc.denied, denied)
+		}
+	}
+}
+
 func TestEnvironmentReferencesNeedTheirApplication(t *testing.T) {
 	f := newScopeFixture(t)
 	required := f.client.raw(t, http.MethodGet, "/api/v1/events?environment_id=env_default", f.token, nil, nil)
