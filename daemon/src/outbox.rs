@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use crate::config::BufferConfig;
 use crate::identity_store::PolicyRef;
 use crate::model::AgentEvent;
+use crate::tailer::SpoolCursor;
 use crate::util::{self, now_rfc3339};
 
 /// Maximum bytes per WAL segment (`4 MiB`).
@@ -34,9 +35,12 @@ pub const DEFAULT_DEADLETTER_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// Records moved from one outbox to another per append.
 const MOVE_BATCH: usize = 500;
 
-/// Deterministic event idempotency key: `evt_<sha256(host, dev, ino, line_offset)[:24]>`.
-pub fn client_event_id(host: &str, dev: u64, ino: u64, line_offset: u64) -> String {
-    let material = format!("{host}\0{dev}\0{ino}\0{line_offset}");
+/// Deterministic event idempotency key: `evt_<sha256(host, dev, ino, line_offset, line)[:24]>`.
+/// A line read again (`--from-start`) keeps its key, and the control plane drops the copy; the
+/// line a spool truncated in place, or a new file on a reused inode, has at the same offset is
+/// another event and gets a key of its own.
+pub fn client_event_id(host: &str, dev: u64, ino: u64, line_offset: u64, line: &str) -> String {
+    let material = format!("{host}\0{dev}\0{ino}\0{line_offset}\0{line}");
     let hex = util::sha256_hex(material.as_bytes());
     format!("evt_{}", &hex[..24])
 }
@@ -53,6 +57,12 @@ pub struct WalRecord {
     /// with no policy attribution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<PolicyRef>,
+    /// On the last record of a batch the tailer appends: where the spool is read to with the
+    /// batch ([`crate::tailer::PollBatch::end`]). Received and recorded in one write, the batch
+    /// is never received again, here or in another deployment's outbox, even when the cursor
+    /// file is not updated after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_to: Option<SpoolCursor>,
 }
 
 /// Persisted read checkpoint in `outbox/outbox.ack.json`.
@@ -145,6 +155,9 @@ struct Inner {
     /// while awaiting `outbox.ack.json` advancement, preventing duplicate
     /// dead-letter entries if an ack write fails and retries.
     dead_lettered_acks: HashSet<OutboxAck>,
+    /// The newest [`WalRecord::received_to`] appended here. Every checkpoint records it, so it
+    /// outlives the segment holding it.
+    received_to: Option<SpoolCursor>,
     #[cfg(test)]
     fail_append_after_records: Option<usize>,
     #[cfg(test)]
@@ -180,7 +193,8 @@ impl Outbox {
         let deadletter_path = buffer_dir.join("deadletter.ndjson");
 
         let mut on_disk = list_segments(&wal_dir)?;
-        let saved_ack = load_ack(&ack_path)?;
+        let (saved_ack, acked_receipt) = load_ack(&ack_path)?;
+        let received_to = SpoolCursor::newer(acked_receipt, newest_receipt_in(&wal_dir, &on_disk)?);
 
         // Never delete unacked outbox files on startup; only unlink segments
         // strictly older than an already-persisted ack checkpoint.
@@ -280,6 +294,7 @@ impl Outbox {
             dropped_total: 0,
             dead_lettered_total: 0,
             dead_lettered_acks: HashSet::new(),
+            received_to,
             #[cfg(test)]
             fail_append_after_records: None,
             #[cfg(test)]
@@ -411,6 +426,9 @@ impl Outbox {
             return Err(err);
         }
 
+        for record in records {
+            inner.received_to = SpoolCursor::newer(inner.received_to, record.received_to);
+        }
         // Enforce bounded retention only after the full batch is durable on disk.
         inner.enforce_bounds()?;
 
@@ -500,6 +518,7 @@ impl Outbox {
                             received_at: now_rfc3339(),
                             raw: json!({ "corrupt_wal_line": trimmed }),
                             policy: None,
+                            received_to: None,
                         };
                         if !inner.dead_lettered_acks.contains(&next_ack)
                             && inner
@@ -661,10 +680,11 @@ impl Outbox {
                 && event.is_detection()
             {
                 migrated.push(WalRecord {
-                    client_event_id: client_event_id("legacy", 0, 0, idx as u64),
+                    client_event_id: client_event_id("legacy", 0, 0, idx as u64, line),
                     received_at: event.received_at,
                     raw: event.raw,
                     policy: None,
+                    received_to: None,
                 });
             }
         }
@@ -764,7 +784,7 @@ impl Inner {
             };
 
             // Persist ack advancement BEFORE unlinking the evicted segment.
-            persist_ack(&self.ack_path, next_ack)?;
+            persist_ack(&self.ack_path, next_ack, self.received_to)?;
             self.ack = next_ack;
             self.dead_lettered_acks.retain(|&a| a > self.ack);
             self.segments.remove(&evict_id);
@@ -823,7 +843,7 @@ impl Inner {
             self.fail_ack_once = false;
             anyhow::bail!("injected outbox.ack.json persist failure");
         }
-        persist_ack(&self.ack_path, target)?;
+        persist_ack(&self.ack_path, target, self.received_to)?;
         self.ack = target;
         self.dead_lettered_acks.retain(|&a| a > self.ack);
         self.pending_records = self.pending_records.saturating_sub(acked_records);
@@ -927,7 +947,7 @@ pub fn pending_records(buffer_dir: &Path) -> Result<usize> {
     let wal_dir = buffer_dir.join("outbox");
     let mut pending = 0;
     if std::fs::symlink_metadata(&wal_dir).is_ok_and(|meta| meta.is_dir()) {
-        let ack = load_ack(&wal_dir.join("outbox.ack.json"))?;
+        let (ack, _) = load_ack(&wal_dir.join("outbox.ack.json"))?;
         for segment in list_segments(&wal_dir)? {
             let start = match ack {
                 Some(ack) if segment < ack.segment => continue,
@@ -967,25 +987,81 @@ fn list_segments(wal_dir: &Path) -> Result<Vec<u64>> {
     Ok(ids)
 }
 
-fn load_ack(ack_path: &Path) -> Result<Option<OutboxAck>> {
+/// `outbox.ack.json`: the read checkpoint, and the newest receipt appended by then.
+#[derive(Serialize, Deserialize)]
+struct AckFile {
+    #[serde(flatten)]
+    ack: OutboxAck,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    received_to: Option<SpoolCursor>,
+}
+
+fn load_ack(ack_path: &Path) -> Result<(Option<OutboxAck>, Option<SpoolCursor>)> {
     match util::read_to_string_nofollow(ack_path) {
-        Ok(text) => match serde_json::from_str::<OutboxAck>(&text) {
-            Ok(ack) => Ok(Some(ack)),
+        Ok(text) => match serde_json::from_str::<AckFile>(&text) {
+            Ok(file) => Ok((Some(file.ack), file.received_to)),
             Err(err) => {
                 tracing::warn!(%err, path = %ack_path.display(), "ignoring corrupt outbox.ack.json");
-                Ok(None)
+                Ok((None, None))
             }
         },
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok((None, None)),
         Err(err) => Err(err).with_context(|| format!("reading {}", ack_path.display())),
     }
 }
 
-fn persist_ack(ack_path: &Path, ack: OutboxAck) -> Result<()> {
-    let bytes = serde_json::to_vec(&ack).context("serializing outbox.ack.json")?;
+fn persist_ack(ack_path: &Path, ack: OutboxAck, received_to: Option<SpoolCursor>) -> Result<()> {
+    let bytes =
+        serde_json::to_vec(&AckFile { ack, received_to }).context("serializing outbox.ack.json")?;
     util::atomic_write_file(ack_path, &bytes, 0o600)
         .with_context(|| format!("persisting {}", ack_path.display()))?;
     Ok(())
+}
+
+/// The newest [`WalRecord::received_to`] in the outbox under `buffer_dir`, read without opening
+/// it: in the segments it holds, or, once the segment holding it is acknowledged, in its
+/// checkpoint.
+pub fn newest_receipt(buffer_dir: &Path) -> Result<Option<SpoolCursor>> {
+    let wal_dir = buffer_dir.join("outbox");
+    if !std::fs::symlink_metadata(&wal_dir).is_ok_and(|meta| meta.is_dir()) {
+        return Ok(None);
+    }
+    let (_, acked) = load_ack(&wal_dir.join("outbox.ack.json"))?;
+    let held = newest_receipt_in(&wal_dir, &list_segments(&wal_dir)?)?;
+    Ok(SpoolCursor::newer(acked, held))
+}
+
+/// The newest receipt in `segments` of `wal_dir`: in the newest segment holding one, as the
+/// tailer appends receipts in the order it numbers them.
+fn newest_receipt_in(wal_dir: &Path, segments: &[u64]) -> Result<Option<SpoolCursor>> {
+    #[derive(Deserialize)]
+    struct Receipt {
+        #[serde(default)]
+        received_to: Option<SpoolCursor>,
+    }
+    for &segment in segments.iter().rev() {
+        let path = segment_path(wal_dir, segment);
+        let file = match util::open_read_nofollow(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => {
+                return Err(err).with_context(|| format!("opening WAL segment {}", path.display()));
+            }
+        };
+        let mut newest = None;
+        for line in BufReader::new(file).split(b'\n') {
+            if let Ok(Receipt {
+                received_to: Some(received),
+            }) = serde_json::from_slice(&line?)
+            {
+                newest = SpoolCursor::newer(newest, Some(received));
+            }
+        }
+        if newest.is_some() {
+            return Ok(newest);
+        }
+    }
+    Ok(None)
 }
 
 /// Scan a segment file for complete lines. On the last segment, truncate any
@@ -1121,7 +1197,7 @@ mod tests {
 
     fn wal_record(seq: u64) -> WalRecord {
         WalRecord {
-            client_event_id: client_event_id("host-1", 10, 20, seq * 100),
+            client_event_id: client_event_id("host-1", 10, 20, seq * 100, ""),
             received_at: "2026-06-06T00:00:00Z".into(),
             raw: json!({
                 "hook": "sql",
@@ -1130,16 +1206,62 @@ mod tests {
                 "seq": seq,
             }),
             policy: None,
+            received_to: None,
         }
+    }
+
+    /// The segment holding the newest receipt is acknowledged and unlinked (another record
+    /// rolled the WAL past it) before the tailer commits the cursor: the receipt is still read.
+    #[test]
+    fn a_receipt_outlives_the_segment_holding_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = OutboxOptions {
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+            segment_max_bytes: 1024 * 1024,
+            segment_max_records: 1,
+            deadletter_max_bytes: DEFAULT_DEADLETTER_MAX_BYTES,
+        };
+        let receipt = SpoolCursor {
+            dev: 1,
+            ino: 2,
+            offset: 300,
+            seq: 7,
+        };
+        let outbox = Outbox::open_with_options(dir.path(), opts).unwrap();
+        let received = WalRecord {
+            received_to: Some(receipt),
+            ..wal_record(1)
+        };
+        outbox.append_batch(&[received]).unwrap();
+        outbox.append_batch(&[wal_record(2)]).unwrap();
+        let items = outbox.peek_batch(10).unwrap();
+        let bytes = items.iter().map(|item| item.record_bytes).sum();
+        outbox
+            .advance_ack(items.last().unwrap().next_ack, items.len(), bytes)
+            .unwrap();
+        assert!(!segment_path(&dir.path().join("outbox"), 1).exists());
+
+        assert_eq!(newest_receipt(dir.path()).unwrap(), Some(receipt));
+        drop(outbox);
+        let reopened = Outbox::open_with_options(dir.path(), opts).unwrap();
+        reopened.append_batch(&[wal_record(3)]).unwrap();
+        let items = reopened.peek_batch(10).unwrap();
+        reopened
+            .advance_ack(items[0].next_ack, 1, items[0].record_bytes)
+            .unwrap();
+        assert_eq!(newest_receipt(dir.path()).unwrap(), Some(receipt));
     }
 
     #[test]
     fn client_event_id_is_deterministic_with_evt_prefix() {
-        let id1 = client_event_id("web-01", 7, 42, 1024);
-        let id2 = client_event_id("web-01", 7, 42, 1024);
-        let id3 = client_event_id("web-01", 7, 42, 2048);
+        let id1 = client_event_id("web-01", 7, 42, 1024, "line");
+        let id2 = client_event_id("web-01", 7, 42, 1024, "line");
+        let id3 = client_event_id("web-01", 7, 42, 2048, "line");
+        let id4 = client_event_id("web-01", 7, 42, 1024, "another line");
         assert_eq!(id1, id2);
         assert_ne!(id1, id3);
+        assert_ne!(id1, id4);
         assert!(id1.starts_with("evt_"));
         assert_eq!(id1.len(), 28, "evt_ + 24 hex chars: {id1}");
     }

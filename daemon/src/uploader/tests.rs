@@ -78,7 +78,7 @@ fn assignment(id: &str, version: i64) -> PolicyRef {
 
 fn wal_event(seq: u64, tag: &str) -> WalRecord {
     WalRecord {
-        client_event_id: client_event_id("host-test", 1, 2, seq * 100),
+        client_event_id: client_event_id("host-test", 1, 2, seq * 100, ""),
         received_at: "2026-06-06T00:00:00Z".into(),
         raw: json!({
             "hook": "sql",
@@ -88,6 +88,7 @@ fn wal_event(seq: u64, tag: &str) -> WalRecord {
             "seq": seq,
         }),
         policy: None,
+        received_to: None,
     }
 }
 
@@ -2131,7 +2132,7 @@ async fn batch_fallback_on_404_and_405_routes_to_single_event_and_preserves_dead
         control.ensure_registered().await;
 
         let hm = WalRecord {
-            client_event_id: client_event_id("host-test", 1, 2, 999),
+            client_event_id: client_event_id("host-test", 1, 2, 999, ""),
             received_at: "2026-06-06T00:00:00Z".into(),
             raw: json!({
                 "kind": "diagnostic",
@@ -2141,6 +2142,7 @@ async fn batch_fallback_on_404_and_405_routes_to_single_event_and_preserves_dead
                 "reason": "no_agent_call",
             }),
             policy: None,
+            received_to: None,
         };
         outbox
             .append_batch(&[wal_event(1, "ok-attack"), wal_event(2, "bad-422"), hm])
@@ -2345,7 +2347,7 @@ async fn hook_miss_uploads_via_batch_as_error_diagnostic_never_attack() {
     control.ensure_registered().await;
 
     let primary_hm = WalRecord {
-        client_event_id: client_event_id("host-1", 1, 2, 10),
+        client_event_id: client_event_id("host-1", 1, 2, 10, ""),
         received_at: "2026-06-06T12:00:00Z".into(),
         raw: json!({
             "timestamp": "2026-06-06T12:00:00Z",
@@ -2360,9 +2362,10 @@ async fn hook_miss_uploads_via_batch_as_error_diagnostic_never_attack() {
             "found": ["prepare(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;"]
         }),
         policy: None,
+        received_to: None,
     };
     let backport_hm = WalRecord {
-        client_event_id: client_event_id("host-1", 1, 2, 20),
+        client_event_id: client_event_id("host-1", 1, 2, 20, ""),
         received_at: "2026-06-06T12:00:01Z".into(),
         raw: json!({
             "timestamp": 1767225600000i64,
@@ -2373,6 +2376,7 @@ async fn hook_miss_uploads_via_batch_as_error_diagnostic_never_attack() {
             "exception": "IllegalStateException"
         }),
         policy: None,
+        received_to: None,
     };
     outbox.append_batch(&[primary_hm, backport_hm]).unwrap();
 

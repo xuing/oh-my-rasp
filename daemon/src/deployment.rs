@@ -30,6 +30,7 @@ use crate::identity_store::{
     Deployment, PersistedIdentity, PolicyRef, identity_path, save_private_json,
 };
 use crate::outbox::{self, Outbox};
+use crate::tailer::SpoolCursor;
 use crate::{installed_policy, util};
 
 /// More than any file of this module the daemon writes.
@@ -255,6 +256,33 @@ fn free_name(dir: &Path, name: &str) -> Result<PathBuf> {
     Ok(candidate)
 }
 
+fn deployment_dirs(buffer_dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(buffer_dir.join("deployments"))
+        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+        .unwrap_or_default()
+}
+
+/// The newest position in the spool a daemon recorded with a batch it received
+/// ([`crate::outbox::WalRecord::received_to`]), whichever directory under `buffer_dir` it
+/// received the batch in. A daemon from before per-deployment directories recorded none.
+pub(crate) fn newest_receipt(buffer_dir: &Path) -> Option<SpoolCursor> {
+    let mut dirs = deployment_dirs(buffer_dir);
+    dirs.push(buffer_dir.join("standalone"));
+    dirs.iter()
+        .fold(None, |newest, dir| match outbox::newest_receipt(dir) {
+            Ok(found) => SpoolCursor::newer(newest, found),
+            Err(err) => {
+                tracing::warn!(
+                    err = format!("{err:#}"),
+                    dir = %dir.display(),
+                    "cannot read where the batches received here end; the spool cursor may be \
+                     behind them"
+                );
+                newest
+            }
+        })
+}
+
 /// Events waiting in an outbox the daemon does not upload from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HeldEvents {
@@ -271,12 +299,10 @@ pub struct HeldEvents {
 pub(crate) fn held_events(buffer_dir: &Path, own: &Path) -> Vec<HeldEvents> {
     let deployment = TopLevelIdentity::load(buffer_dir).map(|top| top.deployment());
     let mut others = vec![(deployment, buffer_dir.to_path_buf())];
-    if let Ok(entries) = std::fs::read_dir(buffer_dir.join("deployments")) {
-        for dir in entries.flatten().map(|entry| entry.path()) {
-            if dir != own {
-                let deployment = read_json(&dir.join("deployment.json")).ok().flatten();
-                others.push((deployment, dir));
-            }
+    for dir in deployment_dirs(buffer_dir) {
+        if dir != own {
+            let deployment = read_json(&dir.join("deployment.json")).ok().flatten();
+            others.push((deployment, dir));
         }
     }
     let mut held: Vec<HeldEvents> = others
@@ -337,6 +363,7 @@ mod tests {
                 received_at: "2026-12-20T00:00:00Z".into(),
                 raw: json!({ "id": id }),
                 policy: None,
+                received_to: None,
             })
             .collect();
         outbox.append_batch(&records).unwrap();

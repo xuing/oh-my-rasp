@@ -351,6 +351,12 @@ fn receive(outbox: &crate::outbox::Outbox, installed: &InstalledPolicy, offset: 
             "message": format!("event-{offset}"),
         })
         .to_string(),
+        end: crate::tailer::SpoolCursor {
+            dev: 1,
+            ino: 2,
+            offset: offset + 1,
+            seq: 0,
+        },
     };
     assert!(crate::ingest_tail_lines(
         &[line],

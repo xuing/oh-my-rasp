@@ -511,6 +511,7 @@ impl DecisionBroker {
             received_at: scored_at.clone(),
             raw: raw_event.clone(),
             policy: job.policy.clone(),
+            received_to: None,
         };
         // Serialize publication + final generation check, and offload blocking WAL fsync onto
         // Tokio's blocking pool so async broker handlers (/challenge, /evaluate) are never stalled.

@@ -245,21 +245,28 @@ async fn main() -> Result<()> {
     let installed_for_tail = installed.clone();
     let spool_cfg = config.spool.clone();
     let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
+    let received = deployment::newest_receipt(&config.buffer.dir);
     let tail_shutdown = ingest_shutdown_rx.clone();
     let tailer_join = tokio::spawn(async move {
         let diag_tx = diag_tx;
-        tailer::run(spool_cfg, cursor_path, tail_shutdown, move |lines| {
-            ingest_tail_lines(
-                lines,
-                &hostname,
-                &seq_for_tail,
-                &store_for_tail,
-                &outbox_for_tail,
-                &notify_for_tail,
-                &installed_for_tail,
-                Some(&diag_tx),
-            )
-        })
+        tailer::run(
+            spool_cfg,
+            cursor_path,
+            received,
+            tail_shutdown,
+            move |lines| {
+                ingest_tail_lines(
+                    lines,
+                    &hostname,
+                    &seq_for_tail,
+                    &store_for_tail,
+                    &outbox_for_tail,
+                    &notify_for_tail,
+                    &installed_for_tail,
+                    Some(&diag_tx),
+                )
+            },
+        )
         .await;
     });
 
@@ -569,10 +576,12 @@ fn ingest_tail_lines(
                             line.dev,
                             line.ino,
                             line.line_offset,
+                            &line.text,
                         ),
                         received_at: event.received_at.clone(),
                         raw: event.raw.clone(),
                         policy: policy.clone(),
+                        received_to: Some(line.end),
                     });
                 }
                 EventClass::Diagnostic => {
@@ -586,10 +595,12 @@ fn ingest_tail_lines(
                                 line.dev,
                                 line.ino,
                                 line.line_offset,
+                                &line.text,
                             ),
                             received_at: event.received_at.clone(),
                             raw: event.raw.clone(),
                             policy: policy.clone(),
+                            received_to: Some(line.end),
                         });
                     }
                 }
@@ -881,34 +892,42 @@ mod tests {
         let notify_tail = wal_notify.clone();
         let cursor_path = Some(buf_dir.join("spool.cursor.json"));
         let tailer_join = tokio::spawn(async move {
-            tailer::run(spool_cfg, cursor_path, ingest_shutdown_rx, move |lines| {
-                let batch: Vec<WalRecord> = lines
-                    .iter()
-                    .filter_map(|line| {
-                        let ev = AgentEvent::parse_line(1, now_rfc3339(), &line.text)?;
-                        (ev.class() == EventClass::Detection).then(|| WalRecord {
-                            client_event_id: outbox::client_event_id(
-                                "host",
-                                line.dev,
-                                line.ino,
-                                line.line_offset,
-                            ),
-                            received_at: ev.received_at,
-                            raw: ev.raw,
-                            policy: None,
+            tailer::run(
+                spool_cfg,
+                cursor_path,
+                None,
+                ingest_shutdown_rx,
+                move |lines| {
+                    let batch: Vec<WalRecord> = lines
+                        .iter()
+                        .filter_map(|line| {
+                            let ev = AgentEvent::parse_line(1, now_rfc3339(), &line.text)?;
+                            (ev.class() == EventClass::Detection).then(|| WalRecord {
+                                client_event_id: outbox::client_event_id(
+                                    "host",
+                                    line.dev,
+                                    line.ino,
+                                    line.line_offset,
+                                    &line.text,
+                                ),
+                                received_at: ev.received_at,
+                                raw: ev.raw,
+                                policy: None,
+                                received_to: None,
+                            })
                         })
-                    })
-                    .collect();
-                if batch.is_empty() {
-                    return true;
-                }
-                if outbox_tail.append_batch(&batch).is_ok() {
-                    notify_tail.notify_one();
-                    true
-                } else {
-                    false
-                }
-            })
+                        .collect();
+                    if batch.is_empty() {
+                        return true;
+                    }
+                    if outbox_tail.append_batch(&batch).is_ok() {
+                        notify_tail.notify_one();
+                        true
+                    } else {
+                        false
+                    }
+                },
+            )
             .await;
         });
 
@@ -944,6 +963,189 @@ mod tests {
         assert_eq!(status.snapshot().pending, 0);
     }
 
+    /// A daemon running for A reads two lines and stops before it commits the spool cursor: a
+    /// crash with both recorded, or a kill in the middle of the append, which leaves the first
+    /// in A's outbox. Started for B, it resumes after the last line A recorded: each event is
+    /// received once, by one deployment, and B receives what A did not, and what the agent
+    /// writes next.
+    #[tokio::test]
+    async fn lines_received_before_a_crash_are_not_received_again_for_another_deployment() {
+        for (case, kept_by_a, received_by_b) in [
+            ("both recorded", 2, vec!["b-1"]),
+            ("killed while appending", 1, vec!["a-2", "b-1"]),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let buffer = crate::config::BufferConfig {
+                dir: tmp.path().join("buffer"),
+                max_pending: 1000,
+                max_pending_bytes: 1 << 20,
+            };
+            let spool = tmp.path().join("events.jsonl");
+            std::fs::write(&spool, b"").unwrap();
+            let write = |message: &str| {
+                let line = serde_json::json!({
+                    "hook": "sql", "algorithm": "sqli", "action": "block", "message": message,
+                });
+                let mut file = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&spool)
+                    .unwrap();
+                std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes()).unwrap();
+            };
+            let start = |app: &str| {
+                let deployment = crate::identity_store::Deployment {
+                    backend_url: "http://cp/api/v1".into(),
+                    app_id: app.into(),
+                    environment_id: "env".into(),
+                };
+                let dir = deployment::open(&buffer, &deployment, None).unwrap();
+                let outbox = Outbox::open(&crate::config::BufferConfig {
+                    dir,
+                    ..buffer.clone()
+                })
+                .unwrap();
+                let tailer = tailer::Tailer::new(
+                    crate::config::SpoolConfig {
+                        path: spool.clone(),
+                        poll_interval_ms: 20,
+                        from_start: false,
+                        rotate: false,
+                        max_bytes: crate::config::DEFAULT_SPOOL_MAX_BYTES,
+                    },
+                    Some(buffer.dir.join("spool.cursor.json")),
+                    deployment::newest_receipt(&buffer.dir),
+                );
+                (tailer, outbox)
+            };
+            let receive = |lines: &[tailer::TailLine], outbox: &Outbox| {
+                assert!(ingest_tail_lines(
+                    lines,
+                    "host-1",
+                    &std::sync::atomic::AtomicU64::new(1),
+                    &EventStore::new(50),
+                    outbox,
+                    &Notify::new(),
+                    &InstalledPolicy::standalone(),
+                    None,
+                ));
+            };
+            let messages = |outbox: &Outbox| -> Vec<String> {
+                let items = outbox.peek_batch(100).unwrap();
+                items
+                    .iter()
+                    .map(|item| item.record.raw["message"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+
+            let (mut tailer, outbox_a) = start("app_a");
+            assert!(tailer.poll_batch().await.unwrap().lines.is_empty());
+            tailer.commit_cursor().unwrap();
+            write("a-1");
+            write("a-2");
+            let batch = tailer.poll_batch().await.unwrap();
+            receive(&batch.lines, &outbox_a);
+            // The daemon stops here, before `run` commits the cursor.
+            drop((tailer, outbox_a));
+            let dir_a = deployment::dir_of(
+                &buffer.dir,
+                &crate::identity_store::Deployment {
+                    backend_url: "http://cp/api/v1".into(),
+                    app_id: "app_a".into(),
+                    environment_id: "env".into(),
+                },
+            );
+            let segment = dir_a.join("outbox").join("seg-000001.ndjson");
+            let wal = std::fs::read(&segment).unwrap();
+            let kept: usize = wal
+                .split_inclusive(|&b| b == b'\n')
+                .take(kept_by_a)
+                .map(<[u8]>::len)
+                .sum();
+            std::fs::write(&segment, &wal[..kept]).unwrap();
+
+            let (mut tailer, outbox_b) = start("app_b");
+            write("b-1");
+            let batch = tailer.poll_batch().await.unwrap();
+            receive(&batch.lines, &outbox_b);
+            tailer.commit_cursor().unwrap();
+
+            let outbox_a = Outbox::open(&crate::config::BufferConfig {
+                dir: dir_a,
+                ..buffer.clone()
+            })
+            .unwrap();
+            assert_eq!(messages(&outbox_a), ["a-1", "a-2"][..kept_by_a], "{case}");
+            assert_eq!(messages(&outbox_b), received_by_b, "{case}");
+        }
+    }
+
+    /// A spool truncated in place (copytruncate) restarts at offset 0, and the line written there
+    /// next is another event: the control plane, which drops an event whose id it has, must
+    /// receive it. Read again from the start (`--from-start`), a line keeps its id.
+    #[tokio::test]
+    async fn a_line_written_where_a_truncated_spool_had_another_gets_an_id_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let spool = tmp.path().join("events.jsonl");
+        let detection = |message: &str| {
+            let line = serde_json::json!({
+                "hook": "sql", "algorithm": "sqli", "action": "block", "message": message,
+            });
+            format!("{line}\n")
+        };
+        let outbox = Outbox::open(&crate::config::BufferConfig {
+            dir: tmp.path().join("buffer"),
+            max_pending: 1000,
+            max_pending_bytes: 1 << 20,
+        })
+        .unwrap();
+        let cfg = crate::config::SpoolConfig {
+            path: spool.clone(),
+            poll_interval_ms: 20,
+            from_start: true,
+            rotate: false,
+            max_bytes: crate::config::DEFAULT_SPOOL_MAX_BYTES,
+        };
+        let receive = |lines: &[tailer::TailLine]| {
+            assert!(ingest_tail_lines(
+                lines,
+                "host-1",
+                &std::sync::atomic::AtomicU64::new(1),
+                &EventStore::new(50),
+                &outbox,
+                &Notify::new(),
+                &InstalledPolicy::standalone(),
+                None,
+            ));
+        };
+
+        std::fs::write(&spool, detection("before the truncation")).unwrap();
+        let mut tailer = tailer::Tailer::new(cfg.clone(), None, None);
+        receive(&tailer.poll_batch().await.unwrap().lines);
+        tailer.commit_cursor().unwrap();
+        std::fs::write(&spool, detection("after")).unwrap();
+        let batch = tailer.poll_batch().await.unwrap();
+        assert_eq!(batch.lines[0].line_offset, 0);
+        receive(&batch.lines);
+        tailer.commit_cursor().unwrap();
+        receive(
+            &tailer::Tailer::new(cfg, None, None)
+                .poll_batch()
+                .await
+                .unwrap()
+                .lines,
+        );
+
+        let ids: Vec<String> = outbox
+            .peek_batch(10)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.record.client_event_id)
+            .collect();
+        assert_eq!(ids.len(), 3);
+        assert_ne!(ids[0], ids[1], "a new event at a reused offset");
+        assert_eq!(ids[1], ids[2], "the same line read again");
+    }
+
     #[test]
     fn ingest_tail_lines_forwards_only_new_deduplicated_hook_misses_and_bounds_to_64() {
         let dir = tempfile::tempdir().unwrap();
@@ -962,6 +1164,12 @@ mod tests {
             ino: 2,
             line_offset: offset,
             text,
+            end: tailer::SpoolCursor {
+                dev: 1,
+                ino: 2,
+                offset: offset + 1,
+                seq: 0,
+            },
         };
 
         let batch = vec![
@@ -1082,6 +1290,12 @@ mod tests {
             ino: 2,
             line_offset: offset,
             text,
+            end: tailer::SpoolCursor {
+                dev: 1,
+                ino: 2,
+                offset: offset + 1,
+                seq: 0,
+            },
         };
         let batch = vec![
             mk_line(
@@ -1139,6 +1353,12 @@ mod tests {
             text: format!(
                 r#"{{"kind":"diagnostic","diagnostic":"hook_miss","unit":"SqlHookModule","class":"{cls}","reason":"no_agent_call","code_source":"mybatis.jar"}}"#
             ),
+            end: tailer::SpoolCursor {
+                dev: 1,
+                ino: 2,
+                offset: offset + 1,
+                seq: 0,
+            },
         };
 
         // Run 1: two distinct HookMiss lines enter WAL and persist to hook-misses.json.
