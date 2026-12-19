@@ -252,7 +252,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 		t.Fatalf("agent view: %#v", agent)
 	}
 	bad := requireStatus(t, "unknown policy status", client.raw(t, http.MethodGet, "/api/v1/agents?policy_status=lost", token, nil, nil), http.StatusBadRequest)
-	requireFields(t, "unknown policy status", bad, "/policy_status invalid_format")
+	requireFields(t, "unknown policy status", bad, "/policy_status/0 invalid")
 
 	heartbeat := requireStatus(t, "unknown heartbeat status", client.raw(t, http.MethodPost, "/api/v1/agents/"+plain+"/heartbeat", "", app, map[string]any{"status": "asleep"}), http.StatusBadRequest)
 	requireFields(t, "unknown heartbeat status", heartbeat, "/status invalid_format")
@@ -361,7 +361,7 @@ func TestFieldsAreCheckedAsSubmitted(t *testing.T) {
 
 	policyID := client.createPolicy(t, "Raw", []control.Rule{{Name: "Log", Hook: "command", Action: "log", Expression: "x"}})
 	client.assign(t, organizationScope, policyID, 1)
-	unassign := map[string]any{"scope": map[string]any{"kind": "organization"}, "action": "unassign", "version": 0, "expected_revision": 1}
+	unassign := map[string]any{"scope": map[string]any{"kind": "organization"}, "action": "unassign", "version": 1, "expected_revision": 1}
 	requireFields(t, "unassign naming a version", requireStatus(t, "unassign", client.raw(t, http.MethodPost, "/api/v1/policy-assignments", token, nil, unassign), http.StatusBadRequest), "/version not_allowed")
 
 	event := func(members map[string]any) map[string]any {
@@ -371,7 +371,7 @@ func TestFieldsAreCheckedAsSubmitted(t *testing.T) {
 		event map[string]any
 		want  string
 	}{
-		"unknown event type": {map[string]any{"type": "other", "hook": "command"}, "/event/type invalid_format"},
+		"unknown event type": {map[string]any{"type": "other", "hook": "command"}, "/event/type invalid"},
 		"empty hook":         {map[string]any{"type": "attack", "hook": ""}, "/event/hook too_short"},
 	} {
 		requireFields(t, label, requireStatus(t, label, client.raw(t, http.MethodPost, "/api/v1/policies/test", token, nil, event(tc.event)), http.StatusBadRequest), tc.want)
