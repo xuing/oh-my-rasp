@@ -75,3 +75,33 @@ func TestPostgresStoreBaselineSearchMatchesEachField(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.BaselineSearchMatchesEachField(t, store, adminID)
 }
+
+func TestPostgresStoreDependencyLegacyRowAdoption(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.DependencyLegacyRowAdoption(t, store, adminID)
+}
+
+func TestPostgresStoreObservationTimesAreMicroseconds(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ObservationTimesAreMicroseconds(t, store, adminID)
+}
+
+func TestPostgresStoreStaleReportsAreNotAudited(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.StaleReportsAreNotAudited(t, store, adminID)
+}
+
+func TestPostgresStoreReportsAfterAgentDeletion(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ReportsAfterAgentDeletion(t, store, adminID)
+}
+
+func TestPostgresStoreBaselineReingestDropsDerivedAgentNames(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.BaselineReingestDropsDerivedAgentNames(t, store, adminID)
+}
+
+func TestPostgresStoreInventoryInputsAndStaleAnswersAreCopies(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.InventoryInputsAndStaleAnswersAreCopies(t, store, adminID)
+}

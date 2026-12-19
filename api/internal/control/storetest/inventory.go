@@ -169,7 +169,7 @@ func DependencyInventory(t *testing.T, store control.Store, actorID string) {
 	requireNames(t, "environment filter", dependencyNames(stageOnly), "log4j-core")
 
 	// A report no agent stands behind has no environment; the first
-	// environment to report the package takes the row over.
+	// environment to report the package later takes the row over.
 	unattributed := ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, Name: "orphan-lib", Version: "2.0", Ecosystem: "npm", ObservedAt: at})
 	if unattributed.EnvironmentID != "" {
 		t.Fatalf("an unattributed report has no environment: %#v", unattributed)
@@ -177,7 +177,7 @@ func DependencyInventory(t *testing.T, store control.Store, actorID string) {
 	if hidden := listDependencies(t, store, control.DependencyQuery{ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, Q: "orphan"}); hidden.Total != 0 {
 		t.Fatalf("an unknown environment matches no environment filter: %#v", hidden)
 	}
-	claimed := ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.stageAgent.ID, Name: "orphan-lib", Version: "2.0", Ecosystem: "npm", ObservedAt: at})
+	claimed := ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.stageAgent.ID, Name: "orphan-lib", Version: "2.0", Ecosystem: "npm", ObservedAt: at.Add(time.Second)})
 	if claimed.ID != unattributed.ID || claimed.EnvironmentID != f.stage.ID {
 		t.Fatalf("expected the unknown row to be claimed by staging: %#v then %#v", unattributed, claimed)
 	}

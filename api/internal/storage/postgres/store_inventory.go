@@ -28,9 +28,7 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 	if err := control.ValidateDependency(dep); err != nil {
 		return control.Dependency{}, err
 	}
-	if dep.ObservedAt.IsZero() {
-		dep.ObservedAt = s.now().UTC()
-	}
+	dep.ObservedAt = control.ObservationTime(dep.ObservedAt, s.now)
 	licenses := dep.Licenses
 	if licenses == nil {
 		licenses = []string{}
@@ -61,17 +59,22 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 	var agentID any
 	dep.EnvironmentID = ""
 	if dep.AgentID != "" {
-		err := tx.QueryRowContext(ctx, `SELECT environment_id FROM agents WHERE id = $1 AND application_id = $2`, dep.AgentID, dep.ApplicationID).Scan(&dep.EnvironmentID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		// The agent row is held against deletion until this report commits, so
+		// an agent deleted after the request was authorized is refused here
+		// and never left behind as a reference.
+		err := tx.QueryRowContext(ctx, `SELECT environment_id FROM agents WHERE id = $1 AND application_id = $2 FOR KEY SHARE`, dep.AgentID, dep.ApplicationID).Scan(&dep.EnvironmentID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return control.Dependency{}, control.ErrAgentNotFound
+		}
+		if err != nil {
 			return control.Dependency{}, err
 		}
-		if err == nil {
-			agentID = dep.AgentID
-		}
+		agentID = dep.AgentID
 	}
-	// A package is one row per application and environment. A row recorded
-	// before environments were tracked has none; the first environment to
-	// report the package takes it over.
+	// A package is one row per application and environment, plus possibly one
+	// recorded before environments were tracked, which has none. A report
+	// updates its own environment's row; a report newer than the unattributed
+	// row takes it over instead of creating a row.
 	environment := nullIfEmpty(dep.EnvironmentID)
 	found := false
 	for _, current := range []string{dep.EnvironmentID, ""} {
@@ -80,21 +83,25 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 			SELECT id, last_observed_at FROM application_dependencies
 			WHERE application_id = $1 AND name = $2 AND version = $3 AND ecosystem = $4 AND COALESCE(environment_id, '') = $5
 			FOR UPDATE`, dep.ApplicationID, dep.Name, dep.Version, dep.Ecosystem, current).Scan(&dep.ID, &observed)
-		if err == nil {
-			// A report overtaken by a newer observation changes nothing; at
-			// the same instant the later arrival wins.
-			if observed.After(dep.ObservedAt) {
-				return scanDependency(tx.QueryRowContext(ctx, `SELECT `+dependencyColumns+` FROM application_dependencies d WHERE d.id = $1`, dep.ID))
+		if errors.Is(err, sql.ErrNoRows) {
+			if dep.EnvironmentID == "" {
+				break
 			}
-			found = true
-			break
+			continue
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if err != nil {
 			return control.Dependency{}, err
 		}
-		if dep.EnvironmentID == "" {
+		if current != dep.EnvironmentID && !control.AdoptsUnattributedDependency(dep.ObservedAt, observed) {
 			break
 		}
+		// A report overtaken by a newer observation changes nothing; at the
+		// same instant the later arrival wins.
+		if observed.After(dep.ObservedAt) {
+			return scanDependency(tx.QueryRowContext(ctx, `SELECT `+dependencyColumns+` FROM application_dependencies d WHERE d.id = $1`, dep.ID))
+		}
+		found = true
+		break
 	}
 	if found {
 		if _, err := tx.ExecContext(ctx, `
@@ -108,7 +115,7 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 				max_cvss = $8,
 				known_exploited = $9,
 				last_observed_at = $10
-			WHERE id = $1`, dep.ID, environment, agentID, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.SeverityRank(), dep.MaxCVSS(), dep.KnownExploited, dep.ObservedAt.UTC()); err != nil {
+			WHERE id = $1`, dep.ID, environment, agentID, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.SeverityRank(), dep.MaxCVSS(), dep.KnownExploited, dep.ObservedAt); err != nil {
 			return control.Dependency{}, mapConstraintError(err)
 		}
 	} else {
@@ -119,7 +126,7 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 				licenses, vulnerabilities, severity_rank, max_cvss, known_exploited, first_observed_at, last_observed_at
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $14)
-		`, dep.ID, dep.ApplicationID, environment, agentID, dep.Name, dep.Version, dep.Ecosystem, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.SeverityRank(), dep.MaxCVSS(), dep.KnownExploited, dep.ObservedAt.UTC()); err != nil {
+		`, dep.ID, dep.ApplicationID, environment, agentID, dep.Name, dep.Version, dep.Ecosystem, dep.PackagePath, string(licensesJSON), string(vulnerabilitiesJSON), dep.SeverityRank(), dep.MaxCVSS(), dep.KnownExploited, dep.ObservedAt); err != nil {
 			return control.Dependency{}, mapConstraintError(err)
 		}
 	}
@@ -148,23 +155,29 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 	if err := control.ValidateBaselineFinding(finding); err != nil {
 		return control.BaselineFinding{}, err
 	}
-	if finding.ObservedAt.IsZero() {
-		finding.ObservedAt = s.now().UTC()
-	}
+	finding.ObservedAt = control.ObservationTime(finding.ObservedAt, s.now)
 	finding.ID = control.NewID("bsl")
 	attributes, err := json.Marshal(emptyMap(finding.Attributes))
 	if err != nil {
-		return control.BaselineFinding{}, err
+		return control.BaselineFinding{}, fmt.Errorf("%w: baseline finding attributes must be JSON", control.ErrInvalid)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.BaselineFinding{}, err
 	}
 	defer rollback(tx)
+	// The agent row is held against deletion until this report commits, so an
+	// agent deleted after the request was authorized is refused here.
+	var held int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM agents WHERE id = $1 FOR KEY SHARE`, finding.AgentID).Scan(&held); errors.Is(err, sql.ErrNoRows) {
+		return control.BaselineFinding{}, control.ErrAgentNotFound
+	} else if err != nil {
+		return control.BaselineFinding{}, err
+	}
 	// Re-reporting a finding updates its row and keeps its id, unless a newer
 	// observation is already stored; at the same instant the later arrival
 	// wins. The stored row is what the caller gets back.
-	if _, err := tx.ExecContext(ctx, `
+	written, err := tx.ExecContext(ctx, `
 		INSERT INTO baseline_findings (
 			id, application_id, environment_id, agent_id, check_id, title, category,
 			severity, status, resource, remediation, attributes, observed_at, ingested_at
@@ -181,7 +194,8 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 			observed_at = EXCLUDED.observed_at,
 			ingested_at = EXCLUDED.ingested_at
 		WHERE baseline_findings.observed_at <= EXCLUDED.observed_at
-	`, finding.ID, finding.ApplicationID, finding.EnvironmentID, finding.AgentID, finding.CheckID, finding.Title, finding.Category, finding.Severity, finding.Status, finding.Resource, finding.Remediation, string(attributes), finding.ObservedAt.UTC(), s.now().UTC()); err != nil {
+	`, finding.ID, finding.ApplicationID, finding.EnvironmentID, finding.AgentID, finding.CheckID, finding.Title, finding.Category, finding.Severity, finding.Status, finding.Resource, finding.Remediation, string(attributes), finding.ObservedAt, s.now().UTC())
+	if err != nil {
 		return control.BaselineFinding{}, mapConstraintError(err)
 	}
 	stored, err := scanBaselineFinding(tx.QueryRowContext(ctx, `SELECT `+baselineColumns+` FROM `+baselineFrom+`
@@ -191,6 +205,13 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 		return control.BaselineFinding{}, err
 	}
 	finding = stored
+	if changed, err := written.RowsAffected(); err != nil {
+		return control.BaselineFinding{}, err
+	} else if changed == 0 {
+		// Overtaken by a newer observation: nothing was written, so nothing is
+		// audited.
+		return finding, nil
+	}
 	if err := s.audit(ctx, tx, auditActorForAgent(finding.AgentID), "baseline.ingest", finding.ID, map[string]any{
 		"application_id": finding.ApplicationID,
 		"environment_id": finding.EnvironmentID,

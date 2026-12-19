@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -189,20 +190,32 @@ func BaselineAgentNamesStayWithinTheirScope(t *testing.T, store control.Store, a
 			t.Fatalf("report %s: %v", check, err)
 		}
 	}
+	for _, agent := range []control.Agent{f.prodAgent, f.stageAgent, other.prodAgent} {
+		if _, err := store.UpdateAgentAlias(ctx, actorID, agent.ID, "alias of "+agent.Hostname); err != nil {
+			t.Fatal(err)
+		}
+	}
 	report("own", f.prodAgent)
 	report("other-environment", f.stageAgent)
-	report("other-application", other.prodAgent)
+	// The finding names the local application but the other agent's real
+	// environment, so only the application can tell the agent is foreign.
+	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+		ApplicationID: f.app.ID, EnvironmentID: other.prod.ID, AgentID: other.prodAgent.ID, CheckID: "other-application", Title: "Check other-application",
+		Severity: "low", Status: "failed",
+	}); err != nil {
+		t.Fatalf("report other-application: %v", err)
+	}
 
 	page, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: f.app.ID})
 	if err != nil || page.Total != 3 {
 		t.Fatalf("list: %#v (%v)", page, err)
 	}
 	for _, finding := range page.Items {
-		wantHostname := ""
+		wantHostname, wantAlias := "", ""
 		if finding.CheckID == "own" {
-			wantHostname = f.prodAgent.Hostname
+			wantHostname, wantAlias = f.prodAgent.Hostname, "alias of "+f.prodAgent.Hostname
 		}
-		if finding.AgentHostname != wantHostname || (wantHostname == "" && finding.AgentDisplayName() != finding.AgentID) {
+		if finding.AgentHostname != wantHostname || finding.AgentAlias != wantAlias || (wantHostname == "" && finding.AgentDisplayName() != finding.AgentID) {
 			t.Fatalf("%s borrowed an agent name from another scope: %#v", finding.CheckID, finding)
 		}
 	}
@@ -305,22 +318,23 @@ func DependencyKeepsEveryReportedVulnerability(t *testing.T, store control.Store
 	t.Helper()
 	f := newInventoryFixture(t, store, actorID)
 	ingestDependency(t, store, control.Dependency{
-		ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "maven",
+		ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "zlib", Version: "1", Ecosystem: "maven",
 		Vulnerabilities: []control.DependencyVulnerability{
 			{ID: "CVE-1", Severity: "high", CVSS: 8.84},
 			{ID: "CVE-1", Severity: "high", CVSS: 7.5, FixedVersion: "2.0"},
 		},
 	})
-	got := dependencyByName(t, store, f.app.ID, "lib")
+	got := dependencyByName(t, store, f.app.ID, "zlib")
 	if len(got.Vulnerabilities) != 2 || got.Vulnerabilities[0].CVSS != 8.84 || got.Vulnerabilities[1].FixedVersion != "2.0" || got.MaxCVSS() != 8.84 {
 		t.Fatalf("every record and score is kept as reported: %#v", got.Vulnerabilities)
 	}
-	// An unrounded score is what the list sorts on.
+	// An unrounded score is what the list sorts on: the lower score has the
+	// earlier name, so only the score can put the other package first.
 	ingestDependency(t, store, control.Dependency{
-		ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "rival", Version: "1", Ecosystem: "maven",
+		ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "alpha", Version: "1", Ecosystem: "maven",
 		Vulnerabilities: []control.DependencyVulnerability{{ID: "CVE-2", Severity: "high", CVSS: 8.8}},
 	})
-	requireNames(t, "8.84 outranks 8.8", dependencyNames(listDependencies(t, store, control.DependencyQuery{ApplicationID: f.app.ID})), "lib", "rival")
+	requireNames(t, "8.84 outranks 8.8", dependencyNames(listDependencies(t, store, control.DependencyQuery{ApplicationID: f.app.ID})), "zlib", "alpha")
 }
 
 // DependencyRiskAggregates checks the cross-vulnerability rules: the worst
@@ -379,5 +393,279 @@ func BaselineSearchMatchesEachField(t *testing.T, store control.Store, actorID s
 		if err != nil || page.Total != 1 || page.Items[0].CheckID != want {
 			t.Fatalf("q=%q: expected only %s, got %#v (%v)", q, want, page, err)
 		}
+	}
+}
+
+// DependencyLegacyRowAdoption checks that an attributed report adopts the
+// package's unattributed row only when it is newer than that row, and
+// otherwise gets a row of its own. Two environments reporting the same
+// package in either order must end in the same state.
+func DependencyLegacyRowAdoption(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	f := newInventoryFixture(t, store, actorID)
+	noon := time.Now().UTC().Truncate(time.Second)
+	at := func(minutes int) time.Time { return noon.Add(time.Duration(minutes) * time.Minute) }
+	environments := map[string]string{"": "unknown", f.prod.ID: "prod", f.stage.ID: "stage"}
+	type report struct {
+		agent   control.Agent
+		minutes int
+	}
+	state := func(name string) []string {
+		var rows []string
+		for _, dep := range listDependencies(t, store, control.DependencyQuery{ApplicationID: f.app.ID, Q: name}).Items {
+			rows = append(rows, fmt.Sprintf("%s %s @%d", environments[dep.EnvironmentID], dep.PackagePath, int(dep.ObservedAt.Sub(noon).Minutes())))
+		}
+		slices.Sort(rows)
+		return rows
+	}
+	run := func(name string, reports ...report) []string {
+		ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, Name: name, Version: "1", Ecosystem: "maven", PackagePath: "legacy.jar", ObservedAt: at(10)})
+		for _, r := range reports {
+			ingestDependency(t, store, control.Dependency{
+				ApplicationID: f.app.ID, AgentID: r.agent.ID, Name: name, Version: "1", Ecosystem: "maven",
+				PackagePath: environments[r.agent.EnvironmentID] + ".jar", ObservedAt: at(r.minutes),
+			})
+		}
+		return state(name)
+	}
+	for _, tc := range []struct {
+		name        string
+		prod, stage int
+		want        []string
+		legacyLeft  bool
+		explanation string
+	}{
+		{"stale-prod", 0, 20, []string{"prod prod.jar @0", "stage stage.jar @20"}, false, "the older report must keep its own row while the newer one adopts the legacy row"},
+		{"both-older", 0, 5, []string{"prod prod.jar @0", "stage stage.jar @5", "unknown legacy.jar @10"}, true, "reports older than the legacy row leave it alone"},
+		{"both-newer", 20, 30, []string{"prod prod.jar @20", "stage stage.jar @30"}, false, "newer reports adopt it, then get one row each"},
+	} {
+		prod, stage := report{f.prodAgent, tc.prod}, report{f.stageAgent, tc.stage}
+		if got := run(tc.name+"-prod-first", prod, stage); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s, production first: %s\n got %v\nwant %v", tc.name, tc.explanation, got, tc.want)
+		}
+		if got := run(tc.name+"-stage-first", stage, prod); !slices.Equal(got, tc.want) {
+			t.Fatalf("%s, staging first: %s\n got %v\nwant %v", tc.name, tc.explanation, got, tc.want)
+		}
+	}
+}
+
+// ObservationTimesAreMicroseconds checks the one precision policy: observation
+// times are cut to the microsecond when a report arrives, so two instants that
+// differ below it are equal, the later arrival wins, and the answer to a
+// report is the value a later read returns. Postgres stores nothing finer.
+func ObservationTimesAreMicroseconds(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newInventoryFixture(t, store, actorID)
+	later := time.Date(2026, 12, 19, 12, 0, 0, 123456900, time.UTC)
+	earlier := time.Date(2026, 12, 19, 12, 0, 0, 123456100, time.UTC)
+	wantStored := time.Date(2026, 12, 19, 12, 0, 0, 123456000, time.UTC)
+
+	ingestDependency(t, store, control.Dependency{
+		ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "maven", PackagePath: "critical.jar", ObservedAt: later,
+		Vulnerabilities: []control.DependencyVulnerability{{ID: "CVE-1", Severity: "critical"}},
+	})
+	answer := ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "maven", PackagePath: "clean.jar", ObservedAt: earlier})
+	stored := dependencyByName(t, store, f.app.ID, "lib")
+	if stored.PackagePath != "clean.jar" || stored.MaxSeverity != "" {
+		t.Fatalf("equal at the microsecond, the later arrival wins: %#v", stored)
+	}
+	if !stored.ObservedAt.Equal(wantStored) || !answer.ObservedAt.Equal(stored.ObservedAt) {
+		t.Fatalf("the answer %v and the stored value %v must both be %v", answer.ObservedAt, stored.ObservedAt, wantStored)
+	}
+
+	report := func(status string, observed time.Time) control.BaselineFinding {
+		finding, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+			ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, AgentID: f.prodAgent.ID, CheckID: "tls", Title: "TLS", Severity: "high", Status: status, ObservedAt: observed,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return finding
+	}
+	report("failed", later)
+	answerFinding := report("passed", earlier)
+	page, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: f.app.ID})
+	if err != nil || page.Total != 1 {
+		t.Fatalf("list findings: %#v (%v)", page, err)
+	}
+	if page.Items[0].Status != "passed" {
+		t.Fatalf("equal at the microsecond, the later arrival wins: %#v", page.Items[0])
+	}
+	if !page.Items[0].ObservedAt.Equal(wantStored) || !answerFinding.ObservedAt.Equal(wantStored) {
+		t.Fatalf("finding times: answer %v, stored %v, want %v", answerFinding.ObservedAt, page.Items[0].ObservedAt, wantStored)
+	}
+}
+
+// StaleReportsAreNotAudited checks that a report overtaken by a newer
+// observation changes nothing, in the audit log as well: the log must not
+// describe a mutation that did not happen.
+func StaleReportsAreNotAudited(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newInventoryFixture(t, store, actorID)
+	noon := time.Now().UTC().Truncate(time.Second)
+	audited := func(action, resource string) int {
+		logs, err := store.ListAuditLogs(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(slices.DeleteFunc(logs, func(entry control.AuditLog) bool { return entry.Action != action || entry.Resource != resource }))
+	}
+
+	finding := func(status string, observed time.Time) control.BaselineFinding {
+		stored, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+			ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, AgentID: f.prodAgent.ID, CheckID: "tls", Title: "TLS", Severity: "high", Status: status, ObservedAt: observed,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	failed := finding("failed", noon.Add(time.Minute))
+	stale := finding("passed", noon)
+	if stale.ID != failed.ID || stale.Status != "failed" {
+		t.Fatalf("a stale report answers with the stored finding: %#v", stale)
+	}
+	if got := audited("baseline.ingest", failed.ID); got != 1 {
+		t.Fatalf("a stale baseline report was audited: %d entries, want the one of the report that was stored", got)
+	}
+
+	fresh := ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "maven", ObservedAt: noon.Add(time.Minute)})
+	ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "maven", ObservedAt: noon})
+	if got := audited("dependency.ingest", fresh.ID); got != 1 {
+		t.Fatalf("a stale dependency report was audited: %d entries, want 1", got)
+	}
+}
+
+// ReportsAfterAgentDeletion checks the lifecycle invariant that deleting an
+// agent cannot be undone by a report that was authorized just before: the
+// store refuses it as it refuses any unknown agent and writes nothing.
+func ReportsAfterAgentDeletion(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newInventoryFixture(t, store, actorID)
+	if err := store.AuthorizeAgent(ctx, f.app.ID, f.app.Secret, f.prod.ID, f.prodAgent.ID); err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	if _, err := store.DeleteAgents(ctx, actorID, []string{f.prodAgent.ID}); err != nil {
+		t.Fatalf("delete agent: %v", err)
+	}
+	if _, err := store.IngestDependency(ctx, control.Dependency{ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "npm"}); !errors.Is(err, control.ErrAgentNotFound) {
+		t.Fatalf("a dependency report of a deleted agent: %v, want agent not found", err)
+	}
+	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+		ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, AgentID: f.prodAgent.ID, CheckID: "check", Title: "Check", Severity: "low", Status: "failed",
+	}); !errors.Is(err, control.ErrAgentNotFound) {
+		t.Fatalf("a finding of a deleted agent: %v, want agent not found", err)
+	}
+	if page := listDependencies(t, store, control.DependencyQuery{ApplicationID: f.app.ID}); page.Total != 0 {
+		t.Fatalf("the refused report left a dependency behind: %#v", page)
+	}
+	findings, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: f.app.ID})
+	if err != nil || findings.Total != 0 {
+		t.Fatalf("the refused report left a finding behind: %#v (%v)", findings, err)
+	}
+}
+
+// BaselineReingestDropsDerivedAgentNames checks that the agent's hostname and
+// alias are always read from the agent, never kept from an enriched finding a
+// caller ingests again: re-ingested under a scope the agent does not belong
+// to, the finding has no agent name.
+func BaselineReingestDropsDerivedAgentNames(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newInventoryFixture(t, store, actorID)
+	if _, err := store.UpdateAgentAlias(ctx, actorID, f.prodAgent.ID, "front door"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+		ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, AgentID: f.prodAgent.ID, CheckID: "check", Title: "Check", Severity: "low", Status: "failed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: f.app.ID})
+	if err != nil || page.Total != 1 || page.Items[0].AgentHostname != f.prodAgent.Hostname || page.Items[0].AgentAlias != "front door" {
+		t.Fatalf("the finding of its own agent carries the agent's names: %#v (%v)", page, err)
+	}
+	enriched := page.Items[0]
+	enriched.EnvironmentID = f.stage.ID
+	if _, err := store.IngestBaselineFinding(ctx, enriched); err != nil {
+		t.Fatal(err)
+	}
+	page, err = store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: f.app.ID, EnvironmentID: f.stage.ID})
+	if err != nil || page.Total != 1 {
+		t.Fatalf("list the re-ingested finding: %#v (%v)", page, err)
+	}
+	if got := page.Items[0]; got.AgentHostname != "" || got.AgentAlias != "" {
+		t.Fatalf("the agent's names outlived the ownership that justified them: %#v", got)
+	}
+}
+
+// InventoryInputsAndStaleAnswersAreCopies checks the two ways a caller could
+// still reach stored state: containers it passed in, of any JSON-compatible
+// type, and the answer to a report that was overtaken.
+func InventoryInputsAndStaleAnswersAreCopies(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newInventoryFixture(t, store, actorID)
+	noon := time.Now().UTC().Truncate(time.Second)
+	storedAttributes := func(check string) string {
+		page, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: f.app.ID, Q: check})
+		if err != nil || page.Total != 1 {
+			t.Fatalf("finding %s: %#v (%v)", check, page, err)
+		}
+		encoded, _ := json.Marshal(page.Items[0].Attributes)
+		return string(encoded)
+	}
+
+	paths := []string{"/safe"}
+	labels := map[string]string{"tier": "web"}
+	rules := []map[string]any{{"id": 1}}
+	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+		ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, AgentID: f.prodAgent.ID, CheckID: "typed", Title: "Typed", Severity: "low", Status: "failed",
+		Attributes: map[string]any{"paths": paths, "labels": labels, "rules": rules},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	paths[0], labels["tier"], rules[0]["id"] = "/vandalized", "vandalized", 99
+	const want = `{"labels":{"tier":"web"},"paths":["/safe"],"rules":[{"id":1}]}`
+	if got := storedAttributes("typed"); got != want {
+		t.Fatalf("typed containers the caller kept changed the stored attributes: %s, want %s", got, want)
+	}
+
+	// The answer to a report overtaken by a newer one is a copy as well.
+	report := func(observed time.Time, attributes map[string]any) control.BaselineFinding {
+		finding, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+			ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, AgentID: f.prodAgent.ID, CheckID: "stale", Title: "Stale", Severity: "low", Status: "failed",
+			ObservedAt: observed, Attributes: attributes,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return finding
+	}
+	report(noon.Add(time.Minute), map[string]any{"nested": map[string]any{"n": 1}, "list": []any{"a"}})
+	stale := report(noon, nil)
+	stale.Attributes["nested"].(map[string]any)["n"] = 99
+	stale.Attributes["list"].([]any)[0] = "vandalized"
+	stale.Attributes["added"] = true
+	if got := storedAttributes("stale"); got != `{"list":["a"],"nested":{"n":1}}` {
+		t.Fatalf("changing the answer to a stale report changed the stored attributes: %s", got)
+	}
+
+	report2 := func(observed time.Time) control.Dependency {
+		return ingestDependency(t, store, control.Dependency{
+			ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "npm", Licenses: []string{"MIT"},
+			Vulnerabilities: []control.DependencyVulnerability{{ID: "CVE-1", Severity: "critical", KnownExploited: true}}, ObservedAt: observed,
+		})
+	}
+	report2(noon.Add(time.Minute))
+	staleDep := report2(noon)
+	staleDep.Vulnerabilities[0].Severity = "low"
+	staleDep.Licenses[0] = "vandalized"
+	got := dependencyByName(t, store, f.app.ID, "lib")
+	if got.Vulnerabilities[0].Severity != "critical" || got.Licenses[0] != "MIT" {
+		t.Fatalf("changing the answer to a stale dependency report changed the stored one: %#v", got)
 	}
 }

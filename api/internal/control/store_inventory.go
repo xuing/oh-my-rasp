@@ -2,11 +2,13 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -157,6 +159,27 @@ func ValidateDependency(dep Dependency) error {
 		return fmt.Errorf("%w: dependency name is required", ErrInvalid)
 	}
 	return nil
+}
+
+// ObservationTime is the instant a report is stored under: the reporter's, or
+// now when it sent none, cut to the microsecond because that is all PostgreSQL
+// keeps. Both stores apply it before they compare, persist or answer, so two
+// instants closer than that are equal everywhere, the later arrival wins, and
+// an answer equals what a later read returns.
+func ObservationTime(observed time.Time, now func() time.Time) time.Time {
+	if observed.IsZero() {
+		observed = now()
+	}
+	return observed.UTC().Truncate(time.Microsecond)
+}
+
+// AdoptsUnattributedDependency says whether a report from an environment takes
+// over the package's unattributed row: only when it is newer than that row.
+// An older report has its own row and leaves the unattributed one for a report
+// that can claim it, so the rows two environments end with do not depend on
+// which of them reports first.
+func AdoptsUnattributedDependency(reportObserved, rowObserved time.Time) bool {
+	return reportObserved.After(rowObserved)
 }
 
 func NormalizeBaselineFinding(finding BaselineFinding) BaselineFinding {
@@ -339,31 +362,17 @@ func (s *MemoryStore) IngestDependency(_ context.Context, dep Dependency) (Depen
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if agent, ok := s.agents[dep.AgentID]; ok && agent.ApplicationID == dep.ApplicationID {
+	dep.EnvironmentID = ""
+	if dep.AgentID != "" {
+		// The agent can have been deleted since the request was authorized.
+		agent, ok := s.agents[dep.AgentID]
+		if !ok || agent.ApplicationID != dep.ApplicationID {
+			return Dependency{}, ErrAgentNotFound
+		}
 		dep.EnvironmentID = agent.EnvironmentID
-	} else {
-		dep.EnvironmentID = ""
 	}
-	if dep.ObservedAt.IsZero() {
-		dep.ObservedAt = s.now()
-	}
-	// A package is one row per application and environment. A row recorded
-	// before environments were tracked has none; the first environment to
-	// report the package takes it over.
-	id := ""
-	for _, candidate := range []string{dep.EnvironmentID, ""} {
-		for _, existing := range s.dependencies {
-			if existing.ApplicationID == dep.ApplicationID && existing.EnvironmentID == candidate &&
-				existing.Name == dep.Name && existing.Version == dep.Version && existing.Ecosystem == dep.Ecosystem {
-				id = existing.ID
-				break
-			}
-		}
-		if id != "" || dep.EnvironmentID == "" {
-			break
-		}
-	}
-	if id == "" {
+	dep.ObservedAt = ObservationTime(dep.ObservedAt, s.now)
+	if id := s.dependencyRowFor(dep); id == "" {
 		dep.ID = newID("dep")
 	} else {
 		previous := s.dependencies[id]
@@ -389,16 +398,43 @@ func (s *MemoryStore) IngestDependency(_ context.Context, dep Dependency) (Depen
 	return dep, nil
 }
 
+// dependencyRowFor is the id of the row a report updates, "" for a new one:
+// the package's row in the report's environment or, for a report newer than
+// it, the unattributed row recorded before environments were tracked. The
+// caller holds the lock.
+func (s *MemoryStore) dependencyRowFor(dep Dependency) string {
+	unattributed := ""
+	for _, existing := range s.dependencies {
+		if existing.ApplicationID != dep.ApplicationID || existing.Name != dep.Name || existing.Version != dep.Version || existing.Ecosystem != dep.Ecosystem {
+			continue
+		}
+		switch {
+		case existing.EnvironmentID == dep.EnvironmentID:
+			return existing.ID
+		case existing.EnvironmentID == "" && AdoptsUnattributedDependency(dep.ObservedAt, existing.ObservedAt):
+			unattributed = existing.ID
+		}
+	}
+	return unattributed
+}
+
 func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineFinding) (BaselineFinding, error) {
 	finding = NormalizeBaselineFinding(finding)
 	if err := ValidateBaselineFinding(finding); err != nil {
 		return BaselineFinding{}, err
 	}
+	attributes, err := canonicalAttributes(finding.Attributes)
+	if err != nil {
+		return BaselineFinding{}, fmt.Errorf("%w: baseline finding attributes must be JSON", ErrInvalid)
+	}
+	finding.Attributes = attributes
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if finding.ObservedAt.IsZero() {
-		finding.ObservedAt = s.now()
+	// The agent can have been deleted since the request was authorized.
+	if _, ok := s.agents[finding.AgentID]; !ok {
+		return BaselineFinding{}, ErrAgentNotFound
 	}
+	finding.ObservedAt = ObservationTime(finding.ObservedAt, s.now)
 	// A finding is one row per agent, check and resource; re-reporting it
 	// updates the row and keeps its id.
 	finding.ID = newID("bsl")
@@ -407,7 +443,7 @@ func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineF
 			existing.CheckID == finding.CheckID && existing.Resource == finding.Resource {
 			// As for dependencies, an overtaken report changes nothing.
 			if existing.ObservedAt.After(finding.ObservedAt) {
-				return cloneBaselineFinding(existing), nil
+				return s.enrichBaselineFinding(existing), nil
 			}
 			finding.ID = existing.ID
 			break
@@ -422,7 +458,21 @@ func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineF
 		"severity":       finding.Severity,
 		"status":         finding.Status,
 	})
-	return finding, nil
+	return s.enrichBaselineFinding(finding), nil
+}
+
+// enrichBaselineFinding is a copy of the finding named by the agent that
+// reported it. The names are always read from the agent, never kept from what a
+// caller passed in, and only an agent of the finding's own application and
+// environment lends them: the same ownership the SQL join checks. The caller
+// holds the lock.
+func (s *MemoryStore) enrichBaselineFinding(finding BaselineFinding) BaselineFinding {
+	finding = cloneBaselineFinding(finding)
+	finding.AgentHostname, finding.AgentAlias = "", ""
+	if agent, ok := s.agents[finding.AgentID]; ok && agent.ApplicationID == finding.ApplicationID && agent.EnvironmentID == finding.EnvironmentID {
+		finding.AgentHostname, finding.AgentAlias = agent.Hostname, agent.Alias
+	}
+	return finding
 }
 
 // cloneDependency copies what a stored or returned dependency holds by
@@ -434,27 +484,27 @@ func cloneDependency(dep Dependency) Dependency {
 }
 
 func cloneBaselineFinding(finding BaselineFinding) BaselineFinding {
-	finding.Attributes = cloneJSONValue(finding.Attributes).(map[string]any)
+	// What the store holds is already canonical JSON, which cannot fail to
+	// round-trip.
+	finding.Attributes, _ = canonicalAttributes(finding.Attributes)
 	return finding
 }
 
-// cloneJSONValue deep-copies a decoded JSON value; attributes nest.
-func cloneJSONValue(value any) any {
-	switch value := value.(type) {
-	case map[string]any:
-		copied := make(map[string]any, len(value))
-		for key, member := range value {
-			copied[key] = cloneJSONValue(member)
-		}
-		return copied
-	case []any:
-		copied := make([]any, len(value))
-		for i, member := range value {
-			copied[i] = cloneJSONValue(member)
-		}
-		return copied
+// canonicalAttributes is the attributes as PostgreSQL's JSONB would hold and
+// return them: a JSON round trip. Typed containers (a []string, a
+// map[string]string) become the decoded trees a read produces, so the stored
+// value is exactly what the other store gives back, and nothing in it aliases
+// what the caller passed.
+func canonicalAttributes(attributes map[string]any) (map[string]any, error) {
+	encoded, err := json.Marshal(attributes)
+	if err != nil {
+		return nil, err
 	}
-	return value
+	var canonical map[string]any
+	if err := json.Unmarshal(encoded, &canonical); err != nil {
+		return nil, err
+	}
+	return canonical, nil
 }
 
 // forgetAgentInventory mirrors what deleting an agent does in Postgres: its
@@ -590,12 +640,7 @@ func (s *MemoryStore) ListBaselineFindings(ctx context.Context, query BaselineFi
 				!strings.Contains(strings.ToLower(finding.Resource), needle):
 			continue
 		}
-		// The same ownership the SQL join checks: another application's or
-		// environment's agent never lends its name.
-		if agent, ok := s.agents[finding.AgentID]; ok && agent.ApplicationID == finding.ApplicationID && agent.EnvironmentID == finding.EnvironmentID {
-			finding.AgentHostname, finding.AgentAlias = agent.Hostname, agent.Alias
-		}
-		matching = append(matching, cloneBaselineFinding(finding))
+		matching = append(matching, s.enrichBaselineFinding(finding))
 	}
 	s.mu.RUnlock()
 	slices.SortFunc(matching, func(a, b BaselineFinding) int {
