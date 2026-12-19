@@ -15,17 +15,26 @@ import (
 //     row that failed alone before or is its month's only row, so a row
 //     analytics keeps refusing fails no write but its own.
 //   - A row that fails alone counts an attempt and waits analyticsRetryDelay
-//     before its next one. The first such failure ends the run's single writes:
+//     of it before its next one. The first such failure ends the run's single writes:
 //     when analytics is down they would all fail, and the rows left untried are
 //     tried again once their claim's lease runs out.
 //   - A row that has failed alone analyticsQuarantineAttempts times is
-//     quarantined: it is still retried, alone, at the longest delay, and the
-//     backlog metric counts it so an operator sees it.
+//     quarantined: it is still retried, alone, every analyticsMaxRetryDelay,
+//     and the backlog metric counts it so an operator sees it.
 const (
 	analyticsRetryStep          = 30 * time.Second
 	analyticsMaxRetryDelay      = 10 * time.Minute
 	analyticsQuarantineAttempts = 5
 )
+
+// analyticsRetryDelay is how long a row waits after its attempts-th failure
+// alone: a step more each time, and the longest delay once it is quarantined.
+func analyticsRetryDelay(attempts int) time.Duration {
+	if attempts >= analyticsQuarantineAttempts {
+		return analyticsMaxRetryDelay
+	}
+	return analyticsRetryStep * time.Duration(attempts)
+}
 
 // analyticsWrite is one kind of row the store writes to analytics.
 type analyticsWrite[T any] struct {

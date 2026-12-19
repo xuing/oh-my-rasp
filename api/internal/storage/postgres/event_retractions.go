@@ -174,9 +174,9 @@ func (s *Store) runEventRetractions(ctx context.Context, held claimedRetractions
 			_, err := s.db.ExecContext(ctx, `
 				UPDATE event_retractions
 				SET claimed_by = NULL, lease_until = NULL, attempts = attempts + 1,
-					due_at = clock_timestamp() + LEAST(make_interval(secs => $3::float8) * (attempts + 1), make_interval(secs => $4::float8))
+					due_at = clock_timestamp() + make_interval(secs => $3::float8)
 				WHERE generation = $1 AND claimed_by = $2
-			`, r.Generation, held.claim, analyticsRetryStep.Seconds(), analyticsMaxRetryDelay.Seconds())
+			`, r.Generation, held.claim, analyticsRetryDelay(r.attempts+1).Seconds())
 			return err
 		},
 	})

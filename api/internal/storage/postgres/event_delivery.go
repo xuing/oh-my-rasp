@@ -123,9 +123,9 @@ func (s *Store) deliverClaimed(ctx context.Context, claim string, events []claim
 			_, err := s.db.ExecContext(ctx, `
 				UPDATE event_ingest_outbox
 				SET projection_attempts = projection_attempts + 1,
-					lease_until = GREATEST(lease_until, clock_timestamp() + LEAST(make_interval(secs => $3::float8) * (projection_attempts + 1), make_interval(secs => $4::float8)))
+					lease_until = GREATEST(lease_until, clock_timestamp() + make_interval(secs => $3::float8))
 				WHERE id = $1 AND claimed_by = $2 AND projected_at IS NULL
-			`, e.ID, claim, analyticsRetryStep.Seconds(), analyticsMaxRetryDelay.Seconds())
+			`, e.ID, claim, analyticsRetryDelay(e.attempts+1).Seconds())
 			return err
 		},
 	})
