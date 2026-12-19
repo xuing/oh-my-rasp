@@ -17,5 +17,11 @@ export default defineConfig({
     strictPort: true,
     proxy: { "/api": { target: apiTarget, changeOrigin: true } },
   },
-  build: { target: "es2023" },
+  build: {
+    target: "es2023",
+    // Routes load on demand. The entry is what every page needs: React, the router, the query client and the
+    // generated API client with the zod schemas that check each response. The limit sits above that so the
+    // warning means the entry grew, not that it exists.
+    chunkSizeWarningLimit: 1024,
+  },
 });
