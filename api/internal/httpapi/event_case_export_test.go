@@ -140,10 +140,7 @@ func TestExportRedactionCorpus(t *testing.T) {
 	for _, pair := range samples {
 		event := control.SecurityEvent{ID: "evt_sample", Hook: "request", Algorithm: "request_scanner", Message: pair[0],
 			Attributes: map[string]any{"query": pair[0]}}
-		exported, err := buildEventCaseExport(event, generated.EventCaseExportRequest{Kind: "benign"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		exported := buildEventCaseExport(event, generated.EventCaseExportRequest{Kind: "benign"})
 		if got := exported.SanitizedCase["message"]; got != pair[1] {
 			t.Fatalf("redacted %q, want %q", got, pair[1])
 		}

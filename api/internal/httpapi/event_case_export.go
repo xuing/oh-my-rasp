@@ -158,11 +158,8 @@ func buildTomlPreview(kind, ruleFamily, hook, caseName, message string, attrs ma
 	return b.String()
 }
 
-func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseExportRequest) (generated.EventCaseExportResponse, error) {
-	kind := strings.ToLower(strings.TrimSpace(string(req.Kind)))
-	if kind != "benign" && kind != "attack" {
-		return generated.EventCaseExportResponse{}, fmt.Errorf("%w: kind must be benign or attack", control.ErrInvalid)
-	}
+func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseExportRequest) generated.EventCaseExportResponse {
+	kind := string(req.Kind)
 	redactedSet := make(map[string]struct{})
 	sanitizedMessage := redactExportString(event.Message, "message", redactedSet)
 	sanitizedAttrs := map[string]any{}
@@ -215,5 +212,5 @@ func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseEx
 		preview := buildTomlPreview(kind, ruleFamily, event.Hook, caseName, sanitizedMessage, sanitizedAttrs)
 		resp.TomlPreview = &preview
 	}
-	return resp, nil
+	return resp
 }

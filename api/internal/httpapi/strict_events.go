@@ -21,7 +21,7 @@ func (s *strictServer) GetEvent(context.Context, generated.GetEventRequestObject
 }
 
 func (s *strictServer) ExportEventCase(ctx context.Context, request generated.ExportEventCaseRequestObject) (generated.ExportEventCaseResponseObject, error) {
-	if request.Body == nil || strings.TrimSpace(request.EventID) == "" {
+	if strings.TrimSpace(request.EventID) == "" {
 		return nil, control.ErrInvalid
 	}
 	events, err := s.server.store.ListEvents(ctx, control.SecurityEventQuery{Scope: entitlementScope(ctx), ID: strings.TrimSpace(request.EventID), IncludeDeleted: true, Limit: 1})
@@ -31,11 +31,7 @@ func (s *strictServer) ExportEventCase(ctx context.Context, request generated.Ex
 	if len(events) == 0 {
 		return nil, control.ErrNotFound
 	}
-	exported, err := buildEventCaseExport(events[0], *request.Body)
-	if err != nil {
-		return nil, err
-	}
-	return generated.ExportEventCase200JSONResponse(exported), nil
+	return generated.ExportEventCase200JSONResponse(buildEventCaseExport(events[0], *request.Body)), nil
 }
 
 func (s *strictServer) DeleteEvents(context.Context, generated.DeleteEventsRequestObject) (generated.DeleteEventsResponseObject, error) {

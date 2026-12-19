@@ -12,9 +12,6 @@ import (
 // email: the store compares a dummy hash for it so the answer and its timing
 // reveal nothing.
 func (s *strictServer) Login(ctx context.Context, request generated.LoginRequestObject) (generated.LoginResponseObject, error) {
-	if request.Body == nil {
-		return nil, control.ErrInvalid
-	}
 	session, user, err := s.server.store.Login(ctx, request.Body.Email, request.Body.Password)
 	if err != nil {
 		return nil, err
