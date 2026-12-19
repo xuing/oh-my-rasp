@@ -15,8 +15,8 @@ import (
 )
 
 // A version holds 1..MaxRulesPerVersion rules whose JSON encoding is at most
-// MaxEncodedRulesBytes: the daemon writes them into a control file the agents
-// read up to 1 MiB.
+// MaxEncodedRulesBytes and whose cost in the daemon's control file is at most
+// MaxEscapedRulesBytes (control_file_budget.go).
 const (
 	MaxRulesPerVersion   = 500
 	MaxEncodedRulesBytes = 512 << 10
@@ -32,7 +32,7 @@ type RuleValidation struct {
 // ValidateRules checks rules as a version would store them. One validator
 // serves validation requests and version creation; problems point at
 // /rules/{i}/{member}, and /rules/{i}/when/{j}/{field|op|value} for
-// declarative predicates. Ids are checked and the size is measured on the rules
+// declarative predicates. Ids are checked and the sizes are measured on the rules
 // as stored, minted ids included; a request with no policy cannot know which
 // ids a policy would mint, so only the room they take is accounted for.
 func ValidateRules(rules []Rule) RuleValidation {
@@ -62,8 +62,13 @@ func checkRules(policyID string, rules []Rule) ([]Rule, []FieldError) {
 		ids[rule.ID] = true
 	}
 	if len(problems) == 0 {
-		if encoded, err := json.Marshal(stored); err != nil || len(encoded) > MaxEncodedRulesBytes {
+		encoded, err := json.Marshal(stored)
+		switch escaped := EscapedRulesBytes(encoded); {
+		case err != nil || len(encoded) > MaxEncodedRulesBytes:
 			problems = append(problems, FieldError{Path: "/rules", Code: FieldTooLong, Message: "must encode to at most 512 KiB"})
+		case escaped > MaxEscapedRulesBytes:
+			problems = append(problems, FieldError{Path: "/rules", Code: FieldTooLong, Message: fmt.Sprintf(
+				"must fit the daemon's control file, where each quote and backslash costs a byte more: %d bytes there, at most %d", escaped, MaxEscapedRulesBytes)})
 		}
 	}
 	return stored, problems

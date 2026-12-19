@@ -124,6 +124,8 @@ func TestValidateRulesBoundsTheList(t *testing.T) {
 		{"empty", nil, FieldTooShort},
 		{"over 500 rules", slices.Repeat([]Rule{rule}, MaxRulesPerVersion+1), FieldTooLong},
 		{"over 512 KiB", []Rule{{Name: "Big", Hook: "command", Action: "log", Expression: "message contains x", Description: strings.Repeat("x", MaxEncodedRulesBytes)}}, FieldTooLong},
+		// 255,000 backslashes encode to 510,000 bytes, under the length budget, and cost twice that in the control file.
+		{"over the control file budget as escaped", []Rule{{Name: "Big", Hook: "command", Action: "log", Expression: "message contains x", Description: strings.Repeat(`\`, 255_000)}}, FieldTooLong},
 	} {
 		validation := ValidateRules(tc.rules)
 		if validation.Valid || len(validation.Problems) != 1 || validation.Problems[0].Path != "/rules" || validation.Problems[0].Code != tc.code {
@@ -133,6 +135,17 @@ func TestValidateRulesBoundsTheList(t *testing.T) {
 	repeated := ValidateRules([]Rule{{ID: "rul_a", Name: "A", Hook: "command", Action: "log", Expression: "x"}, {ID: "rul_a", Name: "B", Hook: "command", Action: "log", Expression: "y"}})
 	if repeated.Valid || repeated.Problems[0].Path != "/rules/1/id" || repeated.Problems[0].Code != FieldConflict {
 		t.Fatalf("repeated id: %#v", repeated)
+	}
+}
+
+func TestEscapedRulesBytesCountsEachQuoteAndBackslashTwice(t *testing.T) {
+	for _, tc := range []struct {
+		encoded string
+		want    int
+	}{{``, 0}, {`abc`, 3}, {`"`, 2}, {`\`, 2}, {`{"a":"b\"c"}`, 18}} {
+		if got := EscapedRulesBytes([]byte(tc.encoded)); got != tc.want {
+			t.Errorf("%q costs %d bytes in the control file, want %d", tc.encoded, got, tc.want)
+		}
 	}
 }
 

@@ -1027,6 +1027,70 @@ func RuleIDsAreCheckedAsStored(t *testing.T, store control.Store, actorID string
 	}
 }
 
+// RulesFitTheControlFileTheyAreInstalledIn checks that a version is stored only
+// when every daemon can install it: the daemon writes the policy into a control
+// file as a JSON string, where each quote and backslash costs a byte more, and
+// the agents ignore a file over 1 MiB. The budget is decided on the rules as
+// stored, at the byte, and by what the rules cost there, not by their length.
+func RulesFitTheControlFileTheyAreInstalledIn(t *testing.T, store control.Store, actorID string) {
+	f := newFleet(t, store, actorID)
+	ctx := t.Context()
+	policy := f.policy("Installed", "", logRule("installed"))
+
+	encoded := func(rule control.Rule) []byte {
+		rule.ID = "rul_0123456789abcdef" // the length of a minted id
+		encoded, err := json.Marshal(control.NormalizeRules([]control.Rule{rule}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+	// A rule whose description is `unit` repeated, then plain padding, so that
+	// the rules cost exactly target bytes in the control file.
+	costing := func(unit string, target int) control.Rule {
+		rule := logRule("padded")
+		rule.Description = ""
+		base := control.EscapedRulesBytes(encoded(rule))
+		perUnit := control.EscapedRulesBytes(encoded(withDescription(rule, unit))) - base
+		rule.Description = strings.Repeat(unit, (target-base)/perUnit) + strings.Repeat("x", (target-base)%perUnit)
+		if cost := control.EscapedRulesBytes(encoded(rule)); cost != target {
+			t.Fatalf("padding %q to %d bytes gave %d", unit, target, cost)
+		}
+		return rule
+	}
+	create := func(label string, rule control.Rule, valid bool) {
+		t.Helper()
+		rules := []control.Rule{rule}
+		if len(encoded(rule)) > control.MaxEncodedRulesBytes {
+			t.Fatalf("%s: the rules are over the length budget, which would refuse them for another reason", label)
+		}
+		validation := control.ValidateRules(rules)
+		_, _, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, rules, label)
+		if validation.Valid != valid || (err == nil) != valid {
+			t.Fatalf("%s: validator says %v, store says %v, want valid=%v", label, validation, err, valid)
+		}
+		if !valid {
+			requireField(t, label, err, "/rules", control.FieldTooLong)
+		}
+	}
+
+	for _, unit := range []struct{ name, text string }{{"backslashes", `\`}, {"quotes", `"`}} {
+		create(unit.name+" costing exactly the budget", costing(unit.text, control.MaxEscapedRulesBytes), true)
+		create(unit.name+" costing one byte over", costing(unit.text, control.MaxEscapedRulesBytes+1), false)
+	}
+
+	// The same length in plain text costs half as much and is accepted.
+	refused := costing(`\`, control.MaxEscapedRulesBytes+1)
+	plain := withDescription(refused, "")
+	plain.Description = strings.Repeat("x", len(encoded(refused))-len(encoded(plain)))
+	create("plain text as long as the refused backslashes", plain, true)
+}
+
+func withDescription(rule control.Rule, description string) control.Rule {
+	rule.Description = description
+	return rule
+}
+
 // StoredRulesAndMetadataAreNeverShared checks that nothing a caller submits or
 // receives aliases what the store holds: mutating either leaves the stored
 // rules, their digest and the metadata unchanged.
@@ -1120,6 +1184,7 @@ var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
 	"AgentsResolveTheirAssignments":                  AgentsResolveTheirAssignments,
 	"AgentViewsDeriveTheirStates":                    AgentViewsDeriveTheirStates,
 	"RuleIDsAreCheckedAsStored":                      RuleIDsAreCheckedAsStored,
+	"RulesFitTheControlFileTheyAreInstalledIn":       RulesFitTheControlFileTheyAreInstalledIn,
 	"StoredRulesAndMetadataAreNeverShared":           StoredRulesAndMetadataAreNeverShared,
 	"ArchivingAdvancesTheAssignmentRevision":         ArchivingAdvancesTheAssignmentRevision,
 	"AgentsAreRegisteredAndDeletedWithTheirDefaults": AgentsAreRegisteredAndDeletedWithTheirDefaults,
