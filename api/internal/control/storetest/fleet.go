@@ -903,7 +903,16 @@ func ArchivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, a
 	f := newFleet(t, store, actorID)
 	ctx := t.Context()
 	keep, retire := f.policy("Keep", ""), f.policy("Retire", "")
-	prepared := f.revision()
+	// The change is prepared as the console prepares it, from a preview of
+	// assigning the very policy that is archived next: applying it must
+	// report the staleness, not the archive it would only learn of by
+	// reading past the revision.
+	assignRetired := full(organization, retire.ID, 1)
+	preview, err := store.PreviewPolicyAssignment(ctx, assignRetired)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	prepared := preview.Revision
 	archived := true
 	if _, err := store.UpdatePolicy(ctx, actorID, retire.ID, control.PolicyPatch{Archived: &archived}); err != nil {
 		t.Fatalf("archive: %v", err)
@@ -911,10 +920,15 @@ func ArchivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, a
 	if got := f.revision(); got != prepared+1 {
 		t.Fatalf("archiving must advance the revision to %d, got %d", prepared+1, got)
 	}
-	_, err := store.ChangePolicyAssignment(ctx, actorID, full(organization, keep.ID, 1), prepared)
 	var conflict control.ConflictError
-	if !errors.As(err, &conflict) || conflict.Field != "/expected_revision" {
-		t.Fatalf("a change prepared before the archive must be stale, got %v", err)
+	for label, draft := range map[string]control.AssignmentDraft{"the archived policy": assignRetired, "another policy": full(organization, keep.ID, 1)} {
+		_, err = store.ChangePolicyAssignment(ctx, actorID, draft, prepared)
+		if !errors.As(err, &conflict) || conflict.Field != "/expected_revision" {
+			t.Fatalf("assigning %s, prepared before the archive, must be stale, got %v", label, err)
+		}
+	}
+	if _, err := store.PreviewPolicyAssignment(ctx, assignRetired); err == nil {
+		t.Fatal("a preview after the archive must refuse the archived policy")
 	}
 	if _, err := store.UpdatePolicy(ctx, actorID, retire.ID, control.PolicyPatch{Archived: &archived}); err != nil || f.revision() != prepared+1 {
 		t.Fatalf("archiving an archived policy changes nothing: revision %d, %v", f.revision(), err)

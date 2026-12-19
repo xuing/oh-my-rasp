@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 )
@@ -123,6 +124,20 @@ func requireBlocked[T any](t *testing.T, store *Store, what string, holder heldL
 	case got := <-done:
 		t.Fatalf("%s must wait for the lock, but finished with %v", what, got.err)
 	default:
+	}
+}
+
+// requireWaitingIn checks the statement the worker's backend is waiting in,
+// so a wait on some other lock, a foreign key check's for one, cannot pass
+// for the lock the test is about.
+func requireWaitingIn(t *testing.T, store *Store, what string, w worker, statement string) {
+	t.Helper()
+	var query, waitType string
+	if err := store.db.QueryRowContext(t.Context(), `SELECT query, COALESCE(wait_event_type, '') FROM pg_stat_activity WHERE pid = $1`, w.pid).Scan(&query, &waitType); err != nil {
+		t.Fatalf("%s: read backend %d: %v", what, w.pid, err)
+	}
+	if waitType != "Lock" || !strings.Contains(strings.Join(strings.Fields(query), " "), statement) {
+		t.Fatalf("%s must wait in %q, waits (%s) in %q", what, statement, waitType, query)
 	}
 }
 

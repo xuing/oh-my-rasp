@@ -3,6 +3,7 @@ package postgres
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -76,8 +77,11 @@ func (f fleetFixture) assign(scope control.PolicyScope, policyID string, version
 }
 
 func (f fleetFixture) holdOrganization(t *testing.T) heldLock {
-	return beginLocked(t, f.store, fmt.Sprintf(`SELECT 1 FROM organizations WHERE id = '%s' FOR UPDATE`, f.store.organizationID))
+	return beginLocked(t, f.store, fmt.Sprintf(`SELECT 1 FROM organizations WHERE id = '%s' FOR NO KEY UPDATE`, f.store.organizationID))
 }
+
+// organizationLock is the statement assignment writers serialize on.
+const organizationLock = "SELECT assignment_revision FROM organizations WHERE id = $1 FOR NO KEY UPDATE"
 
 func organizationScope() control.PolicyScope {
 	return control.PolicyScope{Kind: control.ScopeOrganization}
@@ -114,10 +118,12 @@ func TestAssignmentWritersAtOneRevisionSerializeAcrossScopes(t *testing.T) {
 		return org.ChangePolicyAssignment(t.Context(), f.actor, draft(organizationScope()), revision)
 	})
 	requireBlocked(t, f.store, "the organization write", holder, org, orgDone)
+	requireWaitingIn(t, f.store, "the organization write", org, organizationLock)
 	envDone := pending(func() (control.PolicyAssignment, error) {
 		return env.ChangePolicyAssignment(t.Context(), f.actor, draft(f.environmentScope()), revision)
 	})
 	requireBlocked(t, f.store, "the environment write", holder, env, envDone)
+	requireWaitingIn(t, f.store, "the environment write", env, organizationLock)
 	holder.release(t)
 
 	if got := requireFinished(t, "the organization write", orgDone); got.err != nil || got.value.Revision != revision+1 {
@@ -196,6 +202,8 @@ func TestArchiveAndAssignAreExclusive(t *testing.T) {
 				archiveDone = pending(archive)
 				requireBlocked(t, f.store, "archiving", holder, archiver, archiveDone)
 			}
+			requireWaitingIn(t, f.store, "archiving", archiver, organizationLock)
+			requireWaitingIn(t, f.store, "assigning", assigner, organizationLock)
 			holder.release(t)
 			archiving, assigning := requireFinished(t, "archiving", archiveDone), requireFinished(t, "assigning", assignDone)
 
@@ -254,9 +262,8 @@ func TestPulledDocumentIsOneSnapshotAcrossAssignmentsAndSettings(t *testing.T) {
 	if got.err != nil {
 		t.Fatal(got.err)
 	}
-	if got.value.PolicyID != f.policy.ID || got.value.Config.Allowlist["enabled"] != before.Config.Allowlist["enabled"] {
-		t.Fatalf("the pull must be the document from before both changes: policy %s allowlist %v, want %s and %v",
-			got.value.PolicyID, got.value.Config.Allowlist, f.policy.ID, before.Config.Allowlist)
+	if !reflect.DeepEqual(got.value, before) {
+		t.Fatalf("the pull must be the document from before both changes:\n%#v\nwant\n%#v", got.value, before)
 	}
 	after, err := f.store.GetAgentPolicy(t.Context(), agent.ID)
 	if err != nil || after.PolicyID != second.ID || after.Config.Allowlist["enabled"] != true {
@@ -264,40 +271,102 @@ func TestPulledDocumentIsOneSnapshotAcrossAssignmentsAndSettings(t *testing.T) {
 	}
 }
 
+// Every setting a pull resolves comes from its snapshot. The pull is held
+// after its first read; production settings writes at the application and the
+// environment, one removing the environment's own row so it inherits again,
+// commit meanwhile. The pull is the whole document from before them, inherited
+// members included, and the next pull the document after them.
+func TestPulledSettingsAreOneSnapshotWithInheritance(t *testing.T) {
+	f := newFleetFixture(t)
+	ctx := t.Context()
+	f.assign(f.applicationScope(), f.policy.ID, 1)
+	agent := f.agent("settings")
+	put := func(environmentID, key string, value map[string]any) {
+		t.Helper()
+		if _, err := f.store.UpsertApplicationSetting(ctx, f.actor, control.ApplicationSetting{ApplicationID: f.app.ID, EnvironmentID: environmentID, Key: key, Value: value}); err != nil {
+			t.Fatalf("%s %q: %v", key, environmentID, err)
+		}
+	}
+	const hardening, allowlist = "protection.hardening", "protection.allowlist"
+	put("", hardening, map[string]any{"mode": "monitor", "outside_request": "log"})
+	put(f.env.ID, hardening, map[string]any{"mode": "enforce"})
+	put("", allowlist, map[string]any{"enabled": true, "mode": "block", "entries": []any{"/health"}})
+	before, err := f.store.GetAgentPolicy(ctx, agent.ID)
+	if err != nil || before.Config.Hardening["outside_request"] != "log" || before.Config.Hardening["mode"] != "enforce" || before.Config.DecisionModel != nil {
+		t.Fatalf("the environment inherits outside_request and keeps its mode: %#v, %v", before.Config, err)
+	}
+
+	holder := beginLocked(t, f.store, `LOCK TABLE policy_assignments IN ACCESS EXCLUSIVE MODE`)
+	puller := newWorker(t, f.store)
+	done := pending(func() (control.AgentPolicy, error) { return puller.GetAgentPolicy(ctx, agent.ID) })
+	requireBlocked(t, f.store, "the pull", holder, puller, done)
+	put("", hardening, map[string]any{"mode": "monitor", "outside_request": "block"})
+	if err := f.store.DeleteApplicationSetting(ctx, f.actor, f.app.ID, f.env.ID, hardening); err != nil {
+		t.Fatal(err)
+	}
+	put(f.env.ID, control.SettingKeyDecisionModel, map[string]any{"enabled": true, "provider": "jev", "endpoint": "https://scorer.example/v1", "block_threshold": 0.9, "log_threshold": 0.5})
+	put("", allowlist, map[string]any{"enabled": false, "mode": "block", "entries": []any{}})
+	holder.release(t)
+
+	got := requireFinished(t, "the pull", done)
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if !reflect.DeepEqual(got.value, before) {
+		t.Fatalf("the pull must be the whole document from before the settings writes:\n%#v\nwant\n%#v", got.value.Config, before.Config)
+	}
+	after, err := f.store.GetAgentPolicy(ctx, agent.ID)
+	if err != nil || after.Config.Hardening["outside_request"] != "block" || after.Config.Hardening["mode"] != "monitor" ||
+		after.Config.DecisionModel == nil || after.Config.Allowlist["enabled"] != false {
+		t.Fatalf("the next pull must be the document after the writes: %#v, %v", after.Config, err)
+	}
+}
+
 // A preview's counts and its revision come from one snapshot: an agent that
 // goes away and an override that is removed while it counts do not reach it.
+// Two agents sit inside the override, so removing it changes what the
+// preview counts as decided.
 func TestPreviewIsOneSnapshotOfAgentsAndAssignments(t *testing.T) {
 	f := newFleetFixture(t)
+	ctx := t.Context()
 	override := f.newPolicy("Override")
-	other, err := f.store.CreateEnvironment(t.Context(), f.actor, f.app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	other, err := f.store.CreateEnvironment(ctx, f.actor, f.app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	otherScope := control.PolicyScope{Kind: control.ScopeEnvironment, ApplicationID: f.app.ID, EnvironmentID: other.ID}
-	overrideRow := f.assign(otherScope, override.ID, 1)
-	stays, goes := f.agent("stays"), f.agent("goes")
-	revision := f.revision()
+	f.assign(otherScope, override.ID, 1)
+	f.agent("stays")
+	goes := f.agent("goes")
+	for _, hostname := range []string{"overridden-1", "overridden-2"} {
+		if _, err := f.store.RegisterAgent(ctx, f.app.ID, f.app.Secret, control.Agent{EnvironmentID: other.ID, Hostname: hostname, Version: "1.0.0"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft := control.AssignmentDraft{Scope: organizationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)}
+	before, err := f.store.PreviewPolicyAssignment(ctx, draft)
+	if err != nil || before.AffectedAgents != 2 || before.TargetAgents != 2 || len(before.OverriddenScopes) != 1 {
+		t.Fatalf("before: the two agents outside the override are decided: %#v, %v", before, err)
+	}
 
 	holder := beginLocked(t, f.store,
 		`LOCK TABLE agents IN ACCESS EXCLUSIVE MODE`,
 		fmt.Sprintf(`DELETE FROM agents WHERE id = '%s'`, goes.ID))
 	previewer := newWorker(t, f.store)
-	done := pending(func() (control.AssignmentPreview, error) {
-		return previewer.PreviewPolicyAssignment(t.Context(), control.AssignmentDraft{Scope: organizationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)})
-	})
+	done := pending(func() (control.AssignmentPreview, error) { return previewer.PreviewPolicyAssignment(ctx, draft) })
 	requireBlocked(t, f.store, "the preview", holder, previewer, done)
-	if _, err := f.store.ChangePolicyAssignment(t.Context(), f.actor, control.AssignmentDraft{Scope: otherScope, Action: control.UnassignPolicy}, revision); err != nil {
+	if _, err := f.store.ChangePolicyAssignment(ctx, f.actor, control.AssignmentDraft{Scope: otherScope, Action: control.UnassignPolicy}, before.Revision); err != nil {
 		t.Fatal(err)
 	}
 	holder.release(t)
 
 	got := requireFinished(t, "the preview", done)
-	if got.err != nil {
-		t.Fatal(got.err)
+	if got.err != nil || !reflect.DeepEqual(got.value, before) {
+		t.Fatalf("the preview must be the state at revision %d:\n%#v\nwant\n%#v (%v)", before.Revision, got.value, before, got.err)
 	}
-	preview := got.value
-	if preview.Revision != revision || preview.AffectedAgents != 2 || len(preview.OverriddenScopes) != 1 || preview.OverriddenScopes[0].Key() != overrideRow.Scope.Key() {
-		t.Fatalf("the preview must be the state at revision %d with both agents (%s, %s) and the override: %#v", revision, stays.ID, goes.ID, preview)
+	after, err := f.store.PreviewPolicyAssignment(ctx, draft)
+	if err != nil || after.Revision != before.Revision+1 || after.AffectedAgents != 3 || after.TargetAgents != 3 || len(after.OverriddenScopes) != 0 {
+		t.Fatalf("after: the agent that stayed and the two the override no longer covers: %#v, %v", after, err)
 	}
 }
 
@@ -314,6 +383,7 @@ func TestRegistrationWaitsForTheApplicationRowAndFindsItDeleted(t *testing.T) {
 		return registrar.RegisterAgent(t.Context(), f.app.ID, f.app.Secret, control.Agent{EnvironmentID: f.env.ID, Hostname: "late", Version: "1.0.0"})
 	})
 	requireBlocked(t, f.store, "the registration", holder, registrar, done)
+	requireWaitingIn(t, f.store, "the registration", registrar, "FROM applications")
 	holder.release(t)
 
 	if got := requireFinished(t, "the registration", done); !errors.Is(got.err, control.ErrUnauthorized) {
@@ -322,6 +392,70 @@ func TestRegistrationWaitsForTheApplicationRowAndFindsItDeleted(t *testing.T) {
 	var stored int
 	if err := f.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM agents`).Scan(&stored); err != nil || stored != 0 {
 		t.Fatalf("a refused registration stores nothing: %d agents, %v", stored, err)
+	}
+}
+
+// Registration shares the environment row it registers into, so an
+// environment removed while a registration waits is found missing: the
+// registration is refused and stores no agent, rather than failing on the
+// agent's foreign key.
+func TestRegistrationWaitsForTheEnvironmentRowAndFindsItGone(t *testing.T) {
+	f := newFleetFixture(t)
+	holder := beginLocked(t, f.store,
+		fmt.Sprintf(`SELECT 1 FROM environments WHERE id = '%s' FOR UPDATE`, f.env.ID),
+		fmt.Sprintf(`DELETE FROM environments WHERE id = '%s'`, f.env.ID))
+	registrar := newWorker(t, f.store)
+	done := pending(func() (control.Agent, error) {
+		return registrar.RegisterAgent(t.Context(), f.app.ID, f.app.Secret, control.Agent{EnvironmentID: f.env.ID, Hostname: "late", Version: "1.0.0"})
+	})
+	requireBlocked(t, f.store, "the registration", holder, registrar, done)
+	requireWaitingIn(t, f.store, "the registration", registrar, "SELECT 1 FROM environments WHERE id = $1 AND application_id = $2 FOR SHARE")
+	holder.release(t)
+
+	if got := requireFinished(t, "the registration", done); !errors.Is(got.err, control.ErrNotFound) {
+		t.Fatalf("registering into a removed environment must find it missing, got %#v, %v", got.value, got.err)
+	}
+	var stored int
+	if err := f.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM agents`).Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("a refused registration stores nothing: %d agents, %v", stored, err)
+	}
+}
+
+// Registrations share the application and environment rows, so they never
+// wait for each other: one proceeds while another holds what a registration
+// holds, and many at once all register.
+func TestRegistrationsShareTheirRows(t *testing.T) {
+	f := newFleetFixture(t)
+	holder := beginLocked(t, f.store,
+		fmt.Sprintf(`SELECT 1 FROM applications WHERE id = '%s' FOR SHARE`, f.app.ID),
+		fmt.Sprintf(`SELECT 1 FROM environments WHERE id = '%s' FOR SHARE`, f.env.ID))
+	registrar := newWorker(t, f.store)
+	done := pending(func() (control.Agent, error) {
+		return registrar.RegisterAgent(t.Context(), f.app.ID, f.app.Secret, control.Agent{EnvironmentID: f.env.ID, Hostname: "beside", Version: "1.0.0"})
+	})
+	if got := requireFinished(t, "a registration beside another", done); got.err != nil {
+		t.Fatalf("a registration must not wait for another: %v", got.err)
+	}
+	holder.release(t)
+
+	const together = 8
+	results := make([]chan outcome[control.Agent], together)
+	for i := range together {
+		w := newWorker(t, f.store)
+		results[i] = pending(func() (control.Agent, error) {
+			return w.RegisterAgent(t.Context(), f.app.ID, f.app.Secret, control.Agent{EnvironmentID: f.env.ID, Hostname: fmt.Sprintf("together-%d", i), Version: "1.0.0"})
+		})
+	}
+	ids := map[string]bool{}
+	for i, done := range results {
+		got := requireFinished(t, "a concurrent registration", done)
+		if got.err != nil {
+			t.Fatalf("registration %d: %v", i, got.err)
+		}
+		ids[got.value.ID] = true
+	}
+	if len(ids) != together {
+		t.Fatalf("%d registrations stored %d agents", together, len(ids))
 	}
 }
 
