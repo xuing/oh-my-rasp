@@ -434,14 +434,15 @@ func TestUndeclaredQueryParametersAreIgnored(t *testing.T) {
 // checked: it reads the email from the same document the handler binds, so
 // a member that differs only in case cannot move the failures elsewhere.
 // A reader that matched names case-insensitively, the last match winning,
-// over the document the binder is handed, whose keys are sorted, would take
-// a decoy: "EMAIL" sorts before "email", and "emaİl" after it, which
-// strings.ToLower makes "email" (Go's own decoder does not fold U+0130).
+// would take a decoy: over the body as sent, "Email" after the exact member;
+// over the document the binder is handed, whose keys are sorted, "emaİl",
+// which strings.ToLower makes "email" (Go's own decoder does not fold
+// U+0130); "EMAIL" sorts before "email" and is sent before it.
 func TestSignInThrottleCountsTheAccountSignInChecks(t *testing.T) {
 	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
 	for i := range defaultLoginMaxFailures {
 		decoy := "decoy-" + string(rune('a'+i))
-		body := `{"EMAIL":"` + decoy + `-before@example.test","email":"admin@ohmyrasp.local","emaİl":"` + decoy + `-after@example.test","password":"wrong-password"}`
+		body := `{"EMAIL":"` + decoy + `-before@example.test","email":"admin@ohmyrasp.local","Email":"` + decoy + `-sent-after@example.test","emaİl":"` + decoy + `-after@example.test","password":"wrong-password"}`
 		if rec := client.rawBody(t, http.MethodPost, "/api/v1/auth/login", "", nil, body); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: expected 401, got %d: %s", i, rec.Code, rec.Body.String())
 		}

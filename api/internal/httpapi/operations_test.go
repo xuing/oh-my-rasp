@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -327,7 +328,7 @@ func TestServeTakesOnlyRoutesFromItsSource(t *testing.T) {
 			source := operationRoutes(chi.NewRouter())
 			source.Mount("/internal", leak)
 			return source
-		}, "/internal/*: the endpoint github.com/go-chi/chi/v5.(*Mux).Mount.func1 is not a method of generated.ServerInterfaceWrapper"},
+		}, "/internal/*: the endpoint … is not a method of generated.ServerInterfaceWrapper"},
 		{"a declared operation left out", func() chi.Router {
 			wrapper := &generated.ServerInterfaceWrapper{Handler: server.openAPIStrictHandler()}
 			source := chi.NewRouter()
@@ -337,13 +338,9 @@ func TestServeTakesOnlyRoutesFromItsSource(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := tc.source()
-			defer func() {
-				message, _ := recover().(string)
-				if !strings.HasPrefix(message, "edge: ") || !strings.Contains(message, tc.want) {
-					t.Fatalf("expected serve to panic with %q, got %q", tc.want, message)
-				}
-			}()
-			server.serve(source)
+			if message := panicMessage(func() { server.serve(source) }); !strings.HasPrefix(message, "edge: ") || !strings.Contains(message, tc.want) {
+				t.Fatalf("expected serve to panic with %q, got %q", tc.want, message)
+			}
 		})
 	}
 }
@@ -365,13 +362,13 @@ func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
 	}{
 		{"an endpoint that is not a generated wrapper method", func(r chi.Router) {
 			r.Get("/api/v1/me", func(http.ResponseWriter, *http.Request) {})
-		}, "edge: GET /api/v1/me: the endpoint "},
+		}, "edge: GET /api/v1/me: the endpoint … is not a method of generated.ServerInterfaceWrapper"},
 		{"a generated endpoint behind an inner middleware", func(r chi.Router) {
 			r.With(inner).Get("/api/v1/me", wrapper.GetMe)
 		}, "edge: GET /api/v1/me: 1 middleware wrap the generated endpoint"},
 		{"a generated endpoint wrapped by hand", func(r chi.Router) {
 			r.Get("/api/v1/me", inner(http.HandlerFunc(wrapper.GetMe)).ServeHTTP)
-		}, "edge: GET /api/v1/me: the endpoint "},
+		}, "edge: GET /api/v1/me: the endpoint … is not a method of generated.ServerInterfaceWrapper"},
 		{"a generated endpoint at another operation's route", func(r chi.Router) {
 			r.Get("/api/v1/me", wrapper.ListUsers)
 		}, "edge: GET /api/v1/me: the endpoint serves ListUsers, the spec GetMe"},
@@ -388,16 +385,26 @@ func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			routes := chi.NewRouter()
 			tc.register(routes)
-			defer func() {
-				message, _ := recover().(string)
-				if !strings.HasPrefix(message, tc.want) {
-					t.Fatalf("expected building the router to panic with %q, got %q", tc.want, message)
-				}
-			}()
-			server.serve(routes)
+			if message := panicMessage(func() { server.serve(routes) }); message != tc.want {
+				t.Fatalf("expected building the router to panic with %q, got %q", tc.want, message)
+			}
 		})
 	}
 }
+
+// panicMessage is what build panics with, the name of an endpoint that is
+// not a generated method elided: how a function is named is up to the
+// toolchain and the router, and the edge names it only to help a reader.
+func panicMessage(build func()) (message string) {
+	defer func() {
+		message, _ = recover().(string)
+		message = endpointFunction.ReplaceAllLiteralString(message, "the endpoint … is not")
+	}()
+	build()
+	return ""
+}
+
+var endpointFunction = regexp.MustCompile(`the endpoint \S+ is not`)
 
 func TestAuthenticationRunsBeforeParameterBinding(t *testing.T) {
 	client := newTestClient(t)
