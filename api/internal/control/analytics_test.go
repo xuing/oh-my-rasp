@@ -146,6 +146,28 @@ func TestSeverityAndActionClassesCountWhatTheyDoNotKnowAsUnknown(t *testing.T) {
 	}
 }
 
+func TestNormalizeEventSeverityFoldsHistoricalSpellings(t *testing.T) {
+	for severity, want := range map[string]string{
+		"critical": "critical", "fatal": "critical", " FATAL\t": "critical",
+		"high": "high", "error": "high", "Error": "high",
+		"medium": "medium", "warning": "medium", "warn": "medium",
+		"low": "low", "notice": "low",
+		"info": "info", "debug": "info",
+		"unknown": "unknown", "": "unknown", "catastrophic": "unknown",
+	} {
+		if got := control.NormalizeEventSeverity(severity); got != want {
+			t.Errorf("%q: want %s, got %s", severity, want, got)
+		}
+	}
+	var counts control.SeverityCounts
+	for _, severity := range []string{"fatal", "error", "warning", "warn", "notice", "debug", "bogus"} {
+		counts.Add(severity, 1)
+	}
+	if want := (control.SeverityCounts{Critical: 1, High: 1, Medium: 2, Low: 1, Info: 1, Unknown: 1}); counts != want {
+		t.Fatalf("want %+v, got %+v", want, counts)
+	}
+}
+
 func TestOverviewTallyRanksTopTenAndBreaksTiesByKey(t *testing.T) {
 	window := control.AnalyticsWindow{From: *at("2026-03-10T00:00:00Z"), To: *at("2026-03-10T02:00:00Z"), Bucket: control.BucketHour}
 	tally := control.NewOverviewTally(window)

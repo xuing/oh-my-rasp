@@ -29,8 +29,8 @@ const (
 // neither end.
 const DefaultAnalyticsSpan = 24 * time.Hour
 
-// topCount is how many hooks and algorithms the overview names.
-const topCount = 10
+// OverviewTopCount is how many hooks and algorithms the overview names.
+const OverviewTopCount = 10
 
 // Width is the bucket's length. Buckets are aligned to the UTC epoch, so an
 // hour starts on the hour and a day at midnight UTC.
@@ -146,14 +146,17 @@ func (c *AttackCounts) Add(action string, n int) {
 	}
 }
 
+// actionClasses maps each spelling of an agent's action to its class.
+var actionClasses = map[string]string{
+	"block": "blocked", "blocked": "blocked",
+	"log": "logged", "logged": "logged",
+}
+
 // AttackActionClass folds the action an agent reports into blocked, logged or
-// unknown.
+// unknown, ignoring ASCII case and padding.
 func AttackActionClass(action string) string {
-	switch strings.ToLower(strings.TrimSpace(action)) {
-	case "block", "blocked":
-		return "blocked"
-	case "log", "logged":
-		return "logged"
+	if class, ok := actionClasses[asciiLowerTrim(action)]; ok {
+		return class
 	}
 	return "unknown"
 }
@@ -183,9 +186,9 @@ type SeverityCounts struct {
 	Unknown  int
 }
 
-// Add counts n events of the given severity, in any case.
+// Add counts n events of the given severity, in any spelling the API accepts.
 func (c *SeverityCounts) Add(severity string, n int) {
-	switch strings.ToLower(strings.TrimSpace(severity)) {
+	switch NormalizeEventSeverity(severity) {
 	case "critical":
 		c.Critical += n
 	case "high":
@@ -199,6 +202,49 @@ func (c *SeverityCounts) Add(severity string, n int) {
 	default:
 		c.Unknown += n
 	}
+}
+
+// severityClasses maps each spelling of an event severity to the class the API
+// reports (the EventSeverity schema in openapi.yaml). Historical rows keep the
+// spelling their agent sent, so reads normalize.
+var severityClasses = map[string]string{
+	"critical": "critical", "fatal": "critical",
+	"high": "high", "error": "high",
+	"medium": "medium", "warning": "medium", "warn": "medium",
+	"low": "low", "notice": "low",
+	"info": "info", "debug": "info",
+}
+
+// NormalizeEventSeverity returns critical, high, medium, low, info or unknown
+// for any spelling of an event severity, ignoring ASCII case and padding.
+func NormalizeEventSeverity(severity string) string {
+	if class, ok := severityClasses[asciiLowerTrim(severity)]; ok {
+		return class
+	}
+	return "unknown"
+}
+
+// Spelling is one recognized spelling of a value and the class it belongs to.
+type Spelling struct {
+	Name  string
+	Class string
+}
+
+// SeveritySpellings, ActionSpellings and AlgorithmSpellings list what the
+// functions above recognize, so a store that classifies in SQL reads the same
+// tables the memory store does and the two cannot drift. Names are lowercase;
+// anything unlisted is unknown (or, for algorithms, its own lowercase name).
+func SeveritySpellings() []Spelling  { return spellingsOf(severityClasses) }
+func ActionSpellings() []Spelling    { return spellingsOf(actionClasses) }
+func AlgorithmSpellings() []Spelling { return spellingsOf(canonicalAlgorithmByLower) }
+
+func spellingsOf(classes map[string]string) []Spelling {
+	spellings := make([]Spelling, 0, len(classes))
+	for name, class := range classes {
+		spellings = append(spellings, Spelling{Name: name, Class: class})
+	}
+	slices.SortFunc(spellings, func(a, b Spelling) int { return strings.Compare(a.Name, b.Name) })
+	return spellings
 }
 
 // KeyCount is one entry of a ranking.
@@ -279,7 +325,7 @@ func (t *OverviewTally) AddSeverity(severity string, n int) {
 
 // AddHook counts attacks per hook; hooks differing in case or padding are one.
 func (t *OverviewTally) AddHook(hook string, n int) {
-	if hook = strings.ToLower(strings.TrimSpace(hook)); hook != "" {
+	if hook = asciiLowerTrim(hook); hook != "" {
 		t.hooks[hook] += n
 	}
 }
@@ -295,8 +341,8 @@ func (t *OverviewTally) AddAlgorithm(algorithm string, n int) {
 func (t *OverviewTally) AddErrors(n int) { t.overview.Errors += n }
 
 func (t *OverviewTally) Overview() Overview {
-	t.overview.AttacksByHook = topKeyCounts(t.hooks, topCount)
-	t.overview.AttacksByAlgorithm = topKeyCounts(t.algorithm, topCount)
+	t.overview.AttacksByHook = topKeyCounts(t.hooks, OverviewTopCount)
+	t.overview.AttacksByAlgorithm = topKeyCounts(t.algorithm, OverviewTopCount)
 	return t.overview
 }
 
