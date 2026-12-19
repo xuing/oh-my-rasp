@@ -156,7 +156,7 @@ go run ./cmd/ohmyrasp-api
 - `OHMYRASP_POSTGRES_DSN`: required in PostgreSQL mode for control-plane state, RBAC, policies, settings, audit logs, and event outbox.
 - `OHMYRASP_CLICKHOUSE_DSN`: optional; enables ClickHouse event queries, detail tables, and overhead/latency analytics.
 - `OHMYRASP_VALKEY_ADDR`: optional for local experiments, recommended in production for session caching, agent policy caching, and API rate limiting.
-- `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`: required in both PostgreSQL and memory modes.
+- `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`: required in memory mode. In PostgreSQL mode it is required only on the first start, which initializes the database (organization, admin and default application); a database that is already initialized starts without it.
 
 In-memory mode (`OHMYRASP_STORE=memory`, for isolated local experiments only):
 

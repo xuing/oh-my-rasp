@@ -11,6 +11,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // scratchConn returns a connection whose search_path is a fresh schema of the
@@ -28,6 +29,9 @@ func scratchConn(t *testing.T) *sql.Conn {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
+	if err := pgtest.EnsureCitext(ctx, db, PostgresMigrationLockID); err != nil {
+		t.Fatalf("install citext: %v", err)
+	}
 	schema := fmt.Sprintf("migration_test_%d", time.Now().UnixNano())
 	if _, err := db.ExecContext(ctx, `CREATE SCHEMA `+schema); err != nil {
 		t.Fatalf("create schema: %v", err)
@@ -88,12 +92,27 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 	if marker < 0 {
 		t.Fatal("installation marker migration not found")
 	}
+	const org = `INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');`
 	for _, tc := range []struct {
-		name         string
-		existingUser bool
+		name     string
+		existing string // data created before the marker migration runs
 	}{
-		{"existing installation", true},
-		{"fresh database", false},
+		{"existing user", org + `
+			INSERT INTO users (id, organization_id, email, name, password_hash)
+			VALUES ('usr_existing', 'org_default', 'existing@example.test', 'Existing', 'hash')`},
+		// The admin was deleted, so none of these installations has a user.
+		{"application and no users", org + `
+			INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview)
+			VALUES ('app_existing', 'org_default', 'Existing', 'hash', 'preview')`},
+		{"policy and no users", org + `
+			INSERT INTO policies (id, organization_id, name) VALUES ('pol_existing', 'org_default', 'Existing')`},
+		{"organization and no users", org},
+		{"system setting and no users", `INSERT INTO system_settings (key, value) VALUES ('existing', '{}'::jsonb)`},
+		{"audit log and no users", `INSERT INTO audit_logs (id, action, resource) VALUES ('aud_existing', 'user.delete', 'usr_admin')`},
+		// event_ingest_outbox has no foreign keys, so events outlive every checked table.
+		{"event outbox only", `INSERT INTO event_ingest_outbox (id, type, application_id, environment_id, agent_id, message, occurred_at)
+			VALUES ('evt_existing', 'test', 'app_gone', 'env_gone', 'agt_gone', 'kept', now())`},
+		{"fresh database", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := scratchConn(t)
@@ -101,12 +120,9 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 			if err := applyPostgresMigrations(ctx, conn, all[:marker]); err != nil {
 				t.Fatalf("apply migrations before the marker: %v", err)
 			}
-			if tc.existingUser {
-				if _, err := conn.ExecContext(ctx, `
-					INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');
-					INSERT INTO users (id, organization_id, email, name, password_hash)
-					VALUES ('usr_existing', 'org_default', 'existing@example.test', 'Existing', 'hash')`); err != nil {
-					t.Fatalf("create existing user: %v", err)
+			if tc.existing != "" {
+				if _, err := conn.ExecContext(ctx, tc.existing); err != nil {
+					t.Fatalf("create existing data: %v", err)
 				}
 			}
 			if err := applyPostgresMigrations(ctx, conn, all); err != nil {
@@ -116,8 +132,8 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 			if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM installation_state)`).Scan(&initialized); err != nil {
 				t.Fatalf("read installation state: %v", err)
 			}
-			if initialized != tc.existingUser {
-				t.Fatalf("initialized=%v, want %v", initialized, tc.existingUser)
+			if want := tc.existing != ""; initialized != want {
+				t.Fatalf("initialized=%v, want %v", initialized, want)
 			}
 		})
 	}

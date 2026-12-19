@@ -17,6 +17,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+// ErrBootstrapPasswordRequired is returned by EnsureSeedData when the database
+// has not been initialized and no bootstrap admin password was configured.
+var ErrBootstrapPasswordRequired = errors.New("bootstrap admin password is required to initialize the database")
+
 const (
 	defaultOrganizationID = "org_default"
 	defaultAdminID        = "usr_admin"
@@ -188,7 +192,7 @@ func (s *Store) EnsureSeedData(ctx context.Context) error {
 
 func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 	if s.bootstrapAdminPass == "" {
-		return errors.New("bootstrap admin password is required to initialize the database")
+		return ErrBootstrapPasswordRequired
 	}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(s.bootstrapAdminPass), bcrypt.DefaultCost)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -202,14 +203,11 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		_ = db.Close()
 		previousCleanup()
 	}
-	bootstrapPassword := os.Getenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD")
-	if bootstrapPassword == "" {
-		cleanup()
-		return nil, nil, func() {}, errors.New("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD is required for postgres store bootstrap")
-	}
+	// The password is needed only to initialize an empty database; the store
+	// refuses to seed without it and starts an initialized one without.
 	store := pgstore.NewStore(db, time.Now).WithBootstrapAdmin(
 		env("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", "admin@ohmyrasp.local"),
-		bootstrapPassword,
+		os.Getenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD"),
 		env("OHMYRASP_BOOTSTRAP_ADMIN_NAME", "Default Admin"),
 	).WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
 	if valkeyCache != nil {
@@ -249,6 +247,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		logger.Info("clickhouse analytics enabled")
 	}
 	if err := store.EnsureSeedData(ctx); err != nil {
+		if errors.Is(err, pgstore.ErrBootstrapPasswordRequired) {
+			err = fmt.Errorf("set OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD to initialize an empty database: %w", err)
+		}
 		cleanup()
 		return nil, nil, func() {}, err
 	}

@@ -1,11 +1,14 @@
 package postgres
 
 import (
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
 func countRows(t *testing.T, store *Store, query string, args ...any) int {
@@ -103,5 +106,37 @@ func TestPostgresConcurrentFirstStartsSeedOnce(t *testing.T) {
 	store := NewStore(db, time.Now)
 	if n := countRows(t, store, `SELECT count(*) FROM users`); n != 1 {
 		t.Fatalf("expected one bootstrap admin, found %d", n)
+	}
+}
+
+func TestPostgresUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) {
+	db := openScratchDB(t)
+	ctx := t.Context()
+	store := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	if err := store.EnsureSeedData(ctx); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	// Rebuild the state of an installation that predates the marker: data
+	// exists, every user was deleted, and no marker row was recorded yet.
+	if _, err := db.ExecContext(ctx, `DELETE FROM users; DELETE FROM installation_state`); err != nil {
+		t.Fatalf("prepare pre-marker installation: %v", err)
+	}
+	all, err := migrations.List(migrations.Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(all, func(m migrations.Migration) bool { return strings.HasPrefix(m.Name, "039_") })
+	if i < 0 {
+		t.Fatal("installation marker migration not found")
+	}
+	if _, err := db.ExecContext(ctx, all[i].SQL); err != nil {
+		t.Fatalf("run the marker migration: %v", err)
+	}
+
+	if err := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin").EnsureSeedData(ctx); err != nil {
+		t.Fatalf("start the upgraded installation: %v", err)
+	}
+	if n := countRows(t, store, `SELECT count(*) FROM users`); n != 0 {
+		t.Fatalf("an installation with data but no users must not get a bootstrap admin, found %d users", n)
 	}
 }

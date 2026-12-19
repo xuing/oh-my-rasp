@@ -137,12 +137,14 @@ spec:
             - name: OHMYRASP_BOOTSTRAP_ADMIN_EMAIL
               value: {{ .Values.api.env.bootstrapAdminEmail | quote }}
             {{- end }}
+            {{- /* Only the first start, which initializes the database, needs the password. */}}
             - name: OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
               {{- if include "ohmyrasp.useSecretEnv" . }}
               valueFrom:
                 secretKeyRef:
                   name: {{ include "ohmyrasp.secretName" . }}
                   key: OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
+                  optional: true
               {{- else if .Values.api.env.bootstrapAdminPassword }}
               value: {{ .Values.api.env.bootstrapAdminPassword | quote }}
               {{- else }}
@@ -150,6 +152,7 @@ spec:
                 secretKeyRef:
                   name: {{ include "ohmyrasp.secretName" . }}
                   key: OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
+                  optional: true
               {{- end }}
             {{- if .Values.api.env.bootstrapAdminName }}
             - name: OHMYRASP_BOOTSTRAP_ADMIN_NAME
