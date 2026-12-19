@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -327,6 +329,52 @@ func TestObservabilityAnalyticsSaysWhichDatasetsAreUnavailable(t *testing.T) {
 		if got["available"] != false || !isList || len(items) != 0 {
 			t.Errorf("%s: want available false with an empty list, got %v", dataset, got)
 		}
+	}
+}
+
+// mixedTelemetry answers with one dataset down and three holding rows.
+type mixedTelemetry struct {
+	*control.MemoryStore
+	down string
+}
+
+func (m mixedTelemetry) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
+	report := control.NewObservabilityReport()
+	if m.down != "rule_overhead" {
+		report.RuleOverhead = control.Dataset[control.RuleOverhead]{Available: true, Items: []control.RuleOverhead{{Hook: "sql", Algorithm: "rule_row", Executions: 1}}}
+	}
+	if m.down != "detection_latency" {
+		report.DetectionLatency = control.Dataset[control.HookLatency]{Available: true, Items: []control.HookLatency{{Hook: "latency_row", Samples: 1}}}
+	}
+	if m.down != "agent_overhead" {
+		report.AgentOverhead = control.Dataset[control.AgentOverhead]{Available: true, Items: []control.AgentOverhead{{AgentID: "agent_row", Samples: 1}}}
+	}
+	if m.down != "policy_performance" {
+		report.PolicyPerformance = control.Dataset[control.PolicyPerformance]{Available: true, Items: []control.PolicyPerformance{{PolicyID: "policy_row", Samples: 1}}}
+	}
+	return report, nil
+}
+
+func TestObservabilityAnalyticsDatasetsAreAvailableIndependently(t *testing.T) {
+	rows := map[string]string{"rule_overhead": "rule_row", "detection_latency": "latency_row", "agent_overhead": "agent_row", "policy_performance": "policy_row"}
+	for down := range rows {
+		t.Run(down, func(t *testing.T) {
+			client := analyticsClient(t, mixedTelemetry{testMemoryStore(func() time.Time { return analyticsNow }), down})
+			report := client.get(t, "/api/v1/analytics/observability", client.login(t))
+			for dataset, row := range rows {
+				got := asMap(t, report[dataset])
+				items := asList(t, got["items"])
+				if dataset == down {
+					if got["available"] != false || len(items) != 0 {
+						t.Errorf("%s: want unavailable and empty, got %v", dataset, got)
+					}
+					continue
+				}
+				if got["available"] != true || len(items) != 1 || !strings.Contains(fmt.Sprint(items[0]), row) {
+					t.Errorf("%s: want available with %s while %s is down, got %v", dataset, row, down, got)
+				}
+			}
+		})
 	}
 }
 

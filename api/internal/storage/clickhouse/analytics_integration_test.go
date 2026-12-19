@@ -11,6 +11,7 @@ import (
 
 	_ "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
@@ -42,6 +43,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	agentID := fmt.Sprintf("agt_ch_%d", suffix)
 	policyID := fmt.Sprintf("pol_ch_%d", suffix)
 
+	foreignApp := appID + "_foreign"
 	events := []control.SecurityEvent{
 		{
 			ID:            fmt.Sprintf("evt_attack_%d", suffix),
@@ -55,8 +57,9 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 			Algorithm:     "sql_userinput",
 			Severity:      "critical",
 			Message:       "tautology detected",
-			Attributes:    map[string]any{"path": "/checkout"},
-			OccurredAt:    now(),
+			// The shipped daemon reports latency_us on attacks.
+			Attributes: map[string]any{"path": "/checkout", "latency_us": 640},
+			OccurredAt: now(),
 		},
 		{
 			ID:            fmt.Sprintf("evt_hook_%d", suffix),
@@ -114,6 +117,18 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 			OccurredAt: now().Add(3 * time.Second),
 		},
 	}
+	// Another application's telemetry, conspicuous in every dataset.
+	events = append(events,
+		control.SecurityEvent{
+			ID: fmt.Sprintf("evt_foreign_perf_%d", suffix), Type: "performance", ApplicationID: foreignApp, EnvironmentID: envID,
+			AgentID: "agt_foreign", PolicyID: "pol_foreign", PolicyVersion: 1, Severity: "low", Message: "m", OccurredAt: now().Add(2 * time.Second),
+			Attributes: map[string]any{"cpu_overhead_pct": 99.5, "memory_overhead_bytes": 1, "hook_latency_p95_us": 9000, "rule_eval_p95_us": 9000},
+		},
+		control.SecurityEvent{
+			ID: fmt.Sprintf("evt_foreign_attack_%d", suffix), Type: "attack", ApplicationID: foreignApp, EnvironmentID: envID,
+			Hook: "foreign_hook", Severity: "low", Message: "m", OccurredAt: now(), Attributes: map[string]any{"latency_us": 88000},
+		},
+	)
 	for _, event := range events {
 		if err := analytics.IngestEvent(ctx, event); err != nil {
 			t.Fatalf("ingest %s: %v", event.Type, err)
@@ -137,6 +152,18 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		ObservedAt: now(),
 	}, envID); err != nil {
 		t.Fatalf("ingest dependency: %v", err)
+	}
+	if err := analytics.RecordRuleOverhead(ctx, RuleOverheadSample{
+		BucketStart:   now(),
+		ApplicationID: foreignApp,
+		EnvironmentID: envID,
+		RuleID:        "foreign_rule",
+		Hook:          "sql",
+		Executions:    1,
+		TotalNS:       99_000_000,
+		MaxNS:         99_000_000,
+	}); err != nil {
+		t.Fatalf("record foreign overhead: %v", err)
 	}
 	if err := analytics.RecordRuleOverhead(ctx, RuleOverheadSample{
 		BucketStart:   now(),
@@ -200,9 +227,14 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		overhead[0].Executions != 1000 || overhead[0].Blocked != 12 || overhead[0].AverageLatencyUS != 42.5 || overhead[0].MaxLatencyUS != 900 {
 		t.Fatalf("unexpected rule overhead: %#v", overhead)
 	}
+	// The attack's 640 and the hook event's 731 are both samples, whatever the type.
 	latency := report.DetectionLatency.Items
-	if len(latency) != 1 || latency[0].Hook != "command" || latency[0].Samples != 1 || latency[0].P50LatencyUS != 731 || latency[0].P95LatencyUS != 731 {
+	if len(latency) != 2 || latency[0].Hook != "command" || latency[0].Samples != 1 || latency[0].P50LatencyUS != 731 || latency[0].P95LatencyUS != 731 ||
+		latency[1].Hook != "sql" || latency[1].Samples != 1 || latency[1].P50LatencyUS != 640 || latency[1].MaxLatencyUS != 640 {
 		t.Fatalf("unexpected detection latency: %#v", latency)
+	}
+	if report.MaxAgentCPUOverheadPCT == nil || *report.MaxAgentCPUOverheadPCT != 1.75 {
+		t.Fatalf("the maximum agent CPU is the application's own: %v", report.MaxAgentCPUOverheadPCT)
 	}
 	if items := report.AgentOverhead.Items; len(items) != 1 || items[0].AgentID != agentID || items[0].HookLatencyP95US != 240 {
 		t.Fatalf("unexpected agent overhead: %#v", items)
@@ -233,9 +265,29 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	if exclusive, err := analytics.Observability(ctx, control.ObservabilityQuery{ApplicationID: appID, From: now().Add(-time.Hour), To: now()}); err != nil || len(exclusive.RuleOverhead.Items) != 0 {
 		t.Fatalf("a sample at the exclusive end counted: %#v %v", exclusive.RuleOverhead.Items, err)
 	}
-	// Scope applies without an application filter.
-	if scoped, err := analytics.Observability(ctx, control.ObservabilityQuery{Scope: []string{"app_unrelated"}, From: now().Add(-time.Hour), To: now().Add(time.Hour)}); err != nil || len(scoped.RuleOverhead.Items)+len(scoped.DetectionLatency.Items) != 0 {
-		t.Fatalf("scoped query leaked rows: %#v %v", scoped, err)
+	// Scope applies without an application filter, to every dataset and to the
+	// maximum CPU, which is taken over the agents in scope only.
+	wide := control.ObservabilityQuery{From: now().Add(-time.Hour), To: now().Add(time.Hour)}
+	for name, scope := range map[string][]string{"unrelated": {"app_unrelated"}, "restricted to nothing": {}} {
+		wide.Scope = scope
+		hidden, err := analytics.Observability(ctx, wide)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := len(hidden.RuleOverhead.Items) + len(hidden.DetectionLatency.Items) + len(hidden.AgentOverhead.Items) + len(hidden.PolicyPerformance.Items); got != 0 ||
+			hidden.MaxAgentCPUOverheadPCT != nil || !hidden.AgentOverhead.Available {
+			t.Fatalf("%s: scoped query leaked rows: %#v", name, hidden)
+		}
+	}
+	wide.Scope = []string{appID}
+	if own, err := analytics.Observability(ctx, wide); err != nil || own.MaxAgentCPUOverheadPCT == nil || *own.MaxAgentCPUOverheadPCT != 1.75 ||
+		len(own.AgentOverhead.Items) != 1 || len(own.PolicyPerformance.Items) != 1 || len(own.RuleOverhead.Items) != 1 || len(own.DetectionLatency.Items) != 2 {
+		t.Fatalf("scoped to the application, the foreign telemetry stays out: %#v %v", own, err)
+	}
+	wide.Scope = []string{appID, foreignApp}
+	if both, err := analytics.Observability(ctx, wide); err != nil || both.MaxAgentCPUOverheadPCT == nil || *both.MaxAgentCPUOverheadPCT != 99.5 ||
+		len(both.AgentOverhead.Items) != 2 || both.AgentOverhead.Items[0].AgentID != "agt_foreign" || len(both.RuleOverhead.Items) != 2 || len(both.DetectionLatency.Items) != 3 {
+		t.Fatalf("scoped to both applications: %#v %v", both, err)
 	}
 
 	// A failing source makes its dataset unavailable, not empty.
@@ -297,4 +349,136 @@ func assertDependencyObservationMetadata(t *testing.T, ctx context.Context, db *
 	if packagePath == "" || !strings.Contains(vulnerabilitiesJSON, "critical") {
 		t.Fatalf("expected dependency metadata in ClickHouse, got package_path=%q vulnerabilities=%q", packagePath, vulnerabilitiesJSON)
 	}
+}
+
+// clickHouseTelemetry runs the shared observability scenarios against a real
+// ClickHouse, the same ones the memory store passes.
+func clickHouseTelemetry(t *testing.T) storetest.Telemetry {
+	t.Helper()
+	analytics := NewAnalytics(openTestDB(t), time.Now)
+	return storetest.Telemetry{
+		Ingest: func(event control.SecurityEvent) error { return analytics.IngestEvent(context.Background(), event) },
+		Record: func(samples []control.RuleOverheadSample) error {
+			return analytics.RecordRuleOverheads(context.Background(), samples)
+		},
+		Report: func(query control.ObservabilityQuery) (control.ObservabilityReport, error) {
+			return analytics.Observability(context.Background(), query)
+		},
+	}
+}
+
+func openTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
+	}
+	db, err := sql.Open("clickhouse", dsn)
+	if err != nil {
+		t.Fatalf("open clickhouse: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.Apply(t.Context(), db, migrations.ClickHouse); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	return db
+}
+
+func TestClickHouseObservabilityDatasets(t *testing.T) {
+	storetest.ObservabilityDatasets(t, clickHouseTelemetry(t))
+}
+
+func TestClickHouseObservabilityWindowsCutAtMilliseconds(t *testing.T) {
+	storetest.ObservabilityWindowsCutAtMilliseconds(t, clickHouseTelemetry(t))
+}
+
+func TestClickHouseRuleOverheadRowsAreOrderedCompletely(t *testing.T) {
+	storetest.RuleOverheadRowsAreOrderedCompletely(t, clickHouseTelemetry(t))
+}
+
+// A dataset whose table cannot be read is unavailable while the others, and
+// the maximum CPU that rides on agent overhead, keep answering.
+func TestClickHouseObservabilityDatasetsFailIndependently(t *testing.T) {
+	base := openTestDB(t)
+	var current string
+	if err := base.QueryRowContext(t.Context(), "SELECT currentDatabase()").Scan(&current); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		dropped               string
+		rules, latency, agent bool
+		policy, maxCPU        bool
+	}{
+		{"rule_overhead_rollups_v2", false, true, true, true, true},
+		{"performance_events", true, true, false, false, false},
+		{"security_events", true, false, true, true, true},
+	} {
+		t.Run(tc.dropped, func(t *testing.T) {
+			name := fmt.Sprintf("%s_%s_%d", current, tc.dropped, time.Now().UnixNano())
+			if _, err := base.ExecContext(t.Context(), "CREATE DATABASE "+name); err != nil {
+				t.Fatalf("create database: %v", err)
+			}
+			t.Cleanup(func() { _, _ = base.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name) })
+			dsn := strings.Replace(os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN"), "database="+current, "database="+name, 1)
+			db, err := sql.Open("clickhouse", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			if err := migrations.Apply(t.Context(), db, migrations.ClickHouse); err != nil {
+				t.Fatalf("apply migrations: %v", err)
+			}
+			analytics := NewAnalytics(db, time.Now)
+			at := time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
+			if err := analytics.IngestEvent(t.Context(), control.SecurityEvent{ID: "evt_a", Type: "attack", ApplicationID: "app", EnvironmentID: "env", Hook: "sql", Severity: "low", Message: "m", OccurredAt: at, Attributes: map[string]any{"latency_us": 42}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := analytics.IngestEvent(t.Context(), control.SecurityEvent{ID: "evt_p", Type: "performance", ApplicationID: "app", EnvironmentID: "env", AgentID: "agt", PolicyID: "pol", PolicyVersion: 1, Severity: "low", Message: "m", OccurredAt: at, Attributes: map[string]any{"cpu_overhead_pct": 5.0}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := analytics.RecordRuleOverheads(t.Context(), []control.RuleOverheadSample{{BucketStart: at, ApplicationID: "app", EnvironmentID: "env", RuleID: "sql_userinput", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(t.Context(), "DROP TABLE "+tc.dropped); err != nil {
+				t.Fatal(err)
+			}
+
+			report, err := analytics.Observability(t.Context(), control.ObservabilityQuery{From: at.Add(-time.Hour), To: at.Add(time.Hour)})
+			if err != nil {
+				t.Fatalf("one unreadable table must not fail the report: %v", err)
+			}
+			for name, got := range map[string][2]bool{
+				"rule_overhead":      {report.RuleOverhead.Available, tc.rules},
+				"detection_latency":  {report.DetectionLatency.Available, tc.latency},
+				"agent_overhead":     {report.AgentOverhead.Available, tc.agent},
+				"policy_performance": {report.PolicyPerformance.Available, tc.policy},
+			} {
+				if got[0] != got[1] {
+					t.Errorf("%s available = %v, want %v", name, got[0], got[1])
+				}
+			}
+			// A dataset that is available shows its rows; an unavailable one shows none.
+			rows := map[string][2]int{
+				"rule_overhead":      {len(report.RuleOverhead.Items), b2i(tc.rules)},
+				"detection_latency":  {len(report.DetectionLatency.Items), b2i(tc.latency)},
+				"agent_overhead":     {len(report.AgentOverhead.Items), b2i(tc.agent)},
+				"policy_performance": {len(report.PolicyPerformance.Items), b2i(tc.policy)},
+			}
+			for name, got := range rows {
+				if got[0] != got[1] {
+					t.Errorf("%s has %d rows, want %d", name, got[0], got[1])
+				}
+			}
+			if (report.MaxAgentCPUOverheadPCT != nil) != tc.maxCPU {
+				t.Errorf("max agent cpu = %v, want present %v", report.MaxAgentCPUOverheadPCT, tc.maxCPU)
+			}
+		})
+	}
+}
+
+func b2i(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }

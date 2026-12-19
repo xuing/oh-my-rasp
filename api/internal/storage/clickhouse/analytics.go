@@ -524,7 +524,7 @@ func (a *Analytics) ruleOverhead(ctx context.Context, query control.Observabilit
 			FROM rule_overhead_rollups_v2`+where+`
 			GROUP BY policy_id, policy_version, rule_id, hook
 		)
-		ORDER BY avg_latency_us DESC, max_latency_us DESC, rule_id ASC, hook ASC, policy_id ASC
+		ORDER BY avg_latency_us DESC, max_latency_us DESC, rule_id ASC, hook ASC, policy_id ASC, policy_version ASC
 		LIMIT `+strconv.Itoa(observabilityRows), args...)
 	if err != nil {
 		return nil, err
@@ -555,7 +555,7 @@ func (a *Analytics) detectionLatency(ctx context.Context, query control.Observab
 		SELECT hook, count(), avg(latency_us), toUInt64(quantile(0.50)(latency_us)), toUInt64(quantile(0.95)(latency_us)), max(latency_us)
 		FROM (
 			SELECT hook, JSONExtractUInt(attributes_json, 'latency_us') AS latency_us
-			FROM security_events`+where+` AND hook != '' AND JSONHas(attributes_json, 'latency_us')
+			FROM security_events`+where+` AND JSONHas(attributes_json, 'latency_us')
 		)
 		GROUP BY hook ORDER BY 5 DESC, hook ASC LIMIT `+strconv.Itoa(observabilityRows), args...)
 	if err != nil {
@@ -812,7 +812,9 @@ func attrFloat64(attributes map[string]any, key string) float64 {
 
 // observabilityWhere always returns a WHERE clause (so callers may append AND
 // conditions): the scope, the application and environment filters, and the
-// window on timeColumn. An unset end of the range stays open.
+// window on timeColumn. An unset end of the range stays open. The driver binds
+// a time.Time at second precision, so the bounds travel as milliseconds, which
+// is the precision the tables hold.
 func observabilityWhere(query control.ObservabilityQuery, timeColumn string) (string, []any) {
 	clauses, args := query.Scope.ClickHouse("application_id", []string{"1"}, nil)
 	if query.ApplicationID != "" {
@@ -824,12 +826,12 @@ func observabilityWhere(query control.ObservabilityQuery, timeColumn string) (st
 		args = append(args, query.EnvironmentID)
 	}
 	if !query.From.IsZero() {
-		clauses = append(clauses, timeColumn+" >= ?")
-		args = append(args, query.From.UTC())
+		clauses = append(clauses, timeColumn+" >= fromUnixTimestamp64Milli(?)")
+		args = append(args, query.From.UnixMilli())
 	}
 	if !query.To.IsZero() {
-		clauses = append(clauses, timeColumn+" < ?")
-		args = append(args, query.To.UTC())
+		clauses = append(clauses, timeColumn+" < fromUnixTimestamp64Milli(?)")
+		args = append(args, query.To.UnixMilli())
 	}
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }

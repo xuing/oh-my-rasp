@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,7 +126,7 @@ func (s *MemoryStore) Observability(_ context.Context, query ObservabilityQuery)
 		if !query.matches(event.ApplicationID, event.EnvironmentID, event.OccurredAt) {
 			continue
 		}
-		if _, ok := event.Attributes["latency_us"]; ok && event.Hook != "" {
+		if _, ok := event.Attributes["latency_us"]; ok {
 			acc := hooks[event.Hook]
 			if acc == nil {
 				acc = &latencyAccumulator{}
@@ -158,8 +160,8 @@ func (s *MemoryStore) Observability(_ context.Context, query ObservabilityQuery)
 			Hook:             hook,
 			Samples:          acc.count,
 			AverageLatencyUS: acc.average(),
-			P50LatencyUS:     acc.p50(),
-			P95LatencyUS:     acc.p95(),
+			P50LatencyUS:     acc.quantile(0.50),
+			P95LatencyUS:     acc.quantile(0.95),
 			MaxLatencyUS:     acc.max,
 		})
 	}
@@ -268,7 +270,7 @@ func (s *MemoryStore) ruleOverheadItems(query ObservabilityQuery) []RuleOverhead
 		if total.executions > 0 {
 			item.AverageLatencyUS = float64(total.totalNS) / float64(total.executions) / 1000
 		}
-		if policy, ok := s.policies[k.policyID]; ok && k.policyID != "" {
+		if policy, ok := s.policies[k.policyID]; ok && k.policyID != "" && (policy.ApplicationID == "" || query.Scope.Allows(policy.ApplicationID)) {
 			item.PolicyName = policy.Name
 		}
 		items = append(items, item)
@@ -290,18 +292,22 @@ func sortRuleOverhead(items []RuleOverhead) {
 			return a.Algorithm < b.Algorithm
 		case a.Hook != b.Hook:
 			return a.Hook < b.Hook
+		case a.PolicyID != b.PolicyID:
+			return a.PolicyID < b.PolicyID
 		}
-		return a.PolicyID < b.PolicyID
+		return a.PolicyVersion < b.PolicyVersion
 	})
 }
 
 // matches reports whether a record of the given application, environment and
-// time belongs to the query.
+// time belongs to the query. Times compare at millisecond precision, which is
+// what the ClickHouse tables hold, so both stores cut a window at the same place.
 func (q ObservabilityQuery) matches(applicationID, environmentID string, at time.Time) bool {
 	if !q.Scope.Matches(applicationID, q.ApplicationID) || (q.EnvironmentID != "" && q.EnvironmentID != environmentID) {
 		return false
 	}
-	return (q.From.IsZero() || !at.Before(q.From)) && (q.To.IsZero() || at.Before(q.To))
+	at = at.Truncate(time.Millisecond)
+	return (q.From.IsZero() || !at.Before(q.From.Truncate(time.Millisecond))) && (q.To.IsZero() || at.Before(q.To.Truncate(time.Millisecond)))
 }
 
 type latencyAccumulator struct {
@@ -330,22 +336,26 @@ func (a *latencyAccumulator) average() float64 {
 	return float64(a.total) / float64(a.count)
 }
 
-func (a *latencyAccumulator) p95() int {
-	return a.quantile(0.95)
-}
-
-func (a *latencyAccumulator) p50() int {
-	return a.quantile(0.50)
-}
-
-func (a *latencyAccumulator) quantile(q float64) int {
-	if len(a.values) == 0 {
+// quantile follows ClickHouse's quantile(), which is exact up to 8192 samples:
+// it interpolates linearly between the two samples around position
+// level*(n-1) and the caller truncates to an integer. Keeping the arithmetic
+// identical keeps the stores' answers identical; the explicit conversions stop
+// the compiler from fusing the multiplications on platforms that could.
+func (a *latencyAccumulator) quantile(level float64) int {
+	n := len(a.values)
+	if n == 0 {
 		return 0
 	}
-	values := append([]int(nil), a.values...)
-	sort.Ints(values)
-	index := int(float64(len(values)-1) * q)
-	return values[index]
+	values := slices.Clone(a.values)
+	slices.Sort(values)
+	position := math.Max(0, math.Min(float64(n-1), level*float64(n-1)))
+	left := int(position)
+	if left+1 == n {
+		return values[left]
+	}
+	leftWeight := float64(left+1) - position
+	rightWeight := position - float64(left)
+	return int(float64(float64(values[left])*leftWeight) + float64(float64(values[left+1])*rightWeight))
 }
 
 type performanceAccumulator struct {
