@@ -131,7 +131,7 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 		return raw
 	}
 	update(appScope, control.SettingsPatch{ExpectedRevision: "3", DecisionModel: model("https://app.example.com/score")})
-	if got := config(envScope).DecisionModel; got == nil || got.Endpoint != "https://app.example.com/score" || got.TimeoutMs != 900 {
+	if got := config(envScope).DecisionModel; got == nil || got.Endpoint == nil || *got.Endpoint != "https://app.example.com/score" || got.TimeoutMs == nil || *got.TimeoutMs != 900 {
 		t.Fatalf("expected the environment's agents to inherit the application's decision model, got %+v", got)
 	}
 	update(envScope, control.SettingsPatch{ExpectedRevision: "4.2", DecisionModel: model("https://env.example.com/score")})
@@ -139,7 +139,7 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 		t.Fatalf("expected the environment's decision model to replace the application's, got %+v", got.Effective.DecisionModel)
 	}
 	update(envScope, control.SettingsPatch{ExpectedRevision: "4.3", Clear: []string{"decision_model"}})
-	if got := config(envScope).DecisionModel; got == nil || got.Endpoint != "https://app.example.com/score" {
+	if got := config(envScope).DecisionModel; got == nil || got.Endpoint == nil || *got.Endpoint != "https://app.example.com/score" {
 		t.Fatalf("expected the environment to inherit the application's decision model again, got %+v", got)
 	}
 	withdrawn := update(appScope, control.SettingsPatch{ExpectedRevision: "4", Clear: []string{"decision_model"}})

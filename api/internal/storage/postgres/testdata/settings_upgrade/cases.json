@@ -1,0 +1,490 @@
+[
+  {
+    "name": "no legacy rows",
+    "application": {},
+    "environment": {}
+  },
+  {
+    "name": "rows seeded by migration 033 (hardening without outside_request)",
+    "application": {
+      "alerts.delivery": {
+        "interval_seconds": 300
+      },
+      "dependency.vulnerability_policy": {
+        "fail_on_severity": "critical",
+        "block_known_exploited": true
+      },
+      "protection.allowlist": {
+        "enabled": false,
+        "mode": "monitor",
+        "entries": []
+      },
+      "protection.hardening": {
+        "mode": "monitor",
+        "block_reflection_abuse": true,
+        "block_process_execution": true
+      }
+    },
+    "environment": {}
+  },
+  {
+    "name": "rows seeded at application creation",
+    "application": {
+      "alerts.delivery": {
+        "interval_seconds": 300
+      },
+      "dependency.vulnerability_policy": {
+        "fail_on_severity": "critical",
+        "block_known_exploited": true
+      },
+      "protection.allowlist": {
+        "enabled": false,
+        "mode": "monitor",
+        "entries": []
+      },
+      "protection.hardening": {
+        "mode": "monitor",
+        "block_reflection_abuse": true,
+        "block_process_execution": true,
+        "outside_request": "block"
+      }
+    },
+    "environment": {}
+  },
+  {
+    "name": "application hardening with mode only (Java reads the missing block flags as false)",
+    "application": {
+      "protection.hardening": {
+        "mode": "enforce"
+      }
+    },
+    "environment": {}
+  },
+  {
+    "name": "environment row overriding only mode inherits outside_request",
+    "application": {
+      "protection.hardening": {
+        "mode": "monitor",
+        "block_reflection_abuse": true,
+        "block_process_execution": true,
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "mode": "enforce"
+      }
+    }
+  },
+  {
+    "name": "environment row with one block flag and its own outside_request",
+    "application": {
+      "protection.hardening": {
+        "mode": "enforce",
+        "block_reflection_abuse": true,
+        "block_process_execution": true,
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "mode": "monitor",
+        "block_reflection_abuse": true,
+        "outside_request": "block"
+      }
+    }
+  },
+  {
+    "name": "environment outside_request no agent accepts keeps the host's setting",
+    "application": {
+      "protection.hardening": {
+        "mode": "monitor",
+        "block_reflection_abuse": true,
+        "block_process_execution": true,
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "mode": "monitor",
+        "block_reflection_abuse": false,
+        "block_process_execution": true,
+        "outside_request": "sometimes"
+      }
+    }
+  },
+  {
+    "name": "environment outside_request stored as null",
+    "application": {
+      "protection.hardening": {
+        "mode": "monitor",
+        "block_reflection_abuse": true,
+        "block_process_execution": true,
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "mode": "enforce",
+        "block_reflection_abuse": true,
+        "block_process_execution": true,
+        "outside_request": null
+      }
+    }
+  },
+  {
+    "name": "members stored with the wrong JSON type",
+    "application": {
+      "protection.hardening": {
+        "mode": "ENFORCE",
+        "block_reflection_abuse": " TRUE\t",
+        "block_process_execution": "yes",
+        "outside_request": " LOG "
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "mode": 1,
+        "block_reflection_abuse": 1,
+        "block_process_execution": null,
+        "outside_request": "\tLoG"
+      }
+    }
+  },
+  {
+    "name": "application hardening without outside_request takes the default block",
+    "application": {
+      "protection.hardening": {
+        "mode": "enforce",
+        "block_reflection_abuse": false,
+        "block_process_execution": true
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "mode": "enforce",
+        "block_reflection_abuse": true,
+        "block_process_execution": false
+      }
+    }
+  },
+  {
+    "name": "allowlist at the application, partial allowlist at the environment",
+    "application": {
+      "protection.allowlist": {
+        "enabled": true,
+        "mode": "enforce",
+        "entries": [
+          "/health",
+          "/metrics*",
+          "id=42"
+        ]
+      }
+    },
+    "environment": {
+      "protection.allowlist": {
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "allowlist entries of other JSON types",
+    "application": {
+      "protection.allowlist": {
+        "enabled": "true",
+        "entries": [
+          "/a",
+          "  ",
+          8080,
+          -3,
+          true,
+          false,
+          null
+        ]
+      }
+    },
+    "environment": {}
+  },
+  {
+    "name": "allowlist at the environment only",
+    "application": {},
+    "environment": {
+      "protection.allowlist": {
+        "enabled": false,
+        "entries": [
+          "/internal/*"
+        ]
+      }
+    }
+  },
+  {
+    "name": "decision model at the application is inherited",
+    "application": {
+      "protection.decision_model": {
+        "enabled": true,
+        "provider": "jev",
+        "endpoint": "https://api.typesafe.ai/v1/systemone",
+        "model": "jev-latest",
+        "block_threshold": 0.88,
+        "log_threshold": 0.52,
+        "timeout_ms": 1500,
+        "fail_mode": "open",
+        "trigger_mode": "suspicious_miss",
+        "require_suspicious": true,
+        "enabled_hooks": [
+          "command",
+          "request",
+          "sql"
+        ],
+        "uri_allowlist": [
+          "/api/admin/*"
+        ],
+        "uri_excludelist": [
+          "/healthz"
+        ]
+      }
+    },
+    "environment": {}
+  },
+  {
+    "name": "decision model at the environment only",
+    "application": {},
+    "environment": {
+      "protection.decision_model": {
+        "enabled": false,
+        "provider": "generic_http",
+        "endpoint": "https://scorer.example.com/v1/score",
+        "model": "",
+        "block_threshold": 0.9,
+        "log_threshold": 0.5,
+        "timeout_ms": 900,
+        "fail_mode": "closed",
+        "trigger_mode": "both",
+        "require_suspicious": false,
+        "enabled_hooks": [
+          "sql"
+        ],
+        "uri_allowlist": [],
+        "uri_excludelist": []
+      }
+    }
+  },
+  {
+    "name": "decision model at both scopes, the environment's carrying a legacy api_key and endpoint credentials",
+    "application": {
+      "protection.decision_model": {
+        "enabled": true,
+        "provider": "jev",
+        "endpoint": "https://api.typesafe.ai/v1/systemone",
+        "model": "jev-latest",
+        "block_threshold": 0.85,
+        "log_threshold": 0.5,
+        "timeout_ms": 1500,
+        "fail_mode": "open",
+        "trigger_mode": "suspicious_miss",
+        "require_suspicious": true,
+        "enabled_hooks": [
+          "sql"
+        ],
+        "uri_allowlist": [],
+        "uri_excludelist": []
+      }
+    },
+    "environment": {
+      "protection.decision_model": {
+        "enabled": true,
+        "provider": "openai_compatible",
+        "endpoint": "https://user:pass@llm.example.com/v1/chat?token=x#frag",
+        "model": "small",
+        "api_key": "sk-legacy",
+        "api_key_configured": true,
+        "block_threshold": 0.95,
+        "log_threshold": 0.6,
+        "timeout_ms": 3000,
+        "fail_mode": "open",
+        "trigger_mode": "adjudicate_findings",
+        "require_suspicious": true,
+        "enabled_hooks": [
+          "command",
+          "sql"
+        ],
+        "uri_allowlist": [],
+        "uri_excludelist": [
+          "/static/*"
+        ]
+      }
+    }
+  },
+  {
+    "name": "removed keys only",
+    "application": {
+      "alerts.delivery": {
+        "interval_seconds": 60
+      },
+      "dependency.vulnerability_policy": {
+        "fail_on_severity": "high",
+        "block_known_exploited": false
+      }
+    },
+    "environment": {
+      "alerts.delivery": {
+        "interval_seconds": 30
+      }
+    }
+  },
+  {
+    "name": "everything at both scopes",
+    "application": {
+      "protection.hardening": {
+        "mode": "enforce",
+        "block_reflection_abuse": false,
+        "block_process_execution": false,
+        "outside_request": "log"
+      },
+      "protection.allowlist": {
+        "enabled": true,
+        "mode": "monitor",
+        "entries": [
+          "/a"
+        ]
+      },
+      "protection.decision_model": {
+        "enabled": false,
+        "provider": "jev",
+        "endpoint": "https://api.typesafe.ai/v1/systemone",
+        "model": "jev-latest",
+        "block_threshold": 0.85,
+        "log_threshold": 0.5,
+        "timeout_ms": 1500,
+        "fail_mode": "open",
+        "trigger_mode": "suspicious_miss",
+        "require_suspicious": true,
+        "enabled_hooks": [],
+        "uri_allowlist": [],
+        "uri_excludelist": []
+      }
+    },
+    "environment": {
+      "protection.hardening": {
+        "mode": "monitor",
+        "block_reflection_abuse": true,
+        "block_process_execution": true,
+        "outside_request": "block"
+      },
+      "protection.allowlist": {
+        "enabled": false,
+        "mode": "monitor",
+        "entries": []
+      }
+    }
+  },
+  {
+    "name": "environment rows without hardening inherit the application's outside_request log",
+    "application": {
+      "protection.hardening": {
+        "mode": "enforce",
+        "block_reflection_abuse": false,
+        "block_process_execution": true,
+        "outside_request": "log"
+      }
+    },
+    "environment": {
+      "protection.allowlist": {
+        "enabled": true,
+        "mode": "monitor",
+        "entries": [
+          "/internal/*"
+        ]
+      },
+      "protection.decision_model": {
+        "block_threshold": 0.9,
+        "enabled": false,
+        "enabled_hooks": [
+          "sql"
+        ],
+        "endpoint": "https://scorer.example.com/v1/score",
+        "fail_mode": "closed",
+        "log_threshold": 0.5,
+        "model": "m",
+        "provider": "generic_http",
+        "require_suspicious": false,
+        "timeout_ms": 900,
+        "trigger_mode": "both",
+        "uri_allowlist": [],
+        "uri_excludelist": []
+      }
+    }
+  },
+{"name": "allowlist numbers as the Java agents read them", "application": {"protection.allowlist":{"enabled":true,"entries":[8080,-3,1.5,0.001,10000000,12345678901,0.0001,1e7,1.0,2.50,100,1e21,1E-7,123456789012345678,true,"8080"," 9 ",null]}}, "environment": {"protection.allowlist":{"enabled":true,"entries":[443,0.5,-0.25,"/x"]}}},
+{"name": "allowlist integer beyond a Java long (the agent refuses the whole policy)", "application": {"protection.allowlist":{"enabled":true,"entries":[10000000000000000000,"/x"]}}, "environment": {}},
+{"name": "allowlist entries that are arrays and objects", "application": {"protection.allowlist":{"enabled":true,"entries":[[1,2],[],{"b":1,"a":"x"},{},[[true,null,1.5]],{"n":{"m":[0.1]}}]}}, "environment": {}},
+{"name": "allowlist environment overrides the application's numbers", "application": {"protection.allowlist":{"enabled":true,"entries":[8080,"/a"]}}, "environment": {"protection.allowlist":{"enabled":false,"entries":[8081]}}},
+{"name": "decision model that sets only enabled", "application": {"protection.decision_model":{"enabled":false}}, "environment": {}},
+{"name": "decision model that sets thresholds and hooks", "application": {"protection.decision_model":{"block_threshold":0.9,"enabled_hooks":["sql"]}}, "environment": {}},
+{"name": "empty decision model object", "application": {"protection.decision_model":{}}, "environment": {}},
+{"name": "decision model members stored as null", "application": {"protection.decision_model":{"enabled":null,"timeout_ms":null,"provider":"generic_http","endpoint":null}}, "environment": {}},
+{"name": "decision model holding only legacy credentials and unknown members", "application": {"protection.decision_model":{"api_key":"S3CR3T-KEY","clear_api_key":false,"api_key_configured":true,"cache_ttl_secs":30,"cache_max_entries":10,"extra":1}}, "environment": {}},
+{"name": "decision model with a whole number written as a float", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500.0,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model with a timeout stored as text", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":"fast","fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a timeout below the minimum", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":50,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a timeout above the maximum", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":15001,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a fractional timeout", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500.5,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a negative timeout", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":-1,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with enabled stored as text", "application": {"protection.decision_model":{"enabled":"yes","provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a provider no daemon supports", "application": {"protection.decision_model":{"enabled":true,"provider":"bogus","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a provider in other case and spacing", "application": {"protection.decision_model":{"enabled":true,"provider":" Generic_HTTP ","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model with an empty provider", "application": {"protection.decision_model":{"enabled":true,"provider":"","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model with fail_mode and trigger_mode in other case", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"OPEN","trigger_mode":" Both ","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model with an empty fail_mode", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with an unknown trigger_mode", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"always","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with an unknown hook", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql","bogus"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model whose hooks list ends at a wildcard", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["Sql "," ","*","bogus"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model with hooks stored as text", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":"sql","uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a URI pattern that is not text", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":["/a",5],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a URI pattern over 256 bytes", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":["/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a URI pattern of 256 bytes after trimming", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":["  /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "]}}, "environment": {}},
+{"name": "decision model with a URI pattern holding a control character", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":["/a\u0001b"],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with 129 distinct URI patterns", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":["/p0", "/p1", "/p2", "/p3", "/p4", "/p5", "/p6", "/p7", "/p8", "/p9", "/p10", "/p11", "/p12", "/p13", "/p14", "/p15", "/p16", "/p17", "/p18", "/p19", "/p20", "/p21", "/p22", "/p23", "/p24", "/p25", "/p26", "/p27", "/p28", "/p29", "/p30", "/p31", "/p32", "/p33", "/p34", "/p35", "/p36", "/p37", "/p38", "/p39", "/p40", "/p41", "/p42", "/p43", "/p44", "/p45", "/p46", "/p47", "/p48", "/p49", "/p50", "/p51", "/p52", "/p53", "/p54", "/p55", "/p56", "/p57", "/p58", "/p59", "/p60", "/p61", "/p62", "/p63", "/p64", "/p65", "/p66", "/p67", "/p68", "/p69", "/p70", "/p71", "/p72", "/p73", "/p74", "/p75", "/p76", "/p77", "/p78", "/p79", "/p80", "/p81", "/p82", "/p83", "/p84", "/p85", "/p86", "/p87", "/p88", "/p89", "/p90", "/p91", "/p92", "/p93", "/p94", "/p95", "/p96", "/p97", "/p98", "/p99", "/p100", "/p101", "/p102", "/p103", "/p104", "/p105", "/p106", "/p107", "/p108", "/p109", "/p110", "/p111", "/p112", "/p113", "/p114", "/p115", "/p116", "/p117", "/p118", "/p119", "/p120", "/p121", "/p122", "/p123", "/p124", "/p125", "/p126", "/p127", "/p128"],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with 129 URI patterns of which 128 are distinct", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":["/p0", "/p1", "/p2", "/p3", "/p4", "/p5", "/p6", "/p7", "/p8", "/p9", "/p10", "/p11", "/p12", "/p13", "/p14", "/p15", "/p16", "/p17", "/p18", "/p19", "/p20", "/p21", "/p22", "/p23", "/p24", "/p25", "/p26", "/p27", "/p28", "/p29", "/p30", "/p31", "/p32", "/p33", "/p34", "/p35", "/p36", "/p37", "/p38", "/p39", "/p40", "/p41", "/p42", "/p43", "/p44", "/p45", "/p46", "/p47", "/p48", "/p49", "/p50", "/p51", "/p52", "/p53", "/p54", "/p55", "/p56", "/p57", "/p58", "/p59", "/p60", "/p61", "/p62", "/p63", "/p64", "/p65", "/p66", "/p67", "/p68", "/p69", "/p70", "/p71", "/p72", "/p73", "/p74", "/p75", "/p76", "/p77", "/p78", "/p79", "/p80", "/p81", "/p82", "/p83", "/p84", "/p85", "/p86", "/p87", "/p88", "/p89", "/p90", "/p91", "/p92", "/p93", "/p94", "/p95", "/p96", "/p97", "/p98", "/p99", "/p100", "/p101", "/p102", "/p103", "/p104", "/p105", "/p106", "/p107", "/p108", "/p109", "/p110", "/p111", "/p112", "/p113", "/p114", "/p115", "/p116", "/p117", "/p118", "/p119", "/p120", "/p121", "/p122", "/p123", "/p124", "/p125", "/p126", "/p127", "/p0", " "],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model with a block threshold above one", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":1.5,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a zero block threshold", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a negative log threshold", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":-0.1,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with a log threshold above its block threshold", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.4,"log_threshold":0.6,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model with only a log threshold that the host's block threshold decides", "application": {"protection.decision_model":{"log_threshold":0.9}}, "environment": {}},
+{"name": "decision model with only a block threshold that the host's log threshold decides", "application": {"protection.decision_model":{"block_threshold":0.3}}, "environment": {}},
+{"name": "decision model with a log threshold above one and no block threshold", "application": {"protection.decision_model":{"log_threshold":1.5}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model enabled with an empty endpoint of a provider with no default", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":""}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model enabled with an empty endpoint, provider 'jev'", "application": {"protection.decision_model":{"enabled":true,"provider":"jev","endpoint":"","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model enabled with an empty endpoint, provider 'openai_decisions'", "application": {"protection.decision_model":{"enabled":true,"provider":"openai_decisions","endpoint":"","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model enabled with an empty endpoint, provider 'generic_http'", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model enabled with an empty endpoint, provider 'openai_compatible'", "application": {"protection.decision_model":{"enabled":true,"provider":"openai_compatible","endpoint":"","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "decision model enabled with an empty endpoint, provider 'JEV '", "application": {"protection.decision_model":{"enabled":true,"provider":"JEV ","endpoint":"","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model enabled with no provider and an empty endpoint", "application": {"protection.decision_model":{"enabled":true,"endpoint":"","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model enabled with no provider and no endpoint", "application": {"protection.decision_model":{"enabled":true,"model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model enabled with a provider and no endpoint", "application": {"protection.decision_model":{"enabled":true,"provider":"jev","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model disabled with an empty endpoint", "application": {"protection.decision_model":{"enabled":false,"provider":"generic_http","endpoint":"","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model enabled with a blank endpoint", "application": {"protection.decision_model":{"enabled":true,"provider":"jev","endpoint":"   ","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "decision model refused at the environment, valid at the application", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":"slow","fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "skipped": ["environment"]},
+{"name": "decision model refused at the application, valid at the environment", "application": {"protection.decision_model":{"enabled":true,"provider":"bogus","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://env.example.com/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "skipped": ["application"]},
+{"name": "decision models refused at both scopes", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://scorer.example.com/v1/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":2,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "skipped": ["application", "environment"]},
+{"name": "endpoint with credentials, query and fragment", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://alice:S3CR3T-PW@llm.example.com:8443/v1/chat?api_key=S3CR3T-Q#S3CR3T-F","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint with a user name only", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://S3CR3T-USER@llm.example.com/v1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint with an at sign in its credentials", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://alice:S3CR3T@PW@llm.example.com/v1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint with an empty query and fragment", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://llm.example.com/v1?#","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint with a query and no path", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://llm.example.com?key=S3CR3T-Q","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint in capitals", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"HTTPS://Scorer.Example.com/V1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint with surrounding space", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"  https://llm.example.com/v1  ","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint with a port and an IPv6 host", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://[2001:db8::1]:8443/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint with an empty port", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://llm.example.com:/v1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint with a port that is not a number", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://llm.example.com:abc/v1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "endpoint over plain http", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"http://llm.example.com/v1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "endpoint on another scheme", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"ftp://llm.example.com/v1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "endpoint without a host", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https:///v1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "endpoint with credentials and no host", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://S3CR3T@/v1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "endpoint that is no URL", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"not a url","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "endpoint stored as a number", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":5,"model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "endpoint stored as null", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":null,"model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "endpoint that is empty", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]},
+{"name": "endpoint on a private host", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https://10.0.0.8/score","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}},
+{"name": "endpoint that is opaque", "application": {"protection.decision_model":{"enabled":true,"provider":"generic_http","endpoint":"https:llm.example.com/v1","model":"small","block_threshold":0.9,"log_threshold":0.5,"timeout_ms":1500,"fail_mode":"open","trigger_mode":"suspicious_miss","require_suspicious":true,"enabled_hooks":["sql"],"uri_allowlist":[],"uri_excludelist":[]}}, "environment": {}, "skipped": ["application"]}
+]

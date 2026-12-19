@@ -3,7 +3,6 @@ package control_test
 import (
 	"encoding/json"
 	"errors"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -131,7 +130,7 @@ func TestDecisionModelInputIsNormalized(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return *fields.DecisionModel
+		return fields.DecisionModel.Over(control.DecisionModel{})
 	}
 	got := apply(map[string]any{
 		"endpoint": " https://scorer.example.com/v1 ", "model": " small ", "enabled_hooks": []string{"sql", "command"},
@@ -158,12 +157,10 @@ func TestDecisionModelInputIsNormalized(t *testing.T) {
 
 func TestSettingsLayerEnvironmentOverApplicationOverDefaults(t *testing.T) {
 	scope := control.SettingsScope{ApplicationID: "app", EnvironmentID: "env"}
-	model := control.DefaultDecisionModel()
-	model.Enabled = true
 	application := control.StoredSettings{Revision: 3, Fields: control.SettingsFields{
 		Hardening:     control.HardeningFields{Mode: ptr("enforce"), OutsideRequest: ptr("log")},
 		Allowlist:     control.AllowlistFields{Entries: &[]string{"/health"}},
-		DecisionModel: &model,
+		DecisionModel: &control.DecisionModelFields{Enabled: ptr(true)},
 	}}
 	environment := control.StoredSettings{Revision: 2, Fields: control.SettingsFields{
 		Hardening: control.HardeningFields{BlockReflectionAbuse: ptr(false), OutsideRequest: ptr("block")},
@@ -185,7 +182,7 @@ func TestSettingsLayerEnvironmentOverApplicationOverDefaults(t *testing.T) {
 	if env.Revision != "3.2" || !reflect.DeepEqual(env.Own, environment.Fields) {
 		t.Fatalf("expected the environment's own fields at revision 3.2, got %q %+v", env.Revision, env.Own)
 	}
-	if config := env.AgentConfig(); config.DecisionModel == nil || !config.DecisionModel.Enabled || config.Hardening != wantHardening {
+	if config := env.AgentConfig(); config.DecisionModel == nil || config.DecisionModel.Enabled == nil || !*config.DecisionModel.Enabled || config.Hardening != wantHardening {
 		t.Fatalf("expected the agents to receive the inherited decision model and hardening, got %+v", config)
 	}
 
@@ -253,28 +250,41 @@ func TestSettingsChangeAppliesAgainstTheCurrentRevisionOnly(t *testing.T) {
 	}
 }
 
-func TestStoredDecisionModelsAreReadLeniently(t *testing.T) {
-	got := control.StoredDecisionModel([]byte(`{"enabled":true,"provider":"jev","endpoint":"https://user:pass@api.example.com/v1?api_key=leak#frag",
-		"api_key":"legacy","api_key_configured":true,"timeout_ms":"slow","enabled_hooks":null,"cache_ttl_secs":5}`))
-	want := control.DefaultDecisionModel()
-	want.Enabled = true
-	want.Endpoint = "https://api.example.com/v1"
-	want.EnabledHooks = []string{}
+func TestStoredDecisionModelsAreReadMemberByMember(t *testing.T) {
+	got := control.ReadDecisionModelFields([]byte(`{"enabled":true,"provider":"jev","endpoint":null,
+		"api_key":"legacy","api_key_configured":true,"timeout_ms":"slow","enabled_hooks":["sql",1],"uri_allowlist":["/a"],"cache_ttl_secs":5}`))
+	want := control.DecisionModelFields{Enabled: ptr(true), Provider: ptr("jev"), URIAllowlist: &[]string{"/a"}}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expected %+v, got %+v", want, got)
+		t.Fatalf("expected only the well-typed members %+v, got %+v", want, got)
 	}
-	if plain := control.StoredDecisionModel([]byte(`{"endpoint":"http://127.0.0.1:8080/score"}`)); plain.Endpoint != "" {
-		t.Fatalf("expected a non-https endpoint to be dropped, got %q", plain.Endpoint)
+	if empty := control.ReadDecisionModelFields([]byte(`[]`)); !reflect.DeepEqual(empty, control.DecisionModelFields{}) {
+		t.Fatalf("expected a stored value that is not an object to set nothing, got %+v", empty)
 	}
-	encoded, err := json.Marshal(got)
+}
+
+// A stored model that sets only some members reaches agents as just those
+// members; the console reads it over the server defaults.
+func TestAPartialStoredDecisionModelReachesAgentsAsStored(t *testing.T) {
+	stored := control.StoredSettings{Revision: 1, Fields: control.SettingsFields{
+		DecisionModel: &control.DecisionModelFields{Enabled: ptr(false), TimeoutMs: ptr(2000), EnabledHooks: &[]string{}},
+	}}
+	view := control.ResolveSettings(control.SettingsScope{ApplicationID: "app"}, stored, control.StoredSettings{})
+	sent, err := json.Marshal(view.AgentConfig().DecisionModel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var members map[string]any
-	if err := json.Unmarshal(encoded, &members); err != nil {
-		t.Fatal(err)
+	if string(sent) != `{"enabled":false,"timeout_ms":2000,"enabled_hooks":[]}` {
+		t.Fatalf("expected exactly the stored members to be sent, got %s", sent)
 	}
-	if keys := slices.Sorted(maps.Keys(members)); len(keys) != 13 || slices.Contains(keys, "api_key") || slices.Contains(keys, "api_key_configured") {
-		t.Fatalf("expected exactly the 13 decision model members, got %v", keys)
+	shown := view.Effective.DecisionModel
+	if shown.Enabled || shown.TimeoutMs != 2000 || len(shown.EnabledHooks) != 0 || shown.Provider != control.DefaultDecisionModelProvider || shown.BlockThreshold != control.DefaultBlockThreshold {
+		t.Fatalf("expected the stored members over the defaults, got %+v", shown)
+	}
+	view.AgentConfig().DecisionModel.EnabledHooks = &[]string{"sql"}
+	if again := view.AgentConfig().DecisionModel; len(*again.EnabledHooks) != 0 {
+		t.Fatal("changing the agent config changed the settings it came from")
+	}
+	if view.Sources.DecisionModel != control.SourceApplication || !slices.Contains(view.Own.Names(), "decision_model") {
+		t.Fatalf("expected the application's model to be in effect, got %+v", view.Sources)
 	}
 }

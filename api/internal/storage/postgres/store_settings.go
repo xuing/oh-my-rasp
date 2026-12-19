@@ -193,7 +193,7 @@ func (r settingsRow) stored() control.StoredSettings {
 		fields.Allowlist.Entries = &entries
 	}
 	if r.decisionModel.Valid {
-		model := control.StoredDecisionModel([]byte(r.decisionModel.String))
+		model := control.ReadDecisionModelFields([]byte(r.decisionModel.String))
 		fields.DecisionModel = &model
 	}
 	stored.Revision = r.revision
