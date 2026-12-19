@@ -50,7 +50,12 @@ export function ThreatsPage() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const { app, environmentId } = useAppScope();
-  const canManage = useMe().can("events:manage");
+  const { can } = useMe();
+  const canManage = can("events:manage");
+  // The instance, policy and hook pickers read what events:read does not cover; without it a picker shows only to
+  // remove a filter that arrived in a link.
+  const canAgents = can("agents:read");
+  const canPolicies = can("policies:read");
   const range = search.range ?? "24h";
   const { from, reanchor } = useAnchoredRange(range === "custom" ? "all" : range);
   const filters = eventFilters(search, { applicationId: app.id, environmentId }, from);
@@ -91,10 +96,11 @@ export function ThreatsPage() {
   const agents = useQuery({
     ...listAgentsOptions({ query: { application_id: app.id, environment_id: environmentId, q: agentQuery || undefined, limit: 20 } }),
     placeholderData: keepPreviousData,
+    enabled: canAgents,
   });
-  const chosenAgent = useQuery({ ...getAgentOptions({ path: { agentID: search.agent ?? "" } }), enabled: Boolean(search.agent) });
-  const policies = useQuery(listPoliciesOptions());
-  const hooks = useQuery(listPolicyAlgorithmsOptions());
+  const chosenAgent = useQuery({ ...getAgentOptions({ path: { agentID: search.agent ?? "" } }), enabled: canAgents && Boolean(search.agent) });
+  const policies = useQuery({ ...listPoliciesOptions(), enabled: canPolicies });
+  const hooks = useQuery({ ...listPolicyAlgorithmsOptions(), enabled: canPolicies });
 
   const { selection, ids, clear, overflowed } = useSelection(rows, (event) => event.id, idListMax, filters);
   const settle = (message: string) => {
@@ -232,26 +238,32 @@ export function ThreatsPage() {
           selected={search.action ?? []}
           onChange={(next) => setSearch({ action: next.length ? next : undefined })}
         />
-        <PickFilter
-          label={t.threats.instance}
-          options={(agents.data?.items ?? []).map((agent) => ({ value: agent.id, label: agent.display_name }))}
-          value={search.agent}
-          chosenLabel={chosenAgent.data?.display_name}
-          onChange={(agent) => setSearch({ agent })}
-          onSearch={setAgentTerm}
-        />
-        <PickFilter
-          label={t.threats.policy}
-          options={(policies.data?.items ?? []).map((policy) => ({ value: policy.id, label: policy.name }))}
-          value={search.policy}
-          onChange={(policy) => setSearch({ policy })}
-        />
-        <PickFilter
-          label={t.threats.hook}
-          options={(hooks.data?.items ?? []).map((entry) => ({ value: entry.hook, label: entry.hook }))}
-          value={search.hook}
-          onChange={(hook) => setSearch({ hook })}
-        />
+        {canAgents || search.agent ? (
+          <PickFilter
+            label={t.threats.instance}
+            options={(agents.data?.items ?? []).map((agent) => ({ value: agent.id, label: agent.display_name }))}
+            value={search.agent}
+            chosenLabel={chosenAgent.data?.display_name}
+            onChange={(agent) => setSearch({ agent })}
+            onSearch={setAgentTerm}
+          />
+        ) : null}
+        {canPolicies || search.policy ? (
+          <PickFilter
+            label={t.threats.policy}
+            options={(policies.data?.items ?? []).map((policy) => ({ value: policy.id, label: policy.name }))}
+            value={search.policy}
+            onChange={(policy) => setSearch({ policy })}
+          />
+        ) : null}
+        {canPolicies || search.hook ? (
+          <PickFilter
+            label={t.threats.hook}
+            options={(hooks.data?.items ?? []).map((entry) => ({ value: entry.hook, label: entry.hook }))}
+            value={search.hook}
+            onChange={(hook) => setSearch({ hook })}
+          />
+        ) : null}
         <Select
           aria-label={t.time.range}
           className="h-8 w-auto"

@@ -99,20 +99,19 @@ export function PickFilter({
 }) {
   const { t, fmt } = useI18n();
   const [open, setOpen] = useState(false);
+  // Every way of closing forgets the search term, so the picker reopens on the full list, not the last search's.
+  const toggle = (next: boolean) => {
+    setOpen(next);
+    if (!next) onSearch?.("");
+  };
   const pick = (next: string | undefined) => {
-    setOpen(false);
+    toggle(false);
     onChange(next);
   };
   const summary = value === undefined ? null : (options.find((option) => option.value === value)?.label ?? chosenLabel ?? value);
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) onSearch?.("");
-      }}
-    >
+    <Popover open={open} onOpenChange={toggle}>
       <PopoverTrigger asChild>
         <Button className={cn("border-dashed", value !== undefined && "border-solid border-accent/50 bg-accent-soft/40")}>
           {label}

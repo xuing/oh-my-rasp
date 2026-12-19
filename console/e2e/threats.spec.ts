@@ -1,4 +1,5 @@
-import { zExportEventCaseResponse } from "../src/api/gen/zod.gen";
+import type { AgentList } from "../src/api/gen/types.gen";
+import { zExportEventCaseResponse, zListAgentsResponse } from "../src/api/gen/zod.gen";
 import { contract, expect, t, test } from "./fixtures";
 
 test("an attack opens from the keyboard, shows what the agent reported, and closes back to its row", async ({ page, seed }) => {
@@ -78,13 +79,30 @@ test("a selection belongs to its filter: clearing the filter does not bring a hi
 });
 
 test("an instance filter is picked by name, kept in the URL, and the list says how much of the match it shows", async ({ page, seed }) => {
+  // Unsearched, the instance list also holds a copy of the seeded instance under another name, so the picker shows
+  // whether it was reopened on the full list or on the last search's results.
+  const ghostName = `${seed.tag} unsearched`;
+  await page.route(/\/api\/v1\/agents\?/, async (route) => {
+    const response = await route.fetch();
+    const list = (await response.json()) as AgentList;
+    const [first] = list.items;
+    const searched = new URL(route.request().url()).searchParams.has("q");
+    const items = !searched && first ? [...list.items, { ...first, id: `${first.id}-unsearched`, display_name: ghostName }] : list.items;
+    await route.fulfill({ response, json: contract(zListAgentsResponse, { items, total: items.length }) });
+  });
   await page.goto(`/apps/${seed.application.id}/threats`);
-  await page.getByRole("button", { name: t.threats.instance }).click();
+  const picker = page.getByRole("button", { name: new RegExp(`^${t.threats.instance}`) });
+  await picker.click();
   await page.getByPlaceholder(t.threats.instance).fill(seed.agent.hostname);
+  await expect(page.getByRole("option", { name: ghostName })).toHaveCount(0);
   await page.getByRole("option", { name: seed.agent.hostname }).click();
   await expect(page).toHaveURL(new RegExp(`[?&]agent=${seed.agent.id}`));
   await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
   await expect(page.getByText(new RegExp(`^${t.threats.loadedOf("\\d+", "\\d+")}$`))).toBeVisible();
+  await picker.click();
+  await expect(page.getByPlaceholder(t.threats.instance)).toHaveValue("");
+  await expect(page.getByRole("option", { name: ghostName })).toBeVisible();
+  await page.keyboard.press("Escape");
 
   await page.reload();
   await expect(page.getByRole("button", { name: new RegExp(`^${t.threats.instance}`) })).toContainText(seed.agent.hostname);
@@ -138,4 +156,34 @@ test("a case name the importer cannot file is refused beside the field, before a
   expect(sent).toEqual([]);
   await name.fill("not_a_slug_now");
   await expect(name).not.toHaveAttribute("aria-invalid", "true");
+});
+
+test("a caller who may read events but not instances or policies gets no picker that would be refused, yet can remove a linked filter", async ({
+  page,
+  seed,
+}) => {
+  // No built-in role reads events without instances, so the capabilities are narrowed where the console learns them.
+  await page.route(/\/api\/v1\/me$/, async (route) => {
+    const response = await route.fetch();
+    const me = await response.json();
+    me.capabilities = me.capabilities.filter((capability: string) => capability !== "agents:read" && capability !== "policies:read");
+    await route.fulfill({ response, json: me });
+  });
+  const refused: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/v1/agents") || path.startsWith("/api/v1/policies")) refused.push(path);
+  });
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
+  for (const label of [t.threats.instance, t.threats.policy, t.threats.hook])
+    await expect(page.getByRole("button", { name: new RegExp(`^${label}`) })).toHaveCount(0);
+
+  await page.goto(`/apps/${seed.application.id}/threats?agent=${seed.agent.id}`);
+  const linked = page.getByRole("button", { name: new RegExp(`^${t.threats.instance}`) });
+  await linked.click();
+  await page.getByRole("option", { name: t.common.removeFilter(t.threats.instance) }).click();
+  await expect(page).not.toHaveURL(/[?&]agent=/);
+  await expect(linked).toHaveCount(0);
+  expect(refused).toEqual([]);
 });
