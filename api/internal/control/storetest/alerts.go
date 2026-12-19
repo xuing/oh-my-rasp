@@ -65,6 +65,7 @@ var AlertScenarios = map[string]func(*testing.T, AlertHarness){
 	"the last delivery shows only what the caller sees":         AlertLastDeliveryShowsOnlyWhatTheCallerMaySee,
 	"an ingest after its application's delete queues nothing":   AlertIngestAfterItsApplicationWasDeletedQueuesNothing,
 	"a send claimed before its application's delete is refused": AlertSendClaimedBeforeItsApplicationWasDeletedIsRefused,
+	"cleaning one application keeps another's deliveries":       AlertCleanupOfOneApplicationKeepsAnothersDeliveries,
 
 	"dispatch refuses what cancellation took":                        AlertDispatchRefusesWhatCancellationTook,
 	"a claim holds until its lease runs out":                         AlertClaimHoldsUntilItsLeaseRunsOut,
@@ -687,6 +688,37 @@ func AlertSendClaimedBeforeItsApplicationWasDeletedIsRefused(t *testing.T, h Ale
 		if err := store.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
 			t.Fatalf("the %s rule's delivery of a deleted application must not be sent, got %v", rules[i].Name, err)
 		}
+	}
+}
+
+// AlertCleanupOfOneApplicationKeepsAnothersDeliveries checks maintenance
+// cleanup limited to one application: cleaning its deliveries leaves another
+// application's alone, and cleaning only its events takes the deliveries of
+// those events with them, as removing an event always does.
+func AlertCleanupOfOneApplicationKeepsAnothersDeliveries(t *testing.T, h AlertHarness) {
+	t.Helper()
+	store, actorID := h.Store, h.Actor
+	a, b := newAlertFixture(t, h), newAlertFixture(t, h)
+	a.rule("", "Everywhere", "true")
+	a.fire("high")
+	b.fire("high")
+	cleanup := func(request control.MaintenanceCleanupRequest) map[string]int {
+		t.Helper()
+		request.ApplicationID, request.Before, request.Confirmation = a.app.ID, time.Now().Add(time.Hour), "CLEAR_OPERATIONAL_DATA"
+		report, err := store.MaintenanceCleanup(t.Context(), actorID, request)
+		if err != nil {
+			t.Fatalf("cleanup: %v", err)
+		}
+		return report.Counts
+	}
+	stored := func() [2]int { return [2]int{h.StoredDeliveries(t, a.app.ID), h.StoredDeliveries(t, b.app.ID)} }
+
+	if counts := cleanup(control.MaintenanceCleanupRequest{IncludeAlertDeliveries: true}); counts["alert_deliveries"] != 1 || stored() != [2]int{0, 1} {
+		t.Fatalf("cleaning application a's deliveries removes its one and keeps b's: counted %d, stored a and b %v", counts["alert_deliveries"], stored())
+	}
+	a.fire("high")
+	if counts := cleanup(control.MaintenanceCleanupRequest{IncludeEvents: true}); counts["events"] != 2 || stored() != [2]int{0, 1} {
+		t.Fatalf("cleaning application a's events removes both and the delivery of the second, and keeps b's: counted %d, stored a and b %v", counts["events"], stored())
 	}
 }
 

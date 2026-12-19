@@ -191,13 +191,31 @@ func (s *MemoryStore) MaintenanceCleanup(_ context.Context, actorID string, requ
 			"clickhouse_rollups":       0,
 		},
 	}
+	if request.IncludeAlertDeliveries {
+		for id, delivery := range s.alertDeliveries {
+			if delivery.CreatedAt.Before(request.Before) && cleanupApplicationMatches(request.ApplicationID, delivery.ApplicationID) {
+				report.Counts["alert_deliveries"]++
+				if !request.DryRun {
+					delete(s.alertDeliveries, id)
+				}
+			}
+		}
+	}
 	if request.IncludeEvents {
+		removed := map[string]bool{}
 		for id, event := range s.events {
 			if event.OccurredAt.Before(request.Before) && cleanupApplicationMatches(request.ApplicationID, event.ApplicationID) {
 				report.Counts["events"]++
 				if !request.DryRun {
 					delete(s.events, id)
+					removed[id] = true
 				}
+			}
+		}
+		// An event's deliveries go with it, uncounted, as Postgres cascades them.
+		for id, delivery := range s.alertDeliveries {
+			if removed[delivery.EventID] {
+				delete(s.alertDeliveries, id)
 			}
 		}
 	}
@@ -217,16 +235,6 @@ func (s *MemoryStore) MaintenanceCleanup(_ context.Context, actorID string, requ
 				report.Counts["baseline_findings"]++
 				if !request.DryRun {
 					delete(s.baselineFindings, id)
-				}
-			}
-		}
-	}
-	if request.IncludeAlertDeliveries {
-		for id, delivery := range s.alertDeliveries {
-			if delivery.CreatedAt.Before(request.Before) {
-				report.Counts["alert_deliveries"]++
-				if !request.DryRun {
-					delete(s.alertDeliveries, id)
 				}
 			}
 		}
