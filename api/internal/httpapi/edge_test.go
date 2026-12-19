@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -363,7 +364,7 @@ func TestSignInThrottleCountsTheAccountSignInChecks(t *testing.T) {
 
 // A body sent slower than bodyReadTimeout allows is cut off: the server
 // answers that it could not read it, without waiting on the client, and
-// gives back the body's share of inFlightBodyBytes.
+// gives back its room among the bodies held.
 func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 	defer func(timeout time.Duration) { bodyReadTimeout = timeout }(bodyReadTimeout)
 	bodyReadTimeout = 200 * time.Millisecond
@@ -397,7 +398,7 @@ func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 		t.Fatalf("expected the body cut off near its %v deadline, took %v", bodyReadTimeout, elapsed)
 	}
 	if !holdsNoBodies(server) {
-		t.Fatal("expected the trickling body's share of inFlightBodyBytes given back")
+		t.Fatal("expected the trickling body's room given back")
 	}
 }
 
@@ -408,12 +409,12 @@ const (
 )
 
 // holdsNoBodies reports whether the whole admission pool is free: every
-// request the server admitted has given its share back.
+// request the server admitted has given its room back.
 func holdsNoBodies(s *Server) bool {
-	if !s.bodies.TryAcquire(admissionPool) {
+	if !s.bodies.room.TryAcquire(admissionPool) {
 		return false
 	}
-	s.bodies.Release(admissionPool)
+	s.bodies.room.Release(admissionPool)
 	return true
 }
 
@@ -481,7 +482,7 @@ func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 		return rec
 	}
 	held := int64(admissionPool - len(credentials) - admissionCharge)
-	if !server.bodies.TryAcquire(held) {
+	if !server.bodies.room.TryAcquire(held) {
 		t.Fatal("expected the server to hold no bodies")
 	}
 	if rec := signIn(false); rec.Code != http.StatusOK {
@@ -492,15 +493,15 @@ func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 	if got := rec.Header().Get("Retry-After"); got != "1" {
 		t.Fatalf("expected Retry-After 1, got %q", got)
 	}
-	server.bodies.Release(held)
+	server.bodies.room.Release(held)
 	held = admissionPool - (8<<10 + admissionCharge)
-	if !server.bodies.TryAcquire(held) {
+	if !server.bodies.room.TryAcquire(held) {
 		t.Fatal("expected the server to hold no bodies")
 	}
 	if rec := signIn(true); rec.Code != http.StatusOK {
 		t.Fatalf("expected a chunked body read once there is room for its budget, got %d: %s", rec.Code, rec.Body.String())
 	}
-	server.bodies.Release(held)
+	server.bodies.room.Release(held)
 }
 
 // gatedBody sends nothing until open is closed, then text. reading is
@@ -528,11 +529,34 @@ func (b *gatedBody) Read(p []byte) (int, error) {
 // once, as a rate limit. A waiter that gives up leaves its place, and a
 // body over its budget or not declared JSON is refused without waiting.
 // Every request admitted gives its room back, and every waiter is served.
+// /metrics reports each: what is held and waiting, the most of either, and
+// the requests admitted and refused.
 func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 	defer func(wait time.Duration) { bodyAdmissionWait = wait }(bodyAdmissionWait)
 	bodyAdmissionWait = time.Minute
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testMemoryStore(time.Now), discardLogger()).WithMetricsToken("scrape-secret")
 	handler := server.Routes()
+	admission := func(want map[string]float64) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+		request.Header.Set("Authorization", "Bearer scrape-secret")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, request)
+		got := map[string]float64{}
+		for _, line := range strings.Split(rec.Body.String(), "\n") {
+			if series, value, ok := strings.Cut(line, " "); ok && strings.HasPrefix(series, "ohmyrasp_request_bodies_") {
+				number, err := strconv.ParseFloat(value, 64)
+				if err != nil {
+					t.Fatalf("/metrics: %s: %v", line, err)
+				}
+				got[series] = number
+			}
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("expected /metrics to report the admission as %v, got %v", want, got)
+		}
+	}
+	held := int64(511 * (2 + 32<<10))
 	open := make(chan struct{})
 	post := func(ctx context.Context, contentType string, length int64, body io.Reader) <-chan *httptest.ResponseRecorder {
 		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/auth/login", body)
@@ -548,9 +572,9 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 	}
 	waiting := func(n int) {
 		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); len(server.bodyWaiters) != n; time.Sleep(time.Millisecond) {
+		for deadline := time.Now().Add(10 * time.Second); len(server.bodies.waiters) != n; time.Sleep(time.Millisecond) {
 			if time.Now().After(deadline) {
-				t.Fatalf("expected %d requests waiting, found %d", n, len(server.bodyWaiters))
+				t.Fatalf("expected %d requests waiting, found %d", n, len(server.bodies.waiters))
 			}
 		}
 	}
@@ -586,6 +610,18 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 	if got := rec.Header().Get("Retry-After"); got != "1" {
 		t.Fatalf("expected Retry-After 1, got %q", got)
 	}
+	admission(map[string]float64{
+		"ohmyrasp_request_bodies_room_bytes":                     16 << 20,
+		"ohmyrasp_request_bodies_held":                           511,
+		"ohmyrasp_request_bodies_held_bytes":                     float64(held),
+		"ohmyrasp_request_bodies_waiting":                        512,
+		"ohmyrasp_request_bodies_held_max":                       511,
+		"ohmyrasp_request_bodies_held_bytes_max":                 float64(held),
+		"ohmyrasp_request_bodies_waiting_max":                    512,
+		"ohmyrasp_request_bodies_admitted_total":                 511,
+		`ohmyrasp_request_bodies_refused_total{reason="full"}`:   1,
+		`ohmyrasp_request_bodies_refused_total{reason="waited"}`: 0,
+	})
 	rec = promptly(post(t.Context(), "application/json", 8<<10+1, newGatedBody(`{}`, open)))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"batch_too_large"`) {
 		t.Fatalf("expected a body over its budget refused without waiting, got %d: %s", rec.Code, rec.Body.String())
@@ -614,9 +650,21 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 			t.Fatalf("expected every request held or waiting served, its empty sign-in refused, got %d: %s", rec.Code, rec.Body.String())
 		}
 	}
-	if !holdsNoBodies(server) || len(server.bodyWaiters) != 0 {
+	if !holdsNoBodies(server) || len(server.bodies.waiters) != 0 {
 		t.Fatal("expected every request's room given back and none waiting")
 	}
+	admission(map[string]float64{
+		"ohmyrasp_request_bodies_room_bytes":                     16 << 20,
+		"ohmyrasp_request_bodies_held":                           0,
+		"ohmyrasp_request_bodies_held_bytes":                     0,
+		"ohmyrasp_request_bodies_waiting":                        0,
+		"ohmyrasp_request_bodies_held_max":                       511,
+		"ohmyrasp_request_bodies_held_bytes_max":                 float64(held),
+		"ohmyrasp_request_bodies_waiting_max":                    512,
+		"ohmyrasp_request_bodies_admitted_total":                 float64(len(served)),
+		`ohmyrasp_request_bodies_refused_total{reason="full"}`:   1,
+		`ohmyrasp_request_bodies_refused_total{reason="waited"}`: 1,
+	})
 }
 
 // A refusal lists the failing members up to the bounds the contract

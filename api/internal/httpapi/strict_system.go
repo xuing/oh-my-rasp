@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *strictServer) GetHealth(context.Context, generated.GetHealthRequestObject) (generated.GetHealthResponseObject, error) {
@@ -34,9 +36,15 @@ func (s *strictServer) GetReadiness(ctx context.Context, _ generated.GetReadines
 
 // GetMetrics renders the Prometheus exposition for the scope the edge
 // authorized, from a short-lived cache so repeated scrapes do not rerun the
-// store queries.
+// store queries. An unscoped scrape also reads the request body admission,
+// the process's own, afresh: a cached reading of it would be stale.
 func (s *strictServer) GetMetrics(ctx context.Context, _ generated.GetMetricsRequestObject) (generated.GetMetricsResponseObject, error) {
-	return prometheusText(s.server.metrics.renderCached(ctx, s.server.store, s.server.clock, s.server.metricsCacheTTL)), nil
+	var b strings.Builder
+	b.WriteString(s.server.metrics.renderCached(ctx, s.server.store, s.server.clock, s.server.metricsCacheTTL))
+	if tenancy.FromContext(ctx) == nil {
+		s.server.bodies.writeMetrics(&b)
+	}
+	return prometheusText(b.String()), nil
 }
 
 // prometheusText is the Prometheus text exposition, a body the contract

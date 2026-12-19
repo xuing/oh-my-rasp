@@ -25,36 +25,10 @@ import (
 
 // bodyReadTimeout bounds how long a request may take to send its body, so a
 // client that trickles one cannot hold its share of inFlightBodyBytes, and a
-// connection, for longer. bodyAdmissionWait is how long a request waits for
-// that share. Tests change both.
-var (
-	bodyReadTimeout   = 30 * time.Second
-	bodyAdmissionWait = 5 * time.Second
-)
+// connection, for longer. Tests change it.
+var bodyReadTimeout = 30 * time.Second
 
 const (
-	// inFlightBodyBytes bounds the requests with a body the server holds at
-	// once: each body counted at its declared length or, chunked, at its
-	// operation's whole budget, and each request at requestOverhead more.
-	// Holding and parsing a body costs a small multiple of its size (the
-	// bytes, the decoder's copy, the parsed values), so peak memory for
-	// bodies stays a small multiple of this; the measurements are in the
-	// commit that set it. A request that waits bodyAdmissionWait for room,
-	// or finds maxBodyWaiters already waiting, is answered 429, as a rate
-	// limit would.
-	inFlightBodyBytes = 16 << 20
-	// requestOverhead is what holding a request costs apart from its body.
-	// A request held reading its body measured 24 KiB: 16 KiB of heap (the
-	// connection's read and write buffers, the request with its header
-	// map, URL, context and deadline timer) and 8.5 KiB of goroutine stack.
-	// Parsing its body and the principal it authenticated as add to that,
-	// so a request is charged 32 KiB, and a body of two bytes costs what a
-	// request costs.
-	requestOverhead = 32 << 10
-	// maxBodyWaiters bounds the requests waiting for room. A waiter holds
-	// its request but no body, so the waiters hold at most what as many
-	// requests admitted with empty bodies would.
-	maxBodyWaiters = inFlightBodyBytes / requestOverhead
 	// maxReportedFields and maxReportedPointerBytes bound the failures one
 	// refusal lists, and the pointer text that names them: a body within its
 	// budget can still break the contract at every value, and its member
@@ -140,11 +114,6 @@ var errBindingFallback = errors.New("the binder could not bind a validated docum
 
 // errNotJSONMediaType is a body not declared application/json.
 var errNotJSONMediaType = errors.New("the request body is not declared application/json")
-
-// errBodiesBusy is a request that found no room among the bodies the server
-// holds (inFlightBodyBytes) within bodyAdmissionWait, or found
-// maxBodyWaiters already waiting for it.
-var errBodiesBusy = errors.New("the server is holding as many request bodies as it takes")
 
 // canonicalInputs makes the rest of a request canonical once, after its
 // caller is authenticated, so every later reader sees the same request. A
@@ -532,55 +501,6 @@ func (d *document) ValidatedValue() any { return d.value }
 func requestDocument(r *http.Request) any {
 	if body, ok := r.Body.(*document); ok {
 		return body.value
-	}
-	return nil
-}
-
-// holdBody serves r holding room among the requests with a body the server
-// holds (inFlightBodyBytes) for r's body and request: its declared length
-// or, chunked, its operation's whole budget, and requestOverhead. The room
-// is given back when serve returns, or panics. Only a body declared JSON
-// and within its budget waits for room, as one of at most maxBodyWaiters,
-// for at most bodyAdmissionWait.
-func (s *Server) holdBody(r *http.Request, budget bodyBudget, serve func()) error {
-	// A body is read only as the JSON it is declared to be, declared once;
-	// a request without one (no length declared, or none) needs no
-	// declaration.
-	if declared := r.Header.Values("Content-Type"); r.ContentLength != 0 && (len(declared) != 1 || !declaresJSON(declared[0])) {
-		return errNotJSONMediaType
-	}
-	if r.ContentLength > budget.bytes {
-		return errTooManyBytes
-	}
-	weight := budget.bytes
-	if r.ContentLength >= 0 {
-		weight = r.ContentLength
-	}
-	weight += requestOverhead
-	if !s.bodies.TryAcquire(weight) {
-		if err := s.waitForRoom(r.Context(), weight); err != nil {
-			return err
-		}
-	}
-	defer s.bodies.Release(weight)
-	serve()
-	return nil
-}
-
-// waitForRoom takes weight of the room among the bodies held once it is
-// free, unless maxBodyWaiters are waiting already or it is not free within
-// bodyAdmissionWait.
-func (s *Server) waitForRoom(ctx context.Context, weight int64) error {
-	select {
-	case s.bodyWaiters <- struct{}{}:
-		defer func() { <-s.bodyWaiters }()
-	default:
-		return errBodiesBusy
-	}
-	ctx, cancel := context.WithTimeout(ctx, bodyAdmissionWait)
-	defer cancel()
-	if err := s.bodies.Acquire(ctx, weight); err != nil {
-		return errBodiesBusy
 	}
 	return nil
 }

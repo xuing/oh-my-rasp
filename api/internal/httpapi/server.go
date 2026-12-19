@@ -23,7 +23,6 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
-	"golang.org/x/sync/semaphore"
 )
 
 type Server struct {
@@ -38,11 +37,7 @@ type Server struct {
 	metricsToken    string
 	metricsCacheTTL time.Duration
 	loginThrottle   *loginThrottle
-	// bodies counts the requests with a body held at once, each by its body
-	// and requestOverhead, against inFlightBodyBytes. bodyWaiters holds a
-	// place for each request waiting for room, up to maxBodyWaiters.
-	bodies      *semaphore.Weighted
-	bodyWaiters chan struct{}
+	bodies          *bodyAdmission
 }
 
 type RateLimiter interface {
@@ -60,8 +55,7 @@ func NewServer(store control.Store, logger *slog.Logger) *Server {
 		now:             time.Now,
 		metricsCacheTTL: 10 * time.Second,
 		loginThrottle:   newLoginThrottle(defaultLoginMaxFailures, defaultLoginLockout),
-		bodies:          semaphore.NewWeighted(inFlightBodyBytes),
-		bodyWaiters:     make(chan struct{}, maxBodyWaiters),
+		bodies:          newBodyAdmission(),
 	}
 }
 
