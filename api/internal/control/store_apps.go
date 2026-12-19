@@ -38,7 +38,6 @@ func (s *MemoryStore) CreateApplication(_ context.Context, actorID string, input
 	input.CreatedAt = s.now()
 	input.EnvironmentIDs = []string{}
 	s.applications[input.ID] = input
-	s.seedApplicationSettings(input.ID, "", input.CreatedAt)
 	s.audit(actorID, "application.create", input.ID, map[string]any{"name": input.Name})
 	return input, nil
 }
@@ -88,11 +87,7 @@ func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID
 			delete(s.baselineFindings, id)
 		}
 	}
-	for id, setting := range s.applicationSettings {
-		if setting.ApplicationID == appID {
-			delete(s.applicationSettings, id)
-		}
-	}
+	s.deleteApplicationSettingsLocked(appID)
 	for id, rule := range s.alertRules {
 		if rule.ApplicationID == appID {
 			delete(s.alertRules, id)

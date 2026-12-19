@@ -35,3 +35,8 @@ func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.AccountEmailsHoldNoControlCharacters(t, store, adminID)
 }
+
+func TestPostgresStoreLayersScopeSettings(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ScopeSettingsLayering(t, store, adminID)
+}

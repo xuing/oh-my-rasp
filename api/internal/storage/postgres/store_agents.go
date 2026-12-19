@@ -340,7 +340,6 @@ func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.Pol
 		policy, epoch, found, err := s.agentPolicyCache.GetAgentPolicy(ctx, agentID)
 		if err == nil {
 			if found && policy.Config != nil {
-				sanitizeCachedPolicy(&policy)
 				return policy, nil
 			}
 			cacheEpoch = epoch

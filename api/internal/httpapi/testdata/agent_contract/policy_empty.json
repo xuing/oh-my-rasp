@@ -2,18 +2,12 @@
   "body": {
     "canary_percent": 0,
     "config": {
-      "alert_delivery": {
-        "interval_seconds": 300
-      },
+      "alert_delivery": {},
       "allowlist": {
         "enabled": false,
-        "entries": [],
-        "mode": "monitor"
+        "entries": []
       },
-      "dependency_vulnerability_policy": {
-        "block_known_exploited": true,
-        "fail_on_severity": "critical"
-      },
+      "dependency_vulnerability_policy": {},
       "hardening": {
         "block_process_execution": true,
         "block_reflection_abuse": true,

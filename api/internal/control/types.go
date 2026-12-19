@@ -313,27 +313,6 @@ type SystemSetting struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 }
 
-type ApplicationSetting struct {
-	ApplicationID string         `json:"application_id"`
-	EnvironmentID string         `json:"environment_id,omitempty"`
-	Key           string         `json:"key"`
-	Value         map[string]any `json:"value"`
-	// Inherited names the members of Value an environment's setting takes from the application's
-	// instead of its own row. It is read-only metadata for the console: it is never stored, and
-	// ApplicationConfig (what the hosts download) carries Value alone.
-	Inherited []string  `json:"inherited,omitempty"`
-	UpdatedBy string    `json:"updated_by,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-type ApplicationConfig struct {
-	Allowlist                     map[string]any `json:"allowlist"`
-	Hardening                     map[string]any `json:"hardening"`
-	DecisionModel                 map[string]any `json:"decision_model,omitempty"`
-	AlertDelivery                 map[string]any `json:"alert_delivery"`
-	DependencyVulnerabilityPolicy map[string]any `json:"dependency_vulnerability_policy"`
-}
-
 type MaintenanceCleanupRequest struct {
 	ApplicationID           string    `json:"application_id,omitempty"`
 	Before                  time.Time `json:"before"`

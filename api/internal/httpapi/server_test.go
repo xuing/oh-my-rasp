@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -492,78 +491,6 @@ func TestSingleEventIngestQueuesAlertDeliveriesWithoutAuditing(t *testing.T) {
 	}
 }
 
-func TestHardeningOutsideRequestTravelsInTheAgentPolicy(t *testing.T) {
-	client := newTestClient(t)
-	appAuth := defaultAppHeaders()
-	agentID := client.registerAgent(t, appAuth, "env_default", "scheduler-1")
-	outsideRequest := func() any {
-		t.Helper()
-		pulled := client.requestWithHeaders(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", appAuth, nil)
-		return objectValue(t, objectValue(t, pulled, "config"), "hardening")["outside_request"]
-	}
-	save := func(envID string, value map[string]any) control.ApplicationSetting {
-		t.Helper()
-		setting, err := client.saveHardening(t, envID, value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return setting
-	}
-
-	if got := outsideRequest(); got != "block" {
-		t.Fatalf("expected the default outside_request block, got %#v", got)
-	}
-
-	updated := save("", map[string]any{"mode": "monitor", "block_reflection_abuse": true, "block_process_execution": true, "outside_request": " LOG "})
-	if got := updated.Value["outside_request"]; got != "log" {
-		t.Fatalf("expected outside_request stored as log, got %#v", updated)
-	}
-	if got := outsideRequest(); got != "log" {
-		t.Fatalf("expected the agent policy to carry outside_request log, got %#v", got)
-	}
-
-	// An environment row without the member inherits the application's value instead of meaning block.
-	save("env_default", map[string]any{"mode": "enforce"})
-	if got := outsideRequest(); got != "log" {
-		t.Fatalf("expected the environment to inherit outside_request log, got %#v", got)
-	}
-
-	// An environment's own setting wins over the application's.
-	save("env_default", map[string]any{"mode": "monitor", "outside_request": "block"})
-	if got := outsideRequest(); got != "block" {
-		t.Fatalf("expected the environment's outside_request block, got %#v", got)
-	}
-
-	// Null removes the member: the environment inherits again; the application takes the default.
-	cleared := save("env_default", map[string]any{"mode": "monitor", "outside_request": nil})
-	if _, stored := cleared.Value["outside_request"]; stored {
-		t.Fatalf("expected null to remove the stored member, got %#v", cleared)
-	}
-	if got := outsideRequest(); got != "log" {
-		t.Fatalf("expected a cleared environment member to inherit the application's log, got %#v", got)
-	}
-	save("", map[string]any{"mode": "monitor", "outside_request": nil})
-	if got := outsideRequest(); got != "block" {
-		t.Fatalf("expected the default block once both are cleared, got %#v", got)
-	}
-
-	// The agents' grammar: characters up to U+0020 around the word are ignored, nothing else is.
-	if accepted := save("", map[string]any{"mode": "monitor", "outside_request": "\tLoG\u0001"}); accepted.Value["outside_request"] != "log" {
-		t.Fatalf("expected padding up to U+0020 to be ignored, got %#v", accepted)
-	}
-
-	// The Kelvin sign lowercases to k in Java, Rust and Go alike: the four readers agree on it.
-	if kelvin := save("", map[string]any{"mode": "monitor", "outside_request": "BLOC\u212a"}); kelvin.Value["outside_request"] != "block" {
-		t.Fatalf("expected the Kelvin sign to read as k, got %#v", kelvin)
-	}
-
-	for _, bad := range []any{"sometimes", true, 1, "\u00a0log", "log\u2003", "lo\u0261"} {
-		if _, err := client.saveHardening(t, "", map[string]any{"mode": "monitor", "outside_request": bad}); !errors.Is(err, control.ErrInvalid) {
-			t.Fatalf("expected outside_request %#v to be refused as invalid, got %v", bad, err)
-		}
-	}
-}
-
 type testClient struct {
 	handler http.Handler
 	// store sets up and reads back state for operations the contract serves
@@ -798,16 +725,6 @@ func (c *testClient) hasAuditAction(t *testing.T, action string) bool {
 	return false
 }
 
-func (c *testClient) saveHardening(t *testing.T, envID string, value map[string]any) (control.ApplicationSetting, error) {
-	t.Helper()
-	return c.store.UpsertApplicationSetting(t.Context(), testAdminID, control.ApplicationSetting{
-		ApplicationID: "app_default",
-		EnvironmentID: envID,
-		Key:           "protection.hardening",
-		Value:         value,
-	})
-}
-
 func stringValue(t *testing.T, value map[string]any, key string) string {
 	t.Helper()
 	raw, ok := value[key].(string)
@@ -852,71 +769,4 @@ func containsAlgorithmCatalogItem(items []any, hook string, algorithm string) bo
 		}
 	}
 	return false
-}
-
-func TestHardeningSettingsReportInheritedOutsideRequest(t *testing.T) {
-	client := newTestClient(t)
-	appAuth := defaultAppHeaders()
-	agentID := client.registerAgent(t, appAuth, "env_default", "scheduler-2")
-	save := func(envID string, value map[string]any) {
-		t.Helper()
-		if _, err := client.saveHardening(t, envID, value); err != nil {
-			t.Fatal(err)
-		}
-	}
-	environmentSetting := func() control.ApplicationSetting {
-		t.Helper()
-		settings, err := client.store.ListApplicationSettings(t.Context(), "app_default", "env_default")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, setting := range settings {
-			if setting.Key == "protection.hardening" {
-				return setting
-			}
-		}
-		t.Fatal("no protection.hardening setting")
-		return control.ApplicationSetting{}
-	}
-	check := func(label string, want string, inherited bool) {
-		t.Helper()
-		setting := environmentSetting()
-		if got := setting.Value["outside_request"]; got != want {
-			t.Fatalf("%s: expected outside_request %q, got %#v", label, want, setting)
-		}
-		if marked := len(setting.Inherited) == 1 && setting.Inherited[0] == "outside_request"; inherited != marked {
-			t.Fatalf("%s: expected inherited=%v, got %#v", label, inherited, setting.Inherited)
-		}
-		if !inherited && setting.Inherited != nil {
-			t.Fatalf("%s: expected no inherited member, got %#v", label, setting.Inherited)
-		}
-		pulled := client.requestWithHeaders(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", appAuth, nil)
-		hardening := objectValue(t, objectValue(t, pulled, "config"), "hardening")
-		if hardening["outside_request"] != want {
-			t.Fatalf("%s: expected the agent policy to carry %q, got %#v", label, want, hardening)
-		}
-		if _, leaked := hardening["inherited"]; leaked {
-			t.Fatalf("%s: the inherited marker reached the agent policy: %#v", label, hardening)
-		}
-		if _, leaked := pulled["inherited"]; leaked {
-			t.Fatalf("%s: the inherited marker reached the agent policy: %#v", label, pulled)
-		}
-	}
-
-	check("environment without a row", "block", true)
-	save("", map[string]any{"mode": "monitor", "outside_request": "log"})
-	check("application log", "log", true)
-	// The fixed console sends null for an inherited member; older clients omitted it. Both inherit.
-	save("env_default", map[string]any{"mode": "enforce", "block_reflection_abuse": false, "outside_request": nil})
-	check("saved another member with null", "log", true)
-	save("env_default", map[string]any{"mode": "enforce"})
-	check("saved another member without the member", "log", true)
-	save("", map[string]any{"mode": "monitor", "outside_request": "block"})
-	check("application switched to block", "block", true)
-	save("env_default", map[string]any{"mode": "enforce", "outside_request": "log"})
-	check("explicit environment value", "log", false)
-	save("", map[string]any{"mode": "monitor", "outside_request": "block"})
-	check("explicit value after an application save", "log", false)
-	save("env_default", map[string]any{"mode": "enforce", "outside_request": nil})
-	check("null after explicit", "block", true)
 }

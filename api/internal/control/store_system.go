@@ -8,12 +8,6 @@ import (
 	"time"
 )
 
-func (s *MemoryStore) seedApplicationSettings(appID string, environmentID string, updatedAt time.Time) {
-	for _, setting := range DefaultApplicationSettings(appID, environmentID, updatedAt) {
-		s.applicationSettings[applicationSettingMapKey(setting.ApplicationID, setting.EnvironmentID, setting.Key)] = setting
-	}
-}
-
 func (s *MemoryStore) ListSystemSettings(_ context.Context) ([]SystemSetting, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -41,133 +35,6 @@ func (s *MemoryStore) UpsertSystemSetting(_ context.Context, actorID string, set
 	s.settings[key] = setting
 	s.audit(actorID, "system_settings.upsert", key, map[string]any{"key": key})
 	return setting, nil
-}
-
-func (s *MemoryStore) ListApplicationSettings(_ context.Context, appID string, environmentID string) ([]ApplicationSetting, error) {
-	appID = strings.TrimSpace(appID)
-	environmentID = strings.TrimSpace(environmentID)
-	if appID == "" {
-		return nil, fmt.Errorf("%w: application id is required", ErrInvalid)
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if _, ok := s.applications[appID]; !ok {
-		return nil, ErrNotFound
-	}
-	if environmentID != "" {
-		env, ok := s.environments[environmentID]
-		if !ok || env.ApplicationID != appID {
-			return nil, ErrNotFound
-		}
-	}
-	settings := make([]ApplicationSetting, 0, len(MovedApplicationSettingKeys()))
-	for _, key := range MovedApplicationSettingKeys() {
-		setting := s.effectiveApplicationSettingLocked(appID, environmentID, key)
-		settings = append(settings, setting)
-	}
-	sort.Slice(settings, func(i, j int) bool { return settings[i].Key < settings[j].Key })
-	return settings, nil
-}
-
-func (s *MemoryStore) UpsertApplicationSetting(_ context.Context, actorID string, setting ApplicationSetting) (ApplicationSetting, error) {
-	setting.ApplicationID = strings.TrimSpace(setting.ApplicationID)
-	setting.EnvironmentID = strings.TrimSpace(setting.EnvironmentID)
-	setting.Key = normalizeSettingKey(setting.Key)
-	if setting.ApplicationID == "" {
-		return ApplicationSetting{}, fmt.Errorf("%w: application id is required", ErrInvalid)
-	}
-	if !isApplicationScopedSetting(setting.Key) {
-		return ApplicationSetting{}, fmt.Errorf("%w: setting key is not application-scoped", ErrInvalid)
-	}
-	if setting.Value == nil {
-		return ApplicationSetting{}, fmt.Errorf("%w: setting value is required", ErrInvalid)
-	}
-	setting.Value = copyStringAnyMap(setting.Value)
-	if err := ValidateApplicationSettingValue(setting.Key, setting.Value); err != nil {
-		return ApplicationSetting{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.applications[setting.ApplicationID]; !ok {
-		return ApplicationSetting{}, ErrNotFound
-	}
-	if setting.EnvironmentID != "" {
-		env, ok := s.environments[setting.EnvironmentID]
-		if !ok || env.ApplicationID != setting.ApplicationID {
-			return ApplicationSetting{}, ErrNotFound
-		}
-	}
-	setting.Value = copyStringAnyMap(setting.Value)
-	if setting.Key == SettingKeyDecisionModel {
-		if existing, ok := s.applicationSettings[applicationSettingMapKey(setting.ApplicationID, setting.EnvironmentID, setting.Key)]; ok {
-			MergeDecisionModelSecret(setting.Value, existing.Value)
-		} else {
-			MergeDecisionModelSecret(setting.Value, nil)
-		}
-	}
-	setting.UpdatedBy = actorID
-	setting.UpdatedAt = s.now()
-	s.applicationSettings[applicationSettingMapKey(setting.ApplicationID, setting.EnvironmentID, setting.Key)] = setting
-	s.audit(actorID, "application_settings.upsert", setting.ApplicationID, map[string]any{"environment_id": setting.EnvironmentID, "key": setting.Key})
-	return setting, nil
-}
-
-func (s *MemoryStore) ResolveApplicationConfig(_ context.Context, appID string, environmentID string) (ApplicationConfig, error) {
-	appID = strings.TrimSpace(appID)
-	environmentID = strings.TrimSpace(environmentID)
-	if appID == "" {
-		return ApplicationConfig{}, fmt.Errorf("%w: application id is required", ErrInvalid)
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if _, ok := s.applications[appID]; !ok {
-		return ApplicationConfig{}, ErrNotFound
-	}
-	if environmentID != "" {
-		env, ok := s.environments[environmentID]
-		if !ok || env.ApplicationID != appID {
-			return ApplicationConfig{}, ErrNotFound
-		}
-	}
-	return s.resolveApplicationConfigLocked(appID, environmentID), nil
-}
-
-func (s *MemoryStore) resolveApplicationConfigLocked(appID string, environmentID string) ApplicationConfig {
-	settings := map[string]ApplicationSetting{
-		"protection.allowlist":            s.effectiveApplicationSettingLocked(appID, environmentID, "protection.allowlist"),
-		"protection.hardening":            s.effectiveApplicationSettingLocked(appID, environmentID, "protection.hardening"),
-		"alerts.delivery":                 s.effectiveApplicationSettingLocked(appID, environmentID, "alerts.delivery"),
-		"dependency.vulnerability_policy": s.effectiveApplicationSettingLocked(appID, environmentID, "dependency.vulnerability_policy"),
-	}
-	s.attachSavedDecisionModelLocked(settings, appID, environmentID)
-	return ApplicationConfigFromSettings(settings)
-}
-
-func (s *MemoryStore) effectiveApplicationSettingLocked(appID string, environmentID string, key string) ApplicationSetting {
-	application, appFound := s.applicationSettings[applicationSettingMapKey(appID, "", key)]
-	if appFound {
-		application.Value = copyStringAnyMap(application.Value)
-		if normalizeSettingKey(key) == "protection.hardening" {
-			application.Value = DefaultHardeningMembers(application.Value)
-		}
-	} else {
-		application = DefaultApplicationSetting(appID, environmentID, key, s.now())
-	}
-	if environmentID != "" {
-		if setting, ok := s.applicationSettings[applicationSettingMapKey(appID, environmentID, key)]; ok {
-			setting.Value = copyStringAnyMap(setting.Value)
-			if normalizeSettingKey(key) == "protection.hardening" {
-				setting.Value, setting.Inherited = InheritHardeningMembers(setting.Value, application.Value)
-			}
-			MarkDecisionModelInheritance(&setting, environmentID, appFound, true)
-			return setting
-		}
-		if normalizeSettingKey(key) == "protection.hardening" {
-			application.Inherited = InheritableHardeningMembers()
-		}
-	}
-	MarkDecisionModelInheritance(&application, environmentID, appFound, false)
-	return application
 }
 
 func (s *MemoryStore) MaintenanceCleanup(_ context.Context, actorID string, request MaintenanceCleanupRequest) (MaintenanceCleanupReport, error) {
@@ -250,53 +117,6 @@ func DefaultSystemSettings(now time.Time) []SystemSetting {
 	}
 }
 
-// ParseOutsideRequest returns "block" or "log" for a word every agent line accepts, and "" for
-// anything else. The grammar is the agents' (OutsideRequest.parse: String.trim, then
-// toLowerCase(Locale.ROOT)) and the daemon's (OutsideRequest::parse): characters up to U+0020
-// around the word are trimmed, nothing wider, and letters are compared lowercased (the Kelvin sign
-// lowercases to k in all four readers).
-func ParseOutsideRequest(text string) string {
-	switch strings.ToLower(strings.TrimFunc(text, func(r rune) bool { return r <= ' ' })) {
-	case "block":
-		return "block"
-	case "log":
-		return "log"
-	}
-	return ""
-}
-
-// InheritHardeningMembers fills the members of an environment's protection.hardening that its row
-// does not carry from the application's value (or the default): an environment row stored before
-// outside_request existed, or saved without it, inherits the application's setting instead of
-// silently meaning block. It returns env, changed in place, and the names of the members it filled
-// in (ApplicationSetting.Inherited), so a reader can tell an inherited value from the row's own.
-func InheritHardeningMembers(env map[string]any, application map[string]any) (map[string]any, []string) {
-	if env == nil {
-		return env, nil
-	}
-	var inheritedNames []string
-	if _, ok := env["outside_request"]; !ok {
-		if inherited, ok := application["outside_request"]; ok {
-			env["outside_request"] = inherited
-			inheritedNames = append(inheritedNames, "outside_request")
-		}
-	}
-	return env, inheritedNames
-}
-
-// InheritableHardeningMembers lists the members of protection.hardening an environment can inherit.
-// An environment with no row of its own inherits all of them.
-func InheritableHardeningMembers() []string {
-	return []string{"outside_request"}
-}
-
-// DefaultHardeningMembers fills an application's protection.hardening members its row does not
-// carry with the defaults: a row stored before outside_request existed means the default, block.
-func DefaultHardeningMembers(application map[string]any) map[string]any {
-	filled, _ := InheritHardeningMembers(application, DefaultApplicationSettingValue("protection.hardening"))
-	return filled
-}
-
 func isApplicationScopedSetting(key string) bool {
 	key = normalizeSettingKey(key)
 	for _, candidate := range MovedApplicationSettingKeys() {
@@ -309,10 +129,6 @@ func isApplicationScopedSetting(key string) bool {
 
 func IsApplicationScopedSetting(key string) bool {
 	return isApplicationScopedSetting(key)
-}
-
-func applicationSettingMapKey(appID string, environmentID string, key string) string {
-	return strings.TrimSpace(appID) + "\x00" + strings.TrimSpace(environmentID) + "\x00" + normalizeSettingKey(key)
 }
 
 func NormalizeMaintenanceCleanupRequest(request MaintenanceCleanupRequest) (MaintenanceCleanupRequest, error) {

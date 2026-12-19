@@ -61,15 +61,6 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 			t.Fatalf("expected seeded setting %s in %#v", key, defaultSettings)
 		}
 	}
-	defaultApplicationSettings, err := store.ListApplicationSettings(ctx, defaultAppID, "")
-	if err != nil {
-		t.Fatalf("list default application settings: %v", err)
-	}
-	for _, key := range []string{"alerts.delivery", "protection.allowlist", "protection.hardening", "dependency.vulnerability_policy"} {
-		if !containsApplicationSetting(defaultApplicationSettings, key) {
-			t.Fatalf("expected seeded application setting %s in %#v", key, defaultApplicationSettings)
-		}
-	}
 	session, admin, err := store.Login(ctx, "admin@ohmyrasp.local", "postgres-test-admin-password")
 	if err != nil {
 		t.Fatalf("login: %v", err)
@@ -471,23 +462,6 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 			t.Fatalf("expected %s to be excluded from audit logs, got %#v", noisy, audit)
 		}
 	}
-	if _, err := store.UpsertApplicationSetting(ctx, admin.ID, control.ApplicationSetting{
-		ApplicationID: defaultAppID,
-		Key:           "alerts.delivery",
-		Value: map[string]any{
-			"email_enabled": true,
-			"severity":      "high",
-		},
-	}); err != nil {
-		t.Fatalf("upsert application setting: %v", err)
-	}
-	settings, err := store.ListApplicationSettings(ctx, defaultAppID, "")
-	if err != nil {
-		t.Fatalf("list application settings: %v", err)
-	}
-	if !containsApplicationSetting(settings, "alerts.delivery") {
-		t.Fatalf("expected persisted setting in %#v", settings)
-	}
 	alertRule, err := store.CreateAlertRule(ctx, admin.ID, control.AlertRule{
 		Name:        "Critical crash",
 		Description: "Notify on critical crashes",
@@ -646,15 +620,6 @@ func containsDependency(dependencies []control.Dependency, name string) bool {
 }
 
 func containsSetting(settings []control.SystemSetting, key string) bool {
-	for _, setting := range settings {
-		if setting.Key == key {
-			return true
-		}
-	}
-	return false
-}
-
-func containsApplicationSetting(settings []control.ApplicationSetting, key string) bool {
 	for _, setting := range settings {
 		if setting.Key == key {
 			return true

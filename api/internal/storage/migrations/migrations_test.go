@@ -17,8 +17,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 39 {
-		t.Fatalf("expected 39 postgres migrations, got %d", len(got))
+	if len(got) != 40 {
+		t.Fatalf("expected 40 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -70,6 +70,9 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"CREATE TABLE IF NOT EXISTS application_settings",
 		"idx_application_settings_app_key",
 		"idx_application_settings_environment_key",
+		"CREATE TABLE protection_settings",
+		"idx_protection_settings_application",
+		"idx_protection_settings_environment",
 		"DELETE FROM system_settings",
 		"ADD COLUMN IF NOT EXISTS application_id TEXT REFERENCES applications(id) ON DELETE CASCADE",
 		"idx_alert_rules_application_enabled",

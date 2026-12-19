@@ -31,3 +31,7 @@ func TestMemoryStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
 func TestMemoryStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
 	storetest.AccountEmailsHoldNoControlCharacters(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreLayersScopeSettings(t *testing.T) {
+	storetest.ScopeSettingsLayering(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
