@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -217,9 +218,39 @@ func normalizeStringList(values []string) []string {
 func (s *MemoryStore) ListAuditLogs(_ context.Context) ([]AuditLog, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	logs := append([]AuditLog(nil), s.auditLogs...)
+	logs := make([]AuditLog, len(s.auditLogs))
+	for i, log := range s.auditLogs {
+		log.Details = cloneAuditValue(log.Details).(map[string]any)
+		logs[i] = log
+	}
 	sort.Slice(logs, func(i, j int) bool { return logs[i].CreatedAt.After(logs[j].CreatedAt) })
 	return logs, nil
+}
+
+// cloneAuditValue copies the maps and lists an audit row's details are made
+// of, so a caller that changes what it read does not change the log. Details
+// hold the JSON types plus the string lists the store itself writes.
+func cloneAuditValue(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		if v == nil {
+			return v
+		}
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = cloneAuditValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = cloneAuditValue(item)
+		}
+		return out
+	case []string:
+		return slices.Clone(v)
+	}
+	return value
 }
 
 func (s *MemoryStore) RecordAuditLog(_ context.Context, actorID string, action string, resource string, details map[string]any) error {

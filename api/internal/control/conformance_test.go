@@ -47,3 +47,7 @@ func TestMemoryStoreRecordsTheEditorOfSettings(t *testing.T) {
 func TestMemoryStoreKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {
 	storetest.SettingsEndpointIsCanonical(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreAuditsSettingsWrites(t *testing.T) {
+	storetest.SettingsWritesAreAudited(t, control.NewMemoryStore(time.Now), "usr_admin")
+}

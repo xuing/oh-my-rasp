@@ -50,3 +50,8 @@ func TestPostgresStoreKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.SettingsEndpointIsCanonical(t, store, adminID)
 }
+
+func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.SettingsWritesAreAudited(t, store, adminID)
+}
