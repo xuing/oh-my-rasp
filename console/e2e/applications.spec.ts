@@ -262,3 +262,16 @@ test("a refused save is explained until the next edit, not after it", async ({ p
   await page.getByLabel(t.applications.descriptionLabel).fill("Second try");
   await expect(page.getByText(t.errors.server)).toHaveCount(0);
 });
+
+test("deleting an application with an unsaved edit on its page leaves at once: the edit went with it", async ({ page, seed, api: client }) => {
+  const name = `${seed.tag} deleted mid-edit`;
+  const { data: created } = await createApplication({ client, throwOnError: true, body: { name, environments: [{ name: "production", kind: "production" }] } });
+  await page.goto(`/apps/${created.application.id}/settings`);
+  await page.getByLabel(t.applications.descriptionLabel).fill("Never saved");
+  await page.getByRole("button", { name: t.appSettings.danger }).click();
+  const deletion = page.getByRole("dialog", { name: t.appSettings.deleteTitle(name) });
+  await deletion.getByLabel(t.common.typeToConfirm(name)).fill(name);
+  await deletion.getByRole("button", { name: t.appSettings.danger }).click();
+  await expect(page).toHaveURL(/\/applications$/);
+  await expect(page.getByRole("dialog", { name: t.common.discardTitle })).toHaveCount(0);
+});

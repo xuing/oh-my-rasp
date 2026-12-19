@@ -39,7 +39,8 @@ function DangerPanel() {
       ...deleteApplicationMutation(),
       onSuccess: async () => {
         toast.success(t.appSettings.deleted(app.name));
-        await navigate({ to: "/applications" });
+        // Every draft on this page was about the application just deleted: none of them is worth staying for.
+        await navigate({ to: "/applications", ignoreBlocker: true });
       },
     },
     "inline",
