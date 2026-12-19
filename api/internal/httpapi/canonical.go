@@ -149,8 +149,15 @@ func (s *Server) canonicalInputs(contract routeContract, budget bodyBudget, vali
 			}
 			report := newFieldReport()
 			query := declaredQuery(r, contract.parameters, report)
-			r, release, err := s.canonicalBody(w, r, contract, budget, validate, report)
-			defer release()
+			if contract.body != nil {
+				release, err := s.admitBody(r, budget)
+				if err != nil {
+					s.writeRequestError(w, r, err)
+					return
+				}
+				defer release()
+			}
+			r, err := canonicalBody(w, r, contract, budget, validate, report)
 			if err != nil {
 				s.writeRequestError(w, r, err)
 				return
@@ -327,27 +334,20 @@ func requestDocument(r *http.Request) any {
 	return nil
 }
 
-// canonicalBody returns r with its body replaced: by nothing when the
-// operation declares none, so no one reads it, otherwise by the document it
-// holds, read within budget. Text no store can hold is reported to report;
-// so, when the console contract applies (validate), is a number no bound
-// type can hold, and its integers are written as integers (canonicalNumbers).
-// While the body is held, until release, it counts against
-// inFlightBodyBytes.
-func (s *Server) canonicalBody(w http.ResponseWriter, r *http.Request, contract routeContract, budget bodyBudget, validate bool, report *fieldReport) (*http.Request, func(), error) {
-	r = r.WithContext(r.Context())
-	release := func() {}
-	if contract.body == nil {
-		r.Body, r.ContentLength = http.NoBody, 0
-		return r, release, nil
-	}
+// admitBody waits for room among the bodies the server holds
+// (inFlightBodyBytes) to hold r's: its declared length or, chunked, its
+// operation's whole budget. Only a body declared JSON and within its budget
+// waits. The caller holds the room until it calls release, which it defers
+// as soon as admitBody returns, so the room is given back however the
+// request ends, by a panic included.
+func (s *Server) admitBody(r *http.Request, budget bodyBudget) (release func(), err error) {
 	// A body is read only as the JSON it is declared to be; a request
 	// without one (no length declared, or none) needs no declaration.
 	if r.ContentLength != 0 && !declaresJSON(r.Header.Get("Content-Type")) {
-		return r, release, errNotJSONMediaType
+		return nil, errNotJSONMediaType
 	}
 	if r.ContentLength > budget.bytes {
-		return r, release, errTooManyBytes
+		return nil, errTooManyBytes
 	}
 	weight := budget.bytes
 	if r.ContentLength >= 0 {
@@ -356,9 +356,22 @@ func (s *Server) canonicalBody(w http.ResponseWriter, r *http.Request, contract 
 	admission, cancel := context.WithTimeout(r.Context(), bodyAdmissionWait)
 	defer cancel()
 	if err := s.bodies.Acquire(admission, weight); err != nil {
-		return r, release, errBodiesBusy
+		return nil, errBodiesBusy
 	}
-	release = func() { s.bodies.Release(weight) }
+	return func() { s.bodies.Release(weight) }, nil
+}
+
+// canonicalBody returns r with its body replaced: by nothing when the
+// operation declares none, so no one reads it, otherwise by the document it
+// holds, read within budget. Text no store can hold is reported to report;
+// so, when the console contract applies (validate), is a number no bound
+// type can hold, and its integers are written as integers (canonicalNumbers).
+func canonicalBody(w http.ResponseWriter, r *http.Request, contract routeContract, budget bodyBudget, validate bool, report *fieldReport) (*http.Request, error) {
+	r = r.WithContext(r.Context())
+	if contract.body == nil {
+		r.Body, r.ContentLength = http.NoBody, 0
+		return r, nil
+	}
 	// A server or connection that cannot take a deadline is read without.
 	// The deadline stays when the read fails, so the server's own attempt
 	// to drain the rest of the body after the answer fails too.
@@ -366,21 +379,21 @@ func (s *Server) canonicalBody(w http.ResponseWriter, r *http.Request, contract 
 	_ = controller.SetReadDeadline(time.Now().Add(bodyReadTimeout))
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, budget.bytes))
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
-		return r, release, errTooManyBytes
+		return r, errTooManyBytes
 	} else if err != nil {
-		return r, release, errUnreadableBody
+		return r, errUnreadableBody
 	}
 	_ = controller.SetReadDeadline(time.Time{})
 	if len(bytes.Trim(raw, " \t\r\n")) == 0 {
 		if contract.bodyRequired {
-			return r, release, errMissingBody
+			return r, errMissingBody
 		}
 		r.Body, r.ContentLength = http.NoBody, 0
-		return r, release, nil
+		return r, nil
 	}
 	value, err := parseDocument(raw, budget, report)
 	if err != nil {
-		return r, release, err
+		return r, err
 	}
 	body := &document{value: value}
 	if validate {
@@ -390,7 +403,7 @@ func (s *Server) canonicalBody(w http.ResponseWriter, r *http.Request, contract 
 		body.raw = bytes.NewReader(raw)
 	}
 	r.Body, r.ContentLength = body, int64(len(raw))
-	return r, release, nil
+	return r, nil
 }
 
 // canonicalNumbers writes each number of value that schema types an
@@ -480,24 +493,32 @@ func exactInteger(text string) (integer json.Number, ok bool) {
 	negative := strings.HasPrefix(mantissa, "-")
 	whole, fraction, _ := strings.Cut(strings.TrimPrefix(mantissa, "-"), ".")
 	digits := strings.TrimLeft(whole+fraction, "0")
-	shift := -len(fraction)
-	if exponentText != "" {
-		exponent, err := strconv.Atoi(exponentText)
-		if err != nil && digits != "" {
-			// An exponent beyond int: the number is too large for int64
-			// or not an integer.
-			if strings.HasPrefix(exponentText, "-") {
-				return json.Number(text), false
-			}
-			return "", false
-		}
-		shift += exponent
-	}
 	trimmed := strings.TrimRight(digits, "0")
-	shift += len(digits) - len(trimmed)
-	switch {
-	case trimmed == "":
+	if trimmed == "" {
 		return "0", true
+	}
+	// The number is trimmed × 10^shift. The mantissa moves its digits by
+	// fewer places than it is long, so an exponent beyond that and the 19
+	// digits of an int64 decides alone, before any arithmetic can overflow.
+	reach := int64(len(mantissa) + 19)
+	exponent := int64(0)
+	if exponentText != "" {
+		var err error
+		if exponent, err = strconv.ParseInt(exponentText, 10, 64); err != nil {
+			exponent = reach + 1
+			if strings.HasPrefix(exponentText, "-") {
+				exponent = -exponent
+			}
+		}
+	}
+	switch {
+	case exponent > reach:
+		return "", false
+	case exponent < -reach:
+		return json.Number(text), false
+	}
+	shift := int(exponent) - len(fraction) + len(digits) - len(trimmed)
+	switch {
 	case shift < 0:
 		return json.Number(text), false
 	case len(trimmed)+shift > 19:

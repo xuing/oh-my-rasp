@@ -184,7 +184,8 @@ func TestEveryURIIsAnHTTPURL(t *testing.T) {
 // number no double holds are refused at their pointers, and a number that
 // is not an integer is the wrong type, all before any handler.
 func TestIntegersBindAsTheIntegersTheyAre(t *testing.T) {
-	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	client, dispatched := newRecordingClient(t, server)
 	token := client.login(t)
 	for _, written := range []string{"1", "1.0", "1e0", "10e-1", "0.001e3"} {
 		rec := client.rawBody(t, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", token, nil, `{"expected_secret_version":`+written+`}`)
@@ -208,6 +209,16 @@ func TestIntegersBindAsTheIntegersTheyAre(t *testing.T) {
 			map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
 		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":1e-999999999}`,
 			map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
+		// Exponents at the bounds of a machine integer, around digits that
+		// would move them past it.
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":1e9223372036854775807}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":10e9223372036854775807}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":-1e9223372036854775807}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":0.1e-9223372036854775808}`,
+			map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
 		{"/api/v1/applications/app_default/settings", `{"decision_model":{"block_threshold":1e400}}`,
 			map[string]any{"path": "/decision_model/block_threshold", "code": "out_of_range", "message": "must be between -1.7976931348623157e+308 and 1.7976931348623157e+308"}},
 	} {
@@ -227,6 +238,9 @@ func TestIntegersBindAsTheIntegersTheyAre(t *testing.T) {
 	if requests := dispatched.take("RotateApplicationSecret"); len(requests) != 0 {
 		t.Errorf("expected no refused body to reach the handler, %d did", len(requests))
 	}
+	if !holdsNoBodies(server) {
+		t.Error("expected every refused body's share of the admission pool given back")
+	}
 }
 
 // exactInteger reads a number's digits and exponent without computing a
@@ -240,6 +254,9 @@ func TestExactIntegerReadsTheTextAlone(t *testing.T) {
 		{"9223372036854775807", "9223372036854775807", true}, {"-9223372036854775808", "-9223372036854775808", true},
 		{"9223372036854775808", "", false}, {"1e19", "", false}, {"1e99999999999999999999", "", false},
 		{"0.5", "0.5", false}, {"1e-1", "1e-1", false}, {"1e-99999999999999999999", "1e-99999999999999999999", false},
+		{"1e9223372036854775807", "", false}, {"10e9223372036854775807", "", false}, {"-1e9223372036854775807", "", false},
+		{"0.1e-9223372036854775808", "0.1e-9223372036854775808", false}, {"1000e-9223372036854775808", "1000e-9223372036854775808", false},
+		{"0e9223372036854775807", "0", true}, {"92233720368547758070e-1", "9223372036854775807", true},
 	} {
 		got, ok := exactInteger(tc.text)
 		if string(got) != tc.want || ok != tc.ok {
@@ -262,8 +279,7 @@ func TestABoundConsoleDocumentIsNeverDecodedAgain(t *testing.T) {
 	// disagree.
 	sent := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"expected_secret_version":"one"}`))
 	sent.Header.Set("Content-Type", "application/json")
-	request, release, err := server.canonicalBody(httptest.NewRecorder(), sent, contract, smallForm, true, newFieldReport())
-	defer release()
+	request, err := canonicalBody(httptest.NewRecorder(), sent, contract, smallForm, true, newFieldReport())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -395,8 +395,42 @@ func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("expected the body cut off near its %v deadline, took %v", bodyReadTimeout, elapsed)
 	}
-	if !server.bodies.TryAcquire(inFlightBodyBytes) {
+	if !holdsNoBodies(server) {
 		t.Fatal("expected the trickling body's share of inFlightBodyBytes given back")
+	}
+}
+
+// holdsNoBodies reports whether the whole admission pool is free: every
+// request the server admitted has given its share back.
+func holdsNoBodies(s *Server) bool {
+	if !s.bodies.TryAcquire(inFlightBodyBytes) {
+		return false
+	}
+	s.bodies.Release(inFlightBodyBytes)
+	return true
+}
+
+// panickingBody panics when it is read.
+type panickingBody struct{}
+
+func (panickingBody) Read([]byte) (int, error) { panic("the body broke") }
+
+// A request that panics while the server holds its body, here as the body
+// is read, gives its share of the admission pool back: the share is given
+// back by whoever took it, however the request ends.
+func TestAPanicWhileABodyIsHeldGivesItsShareBack(t *testing.T) {
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	handler := server.Routes()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", panickingBody{})
+	request.ContentLength = 64
+	request.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, request)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected the recovered panic answered 500, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !holdsNoBodies(server) {
+		t.Fatal("expected the panicking request's share of the admission pool given back")
 	}
 }
 
