@@ -1192,4 +1192,5 @@ var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
 	"AgentSearchAndOrderFollowGo":                    AgentSearchAndOrderFollowGo,
 	"VersionStatusesFollowPrecedence":                VersionStatusesFollowPrecedence,
 	"AgentStatusGroupsCountTheViews":                 AgentStatusGroupsCountTheViews,
+	"RegistrationStoresOnlyWhatItRegisters":          RegistrationStoresOnlyWhatItRegisters,
 }

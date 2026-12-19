@@ -175,6 +175,18 @@ func (s *MemoryStore) agentView(fleet AgentFleet, current Assignments, agent Age
 	return fleet.View(agent), nil
 }
 
+// RegisteredAgent is the agent a registration stores, in every store: the
+// members the registration states (environment, host name, runtime, version)
+// and what the server owns. Nothing else of the caller's value is kept, its
+// runtime state pointer least of all.
+func RegisteredAgent(appID string, input Agent, registeredAt time.Time) Agent {
+	return Agent{
+		ID: newID("agt"), ApplicationID: appID, EnvironmentID: input.EnvironmentID,
+		Hostname: input.Hostname, Version: input.Version, Runtime: cmp.Or(strings.TrimSpace(input.Runtime), DefaultAgentRuntime),
+		Status: "online", LastSeenAt: registeredAt, RegisteredAt: registeredAt,
+	}
+}
+
 // ValidateAgentRegistration checks what a registration must name before a
 // store looks anything up. An environment that does not exist is not
 // invalid input; the store answers ErrNotFound for it.
@@ -198,20 +210,15 @@ func (s *MemoryStore) RegisterAgent(_ context.Context, appID string, appSecret s
 	if !ok || env.ApplicationID != appID {
 		return Agent{}, ErrNotFound
 	}
-	input.ID = newID("agt")
-	input.Runtime = cmp.Or(strings.TrimSpace(input.Runtime), DefaultAgentRuntime)
-	input.ApplicationID = appID
-	input.Status = "online"
-	input.LastSeenAt = s.now()
-	input.RegisteredAt = input.LastSeenAt
-	effective, err := s.currentAssignments().Resolve(input.ID, appID, env.ID)
+	agent := RegisteredAgent(appID, input, s.now())
+	effective, err := s.currentAssignments().Resolve(agent.ID, appID, env.ID)
 	if err != nil {
 		return Agent{}, err
 	}
-	s.agents[input.ID] = input
-	input.Effective = effective
-	s.audit("agent", "agent.register", input.ID, map[string]any{"application_id": appID, "version": input.Version})
-	return input, nil
+	s.agents[agent.ID] = agent
+	agent.Effective = effective
+	s.audit("agent", "agent.register", agent.ID, map[string]any{"application_id": appID, "version": agent.Version})
+	return agent, nil
 }
 
 func (s *MemoryStore) AuthorizeAgent(_ context.Context, appID string, appSecret string, environmentID string, agentID string) error {

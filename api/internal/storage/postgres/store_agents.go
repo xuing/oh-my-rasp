@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -413,13 +412,7 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	if !exists {
 		return control.Agent{}, control.ErrNotFound
 	}
-	agent := input
-	agent.ID = control.NewID("agt")
-	agent.ApplicationID = appID
-	agent.Status = "online"
-	agent.LastSeenAt = s.now().UTC()
-	agent.RegisteredAt = agent.LastSeenAt
-	agent.Runtime = cmp.Or(strings.TrimSpace(agent.Runtime), control.DefaultAgentRuntime)
+	agent := control.RegisteredAgent(appID, input, s.now().UTC())
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at, created_at, updated_at,
 			search_key, sort_key, version_key)
