@@ -155,20 +155,22 @@ func (s *Store) UpsertApplicationSetting(ctx context.Context, actorID string, se
 }
 
 func (s *Store) ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (control.ApplicationConfig, error) {
-	return s.resolveApplicationConfig(ctx, s.db, appID, environmentID)
-}
-
-// resolveApplicationConfig reads the configuration through q, so a caller that
-// holds a snapshot gets the configuration of that snapshot.
-func (s *Store) resolveApplicationConfig(ctx context.Context, q queryer, appID string, environmentID string) (control.ApplicationConfig, error) {
 	appID = strings.TrimSpace(appID)
 	environmentID = strings.TrimSpace(environmentID)
 	if appID == "" {
 		return control.ApplicationConfig{}, fmt.Errorf("%w: application id is required", control.ErrInvalid)
 	}
-	if err := s.validateApplicationSettingScope(ctx, q, appID, environmentID); err != nil {
+	if err := s.validateApplicationSettingScope(ctx, s.db, appID, environmentID); err != nil {
 		return control.ApplicationConfig{}, err
 	}
+	return s.applicationConfig(ctx, s.db, appID, environmentID)
+}
+
+// applicationConfig resolves the settings of a scope that exists, read
+// through q so that a caller holding a snapshot gets its configuration. A
+// pull calls it with the placement it has just validated, so nothing in it
+// can answer an agent with a bare not-found.
+func (s *Store) applicationConfig(ctx context.Context, q queryer, appID string, environmentID string) (control.ApplicationConfig, error) {
 	settings := map[string]control.ApplicationSetting{}
 	for _, key := range control.MovedApplicationSettingKeys() {
 		if key == control.SettingKeyDecisionModel {

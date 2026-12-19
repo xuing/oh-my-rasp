@@ -273,21 +273,50 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 	}
 }
 
-type inconsistentPolicyStore struct{ *control.MemoryStore }
-
-func (inconsistentPolicyStore) GetAgentPolicy(context.Context, string) (control.AgentPolicy, error) {
-	return control.AgentPolicy{}, control.ErrInconsistentAssignment
+// failingPullStore answers every pull with err.
+type failingPullStore struct {
+	*control.MemoryStore
+	err error
 }
 
-// An agent keeps what it runs rather than receive a guess when stored
-// assignments do not resolve.
-func TestAgentPolicyIsUnavailableWhileAssignmentsAreInconsistent(t *testing.T) {
-	store := inconsistentPolicyStore{testMemoryStore(nil)}
-	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
-	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "broken-1")
-	rec := client.raw(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", "", defaultAppHeaders(), nil)
-	if rec.Code != http.StatusServiceUnavailable || decodeBody(t, rec)["error"] != "unavailable" {
-		t.Fatalf("expected 503 unavailable, got %d: %s", rec.Code, rec.Body.String())
+func (s failingPullStore) GetAgentPolicy(context.Context, string) (control.AgentPolicy, error) {
+	return control.AgentPolicy{}, s.err
+}
+
+// A pull answers with a document, an explicit empty one, agent_not_found, or a
+// failure. Whatever else the store reports, stored assignments that do not
+// resolve, a placement that does not hold, or a bare not-found from somewhere
+// inside the resolution, is a 503 the daemon retries on, never the 404
+// the daemon reads as the policy having been withdrawn.
+func TestAgentPolicyPullFailsInsteadOfWithdrawing(t *testing.T) {
+	for name, storeErr := range map[string]error{
+		"inconsistent assignments": control.ErrInconsistentAssignment,
+		"inconsistent placement":   control.ErrInconsistentPlacement,
+		"a bare not-found":         fmt.Errorf("resolve configuration: %w", control.ErrNotFound),
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := failingPullStore{testMemoryStore(nil), storeErr}
+			client := newTestClientWithServer(t, NewServer(store, discardLogger()))
+			agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "broken-1")
+			rec := client.raw(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", "", defaultAppHeaders(), nil)
+			body := decodeBody(t, rec)
+			if rec.Code != http.StatusServiceUnavailable || body["error"] != "unavailable" {
+				t.Fatalf("expected 503 unavailable, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if message, _ := body["message"].(string); strings.Contains(message, agentID) || strings.Contains(message, "env_default") {
+				t.Fatalf("the message names stored ids: %q", message)
+			}
+		})
+	}
+}
+
+// An agent the store does not know is the one 404 a pull answers with, and it
+// carries agent_not_found, which makes the daemon register again.
+func TestAgentPolicyPullOfAnUnknownAgentIsAgentNotFound(t *testing.T) {
+	client := newTestClient(t)
+	rec := client.raw(t, http.MethodGet, "/api/v1/agents/agt_missing/policy", "", defaultAppHeaders(), nil)
+	if rec.Code != http.StatusNotFound || decodeBody(t, rec)["error"] != "agent_not_found" {
+		t.Fatalf("expected 404 agent_not_found, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

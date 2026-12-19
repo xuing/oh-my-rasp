@@ -472,27 +472,61 @@ func (s *Store) AuthorizeAgent(ctx context.Context, appID string, appSecret stri
 			return control.ErrUnauthorized
 		}
 	}
-	if agentID != "" {
-		var agentAppID string
-		var agentEnvID string
-		if err := s.db.QueryRowContext(ctx, `
-			SELECT g.application_id, g.environment_id
-			FROM agents g JOIN applications a ON a.id = g.application_id
-			WHERE g.id = $1 AND a.organization_id = $2 AND a.deleted_at IS NULL
-		`, agentID, s.organizationID).Scan(&agentAppID, &agentEnvID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return control.ErrAgentNotFound
-			}
-			return err
-		}
-		if agentAppID != appID {
-			return control.ErrUnauthorized
-		}
-		if environmentID != "" && agentEnvID != environmentID {
-			return control.ErrUnauthorized
-		}
+	if agentID == "" {
+		return nil
+	}
+	placement, err := s.agentPlacement(ctx, s.db, agentID, "")
+	if err != nil {
+		return err
+	}
+	if placement.appID != appID || environmentID != "" && placement.envID != environmentID {
+		return control.ErrUnauthorized
+	}
+	return placement.check()
+}
+
+// placement is where a live agent of the organization is stored.
+type placement struct {
+	appID, envID string
+	// consistent is whether the environment belongs to the application. The
+	// foreign keys alone do not say so: the agents table was created with one
+	// key to each.
+	consistent bool
+}
+
+func (p placement) check() error {
+	if !p.consistent {
+		return control.ErrInconsistentPlacement
 	}
 	return nil
+}
+
+// placedAgent is agentPlacement for the paths that act for the agent, which
+// have nothing to do for one whose placement is inconsistent.
+func (s *Store) placedAgent(ctx context.Context, q queryer, agentID string, lock string) (placement, error) {
+	p, err := s.agentPlacement(ctx, q, agentID, lock)
+	if err != nil {
+		return placement{}, err
+	}
+	return p, p.check()
+}
+
+// agentPlacement reads where an agent is placed, ErrAgentNotFound when it is
+// not a live agent of the organization. lock is a row-lock clause on the agent
+// ("" for none). Every path that acts for an agent reads its placement here,
+// so a mismatched pair is found the same way by all of them.
+func (s *Store) agentPlacement(ctx context.Context, q queryer, agentID string, lock string) (placement, error) {
+	var p placement
+	err := q.QueryRowContext(ctx, `
+		SELECT g.application_id, g.environment_id, e.id IS NOT NULL
+		FROM agents g
+		JOIN applications a ON a.id = g.application_id
+		LEFT JOIN environments e ON e.id = g.environment_id AND e.application_id = g.application_id
+		WHERE g.id = $1 AND a.organization_id = $2 AND a.deleted_at IS NULL`+lock, agentID, s.organizationID).Scan(&p.appID, &p.envID, &p.consistent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return placement{}, control.ErrAgentNotFound
+	}
+	return p, err
 }
 
 // HeartbeatAgent records a heartbeat of a live agent and resolves what it runs
@@ -522,21 +556,22 @@ func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status strin
 		return control.Agent{}, err
 	}
 	defer rollback(tx)
+	// The agent row is locked while its placement is read, and stays locked until
+	// the assignments are resolved, so a deletion cannot slip between.
+	if _, err := s.placedAgent(ctx, tx, agentID, ` FOR NO KEY UPDATE OF g`); err != nil {
+		return control.Agent{}, err
+	}
 	agent, err := scanAgent(tx.QueryRowContext(ctx, `
 		UPDATE agents g
 		SET status = $2,
 			last_seen_at = $3,
 			updated_at = $3,
-			labels = CASE WHEN NOT $6::boolean THEN g.labels WHEN $4::jsonb IS NULL THEN g.labels - 'runtime_state'
+			labels = CASE WHEN NOT $5::boolean THEN g.labels WHEN $4::jsonb IS NULL THEN g.labels - 'runtime_state'
 				ELSE COALESCE(g.labels, '{}'::jsonb) || jsonb_build_object('runtime_state', $4::jsonb) END
-		FROM applications a
-		WHERE g.id = $1 AND a.id = g.application_id AND a.organization_id = $5 AND a.deleted_at IS NULL
+		WHERE g.id = $1
 		RETURNING g.id, g.application_id, g.environment_id, g.hostname, COALESCE(g.alias, ''), g.runtime, g.version, g.status, g.last_seen_at,
 			g.created_at, g.ignored_at, COALESCE(g.labels->'runtime_state', 'null'::jsonb)::text
-	`, agentID, status, s.now().UTC(), stateJSON, s.organizationID, reported))
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.Agent{}, control.ErrAgentNotFound
-	}
+	`, agentID, status, s.now().UTC(), stateJSON, reported))
 	if err != nil {
 		return control.Agent{}, mapConstraintError(err)
 	}
@@ -562,18 +597,11 @@ func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.Age
 		return control.AgentPolicy{}, err
 	}
 	defer rollback(tx)
-	var appID, envID string
-	err = tx.QueryRowContext(ctx, `
-		SELECT g.application_id, g.environment_id
-		FROM agents g JOIN applications a ON a.id = g.application_id
-		WHERE g.id = $1 AND a.organization_id = $2 AND a.deleted_at IS NULL
-	`, agentID, s.organizationID).Scan(&appID, &envID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.AgentPolicy{}, control.ErrAgentNotFound
-	}
+	placement, err := s.placedAgent(ctx, tx, agentID, "")
 	if err != nil {
 		return control.AgentPolicy{}, err
 	}
+	appID, envID := placement.appID, placement.envID
 	chain, err := s.chainAssignments(ctx, tx, appID, envID)
 	if err != nil {
 		return control.AgentPolicy{}, err
@@ -593,7 +621,7 @@ func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.Age
 		}
 		document = control.AgentPolicy{PolicyID: effective.PolicyID, Version: effective.Version, Rules: version.Rules, CreatedAt: version.CreatedAt, AssignedAt: effective.AssignedAt}
 	}
-	if document.Config, err = s.resolveApplicationConfig(ctx, tx, appID, envID); err != nil {
+	if document.Config, err = s.applicationConfig(ctx, tx, appID, envID); err != nil {
 		return control.AgentPolicy{}, err
 	}
 	return document, nil

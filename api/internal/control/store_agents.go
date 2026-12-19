@@ -144,6 +144,23 @@ func (s *MemoryStore) liveAgent(agentID string) (Agent, bool) {
 	return agent, true
 }
 
+// placed is liveAgent for the paths that act for the agent: an agent whose
+// environment is not one of its application's has no placement to act on.
+func (s *MemoryStore) placed(agentID string) (Agent, error) {
+	agent, ok := s.liveAgent(agentID)
+	if !ok {
+		return Agent{}, ErrAgentNotFound
+	}
+	return agent, s.checkPlacement(agent)
+}
+
+func (s *MemoryStore) checkPlacement(agent Agent) error {
+	if env, ok := s.environments[agent.EnvironmentID]; !ok || env.ApplicationID != agent.ApplicationID {
+		return ErrInconsistentPlacement
+	}
+	return nil
+}
+
 func (s *MemoryStore) agentFleet() AgentFleet {
 	return AgentFleet{Now: s.now().UTC(), OfflineTTL: s.agentOfflineTTL, MinimumVersion: MinimumAgentVersion(s.settings[AgentMinimumVersionKey])}
 }
@@ -224,6 +241,7 @@ func (s *MemoryStore) AuthorizeAgent(_ context.Context, appID string, appSecret 
 		if environmentID != "" && agent.EnvironmentID != environmentID {
 			return ErrUnauthorized
 		}
+		return s.checkPlacement(agent)
 	}
 	return nil
 }
@@ -235,9 +253,9 @@ func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status s
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	agent, ok := s.liveAgent(agentID)
-	if !ok {
-		return Agent{}, ErrAgentNotFound
+	agent, err := s.placed(agentID)
+	if err != nil {
+		return Agent{}, err
 	}
 	agent.Status = status
 	agent.LastSeenAt = s.now()
@@ -253,9 +271,9 @@ func (s *MemoryStore) HeartbeatAgent(_ context.Context, agentID string, status s
 func (s *MemoryStore) GetAgentPolicy(_ context.Context, agentID string) (AgentPolicy, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	agent, ok := s.liveAgent(agentID)
-	if !ok {
-		return AgentPolicy{}, ErrAgentNotFound
+	agent, err := s.placed(agentID)
+	if err != nil {
+		return AgentPolicy{}, err
 	}
 	document := AgentPolicy{Config: s.resolveApplicationConfigLocked(agent.ApplicationID, agent.EnvironmentID)}
 	effective, err := s.currentAssignments().Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID)

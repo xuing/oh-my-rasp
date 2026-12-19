@@ -68,6 +68,17 @@ func TestPostgresStoreOrganizationsKeepTheirAgents(t *testing.T) {
 	storetest.OrganizationsKeepTheirAgents(t, store, inOrganization(t, store, "org_other"), adminID)
 }
 
+func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
+	store, adminID := openFreshStore(t)
+	// Both foreign keys hold: the agents table was created with one to the
+	// application and one to the environment, and none that ties them together.
+	storetest.MisplacedAgentsAreUnavailable(t, store, adminID, func(agentID string, environmentID string) {
+		if _, err := store.db.ExecContext(t.Context(), `UPDATE agents SET environment_id = $2 WHERE id = $1`, agentID, environmentID); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
 	store, adminID := openFreshStore(t)
 	exec := func(statement string, args ...any) {

@@ -34,3 +34,13 @@ func (s *MemoryStore) RemoveUser(userID string) {
 	defer s.mu.Unlock()
 	delete(s.users, userID)
 }
+
+// MoveAgent stores an agent under an environment as only a database can,
+// without the registration's check that it belongs to the agent's application.
+func (s *MemoryStore) MoveAgent(agentID string, environmentID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	agent := s.agents[agentID]
+	agent.EnvironmentID = environmentID
+	s.agents[agentID] = agent
+}
