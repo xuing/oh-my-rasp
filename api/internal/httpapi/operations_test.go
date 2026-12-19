@@ -204,6 +204,9 @@ func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
 	} {
 		assertErrorBody(t, client.raw(t, tc.method, tc.path, token, nil, tc.body), http.StatusUnauthorized, unauthorized)
 	}
+	if n := counter.lookups.Load(); n != 0 {
+		t.Fatalf("expected a session on agent operations to be refused before any lookup, got %d lookups", n)
+	}
 
 	// Behind the edge, the registry refuses a user on an agent operation too.
 	server := NewServer(testMemoryStore(time.Now), discardLogger())
