@@ -1,7 +1,9 @@
 package postgres
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,9 +11,11 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
@@ -19,10 +23,18 @@ import (
 // onBothStores runs check against the Postgres store and the memory store,
 // each behind its own server, so the edge is seen to answer alike whichever
 // store is behind it. Without a Postgres DSN only the memory store runs.
+// On Postgres every query the store sends is traced, and none of them, in
+// any check, may carry text Postgres cannot hold.
 func onBothStores(t *testing.T, check func(t *testing.T, f edgeFixture)) {
 	t.Run("postgres", func(t *testing.T) {
-		store, _ := openSeededStore(t)
-		check(t, newEdgeFixture(t, store))
+		sent := &unstorableSent{}
+		store, _ := openTracedStore(t, sent)
+		f := newEdgeFixture(t, store)
+		f.sent = sent
+		check(t, f)
+		if texts := sent.take(); len(texts) > 0 {
+			t.Errorf("the store sent Postgres text it cannot hold: %v", texts)
+		}
 	})
 	t.Run("memory", func(t *testing.T) {
 		check(t, newEdgeFixture(t, must(control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
@@ -38,6 +50,76 @@ type edgeFixture struct {
 	app           control.Application
 	environmentID string
 	agentID       string
+	sent          *unstorableSent // nil on the memory store
+}
+
+// unstorableSent records each piece of text no store can hold
+// (control.StorableText) that the store sends Postgres, in any argument of
+// any query, with the query it was sent in: it sees what reaches Postgres
+// whichever store method sends it, an ownership lookup or a write.
+type unstorableSent struct {
+	mu    sync.Mutex
+	texts []string
+}
+
+func (u *unstorableSent) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	for _, arg := range data.Args {
+		for _, text := range texts(reflect.ValueOf(arg)) {
+			if !control.StorableText(text) {
+				u.mu.Lock()
+				u.texts = append(u.texts, fmt.Sprintf("%q in %.120s", text, strings.Join(strings.Fields(data.SQL), " ")))
+				u.mu.Unlock()
+			}
+		}
+	}
+	return ctx
+}
+
+func (u *unstorableSent) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// take returns what was recorded since it last returned, nothing on the
+// memory store.
+func (u *unstorableSent) take() []string {
+	if u == nil {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	texts := u.texts
+	u.texts = nil
+	return texts
+}
+
+// texts are the strings value holds: itself, what it points to, its
+// elements, its keys and values. No column holds bytes, so a byte slice is
+// a JSON document, whose strings and member names count.
+func texts(value reflect.Value) []string {
+	var all []string
+	switch value.Kind() {
+	case reflect.String:
+		all = append(all, value.String())
+	case reflect.Pointer, reflect.Interface:
+		if !value.IsNil() {
+			all = texts(value.Elem())
+		}
+	case reflect.Slice, reflect.Array:
+		if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
+			var document any
+			if json.Unmarshal(value.Bytes(), &document) != nil {
+				return []string{string(value.Bytes())}
+			}
+			return texts(reflect.ValueOf(document))
+		}
+		for i := range value.Len() {
+			all = append(all, texts(value.Index(i))...)
+		}
+	case reflect.Map:
+		for key, element := range value.Seq2() {
+			all = append(all, texts(key)...)
+			all = append(all, texts(element)...)
+		}
+	}
+	return all
 }
 
 func newEdgeFixture(t *testing.T, store control.Store) edgeFixture {
@@ -111,7 +193,9 @@ func unstorableField(envelope string, pointer string) map[string]any {
 
 // Text Postgres cannot hold (NUL, bytes that are not UTF-8) never reaches a
 // store: in a path it names nothing, in a query or a body it is a field
-// error, for the console and for agents alike.
+// error, for the console and for agents alike. On Postgres no query a
+// request sends carries it, not even a lookup answered as if it had not
+// been made.
 func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
 	onBothStores(t, func(t *testing.T, f edgeFixture) {
 		notFound := map[string]any{"error": "not_found", "message": "The requested resource does not exist."}
@@ -156,6 +240,9 @@ func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != tc.status || err != nil || !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("%s: expected %d %v, got %d: %s", tc.name, tc.status, tc.want, rec.Code, rec.Body.String())
 			}
+			if sent := f.sent.take(); len(sent) > 0 {
+				t.Errorf("%s: the store sent Postgres %v", tc.name, sent)
+			}
 		}
 
 		// An agent route authenticates the application before it answers
@@ -176,6 +263,9 @@ func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
 			_ = json.Unmarshal(rec.Body.Bytes(), &got)
 			if rec.Code != tc.status || got.Error != tc.code {
 				t.Errorf("agent route, %s: expected %d %s, got %d: %s", tc.name, tc.status, tc.code, rec.Code, rec.Body.String())
+			}
+			if sent := f.sent.take(); len(sent) > 0 {
+				t.Errorf("agent route, %s: the store sent Postgres %v", tc.name, sent)
 			}
 		}
 	})
