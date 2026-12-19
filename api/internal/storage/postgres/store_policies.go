@@ -324,8 +324,9 @@ func (s *Store) allocateVersion(ctx context.Context, tx *sql.Tx, actorID string,
 	}
 	now := s.now().UTC()
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO policy_versions (policy_id, version, rules, note, rules_digest, created_by, created_at)
-		SELECT $1::text, COALESCE(max(version), 0) + 1, $2::jsonb, $3::text, $4::text, NULLIF($5::text, ''), $6::timestamptz
+		INSERT INTO policy_versions (policy_id, version, rules, note, rules_digest, created_by, created_by_email, created_at)
+		SELECT $1::text, COALESCE(max(version), 0) + 1, $2::jsonb, $3::text, $4::text, NULLIF($5::text, ''),
+			(SELECT email::text FROM users WHERE id = $5::text), $6::timestamptz
 		FROM policy_versions WHERE policy_id = $1::text
 		RETURNING version
 	`, policyID, string(encoded), note, digest, actorID, now).Scan(&number); err != nil {
@@ -388,11 +389,10 @@ func (s *Store) GetPolicyVersion(ctx context.Context, policyID string, number in
 	return s.policyVersion(ctx, s.db, policyID, number)
 }
 
-const versionColumns = `v.policy_id, v.version, v.rule_count, v.note, COALESCE(v.created_by, ''), COALESCE(u.name, ''), COALESCE(u.email::text, ''), v.created_at`
+const versionColumns = `v.policy_id, v.version, v.rule_count, v.note, COALESCE(v.created_by, ''), COALESCE(v.created_by_email, ''), v.created_at`
 
 const versionFrom = `
-	FROM policy_versions v
-	LEFT JOIN users u ON u.id = v.created_by`
+	FROM policy_versions v`
 
 // versionSummarySelect reads versions without their rules; versionSelect
 // reads them whole.
@@ -410,15 +410,15 @@ func (s *Store) policyVersion(ctx context.Context, q queryer, policyID string, n
 
 func scanPolicyVersion(row interface{ Scan(...any) error }, withRules bool) (control.PolicyVersion, error) {
 	var version control.PolicyVersion
-	var authorID, authorName, authorEmail, encoded string
-	targets := []any{&version.PolicyID, &version.Version, &version.RuleCount, &version.Note, &authorID, &authorName, &authorEmail, &version.CreatedAt}
+	var authorID, authorEmail, encoded string
+	targets := []any{&version.PolicyID, &version.Version, &version.RuleCount, &version.Note, &authorID, &authorEmail, &version.CreatedAt}
 	if withRules {
 		targets = append(targets, &encoded)
 	}
 	if err := row.Scan(targets...); err != nil {
 		return control.PolicyVersion{}, err
 	}
-	author := control.ActorFor(authorID, authorName, authorEmail)
+	author := control.ActorFor(authorID, authorEmail)
 	version.CreatedBy = &author
 	if withRules {
 		if err := json.Unmarshal([]byte(encoded), &version.Rules); err != nil {
@@ -443,7 +443,7 @@ const assignmentSelect = `
 		COALESCE(a.name, ''), COALESCE(e.name, ''),
 		COALESCE(pa.policy_id, ''), COALESCE(pa.policy_version, 0), COALESCE(tp.name, ''), COALESCE(tv.rule_count, 0), COALESCE(pa.canary_percent, 0),
 		COALESCE(pa.baseline_policy_id, ''), COALESCE(pa.baseline_policy_version, 0), COALESCE(bp.name, ''), COALESCE(bv.rule_count, 0),
-		COALESCE(pa.restored_from, ''), COALESCE(pa.created_by, ''), COALESCE(u.name, ''), COALESCE(u.email::text, ''),
+		COALESCE(pa.restored_from, ''), COALESCE(pa.created_by, ''), COALESCE(pa.created_by_email, ''),
 		pa.created_at, pa.superseded_at
 	FROM policy_assignments pa
 	LEFT JOIN applications a ON a.id = pa.application_id
@@ -452,19 +452,18 @@ const assignmentSelect = `
 	LEFT JOIN policies bp ON bp.id = pa.baseline_policy_id
 	LEFT JOIN policy_versions tv ON tv.policy_id = pa.policy_id AND tv.version = pa.policy_version
 	LEFT JOIN policy_versions bv ON bv.policy_id = pa.baseline_policy_id AND bv.version = pa.baseline_policy_version
-	LEFT JOIN users u ON u.id = pa.created_by
 	WHERE pa.organization_id = $1 AND (pa.application_id IS NULL OR a.deleted_at IS NULL)`
 
 func scanAssignment(row interface{ Scan(...any) error }) (control.PolicyAssignment, error) {
 	var assignment control.PolicyAssignment
-	var kind, targetID, targetName, baselineID, baselineName, authorID, authorName, authorEmail string
+	var kind, targetID, targetName, baselineID, baselineName, authorID, authorEmail string
 	var targetVersion, baselineVersion, targetRules, baselineRules int
 	var supersededAt sql.NullTime
 	err := row.Scan(&assignment.ID, &assignment.Revision, &kind, &assignment.Scope.ApplicationID, &assignment.Scope.EnvironmentID,
 		&assignment.Scope.ApplicationName, &assignment.Scope.EnvironmentName,
 		&targetID, &targetVersion, &targetName, &targetRules, &assignment.CanaryPercent,
 		&baselineID, &baselineVersion, &baselineName, &baselineRules,
-		&assignment.RestoredFrom, &authorID, &authorName, &authorEmail, &assignment.CreatedAt, &supersededAt)
+		&assignment.RestoredFrom, &authorID, &authorEmail, &assignment.CreatedAt, &supersededAt)
 	if err != nil {
 		return control.PolicyAssignment{}, err
 	}
@@ -475,7 +474,7 @@ func scanAssignment(row interface{ Scan(...any) error }) (control.PolicyAssignme
 	if baselineID != "" {
 		assignment.Baseline = &control.PolicyRef{PolicyID: baselineID, PolicyName: baselineName, Version: baselineVersion, RuleCount: baselineRules}
 	}
-	assignment.CreatedBy = control.ActorFor(authorID, authorName, authorEmail)
+	assignment.CreatedBy = control.ActorFor(authorID, authorEmail)
 	if supersededAt.Valid {
 		assignment.SupersededAt = &supersededAt.Time
 	}
@@ -636,9 +635,9 @@ func (s *Store) ChangePolicyAssignment(ctx context.Context, actorID string, draf
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO policy_assignments (id, organization_id, revision, scope_kind, scope_key, application_id, environment_id,
-			policy_id, policy_version, canary_percent, baseline_policy_id, baseline_policy_version, restored_from, created_by, created_at)
+			policy_id, policy_version, canary_percent, baseline_policy_id, baseline_policy_version, restored_from, created_by, created_by_email, created_at)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, 0), NULLIF($10, 0),
-			NULLIF($11, ''), NULLIF($12, 0), NULLIF($13, ''), NULLIF($14, ''), $15)
+			NULLIF($11, ''), NULLIF($12, 0), NULLIF($13, ''), NULLIF($14, ''), (SELECT email::text FROM users WHERE id = $14), $15)
 	`, row.ID, s.organizationID, row.Revision, string(draft.Scope.Kind), draft.Scope.Key(), draft.Scope.ApplicationID, draft.Scope.EnvironmentID,
 		target.PolicyID, target.Version, row.CanaryPercent, baseline.PolicyID, baseline.Version, row.RestoredFrom, actorID, now); err != nil {
 		return control.PolicyAssignment{}, mapConstraintError(err)

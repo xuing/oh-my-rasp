@@ -104,22 +104,22 @@ func (r *PolicyRef) same(other *PolicyRef) bool {
 	return r != nil && other != nil && r.PolicyID == other.PolicyID && r.Version == other.Version
 }
 
-// Actor is who made a change: a user, or the system for a change no user made
-// (the upgrade that converted earlier assignments).
+// Actor is who made a change, as recorded when it was made: a user with the
+// email the account had then, or the system for a change no user made (the
+// upgrade that converted earlier assignments). Changing or deleting the
+// account never changes it.
 type Actor struct {
 	Kind  string
 	ID    string
-	Name  string
 	Email string
 }
 
-// ActorFor names the user with the id, or the system when there is none. The
-// name and email are empty once the account is deleted.
-func ActorFor(userID string, name string, email string) Actor {
+// ActorFor records the user with the id, or the system when there is none.
+func ActorFor(userID string, email string) Actor {
 	if userID == "" {
 		return Actor{Kind: "system"}
 	}
-	return Actor{Kind: "user", ID: userID, Name: name, Email: email}
+	return Actor{Kind: "user", ID: userID, Email: email}
 }
 
 // PolicyAssignment is one change to what a scope runs. Without a target the

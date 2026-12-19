@@ -48,3 +48,15 @@ func TestPostgresStoreOrganizationsKeepTheirAgents(t *testing.T) {
 	store, adminID := openFreshStore(t)
 	storetest.OrganizationsKeepTheirAgents(t, store, inOrganization(t, store, "org_other"), adminID)
 }
+
+func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
+	store, adminID := openFreshStore(t)
+	exec := func(statement string, args ...any) {
+		if _, err := store.db.ExecContext(t.Context(), statement, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storetest.AuthorsAreRecordedAtWriteTime(t, store, adminID,
+		func(userID string, email string) { exec(`UPDATE users SET email = $2 WHERE id = $1`, userID, email) },
+		func(userID string) { exec(`DELETE FROM users WHERE id = $1`, userID) })
+}

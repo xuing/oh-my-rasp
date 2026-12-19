@@ -38,3 +38,8 @@ func TestMemoryStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 func TestMemoryStoreOrganizationsKeepTheirAgents(t *testing.T) {
 	storetest.OrganizationsKeepTheirAgents(t, control.NewMemoryStore(time.Now), control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
+	store := control.NewMemoryStore(time.Now)
+	storetest.AuthorsAreRecordedAtWriteTime(t, store, "usr_admin", store.ChangeUserEmail, store.RemoveUser)
+}

@@ -86,7 +86,7 @@ func openAPIActor(actor *control.Actor) *generated.Actor {
 	if actor == nil {
 		return nil
 	}
-	return &generated.Actor{Kind: generated.ActorKind(actor.Kind), Id: nonZero(actor.ID), Name: nonZero(actor.Name), Email: nonZero(actor.Email)}
+	return &generated.Actor{Kind: generated.ActorKind(actor.Kind), Id: nonZero(actor.ID), Email: nonZero(actor.Email)}
 }
 
 func openAPIPolicyRef(ref *control.PolicyRef) *generated.PolicyRef {

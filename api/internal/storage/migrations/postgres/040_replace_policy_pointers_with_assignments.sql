@@ -44,9 +44,12 @@ ALTER TABLE agents DROP CONSTRAINT IF EXISTS agents_status_check;
 ALTER TABLE agents ADD CONSTRAINT agents_status_check
 	CHECK (lower(btrim(status, E' \t\r\n\f\v')) IN ('online', 'offline', 'degraded', 'disabled'));
 
--- The author of a version stays named after the account is deleted, like the
--- author of an assignment.
+-- Authors are recorded as they were when they wrote: the user id and the
+-- email it had, with no foreign key, so changing or deleting the account
+-- leaves history as it was.
 ALTER TABLE policy_versions DROP CONSTRAINT IF EXISTS policy_versions_created_by_fkey;
+ALTER TABLE policy_versions ADD COLUMN IF NOT EXISTS created_by_email TEXT;
+UPDATE policy_versions v SET created_by_email = u.email FROM users u WHERE u.id = v.created_by;
 
 CREATE TABLE IF NOT EXISTS policy_assignments (
 	id TEXT PRIMARY KEY,
@@ -63,6 +66,7 @@ CREATE TABLE IF NOT EXISTS policy_assignments (
 	baseline_policy_version INTEGER,
 	restored_from TEXT REFERENCES policy_assignments(id) ON DELETE SET NULL,
 	created_by TEXT,
+	created_by_email TEXT,
 	created_at TIMESTAMPTZ NOT NULL,
 	superseded_at TIMESTAMPTZ,
 	UNIQUE (organization_id, revision),

@@ -22,8 +22,7 @@ type memoryPolicy struct {
 
 type memoryVersion struct {
 	PolicyVersion
-	createdBy string
-	digest    string
+	digest string
 }
 
 func (s *MemoryStore) ListPolicies(_ context.Context, query PolicyQuery) ([]PolicySummary, error) {
@@ -145,9 +144,10 @@ func (s *MemoryStore) allocateVersion(actorID string, policy *memoryPolicy, rule
 			return s.policyVersion(policy.versions[i]), false, nil
 		}
 	}
-	version := memoryVersion{createdBy: actorID, digest: digest, PolicyVersion: PolicyVersion{
+	author := s.actor(actorID)
+	version := memoryVersion{digest: digest, PolicyVersion: PolicyVersion{
 		PolicyID:             policy.ID,
-		PolicyVersionSummary: PolicyVersionSummary{Version: len(policy.versions) + 1, RuleCount: len(stored), Note: note, CreatedAt: s.now()},
+		PolicyVersionSummary: PolicyVersionSummary{Version: len(policy.versions) + 1, RuleCount: len(stored), Note: note, CreatedBy: &author, CreatedAt: s.now()},
 		Rules:                stored,
 	}}
 	policy.versions = append(policy.versions, version)
@@ -247,7 +247,7 @@ func (s *MemoryStore) ChangePolicyAssignment(_ context.Context, actorID string, 
 		}
 	}
 	s.assignmentRevision++
-	row.ID, row.Revision, row.CreatedAt, row.CreatedBy = newID("pas"), s.assignmentRevision, now, Actor{Kind: "user", ID: actorID}
+	row.ID, row.Revision, row.CreatedAt, row.CreatedBy = newID("pas"), s.assignmentRevision, now, s.actor(actorID)
 	row.Scope = ScopeView{PolicyScope: draft.Scope}
 	s.assignments = append(s.assignments, row)
 	s.audit(actorID, "policy.assignment.change", row.ID, AssignmentAuditDetails(draft, row))
@@ -300,8 +300,8 @@ func (s *MemoryStore) currentAssignments() Assignments {
 	return current
 }
 
-// assignmentView names a stored row's scope, policies and author; false when
-// its scope no longer exists.
+// assignmentView names a stored row's scope and policies; false when its scope
+// no longer exists.
 func (s *MemoryStore) assignmentView(row PolicyAssignment) (PolicyAssignment, bool) {
 	scope, ok := s.scopeView(row.Scope.PolicyScope)
 	row = row.Clone()
@@ -317,7 +317,6 @@ func (s *MemoryStore) assignmentView(row PolicyAssignment) (PolicyAssignment, bo
 			ref.RuleCount = version.RuleCount
 		}
 	}
-	row.CreatedBy = s.actor(row.CreatedBy.ID)
 	return row, ok
 }
 
@@ -341,9 +340,9 @@ func (s *MemoryStore) scopeView(scope PolicyScope) (ScopeView, bool) {
 	return view, true
 }
 
+// actor records the user with the id as the author of a write being made.
 func (s *MemoryStore) actor(userID string) Actor {
-	user := s.users[userID]
-	return ActorFor(userID, user.Name, user.Email)
+	return ActorFor(userID, s.users[userID].Email)
 }
 
 func (s *MemoryStore) policy(policyID string) *memoryPolicy {
@@ -398,7 +397,7 @@ func (s *MemoryStore) policyDetail(policy *memoryPolicy) Policy {
 
 func (s *MemoryStore) policyVersion(version memoryVersion) PolicyVersion {
 	view := version.PolicyVersion
-	actor := s.actor(version.createdBy)
-	view.CreatedBy, view.Rules = &actor, CloneRules(view.Rules)
+	author := *view.CreatedBy
+	view.CreatedBy, view.Rules = &author, CloneRules(view.Rules)
 	return view
 }
