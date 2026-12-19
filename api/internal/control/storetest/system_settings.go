@@ -128,6 +128,9 @@ func SystemSettingsRefuseInvalidValues(t *testing.T, store control.Store, adminI
 		"empty fragment":    {control.SystemSettingsChange{PublicURL: set("https://rasp.example.test/#")}, []problem{{"/public_url", control.FieldInvalidFormat}}},
 		"space":             {control.SystemSettingsChange{PublicURL: set("https://rasp.example.test/a b")}, []problem{{"/public_url", control.FieldInvalidFormat}}},
 		"port out of range": {control.SystemSettingsChange{PublicURL: set("https://rasp.example.test:99999")}, []problem{{"/public_url", control.FieldInvalidFormat}}},
+		"non-ASCII host":    {control.SystemSettingsChange{PublicURL: set("https://münchen.example.test")}, []problem{{"/public_url", control.FieldInvalidFormat}}},
+		"non-ASCII path":    {control.SystemSettingsChange{PublicURL: set("https://rasp.example.test/é")}, []problem{{"/public_url", control.FieldInvalidFormat}}},
+		"bad escape":        {control.SystemSettingsChange{PublicURL: set("https://rasp.example.test/a%2")}, []problem{{"/public_url", control.FieldInvalidFormat}}},
 		"too long":          {control.SystemSettingsChange{PublicURL: set("https://" + long)}, []problem{{"/public_url", control.FieldTooLong}}},
 		"short version":     {control.SystemSettingsChange{AgentMinimumVersion: set("1.2")}, []problem{{"/agent_minimum_version", control.FieldInvalidFormat}}},
 		"v prefix":          {control.SystemSettingsChange{AgentMinimumVersion: set("v1.2.3")}, []problem{{"/agent_minimum_version", control.FieldInvalidFormat}}},
@@ -158,7 +161,7 @@ func SystemSettingsRefuseInvalidValues(t *testing.T, store control.Store, adminI
 	if got, err := store.GetSystemSettings(ctx); err != nil || got.PublicURL != "" || got.AgentMinimumVersion != "" || got.UpdatedBy != nil {
 		t.Fatalf("expected refused changes to leave nothing set, got %+v (%v)", got, err)
 	}
-	for _, url := range []string{"https://rasp.example.test", "http://10.0.0.1:8080/base/path", "https://[::1]:8443", "HTTPS://Rasp.Example.test:443/x"} {
+	for _, url := range []string{"https://rasp.example.test", "http://10.0.0.1:8080/base/path", "https://[::1]:8443", "HTTPS://Rasp.Example.test:443/x", "https://rasp.example.test/caf%C3%A9", "http://xn--mnchen-3ya.example.test"} {
 		got, err := store.UpdateSystemSettings(ctx, adminID, control.SystemSettingsChange{PublicURL: set(url)})
 		if err != nil || got.PublicURL != url {
 			t.Errorf("expected %q to be stored as given, got %q (%v)", url, got.PublicURL, err)

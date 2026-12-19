@@ -99,3 +99,12 @@ func TestSystemSettingsAreChangedByAdministratorsOnly(t *testing.T) {
 		t.Fatal("expected the refused change to be audited")
 	}
 }
+
+// The pattern the contract publishes for the minimum version, which the console
+// validates its form with, is the grammar the API enforces.
+func TestTheMinimumVersionPatternInTheContractIsTheGrammarTheAPIEnforces(t *testing.T) {
+	patch := loadSpec().Components.Schemas["SystemSettingsPatch"].Value
+	if got := patch.Properties["agent_minimum_version"].Value.Pattern; got != control.AgentVersionGrammar {
+		t.Errorf("the contract says %q, the API enforces %q", got, control.AgentVersionGrammar)
+	}
+}
