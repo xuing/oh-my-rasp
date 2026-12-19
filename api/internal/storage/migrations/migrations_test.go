@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -197,11 +198,17 @@ type migEvent struct {
 type migCaptureDriver struct {
 	mu     sync.Mutex
 	events []migEvent
+	// pending is how many of the newest Postgres migrations report as not
+	// yet applied; failOn makes any statement containing it fail.
+	pending int
+	failOn  string
 }
 
 func (d *migCaptureDriver) reset() {
 	d.mu.Lock()
 	d.events = nil
+	d.pending = 0
+	d.failOn = ""
 	d.mu.Unlock()
 }
 
@@ -222,20 +229,47 @@ type migCaptureConn struct {
 
 func (c *migCaptureConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
 func (c *migCaptureConn) Close() error                        { return nil }
-func (c *migCaptureConn) Begin() (driver.Tx, error)           { return nil, errors.New("unused") }
+func (c *migCaptureConn) Begin() (driver.Tx, error) {
+	c.drv.record(c.target, "begin")
+	return migCaptureTx{conn: c}, nil
+}
 func (c *migCaptureConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
 	c.drv.record(c.target, query)
+	c.drv.mu.Lock()
+	failOn := c.drv.failOn
+	c.drv.mu.Unlock()
+	if failOn != "" && strings.Contains(strings.ToLower(query), failOn) {
+		return nil, errors.New("injected failure")
+	}
 	return driver.RowsAffected(1), nil
 }
 func (c *migCaptureConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	c.drv.record(c.target, query)
-	// Report all existing versions already applied so ApplyAll exercises the full
-	// lock -> inspect -> unlock lifecycle cleanly without running 44 DDL statements.
+	dialect, pending := Postgres, c.drv.pending
+	if c.target == "ch" {
+		dialect, pending = ClickHouse, 0
+	}
+	all, err := List(dialect)
+	if err != nil {
+		return nil, err
+	}
 	var rows [][]driver.Value
-	for v := 1; v <= 36; v++ {
+	for v := 1; v <= len(all)-pending; v++ {
 		rows = append(rows, []driver.Value{int64(v)})
 	}
 	return &migSliceRows{rows: rows}, nil
+}
+
+type migCaptureTx struct{ conn *migCaptureConn }
+
+func (tx migCaptureTx) Commit() error {
+	tx.conn.drv.record(tx.conn.target, "commit")
+	return nil
+}
+
+func (tx migCaptureTx) Rollback() error {
+	tx.conn.drv.record(tx.conn.target, "rollback")
+	return nil
 }
 
 type migSliceRows struct {
@@ -259,22 +293,74 @@ var (
 	migDriver         = &migCaptureDriver{}
 )
 
-func TestMigrationsAdvisoryLockSerializesPostgresAndClickHouse(t *testing.T) {
+// openCaptureDB opens target ("pg" or "ch") on the recording driver.
+func openCaptureDB(t *testing.T, target string) *sql.DB {
+	t.Helper()
 	registerMigDriver.Do(func() {
 		sql.Register("migrations-lock-capture-test", migDriver)
 	})
-	migDriver.reset()
+	db, err := sql.Open("migrations-lock-capture-test", target)
+	if err != nil {
+		t.Fatalf("open fake %s: %v", target, err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
 
-	pgDB, err := sql.Open("migrations-lock-capture-test", "pg")
+// transactionSteps reduces the recorded Postgres statements to the steps of
+// applying the newest migration.
+func transactionSteps(t *testing.T) []string {
+	t.Helper()
+	all, err := List(Postgres)
 	if err != nil {
-		t.Fatalf("open fake pg: %v", err)
+		t.Fatal(err)
 	}
-	defer pgDB.Close()
-	chDB, err := sql.Open("migrations-lock-capture-test", "ch")
-	if err != nil {
-		t.Fatalf("open fake ch: %v", err)
+	latest := strings.Join(strings.Fields(strings.ToLower(all[len(all)-1].SQL)), " ")
+	var steps []string
+	for _, ev := range migDriver.events {
+		switch {
+		case ev.target != "pg":
+		case ev.query == "begin" || ev.query == "commit" || ev.query == "rollback":
+			steps = append(steps, ev.query)
+		case ev.query == latest:
+			steps = append(steps, "migration")
+		case strings.HasPrefix(ev.query, "insert into schema_migrations"):
+			steps = append(steps, "record")
+		}
 	}
-	defer chDB.Close()
+	return steps
+}
+
+func TestPostgresMigrationCommitsWithItsRecord(t *testing.T) {
+	migDriver.reset()
+	db := openCaptureDB(t, "pg")
+	migDriver.pending = 1
+	if err := Apply(context.Background(), db, Postgres); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if got, want := transactionSteps(t), []string{"begin", "migration", "record", "commit"}; !slices.Equal(got, want) {
+		t.Fatalf("expected %v, got %v", want, got)
+	}
+}
+
+func TestPostgresMigrationRollsBackWhenItsRecordFails(t *testing.T) {
+	migDriver.reset()
+	db := openCaptureDB(t, "pg")
+	migDriver.pending = 1
+	migDriver.failOn = "insert into schema_migrations"
+	err := Apply(context.Background(), db, Postgres)
+	if err == nil || !strings.Contains(err.Error(), "record postgres/") {
+		t.Fatalf("expected the record failure to be reported, got %v", err)
+	}
+	if got, want := transactionSteps(t), []string{"begin", "migration", "record", "rollback"}; !slices.Equal(got, want) {
+		t.Fatalf("expected %v, got %v", want, got)
+	}
+}
+
+func TestMigrationsAdvisoryLockSerializesPostgresAndClickHouse(t *testing.T) {
+	migDriver.reset()
+	pgDB := openCaptureDB(t, "pg")
+	chDB := openCaptureDB(t, "ch")
 
 	if err := ApplyAll(context.Background(), pgDB, true, chDB, true); err != nil {
 		t.Fatalf("ApplyAll: %v", err)
@@ -300,5 +386,18 @@ func TestMigrationsAdvisoryLockSerializesPostgresAndClickHouse(t *testing.T) {
 	if !(lockIdx < pgDDLIdx && pgDDLIdx < chDDLIdx && chDDLIdx < unlockIdx) {
 		t.Fatalf("expected pg_advisory_lock to span both PG and ClickHouse migrations: lock=%d pg=%d ch=%d unlock=%d",
 			lockIdx, pgDDLIdx, chDDLIdx, unlockIdx)
+	}
+}
+
+func TestClickHouseMigrationsRunWithoutTransactions(t *testing.T) {
+	migDriver.reset()
+	db := openCaptureDB(t, "ch")
+	if err := Apply(context.Background(), db, ClickHouse); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	for _, ev := range migDriver.events {
+		if ev.query == "begin" {
+			t.Fatal("ClickHouse migrations must not open a transaction")
+		}
 	}
 }

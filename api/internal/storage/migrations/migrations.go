@@ -98,41 +98,45 @@ func Apply(ctx context.Context, db *sql.DB, dialect Dialect) error {
 	if db == nil {
 		return errors.New("database is required")
 	}
-	if dialect == Postgres {
+	switch dialect {
+	case Postgres:
 		return withPostgresAdvisoryLock(ctx, db, func(conn *sql.Conn) error {
-			return applyOnExecutor(ctx, conn, Postgres)
+			return applyPostgres(ctx, conn)
 		})
+	case ClickHouse:
+		return applyClickHouse(ctx, db)
+	default:
+		return fmt.Errorf("unsupported migration dialect %q", dialect)
 	}
-	return applyOnExecutor(ctx, db, dialect)
 }
 
 // ApplyAll coordinates PostgreSQL and ClickHouse migrations under a single
 // PostgreSQL session advisory lock whenever postgresDB is non-nil, serializing
 // concurrent initContainers across both databases.
-func ApplyAll(ctx context.Context, postgresDB *sql.DB, applyPostgres bool, clickhouseDB *sql.DB, applyClickHouse bool) error {
-	if applyPostgres && postgresDB == nil {
+func ApplyAll(ctx context.Context, postgresDB *sql.DB, migratePostgres bool, clickhouseDB *sql.DB, migrateClickHouse bool) error {
+	if migratePostgres && postgresDB == nil {
 		return errors.New("postgres database is required")
 	}
-	if applyClickHouse && clickhouseDB == nil {
+	if migrateClickHouse && clickhouseDB == nil {
 		return errors.New("clickhouse database is required")
 	}
 	if postgresDB != nil {
 		return withPostgresAdvisoryLock(ctx, postgresDB, func(conn *sql.Conn) error {
-			if applyPostgres {
-				if err := applyOnExecutor(ctx, conn, Postgres); err != nil {
+			if migratePostgres {
+				if err := applyPostgres(ctx, conn); err != nil {
 					return fmt.Errorf("apply %s migrations: %w", Postgres, err)
 				}
 			}
-			if applyClickHouse {
-				if err := applyOnExecutor(ctx, clickhouseDB, ClickHouse); err != nil {
+			if migrateClickHouse {
+				if err := applyClickHouse(ctx, clickhouseDB); err != nil {
 					return fmt.Errorf("apply %s migrations: %w", ClickHouse, err)
 				}
 			}
 			return nil
 		})
 	}
-	if applyClickHouse {
-		if err := applyOnExecutor(ctx, clickhouseDB, ClickHouse); err != nil {
+	if migrateClickHouse {
+		if err := applyClickHouse(ctx, clickhouseDB); err != nil {
 			return fmt.Errorf("apply %s migrations: %w", ClickHouse, err)
 		}
 	}
@@ -156,11 +160,47 @@ func withPostgresAdvisoryLock(ctx context.Context, db *sql.DB, fn func(conn *sql
 	return fn(conn)
 }
 
-func applyOnExecutor(ctx context.Context, exec sqlExecutor, dialect Dialect) error {
-	migrations, err := List(dialect)
+// applyPostgres runs each pending migration and its schema_migrations record
+// in one transaction, so a failed record leaves no half-applied schema behind
+// for the next runner to trip over.
+func applyPostgres(ctx context.Context, conn *sql.Conn) error {
+	migrations, err := List(Postgres)
 	if err != nil {
 		return err
 	}
+	return applyPostgresMigrations(ctx, conn, migrations)
+}
+
+func applyPostgresMigrations(ctx context.Context, conn *sql.Conn, migrations []Migration) error {
+	return applyPending(ctx, conn, Postgres, migrations, func(migration Migration) error {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin %s: %w", migration.Path, err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := runMigration(ctx, tx, Postgres, migration); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit %s: %w", migration.Path, err)
+		}
+		return nil
+	})
+}
+
+// applyClickHouse runs statements one by one: ClickHouse has no transactional
+// DDL, and its migrations are written to be re-runnable instead.
+func applyClickHouse(ctx context.Context, db *sql.DB) error {
+	migrations, err := List(ClickHouse)
+	if err != nil {
+		return err
+	}
+	return applyPending(ctx, db, ClickHouse, migrations, func(migration Migration) error {
+		return runMigration(ctx, db, ClickHouse, migration)
+	})
+}
+
+func applyPending(ctx context.Context, exec sqlExecutor, dialect Dialect, migrations []Migration, apply func(Migration) error) error {
 	if err := ensureMigrationTable(ctx, exec, dialect); err != nil {
 		return err
 	}
@@ -172,13 +212,20 @@ func applyOnExecutor(ctx context.Context, exec sqlExecutor, dialect Dialect) err
 		if applied[migration.Version] {
 			continue
 		}
-		started := time.Now().UTC()
-		if _, err := exec.ExecContext(ctx, migration.SQL); err != nil {
-			return fmt.Errorf("apply %s: %w", migration.Path, err)
+		if err := apply(migration); err != nil {
+			return err
 		}
-		if _, err := exec.ExecContext(ctx, recordMigrationStatement(dialect), migration.Version, migration.Name, time.Now().UTC(), time.Since(started).Milliseconds()); err != nil {
-			return fmt.Errorf("record %s: %w", migration.Path, err)
-		}
+	}
+	return nil
+}
+
+func runMigration(ctx context.Context, exec sqlExecutor, dialect Dialect, migration Migration) error {
+	started := time.Now().UTC()
+	if _, err := exec.ExecContext(ctx, migration.SQL); err != nil {
+		return fmt.Errorf("apply %s: %w", migration.Path, err)
+	}
+	if _, err := exec.ExecContext(ctx, recordMigrationStatement(dialect), migration.Version, migration.Name, time.Now().UTC(), time.Since(started).Milliseconds()); err != nil {
+		return fmt.Errorf("record %s: %w", migration.Path, err)
 	}
 	return nil
 }
