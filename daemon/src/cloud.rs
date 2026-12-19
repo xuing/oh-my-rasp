@@ -393,9 +393,9 @@ impl CloudClient {
     /// Pull the policy document assigned to `agent_id`. A document is the only answer that
     /// replaces what is installed, and a `status: empty` document the only withdrawal; `404
     /// agent_not_found` is [`UploadError::AgentNotFound`] (register again). Every other answer
-    /// is a failure and the daemon keeps what it installed: a bare `404`, or a `200` that is no
-    /// JSON object, can come from a proxy or a route as well as the control plane, and is no
-    /// evidence that anything was withdrawn.
+    /// is a failure and the daemon keeps what it installed: a bare `404`, a `200` that is no
+    /// JSON object, or another `2xx`, can come from a proxy or a route as well as the control
+    /// plane, and is no evidence that anything was withdrawn.
     pub async fn pull_policy(
         &self,
         agent_id: &str,
@@ -425,6 +425,12 @@ impl CloudClient {
                 retry_after.as_deref(),
                 text,
             ));
+        }
+        if status != reqwest::StatusCode::OK {
+            return Err(UploadError::Transient {
+                status: Some(status.as_u16()),
+                message: format!("a {status} answer to a policy pull serves no document"),
+            });
         }
         PolicyDocument::parse(text).ok_or_else(|| UploadError::Transient {
             status: Some(status.as_u16()),

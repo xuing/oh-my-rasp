@@ -609,6 +609,17 @@ async fn only_an_explicit_empty_document_withdraws_the_installed_policy() {
         }
     }
     let empty = empty_policy_doc();
+    // Only a 200 serves a document: another 2xx carrying one is no answer of the control plane.
+    for status in [
+        StatusCode::CREATED,
+        StatusCode::ACCEPTED,
+        StatusCode::PARTIAL_CONTENT,
+    ] {
+        let effect = effect_of_pull_answer(status, &empty).await;
+        if effect != PullEffect::Keeps {
+            wrong.push(format!("{status} {empty}: expected Keeps, got {effect:?}"));
+        }
+    }
     let effect = effect_of_pull_answer(StatusCode::OK, &empty).await;
     if effect != PullEffect::Withdraws {
         wrong.push(format!("200 {empty}: expected Withdraws, got {effect:?}"));
