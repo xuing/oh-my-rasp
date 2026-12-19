@@ -43,7 +43,11 @@ func TestUpgradeRecordsTheActorsOfExistingAuditEntries(t *testing.T) {
 	conn := upgradeAcross(t, "_record_audit_actors.sql", `
 		INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');
 		INSERT INTO users (id, organization_id, email, name, password_hash)
-			VALUES ('usr_ada', 'org_default', 'Ada@Example.test', 'Ada', 'hash');
+			VALUES ('usr_ada', 'org_default', 'Ada@Example.test', 'Ada', 'hash'),
+			-- Rows whose ids would name a user if the log looked there: an
+			-- agent's entries and the collector's never do.
+			('agt_clash', 'org_default', 'clash@example.test', 'Clash', 'hash'),
+			('collector', 'org_default', 'collector@example.test', 'Collector', 'hash');
 		INSERT INTO audit_logs (id, actor_id, action, resource, details, created_at) VALUES
 			('aud_user',    'usr_ada',  'policy.create',   'pol_1',   '{}', now() - interval '6 hours'),
 			('aud_gone',    'usr_gone', 'auth.login',      'session', '{"email":"gone@example.test"}', now() - interval '5 hours'),
@@ -51,7 +55,8 @@ func TestUpgradeRecordsTheActorsOfExistingAuditEntries(t *testing.T) {
 			('aud_agent',   'agent',    'agent.register',  'agt_one', '{}', now() - interval '3 hours'),
 			('aud_ingest',  'agt_two',  'dependency.ingest', 'dep_1', '{}', now() - interval '2 hours'),
 			('aud_collect', 'collector', 'baseline.ingest', 'bsl_1',  '{}', now() - interval '1 hour'),
-			('aud_none',    NULL,       'maintenance.cleanup', 'operational-data', '{}', now())`)
+			('aud_none',    NULL,       'maintenance.cleanup', 'operational-data', '{}', now()),
+			('aud_clash',   'agt_clash', 'dependency.ingest', 'dep_2', '{}', now())`)
 	ctx := t.Context()
 	type actor struct{ kind, id, email, name string }
 	read := func(entry string) actor {
@@ -71,6 +76,7 @@ func TestUpgradeRecordsTheActorsOfExistingAuditEntries(t *testing.T) {
 		"aud_ingest":  {"agent", "agt_two", "", ""},
 		"aud_collect": {"system", "", "", ""},
 		"aud_none":    {"system", "", "", ""},
+		"aud_clash":   {"agent", "agt_clash", "", ""},
 	} {
 		if got := read(entry); got != want {
 			t.Errorf("%s: got %+v, want %+v", entry, got, want)
