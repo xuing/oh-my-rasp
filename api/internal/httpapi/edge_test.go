@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/go-chi/chi/v5"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
 // spaces is a body of JSON white space that counts what is read.
@@ -581,4 +583,70 @@ func TestEveryBodyMustBeDeclaredJSON(t *testing.T) {
 	rec := httptest.NewRecorder()
 	client.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
 	assertErrorBody(t, rec, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": "Request body is required."})
+}
+
+// The query a handler receives is the one the edge read: each declared
+// parameter's value as given; a repeated parameter that is not an exploded
+// array, a value not percent-encoded correctly or holding a semicolon, and
+// a lone empty value the contract refuses never reach the handler;
+// undeclared parameters are ignored, however they are written.
+func TestTheHandlerReceivesTheQueryTheEdgeRead(t *testing.T) {
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	token := client.login(t)
+	from, to := "2026-05-01T00:00:00Z", "2026-05-02T00:00:00Z"
+	for _, tc := range []struct {
+		query string
+		check func(generated.ListEventsParams) bool
+	}{
+		{"from=" + from, func(p generated.ListEventsParams) bool { return p.From != nil && p.From.Format(time.RFC3339) == from }},
+		{"from=" + from + "&to=" + to + "&unknown=%zz&unknown=1;2", func(p generated.ListEventsParams) bool {
+			return p.From.Format(time.RFC3339) == from && p.To.Format(time.RFC3339) == to
+		}},
+		{"severity=high&severity=low", func(p generated.ListEventsParams) bool {
+			return p.Severity != nil && fmt.Sprint(*p.Severity) == "[high low]"
+		}},
+	} {
+		rec := client.raw(t, http.MethodGet, "/api/v1/events?"+tc.query, token, nil, nil)
+		requests := dispatched.take("ListEvents")
+		if len(requests) != 1 || !tc.check(requests[0].(generated.ListEventsRequestObject).Params) {
+			t.Errorf("%s: expected the handler to receive the values given, got %d requests (%d: %s)", tc.query, len(requests), rec.Code, rec.Body.String())
+		}
+	}
+	for _, tc := range []struct {
+		query string
+		field map[string]any
+	}{
+		{"from=&from=" + from, map[string]any{"path": "/from", "code": "invalid", "message": "must be given once"}},
+		{"from=" + from + "&from=" + to, map[string]any{"path": "/from", "code": "invalid", "message": "must be given once"}},
+		{"to=" + to + "&to=", map[string]any{"path": "/to", "code": "invalid", "message": "must be given once"}},
+		{"q=%zz", map[string]any{"path": "/q", "code": "invalid_format", "message": "must be correctly percent-encoded"}},
+		{"limit=5;x", map[string]any{"path": "/limit", "code": "invalid_format", "message": "must be correctly percent-encoded"}},
+		{"from=", map[string]any{"path": "/from", "code": "invalid_format", "message": "must be an RFC 3339 date-time"}},
+	} {
+		rec := client.raw(t, http.MethodGet, "/api/v1/events?"+tc.query, token, nil, nil)
+		var answer struct {
+			Fields []map[string]any `json:"fields"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &answer)
+		if rec.Code != http.StatusBadRequest || len(answer.Fields) != 1 || !reflect.DeepEqual(answer.Fields[0], tc.field) {
+			t.Errorf("%s: expected 400 with only %v, got %d: %s", tc.query, tc.field, rec.Code, rec.Body.String())
+		}
+		if requests := dispatched.take("ListEvents"); len(requests) != 0 {
+			t.Errorf("%s: expected the handler not reached, it received %v", tc.query, requests)
+		}
+	}
+}
+
+// A path parameter escaped more than it needs to be is read the same,
+// unescaped once, through either accessor a later reader may use.
+func TestBothPathAccessorsReadTheCanonicalParameter(t *testing.T) {
+	router := chi.NewRouter()
+	var viaChi, viaRequest string
+	router.With(canonicalPath).Get("/items/{itemID}", func(_ http.ResponseWriter, r *http.Request) {
+		viaChi, viaRequest = chi.URLParam(r, "itemID"), r.PathValue("itemID")
+	})
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/items/a%2Fb%20c", nil))
+	if viaChi != "a/b c" || viaRequest != "a/b c" {
+		t.Fatalf("expected both accessors to read %q, got chi.URLParam %q and Request.PathValue %q", "a/b c", viaChi, viaRequest)
+	}
 }

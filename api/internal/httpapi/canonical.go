@@ -68,7 +68,8 @@ const (
 )
 
 // canonicalPath hands every later reader of a request, the edge's checks and
-// the generated binder alike, each path parameter as the binder binds it.
+// the generated binder alike, through chi.URLParam or Request.PathValue,
+// each path parameter as the binder binds it.
 // When the client escapes more than it has to, chi matches the escaped path
 // and the binder unescapes the parameter once; here it is unescaped once and
 // the path no longer says it is escaped, so the binder takes it as it is.
@@ -96,6 +97,10 @@ func canonicalPath(next http.Handler) http.Handler {
 		canonicalURL.RawPath = ""
 		r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, &canonicalRoute))
 		r.URL = &canonicalURL
+		// chi also hands its parameters, as matched, to Request.PathValue.
+		for i, key := range unescaped.Keys {
+			r.SetPathValue(key, unescaped.Values[i])
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -143,8 +148,7 @@ func (s *Server) canonicalInputs(contract routeContract, budget bodyBudget, vali
 				return
 			}
 			report := newFieldReport()
-			query := r.URL.Query()
-			storableQuery(contract.parameters, query, report)
+			r, query := canonicalQuery(r, contract.parameters, report)
 			r, release, err := s.canonicalBody(w, r, contract, budget, validate, report)
 			defer release()
 			if err != nil {
@@ -170,14 +174,51 @@ func allStorable(values []string) bool {
 	return !slices.ContainsFunc(values, func(value string) bool { return !control.StorableText(value) })
 }
 
-// storableQuery reports each declared query parameter that holds text no
-// store can hold, at /<name>.
-func storableQuery(parameters openapi3.Parameters, query url.Values, report *fieldReport) {
+// canonicalQuery reads the query parameters r's operation declares from
+// its query as sent, and returns r with them as its whole query, so the
+// validator and the binder read the same values. Reported at /<name>: a declared
+// parameter given more than once, unless it is an exploded array (the
+// validator would check the first value given that is not empty, and the
+// binder bind the first); a value not percent-encoded correctly or holding
+// a semicolon (Go's own reader drops it without a word, reading the request
+// as if it were not given); and text no store can hold. Undeclared
+// parameters are dropped: nothing reads them.
+func canonicalQuery(r *http.Request, parameters openapi3.Parameters, report *fieldReport) (*http.Request, url.Values) {
+	declared := map[string]*openapi3.Parameter{}
 	for _, parameter := range parameters {
-		if parameter.Value.In == openapi3.ParameterInQuery && !allStorable(query[parameter.Value.Name]) {
-			report.add(parameterPointer(parameter.Value.Name), control.FieldInvalidFormat, unstorableTextMessage)
+		if parameter.Value.In == openapi3.ParameterInQuery {
+			declared[parameter.Value.Name] = parameter.Value
 		}
 	}
+	query := url.Values{}
+	for pair := range strings.SplitSeq(r.URL.RawQuery, "&") {
+		rawName, rawValue, _ := strings.Cut(pair, "=")
+		name, err := url.QueryUnescape(rawName)
+		if err != nil || declared[name] == nil {
+			continue
+		}
+		value, err := url.QueryUnescape(rawValue)
+		if err != nil || strings.Contains(rawValue, ";") {
+			report.add(parameterPointer(name), control.FieldInvalidFormat, "must be correctly percent-encoded")
+			continue
+		}
+		query[name] = append(query[name], value)
+	}
+	for name, values := range query {
+		parameter := declared[name]
+		exploded := parameter.Schema.Value.Type.Is(openapi3.TypeArray) && (parameter.Explode == nil || *parameter.Explode)
+		if len(values) > 1 && !exploded {
+			report.add(parameterPointer(name), control.FieldInvalid, "must be given once")
+		}
+		if !allStorable(values) {
+			report.add(parameterPointer(name), control.FieldInvalidFormat, unstorableTextMessage)
+		}
+	}
+	canonical := *r.URL
+	canonical.RawQuery = query.Encode()
+	r = r.WithContext(r.Context())
+	r.URL = &canonical
+	return r, query
 }
 
 func parameterPointer(name string) string {

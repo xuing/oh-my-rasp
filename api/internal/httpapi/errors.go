@@ -134,7 +134,7 @@ func describeParameterError(err error) control.FieldError {
 	case errors.As(err, &header):
 		return parameterField(header.ParamName, control.FieldRequired, "is required")
 	case errors.As(err, &repeated):
-		return parameterField(repeated.ParamName, control.FieldInvalidFormat, "must be given once")
+		return parameterField(repeated.ParamName, control.FieldInvalid, "must be given once")
 	case errors.As(err, &format):
 		var number *strconv.NumError
 		var timestamp *time.ParseError
