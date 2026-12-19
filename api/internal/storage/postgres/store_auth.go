@@ -32,12 +32,15 @@ func (s *Store) Login(ctx context.Context, email string, password string) (contr
 }
 
 // issueSession mints a session for a user whose password was checked against
-// verified.PasswordHash. The insert re-checks that hash and the disabled state
-// under a share lock on the user row, so a password change or disable that
-// commits after the check wins; one that commits after the insert finds the
-// session and revokes it.
+// verified.PasswordHash. Recording the sign-in re-checks that hash and the
+// disabled state under the user's row lock (the update waits for a writer
+// that holds it and then tests the new row), so a password change or disable
+// that commits after the check wins; one that commits after the insert finds
+// the session and revokes it. The row is locked for writing at once: two
+// sign-ins that held it shared and then updated it would deadlock.
 func (s *Store) issueSession(ctx context.Context, verified control.User) (control.Session, control.User, error) {
 	token := "ses_" + control.NewSecret() + control.NewSecret()
+	signedInAt := s.now().UTC()
 	session := control.Session{
 		Token:     token,
 		UserID:    verified.ID,
@@ -49,12 +52,9 @@ func (s *Store) issueSession(ctx context.Context, verified control.User) (contro
 	}
 	defer rollback(tx)
 	result, err := tx.ExecContext(ctx, `
-		INSERT INTO sessions (token_hash, user_id, expires_at)
-		SELECT $1, u.id, $3
-		FROM users u
-		WHERE u.id = $2 AND u.password_hash = $4 AND u.disabled_at IS NULL
-		FOR SHARE
-	`, hashSecret(token), verified.ID, session.ExpiresAt, verified.PasswordHash)
+		UPDATE users SET last_login_at = $3
+		WHERE id = $1 AND password_hash = $2 AND disabled_at IS NULL
+	`, verified.ID, verified.PasswordHash, signedInAt)
 	if err != nil {
 		return control.Session{}, control.User{}, err
 	}
@@ -65,7 +65,10 @@ func (s *Store) issueSession(ctx context.Context, verified control.User) (contro
 	if issued == 0 {
 		return control.Session{}, control.User{}, control.ErrInvalidCredentials
 	}
-	// Read the user again under the share lock: roles changed since the
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`, hashSecret(token), verified.ID, session.ExpiresAt); err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	// Read the user again under the row lock: roles changed since the
 	// password check must not reach the session cache.
 	user, err := entitlements.ScanUser(tx.QueryRowContext(ctx, `
 		SELECT `+entitlements.UserColumns+`

@@ -708,3 +708,43 @@ func SessionsExpireAtTheirExpiryTime(t *testing.T, store control.Store, admin co
 		t.Fatalf("a password change at the expiry time must be refused, got %v", err)
 	}
 }
+
+// UserRecordsTheLastSignIn checks that every successful sign-in is recorded
+// and listed, that a user who never signed in has none, and that a refused
+// sign-in changes nothing.
+func UserRecordsTheLastSignIn(t *testing.T, store control.Store, admin control.Actor) {
+	t.Helper()
+	ctx := t.Context()
+	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
+	if listed, _ := userByID(t, store, person.ID); listed.LastLoginAt != nil {
+		t.Fatalf("a user who never signed in has no last sign-in, got %v", listed.LastLoginAt)
+	}
+
+	before := time.Now().Add(-time.Second)
+	_, signedIn, err := store.Login(ctx, person.Email, InitialPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, _ := userByID(t, store, person.ID)
+	if listed.LastLoginAt == nil || listed.LastLoginAt.Before(before) || listed.LastLoginAt.After(time.Now().Add(time.Second)) {
+		t.Fatalf("the sign-in must be listed with its time, got %v", listed.LastLoginAt)
+	}
+	if signedIn.LastLoginAt == nil || !signedIn.LastLoginAt.Equal(*listed.LastLoginAt) {
+		t.Fatalf("the sign-in answer must carry the same time: %v vs %v", signedIn.LastLoginAt, listed.LastLoginAt)
+	}
+
+	if _, _, err := store.Login(ctx, person.Email, "not-the-password"); !errors.Is(err, control.ErrInvalidCredentials) {
+		t.Fatal(err)
+	}
+	if again, _ := userByID(t, store, person.ID); !again.LastLoginAt.Equal(*listed.LastLoginAt) {
+		t.Fatalf("a refused sign-in must not be recorded: %v vs %v", again.LastLoginAt, listed.LastLoginAt)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+	if _, _, err := store.Login(ctx, person.Email, InitialPassword); err != nil {
+		t.Fatal(err)
+	}
+	if later, _ := userByID(t, store, person.ID); !later.LastLoginAt.After(*listed.LastLoginAt) {
+		t.Fatalf("every sign-in is recorded: %v is not after %v", later.LastLoginAt, listed.LastLoginAt)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
@@ -31,7 +32,8 @@ func newUserBody(email string, access map[string]any) map[string]any {
 var (
 	accessAll      = map[string]any{"mode": "all", "application_ids": []string{}}
 	accessSelected = func(ids ...string) map[string]any {
-		return map[string]any{"mode": "selected", "application_ids": ids}
+		// An empty list is [], never null: the contract requires an array.
+		return map[string]any{"mode": "selected", "application_ids": append([]string{}, ids...)}
 	}
 )
 
@@ -88,6 +90,34 @@ func TestListUsersReportsRolesAccessAndDisabledState(t *testing.T) {
 	})
 	viewerToken := c.loginAs(t, nobody.Email)
 	assertErrorBody(t, c.raw(t, http.MethodGet, "/api/v1/users", viewerToken, nil, nil), http.StatusForbidden, forbidden)
+}
+
+func TestListUsersReportsTheLastSignIn(t *testing.T) {
+	c := newTestClient(t)
+	token := c.login(t)
+	if rec := c.raw(t, http.MethodPost, "/api/v1/users", token, nil, newUserBody("newcomer@example.test", accessAll)); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	listed := func() map[string]any {
+		t.Helper()
+		rec := c.raw(t, http.MethodGet, "/api/v1/users?q=newcomer", token, nil, nil)
+		items := arrayValue(t, decodeObject(t, rec), "items")
+		if rec.Code != http.StatusOK || len(items) != 1 {
+			t.Fatalf("list: %d %s", rec.Code, rec.Body.String())
+		}
+		return items[0].(map[string]any)
+	}
+	if user := listed(); user["last_login_at"] != nil {
+		t.Fatalf("a user who never signed in has no last_login_at: %#v", user)
+	}
+	if rec := c.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, map[string]any{"email": "newcomer@example.test", "password": "a-good-password"}); rec.Code != http.StatusOK {
+		t.Fatalf("sign in: %d", rec.Code)
+	}
+	if signedIn, _ := listed()["last_login_at"].(string); signedIn == "" {
+		t.Fatal("a user who signed in lists last_login_at")
+	} else if _, err := time.Parse(time.RFC3339, signedIn); err != nil {
+		t.Fatalf("a user who signed in lists last_login_at as a date-time: %v", err)
+	}
 }
 
 func toStrings(value any) []string {

@@ -52,6 +52,7 @@ func TestMemoryStoreUsers(t *testing.T) {
 			storetest.UserDeletionClearsAuthorReferences(t, s, a, "app_default")
 		},
 		"search matches name or email": storetest.UserSearchMatchesNameOrEmail,
+		"last sign-in is recorded":     storetest.UserRecordsTheLastSignIn,
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, admin := memoryAdmin(t)

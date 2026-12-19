@@ -62,6 +62,7 @@ func TestPostgresUsers(t *testing.T) {
 			storetest.UserDeletionClearsAuthorReferences(t, s, a, newApplication(t, s, a))
 		},
 		"search matches name or email": storetest.UserSearchMatchesNameOrEmail,
+		"last sign-in is recorded":     storetest.UserRecordsTheLastSignIn,
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
@@ -416,5 +417,23 @@ func TestPostgresUserChangesEvictCachedSessions(t *testing.T) {
 	}
 	if _, found, _ := cache.GetSessionUser(ctx, hash); found {
 		t.Fatal("a reset must evict the cached session")
+	}
+}
+
+// Deleting a user cascades to their sessions and clears the events they
+// recycled; each foreign key to users needs an index to do that without
+// scanning the table.
+func TestPostgresUserReferencesAreIndexed(t *testing.T) {
+	store, _ := openScratchStore(t)
+	for _, table := range []string{"sessions", "event_ingest_outbox"} {
+		unindexed := countRows(t, store, `
+			SELECT count(*) FROM pg_constraint c
+			WHERE c.contype = 'f' AND c.conrelid = $1::regclass AND c.confrelid = 'users'::regclass
+				AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1])
+		`, table)
+		references := countRows(t, store, `SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND conrelid = $1::regclass AND confrelid = 'users'::regclass`, table)
+		if references == 0 || unindexed != 0 {
+			t.Errorf("%s: %d of %d foreign keys to users lack an index", table, unindexed, references)
+		}
 	}
 }

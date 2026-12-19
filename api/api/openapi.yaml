@@ -2696,6 +2696,10 @@ components:
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         disabled_at: {type: string, format: date-time}
+        last_login_at:
+          type: string
+          format: date-time
+          description: "When the user last signed in. Absent for a user who never has."
     UserCreate:
       type: object
       required: [email, name, password, roles, access]

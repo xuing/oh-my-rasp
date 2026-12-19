@@ -74,12 +74,15 @@ func (s *MemoryStore) issueSession(verified User) (Session, User, error) {
 	if !ok || current.PasswordHash != verified.PasswordHash || current.DisabledAt != nil {
 		return Session{}, User{}, ErrInvalidCredentials
 	}
+	now := s.now()
 	session := Session{
 		Token:     newID("ses"),
 		UserID:    current.ID,
-		ExpiresAt: s.now().Add(12 * time.Hour),
+		ExpiresAt: now.Add(12 * time.Hour),
 	}
 	s.sessions[session.Token] = session
+	current.LastLoginAt = &now
+	s.users[current.ID] = current
 	s.audit(current.ID, "auth.login", "session", map[string]any{"email": current.Email})
 	return session, publicUser(current), nil
 }

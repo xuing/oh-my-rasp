@@ -13,7 +13,7 @@ import (
 // stays restricted when its last application disappears.
 const scopeColumn = `CASE WHEN u.scope_restricted THEN COALESCE((SELECT json_agg(sc.application_id ORDER BY sc.application_id)
     FROM user_application_scopes sc JOIN applications a ON a.id=sc.application_id WHERE sc.user_id=u.id AND a.deleted_at IS NULL), '[]'::json)::text ELSE 'null' END`
-const UserColumns = `u.id, u.email, u.name, u.password_hash, to_json(u.roles)::text, u.created_at, u.updated_at, u.disabled_at, ` + scopeColumn
+const UserColumns = `u.id, u.email, u.name, u.password_hash, to_json(u.roles)::text, u.created_at, u.updated_at, u.disabled_at, u.last_login_at, ` + scopeColumn
 
 // Replace stores the user's access in the caller's user-write transaction:
 // the mode on its own, then the listed applications. Selected with no
@@ -90,7 +90,7 @@ func LockApplications(ctx context.Context, tx *sql.Tx, org string, ids []string)
 func ScanUser(row interface{ Scan(...any) error }) (control.User, error) {
 	var user control.User
 	var roles, scope string
-	if err := row.Scan(&user.ID, &user.Email, &user.Name, &user.PasswordHash, &roles, &user.CreatedAt, &user.UpdatedAt, &user.DisabledAt, &scope); err != nil {
+	if err := row.Scan(&user.ID, &user.Email, &user.Name, &user.PasswordHash, &roles, &user.CreatedAt, &user.UpdatedAt, &user.DisabledAt, &user.LastLoginAt, &scope); err != nil {
 		return control.User{}, err
 	}
 	if err := json.Unmarshal([]byte(roles), &user.Roles); err != nil {

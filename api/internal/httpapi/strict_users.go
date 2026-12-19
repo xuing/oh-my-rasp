@@ -160,14 +160,15 @@ func openAPIUser(user control.User) generated.User {
 		access = generated.UserAccess{Mode: generated.Selected, ApplicationIds: append([]string{}, user.AllowedApplicationIDs...)}
 	}
 	return generated.User{
-		Id:         user.ID,
-		Access:     access,
-		Email:      user.Email,
-		Name:       user.Name,
-		Roles:      openAPIUserRoles(user.Roles),
-		CreatedAt:  user.CreatedAt,
-		UpdatedAt:  user.UpdatedAt,
-		DisabledAt: user.DisabledAt,
+		Id:          user.ID,
+		Access:      access,
+		Email:       user.Email,
+		Name:        user.Name,
+		Roles:       openAPIUserRoles(user.Roles),
+		CreatedAt:   user.CreatedAt,
+		UpdatedAt:   user.UpdatedAt,
+		DisabledAt:  user.DisabledAt,
+		LastLoginAt: user.LastLoginAt,
 	}
 }
 

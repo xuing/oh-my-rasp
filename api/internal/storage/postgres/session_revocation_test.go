@@ -106,7 +106,7 @@ func TestPostgresUserForTokenIsAuthoritativeOverStaleValkeyCache(t *testing.T) {
 		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
 			// PG returns 0 rows (session revoked or logged out).
 			return &sliceRows{
-				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "scope"},
+				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "last_login_at", "scope"},
 			}, nil
 		}
 
@@ -132,9 +132,9 @@ func TestPostgresUserForTokenIsAuthoritativeOverStaleValkeyCache(t *testing.T) {
 
 		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
 			return &sliceRows{
-				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "scope"},
+				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "last_login_at", "scope"},
 				rows: [][]driver.Value{{
-					"usr_ops", "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, "null",
+					"usr_ops", "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, nil, "null",
 				}},
 			}, nil
 		}
