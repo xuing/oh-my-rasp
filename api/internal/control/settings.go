@@ -125,8 +125,8 @@ type SettingsSources struct {
 // DecisionModel is absent when no scope configures one, so each host daemon
 // keeps its own.
 type ApplicationConfig struct {
-	Allowlist     Allowlist            `json:"allowlist"`
-	Hardening     Hardening            `json:"hardening"`
+	Allowlist     Allowlist      `json:"allowlist"`
+	Hardening     Hardening      `json:"hardening"`
 	DecisionModel *DecisionModel `json:"decision_model,omitempty"`
 }
 
