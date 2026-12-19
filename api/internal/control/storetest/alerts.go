@@ -68,6 +68,7 @@ var AlertScenarios = map[string]func(*testing.T, AlertHarness){
 	"a send that fails after a disable is never retried":             AlertSendThatFailsAfterADisableIsNeverRetried,
 	"a send lost during a disable is not repeated after re-enabling": AlertSendLostDuringADisableIsNotRepeatedAfterReenabling,
 	"the worker never sends what was cancelled while it was sending": AlertCancelledDeliveryIsNeverSent,
+	"deliveries are copied out of the store":                         AlertDeliveriesAreCopiedOutOfTheStore,
 }
 
 // alertFixture is an application with an environment and an agent, from which

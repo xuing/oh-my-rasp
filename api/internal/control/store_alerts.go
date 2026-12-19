@@ -131,6 +131,18 @@ func (s *MemoryStore) cancelLocked(delivery AlertDelivery) {
 	s.alertDeliveries[delivery.ID] = delivery
 }
 
+// copied returns the delivery with copies of the times it points to, so a
+// caller holding a delivery and the store never share one.
+func (d AlertDelivery) copied() AlertDelivery {
+	for _, at := range []**time.Time{&d.DeliveredAt, &d.LeaseUntil, &d.NextAttemptAt, &d.DispatchingAt} {
+		if *at != nil {
+			copied := **at
+			*at = &copied
+		}
+	}
+	return d
+}
+
 // unsent reports whether the delivery is queued and no worker is sending it
 // under a lease that still holds.
 func (d AlertDelivery) unsent(now time.Time) bool {
@@ -191,7 +203,7 @@ func (s *MemoryStore) ListAlertDeliveries(_ context.Context, queries ...AlertDel
 		if rule, ok := s.alertRules[delivery.AlertRuleID]; !ok || rule.DeletedAt != nil {
 			delivery.AlertRuleID = ""
 		}
-		deliveries = append(deliveries, delivery)
+		deliveries = append(deliveries, delivery.copied())
 	}
 	sort.Slice(deliveries, func(i, j int) bool { return alertDeliveryNewer(deliveries[i], deliveries[j]) })
 	if query.Limit > 0 && len(deliveries) > query.Limit {
@@ -233,7 +245,7 @@ func (s *MemoryStore) ClaimAlertDeliveries(_ context.Context, workerID string, l
 		leaseUntil := now.Add(leaseTTL)
 		delivery.ClaimedBy, delivery.LeaseUntil, delivery.DispatchingAt = workerID, &leaseUntil, nil
 		s.alertDeliveries[delivery.ID] = delivery
-		claimed = append(claimed, delivery)
+		claimed = append(claimed, delivery.copied())
 	}
 	return claimed, nil
 }
@@ -301,7 +313,7 @@ func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, 
 		delivery.Status = status
 	}
 	s.alertDeliveries[deliveryID] = delivery
-	return delivery, nil
+	return delivery.copied(), nil
 }
 
 var (

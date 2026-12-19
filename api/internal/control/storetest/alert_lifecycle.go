@@ -220,6 +220,44 @@ func AlertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, h Ale
 	}
 }
 
+// AlertDeliveriesAreCopiedOutOfTheStore checks that a caller changing the
+// times of a delivery the store returned changes nothing the store holds: a
+// claim's lease and a retry's delay stand whatever the caller does to its copy.
+func AlertDeliveriesAreCopiedOutOfTheStore(t *testing.T, h AlertHarness) {
+	t.Helper()
+	store := h.Store
+	f := newAlertFixture(t, h)
+	rule := f.rule(f.app.ID, "Copied", "true")
+	f.fire("high")
+	id := f.delivery(rule.ID).ID
+	backdate := func(deliveries ...control.AlertDelivery) {
+		past := time.Now().Add(-24 * time.Hour)
+		for _, delivery := range deliveries {
+			for _, at := range []*time.Time{delivery.LeaseUntil, delivery.NextAttemptAt, delivery.DispatchingAt, delivery.DeliveredAt} {
+				if at != nil {
+					*at = past
+				}
+			}
+		}
+	}
+
+	backdate(slices.Collect(maps.Values(claimAs(t, store, "worker-a", time.Hour)))...)
+	backdate(f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID})...)
+	if got := claimAs(t, store, "worker-b", time.Hour); len(got) != 0 {
+		t.Fatalf("a claim's lease stands whatever its caller does to the copy it got: %s", brief(slices.Collect(maps.Values(got))))
+	}
+	begin(t, store, "worker-a", id)
+	retried, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "queued", "the https target hooks.example.test answered HTTP 503", time.Hour)
+	if err != nil || retried.NextAttemptAt == nil {
+		t.Fatalf("the failure queues a retry: %#v %v", retried, err)
+	}
+	backdate(retried)
+	backdate(f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID})...)
+	if got := claimAs(t, store, "worker-b", time.Hour); len(got) != 0 {
+		t.Fatalf("a retry's delay stands whatever its caller does to the copy it got: %s", brief(slices.Collect(maps.Values(got))))
+	}
+}
+
 // AlertCancelledDeliveryIsNeverSent runs the delivery worker against a webhook
 // that stalls: it claims both deliveries in one claim, oldest first, and while
 // it is blocked on the first target the rule of the second is deleted, so the
