@@ -1,6 +1,7 @@
+import { zGetObservabilityAnalyticsResponse } from "../src/api/gen/zod.gen";
 import { getObservabilityAnalytics } from "../src/api/gen/sdk.gen";
 import { formatBytes, formatDuration, formatPercent } from "../src/i18n/format";
-import { expect, t, test } from "./fixtures";
+import { contract, expect, t, test } from "./fixtures";
 
 test("every dataset shows its numbers, or says it is unavailable", async ({ page, seed, api: client }) => {
   const { data: report } = await getObservabilityAnalytics({
@@ -41,8 +42,8 @@ test("each section shows the numbers it was given, and the rolling window moves 
     const from = new URL(route.request().url()).searchParams.get("from");
     starts.push(Date.parse(from ?? ""));
     await route.fulfill({
-      json: {
-        window: { from, to: new Date().toISOString() },
+      json: contract(zGetObservabilityAnalyticsResponse, {
+        window: { from: from ?? "", to: new Date().toISOString() },
         detection_latency: {
           available: true,
           items: [{ hook: "sql", samples: 3, average_latency_us: 1500, p50_latency_us: 1200, p95_latency_us: 2500, max_latency_us: 4000 }],
@@ -80,7 +81,7 @@ test("each section shows the numbers it was given, and the rolling window moves 
           available: true,
           items: [{ policy_id: seed.policy.id, policy_version: 1, samples: 4, cpu_overhead_pct: 1.5, hook_latency_p95_us: 1100, rule_eval_p95_us: 450 }],
         },
-      },
+      }),
     });
   });
   const us = (micros: number) => formatDuration("en", micros);

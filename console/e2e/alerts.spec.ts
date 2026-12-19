@@ -1,5 +1,6 @@
+import { zListAlertRulesResponse, zTestAlertTargetResponse } from "../src/api/gen/zod.gen";
 import { createAlertRule, updateAlertRule } from "../src/api/gen/sdk.gen";
-import { expect, refetchInBackground, t, test } from "./fixtures";
+import { contract, expect, refetchInBackground, t, test } from "./fixtures";
 
 test("a rule for one application is created, tested, paused and deleted", async ({ page, seed }) => {
   const name = `${seed.tag} severe attacks`;
@@ -140,7 +141,7 @@ test("a test send speaks for the scope it was sent under: changing only the scop
   let held: (() => void) | undefined;
   await page.route(/\/api\/v1\/alert-rules\/test$/, async (route) => {
     await new Promise<void>((release) => (held = release));
-    await route.fulfill({ json: { delivered: true, status_code: 204, duration_ms: 12 } });
+    await route.fulfill({ json: contract(zTestAlertTargetResponse, { delivered: true, status_code: 204, duration_ms: 12 }) });
   });
   await page.goto("/alerts");
   await page.getByRole("button", { name: t.alerts.newRule }).click();
@@ -161,4 +162,58 @@ test("a test send speaks for the scope it was sent under: changing only the scop
   await sheet.getByRole("combobox", { name: t.alerts.scope }).click();
   await page.getByRole("option", { name: t.alerts.organizationWide, exact: true }).click();
   await expect(delivered).toBeVisible();
+});
+
+test("an unreadable stored condition survives an edit elsewhere, and is replaced by nothing only when the operator removes the row", async ({
+  page,
+  seed,
+  api: client,
+}) => {
+  const { data: rule } = await createAlertRule({
+    client,
+    throwOnError: true,
+    body: {
+      name: `${seed.tag} unreadable`,
+      application_id: seed.application.id,
+      enabled: true,
+      event_type: "attack",
+      severity: "high",
+      conditions: [{ field: "severity", operator: "at_least", value: "high" }],
+      target: "https://example.invalid/hook",
+    },
+  });
+  // The API cannot store an unreadable condition any more; an older version could. The list reports this rule as one.
+  const stored = "severity >= 'high' &&& hook";
+  await page.route(/\/api\/v1\/alert-rules(\?.*)?$/, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const list = (await response.json()) as { items: { id: string }[] };
+    list.items = list.items.map((item) =>
+      item.id === rule.id ? { ...item, conditions: [], condition_error: "unexpected token", raw_condition: stored } : item,
+    );
+    await route.fulfill({ response, json: contract(zListAlertRulesResponse, list) });
+  });
+  const patches: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && new URL(request.url()).pathname === `/api/v1/alert-rules/${rule.id}`) patches.push(request.postDataJSON());
+  });
+
+  await page.goto(`/alerts?rule=${rule.id}`);
+  const sheet = page.getByRole("dialog", { name: rule.name });
+  await expect(sheet.getByText(t.alerts.conditionError)).toBeVisible();
+  await expect(sheet.getByText(stored)).toBeVisible();
+
+  await sheet.getByLabel(t.alerts.descriptionLabel).fill("Only the description changed");
+  await sheet.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect.poll(() => patches).toEqual([{ description: "Only the description changed" }]);
+
+  await page.goto(`/alerts?rule=${rule.id}`);
+  await sheet.getByRole("button", { name: t.alerts.replaceConditions }).click();
+  await sheet.getByRole("button", { name: t.common.saveChanges }).click();
+  // The new row has no value: Save asks for one instead of guessing.
+  await expect.poll(() => patches.length).toBe(1);
+  await sheet.getByRole("button", { name: t.alerts.conditionControl.remove(1) }).click();
+  await expect(sheet.getByText(t.alerts.everyEvent)).toBeVisible();
+  await sheet.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect.poll(() => patches.at(-1)).toEqual({ conditions: [] });
 });

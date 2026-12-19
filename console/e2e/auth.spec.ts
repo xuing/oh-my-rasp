@@ -1,5 +1,6 @@
 import { createClient, createConfig } from "../src/api/gen/client";
 import { createUser, logout } from "../src/api/gen/sdk.gen";
+import { signOut } from "./api";
 import { adminCredentials, baseURL } from "./env";
 import { expect, t, test } from "./fixtures";
 
@@ -93,32 +94,48 @@ test.describe("a session the server no longer accepts", () => {
   });
 });
 
-test("someone else signing in from another tab replaces this one at once, unsaved edits and all, without a prompt", async ({ page, seed, api }) => {
-  const other = { name: `${seed.tag} second tab`, email: `${seed.tag}-second-tab@example.com`, password: `${seed.tag}-second-tab-password` };
-  await createUser({ client: api, throwOnError: true, body: { ...other, roles: ["viewer"], access: { mode: "all", application_ids: [] } } });
+test.describe("two tabs of one browser", () => {
+  // Both tabs start signed out, so each shows its sign-in form; the stored admin session is not shared with them.
+  test.use({ storageState: { cookies: [], origins: [] } });
 
-  await page.goto(`/apps/${seed.application.id}/settings`);
-  const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
-  await expect(sidebar.getByRole("link", { name: t.nav.users, exact: true })).toBeVisible();
-  const description = page.getByLabel(t.applications.descriptionLabel);
-  await description.fill(`${seed.tag} unsaved`);
-  // A prompt here (the unsaved-edits unload prompt) is the failure: dismissing it would keep the previous person's page.
-  const prompts: string[] = [];
-  page.on("dialog", (dialog) => {
-    prompts.push(dialog.type());
-    void dialog.dismiss();
+  test("someone else signing in from another tab replaces this one at once, unsaved edits and all, without a prompt", async ({ page, seed, api }) => {
+    const other = { name: `${seed.tag} second tab`, email: `${seed.tag}-second-tab@example.com`, password: `${seed.tag}-second-tab-password` };
+    await createUser({ client: api, throwOnError: true, body: { ...other, roles: ["viewer"], access: { mode: "all", application_ids: [] } } });
+    const second = await page.context().newPage();
+    await second.goto("/login");
+    await expect(second.getByLabel(t.auth.email)).toBeVisible();
+
+    const admin = adminCredentials();
+    await page.goto(`/apps/${seed.application.id}/settings`);
+    await page.getByLabel(t.auth.email).fill(admin.email);
+    await page.getByLabel(t.auth.password).fill(admin.password);
+    await page.getByRole("button", { name: t.auth.signIn }).click();
+    const adminToken = await page.evaluate(() => (JSON.parse(localStorage.getItem("ohmyrasp.session") ?? "{}") as { token?: string }).token);
+    try {
+      const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
+      await expect(sidebar.getByRole("link", { name: t.nav.users, exact: true })).toBeVisible();
+      const description = page.getByLabel(t.applications.descriptionLabel);
+      await description.fill(`${seed.tag} unsaved`);
+      // A prompt here (the unsaved-edits unload prompt) is the failure: dismissing it would keep the previous person's page.
+      const prompts: string[] = [];
+      page.on("dialog", (dialog) => {
+        prompts.push(dialog.type());
+        void dialog.dismiss();
+      });
+
+      // The second tab's form was already showing; it signs in as someone else while this tab holds the admin's draft.
+      await second.getByLabel(t.auth.email).fill(other.email);
+      await second.getByLabel(t.auth.password).fill(other.password);
+      await second.getByRole("button", { name: t.auth.signIn }).click();
+
+      await expect(page.getByRole("button", { name: t.shell.signedInAs(other.name) })).toBeVisible();
+      await expect(page.getByLabel(t.applications.descriptionLabel)).not.toHaveValue(`${seed.tag} unsaved`);
+      await expect(sidebar.getByRole("link", { name: t.nav.users, exact: true })).toHaveCount(0);
+      expect(prompts).toEqual([]);
+    } finally {
+      // The admin session this test opened was replaced in the browser, not ended on the server.
+      if (adminToken) await signOut(adminToken);
+      await second.close();
+    }
   });
-
-  // The second tab signs in through the form, as a person would, while this one still holds the admin's draft.
-  const second = await page.context().newPage();
-  await second.goto("/login");
-  await second.getByLabel(t.auth.email).fill(other.email);
-  await second.getByLabel(t.auth.password).fill(other.password);
-  await second.getByRole("button", { name: t.auth.signIn }).click();
-
-  await expect(page.getByRole("button", { name: t.shell.signedInAs(other.name) })).toBeVisible();
-  await expect(page.getByLabel(t.applications.descriptionLabel)).not.toHaveValue(`${seed.tag} unsaved`);
-  await expect(sidebar.getByRole("link", { name: t.nav.users, exact: true })).toHaveCount(0);
-  expect(prompts).toEqual([]);
-  await second.close();
 });

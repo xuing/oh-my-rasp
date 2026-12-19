@@ -1,4 +1,5 @@
-import { expect, t, test } from "./fixtures";
+import { zExportEventCaseResponse } from "../src/api/gen/zod.gen";
+import { contract, expect, t, test } from "./fixtures";
 
 test("an attack opens from the keyboard, shows what the agent reported, and closes back to its row", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/threats`);
@@ -10,7 +11,9 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
   await expect(page).toHaveURL(/[?&]event=/);
   const sheet = page.getByRole("dialog");
   await expect(sheet).toContainText(seed.attack.message);
-  await expect(sheet.getByRole("link", { name: new RegExp(seed.policy.name) })).toBeVisible();
+  // The policy that judged it, at the version it ran: the link names both and opens that version.
+  const policy = sheet.getByRole("link", { name: `${seed.policy.id} · v1` });
+  await expect(policy).toHaveAttribute("href", `/policies/${seed.policy.id}?version=1`);
 
   // A modal: announced as one, and Tab never leaves it for the rows behind.
   await expect(sheet).toHaveAttribute("aria-modal", "true");
@@ -92,7 +95,7 @@ test("a case export shows what the importer will refuse and which inputs were ke
   await page.route(/\/api\/v1\/events\/[^/]+\/export-case$/, async (route) => {
     const { kind } = route.request().postDataJSON() as { kind: string };
     await route.fulfill({
-      json: {
+      json: contract(zExportEventCaseResponse, {
         event_id: "evt_routed",
         kind,
         hook: "sql",
@@ -103,7 +106,7 @@ test("a case export shows what the importer will refuse and which inputs were ke
         redacted_fields: ["/attributes/user_agent"],
         verbatim_fields: ["/attributes/query"],
         verbatim_findings: [{ path: "/sanitized_case/attributes/query", pattern: "bearer_or_basic_credential" }],
-      },
+      }),
     });
   });
   await page.goto(`/apps/${seed.application.id}/threats`);

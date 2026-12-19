@@ -1,9 +1,10 @@
 import type { Page } from "@playwright/test";
+import { createApplication, deleteApplication } from "../src/api/gen/sdk.gen";
 import { ja } from "../src/i18n/ja";
 import { zh } from "../src/i18n/zh";
 import { pagePaths, pages } from "./pages";
 import { adminPages, appPages, organizationPages } from "../src/shell/nav";
-import { expect, t, test } from "./fixtures";
+import { expect, expectServerError, t, test } from "./fixtures";
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name, exact: true });
 
@@ -104,14 +105,43 @@ test("in Japanese, enum labels, times and a failure all read in Japanese", async
 
   // A read that fails explains itself in the reader's language too.
   await page.route(/\/api\/v1\/events\?/, (route) => route.fulfill({ status: 500, json: { error: "internal_error", message: "boom" } }));
+  expectServerError(page, (response) => response.status() === 500 && /\/api\/v1\/events\?/.test(response.url()));
   await page.reload();
   await expect(page.getByText(ja.errors.server)).toBeVisible();
 });
 
+/** The shell's navigation is still there beside a not-found view, so the reader can go elsewhere. */
+async function expectNotFoundInShell(page: Page) {
+  await expect(page.getByText(t.notFound.title)).toBeVisible();
+  await expect(page.getByRole("link", { name: t.nav.applications, exact: true })).toBeVisible();
+}
+
 test("an unknown page, however deep, is not found inside the shell, with navigation in reach", async ({ page }) => {
   for (const path of ["/no-such-page", "/no/such/page/at/all"]) {
     await page.goto(path);
-    await expect(page.getByText(t.notFound.title)).toBeVisible();
-    await expect(page.getByRole("link", { name: t.nav.applications, exact: true })).toBeVisible();
+    await expectNotFoundInShell(page);
   }
+});
+
+test("an application or environment the URL names but that does not exist is not found inside the shell", async ({ page, seed }) => {
+  await page.goto("/apps/app_does_not_exist/overview");
+  await expectNotFoundInShell(page);
+  await page.goto(`/apps/${seed.application.id}/overview?env=env_does_not_exist`);
+  await expectNotFoundInShell(page);
+});
+
+test("an application deleted elsewhere while its page is open turns not found inside the shell at the next refresh", async ({ page, seed, api }) => {
+  const { data: created } = await createApplication({
+    client: api,
+    throwOnError: true,
+    body: { name: `${seed.tag} deleted while open`, environments: [{ name: "production", kind: "production" }] },
+  });
+  await page.clock.install();
+  await page.goto(`/apps/${created.application.id}/overview`);
+  await expect(heading(page, t.nav.overview)).toBeVisible();
+
+  await deleteApplication({ client: api, throwOnError: true, path: { appID: created.application.id } });
+  // The application list refreshes every minute.
+  await page.clock.fastForward("01:01");
+  await expectNotFoundInShell(page);
 });

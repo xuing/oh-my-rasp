@@ -1,6 +1,6 @@
 import type { Response } from "@playwright/test";
 import { createApplication, rotateApplicationSecret, updateApplication } from "../src/api/gen/sdk.gen";
-import { expect, refetchInBackground, t, test } from "./fixtures";
+import { expect, expectServerError, refetchInBackground, t, test } from "./fixtures";
 
 const isRequest = (method: string, suffix: string) => (response: Response) =>
   response.request().method() === method && new URL(response.url()).pathname.endsWith(suffix);
@@ -191,6 +191,33 @@ test("leaving while a new secret is on its way or on screen asks first, and stay
   await expect(asked).toHaveCount(0);
 });
 
+test("nothing can be typed into the form while it creates, and the secret it shows then closes at once", async ({ page, seed }) => {
+  let release: (() => void) | undefined;
+  await page.route(/\/api\/v1\/applications$/, async (route) => {
+    if (route.request().method() === "POST") await new Promise<void>((resolve) => (release = resolve));
+    await route.continue();
+  });
+  const name = `${seed.tag} frozen while creating`;
+  await page.goto("/applications");
+  await page.getByRole("button", { name: t.applications.create }).click();
+  const form = page.getByRole("dialog", { name: t.applications.create });
+  const description = form.getByLabel(t.applications.descriptionLabel);
+  await form.getByLabel(t.applications.name, { exact: true }).fill(name);
+  await form.getByRole("button", { name: t.common.create, exact: true }).click();
+
+  // Held: an edit now would be one the created application never received.
+  await expect.poll(() => release !== undefined).toBe(true);
+  await expect(description).toBeDisabled();
+  await expect(form.getByLabel(t.applications.name, { exact: true })).toBeDisabled();
+  release?.();
+
+  const ready = page.getByRole("dialog", { name: t.applications.createdTitle(name) });
+  await ready.getByRole("button", { name: t.common.close, exact: true }).click();
+  await expect(ready).toBeHidden();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]create=/);
+});
+
 test("an application opens straight from the dialog that created it while the list is still refreshing", async ({ page, seed }) => {
   await page.goto("/applications");
   await expect(page.getByRole("row").filter({ hasText: seed.application.name })).toBeVisible();
@@ -227,6 +254,7 @@ test("a refused save is explained until the next edit, not after it", async ({ p
     (url) => url.pathname.endsWith(`/applications/${appID}`),
     (route) => (route.request().method() === "PATCH" ? route.fulfill({ status: 500, json: { error: "internal_error", message: "boom" } }) : route.fallback()),
   );
+  expectServerError(page, (response) => response.request().method() === "PATCH" && new URL(response.url()).pathname.endsWith(`/applications/${appID}`));
   await page.goto(`/apps/${appID}/settings`);
   await page.getByLabel(t.applications.descriptionLabel).fill("First try");
   await page.getByRole("button", { name: t.common.saveChanges }).click();

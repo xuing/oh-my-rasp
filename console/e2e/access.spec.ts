@@ -25,9 +25,11 @@ test.describe("signed in as a viewer", () => {
       await expect(sidebar.getByRole("link", { name: hidden, exact: true })).toHaveCount(0);
     }
 
+    // A page outside the viewer's reach reads as not found, with the navigation still there to go elsewhere.
     for (const path of ["/admin/users", "/admin/audit", "/admin/system"]) {
       await page.goto(path);
       await expect(page.getByText(t.notFound.title)).toBeVisible();
+      await expect(sidebar.getByRole("link", { name: t.nav.policies, exact: true })).toBeVisible();
     }
 
     await page.goto("/applications");

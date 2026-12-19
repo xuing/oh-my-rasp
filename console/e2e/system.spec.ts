@@ -1,4 +1,5 @@
-import { expect, t, test } from "./fixtures";
+import { zCleanupOperationalDataResponse } from "../src/api/gen/zod.gen";
+import { contract, expect, t, test } from "./fixtures";
 
 /** A day as a date input holds it, in the browser's time zone, `offset` days from today. */
 function day(offset: number) {
@@ -25,13 +26,13 @@ test("a cleanup preview for one application reports rows, and deleting asks for 
     requests.push(body);
     if (!body.dry_run) return route.abort();
     await route.fulfill({
-      json: {
+      json: contract(zCleanupOperationalDataResponse, {
         dry_run: true,
         before: body.before,
         application_id: body.application_id,
         counts: { events: 12, dependencies: 3, baseline_findings: 2, alert_deliveries: 0, cascaded_alert_deliveries: 4 },
         outcomes: { postgres: "skipped", analytics: "skipped" },
-      },
+      }),
     });
   });
 

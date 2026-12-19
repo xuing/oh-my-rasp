@@ -1,5 +1,7 @@
+import type { Request } from "@playwright/test";
+import { zListPolicyAssignmentHistoryResponse, zPreviewPolicyAssignmentResponse, zValidatePolicyRulesResponse } from "../src/api/gen/zod.gen";
 import { createPolicy } from "../src/api/gen/sdk.gen";
-import { expect, t, test } from "./fixtures";
+import { contract, expect, t, test } from "./fixtures";
 
 test("the seeded policy is listed with its owner and assignment", async ({ page, seed }) => {
   await page.goto("/policies");
@@ -135,25 +137,35 @@ test("JSON edits are the draft, and text that is not rules holds Save and asks b
 });
 
 test("while the check of an edit is still out, the verdict of the previous draft does not let it be saved", async ({ page, seed }) => {
+  type CheckedRule = { action?: string; severity?: string };
+  const checking = (request: Request, matches: (rule: CheckedRule) => boolean) =>
+    new URL(request.url()).pathname === "/api/v1/policies/validate" && (request.postDataJSON() as { rules: CheckedRule[] }).rules.some(matches);
+  const firstEdit = (rule: CheckedRule) => rule.action === "log" && rule.severity === "high";
+  const secondEdit = (rule: CheckedRule) => rule.action === "log" && rule.severity === "low";
+  // Only the check of the second edit is held; the editor's own first check and the first edit's are answered.
   let held: (() => void) | undefined;
-  let checks = 0;
   await page.route(/\/api\/v1\/policies\/validate$/, async (route) => {
-    checks += 1;
-    if (checks > 1) await new Promise<void>((release) => (held = release));
+    if (checking(route.request(), secondEdit)) await new Promise<void>((release) => (held = release));
     await route.continue();
   });
   await page.goto(`/policies/${seed.policy.id}`);
   await page.getByRole("button", { name: t.policies.editRules }).click();
   await page.getByRole("radio", { name: t.policies.viewJson }).click();
   const json = page.getByRole("textbox", { name: t.policies.viewJson });
-  const logged = (await json.inputValue()).replace('"action": "block"', '"action": "log"');
+  const original = await json.inputValue();
+  const logged = original.replace('"action": "block"', '"action": "log"');
+  const lowered = logged.replace('"severity": "high"', '"severity": "low"');
+  expect(logged, "the seeded rule blocks").not.toBe(original);
+  expect(lowered, "the seeded rule is high severity").not.toBe(logged);
   const saveVersion = page.getByRole("button", { name: t.policies.saveVersion });
 
+  const firstChecked = page.waitForResponse((response) => checking(response.request(), firstEdit) && response.ok());
   await json.fill(logged);
+  await firstChecked;
   await expect(page.getByText(t.policies.allValid)).toBeVisible();
   await expect(saveVersion).toBeEnabled();
 
-  await json.fill(logged.replace('"severity": "high"', '"severity": "low"'));
+  await json.fill(lowered);
   await expect.poll(() => held !== undefined).toBe(true);
   await expect(page.getByText(t.policies.checking)).toBeVisible();
   await expect(saveVersion).toBeDisabled();
@@ -166,7 +178,9 @@ test("a problem with the rules as a whole holds Save, and a check that fails off
   let answer: "whole-set" | "fail" | "pass" = "whole-set";
   await page.route(/\/api\/v1\/policies\/validate$/, (route) =>
     answer === "whole-set"
-      ? route.fulfill({ json: { valid: false, problems: [{ path: "/rules", code: "too_long", message: "is too long when encoded" }] } })
+      ? route.fulfill({
+          json: contract(zValidatePolicyRulesResponse, { valid: false, problems: [{ path: "/rules", code: "too_long", message: "is too long when encoded" }] }),
+        })
       : answer === "fail"
         ? route.abort("failed")
         : route.continue(),
@@ -196,25 +210,32 @@ test("a problem with the rules as a whole holds Save, and a check that fails off
 test("a problem inside a rule lands beside the control that shows it, and one no control shows is said above the form", async ({ page, seed }) => {
   await page.route(/\/api\/v1\/policies\/validate$/, (route) =>
     route.fulfill({
-      json: {
+      json: contract(zValidatePolicyRulesResponse, {
         valid: false,
         problems: [
           { path: "/rules/0/when/0/field", code: "invalid", message: "" },
           { path: "/rules/0/when/0/op", code: "not_allowed", message: "" },
           { path: "/rules/0/priority", code: "invalid", message: "" },
         ],
-      },
+      }),
     }),
   );
   await page.goto(`/policies/${seed.policy.id}`);
   await page.getByRole("button", { name: t.policies.editRules }).click();
   await page.getByRole("radio", { name: t.policies.viewJson }).click();
   const json = page.getByRole("textbox", { name: t.policies.viewJson });
-  const draft = JSON.parse(await json.inputValue()) as { rules: { name: string }[] };
-  const [first] = draft.rules;
+  // The JSON view holds the rules themselves, a top-level array.
+  const rules = JSON.parse(await json.inputValue()) as { name: string }[];
+  const [first] = rules;
   if (!first) throw new Error("the seeded policy has no rule to edit");
-  draft.rules[0] = { ...first, type: "declarative", when: [{ field: "arg", op: "contains", value: "x" }] } as typeof first;
-  await json.fill(JSON.stringify(draft, null, 2));
+  rules[0] = { ...first, type: "declarative", when: [{ field: "arg", op: "contains", value: "x" }] } as typeof first;
+  const checked = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname === "/api/v1/policies/validate" &&
+      JSON.stringify((request.postDataJSON() as { rules: unknown[] }).rules[0]).includes('"op":"contains"'),
+  );
+  await json.fill(JSON.stringify(rules, null, 2));
+  await checked;
   await expect(page.getByText(t.policies.problemCount(3))).toBeVisible();
 
   await page.getByRole("radio", { name: t.policies.viewTable }).click();
@@ -270,16 +291,26 @@ test("an earlier organization default is listed and restoring it asks first", as
   const organization = { kind: "organization" };
   await page.route(/\/policy-assignments\/history\?.*scope_kind=organization/, (route) =>
     route.fulfill({
-      json: {
+      json: contract(zListPolicyAssignmentHistoryResponse, {
         items: [
           { id: "pa_current", scope: organization, created_at: "2026-12-18T09:00:00Z" },
           { id: "pa_earlier", scope: organization, target, canary_percent: 100, created_at: "2026-12-17T09:00:00Z", superseded_at: "2026-12-18T09:00:00Z" },
         ],
-      },
+      }),
     }),
   );
   await page.route(/\/policy-assignments\/preview$/, (route) =>
-    route.fulfill({ json: { revision: 7, target, canary_percent: 100, affected_agents: 3, target_agents: 3, baseline_agents: 0 } }),
+    route.fulfill({
+      json: contract(zPreviewPolicyAssignmentResponse, {
+        revision: 7,
+        target,
+        canary_percent: 100,
+        affected_agents: 3,
+        target_agents: 3,
+        baseline_agents: 0,
+        overridden_scopes: [],
+      }),
+    }),
   );
   const changes: string[] = [];
   page.on("request", (request) => request.method() === "POST" && /\/policy-assignments$/.test(request.url()) && changes.push(request.url()));
