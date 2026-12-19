@@ -131,9 +131,16 @@ func (s *Store) WithAgentPolicyCache(cache AgentPolicyCache) *Store {
 	return s
 }
 
-func (s *Store) WithBootstrapAdmin(email string, password string, name string) *Store {
+// WithBootstrapAdmin sets the administrator EnsureSeedData creates in an
+// empty database. The email is held to the invariant of every account email
+// (control.NormalizeAccountEmail); a blank one keeps the default.
+func (s *Store) WithBootstrapAdmin(email string, password string, name string) (*Store, error) {
 	if strings.TrimSpace(email) != "" {
-		s.bootstrapAdminEmail = strings.TrimSpace(email)
+		normalized, err := control.NormalizeAccountEmail(email)
+		if err != nil {
+			return nil, fmt.Errorf("bootstrap administrator email: %w", err)
+		}
+		s.bootstrapAdminEmail = normalized
 	}
 	if password != "" {
 		s.bootstrapAdminPass = password
@@ -141,7 +148,7 @@ func (s *Store) WithBootstrapAdmin(email string, password string, name string) *
 	if strings.TrimSpace(name) != "" {
 		s.bootstrapAdminName = strings.TrimSpace(name)
 	}
-	return s
+	return s, nil
 }
 
 // EnsureSeedData creates the bootstrap organization, admin, default

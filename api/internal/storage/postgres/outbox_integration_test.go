@@ -64,7 +64,7 @@ func TestDrainEventOutboxIntegration(t *testing.T) {
 	}
 
 	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin")
+	store := must(NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin"))
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

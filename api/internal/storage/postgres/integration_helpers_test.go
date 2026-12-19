@@ -33,7 +33,7 @@ func openSeededStore(t *testing.T) (*Store, string) {
 	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	store := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -81,4 +81,13 @@ func openScratchDB(t *testing.T) *sql.DB {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	return db
+}
+
+// must is value, or panics with err: for constructors whose input a test
+// knows to be valid.
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
 }

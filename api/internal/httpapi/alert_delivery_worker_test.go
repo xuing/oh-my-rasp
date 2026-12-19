@@ -20,13 +20,13 @@ import (
 
 func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 	var received map[string]any
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -92,13 +92,13 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 
 func TestAlertDeliveryWorkerFailsUnsupportedTargets(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 	ctx := context.Background()
 	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
 		Name:      "Unsupported target",
@@ -168,13 +168,13 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
 	for _, tc := range blockedTargets {
 		t.Run(tc.name, func(t *testing.T) {
-			store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+			store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 				AdminEmail:        "admin@ohmyrasp.local",
 				AdminPassword:     "change-me",
 				ApplicationSecret: "app-secret",
 				EnvironmentName:   "production",
 				EnvironmentKind:   "production",
-			})
+			}))
 			ctx := context.Background()
 			rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
 				Name:      tc.name,
@@ -229,13 +229,13 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 
 func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 	ctx := context.Background()
 	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
 		Name:      "DNS rebind rule",
@@ -289,13 +289,13 @@ func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 
 func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 	var targetHits atomic.Int32
 	redirectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/final" {
@@ -364,13 +364,13 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 		mu.Unlock()
 	}
 
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 
 	var transientCalls atomic.Int32
 	flakyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -492,13 +492,13 @@ func alertDeliveryForRule(t *testing.T, deliveries []control.AlertDelivery, rule
 
 func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 	var deliveredCount atomic.Int32
 	inFlight := make(chan struct{}, 2)
 	release := make(chan struct{})
@@ -591,13 +591,13 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		mu.Unlock()
 	}
 
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 	var calls atomic.Int32
 	firstStarted := make(chan struct{})
 	unblockFirst := make(chan struct{})
@@ -685,13 +685,13 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 
 func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 
 	defaultWorker := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{})
 	if defaultWorker.opts.BatchSize != defaultAlertDeliveryBatchSize {
@@ -715,13 +715,13 @@ func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
 
 func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 	var hits atomic.Int32
 	malformedRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -777,13 +777,13 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 
 func TestCompleteAlertDeliveryRejectsExpiredLeaseEvenBeforeReclaim(t *testing.T) {
 	current := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	store := control.NewMemoryStoreWithSeed(func() time.Time { return current }, control.MemorySeed{
+	store := must(control.NewMemoryStoreWithSeed(func() time.Time { return current }, control.MemorySeed{
 		AdminEmail:        "admin@ohmyrasp.local",
 		AdminPassword:     "change-me",
 		ApplicationSecret: "app-secret",
 		EnvironmentName:   "production",
 		EnvironmentKind:   "production",
-	})
+	}))
 	ctx := context.Background()
 	if _, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
 		Name:      "Lease live check",

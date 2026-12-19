@@ -26,7 +26,7 @@ func TestPostgresApplicationEntitlementLifecycle(t *testing.T) {
 	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin")
+	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin"))
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -62,7 +63,7 @@ func TestPostgresSessionIssueRechecksTheVerifiedUser(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	ctx := t.Context()
 	analyst := createLoginTestUser(t, store, adminID)
-	verified, err := store.userByEmail(ctx, analyst.Email)
+	verified, err := store.userByAccountKey(ctx, analyst.Email)
 	if err != nil {
 		t.Fatalf("load user: %v", err)
 	}
@@ -109,5 +110,34 @@ func TestPostgresSessionIssueRechecksTheVerifiedUser(t *testing.T) {
 	}
 	if n := countSessions(t, store, analyst.ID); n != 0 {
 		t.Fatalf("expected no sessions for the user, found %d", n)
+	}
+}
+
+// The Postgres bootstrap administrator is held to the invariant of every
+// account email when the store takes it: an email no account can have is
+// refused before anything is seeded.
+func TestPostgresBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
+	longest := strings.Repeat("a", control.MaxAccountEmailLength-len("@example.test")) + "@example.test"
+	for _, email := range []string{"a" + longest, "admin@example.test\n", "admin.example.test"} {
+		if _, err := NewStore(nil, time.Now).WithBootstrapAdmin(email, integrationAdminPassword, "Admin"); err == nil {
+			t.Errorf("bootstrap administrator email %q: expected an error", email)
+		}
+	}
+}
+
+// An administrator bootstrapped before account keys were stored kept the
+// case of its configured email; it still signs in by its account key, as a
+// CITEXT match alone would have let it, and the key, not the database's
+// case folding, decides.
+func TestPostgresSignsInABootstrapAdministratorStoredBeforeKeys(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	ctx := t.Context()
+	if _, err := store.db.ExecContext(ctx, `UPDATE users SET email = 'Admin@OhMyRasp.Local' WHERE id = $1`, adminID); err != nil {
+		t.Fatalf("store the email as an older release did: %v", err)
+	}
+	for _, email := range []string{"admin@ohmyrasp.local", "ADMIN@ohmyrasp.local", " Admin@OhMyRasp.Local\n"} {
+		if _, admin, err := store.Login(ctx, email, integrationAdminPassword); err != nil || admin.ID != adminID {
+			t.Errorf("sign-in with %q: expected %s, got %q, %v", email, adminID, admin.ID, err)
+		}
 	}
 }

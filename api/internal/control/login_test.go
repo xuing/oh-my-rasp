@@ -3,6 +3,7 @@ package control
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 
 func newLoginTestStore(t *testing.T) (*MemoryStore, User) {
 	t.Helper()
-	store := NewMemoryStoreWithSeed(time.Now, MemorySeed{AdminEmail: "admin@example.test", AdminPassword: "admin-password", AdminName: "Admin"})
+	store := must(NewMemoryStoreWithSeed(time.Now, MemorySeed{AdminEmail: "admin@example.test", AdminPassword: "admin-password", AdminName: "Admin"}))
 	user, err := store.CreateUser(t.Context(), "usr_admin", User{Name: "Analyst", Email: "analyst@example.test", Roles: []Role{RoleViewer}}, "analyst-password")
 	if err != nil {
 		t.Fatalf("create user: %v", err)
@@ -99,6 +100,12 @@ func TestSignInComparesOnePasswordAndLooksUpOnlyEmailsThatNameAnAccount(t *testi
 		{"sign\nin@example.test", nil, DummyPasswordHash, ErrInvalidCredentials},
 		{"signin@example.test\ufffd", nil, DummyPasswordHash, ErrInvalidCredentials},
 		{"signin@example.test\xff", nil, DummyPasswordHash, ErrInvalidCredentials},
+		{"SignIn@Example.TEST", []string{"signin@example.test"}, "account-hash", nil},
+		{"S\u0130GNIN@EXAMPLE.TEST", []string{"signin@example.test"}, "account-hash", nil},
+		{"Alice <signin@example.test>", []string{"alice <signin@example.test>"}, DummyPasswordHash, ErrInvalidCredentials},
+		{"not an email", nil, DummyPasswordHash, ErrInvalidCredentials},
+		{" \t\n", nil, DummyPasswordHash, ErrInvalidCredentials},
+		{strings.Repeat("s", MaxAccountEmailLength-len("@example.test")+1) + "@example.test", nil, DummyPasswordHash, ErrInvalidCredentials},
 	} {
 		var lookups, hashes []string
 		_, err := SignIn(tc.email, "right", func(hash string, password string) bool {
@@ -132,10 +139,35 @@ func TestLoginEmailTrimsWhitespaceAndRefusesWhatNamesNoAccount(t *testing.T) {
 		{"ana\u0085lyst@example.test", "", false},
 		{"analyst@example.test\ufffd", "", false},
 		{"analyst@example.test\xff", "", false},
+		{"Analyst@Example.TEST", "analyst@example.test", true},
+		{"analyst.example.test", "", false},
+		{"", "", false},
+		{strings.Repeat("a", MaxAccountEmailLength-len("@example.test")) + "@example.test", strings.Repeat("a", MaxAccountEmailLength-len("@example.test")) + "@example.test", true},
+		{" " + strings.Repeat("a", MaxAccountEmailLength-len("@example.test")) + "@example.test\n", strings.Repeat("a", MaxAccountEmailLength-len("@example.test")) + "@example.test", true},
+		{strings.Repeat("a", MaxAccountEmailLength-len("@example.test")+1) + "@example.test", "", false},
 	} {
 		email, ok := LoginEmail(tc.raw)
 		if ok != tc.ok || (ok && email != tc.want) {
 			t.Errorf("LoginEmail(%q) = %q, %v; want %q, %v", tc.raw, email, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+// The memory store's bootstrap administrator is held to the invariant of
+// every account email, in the constructor itself: an email no account can
+// have builds no store, and a valid one is stored as its account key.
+func TestMemoryStoreSeedsOnlyAnAdministratorAnAccountCanBe(t *testing.T) {
+	longest := strings.Repeat("a", MaxAccountEmailLength-len("@example.test")) + "@example.test"
+	for _, email := range []string{"a" + longest, "admin@example.test\n", "admin.example.test"} {
+		if _, err := NewMemoryStoreWithSeed(time.Now, MemorySeed{AdminEmail: email, AdminPassword: "admin-password"}); err == nil {
+			t.Errorf("seed with administrator email %q: expected an error", email)
+		}
+	}
+	store, err := NewMemoryStoreWithSeed(time.Now, MemorySeed{AdminEmail: " " + strings.ToUpper(longest) + " ", AdminPassword: "admin-password"})
+	if err != nil {
+		t.Fatalf("seed with the longest administrator email: %v", err)
+	}
+	if _, admin, err := store.Login(t.Context(), longest, "admin-password"); err != nil || admin.Email != longest {
+		t.Fatalf("expected the administrator stored as %q, got %q, %v", longest, admin.Email, err)
 	}
 }

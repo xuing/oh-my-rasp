@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -228,6 +229,7 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 		{map[string]any{"email": "not an email", "password": "change-me"}, true},
 		{map[string]any{"email": "admin@ohmyrasp.local\u001b", "password": "change-me"}, true},
 		{map[string]any{"email": "admin@ohmyrasp.local\ufffd", "password": "change-me"}, true},
+		{map[string]any{"email": strings.Repeat("a", control.MaxAccountEmailLength) + "@ohmyrasp.local", "password": "change-me"}, true},
 	} {
 		assertErrorBody(t, client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, tc.credentials), http.StatusUnauthorized, want)
 		if hashes := checks.Take(); len(hashes) != 1 || (hashes[0] == control.DummyPasswordHash) != tc.dummy {
@@ -250,6 +252,21 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 		assertErrorBody(t, client.rawBody(t, http.MethodPost, "/api/v1/auth/login", "", nil, tc.body), http.StatusBadRequest, tc.want)
 		if hashes := checks.Take(); len(hashes) != 0 {
 			t.Errorf("sign-in with %q: expected no comparison, got %d", tc.body, len(hashes))
+		}
+	}
+}
+
+// Every account can sign in with its email as given, however it is padded:
+// the longest email an account can have, with white space around it, is not
+// refused for its length.
+func TestTheLongestAccountEmailSignsInHoweverItIsPadded(t *testing.T) {
+	client := newTestClient(t)
+	email := strings.Repeat("l", control.MaxAccountEmailLength-len("@example.test")) + "@example.test"
+	client.createUser(t, email, []control.Role{control.RoleViewer}, nil)
+	for _, padded := range []string{email, "\n" + strings.Repeat(" ", 64) + email + "\t"} {
+		rec := client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, map[string]any{"email": padded, "password": testUserPassword})
+		if rec.Code != http.StatusOK {
+			t.Errorf("sign-in with the %d-character email padded to %d characters: expected 200, got %d: %s", len(email), len(padded), rec.Code, rec.Body.String())
 		}
 	}
 }

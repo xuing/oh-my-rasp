@@ -3,6 +3,7 @@ package storetest
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -87,5 +88,64 @@ func AccountEmailsHoldNoControlCharacters(t *testing.T, store control.Store, act
 		}) {
 			t.Errorf("create user with email %q: expected an invalid_format error at /email, got %v", email, err)
 		}
+	}
+}
+
+// AccountIdentity checks that an account is named by one identity, its
+// account key (control.AccountKey), in both directions. Every spelling with
+// the account's key (another case, surrounding white space, a capital
+// letter whose lowercase is the account's) signs in to it, comparing its
+// password once, and cannot create a second account. An email with another
+// key, such as a display-name address around the account's, names no account:
+// one comparison, against the dummy hash. The longest email an account can
+// have signs in however it is padded; one character more cannot be created
+// and names no account. store compares passwords with checks.
+func AccountIdentity(t *testing.T, store control.Store, checks *PasswordChecks, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	password := "identity-password"
+	local := control.NewID("identity")
+	key := local + "@example.test"
+	user, err := store.CreateUser(ctx, actorID, control.User{Name: "Identity", Email: " " + strings.ToUpper(local[:1]) + local[1:] + "@Example.TEST ", Roles: []control.Role{control.RoleViewer}}, password)
+	if err != nil || user.Email != key {
+		t.Fatalf("create user: expected the account stored as %q, got %q, %v", key, user.Email, err)
+	}
+	checks.Take()
+	for _, email := range []string{key, strings.ToUpper(key), "\t" + key + "\r\n", "\u0130" + key[1:]} {
+		_, signedIn, err := store.Login(ctx, email, password)
+		if hashes := checks.Take(); err != nil || signedIn.ID != user.ID || len(hashes) != 1 || hashes[0] == control.DummyPasswordHash {
+			t.Errorf("sign-in with %q: expected %s after one comparison against its hash, got %q, %v after comparing %d hashes", email, user.ID, signedIn.ID, err, len(hashes))
+		}
+		_, err = store.CreateUser(ctx, actorID, control.User{Name: "Twin", Email: email, Roles: []control.Role{control.RoleViewer}}, password)
+		if email != "\t"+key+"\r\n" {
+			requireConflict(t, "an account with the key of "+email, err, control.ErrUserEmailTaken)
+		}
+	}
+	checks.Take()
+	for _, email := range []string{"Identity <" + key + ">", key + ".", "x" + key} {
+		_, _, err := store.Login(ctx, email, password)
+		if hashes := checks.Take(); !errors.Is(err, control.ErrInvalidCredentials) || !slices.Equal(hashes, []string{control.DummyPasswordHash}) {
+			t.Errorf("sign-in with %q: expected ErrInvalidCredentials after one comparison against the dummy hash, got %v after comparing %q", email, err, hashes)
+		}
+	}
+
+	longest := strings.Repeat("l", control.MaxAccountEmailLength-len("@"+local+".test")) + "@" + local + ".test"
+	if _, err := store.CreateUser(ctx, actorID, control.User{Name: "Longest", Email: longest, Roles: []control.Role{control.RoleViewer}}, password); err != nil {
+		t.Fatalf("create an account with a %d-character email: %v", len(longest), err)
+	}
+	for _, email := range []string{longest, "  " + longest + "\n"} {
+		if _, _, err := store.Login(ctx, email, password); err != nil {
+			t.Errorf("sign-in with the %d-character email padded to %d: %v", len(longest), len(email), err)
+		}
+	}
+	checks.Take()
+	_, err = store.CreateUser(ctx, actorID, control.User{Name: "Longer", Email: "l" + longest, Roles: []control.Role{control.RoleViewer}}, password)
+	var validation control.ValidationError
+	if !errors.As(err, &validation) || len(validation.Fields) != 1 || validation.Fields[0].Path != "/email" || validation.Fields[0].Code != control.FieldTooLong {
+		t.Errorf("create an account with a %d-character email: expected too_long at /email, got %v", len(longest)+1, err)
+	}
+	_, _, err = store.Login(ctx, "l"+longest, password)
+	if hashes := checks.Take(); !errors.Is(err, control.ErrInvalidCredentials) || !slices.Equal(hashes, []string{control.DummyPasswordHash}) {
+		t.Errorf("sign-in with a %d-character email: expected ErrInvalidCredentials after one comparison against the dummy hash, got %v after comparing %q", len(longest)+1, err, hashes)
 	}
 }

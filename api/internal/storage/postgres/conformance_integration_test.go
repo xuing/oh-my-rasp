@@ -32,6 +32,12 @@ func TestPostgresStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
 	storetest.MalformedSignInEmails(t, store.WithPasswordCheck(checks.Check), checks, adminID)
 }
 
+func TestPostgresStoreNamesAnAccountByItsKey(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	checks := &storetest.PasswordChecks{}
+	storetest.AccountIdentity(t, store.WithPasswordCheck(checks.Check), checks, adminID)
+}
+
 func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.AccountEmailsHoldNoControlCharacters(t, store, adminID)

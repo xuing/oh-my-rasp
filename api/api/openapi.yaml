@@ -2663,7 +2663,11 @@ components:
       type: object
       required: [email, password]
       properties:
-        email: {type: string, minLength: 1, maxLength: 254}
+        email:
+          type: string
+          minLength: 1
+          description: "Surrounding white space is ignored, and case is not significant. No length limit applies here, so every account email\
+            \ (at most 254 characters) signs in however it is padded; a longer email names no account and is refused like an unknown one."
         password: {type: string, minLength: 1, maxLength: 72}
     LoginResponse:
       type: object

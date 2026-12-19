@@ -25,9 +25,9 @@ func onBothStores(t *testing.T, check func(t *testing.T, f edgeFixture)) {
 		check(t, newEdgeFixture(t, store))
 	})
 	t.Run("memory", func(t *testing.T) {
-		check(t, newEdgeFixture(t, control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
+		check(t, newEdgeFixture(t, must(control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
 			AdminEmail: "admin@ohmyrasp.local", AdminPassword: integrationAdminPassword, AdminName: "Default Admin",
-		})))
+		}))))
 	})
 }
 

@@ -23,7 +23,7 @@ func countRows(t *testing.T, store *Store, query string, args ...any) int {
 func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
 	db := openScratchDB(t)
 	ctx := t.Context()
-	store := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
 		t.Fatalf("delete a system setting: %v", err)
 	}
 
-	restarted := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", "a-different-password", "Default Admin")
+	restarted := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", "a-different-password", "Default Admin"))
 	if err := restarted.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed on restart: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestPostgresNeedsTheBootstrapPasswordOnlyToInitialize(t *testing.T) {
 	if err := NewStore(db, time.Now).EnsureSeedData(ctx); err == nil {
 		t.Fatal("initializing without a bootstrap admin password must fail")
 	}
-	if err := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin").EnsureSeedData(ctx); err != nil {
+	if err := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")).EnsureSeedData(ctx); err != nil {
 		t.Fatalf("initialize: %v", err)
 	}
 	if err := NewStore(db, time.Now).EnsureSeedData(ctx); err != nil {
@@ -94,7 +94,7 @@ func TestPostgresConcurrentFirstStartsSeedOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range errs {
 		wg.Go(func() {
-			errs[i] = NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin").EnsureSeedData(t.Context())
+			errs[i] = must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")).EnsureSeedData(t.Context())
 		})
 	}
 	wg.Wait()
@@ -112,7 +112,7 @@ func TestPostgresConcurrentFirstStartsSeedOnce(t *testing.T) {
 func TestPostgresUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) {
 	db := openScratchDB(t)
 	ctx := t.Context()
-	store := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestPostgresUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) 
 		t.Fatalf("run the marker migration: %v", err)
 	}
 
-	if err := NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin").EnsureSeedData(ctx); err != nil {
+	if err := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")).EnsureSeedData(ctx); err != nil {
 		t.Fatalf("start the upgraded installation: %v", err)
 	}
 	if n := countRows(t, store, `SELECT count(*) FROM users`); n != 0 {

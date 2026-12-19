@@ -125,11 +125,11 @@ func TestRuleTestRequiresAllConditions(t *testing.T) {
 func TestMemoryStoreHashesPasswords(t *testing.T) {
 	ctx := context.Background()
 	now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
-	store := NewMemoryStoreWithSeed(now, MemorySeed{
+	store := must(NewMemoryStoreWithSeed(now, MemorySeed{
 		AdminEmail:    "admin@example.test",
 		AdminPassword: "change-me-admin",
 		AdminName:     "Default Admin",
-	})
+	}))
 
 	admin := store.users["usr_admin"]
 	if admin.PasswordHash == "change-me-admin" {
@@ -171,7 +171,7 @@ func TestMemoryStoreHashesPasswords(t *testing.T) {
 func TestMemoryStoreApplicationSettingsAreScoped(t *testing.T) {
 	ctx := context.Background()
 	now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
-	store := NewMemoryStoreWithSeed(now, MemorySeed{})
+	store := must(NewMemoryStoreWithSeed(now, MemorySeed{}))
 	appB, err := store.CreateApplication(ctx, "usr_admin", Application{Name: "Second App"})
 	if err != nil {
 		t.Fatalf("create second app: %v", err)
@@ -246,7 +246,7 @@ func TestMemoryStoreApplicationSettingsAreScoped(t *testing.T) {
 func TestMemoryStoreAlertRulesAreApplicationScoped(t *testing.T) {
 	ctx := context.Background()
 	now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
-	store := NewMemoryStoreWithSeed(now, MemorySeed{})
+	store := must(NewMemoryStoreWithSeed(now, MemorySeed{}))
 	appB, err := store.CreateApplication(ctx, "usr_admin", Application{Name: "Second App"})
 	if err != nil {
 		t.Fatalf("create second app: %v", err)
@@ -305,7 +305,7 @@ func countDeliveriesForRule(deliveries []AlertDelivery, ruleID string) int {
 // metadata of the setting: the config the hosts download carries the value alone.
 func TestMemoryStoreHardeningMarksInheritedMembers(t *testing.T) {
 	ctx := context.Background()
-	store := NewMemoryStoreWithSeed(func() time.Time { return time.Unix(1700000000, 0).UTC() }, MemorySeed{})
+	store := must(NewMemoryStoreWithSeed(func() time.Time { return time.Unix(1700000000, 0).UTC() }, MemorySeed{}))
 	const hardening = "protection.hardening"
 	put := func(environmentID string, value map[string]any) ApplicationSetting {
 		t.Helper()
@@ -394,7 +394,7 @@ func TestMemoryStoreHardeningMarksInheritedMembers(t *testing.T) {
 func TestMemoryStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
 	ctx := context.Background()
 	now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
-	store := NewMemoryStoreWithSeed(now, MemorySeed{})
+	store := must(NewMemoryStoreWithSeed(now, MemorySeed{}))
 
 	appA, err := store.CreateApplication(ctx, "usr_admin", Application{Name: "App A"})
 	if err != nil {
@@ -491,7 +491,7 @@ func TestMemoryStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
 func TestMemoryStoreOrgWideRolloutRespectsAppAndEnvOverrides(t *testing.T) {
 	ctx := context.Background()
 	now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
-	store := NewMemoryStoreWithSeed(now, MemorySeed{})
+	store := must(NewMemoryStoreWithSeed(now, MemorySeed{}))
 
 	appDefault, err := store.CreateApplication(ctx, "usr_admin", Application{Name: "Org Inheriting App"})
 	if err != nil {
@@ -584,4 +584,13 @@ func TestMemoryStoreOrgWideRolloutRespectsAppAndEnvOverrides(t *testing.T) {
 	if got := byID[agentEnvPinned.ID]; got.PolicyID != envPolicy.ID || got.PolicyVersion != 1 {
 		t.Fatalf("expected env-overridden agent untouched on env policy v1, got %s v%d", got.PolicyID, got.PolicyVersion)
 	}
+}
+
+// must is value, or panics with err: for constructors whose input a test
+// knows to be valid.
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
 }

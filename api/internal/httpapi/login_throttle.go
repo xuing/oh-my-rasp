@@ -3,13 +3,12 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"net/mail"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
 const (
@@ -236,23 +235,14 @@ func loginThrottleKey(ip string, email string) string {
 	return "ip:" + ip + "|acct:" + email
 }
 
-// loginEmail is the account a sign-in names: the email member of the
-// document the edge read, which is exactly the member the handler binds.
+// loginEmail is the account key a sign-in names (control.LoginEmail), from
+// the email member of the document the edge read, which is exactly the
+// member the handler binds; "" when it names no account.
 func loginEmail(r *http.Request) string {
 	document, _ := requestDocument(r).(map[string]any)
 	email, _ := document["email"].(string)
-	return normalizeLoginEmail(email)
-}
-
-func normalizeLoginEmail(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	if addr, err := mail.ParseAddress(trimmed); err == nil && addr != nil && strings.TrimSpace(addr.Address) != "" {
-		return strings.ToLower(strings.TrimSpace(addr.Address))
-	}
-	return strings.ToLower(trimmed)
+	key, _ := control.LoginEmail(email)
+	return key
 }
 
 func isLoginRequest(r *http.Request) bool {

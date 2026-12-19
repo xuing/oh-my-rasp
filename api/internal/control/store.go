@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"sort"
 	"strings"
@@ -106,14 +107,25 @@ type MemorySeed struct {
 }
 
 func NewMemoryStore(now func() time.Time) *MemoryStore {
-	return NewMemoryStoreWithSeed(now, MemorySeed{})
+	store, err := NewMemoryStoreWithSeed(now, MemorySeed{})
+	if err != nil {
+		// The default seed's administrator email is a valid account email.
+		panic(err)
+	}
+	return store
 }
 
-func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) *MemoryStore {
+// NewMemoryStoreWithSeed builds a store holding the seed's administrator,
+// application and environment. The administrator's email is held to the
+// invariant of every account email (NormalizeAccountEmail).
+func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) (*MemoryStore, error) {
 	if now == nil {
 		now = time.Now
 	}
-	seed = normalizeMemorySeed(seed)
+	seed, err := normalizeMemorySeed(seed)
+	if err != nil {
+		return nil, err
+	}
 	store := &MemoryStore{
 		now:                 now,
 		agentOfflineTTL:     DefaultAgentOfflineTTL,
@@ -163,13 +175,18 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) *MemoryStore 
 		store.settings[setting.Key] = setting
 	}
 	store.seedApplicationSettings(app.ID, "", now())
-	return store
+	return store, nil
 }
 
-func normalizeMemorySeed(seed MemorySeed) MemorySeed {
+func normalizeMemorySeed(seed MemorySeed) (MemorySeed, error) {
 	if strings.TrimSpace(seed.AdminEmail) == "" {
 		seed.AdminEmail = "admin@ohmyrasp.local"
 	}
+	email, err := NormalizeAccountEmail(seed.AdminEmail)
+	if err != nil {
+		return MemorySeed{}, fmt.Errorf("bootstrap administrator email: %w", err)
+	}
+	seed.AdminEmail = email
 	if strings.TrimSpace(seed.AdminName) == "" {
 		seed.AdminName = "Default Admin"
 	}
@@ -197,7 +214,7 @@ func normalizeMemorySeed(seed MemorySeed) MemorySeed {
 	if strings.TrimSpace(seed.EnvironmentKind) == "" {
 		seed.EnvironmentKind = "production"
 	}
-	return seed
+	return seed, nil
 }
 
 func normalizeStringList(values []string) []string {

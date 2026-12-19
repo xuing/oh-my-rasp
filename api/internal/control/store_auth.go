@@ -28,17 +28,32 @@ type OperatorStore interface {
 // response time does not reveal which emails exist.
 const DummyPasswordHash = "$2b$10$/CHaTReo9tJyit919fhz5Octbyggnip1NsNnsJ4DaP.HrFtCb52xq"
 
-// LoginEmail is the email a sign-in looks up; ok is false when it cannot name
-// an account, and the sign-in then compares the dummy hash without a lookup.
-// Surrounding Unicode whitespace (spaces, tabs, line breaks) is trimmed, as
-// before: a pasted trailing newline still signs in. Any other control
-// character, or U+FFFD, cannot name an account: no stored email holds one
-// (AccountEmail). U+FFFD is also what invalid UTF-8 reads as, here and in the
-// JSON decoder, which substitutes it before the store sees the request, so
-// lossy input never matches an account by accident.
-func LoginEmail(raw string) (email string, ok bool) {
-	email = strings.TrimSpace(raw)
-	return email, AccountEmail(email)
+// MaxAccountEmailLength is the most characters an account email has: the
+// longest address SMTP carries (RFC 5321's 256-octet path less its angle
+// brackets), and the maxLength of UserCreate.email.
+const MaxAccountEmailLength = 254
+
+// AccountKey is the identity of the account an email names, the one every
+// reader of an email shares: creation stores it, sign-in looks it up and the
+// sign-in throttle counts failures against it, each by exact equality. It is
+// the email lowercased; ok is false when no account can have the email: it
+// holds a control character or U+FFFD (AccountEmail), has no @, or is longer
+// than MaxAccountEmailLength characters.
+func AccountKey(email string) (key string, ok bool) {
+	if !AccountEmail(email) || !strings.Contains(email, "@") || utf8.RuneCountInString(email) > MaxAccountEmailLength {
+		return "", false
+	}
+	return strings.ToLower(email), true
+}
+
+// LoginEmail is the account key a sign-in names (AccountKey); ok is false
+// when it names no account, and the sign-in then compares the dummy hash
+// without a lookup. Surrounding Unicode whitespace (spaces, tabs, line
+// breaks) is trimmed first, as before: a pasted trailing newline still signs
+// in. U+FFFD is also what invalid UTF-8 reads as, so lossy input never
+// matches an account by accident.
+func LoginEmail(raw string) (key string, ok bool) {
+	return AccountKey(strings.TrimSpace(raw))
 }
 
 // AccountEmail reports whether an email can belong to an account: it holds no
@@ -53,16 +68,16 @@ func AccountEmail(email string) bool {
 type PasswordCheck func(hash string, password string) bool
 
 // SignIn is the sign-in check of every store. It looks the account up only
-// when the email can name one (LoginEmail), and compares exactly one
-// password either way, the account's hash or DummyPasswordHash, so neither
-// the answer nor the work it takes tells which emails exist. lookup finds
-// the enabled account with the email; found is false when none has it.
-func SignIn(email string, password string, check PasswordCheck, lookup func(email string) (account User, found bool, err error)) (User, error) {
+// when the email names one (LoginEmail), and compares exactly one password
+// either way, the account's hash or DummyPasswordHash, so neither the answer
+// nor the work it takes tells which emails exist. lookup finds the enabled
+// account whose AccountKey is key; found is false when none has it.
+func SignIn(email string, password string, check PasswordCheck, lookup func(key string) (account User, found bool, err error)) (User, error) {
 	var account User
 	found := false
-	if email, ok := LoginEmail(email); ok {
+	if key, ok := LoginEmail(email); ok {
 		var err error
-		if account, found, err = lookup(email); err != nil {
+		if account, found, err = lookup(key); err != nil {
 			return User{}, err
 		}
 	}
@@ -89,11 +104,11 @@ func (s *MemoryStore) WithPasswordCheck(check PasswordCheck) *MemoryStore {
 }
 
 func (s *MemoryStore) Login(_ context.Context, email string, password string) (Session, User, error) {
-	verified, err := SignIn(email, password, s.checkPassword, func(email string) (User, bool, error) {
+	verified, err := SignIn(email, password, s.checkPassword, func(key string) (User, bool, error) {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 		for _, user := range s.users {
-			if strings.EqualFold(user.Email, email) && user.DisabledAt == nil {
+			if user.Email == key && user.DisabledAt == nil {
 				return user, true, nil
 			}
 		}
@@ -180,7 +195,7 @@ func (s *MemoryStore) CreateUser(_ context.Context, actorID string, input User, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, existing := range s.users {
-		if strings.EqualFold(existing.Email, user.Email) {
+		if existing.Email == user.Email {
 			return User{}, ErrUserEmailTaken
 		}
 	}
@@ -245,18 +260,23 @@ func (s *MemoryStore) UpdateUser(_ context.Context, actorID string, userID strin
 }
 
 // NormalizeAccountEmail is the email an account is stored with, the
-// bootstrap administrator's included. It is checked as given, so trimming
-// cannot hide a control character, a trailing line break included, or
-// U+FFFD (AccountEmail); then it is trimmed and lowercased, and must hold an @.
+// bootstrap administrator's included: its AccountKey once trimmed, so every
+// account signs in with its email as given. It is checked as given first, so
+// trimming cannot hide a control character, a trailing line break included,
+// or U+FFFD (AccountEmail).
 func NormalizeAccountEmail(raw string) (string, error) {
 	if !AccountEmail(raw) {
 		return "", InvalidField("/email", FieldInvalidFormat, "must not contain control characters or U+FFFD")
 	}
-	email := strings.ToLower(strings.TrimSpace(raw))
-	if !strings.Contains(email, "@") {
+	email := strings.TrimSpace(raw)
+	if utf8.RuneCountInString(email) > MaxAccountEmailLength {
+		return "", InvalidField("/email", FieldTooLong, fmt.Sprintf("must be at most %d characters", MaxAccountEmailLength))
+	}
+	key, ok := AccountKey(email)
+	if !ok {
 		return "", fmt.Errorf("%w: user email is required", ErrInvalid)
 	}
-	return email, nil
+	return key, nil
 }
 
 func PrepareUser(input User, password string, now time.Time) (User, string, error) {

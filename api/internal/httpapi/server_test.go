@@ -580,7 +580,7 @@ func newTestClient(t *testing.T) *testClient {
 }
 
 func testMemoryStore(now func() time.Time) *control.MemoryStore {
-	return control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+	return must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 		AdminEmail:             "admin@ohmyrasp.local",
 		AdminPassword:          "change-me",
 		AdminName:              "Default Admin",
@@ -591,7 +591,7 @@ func testMemoryStore(now func() time.Time) *control.MemoryStore {
 		EnvironmentID:          "env_default",
 		EnvironmentName:        "production",
 		EnvironmentKind:        "production",
-	})
+	}))
 }
 
 func newTestClientWithServer(t *testing.T, server *Server) *testClient {
@@ -919,4 +919,13 @@ func TestHardeningSettingsReportInheritedOutsideRequest(t *testing.T) {
 	check("explicit value after an application save", "log", false)
 	save("env_default", map[string]any{"mode": "enforce", "outside_request": nil})
 	check("null after explicit", "block", true)
+}
+
+// must is value, or panics with err: for constructors whose input a test
+// knows to be valid.
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
 }

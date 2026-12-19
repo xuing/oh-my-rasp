@@ -130,7 +130,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 	// the invariant every account email holds.
 	adminEmail, err := control.NormalizeAccountEmail(env("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", "admin@ohmyrasp.local"))
 	if err != nil {
-		return nil, nil, func() {}, fmt.Errorf("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL must be an email address without control characters or U+FFFD: %w", err)
+		return nil, nil, func() {}, fmt.Errorf("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL must be an email address of at most %d characters without control characters or U+FFFD: %w", control.MaxAccountEmailLength, err)
 	}
 	mode := env("OHMYRASP_STORE", "")
 	postgresDSN := env("OHMYRASP_POSTGRES_DSN", "")
@@ -168,7 +168,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 			return nil, nil, func() {}, errors.New("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD is required for memory store bootstrap")
 		}
 		logger.Info("using in-memory store", "reason", memoryReason(mode, postgresDSN))
-		return control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
+		store, err := control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
 			AdminEmail:        adminEmail,
 			AdminPassword:     bootstrapPassword,
 			AdminName:         env("OHMYRASP_BOOTSTRAP_ADMIN_NAME", "Default Admin"),
@@ -176,7 +176,12 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 			ApplicationName:   env("OHMYRASP_BOOTSTRAP_APP_NAME", "Local Java Service"),
 			EnvironmentName:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_NAME", "production"),
 			EnvironmentKind:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_KIND", "production"),
-		}).WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)), limiter, cleanup, nil
+		})
+		if err != nil {
+			cleanup()
+			return nil, nil, func() {}, err
+		}
+		return store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)), limiter, cleanup, nil
 	}
 	if postgresDSN == "" {
 		cleanup()
@@ -211,11 +216,16 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 	}
 	// The password is needed only to initialize an empty database; the store
 	// refuses to seed without it and starts an initialized one without.
-	store := pgstore.NewStore(db, time.Now).WithBootstrapAdmin(
+	store, err := pgstore.NewStore(db, time.Now).WithBootstrapAdmin(
 		adminEmail,
 		os.Getenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD"),
 		env("OHMYRASP_BOOTSTRAP_ADMIN_NAME", "Default Admin"),
-	).WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
+	)
+	if err != nil {
+		cleanup()
+		return nil, nil, func() {}, err
+	}
+	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
 	if valkeyCache != nil {
 		store.WithSessionCache(valkeyCache).WithAgentPolicyCache(valkeyCache)
 		logger.Info("postgres store valkey caches enabled")

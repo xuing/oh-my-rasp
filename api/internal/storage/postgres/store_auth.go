@@ -20,8 +20,8 @@ func (s *Store) WithPasswordCheck(check control.PasswordCheck) *Store {
 }
 
 func (s *Store) Login(ctx context.Context, email string, password string) (control.Session, control.User, error) {
-	verified, err := control.SignIn(email, password, s.checkPassword, func(email string) (control.User, bool, error) {
-		user, err := s.userByEmail(ctx, email)
+	verified, err := control.SignIn(email, password, s.checkPassword, func(key string) (control.User, bool, error) {
+		user, err := s.userByAccountKey(ctx, key)
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.User{}, false, nil
 		}
@@ -335,13 +335,25 @@ func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, i
 	return publicUser(updated), nil
 }
 
-func (s *Store) userByEmail(ctx context.Context, email string) (control.User, error) {
-	row := s.db.QueryRowContext(ctx, `
+// userByAccountKey finds the enabled user whose email has account key key
+// (control.AccountKey). The email column is CITEXT, which finds the row by
+// its index; the key decides, so the identity is control's and not the
+// database's case folding. Every stored email is its own key, except a
+// bootstrap administrator's from before keys were stored, which only
+// trimmed its email: the key of that email is still the one it signs in by.
+func (s *Store) userByAccountKey(ctx context.Context, key string) (control.User, error) {
+	user, err := entitlements.ScanUser(s.db.QueryRowContext(ctx, `
 		SELECT `+entitlements.UserColumns+`
 		FROM users u
 		WHERE email = $1 AND disabled_at IS NULL
-	`, email)
-	return entitlements.ScanUser(row)
+	`, key))
+	if err != nil {
+		return control.User{}, err
+	}
+	if stored, _ := control.AccountKey(user.Email); stored != key {
+		return control.User{}, sql.ErrNoRows
+	}
+	return user, nil
 }
 
 func publicUser(user control.User) control.User {
