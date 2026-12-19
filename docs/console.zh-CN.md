@@ -80,7 +80,7 @@ npm run build       # 类型检查并生产构建到 dist/
 npm run test:live   # 针对运行中的部署运行 Playwright（见下文）
 ```
 
-`npm run test:live` 使用 Chromium 驱动运行中部署的控制台（首次运行前执行 `npx playwright install chromium`）。目标地址为 `http://127.0.0.1:18091` 或 `OHMYRASP_E2E_LIVE_URL`，以 `OHMYRASP_E2E_ADMIN_EMAIL` / `OHMYRASP_E2E_ADMIN_PASSWORD` 登录，未设置时使用环境变量或根目录 `.env` 中的引导管理员。测试开始前，它通过生成的客户端创建一个名称带有本次运行标记的应用；结束后删除所有带该标记的对象。控制台报错、页面未捕获异常或 5xx 响应都会使测试失败；违反契约的响应也会，因为控制台会将其记录为错误。CI 在 [control.yml](../.github/workflows/control.yml) 的 `compose-smoke` 任务中运行该套件。
+`npm run test:live` 使用 Chromium 驱动运行中部署的控制台（首次运行前执行 `npx playwright install chromium`）。目标地址为 `http://127.0.0.1:18091` 或 `OHMYRASP_E2E_LIVE_URL`，以 `OHMYRASP_E2E_ADMIN_EMAIL` / `OHMYRASP_E2E_ADMIN_PASSWORD` 登录，未设置时使用环境变量或根目录 `.env` 中的引导管理员。测试开始前，它通过生成的客户端创建一个名称带有本次运行标记的应用。本次运行创建的每个对象，无论经由该客户端还是在浏览器中创建，都会在创建应答时按 id 记录（`e2e/owned.ts`），结束时只删除这些对象，且先删依赖方；运行中途崩溃留下的对象由下一次运行的准备阶段删除。`mobile` 项目在 390×844 的触屏尺寸上运行 `mobile.spec.ts`，`accessibility.spec.ts` 用 axe 在浅色和深色主题下扫描每个页面。控制台报错、页面未捕获异常或 5xx 响应都会使测试失败；违反契约的响应也会，因为控制台会将其记录为错误。CI 在 [control.yml](../.github/workflows/control.yml) 的 `compose-smoke` 任务中运行该套件。
 
 检查无法覆盖的贡献规则见 [console/CONVENTIONS.md](../console/CONVENTIONS.md)（英文）。
 

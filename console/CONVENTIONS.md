@@ -14,7 +14,7 @@ How things are done in `console/`. `npm test` enforces what it can (generated co
 
 - `react-hook-form` with `zodResolver`. Schemas take the catalog for their messages and mirror the server's limits (`nameSchema`, `textSchema`, `passwordSchema`).
 - A form that edits what the server holds uses `useEditForm` (`src/lib/form.ts`). When the server changes, fields the operator has not edited take the new value and edited ones keep the edit. Send only `changed`, the fields edited against the snapshot the draft is based on, so two people editing different fields do not overwrite each other, and call `saved()` in the write's `onSuccess`. react-hook-form's `dirtyFields` misses a removed list item, so nothing reads it.
-- A form with unsaved changes uses `useDiscardGuard`: it asks before Cancel, in-app navigation and reload.
+- A form with unsaved changes uses `useDiscardGuard`: it asks before Cancel, in-app navigation and reload. So does a secret the server returns once, from the write that produces it until the operator closes it, with wording that says the secret is lost (`secret-panel.tsx`).
 - Buttons that write use `useAction`, which ignores a second click while the first request runs.
 
 ## Layout
@@ -22,6 +22,11 @@ How things are done in `console/`. `npm test` enforces what it can (generated co
 - `src/features/<screen>/` holds a screen's components and its pure modules. Logic that branches goes in a `.ts` module with a `.test.ts` beside it (`settings-model.ts`, `cleanup.ts`), so it is tested without rendering.
 - Route files in `src/routes/` only wire the search schema, guards and the page. A page in the navigation checks its capability in `beforeLoad` with `requirePage(queryClient, path)`, which reads it from the page lists in `src/shell/nav.ts`, so a page the caller cannot use reads as not found and the link to it is hidden by the same entry. A link into an application goes to `firstAppPage(capabilities)`; a panel that reads more than its page's capability checks `can()` before it mounts, so its queries never start.
 - `src/ui/` primitives know nothing about the API. `src/shell/` is the frame around every page.
+
+## Tests
+
+- The live suite deletes what it created by the ids the ownership ledger recorded; a test does not clean up after itself, and nothing is found or deleted by name.
+- A test that writes to an object other tests read (the seeded policy, application or environment) creates its own instead.
 
 ## Text
 
