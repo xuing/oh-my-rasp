@@ -52,6 +52,11 @@ func TestPostgresStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
 	storetest.PurgedEventsStayPurgedOnReplay(t, store, adminID)
 }
 
+func TestPostgresStoreCleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.CleanupWithoutAnalyticsKeepsWhatItPurges(t, store, adminID)
+}
+
 func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
 	store, adminID := openIsolatedStore(t, time.Now)
 	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, store, adminID)

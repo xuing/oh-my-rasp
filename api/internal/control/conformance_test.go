@@ -44,6 +44,10 @@ func TestMemoryStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
 	storetest.PurgedEventsStayPurgedOnReplay(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
+func TestMemoryStoreCleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T) {
+	storetest.CleanupWithoutAnalyticsKeepsWhatItPurges(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
 func TestMemoryStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
 	storetest.EventsKeepTheTimesStoresCanHold(t, control.NewMemoryStore(time.Now), "usr_admin")
 }

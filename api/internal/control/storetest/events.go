@@ -382,6 +382,85 @@ func PurgedEventsStayPurgedOnReplay(t *testing.T, store control.Store, actorID s
 	}
 }
 
+// CleanupWithoutAnalyticsKeepsWhatItPurges checks what maintenance cleanup
+// does to events in a store with no analytics. It purges the events it selects
+// and removes none: each purged event owes analytics a retraction, and while
+// no analytics acknowledges it, the event's row stays, payload-less, keeping
+// its id so a replay is deduplicated and stays purged. The store's backlog
+// counts every such event, purged by cleanup or from the recycle bin alike.
+func CleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T, store control.Store, actorID string) {
+	t.Helper()
+	ctx := t.Context()
+	counter, ok := store.(interface {
+		EventAnalyticsBacklog(context.Context) (control.EventAnalyticsBacklog, error)
+	})
+	if !ok {
+		t.Fatalf("%T does not count its analytics backlog", store)
+	}
+	source := newEventSource(t, store, actorID)
+	old := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	batch := []control.SecurityEvent{
+		{ID: "old", OccurredAt: old},
+		{ID: "recycled", OccurredAt: old.Add(time.Minute)},
+		{ID: "recent", OccurredAt: old.AddDate(0, 2, 0)},
+	}
+	ids := map[string]string{}
+	for i := range batch {
+		batch[i].Type, batch[i].Hook, batch[i].Severity, batch[i].Message = "hook", "sql", "low", "cleanup "+batch[i].ID
+		batch[i].ApplicationID, batch[i].EnvironmentID, batch[i].AgentID = source.app.ID, source.env.ID, source.agent.ID
+		ids[batch[i].ID] = control.ScopedBatchEventID(source.app.ID, source.env.ID, source.agent.ID, batch[i].ID)
+	}
+	if result, err := store.IngestEventsBatch(ctx, batch); err != nil || result.Accepted != 3 {
+		t.Fatalf("ingest batch: %+v %v", result, err)
+	}
+	if _, err := store.DeleteEvents(ctx, actorID, []string{ids["recycled"]}); err != nil {
+		t.Fatal(err)
+	}
+	if purged, err := store.PurgeEvents(ctx, actorID, []string{ids["recycled"]}); err != nil || len(purged) != 1 {
+		t.Fatalf("purge: %v %v", purged, err)
+	}
+	backlog := func() control.EventAnalyticsBacklog {
+		t.Helper()
+		b, err := counter.EventAnalyticsBacklog(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if b := backlog(); b.OutstandingRetractions != 1 {
+		t.Fatalf("expected the purge from the recycle bin to owe one retraction, got %+v", b)
+	}
+	request := control.MaintenanceCleanupRequest{Before: old.AddDate(0, 1, 0), ApplicationID: source.app.ID, IncludeEvents: true, DryRun: true}
+	if report, err := store.MaintenanceCleanup(ctx, actorID, request); err != nil || report.Counts["events"] != 1 {
+		t.Fatalf("expected a dry run to count the one unpurged event it selects, got %v (%v)", report.Counts, err)
+	}
+	request.DryRun, request.Confirmation = false, "CLEAR_OPERATIONAL_DATA"
+	for round, want := range []int{1, 0} {
+		report, err := store.MaintenanceCleanup(ctx, actorID, request)
+		if err != nil || report.Counts["events"] != want {
+			t.Fatalf("cleanup %d: expected %d events purged, got %v (%v)", round+1, want, report.Counts, err)
+		}
+		if b := backlog(); b.OutstandingRetractions != 2 {
+			t.Fatalf("cleanup %d: expected both purged events kept owing their retraction, got %+v", round+1, b)
+		}
+	}
+	if _, err := store.GetEvent(ctx, ids["old"]); !errors.Is(err, control.ErrNotFound) {
+		t.Fatalf("expected cleanup to purge the old event, got %v", err)
+	}
+	if got := listAll(t, store, ctx, control.EventFilter{ApplicationID: source.app.ID, Deleted: true}, 10); len(got) != 0 {
+		t.Fatalf("expected purged events in no list, got %v", eventIDs(got))
+	}
+	if got := eventIDs(listAll(t, store, ctx, control.EventFilter{ApplicationID: source.app.ID}, 10)); !slices.Equal(got, []string{ids["recent"]}) {
+		t.Fatalf("expected only the recent event left, got %v", got)
+	}
+	if result, err := store.IngestEventsBatch(ctx, batch[:2]); err != nil || result.Accepted != 0 || result.Deduplicated != 2 {
+		t.Fatalf("expected replays of purged events deduplicated, got %+v (%v)", result, err)
+	}
+	if _, err := store.GetEvent(ctx, ids["old"]); !errors.Is(err, control.ErrNotFound) {
+		t.Fatalf("expected the replayed event to stay purged, got %v", err)
+	}
+}
+
 // EventBatchesAreJudgedAgainstTheActorAsTheyAre checks that a batch is refused
 // as a whole when the actor, as they are when the change is made, may not
 // change every event in it: an application deleted since the edge authorized
