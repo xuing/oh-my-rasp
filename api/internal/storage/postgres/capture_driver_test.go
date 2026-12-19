@@ -9,25 +9,25 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
-
-	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-type leaseTestOp struct {
+type capturedOp struct {
 	kind  string
 	query string
 }
 
-type leaseCaptureDriver struct {
+// captureDriver is a database/sql driver for tests that records the
+// statements a store sends and answers them through the handlers a test
+// sets, so a test can check the SQL without a database.
+type captureDriver struct {
 	mu           sync.Mutex
-	ops          []leaseTestOp
+	ops          []capturedOp
 	queryHandler func(query string, args []driver.NamedValue) (driver.Rows, error)
 	execHandler  func(query string, args []driver.NamedValue) (driver.Result, error)
 	txOpen       int
 }
 
-func (d *leaseCaptureDriver) reset() {
+func (d *captureDriver) reset() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.ops = nil
@@ -36,39 +36,39 @@ func (d *leaseCaptureDriver) reset() {
 	d.txOpen = 0
 }
 
-func (d *leaseCaptureDriver) record(kind string, query string) {
+func (d *captureDriver) record(kind string, query string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.ops = append(d.ops, leaseTestOp{kind: kind, query: strings.Join(strings.Fields(strings.ToLower(query)), " ")})
+	d.ops = append(d.ops, capturedOp{kind: kind, query: strings.Join(strings.Fields(strings.ToLower(query)), " ")})
 }
 
-func (d *leaseCaptureDriver) Open(_ string) (driver.Conn, error) {
-	return &leaseCaptureConn{drv: d}, nil
+func (d *captureDriver) Open(_ string) (driver.Conn, error) {
+	return &captureConn{drv: d}, nil
 }
 
-type leaseCaptureConn struct {
-	drv *leaseCaptureDriver
+type captureConn struct {
+	drv *captureDriver
 }
 
-func (c *leaseCaptureConn) Prepare(string) (driver.Stmt, error) {
+func (c *captureConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("not implemented")
 }
-func (c *leaseCaptureConn) Close() error { return nil }
+func (c *captureConn) Close() error { return nil }
 
 // CheckNamedValue lets the statements take any argument, slices included.
-func (c *leaseCaptureConn) CheckNamedValue(*driver.NamedValue) error { return nil }
-func (c *leaseCaptureConn) Begin() (driver.Tx, error) {
+func (c *captureConn) CheckNamedValue(*driver.NamedValue) error { return nil }
+func (c *captureConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }
-func (c *leaseCaptureConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
+func (c *captureConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
 	c.drv.mu.Lock()
 	c.drv.txOpen++
 	c.drv.mu.Unlock()
 	c.drv.record("begin", "")
-	return &leaseCaptureTx{drv: c.drv}, nil
+	return &captureTx{drv: c.drv}, nil
 }
 
-func (c *leaseCaptureConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+func (c *captureConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.drv.record("query", query)
 	c.drv.mu.Lock()
 	h := c.drv.queryHandler
@@ -79,7 +79,7 @@ func (c *leaseCaptureConn) QueryContext(_ context.Context, query string, args []
 	return &sliceRows{cols: []string{"ok"}}, nil
 }
 
-func (c *leaseCaptureConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+func (c *captureConn) ExecContext(_ context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	c.drv.record("exec", query)
 	c.drv.mu.Lock()
 	h := c.drv.execHandler
@@ -90,11 +90,11 @@ func (c *leaseCaptureConn) ExecContext(_ context.Context, query string, args []d
 	return driver.RowsAffected(1), nil
 }
 
-type leaseCaptureTx struct {
-	drv *leaseCaptureDriver
+type captureTx struct {
+	drv *captureDriver
 }
 
-func (tx *leaseCaptureTx) Commit() error {
+func (tx *captureTx) Commit() error {
 	tx.drv.mu.Lock()
 	tx.drv.txOpen--
 	tx.drv.mu.Unlock()
@@ -102,7 +102,7 @@ func (tx *leaseCaptureTx) Commit() error {
 	return nil
 }
 
-func (tx *leaseCaptureTx) Rollback() error {
+func (tx *captureTx) Rollback() error {
 	tx.drv.mu.Lock()
 	tx.drv.txOpen--
 	tx.drv.mu.Unlock()
@@ -128,17 +128,17 @@ func (r *sliceRows) Next(dest []driver.Value) error {
 }
 
 var (
-	registerLeaseDriver sync.Once
-	capturedLeaseDriver = &leaseCaptureDriver{}
+	registerCaptureDriver sync.Once
+	capturedDriver = &captureDriver{}
 )
 
-func openLeaseCaptureDB(t *testing.T) *sql.DB {
+func openCaptureDB(t *testing.T) *sql.DB {
 	t.Helper()
-	registerLeaseDriver.Do(func() {
-		sql.Register("worker-lease-capture-test", capturedLeaseDriver)
+	registerCaptureDriver.Do(func() {
+		sql.Register("capture-test", capturedDriver)
 	})
-	capturedLeaseDriver.reset()
-	db, err := sql.Open("worker-lease-capture-test", "")
+	capturedDriver.reset()
+	db, err := sql.Open("capture-test", "")
 	if err != nil {
 		t.Fatalf("open fake db: %v", err)
 	}

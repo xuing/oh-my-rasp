@@ -21,11 +21,11 @@ func (r *ruleOverheadCapturingAnalytics) RecordRuleOverheads(_ context.Context, 
 }
 
 func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T) {
-	db := openLeaseCaptureDB(t)
+	db := openCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 
 	seenIDs := map[string]bool{}
-	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
+	capturedDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
 		lower := strings.Join(strings.Fields(strings.ToLower(query)), " ")
 		if strings.Contains(lower, "insert into event_ingest_outbox") && strings.Contains(lower, "on conflict (id) do nothing returning generation") {
 			id := args[0].Value.(string)
@@ -70,7 +70,7 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 	}
 
 	var alertInserts, auditInserts int
-	for _, op := range capturedLeaseDriver.ops {
+	for _, op := range capturedDriver.ops {
 		if op.kind == "exec" && strings.Contains(op.query, "insert into alert_deliveries") {
 			alertInserts++
 		}
@@ -87,7 +87,7 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 }
 
 func TestPostgresRecordRuleOverheadDirectToClickHouseNoOutbox(t *testing.T) {
-	db := openLeaseCaptureDB(t)
+	db := openCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 
 	samples := []control.RuleOverheadSample{{
@@ -105,8 +105,8 @@ func TestPostgresRecordRuleOverheadDirectToClickHouseNoOutbox(t *testing.T) {
 	if err := storeNoCH.RecordRuleOverhead(context.Background(), samples); err != nil {
 		t.Fatalf("RecordRuleOverhead without ClickHouse: %v", err)
 	}
-	if len(capturedLeaseDriver.ops) != 0 {
-		t.Fatalf("expected 0 Postgres queries when ClickHouse disabled, got %+v", capturedLeaseDriver.ops)
+	if len(capturedDriver.ops) != 0 {
+		t.Fatalf("expected 0 Postgres queries when ClickHouse disabled, got %+v", capturedDriver.ops)
 	}
 
 	// Wired ClickHouse -> writes directly to analytics, 0 Postgres ops.
@@ -115,8 +115,8 @@ func TestPostgresRecordRuleOverheadDirectToClickHouseNoOutbox(t *testing.T) {
 	if err := storeWithCH.RecordRuleOverhead(context.Background(), samples); err != nil {
 		t.Fatalf("RecordRuleOverhead with ClickHouse: %v", err)
 	}
-	if len(capturedLeaseDriver.ops) != 0 {
-		t.Fatalf("expected RecordRuleOverhead to bypass Postgres outbox/audit, got %+v", capturedLeaseDriver.ops)
+	if len(capturedDriver.ops) != 0 {
+		t.Fatalf("expected RecordRuleOverhead to bypass Postgres outbox/audit, got %+v", capturedDriver.ops)
 	}
 	if len(analytics.recorded) != 1 || len(analytics.recorded[0]) != 1 || analytics.recorded[0][0].TotalNS != 5_000_000 {
 		t.Fatalf("expected samples forwarded directly to ClickHouse, got %#v", analytics.recorded)

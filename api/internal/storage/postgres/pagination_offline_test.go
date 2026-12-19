@@ -9,9 +9,9 @@ import (
 )
 
 func TestPostgresEventFreshnessReadsTheLatestOfEachType(t *testing.T) {
-	db := openLeaseCaptureDB(t)
+	db := openCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
-	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
+	capturedDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
 		if strings.Contains(strings.ToLower(query), "max(occurred_at)") {
 			return &sliceRows{
 				cols: []string{"type", "max"},
