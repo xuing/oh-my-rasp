@@ -13,6 +13,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as SignOutRouteImport } from './routes/sign-out'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppSectionRouteImport } from './routes/_app/$section'
 import { Route as AppApplicationsRouteImport } from './routes/_app/applications'
 import { Route as AppAdminAuditRouteImport } from './routes/_app/admin/audit'
@@ -48,6 +49,11 @@ const SignOutRoute = SignOutRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSplatRoute = AppSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
   getParentRoute: () => AppRoute,
 } as any)
 const AppSectionRoute = AppSectionRouteImport.update({
@@ -141,6 +147,7 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/sign-out': typeof SignOutRoute
+  '/$': typeof AppSplatRoute
   '/$section': typeof AppSectionRoute
   '/applications': typeof AppApplicationsRoute
   '/apps/$appId': typeof AppAppsAppIdRouteRouteWithChildren
@@ -162,6 +169,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/sign-out': typeof SignOutRoute
+  '/$': typeof AppSplatRoute
   '/$section': typeof AppSectionRoute
   '/applications': typeof AppApplicationsRoute
   '/': typeof AppIndexRoute
@@ -185,6 +193,7 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
   '/sign-out': typeof SignOutRoute
+  '/_app/$': typeof AppSplatRoute
   '/_app/$section': typeof AppSectionRoute
   '/_app/applications': typeof AppApplicationsRoute
   '/_app/': typeof AppIndexRoute
@@ -210,6 +219,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/sign-out'
+    | '/$'
     | '/$section'
     | '/applications'
     | '/apps/$appId'
@@ -231,6 +241,7 @@ export interface FileRouteTypes {
   to:
     | '/login'
     | '/sign-out'
+    | '/$'
     | '/$section'
     | '/applications'
     | '/'
@@ -253,6 +264,7 @@ export interface FileRouteTypes {
     | '/_app'
     | '/login'
     | '/sign-out'
+    | '/_app/$'
     | '/_app/$section'
     | '/_app/applications'
     | '/_app/'
@@ -307,6 +319,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/$': {
+      id: '/_app/$'
+      path: '/$'
+      fullPath: '/$'
+      preLoaderRoute: typeof AppSplatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/$section': {
@@ -457,6 +476,7 @@ const AppAppsAppIdRouteRouteWithChildren =
   AppAppsAppIdRouteRoute._addFileChildren(AppAppsAppIdRouteRouteChildren)
 
 interface AppRouteChildren {
+  AppSplatRoute: typeof AppSplatRoute
   AppSectionRoute: typeof AppSectionRoute
   AppApplicationsRoute: typeof AppApplicationsRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -470,6 +490,7 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppSplatRoute: AppSplatRoute,
   AppSectionRoute: AppSectionRoute,
   AppApplicationsRoute: AppApplicationsRoute,
   AppIndexRoute: AppIndexRoute,

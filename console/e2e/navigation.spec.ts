@@ -110,3 +110,11 @@ test("in Japanese, enum labels, times and a failure all read in Japanese", async
   await page.reload();
   await expect(page.getByText(ja.errors.server)).toBeVisible();
 });
+
+test("an unknown page, however deep, is not found inside the shell, with navigation in reach", async ({ page }) => {
+  for (const path of ["/no-such-page", "/no/such/page/at/all"]) {
+    await page.goto(path);
+    await expect(page.getByText(t.notFound.title)).toBeVisible();
+    await expect(page.getByRole("link", { name: t.nav.applications, exact: true })).toBeVisible();
+  }
+});
