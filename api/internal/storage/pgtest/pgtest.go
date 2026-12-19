@@ -29,5 +29,16 @@ func EnsureCitext(ctx context.Context, db *sql.DB, lockID int64) error {
 	if _, err := conn.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS citext SCHEMA public`); err != nil {
 		return fmt.Errorf("install citext in public: %w", err)
 	}
+	// IF NOT EXISTS leaves an extension that is already installed where it is.
+	var schema string
+	if err := conn.QueryRowContext(ctx, `
+		SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+		WHERE e.extname = 'citext'`).Scan(&schema); err != nil {
+		return fmt.Errorf("find the schema of the citext extension: %w", err)
+	}
+	if schema != "public" {
+		return fmt.Errorf("citext is installed in schema %q, not public, so scratch schemas cannot resolve CITEXT: "+
+			"run DROP EXTENSION citext CASCADE in this scratch database (a leftover of an earlier run that created it inside a scratch schema) and rerun", schema)
+	}
 	return nil
 }
