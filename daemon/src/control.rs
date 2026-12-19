@@ -506,6 +506,17 @@ impl Controller {
         self.set_policy_assigned(policy, None)
     }
 
+    /// Makes the control file durable where it stands, by syncing its directory: a replacement
+    /// whose own sync failed survives a power loss once this succeeds.
+    pub fn settle(&self) -> std::io::Result<()> {
+        let dir = self
+            .path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        crate::util::sync_parent_dir(dir)
+    }
+
     /// Attach the daemon's semantic decision broker so cloud policy updates strip
     /// upstream credentials and atomically refresh the local evaluate projection.
     pub fn attach_decision_broker(&self, broker: Arc<DecisionBroker>) {
@@ -550,9 +561,10 @@ impl Controller {
     ///
     /// `before_write` is called with the policy text the document will hold (after the decision
     /// broker has stripped what must not reach the file), once the write is certain to be
-    /// attempted and before the file is replaced. An error from it stops the write and is
-    /// returned. This is where the caller records what it is about to install, so that a crash
-    /// right after the replacement leaves a record to recover from.
+    /// attempted and before the file is replaced; or, when the file already holds that document,
+    /// before anything acts on it. An error from it stops the write and is returned. This is
+    /// where the caller records what it is about to install, so that a crash right after the
+    /// replacement leaves a record to recover from, and nothing is installed unrecorded.
     pub fn set_policy_assigned_with(
         &self,
         policy: Option<String>,
@@ -584,6 +596,7 @@ impl Controller {
             .as_ref()
             .is_none_or(|dm| guard.decision_model == *dm);
         if guard.policy == policy && dm_unchanged {
+            before_write(policy.as_deref())?;
             if let Some(p) = pending {
                 p.commit();
             }

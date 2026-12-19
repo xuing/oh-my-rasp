@@ -24,7 +24,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::control::{ControlNotDurable, Controller};
@@ -232,6 +232,14 @@ impl InstalledPolicy {
             .and_then(|p| p.id.as_ref().map(|id| format!("{id}@{}", p.version)));
 
         let mut record = self.record.lock().expect("installed policy record");
+        if matches!(*record, Record::Pending { .. }) {
+            // The replacement the record is pending on may still be undone by a power loss, and
+            // the record is the evidence of what it replaced: the file must stand before that
+            // evidence is given up.
+            controller
+                .settle()
+                .context("syncing the control file's directory before installing")?;
+        }
         let mut current = self.current.write().expect("installed policy lock");
         let from = record
             .explains(controller.snapshot().policy.as_deref())
@@ -243,10 +251,15 @@ impl InstalledPolicy {
                 let Some(text) = text else {
                     return Ok(());
                 };
-                let intent = Record::Pending {
-                    from,
-                    to: Installation::of(policy.clone(), text),
-                };
+                let to = Installation::of(policy.clone(), text);
+                if *record
+                    == (Record::Committed {
+                        installed: to.clone(),
+                    })
+                {
+                    return Ok(());
+                }
+                let intent = Record::Pending { from, to };
                 save_private_json(record_path, &intent)?;
                 *record = intent;
                 Ok(())

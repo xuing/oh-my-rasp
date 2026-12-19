@@ -535,6 +535,19 @@ pub(crate) mod crash {
         static GONE: Cell<bool> = const { Cell::new(false) };
         /// The write under way renames its file into place and then fails to sync.
         static UNSYNCED: Cell<bool> = const { Cell::new(false) };
+        static UNSYNCABLE: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// Makes every sync of `dir` on this thread fail from now on (`None`: none fails).
+    pub(crate) fn fail_syncs_of(dir: Option<&Path>) {
+        UNSYNCABLE.set(dir.map(Path::to_path_buf));
+    }
+
+    pub(super) fn syncing(dir: &Path) -> io::Result<()> {
+        if UNSYNCABLE.with_borrow(|failing| failing.as_deref() == Some(dir)) {
+            return Err(io::Error::other("injected failure syncing the directory"));
+        }
+        Ok(())
     }
 
     /// Decides the fate of every durable write on this thread from now on, by its path and its
@@ -643,6 +656,8 @@ fn create_sibling_temp(
 
 /// Fsync `dir` so renames/unlinks inside it are durable.
 pub fn sync_parent_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    crash::syncing(dir)?;
     #[cfg(unix)]
     {
         let dir_fd = File::open(dir)?;

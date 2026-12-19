@@ -939,6 +939,75 @@ async fn a_policy_renamed_into_place_is_installed_even_when_its_directory_sync_f
     assert_eq!(reported(&restarted), named("pol_a", 1), "A came back");
 }
 
+/// B's document is renamed into the control file while the file's directory cannot be synced,
+/// and the next pull brings B again, or C, while it still cannot. Until the file stands, the
+/// record keeps the evidence that it held A: a power loss that undoes B's rename leaves a start
+/// that reports A.
+#[tokio::test]
+async fn an_unsynced_replacement_keeps_its_evidence_until_the_control_file_stands() {
+    for next in [policy_doc("pol_b", 2), policy_doc("pol_c", 3)] {
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = Cloud::new("app").await;
+        cloud.serve_once(&[policy_doc("pol_a", 1)]);
+        life(dir.path(), &cloud, None).await;
+
+        cloud.serve_once(&[policy_doc("pol_b", 2), next.clone()]);
+        {
+            let mut process = start(dir.path(), &cloud);
+            crash::fail_syncs_of(Some(dir.path()));
+            process.control.ensure_registered().await;
+            assert_eq!(control_file_policy(dir.path()), named("pol_b", 2));
+            process.control.heartbeat().await;
+            crash::fail_syncs_of(None);
+        }
+
+        // The power loss undoes what was renamed since A.
+        fleet_controller(dir.path())
+            .set_policy(Some(policy_doc("pol_a", 1)))
+            .unwrap();
+        cloud.pulls_fail();
+        let (restarted, _) = life(dir.path(), &cloud, None).await;
+        assert_eq!(reported(&restarted), named("pol_a", 1), "then {next}");
+    }
+}
+
+/// The control file already holds the document the control plane serves, and no record says
+/// this deployment installed it. The daemon reports it installed only once it has recorded so:
+/// while the record cannot be written, it reports nothing installed.
+#[tokio::test]
+async fn a_document_the_file_already_holds_is_reported_installed_only_once_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = Cloud::new("app").await;
+    fleet_controller(dir.path())
+        .set_policy(Some(policy_doc("pol_a", 1)))
+        .unwrap();
+
+    cloud.serve_once(&[policy_doc("pol_a", 1)]);
+    {
+        let mut process = start(dir.path(), &cloud);
+        crash::plan(|path, _| {
+            if is_record(path) {
+                crash::Fate::Refused
+            } else {
+                crash::Fate::Made
+            }
+        });
+        process.control.ensure_registered().await;
+        crash::allow_writes(None);
+        assert_eq!(process.control.installed.current(), None);
+    }
+
+    cloud.serve_once(&[policy_doc("pol_a", 1)]);
+    {
+        let mut process = start(dir.path(), &cloud);
+        process.control.ensure_registered().await;
+        assert_eq!(process.control.installed.current(), named("pol_a", 1));
+    }
+    cloud.pulls_fail();
+    let (restarted, _) = life(dir.path(), &cloud, None).await;
+    assert_eq!(reported(&restarted), named("pol_a", 1));
+}
+
 /// An event the daemon receives once the control file holds B is stamped B. The install of B
 /// is held right after its rename, an event arrives on another thread, and the install is then
 /// let go.
