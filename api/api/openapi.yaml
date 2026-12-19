@@ -3835,8 +3835,9 @@ components:
           items: {type: string}
     DecisionModelSetting:
       type: object
-      description: "`configured: false` means each host daemon uses its own configuration."
-      required: [configured, source, allowed_hooks]
+      description: "`configured: false` means each host daemon uses its own configuration; `value` then holds the server defaults to\
+        \ start from. Otherwise `value` is the effective model."
+      required: [configured, value, source, allowed_hooks]
       properties:
         configured: {type: boolean}
         value:
@@ -4413,6 +4414,8 @@ components:
     DecisionModelInput:
       type: object
       description: "Set as a whole. Members are validated from the raw JSON, so an omitted member is an error, never a zero value."
+      x-go-type: json.RawMessage
+      x-go-type-import: {path: encoding/json}
       required: [enabled, provider, endpoint, model, block_threshold, log_threshold, timeout_ms, fail_mode, trigger_mode, require_suspicious,
         enabled_hooks, uri_allowlist, uri_excludelist]
       properties:

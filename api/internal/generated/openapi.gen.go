@@ -6,6 +6,7 @@ package generated
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -464,69 +465,6 @@ func (e CleanupRequestScope) Valid() bool {
 	case CleanupRequestScopeApplication:
 		return true
 	case CleanupRequestScopeOrganization:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for DecisionModelInputFailMode.
-const (
-	Closed DecisionModelInputFailMode = "closed"
-	Open   DecisionModelInputFailMode = "open"
-)
-
-// Valid indicates whether the value is a known member of the DecisionModelInputFailMode enum.
-func (e DecisionModelInputFailMode) Valid() bool {
-	switch e {
-	case Closed:
-		return true
-	case Open:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for DecisionModelInputProvider.
-const (
-	GenericHttp      DecisionModelInputProvider = "generic_http"
-	Jev              DecisionModelInputProvider = "jev"
-	OpenaiCompatible DecisionModelInputProvider = "openai_compatible"
-	OpenaiDecisions  DecisionModelInputProvider = "openai_decisions"
-)
-
-// Valid indicates whether the value is a known member of the DecisionModelInputProvider enum.
-func (e DecisionModelInputProvider) Valid() bool {
-	switch e {
-	case GenericHttp:
-		return true
-	case Jev:
-		return true
-	case OpenaiCompatible:
-		return true
-	case OpenaiDecisions:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for DecisionModelInputTriggerMode.
-const (
-	AdjudicateFindings DecisionModelInputTriggerMode = "adjudicate_findings"
-	Both               DecisionModelInputTriggerMode = "both"
-	SuspiciousMiss     DecisionModelInputTriggerMode = "suspicious_miss"
-)
-
-// Valid indicates whether the value is a known member of the DecisionModelInputTriggerMode enum.
-func (e DecisionModelInputTriggerMode) Valid() bool {
-	switch e {
-	case AdjudicateFindings:
-		return true
-	case Both:
-		return true
-	case SuspiciousMiss:
 		return true
 	default:
 		return false
@@ -1668,38 +1606,9 @@ type DecisionModel struct {
 }
 
 // DecisionModelInput Set as a whole. Members are validated from the raw JSON, so an omitted member is an error, never a zero value.
-type DecisionModelInput struct {
-	BlockThreshold float64 `json:"block_threshold"`
-	Enabled        bool    `json:"enabled"`
+type DecisionModelInput = json.RawMessage
 
-	// EnabledHooks A subset of DecisionModelSetting.allowed_hooks
-	EnabledHooks []string `json:"enabled_hooks"`
-
-	// Endpoint https:// URL without credentials, query or fragment; public hosts only
-	Endpoint string                     `json:"endpoint"`
-	FailMode DecisionModelInputFailMode `json:"fail_mode"`
-
-	// LogThreshold Must not exceed block_threshold
-	LogThreshold      float64                       `json:"log_threshold"`
-	Model             string                        `json:"model"`
-	Provider          DecisionModelInputProvider    `json:"provider"`
-	RequireSuspicious bool                          `json:"require_suspicious"`
-	TimeoutMs         int                           `json:"timeout_ms"`
-	TriggerMode       DecisionModelInputTriggerMode `json:"trigger_mode"`
-	UriAllowlist      []string                      `json:"uri_allowlist"`
-	UriExcludelist    []string                      `json:"uri_excludelist"`
-}
-
-// DecisionModelInputFailMode defines model for DecisionModelInput.FailMode.
-type DecisionModelInputFailMode string
-
-// DecisionModelInputProvider defines model for DecisionModelInput.Provider.
-type DecisionModelInputProvider string
-
-// DecisionModelInputTriggerMode defines model for DecisionModelInput.TriggerMode.
-type DecisionModelInputTriggerMode string
-
-// DecisionModelSetting `configured: false` means each host daemon uses its own configuration.
+// DecisionModelSetting `configured: false` means each host daemon uses its own configuration; `value` then holds the server defaults to start from. Otherwise `value` is the effective model.
 type DecisionModelSetting struct {
 	// AllowedHooks Hooks the decision model can adjudicate
 	AllowedHooks []string      `json:"allowed_hooks"`
@@ -1707,7 +1616,7 @@ type DecisionModelSetting struct {
 	Source       SettingSource `json:"source"`
 
 	// Value Semantic decision model as stored and normalized. Upstream API keys live on each host daemon, never here.
-	Value *DecisionModel `json:"value,omitempty"`
+	Value DecisionModel `json:"value"`
 }
 
 // Dependency defines model for Dependency.
@@ -2512,7 +2421,7 @@ type ScopeSettings struct {
 	} `json:"allowlist"`
 	ApplicationId string `json:"application_id"`
 
-	// DecisionModel `configured: false` means each host daemon uses its own configuration.
+	// DecisionModel `configured: false` means each host daemon uses its own configuration; `value` then holds the server defaults to start from. Otherwise `value` is the effective model.
 	DecisionModel DecisionModelSetting `json:"decision_model"`
 	EnvironmentId *string              `json:"environment_id,omitempty"`
 	Hardening     struct {
