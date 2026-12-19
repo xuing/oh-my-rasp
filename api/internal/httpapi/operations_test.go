@@ -341,10 +341,14 @@ func (f scopeFixture) deniedWrites(t *testing.T, operation string) int {
 	return count
 }
 
+// What a scoped caller gets: another application's resource is hidden from
+// a read and refused, audited, to a write. Anything in scope gets the
+// operation's own answer, named per case; notOnThisBranch is the answer of
+// operations whose handlers belong to slices not merged here.
 const (
-	inScope = iota
-	hiddenRead
-	refusedWrite
+	hiddenRead      = http.StatusNotFound
+	refusedWrite    = http.StatusForbidden
+	notOnThisBranch = http.StatusNotImplemented
 )
 
 // Each resolver kind hides another application's resource from a read with
@@ -363,29 +367,29 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 	}{
 		{"application path read", "GetApplication", http.MethodGet, "/api/v1/applications/" + f.app, nil, hiddenRead},
 		{"application path write", "UpdateApplication", http.MethodPatch, "/api/v1/applications/" + f.app, map[string]any{}, refusedWrite},
-		{"own application", "GetApplication", http.MethodGet, "/api/v1/applications/app_default", nil, inScope},
+		{"own application", "GetApplication", http.MethodGet, "/api/v1/applications/app_default", nil, notOnThisBranch},
 		{"application body write", "CreateAlertRule", http.MethodPost, "/api/v1/alert-rules", map[string]any{"application_id": f.app}, refusedWrite},
 		{"organization policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Global"}, refusedWrite},
-		{"own application policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Mine", "application_id": "app_default"}, inScope},
+		{"own application policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Mine", "application_id": "app_default"}, http.StatusCreated},
 		{"application filter read", "ListAlertRules", http.MethodGet, "/api/v1/alert-rules?application_id=" + f.app, nil, hiddenRead},
-		{"unfiltered list", "ListAlertRules", http.MethodGet, "/api/v1/alert-rules", nil, inScope},
+		{"unfiltered list", "ListAlertRules", http.MethodGet, "/api/v1/alert-rules", nil, notOnThisBranch},
 		{"environment filter read", "ListEvents", http.MethodGet, "/api/v1/events?application_id=" + f.app + "&environment_id=" + f.env, nil, hiddenRead},
-		{"own environment filter", "ListEvents", http.MethodGet, "/api/v1/events?application_id=app_default&environment_id=env_default", nil, inScope},
+		{"own environment filter", "ListEvents", http.MethodGet, "/api/v1/events?application_id=app_default&environment_id=env_default", nil, notOnThisBranch},
 		{"environment path read", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/" + f.app + "/environments/" + f.env + "/settings", nil, hiddenRead},
 		{"environment path write", "UpdateEnvironmentSettings", http.MethodPatch, "/api/v1/applications/" + f.app + "/environments/" + f.env + "/settings", map[string]any{}, refusedWrite},
-		{"own environment path", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/app_default/environments/env_default/settings", nil, inScope},
+		{"own environment path", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/app_default/environments/env_default/settings", nil, notOnThisBranch},
 		{"agent read", "GetAgent", http.MethodGet, "/api/v1/agents/" + f.agent, nil, hiddenRead},
 		{"agent write", "DeleteAgent", http.MethodDelete, "/api/v1/agents/" + f.agent, nil, refusedWrite},
-		{"own agent", "UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, map[string]any{"alias": "Mine"}, inScope},
+		{"own agent", "UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, map[string]any{"alias": "Mine"}, http.StatusOK},
 		{"event read", "GetEvent", http.MethodGet, "/api/v1/events/" + f.event, nil, hiddenRead},
 		{"event export reads", "ExportEventCase", http.MethodPost, "/api/v1/events/" + f.event + "/export-case", map[string]any{"kind": "benign"}, hiddenRead},
 		{"rule test against an event reads", "TestPolicyRule", http.MethodPost, "/api/v1/policies/test", map[string]any{"event_id": f.event}, hiddenRead},
-		{"own event", "GetEvent", http.MethodGet, "/api/v1/events/" + f.ownEvent, nil, inScope},
+		{"own event", "GetEvent", http.MethodGet, "/api/v1/events/" + f.ownEvent, nil, notOnThisBranch},
 		{"policy read", "GetPolicy", http.MethodGet, "/api/v1/policies/" + f.policy, nil, hiddenRead},
 		{"policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.policy, map[string]any{}, refusedWrite},
-		{"organization policy read", "GetPolicy", http.MethodGet, "/api/v1/policies/" + f.orgPolicy, nil, inScope},
+		{"organization policy read", "GetPolicy", http.MethodGet, "/api/v1/policies/" + f.orgPolicy, nil, http.StatusOK},
 		{"organization policy write", "CreatePolicyVersion", http.MethodPost, "/api/v1/policies/" + f.orgPolicy + "/versions", map[string]any{}, refusedWrite},
-		{"own policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.ownPolicy, map[string]any{}, inScope},
+		{"own policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.ownPolicy, map[string]any{"description": "Mine"}, http.StatusOK},
 		{"alert rule read", "GetAlertRule", http.MethodGet, "/api/v1/alert-rules/" + f.rule, nil, hiddenRead},
 		{"alert rule write", "DeleteAlertRule", http.MethodDelete, "/api/v1/alert-rules/" + f.rule, nil, refusedWrite},
 		{"organization alert rule read", "GetAlertRule", http.MethodGet, "/api/v1/alert-rules/" + f.orgRule, nil, hiddenRead},
@@ -393,17 +397,17 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"assignment to another application", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "application", "application_id": f.app}}, refusedWrite},
 		{"assignment to the organization", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "organization"}}, refusedWrite},
 		{"assignment preview reads", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"scope": map[string]any{"kind": "environment", "application_id": f.app, "environment_id": f.env}}, hiddenRead},
-		{"own assignment", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "environment", "application_id": "app_default", "environment_id": "env_default"}}, inScope},
+		{"own assignment", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.ownPolicy, "version": 1, "scope": map[string]any{"kind": "environment", "application_id": "app_default", "environment_id": "env_default"}}, http.StatusCreated},
 		{"assignment of another application's policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.policy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, refusedWrite},
 		{"assignment of a missing policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": "pol_missing", "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, refusedWrite},
 		{"assignment preview of another application's policy", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"action": "assign", "policy_id": f.policy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, hiddenRead},
-		{"assignment of an organization policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.orgPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, inScope},
-		{"assignment of an own policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.ownPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, inScope},
+		{"assignment of an organization policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 1, "policy_id": f.orgPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, http.StatusCreated},
+		{"assignment of an own policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 2, "policy_id": f.ownPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, http.StatusCreated},
 		{"agent filter read", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=" + f.agent, nil, hiddenRead},
 		{"missing agent filter", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=agt_missing", nil, hiddenRead},
-		{"own agent filter", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=" + f.ownAgent, nil, inScope},
+		{"own agent filter", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=" + f.ownAgent, nil, notOnThisBranch},
 		{"policy filter read", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?policy_id=" + f.policy, nil, hiddenRead},
-		{"organization policy filter", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?policy_id=" + f.orgPolicy, nil, inScope},
+		{"organization policy filter", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?policy_id=" + f.orgPolicy, nil, notOnThisBranch},
 		{"agent and policy filters of facets", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?agent_id=" + f.agent + "&policy_id=" + f.ownPolicy, nil, hiddenRead},
 		{"policy filter of events", "ListEvents", http.MethodGet, "/api/v1/events?policy_id=" + f.policy, nil, hiddenRead},
 		{"alert rule filter read", "ListAlertDeliveries", http.MethodGet, "/api/v1/alert-deliveries?rule_id=" + f.rule, nil, hiddenRead},
@@ -413,9 +417,9 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 			before := f.deniedWrites(t, tc.operation)
 			rec := f.client.raw(t, tc.method, tc.path, f.token, nil, tc.body)
 			switch tc.want {
-			case inScope:
-				if !passedAuthorization(rec) {
-					t.Fatalf("expected the request to pass authorization, got %d: %s", rec.Code, rec.Body.String())
+			default:
+				if rec.Code != tc.want {
+					t.Fatalf("expected the operation's own answer %d, got %d: %s", tc.want, rec.Code, rec.Body.String())
 				}
 			case hiddenRead:
 				assertErrorBody(t, rec, http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})

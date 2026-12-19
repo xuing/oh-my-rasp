@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -191,17 +192,63 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
 	app := defaultAppHeaders()
-	plain := client.registerAgent(t, app, "env_default", "plain-1")
-	nightly := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", app, map[string]any{"environment_id": "env_default", "hostname": "nightly-1", "version": "nightly"})
-	client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/"+plain+"/heartbeat", app, map[string]any{"status": "degraded"})
-
-	list := requireStatus(t, "list", client.raw(t, http.MethodGet, "/api/v1/agents?policy_status=unassigned&policy_status=drift&version_status=unknown", token, nil, nil), http.StatusOK)
-	items := list["items"].([]any)
-	if list["total"].(float64) != 1 || items[0].(map[string]any)["id"] != nightly["id"] {
-		t.Fatalf("filters: %#v", list)
+	ids := func(query string) []string {
+		t.Helper()
+		list := requireStatus(t, query, client.raw(t, http.MethodGet, "/api/v1/agents?"+query, token, nil, nil), http.StatusOK)
+		var got []string
+		for _, item := range list["items"].([]any) {
+			got = append(got, item.(map[string]any)["display_name"].(string))
+		}
+		slices.Sort(got)
+		if int(list["total"].(float64)) != len(got) {
+			t.Fatalf("%s: total %v for %v", query, list["total"], got)
+		}
+		return got
 	}
+
+	// Agents of one version, one in each policy status: each alternative of
+	// the filter must bind, and the statuses it does not name must not.
+	unassigned := client.registerAgent(t, app, "env_default", "unassigned")
+	policyID := client.createPolicy(t, "Filtered", []control.Rule{{Name: "Log", Hook: "command", Action: "log", Expression: "x"}})
+	other, otherEnv := client.createApplication(t, "Filtered")
+	client.assign(t, applicationScope(other.ID), policyID, 1)
+	otherApp := appHeaders(other.ID, other.Secret)
+	for name, state := range map[string]map[string]any{
+		"in-sync": {"installed_policy_id": policyID, "installed_policy_version": 1},
+		"drift":   {"installed_policy_id": policyID, "installed_policy_version": 7},
+		"refused": {"installed_policy_id": policyID, "installed_policy_version": 1, "control_write_refused": true},
+		"unknown": nil,
+	} {
+		id := client.registerAgent(t, otherApp, otherEnv, name)
+		if state != nil {
+			client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/"+id+"/heartbeat", otherApp, map[string]any{"status": "online", "runtime_state": state})
+		}
+	}
+	for query, want := range map[string][]string{
+		"policy_status=in_sync&policy_status=drift":      {"drift", "in-sync"},
+		"policy_status=unassigned&policy_status=refused": {"refused", "unassigned"},
+		"policy_status=unknown":                          {"unknown"},
+	} {
+		if got := ids(query); !slices.Equal(got, want) {
+			t.Fatalf("%s: %v, want %v", query, got, want)
+		}
+	}
+
+	// Versions against the minimum: each alternative binds, outdated does not.
+	if _, err := client.store.UpsertSystemSetting(t.Context(), testAdminID, control.SystemSetting{Key: control.AgentMinimumVersionKey, Value: map[string]any{"version": "1.0.0"}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, version := range map[string]string{"nightly": "nightly", "old": "0.9.0"} {
+		client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", app, map[string]any{"environment_id": "env_default", "hostname": name, "version": version})
+	}
+	if got, want := ids("application_id=app_default&version_status=unknown&version_status=current"), []string{"nightly", "unassigned"}; !slices.Equal(got, want) {
+		t.Fatalf("version statuses: %v, want %v", got, want)
+	}
+
+	plain := unassigned
+	client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/"+plain+"/heartbeat", app, map[string]any{"status": "degraded"})
 	agent := requireStatus(t, "get", client.raw(t, http.MethodGet, "/api/v1/agents/"+plain, token, nil, nil), http.StatusOK)
-	if agent["status"] != "online" || agent["reported_status"] != "degraded" || agent["policy_status"] != "unassigned" || agent["display_name"] != "plain-1" || agent["registered_at"] == nil {
+	if agent["status"] != "online" || agent["reported_status"] != "degraded" || agent["policy_status"] != "unassigned" || agent["display_name"] != "unassigned" || agent["registered_at"] == nil {
 		t.Fatalf("agent view: %#v", agent)
 	}
 	bad := requireStatus(t, "unknown policy status", client.raw(t, http.MethodGet, "/api/v1/agents?policy_status=lost", token, nil, nil), http.StatusBadRequest)
@@ -221,7 +268,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 	if rec := client.raw(t, http.MethodDelete, "/api/v1/agents/"+plain, token, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("deleting a deleted agent: %d", rec.Code)
 	}
-	if rec := client.raw(t, http.MethodDelete, "/api/v1/agents/"+nightly["id"].(string), token, nil, nil); rec.Code != http.StatusNoContent {
+	if rec := client.raw(t, http.MethodDelete, "/api/v1/agents/"+client.registerAgent(t, app, "env_default", "to-delete"), token, nil, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete agent: %d %s", rec.Code, rec.Body.String())
 	}
 }
