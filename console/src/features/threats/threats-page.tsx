@@ -13,7 +13,9 @@ import {
 } from "@/api/gen/@tanstack/react-query.gen";
 import type { KeyCount, SecurityEvent } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
+import { cursorPaging } from "@/api/paging";
 import { useI18n } from "@/i18n";
+import { LoadMore } from "@/ui/load-more";
 import { timeRangeLabel, timeRanges, useAnchoredRange } from "@/lib/time-range";
 import { useAppScope } from "@/shell/app-scope";
 import { Button } from "@/ui/button";
@@ -51,8 +53,7 @@ export function ThreatsPage() {
 
   const list = useInfiniteQuery({
     ...listEventsInfiniteOptions({ query: filters }),
-    initialPageParam: { query: {} },
-    getNextPageParam: (page) => page.next_cursor,
+    ...cursorPaging(filters),
     refetchOnWindowFocus: false,
   });
   const rows = list.data?.pages.flatMap((page) => page.items);
@@ -233,11 +234,7 @@ export function ThreatsPage() {
         />
       )}
 
-      {list.hasNextPage ? (
-        <Button className="mx-auto" onClick={() => void list.fetchNextPage()} pending={list.isFetchingNextPage}>
-          {t.common.loadMore}
-        </Button>
-      ) : null}
+      <LoadMore list={list} />
 
       <EventSheet eventId={search.event} onClose={() => void navigate({ search: (previous) => ({ ...previous, event: undefined }), replace: true })} />
       <ConfirmDialog

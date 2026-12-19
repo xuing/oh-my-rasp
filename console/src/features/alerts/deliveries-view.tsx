@@ -5,8 +5,9 @@ import { listAlertDeliveriesInfiniteOptions, listAlertRulesOptions } from "@/api
 import type { AlertDelivery } from "@/api/gen/types.gen";
 import { zAlertDeliveryStatus } from "@/api/gen/zod.gen";
 import { useApplications } from "@/api/me";
+import { cursorPaging } from "@/api/paging";
 import { useI18n } from "@/i18n";
-import { Button } from "@/ui/button";
+import { LoadMore } from "@/ui/load-more";
 import { type Column, DataTable } from "@/ui/data-table";
 import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
@@ -29,8 +30,7 @@ export function DeliveriesView() {
   const filters = { application_id: search.scope, rule_id: search.rule, status: search.status };
   const list = useInfiniteQuery({
     ...listAlertDeliveriesInfiniteOptions({ query: filters }),
-    initialPageParam: { query: {} },
-    getNextPageParam: (page) => page.next_cursor,
+    ...cursorPaging(filters),
     refetchInterval: 30_000,
   });
   const rows = list.data?.pages.flatMap((page) => page.items);
@@ -141,11 +141,7 @@ export function DeliveriesView() {
           empty={<EmptyState icon={Send} title={t.alerts.deliveriesEmptyTitle} description={t.alerts.deliveriesEmptyBody} />}
         />
       )}
-      {list.hasNextPage ? (
-        <Button className="mx-auto" onClick={() => void list.fetchNextPage()} pending={list.isFetchingNextPage}>
-          {t.common.loadMore}
-        </Button>
-      ) : null}
+      <LoadMore list={list} />
     </>
   );
 }

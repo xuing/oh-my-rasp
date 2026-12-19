@@ -6,7 +6,9 @@ import { listAuditLogsInfiniteOptions, listUsersOptions } from "@/api/gen/@tanst
 import { exportAuditLogs } from "@/api/gen/sdk.gen";
 import type { Actor, AuditLog } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
+import { cursorPaging } from "@/api/paging";
 import { useI18n } from "@/i18n";
+import { LoadMore } from "@/ui/load-more";
 import { downloadText } from "@/lib/download";
 import { timeRangeLabel, timeRanges, useAnchoredRange } from "@/lib/time-range";
 import { Badge } from "@/ui/badge";
@@ -47,8 +49,7 @@ export function AuditPage() {
   const filters = { actor_id: search.actor, action: search.action, resource: search.resource, from };
   const list = useInfiniteQuery({
     ...listAuditLogsInfiniteOptions({ query: filters }),
-    initialPageParam: { query: {} },
-    getNextPageParam: (page) => page.next_cursor,
+    ...cursorPaging(filters),
     refetchOnWindowFocus: false,
   });
   const users = useQuery({ ...listUsersOptions(), enabled: can("users:read") });
@@ -139,11 +140,7 @@ export function AuditPage() {
           empty={<EmptyState icon={History} title={filtered ? t.audit.filteredTitle : t.audit.emptyTitle} />}
         />
       )}
-      {list.hasNextPage ? (
-        <Button className="mx-auto" onClick={() => void list.fetchNextPage()} pending={list.isFetchingNextPage}>
-          {t.common.loadMore}
-        </Button>
-      ) : null}
+      <LoadMore list={list} />
       <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSearch({ entry: undefined })} title={selectedShown?.action ?? ""}>
         {selectedShown ? <AuditEntry entry={selectedShown} /> : null}
       </Sheet>
