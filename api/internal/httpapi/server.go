@@ -216,7 +216,7 @@ func (s *Server) edge(method string, route string) func(http.Handler) http.Handl
 			}
 			return s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(next)))
 		case principalUser:
-			return s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(next)))
+			return s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(s.refuseUnstorableText(next))))
 		}
 		panic(fmt.Sprintf("edge: %s %s: operation %s serves no known principal", method, route, name))
 	}
@@ -421,13 +421,23 @@ func (s *Server) authenticateUser(next http.Handler) http.Handler {
 }
 
 // authenticateAgent checks the application credentials and, on routes that
-// name an agent, that the agent belongs to the application.
+// name an agent, that the agent belongs to the application. Ids no store can
+// hold never reach the store: such an application id is unknown, and such an
+// agent id names no agent of an application that authenticates.
 func (s *Server) authenticateAgent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		appID, appSecret := r.Header.Get(appIDHeader), r.Header.Get(appSecretHeader)
 		agentID := chi.URLParam(r, "agentID")
-		if appID == "" || appSecret == "" {
+		if appID == "" || appSecret == "" || !control.StorableText(appID) {
 			s.writeError(w, control.ErrUnauthorized)
+			return
+		}
+		if !control.StorableText(agentID) {
+			if err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", ""); err != nil {
+				s.writeError(w, err)
+				return
+			}
+			s.writeError(w, control.ErrAgentNotFound)
 			return
 		}
 		if err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", agentID); err != nil {

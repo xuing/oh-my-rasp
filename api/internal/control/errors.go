@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -47,6 +48,13 @@ type FieldError struct {
 // ValidationError reports invalid request members. It is ErrInvalid.
 type ValidationError struct {
 	Fields []FieldError
+}
+
+// StorableText reports whether text can be stored: Postgres refuses NUL and
+// bytes that are not UTF-8 in a text value, so no stored id, name or email
+// contains either.
+func StorableText(text string) bool {
+	return utf8.ValidString(text) && !strings.ContainsRune(text, 0)
 }
 
 // InvalidField reports a single invalid request member.
