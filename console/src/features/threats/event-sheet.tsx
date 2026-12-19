@@ -1,18 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArchiveRestore, FlaskConical, Trash2 } from "lucide-react";
+import { ArchiveRestore, FlaskConical, SearchX, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { deleteEventsMutation, getEventOptions, restoreEventsMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { actorName } from "@/api/actor";
 import type { SecurityEvent } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
-import { useAppScope } from "@/shell/app-scope";
+import { scoped, useAppScope } from "@/shell/app-scope";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { DescriptionList } from "@/ui/page";
 import { Sheet } from "@/ui/sheet";
-import { ErrorState, Notice, Skeleton } from "@/ui/states";
+import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
 import { CodeBlock, Identifier } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
@@ -26,7 +26,7 @@ export function EventSheet({ eventId, onClose }: { eventId: string | undefined; 
   const [shown, setShown] = useState(eventId);
   if (eventId && eventId !== shown) setShown(eventId);
   const query = useQuery({ ...getEventOptions({ path: { eventID: shown ?? "" } }), enabled: shown !== undefined });
-  const event = query.data;
+  const event = scoped(query.data, useAppScope());
 
   return (
     <Sheet
@@ -38,6 +38,8 @@ export function EventSheet({ eventId, onClose }: { eventId: string | undefined; 
     >
       {query.isLoadingError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} className="m-5" />
+      ) : event === null ? (
+        <EmptyState icon={SearchX} title={t.errors.notFound} className="m-5" />
       ) : event ? (
         <EventDetail event={event} />
       ) : (

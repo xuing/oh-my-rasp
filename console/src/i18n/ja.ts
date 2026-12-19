@@ -42,6 +42,7 @@ export const ja: Catalog = {
     selectAll: "すべての行を選択",
     selectRow: "行を選択",
     selected: (count) => `${count} 件選択中`,
+    selectedAtMost: (count) => `${count} 件を選択（1 回の操作で扱える上限）`,
     showing: (shown, total) => `${shown} / ${total}`,
     typeToConfirm: (phrase) => `確認のため ${phrase} と入力してください`,
     discard: "破棄",
@@ -306,7 +307,8 @@ export const ja: Catalog = {
     rotateTitle: "シークレットをローテーションしますか？",
     rotateBody: "新しいシークレットがすぐに現在のものと置き換わります。古いシークレットを使うインスタンスは、更新するまで次のリクエストから拒否されます。",
     rotatedTitle: "新しいシークレット",
-    rotateStale: "このページの読み込み後に、別の人がシークレットをローテーションしました。再読み込みして確認してください。",
+    rotateStale:
+      "このページを開いた後に別の人がシークレットをローテーションしました。上の版が現在のものです。まだ新しいシークレットが必要な場合のみ、もう一度ローテーションしてください。",
     danger: "アプリケーションを削除",
     dangerBody:
       "アプリケーションとその環境を削除します。ポリシーはアーカイブされ、アラートルールは削除され、インスタンスは次のリクエストから拒否されます。イベントと資産情報はクリーンアップまで残ります。",

@@ -1,10 +1,18 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useEffectEvent } from "react";
 import { useI18n } from "@/i18n";
 import { Button } from "./button";
 
-/** Pages of a counted list. Hidden when everything fits on one page. */
+/**
+ * Pages of a counted list. Hidden when everything fits on one page. An offset past the end (rows deleted, a smaller
+ * environment chosen) moves to the last page instead of showing an empty one.
+ */
 export function Pager({ offset, limit, total, onOffsetChange }: { offset: number; limit: number; total: number; onOffsetChange: (offset: number) => void }) {
   const { t, fmt } = useI18n();
+  const clamp = useEffectEvent(() => onOffsetChange(Math.floor((total - 1) / limit) * limit));
+  useEffect(() => {
+    if (total > 0 && offset >= total) clamp();
+  }, [offset, total]);
   if (total <= limit && offset === 0) return null;
   const last = Math.min(offset + limit, total);
   return (

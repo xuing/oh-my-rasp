@@ -5,7 +5,7 @@ import { Button } from "@/ui/button";
 import { Select } from "@/ui/select";
 import { Kbd } from "@/ui/text";
 import { BrandMark } from "./brand";
-import { useCurrentApp } from "./app-scope";
+import { useCurrentApp, withEnvironment } from "./app-scope";
 
 const allEnvironments = "*";
 
@@ -24,7 +24,7 @@ function EnvironmentScope() {
       className="h-8 w-auto max-w-56 min-w-36"
       value={env ?? allEnvironments}
       options={options}
-      onValueChange={(value) => void navigate({ to: ".", search: (previous) => ({ ...previous, env: value === allEnvironments ? undefined : value }) })}
+      onValueChange={(value) => void navigate({ to: ".", search: (previous) => withEnvironment(previous, value === allEnvironments ? undefined : value) })}
     />
   );
 }

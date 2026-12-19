@@ -11,7 +11,7 @@ import { useAppScope } from "@/shell/app-scope";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/controls";
-import { type Column, DataTable } from "@/ui/data-table";
+import { type Column, DataTable, useSelection } from "@/ui/data-table";
 import { ConfirmDialog } from "@/ui/dialog";
 import { FacetFilter } from "@/ui/facet-filter";
 import { Page, PageHeader, Panel } from "@/ui/page";
@@ -21,6 +21,7 @@ import { Segmented } from "@/ui/segmented";
 import { EmptyState, ErrorState } from "@/ui/states";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
+import { idListMax } from "@/api/limits";
 import { ConnectInstance } from "../applications/connect-instance";
 import { AgentSheet } from "./agent-sheet";
 import { AgentStatus, EffectivePolicyCell } from "./presentation";
@@ -56,14 +57,14 @@ export function InstancesPage() {
     refetchInterval: 30_000,
   });
 
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const { selection, ids, clear, overflowed } = useSelection(query.isPlaceholderData ? undefined : query.data?.items, (agent) => agent.id, idListMax);
   const [removing, setRemoving] = useState<string[] | null>(null);
   const remove = useAction(
     {
       ...deleteAgentsMutation(),
       onSuccess: (report) => {
         toast.success(t.instances.deleted(report.ids.length));
-        setSelected(new Set());
+        clear();
       },
     },
     "inline",
@@ -147,10 +148,10 @@ export function InstancesPage() {
               <Switch checked={search.ignored ?? false} onCheckedChange={(ignored) => setSearch({ ignored: ignored || undefined })} />
               {t.instances.showIgnored}
             </label>
-            {canManage && selected.size > 0 ? (
+            {canManage && ids.length > 0 ? (
               <div className="ml-auto flex items-center gap-2">
-                <span className="text-sm text-fg-muted">{t.common.selected(selected.size)}</span>
-                <Button size="sm" variant="danger" onClick={() => setRemoving([...selected])}>
+                <span className="text-sm text-fg-muted">{overflowed ? t.common.selectedAtMost(ids.length) : t.common.selected(ids.length)}</span>
+                <Button size="sm" variant="danger" onClick={() => setRemoving(ids)}>
                   <Trash2 />
                   {t.instances.delete}
                 </Button>
@@ -168,7 +169,7 @@ export function InstancesPage() {
               loading={query.isPending}
               rowLink={(agent) => ({ to: ".", search: (previous) => ({ ...previous, agent: agent.id }) })}
               isRowActive={(agent) => agent.id === search.agent}
-              selection={canManage ? { selected, onChange: setSelected } : undefined}
+              selection={canManage ? selection : undefined}
               empty={
                 <EmptyState
                   icon={filtered ? Search : Server}

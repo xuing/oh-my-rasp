@@ -14,6 +14,28 @@ export function useAppScope() {
   return { app, environment, environmentId: environment?.id };
 }
 
+/**
+ * An object a detail URL names, checked against the page's scope: `null` when it belongs to another application or
+ * to an environment other than the chosen one, which the page shows as not found, the way the API answers a read
+ * outside the caller's reach.
+ */
+export function scoped<T extends { application_id: string; environment_id?: string }>(
+  object: T | undefined,
+  scope: { app: Application; environmentId: string | undefined },
+): T | null | undefined {
+  if (object === undefined) return undefined;
+  const inScope = object.application_id === scope.app.id && (scope.environmentId === undefined || object.environment_id === scope.environmentId);
+  return inScope ? object : null;
+}
+
+/** Search parameters that name something inside one application and environment: a page offset, an open detail. */
+const scopeBound = ["offset", "agent", "event", "dependency", "finding"];
+
+/** The search to keep when the environment changes: filters stay, offsets and open details belong to the old one. */
+export function withEnvironment(previous: Record<string, unknown>, env: string | undefined) {
+  return { ...Object.fromEntries(Object.entries(previous).filter(([key]) => !scopeBound.includes(key))), env };
+}
+
 /** For the shell, which also renders on organization pages: there it keeps the last application so navigation stays put. */
 export function useCurrentApp(): { app: Application | undefined; inAppRoute: boolean; env: string | undefined } {
   const apps = useApplications();

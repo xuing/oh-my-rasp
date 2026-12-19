@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
+import { Eye, EyeOff, Pencil, SearchX, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { errorMessage } from "@/api/errors";
 import { deleteAgentMutation, getAgentOptions, updateAgentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Agent } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
-import { useAppScope } from "@/shell/app-scope";
+import { scoped, useAppScope } from "@/shell/app-scope";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { ConfirmDialog, Dialog, DialogContent } from "@/ui/dialog";
@@ -14,7 +14,7 @@ import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { DescriptionList } from "@/ui/page";
 import { Sheet } from "@/ui/sheet";
-import { ErrorState, Notice, Skeleton } from "@/ui/states";
+import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
 import { Identifier } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
@@ -26,7 +26,7 @@ export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; 
   const [shown, setShown] = useState(agentId);
   if (agentId && agentId !== shown) setShown(agentId);
   const query = useQuery({ ...getAgentOptions({ path: { agentID: shown ?? "" } }), enabled: shown !== undefined });
-  const agent = query.data;
+  const agent = scoped(query.data, useAppScope());
 
   return (
     <Sheet
@@ -38,6 +38,8 @@ export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; 
     >
       {query.isLoadingError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} className="m-5" />
+      ) : agent === null ? (
+        <EmptyState icon={SearchX} title={t.errors.notFound} className="m-5" />
       ) : agent ? (
         <AgentDetail agent={agent} />
       ) : (

@@ -40,6 +40,7 @@ export const en = {
     selectAll: "Select all rows",
     selectRow: "Select row",
     selected: (count: number) => (count === 1 ? "1 selected" : `${count} selected`),
+    selectedAtMost: (count: number) => `${count} selected, the most one action takes`,
     showing: (shown: string, total: string) => `${shown} of ${total}`,
     typeToConfirm: (phrase: string) => `Type ${phrase} to confirm`,
     discard: "Discard",
@@ -304,7 +305,8 @@ export const en = {
     rotateTitle: "Rotate the secret?",
     rotateBody: "A new secret replaces the current one at once. Instances still using the old one are rejected from their next request until you update them.",
     rotatedTitle: "New secret",
-    rotateStale: "Someone rotated the secret after this page loaded. Reload and check before rotating again.",
+    rotateStale:
+      "Someone rotated the secret after this page loaded. The version above is now the current one; rotate again only if you still need a new secret.",
     danger: "Delete application",
     dangerBody:
       "Deletes the application and its environments. Its policies are archived, its alert rules deleted, and its instances are rejected from their next request. Events and inventory stay until cleanup.",

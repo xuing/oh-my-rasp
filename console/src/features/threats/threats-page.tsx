@@ -17,7 +17,7 @@ import { useI18n } from "@/i18n";
 import { timeRangeLabel, timeRanges, useAnchoredRange } from "@/lib/time-range";
 import { useAppScope } from "@/shell/app-scope";
 import { Button } from "@/ui/button";
-import { type Column, DataTable } from "@/ui/data-table";
+import { type Column, DataTable, useSelection } from "@/ui/data-table";
 import { ConfirmDialog } from "@/ui/dialog";
 import { FacetFilter, FilterChip } from "@/ui/facet-filter";
 import { Page, PageHeader } from "@/ui/page";
@@ -27,6 +27,7 @@ import { EmptyState, ErrorState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
+import { idListMax } from "@/api/limits";
 import { ActionBadge, detectionSite, eventActions, eventSeverities, eventTypes, SeverityBadge } from "../events/presentation";
 import { EventSheet } from "./event-sheet";
 import { clearedFilters, eventFilters, hasFilters, type ThreatsSearch } from "./search";
@@ -71,16 +72,11 @@ export function ThreatsPage() {
     reanchor();
   };
 
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [selectionScope, setSelectionScope] = useState(JSON.stringify(filters));
-  if (selectionScope !== JSON.stringify(filters)) {
-    setSelectionScope(JSON.stringify(filters));
-    setSelected(new Set());
-  }
+  const { selection, ids, clear, overflowed } = useSelection(list.isPlaceholderData ? undefined : rows, (event) => event.id, idListMax);
   const [purging, setPurging] = useState<string[] | null>(null);
   const settle = (message: string) => {
     toast.success(message);
-    setSelected(new Set());
+    clear();
   };
   const remove = useAction({ ...deleteEventsMutation(), onSuccess: (report) => settle(t.threats.moved(report.ids.length)) }, "toast");
   const restore = useAction({ ...restoreEventsMutation(), onSuccess: (report) => settle(t.threats.restored(report.ids.length)) }, "toast");
@@ -115,10 +111,9 @@ export function ThreatsPage() {
     },
   ];
 
-  const ids = [...selected];
   const bulk = canManage && ids.length > 0 && (
     <div className="flex items-center gap-2">
-      <span className="text-sm text-fg-muted">{t.common.selected(ids.length)}</span>
+      <span className="text-sm text-fg-muted">{overflowed ? t.common.selectedAtMost(ids.length) : t.common.selected(ids.length)}</span>
       {search.bin ? (
         <>
           <Button size="sm" onClick={() => restore.run({ body: { ids } })} pending={restore.isPending}>
@@ -219,7 +214,7 @@ export function ThreatsPage() {
           loading={list.isPending}
           rowLink={(event) => ({ to: ".", search: (previous) => ({ ...previous, event: event.id }) })}
           isRowActive={(event) => event.id === search.event}
-          selection={canManage ? { selected, onChange: setSelected } : undefined}
+          selection={canManage ? selection : undefined}
           empty={
             search.bin ? (
               <EmptyState icon={Trash2} title={t.threats.binEmptyTitle} description={t.threats.binEmptyBody} />

@@ -1,5 +1,5 @@
 import { Link, type LinkOptions, useNavigate } from "@tanstack/react-router";
-import type { MouseEvent, ReactNode } from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { Checkbox } from "./controls";
@@ -19,6 +19,23 @@ export type Column<T> = {
 };
 
 type Selection = { selected: ReadonlySet<string>; onChange: (next: Set<string>) => void };
+
+/**
+ * Row selection for a DataTable. It holds only rows on screen, so a filter, page or scope change drops what it hides
+ * and a bulk action reaches only what the operator sees, and at most `max` of them, what one request accepts.
+ * Pass no rows while the table shows the previous query's rows as placeholders.
+ */
+export function useSelection<T>(rows: readonly T[] | undefined, getRowId: (row: T) => string, max: number) {
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
+  const [overflowed, setOverflowed] = useState(false);
+  const selected: ReadonlySet<string> = new Set((rows ?? []).map(getRowId).filter((id) => chosen.has(id)));
+  const onChange = (next: Set<string>) => {
+    setOverflowed(next.size > max);
+    setChosen(new Set([...next].slice(0, max)));
+  };
+  const clear = () => onChange(new Set());
+  return { selection: { selected, onChange }, ids: [...selected], clear, overflowed };
+}
 
 /**
  * How a row opens: a URL (a page, or a sheet kept in the search params) or, for state the URL does not hold, a
