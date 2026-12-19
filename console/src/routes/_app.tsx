@@ -1,3 +1,4 @@
+import { CancelledError } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { ApiError } from "@/api/errors";
 import { applicationsQuery, meQuery } from "@/api/me";
@@ -11,8 +12,14 @@ export const Route = createFileRoute("/_app")({
     }
   },
   loader: async ({ context: { queryClient }, location, cause }) => {
+    const load = () => Promise.all([queryClient.ensureQueryData(meQuery()), queryClient.ensureQueryData(applicationsQuery())]);
     try {
-      await Promise.all([queryClient.ensureQueryData(meQuery()), queryClient.ensureQueryData(applicationsQuery())]);
+      // A load cancelled midway (the person changed meanwhile, which drops every query) has no answer: load again, as
+      // whoever is signed in now.
+      await load().catch((error: unknown) => {
+        if (error instanceof CancelledError) return load();
+        throw error;
+      });
     } catch (error) {
       // A token the server no longer accepts, found while entering: no page holds unsaved input yet, so sign in again
       // and come back here. A page already showing keeps itself and asks in the session dialog instead.

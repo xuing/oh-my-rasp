@@ -45,8 +45,12 @@ export const queryClient: QueryClient = new QueryClient({
   },
 });
 
-// The same person signed in again after their session expired: what is on screen was kept, and refreshes. A change of
-// person is the signed-in shell's to handle (it stops rendering, then the page loads afresh).
+// Answers belong to the person they were fetched for. A change of person (signed in as someone else here or in another
+// tab, or signed out) removes them all before anything renders again, so a shell mounting after the change cannot read
+// them, and a request still on its way for the previous person is cancelled with its query. The signed-in shell
+// then loads the page afresh. The same person signing in again after their session expired keeps what is on screen,
+// which refreshes.
 subscribeSession((next, previous) => {
-  if (previous.kind === "expired" && next.kind === "active" && sessionUserId(previous) === sessionUserId(next)) void queryClient.invalidateQueries();
+  if (sessionUserId(next) !== sessionUserId(previous)) queryClient.removeQueries();
+  else if (previous.kind === "expired" && next.kind === "active") void queryClient.invalidateQueries();
 });
