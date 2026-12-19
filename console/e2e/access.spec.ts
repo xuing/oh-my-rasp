@@ -1,14 +1,12 @@
 import { createUser } from "../src/api/gen/sdk.gen";
-import { adminClient } from "./api";
 import { expect, t, test } from "./fixtures";
 
 test.describe("signed in as a viewer", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
-  test("a viewer sees no administration and cannot create applications", async ({ page, seed }) => {
+  test("a viewer sees no administration and cannot create applications", async ({ page, seed, api: client }) => {
     const email = `${seed.tag}-viewer@example.com`;
     const password = `${seed.tag}-viewer-password`;
-    const { client } = await adminClient();
     await createUser({
       client,
       throwOnError: true,

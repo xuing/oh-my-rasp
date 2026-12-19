@@ -64,3 +64,27 @@ test("a read that started before a write cannot land as the fresh answer", async
   assert.equal(fetches, 2);
   unsubscribe();
 });
+
+test("a refetch that fails after a write leaves the read stale and failed, never the old answer as fresh", async () => {
+  const client: QueryClient = new QueryClient({
+    mutationCache: invalidatingMutationCache(() => client),
+    defaultOptions: { queries: { staleTime: 15_000, retry: false } },
+  });
+  let fetches = 0;
+  const queryFn = () => (++fetches === 1 ? Promise.resolve("before the write") : Promise.reject(new ApiError(0, "network_error", "")));
+  const observer = new QueryObserver(client, { queryKey: ["listApplications"], queryFn });
+  const unsubscribe = observer.subscribe(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(observer.getCurrentResult().data, "before the write");
+
+  await client
+    .getMutationCache()
+    .build(client, { mutationFn: async () => ({}) })
+    .execute(undefined);
+  const result = observer.getCurrentResult();
+  assert.equal(fetches, 2);
+  assert.equal(result.isError, true);
+  assert.equal(result.isStale, true);
+  assert.equal(client.getQueryState(["listApplications"])?.isInvalidated, true);
+  unsubscribe();
+});

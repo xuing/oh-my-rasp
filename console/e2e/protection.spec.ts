@@ -1,5 +1,4 @@
 import { createEnvironment, createPolicyAssignment, previewPolicyAssignment } from "../src/api/gen/sdk.gen";
-import { adminClient } from "./api";
 import { expect, t, test } from "./fixtures";
 
 test("the effective policy is the seeded one, assigned to the application", async ({ page, seed }) => {
@@ -39,8 +38,7 @@ test("a changed setting is saved, survives a reload, and is restored", async ({ 
   await flip(original);
 });
 
-test("history pages past its first twenty changes, and a failed page can be retried", async ({ page, seed }) => {
-  const { client } = await adminClient();
+test("history pages past its first twenty changes, and a failed page can be retried", async ({ page, seed, api: client }) => {
   const options = { client, throwOnError: true } as const;
   const { data: environment } = await createEnvironment({
     ...options,

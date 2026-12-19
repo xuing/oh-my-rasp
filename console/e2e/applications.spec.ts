@@ -1,6 +1,5 @@
 import type { Response } from "@playwright/test";
 import { createApplication, deleteApplication, rotateApplicationSecret, updateApplication } from "../src/api/gen/sdk.gen";
-import { adminClient } from "./api";
 import { expect, refetchInBackground, t, test } from "./fixtures";
 
 const isRequest = (method: string, suffix: string) => (response: Response) =>
@@ -30,9 +29,11 @@ test("an application is created, renamed, given an environment, rotated and dele
   const { secret } = (await (await created).json()) as { secret: string };
   const ready = page.getByRole("dialog", { name: t.applications.createdTitle(name) });
   await expect(ready.getByText(t.applications.secretOnce)).toBeVisible();
-  await expect(ready.getByText(secret, { exact: true })).toBeVisible();
+  await expect(ready.getByRole("textbox", { name: t.applications.secret })).toHaveValue(secret);
+  await expect(ready.getByText(secret)).toBeVisible(); // inside the connect command
   await ready.getByRole("button", { name: t.common.close, exact: true }).click();
   await expect(ready).toBeHidden();
+  await expect(page.getByRole("textbox", { name: t.applications.secret })).toHaveCount(0);
   await expect(page.getByText(secret)).toHaveCount(0);
 
   // Settings: rename.
@@ -62,9 +63,11 @@ test("an application is created, renamed, given an environment, rotated and dele
   await page.getByRole("dialog", { name: t.appSettings.rotateTitle }).getByRole("button", { name: t.appSettings.rotate }).click();
   const next = (await (await rotation).json()) as { secret: string; secret_preview: string };
   const rotated = page.getByRole("dialog", { name: t.appSettings.rotatedTitle });
-  await expect(rotated.getByText(next.secret, { exact: true })).toBeVisible();
+  await expect(rotated.getByRole("textbox", { name: t.applications.secret })).toHaveValue(next.secret);
+  await expect(rotated.getByText(next.secret)).toBeVisible(); // inside the connect command
   await rotated.getByRole("button", { name: t.common.close, exact: true }).click();
   await expect(page.getByText(t.appSettings.secretPreview(next.secret_preview))).toBeVisible();
+  await expect(page.getByRole("textbox", { name: t.applications.secret })).toHaveCount(0);
   await expect(page.getByText(next.secret)).toHaveCount(0);
 
   // Settings: delete after typing the name.
@@ -79,8 +82,7 @@ test("an application is created, renamed, given an environment, rotated and dele
   await expect(page.getByRole("row").filter({ hasText: renamed })).toHaveCount(0);
 });
 
-test("a saved name follows a later rename elsewhere, and the next save carries only what was edited", async ({ page, seed }) => {
-  const { client } = await adminClient();
+test("a saved name follows a later rename elsewhere, and the next save carries only what was edited", async ({ page, seed, api: client }) => {
   const options = { client, throwOnError: true } as const;
   const name = `${seed.tag} settled`;
   const { data: created } = await createApplication({ ...options, body: { name, environments: [{ name: "production", kind: "production" }] } });
@@ -107,8 +109,7 @@ test("a saved name follows a later rename elsewhere, and the next save carries o
   }
 });
 
-test("a rotation confirmation held open while someone else rotates says so and replaces nothing", async ({ page, seed }) => {
-  const { client } = await adminClient();
+test("a rotation confirmation held open while someone else rotates says so and replaces nothing", async ({ page, seed, api: client }) => {
   const options = { client, throwOnError: true } as const;
   const { data: created } = await createApplication({
     ...options,
@@ -131,8 +132,7 @@ test("a rotation confirmation held open while someone else rotates says so and r
   }
 });
 
-test("a refused save is explained until the next edit, not after it", async ({ page, seed }) => {
-  const { client } = await adminClient();
+test("a refused save is explained until the next edit, not after it", async ({ page, seed, api: client }) => {
   const options = { client, throwOnError: true } as const;
   const { data: created } = await createApplication({
     ...options,

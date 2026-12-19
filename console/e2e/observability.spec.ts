@@ -1,9 +1,7 @@
 import { getObservabilityAnalytics } from "../src/api/gen/sdk.gen";
-import { adminClient } from "./api";
 import { expect, t, test } from "./fixtures";
 
-test("every dataset shows its numbers, or says it is unavailable", async ({ page, seed }) => {
-  const { client } = await adminClient();
+test("every dataset shows its numbers, or says it is unavailable", async ({ page, seed, api: client }) => {
   const { data: report } = await getObservabilityAnalytics({
     client,
     throwOnError: true,

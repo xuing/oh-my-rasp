@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { ja } from "../src/i18n/ja";
 import { zh } from "../src/i18n/zh";
+import { pagePaths, pages } from "./pages";
 import { adminPages, appPages, organizationPages } from "../src/shell/nav";
 import { expect, t, test } from "./fixtures";
 
@@ -30,13 +31,9 @@ test("links of the previous console redirect to their new place", async ({ page,
 test("every page in the sidebar opens with its heading", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/overview`);
   const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
-  const destinations = [
-    ...appPages.map(({ to, label }) => ({ path: to.replace("$appId", seed.application.id), name: label(t) })),
-    ...[...organizationPages, ...adminPages].map(({ to, label }) => ({ path: to, name: label(t) })),
-  ];
-  expect(destinations).toHaveLength(appPages.length + organizationPages.length + adminPages.length);
-
-  for (const { path, name } of destinations) {
+  // The expected pages are listed independently of the navigation table, so removing one from both fails here.
+  expect([...appPages, ...organizationPages, ...adminPages].map(({ to }) => to).sort()).toEqual([...pagePaths].sort());
+  for (const { path, name } of pages(seed.application.id)) {
     await sidebar.getByRole("link", { name, exact: true }).click();
     await expect(page).toHaveURL((url) => url.pathname === path);
     await expect(heading(page, name)).toBeVisible();
@@ -50,7 +47,7 @@ test("the command menu opens with Ctrl+K and reaches a page", async ({ page, see
   await page.keyboard.press("Control+k");
   const menu = page.getByRole("dialog", { name: t.shell.commandMenu });
   await expect(menu).toBeVisible();
-  await menu.getByRole("combobox").fill(t.nav.policies);
+  await menu.getByRole("combobox", { name: t.shell.search, exact: true }).fill(t.nav.policies);
   await menu.getByRole("option", { name: t.nav.policies, exact: true }).click();
 
   await expect(menu).toBeHidden();

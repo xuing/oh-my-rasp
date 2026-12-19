@@ -1,5 +1,4 @@
 import { createAlertRule, updateAlertRule } from "../src/api/gen/sdk.gen";
-import { adminClient } from "./api";
 import { expect, refetchInBackground, t, test } from "./fixtures";
 
 test("a rule for one application is created, tested, paused and deleted", async ({ page, seed }) => {
@@ -57,8 +56,7 @@ test("a rule for one application is created, tested, paused and deleted", async 
   await expect(row).toHaveCount(0);
 });
 
-test("an open rule keeps its edits through another administrator's change, and a delete leaves without asking", async ({ page, seed }) => {
-  const { client } = await adminClient();
+test("an open rule keeps its edits through another administrator's change, and a delete leaves without asking", async ({ page, seed, api: client }) => {
   const options = { client, throwOnError: true } as const;
   const name = `${seed.tag} edited elsewhere`;
   const { data: rule } = await createAlertRule({
@@ -104,8 +102,7 @@ test("an open rule keeps its edits through another administrator's change, and a
   await expect(page).not.toHaveURL(/[?&]rule=/);
 });
 
-test("replacing an unreadable condition asks for one instead of saving the rule unconditional", async ({ page, seed }) => {
-  const { client } = await adminClient();
+test("replacing an unreadable condition asks for one instead of saving the rule unconditional", async ({ page, seed, api: client }) => {
   const name = `${seed.tag} unreadable`;
   const { data: rule } = await createAlertRule({
     client,

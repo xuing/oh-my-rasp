@@ -3,6 +3,7 @@ import {
   createEnvironment,
   createPolicy,
   createPolicyAssignment,
+  deleteAlertRule,
   deleteApplication,
   deleteUser,
   heartbeatAgent,
@@ -10,14 +11,12 @@ import {
   ingestBaselineFinding,
   ingestDependency,
   ingestHookEvent,
-  listApplications,
-  listPolicies,
-  listUsers,
   previewPolicyAssignment,
   registerAgent,
   updatePolicy,
 } from "../src/api/gen/sdk.gen";
 import type { Client } from "./api";
+import { type OwnedKind, owned } from "./owned";
 import { randomBytes } from "node:crypto";
 
 /** What the global setup creates and the tests read: one application with an instance, events, inventory and a policy. */
@@ -33,7 +32,7 @@ export type Seed = {
 };
 
 export async function seed(client: Client): Promise<Seed> {
-  // Random per run, so the names teardown matches cannot belong to anything a person created.
+  // Random per run, so names the tests look for cannot collide with anything a person or an earlier run created.
   const tag = `e2e-${randomBytes(4).toString("hex")}`;
   const options = { client, throwOnError: true } as const;
   const { data: created } = await createApplication({ ...options, body: { name: `${tag} shop`, description: "Created by the live suite" } });
@@ -126,20 +125,23 @@ export async function seed(client: Client): Promise<Seed> {
   };
 }
 
-/** Removes what carries the run's tag: its applications (with their instances, events and rules), policies and users. */
-export async function teardown(client: Client, tag: string) {
-  const options = { client, throwOnError: true } as const;
-  const named = (name: string) => name.startsWith(`${tag} `) || name.startsWith(`${tag}-`);
-  const { data: applications } = await listApplications(options);
-  for (const app of applications.items.filter((candidate) => named(candidate.name))) {
-    await deleteApplication({ ...options, path: { appID: app.id } });
-  }
-  const { data: policies } = await listPolicies({ ...options, query: { archived: false } });
-  for (const policy of policies.items.filter((candidate) => named(candidate.name))) {
-    await updatePolicy({ ...options, path: { policyID: policy.id }, body: { archived: true } });
-  }
-  const { data: users } = await listUsers({ ...options, query: { q: tag } });
-  for (const user of users.items.filter((candidate) => candidate.email.startsWith(`${tag}-`))) {
-    await deleteUser({ ...options, path: { userID: user.id } });
-  }
+/**
+ * Removes exactly what the run's ledger lists, dependents first: alert rules, then applications (their environments,
+ * instances, events and assignments go with them), then policies (archived, since nothing assigns them any more), then
+ * users. Something already gone is fine; every other refusal is reported after all removals were tried.
+ */
+export async function removeOwned(client: Client) {
+  const objects = owned();
+  const ids = (kind: OwnedKind) => [...new Set(objects.filter((object) => object.kind === kind).map((object) => object.id))];
+  const refused: string[] = [];
+  const remove = async (what: string, call: () => Promise<{ response?: Response }>) => {
+    const { response } = await call();
+    if (response && !response.ok && response.status !== 404) refused.push(`${what}: HTTP ${response.status}`);
+  };
+  for (const id of ids("alert_rule")) await remove(`alert rule ${id}`, () => deleteAlertRule({ client, throwOnError: false, path: { alertRuleID: id } }));
+  for (const id of ids("application")) await remove(`application ${id}`, () => deleteApplication({ client, throwOnError: false, path: { appID: id } }));
+  for (const id of ids("policy"))
+    await remove(`policy ${id}`, () => updatePolicy({ client, throwOnError: false, path: { policyID: id }, body: { archived: true } }));
+  for (const id of ids("user")) await remove(`user ${id}`, () => deleteUser({ client, throwOnError: false, path: { userID: id } }));
+  if (refused.length > 0) throw new Error(`Teardown could not remove: ${refused.join("; ")}`);
 }
