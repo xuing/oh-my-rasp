@@ -3,6 +3,8 @@
 -- happened, so a deleted bootstrap record stays deleted. An installation that
 -- already holds any data was initialized before the row existed, even if every
 -- user has since been deleted; the first start must not recreate the admin.
+-- Every other table has a mandatory foreign key chain to one of these, except
+-- event_ingest_outbox, which holds events with no foreign keys at all.
 CREATE TABLE IF NOT EXISTS installation_state (
 	id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
 	initialized_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -15,4 +17,5 @@ SELECT TRUE WHERE EXISTS (SELECT 1 FROM users)
 	OR EXISTS (SELECT 1 FROM policies)
 	OR EXISTS (SELECT 1 FROM system_settings)
 	OR EXISTS (SELECT 1 FROM audit_logs)
+	OR EXISTS (SELECT 1 FROM event_ingest_outbox)
 ON CONFLICT (id) DO NOTHING;

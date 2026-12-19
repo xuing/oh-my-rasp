@@ -109,6 +109,9 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 		{"organization and no users", org},
 		{"system setting and no users", `INSERT INTO system_settings (key, value) VALUES ('existing', '{}'::jsonb)`},
 		{"audit log and no users", `INSERT INTO audit_logs (id, action, resource) VALUES ('aud_existing', 'user.delete', 'usr_admin')`},
+		// event_ingest_outbox has no foreign keys, so events outlive every checked table.
+		{"event outbox only", `INSERT INTO event_ingest_outbox (id, type, application_id, environment_id, agent_id, message, occurred_at)
+			VALUES ('evt_existing', 'test', 'app_gone', 'env_gone', 'agt_gone', 'kept', now())`},
 		{"fresh database", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
