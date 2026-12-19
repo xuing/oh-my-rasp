@@ -233,3 +233,57 @@ func TestPostgresMigrationBackfillsTheEmailOfDeletersBeforeTheyAreDeleted(t *tes
 		t.Fatalf("expected the deleter named by email after their deletion, got %#v (%v)", event.DeletedBy, err)
 	}
 }
+
+// An actor demoted to viewer after the edge authorized their batch, by a
+// change that commits while the batch waits for the actor's row, is refused:
+// the batch judges the role the actor holds once it has the row.
+func TestPostgresBatchRefusedWhenTheActorIsDemotedUnderIt(t *testing.T) {
+	ctx := t.Context()
+	r := openEventReplicas(t)
+	store := r.plain
+	id := r.recycled(t, 1)[0]
+	operator := createOperator(t, store, r.adminID, "demoted")
+	demotion := beginEventLockHolder(t, store.db)
+	demotion.exec(t, `UPDATE users SET roles = '{viewer}' WHERE id = $1`, operator.ID)
+	purger := r.named(t, "purger", false)
+	var purged []string
+	purge := inBackground(func() (err error) { purged, err = purger.PurgeEvents(ctx, operator.ID, []string{id}); return })
+	awaitWaiting(t, store.db, demotion.pid, []string{"purger"}, purge)
+	demotion.commit(t)
+	if err := purge.wait(t); !errors.Is(err, control.ErrForbidden) || len(purged) != 0 {
+		t.Fatalf("expected the demoted actor's batch refused, got %v (%v)", purged, err)
+	}
+	if _, purged := r.eventRow(t, id); purged {
+		t.Fatal("expected the event to stay in the recycle bin")
+	}
+}
+
+// An event that appears, under an application the batch did not lock, after
+// the batch read which applications own its events counts as an id that
+// names no event: the batch is refused whole even for an administrator.
+func TestPostgresBatchRefusesAnEventUnderAnApplicationItDidNotLock(t *testing.T) {
+	ctx := t.Context()
+	r := openEventReplicas(t)
+	store := r.plain
+	other := newEventFixture(t, store, r.adminID)
+	existing := r.fixture.ingest(t, store, "existing")
+	late := "evt_late_" + control.NewID("t")
+	actorRow := beginEventLockHolder(t, store.db)
+	actorRow.exec(t, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, r.adminID)
+	batcher := r.named(t, "batcher", false)
+	var changed []string
+	batch := inBackground(func() (err error) {
+		changed, err = batcher.DeleteEvents(ctx, r.adminID, []string{existing, late})
+		return
+	})
+	awaitWaiting(t, store.db, actorRow.pid, []string{"batcher"}, batch)
+	insertEventRow(t, store, other, late, `) VALUES ($1, 'hook', $2, $3, $4, 0, 'sql', '', 'low', 'x', '{}'::jsonb, now(), now()`)
+	actorRow.commit(t)
+	var invalid control.ValidationError
+	if err := batch.wait(t); !errors.As(err, &invalid) || len(changed) != 0 || len(invalid.Fields) != 1 || invalid.Fields[0].Path != "/ids/1" || invalid.Fields[0].Code != control.FieldNotFound {
+		t.Fatalf("expected the late event named as not found and nothing changed, got %v (%v)", changed, err)
+	}
+	if n := countRows(t, store, `SELECT count(*) FROM event_ingest_outbox WHERE id = ANY($1::text[]) AND deleted_at IS NOT NULL`, []string{existing, late}); n != 0 {
+		t.Fatalf("expected neither event recycled, got %d", n)
+	}
+}

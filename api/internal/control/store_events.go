@@ -321,30 +321,33 @@ func (s *MemoryStore) PurgeEvents(_ context.Context, actorID string, eventIDs []
 }
 
 // changeEvents applies change to the events of a batch and audits the ids it
-// changed. The batch is judged against the actor as they are now, under the
-// store's lock: an actor who is gone or disabled, an event outside the
-// applications the actor may see, or (for an actor who may not see every
-// application) an event that does not exist refuses the whole batch. The
-// edge's decision was made on the actor and events as they were then.
+// changed. The batch is judged by JudgeEventBatch against the actor and events
+// as they are under the store's lock; an actor who is gone or disabled is
+// refused as signed out.
 func (s *MemoryStore) changeEvents(actorID string, action string, eventIDs []string, change func(*SecurityEvent, User, time.Time) bool) ([]string, error) {
+	if len(eventIDs) == 0 {
+		return []string{}, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	actor, ok := s.users[actorID]
 	if !ok || actor.DisabledAt != nil {
 		return nil, ErrUnauthorized
 	}
-	if scope := actor.EntitlementScope(); scope != nil {
-		for _, id := range eventIDs {
-			if event, ok := s.events[id]; !ok || !scope.Allows(event.ApplicationID) {
-				return nil, ErrForbidden
-			}
+	owners := map[string]string{}
+	for _, id := range eventIDs {
+		if event, ok := s.events[id]; ok {
+			owners[id] = event.ApplicationID
 		}
+	}
+	if err := JudgeEventBatch(actor, eventIDs, owners); err != nil {
+		return nil, err
 	}
 	now := s.now()
 	changed := []string{}
 	for _, id := range eventIDs {
-		event, ok := s.events[id]
-		if !ok || !change(&event, actor, now) {
+		event := s.events[id]
+		if !change(&event, actor, now) {
 			continue
 		}
 		s.events[id] = event

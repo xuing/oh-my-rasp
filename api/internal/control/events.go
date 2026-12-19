@@ -389,3 +389,34 @@ func ValidateEventIDs(ids []string) error {
 	}
 	return nil
 }
+
+// JudgeEventBatch decides whether actor may change the events eventIDs name,
+// judged as both are now, under the locks of the store's change: owners maps
+// each event the store resolved, under the lock of its application, to that
+// application. The edge authorized the request on the actor and events as
+// they were then. An actor who may no longer manage events is refused. Any
+// event that is unresolved or outside the applications the actor may see
+// refuses the whole batch: as forbidden for an actor who may not see every
+// application, so that the answer does not tell which ids exist, and
+// otherwise as ids that name no event. Events in a state the change does not
+// apply to are the change's to skip.
+func JudgeEventBatch(actor User, eventIDs []string, owners map[string]string) error {
+	if !actor.CanManageEvents() {
+		return ErrForbidden
+	}
+	var unresolved ValidationError
+	scope := actor.EntitlementScope()
+	for i, id := range eventIDs {
+		owner, ok := owners[id]
+		if scope != nil && (!ok || !scope.Allows(owner)) {
+			return ErrForbidden
+		}
+		if !ok {
+			unresolved.Fields = append(unresolved.Fields, FieldError{Path: fmt.Sprintf("/ids/%d", i), Code: FieldNotFound, Message: "does not name an event"})
+		}
+	}
+	if len(unresolved.Fields) > 0 {
+		return unresolved
+	}
+	return nil
+}

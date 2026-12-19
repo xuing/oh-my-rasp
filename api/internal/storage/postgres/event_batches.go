@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -71,26 +72,25 @@ func (s *Store) changeEvents(ctx context.Context, actorID string, action string,
 
 // lockEventBatch takes the locks a change to the events of a batch needs, in
 // the order every writer uses (organization, the events' applications by id,
-// the actor's user row, the events by id), and then judges the batch against
-// the actor and events as they are now, which can differ from what the edge
-// saw when it authorized the request: the actor must still exist and be
-// enabled, and an actor who may not see every application must be entitled to
-// each event's application, and every event must still exist. Otherwise the
-// whole batch is refused as the edge refuses it. An actor who sees every
-// application skips ids that do not exist. The locks are held to the end of
-// the transaction; the actor is returned as read under them.
+// the actor's user row, the events by id), and then judges the batch with
+// control.JudgeEventBatch against the actor and events as they are now, which
+// can differ from what the edge saw when it authorized the request. An actor
+// who is gone or disabled is refused as signed out. An event counts as
+// resolved only when its application is among those locked here: one that
+// appeared after the applications were read, under an application not
+// locked, is judged as an id that names no event. The locks are held to the
+// end of the transaction; the actor is returned as read under them.
 func (s *Store) lockEventBatch(ctx context.Context, tx *sql.Tx, actorID string, eventIDs []string) (control.User, error) {
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR SHARE`, s.organizationID); err != nil {
 		return control.User{}, err
 	}
-	// Which applications own the events is read before any of them is locked;
-	// an event that appears after this read is judged by its owner below.
-	if _, err := tx.ExecContext(ctx, `
+	applications, err := queryStrings(ctx, tx, `
 		SELECT id FROM applications
-		WHERE id IN (SELECT application_id FROM event_ingest_outbox WHERE id = ANY($1::text[]))
+		WHERE organization_id = $2 AND id IN (SELECT application_id FROM event_ingest_outbox WHERE id = ANY($1::text[]))
 		ORDER BY id
 		FOR SHARE
-	`, eventIDs); err != nil {
+	`, eventIDs, s.organizationID)
+	if err != nil {
 		return control.User{}, err
 	}
 	var enabled int
@@ -120,19 +120,14 @@ func (s *Store) lockEventBatch(ctx context.Context, tx *sql.Tx, actorID string, 
 		if err := rows.Scan(&id, &owner); err != nil {
 			return control.User{}, err
 		}
-		owners[id] = owner
+		if slices.Contains(applications, owner) {
+			owners[id] = owner
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return control.User{}, err
 	}
-	if scope := actor.EntitlementScope(); scope != nil {
-		for _, id := range eventIDs {
-			if owner, ok := owners[id]; !ok || !scope.Allows(owner) {
-				return control.User{}, control.ErrForbidden
-			}
-		}
-	}
-	return actor, nil
+	return actor, control.JudgeEventBatch(actor, eventIDs, owners)
 }
 
 // updateEvents sets columns on the events among eventIDs that meet condition

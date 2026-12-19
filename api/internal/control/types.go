@@ -45,6 +45,15 @@ func (u User) EntitlementScope() tenancy.Scope {
 	return u.AllowedApplicationIDs
 }
 
+// EventManagerRoles are the roles that may move events to the recycle bin,
+// restore them and purge them (events:manage).
+var EventManagerRoles = []Role{RoleAdmin, RoleSecurityEngineer}
+
+// CanManageEvents reports whether the user holds a role in EventManagerRoles.
+func (u User) CanManageEvents() bool {
+	return slices.ContainsFunc(u.Roles, func(role Role) bool { return slices.Contains(EventManagerRoles, role) })
+}
+
 type UserQuery struct {
 	Search string `json:"search,omitempty"`
 	Role   string `json:"role,omitempty"`
