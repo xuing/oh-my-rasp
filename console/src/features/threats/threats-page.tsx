@@ -3,7 +3,6 @@ import { getRouteApi } from "@tanstack/react-router";
 import { ArchiveRestore, ArrowLeft, ArrowUp, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { useDeferredValue, useEffect, useEffectEvent, useState } from "react";
 import {
-  deleteEventsMutation,
   getAgentOptions,
   getEventFacetsOptions,
   listEventsInfiniteOptions,
@@ -13,7 +12,6 @@ import {
   listPoliciesOptions,
   listPolicyAlgorithmsOptions,
   purgeEventsMutation,
-  restoreEventsMutation,
 } from "@/api/gen/@tanstack/react-query.gen";
 import type { KeyCount, SecurityEvent } from "@/api/gen/types.gen";
 import { actorName } from "@/api/actor";
@@ -35,6 +33,7 @@ import { EmptyState, ErrorState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
+import { useBinActions } from "./bin-actions";
 import { idListMax } from "@/api/limits";
 import { ActionBadge, detectionSite, eventActions, eventSeverities, eventTypes, SeverityBadge } from "../events/presentation";
 import { EventSheet } from "./event-sheet";
@@ -104,22 +103,17 @@ export function ThreatsPage() {
   const hooks = useQuery({ ...listPolicyAlgorithmsOptions(), enabled: canPolicies });
 
   const { selection, ids, clear, overflowed } = useSelection(rows, (event) => event.id, idListMax, filters);
-  const settle = (message: string) => {
-    toast.success(message);
-    clear();
-  };
-  const restore = useAction({ ...restoreEventsMutation(), onSuccess: (report) => settle(t.threats.restored(report.ids.length)) }, "toast");
-  const remove = useAction(
+  const { remove, restore } = useBinActions(clear);
+  const purge = useAction(
     {
-      ...deleteEventsMutation(),
+      ...purgeEventsMutation(),
       onSuccess: (report) => {
         clear();
-        toast.success(t.threats.moved(report.ids.length), { action: { label: t.threats.undo, onClick: () => restore.run({ body: { ids: report.ids } }) } });
+        toast.success(t.threats.purged(report.ids.length));
       },
     },
-    "toast",
+    "inline",
   );
-  const purge = useAction({ ...purgeEventsMutation(), onSuccess: (report) => settle(t.threats.purged(report.ids.length)) }, "inline");
   const purging = useSelectionConfirm(ids, purge.isPending);
 
   const type = countsOf(facets.data?.by_type);

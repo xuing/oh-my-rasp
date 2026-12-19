@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArchiveRestore, FlaskConical, SearchX, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { deleteEventsMutation, getEventOptions, restoreEventsMutation } from "@/api/gen/@tanstack/react-query.gen";
+import { getEventOptions } from "@/api/gen/@tanstack/react-query.gen";
 import { actorName } from "@/api/actor";
 import type { SecurityEvent } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
@@ -15,11 +15,10 @@ import { Sheet } from "@/ui/sheet";
 import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
 import { CodeBlock, Identifier } from "@/ui/text";
 import { DateTime } from "@/ui/time";
-import { toast } from "@/ui/toaster";
-import { useAction } from "@/api/use-action";
 import { ActionBadge, detectionSite, SeverityBadge } from "../events/presentation";
 import { ExportCaseDialog } from "./export-case-dialog";
 import { useLastShown } from "@/ui/overlay";
+import { useBinActions } from "./bin-actions";
 
 /** The event named in the URL. It keeps showing the last event while the sheet animates closed. */
 export function EventSheet({ eventId, onClose }: { eventId: string | undefined; onClose: () => void }) {
@@ -137,11 +136,7 @@ function EventActions({ event }: { event: SecurityEvent }) {
   const { t } = useI18n();
   const canManage = useMe().can("events:manage");
   const [exporting, setExporting] = useState(false);
-  const done = (message: string) => {
-    toast.success(message);
-  };
-  const remove = useAction({ ...deleteEventsMutation(), onSuccess: () => done(t.threats.moved(1)) }, "toast");
-  const restore = useAction({ ...restoreEventsMutation(), onSuccess: () => done(t.threats.restored(1)) }, "toast");
+  const { remove, restore } = useBinActions();
   const body = { ids: [event.id] };
 
   return (

@@ -1,3 +1,4 @@
+import { getMe } from "../src/api/gen/sdk.gen";
 import type { AgentList } from "../src/api/gen/types.gen";
 import { zExportEventCaseResponse, zListAgentsResponse } from "../src/api/gen/zod.gen";
 import { contract, expect, expectServerError, t, test } from "./fixtures";
@@ -34,7 +35,7 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
   await expect(page).not.toHaveURL(/[?&]event=/);
 });
 
-test("an event moved to the recycle bin can be restored", async ({ page, seed }) => {
+test("an event moved to the recycle bin can be restored", async ({ page, seed, api: client }) => {
   await page.goto(`/apps/${seed.application.id}/threats`);
   const row = page.getByRole("row").filter({ hasText: seed.attack.message });
   await row.getByRole("checkbox", { name: t.common.selectRow(seed.attack.message) }).check();
@@ -54,6 +55,11 @@ test("an event moved to the recycle bin can be restored", async ({ page, seed })
   await expect(page.getByRole("heading", { name: t.threats.recycleBin })).toBeVisible();
   const binned = page.getByRole("row").filter({ hasText: seed.attack.message });
   await expect(page.getByRole("columnheader", { name: t.threats.movedBy })).toBeVisible();
+  // Moved by whoever is signed in, just now.
+  const { data: me } = await getMe({ client, throwOnError: true });
+  await expect(binned).toContainText(me.user.name || me.user.email);
+  const movedAt = await binned.locator("time").first().getAttribute("datetime");
+  expect(Date.now() - Date.parse(movedAt ?? "")).toBeLessThan(5 * 60_000);
   await binned.getByRole("checkbox", { name: t.common.selectRow(seed.attack.message) }).check();
   await page.getByRole("button", { name: t.threats.restore }).click();
   await expect(page.getByText(t.threats.restored(1))).toBeVisible();
@@ -234,4 +240,15 @@ test("a list that could not load does not claim to be checking for new events", 
   await page.goto(`/apps/${seed.application.id}/threats`);
   await expect(page.getByText(t.errors.server)).toBeVisible();
   await expect(page.getByText(t.threats.checking)).toHaveCount(0);
+});
+
+test("an event moved to the bin from its sheet offers the same Undo as from the list", async ({ page, seed }) => {
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  await page.getByRole("row").filter({ hasText: seed.attack.message }).getByRole("link").click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("button", { name: t.threats.moveToBin }).click();
+  await expect(page.getByText(t.threats.moved(1))).toBeVisible();
+  await page.getByRole("button", { name: t.threats.undo }).click();
+  await expect(page.getByText(t.threats.restored(1))).toBeVisible();
+  await expect(sheet.getByRole("button", { name: t.threats.moveToBin })).toBeVisible();
 });
