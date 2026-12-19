@@ -220,7 +220,7 @@ func canonicalQuery(r *http.Request, parameters openapi3.Parameters, report *fie
 		schema := parameter.Value.Schema.Value
 		if schema.Type.Is(openapi3.TypeArray) && (parameter.Value.Explode == nil || *parameter.Value.Explode) {
 			takes[parameter.Value.Name] = math.MaxInt - 1
-			if limit, declared := sizeLimitsOf(schema).maxItems(); declared {
+			if limit, declared := schemasOf(schema).maxItems(); declared {
 				takes[parameter.Value.Name] = int(limit)
 			}
 		}
@@ -301,7 +301,7 @@ const (
 	// a member given twice, a query parameter misread or given twice.
 	checkDocument check = iota
 	// checkSize holds each collection and string to the size its contract
-	// declares (sizeLimits).
+	// declares (schemaSet).
 	checkSize
 	// checkNumber finds numbers no bound type holds (canonicalNumbers).
 	checkNumber
@@ -619,11 +619,13 @@ func canonicalBody(w http.ResponseWriter, r *http.Request, contract routeContrac
 // integer as exact integer text when it is one ("1.0" and "1e0" as "1"):
 // the schema engine takes either as the integer 1, but the binder binds an
 // integer from its text and would refuse them. It reports, at its pointer,
-// a number there that is not an integer, an integer beyond int64 and a
-// number beyond float64, which no bound type holds. value is changed in place and returned.
+// each number the binder could not bind: one typed an integer that is not
+// one or is beyond int64, and one typed a number, or bound to any, that is
+// beyond float64 (the binder reads a number bound to any as a float64).
+// value is changed in place and returned.
 func canonicalNumbers(value any, schema *openapi3.Schema, report *fieldReport) any {
 	walk := numberWalk{report: report}
-	return walk.visit(value, schema)
+	return walk.visit(value, schemasOf(schema))
 }
 
 type numberWalk struct {
@@ -631,13 +633,15 @@ type numberWalk struct {
 	report *fieldReport
 }
 
-func (n *numberWalk) visit(value any, schema *openapi3.Schema) any {
-	if schema == nil {
+func (n *numberWalk) visit(value any, schemas schemaSet) any {
+	if schemas.bindsAny() {
+		n.visitAny(value)
 		return value
 	}
 	switch value := value.(type) {
 	case json.Number:
-		if schema.Type.Is(openapi3.TypeInteger) {
+		switch {
+		case schemas.declare(openapi3.TypeInteger):
 			integer, ok := exactInteger(string(value))
 			switch {
 			case ok:
@@ -649,36 +653,57 @@ func (n *numberWalk) visit(value any, schema *openapi3.Schema) any {
 				// is the integer 0; the text says otherwise.
 				n.refuse(control.FieldInvalidType, "must be an integer")
 			}
-		} else if schema.Type.Is(openapi3.TypeNumber) {
-			if number, err := value.Float64(); err != nil || math.IsInf(number, 0) {
-				n.refuse(control.FieldOutOfRange, fmt.Sprintf("must be between %g and %g", -math.MaxFloat64, math.MaxFloat64))
-			}
+		case schemas.declare(openapi3.TypeNumber):
+			n.checkDouble(value)
 		}
 	case map[string]any:
 		for name, member := range value {
-			property := schema.Properties[name]
-			if property == nil && schema.AdditionalProperties.Schema != nil {
-				property = schema.AdditionalProperties.Schema
+			n.path = append(n.path, pathStep{name: name, index: -1})
+			if described := schemas.member(name); len(described) > 0 {
+				value[name] = n.visit(member, described)
+			} else if schemas.takeAnyMember() {
+				n.visitAny(member)
 			}
-			if property != nil {
-				n.path = append(n.path, pathStep{name: name, index: -1})
-				value[name] = n.visit(member, property.Value)
-				n.path = n.path[:len(n.path)-1]
-			}
+			n.path = n.path[:len(n.path)-1]
 		}
 	case []any:
-		if schema.Items != nil {
-			for i, item := range value {
-				n.path = append(n.path, pathStep{index: i})
-				value[i] = n.visit(item, schema.Items.Value)
-				n.path = n.path[:len(n.path)-1]
-			}
+		items := schemas.items()
+		for i, item := range value {
+			n.path = append(n.path, pathStep{index: i})
+			value[i] = n.visit(item, items)
+			n.path = n.path[:len(n.path)-1]
 		}
 	}
-	for _, part := range schema.AllOf {
-		value = n.visit(value, part.Value)
-	}
 	return value
+}
+
+// visitAny checks a value bound to any, whose numbers, at any depth, the
+// binder reads as float64.
+func (n *numberWalk) visitAny(value any) {
+	switch value := value.(type) {
+	case json.Number:
+		n.checkDouble(value)
+	case map[string]any:
+		for name, member := range value {
+			n.path = append(n.path, pathStep{name: name, index: -1})
+			n.visitAny(member)
+			n.path = n.path[:len(n.path)-1]
+		}
+	case []any:
+		for i, item := range value {
+			n.path = append(n.path, pathStep{index: i})
+			n.visitAny(item)
+			n.path = n.path[:len(n.path)-1]
+		}
+	}
+}
+
+// checkDouble refuses a number no float64 holds: one beyond its range. One
+// nearer zero than its least is held as 0.
+func (n *numberWalk) checkDouble(number json.Number) {
+	if _, err := number.Float64(); err != nil {
+		n.refuse(control.FieldOutOfRange, fmt.Sprintf("must be between %g and %g", -math.MaxFloat64, math.MaxFloat64))
+	}
 }
 
 func (n *numberWalk) refuse(code string, message string) {
@@ -752,13 +777,13 @@ func declaresJSON(contentType string) bool {
 // numbers kept as json.Number. Text no store can hold (raw bytes that are
 // not UTF-8, half a UTF-16 surrogate pair, NUL) and a member name an object
 // gives twice are reported at their pointers; so, under schema, is a
-// collection or string past the size its contract declares (sizeLimits).
+// collection or string past the size its contract declares (schemaSet).
 // Anything that is not one JSON document is a bodyError, and a document
 // over budget an overBudget, found before the rest is parsed.
 func parseDocument(raw []byte, budget bodyBudget, schema *openapi3.Schema, report *fieldReport) (any, error) {
 	p := &documentParser{raw: raw, decoder: json.NewDecoder(bytes.NewReader(raw)), budget: budget, report: report}
 	p.decoder.UseNumber()
-	value, err := p.value(sizeLimitsOf(schema))
+	value, err := p.value(schemasOf(schema))
 	if err != nil {
 		return nil, err
 	}
@@ -768,20 +793,20 @@ func parseDocument(raw []byte, budget bodyBudget, schema *openapi3.Schema, repor
 	return value, nil
 }
 
-// sizeLimits are the schemas a value of a console body must match, allOf
-// parts included: each size they declare bounds the value, and its members'
-// and items' schemas are found in them. The parser holds a value to them
-// before the schema engine sees it, so the engine's work on a body is
-// bounded by the sizes the contract declares
+// schemaSet is the schemas a value of a console request must match, allOf
+// parts included: each size they declare bounds the value, and its
+// members' and items' schemas are found in them. The parser holds a value
+// to its sizes before the schema engine sees it, so the engine's work on a
+// body is bounded by the sizes the contract declares
 // (TestEveryConsoleRequestCollectionDeclaresItsSize), not by how much a
 // body within its budget can hold. A value no schema describes has none.
-type sizeLimits []*openapi3.Schema
+type schemaSet []*openapi3.Schema
 
-func sizeLimitsOf(schema *openapi3.Schema) sizeLimits {
-	return sizeLimits(nil).with(schema)
+func schemasOf(schema *openapi3.Schema) schemaSet {
+	return schemaSet(nil).with(schema)
 }
 
-func (l sizeLimits) with(schema *openapi3.Schema) sizeLimits {
+func (l schemaSet) with(schema *openapi3.Schema) schemaSet {
 	if schema == nil {
 		return l
 	}
@@ -792,8 +817,8 @@ func (l sizeLimits) with(schema *openapi3.Schema) sizeLimits {
 	return l
 }
 
-func (l sizeLimits) member(name string) sizeLimits {
-	var member sizeLimits
+func (l schemaSet) member(name string) schemaSet {
+	var member schemaSet
 	for _, schema := range l {
 		if property := schema.Properties[name]; property != nil {
 			member = member.with(property.Value)
@@ -804,8 +829,8 @@ func (l sizeLimits) member(name string) sizeLimits {
 	return member
 }
 
-func (l sizeLimits) items() sizeLimits {
-	var items sizeLimits
+func (l schemaSet) items() schemaSet {
+	var items schemaSet
 	for _, schema := range l {
 		if schema.Items != nil {
 			items = items.with(schema.Items.Value)
@@ -814,21 +839,42 @@ func (l sizeLimits) items() sizeLimits {
 	return items
 }
 
-func (l sizeLimits) maxLength() (uint64, bool) {
+// declare reports whether one of the schemas types the value as kind.
+func (l schemaSet) declare(kind string) bool {
+	return slices.ContainsFunc(l, func(schema *openapi3.Schema) bool { return schema.Type.Is(kind) })
+}
+
+// bindsAny reports whether the schemas say nothing of the value's shape,
+// so the binder binds it to any.
+func (l schemaSet) bindsAny() bool {
+	return len(l) > 0 && !slices.ContainsFunc(l, func(schema *openapi3.Schema) bool {
+		return !schema.Type.IsEmpty() || len(schema.Properties) > 0 || schema.Items != nil || schema.AdditionalProperties.Schema != nil || len(schema.AllOf) > 0
+	})
+}
+
+// takeAnyMember reports whether one of the schemas takes members it does
+// not describe (additionalProperties: true), which the binder binds to any.
+func (l schemaSet) takeAnyMember() bool {
+	return slices.ContainsFunc(l, func(schema *openapi3.Schema) bool {
+		return schema.AdditionalProperties.Has != nil && *schema.AdditionalProperties.Has
+	})
+}
+
+func (l schemaSet) maxLength() (uint64, bool) {
 	return l.least(func(schema *openapi3.Schema) *uint64 { return schema.MaxLength })
 }
 
-func (l sizeLimits) maxItems() (uint64, bool) {
+func (l schemaSet) maxItems() (uint64, bool) {
 	return l.least(func(schema *openapi3.Schema) *uint64 { return schema.MaxItems })
 }
 
-func (l sizeLimits) maxProperties() (uint64, bool) {
+func (l schemaSet) maxProperties() (uint64, bool) {
 	return l.least(func(schema *openapi3.Schema) *uint64 { return schema.MaxProps })
 }
 
 // least is the smallest of the sizes the schemas declare, and whether any
 // declares one.
-func (l sizeLimits) least(size func(*openapi3.Schema) *uint64) (limit uint64, declared bool) {
+func (l schemaSet) least(size func(*openapi3.Schema) *uint64) (limit uint64, declared bool) {
 	for _, schema := range l {
 		if bound := size(schema); bound != nil && (!declared || *bound < limit) {
 			limit, declared = *bound, true
@@ -860,7 +906,7 @@ func (p *documentParser) count(depth int) error {
 	return nil
 }
 
-func (p *documentParser) value(limits sizeLimits) (any, error) {
+func (p *documentParser) value(schemas schemaSet) (any, error) {
 	if err := p.count(len(p.path)); err != nil {
 		return nil, err
 	}
@@ -872,7 +918,7 @@ func (p *documentParser) value(limits sizeLimits) (any, error) {
 	switch token := token.(type) {
 	case string:
 		p.checkText(token, p.raw[start:p.decoder.InputOffset()])
-		if limit, declared := limits.maxLength(); declared && uint64(utf8.RuneCountInString(token)) > limit {
+		if limit, declared := schemas.maxLength(); declared && uint64(utf8.RuneCountInString(token)) > limit {
 			p.refuse(checkSize, control.FieldTooLong, "must be at most "+count(limit, "character"))
 			return nil, nil
 		}
@@ -880,17 +926,17 @@ func (p *documentParser) value(limits sizeLimits) (any, error) {
 	case json.Delim:
 		switch token {
 		case '{':
-			return p.object(limits)
+			return p.object(schemas)
 		case '[':
-			return p.array(limits)
+			return p.array(schemas)
 		}
 		return nil, errNotJSON
 	}
 	return token, nil
 }
 
-func (p *documentParser) object(limits sizeLimits) (any, error) {
-	limit, declared := limits.maxProperties()
+func (p *documentParser) object(schemas schemaSet) (any, error) {
+	limit, declared := schemas.maxProperties()
 	inside := p.report.mark()
 	object := map[string]any{}
 	for p.decoder.More() {
@@ -909,7 +955,7 @@ func (p *documentParser) object(limits sizeLimits) (any, error) {
 		if given {
 			p.refuse(checkDocument, control.FieldInvalid, "is given more than once")
 		}
-		value, err := p.value(limits.member(name))
+		value, err := p.value(schemas.member(name))
 		if err != nil {
 			return nil, err
 		}
@@ -922,9 +968,9 @@ func (p *documentParser) object(limits sizeLimits) (any, error) {
 	return object, nil
 }
 
-func (p *documentParser) array(limits sizeLimits) (any, error) {
-	limit, declared := limits.maxItems()
-	items := limits.items()
+func (p *documentParser) array(schemas schemaSet) (any, error) {
+	limit, declared := schemas.maxItems()
+	items := schemas.items()
 	inside := p.report.mark()
 	array := []any{}
 	for p.decoder.More() {

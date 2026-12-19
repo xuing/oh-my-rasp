@@ -4597,7 +4597,12 @@ components:
         algorithm: {type: string}
         severity: {type: string}
         message: {type: string}
-        attributes: {type: object, additionalProperties: true, maxProperties: 32}
+        attributes:
+          type: object
+          additionalProperties: true
+          maxProperties: 32
+          description: "Any JSON values, as a detection reports them. A number in them is read as the IEEE 754 double nearest it (an\
+            \ integer past 2^53 may change); one beyond the doubles' range is out_of_range."
     PolicyAssignmentDraft:
       type: object
       description: "assign: policy_id, version and canary_percent, nothing else. restore: assignment_id only (an earlier assignment of the same\

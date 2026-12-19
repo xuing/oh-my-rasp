@@ -73,20 +73,12 @@ func TestRequestSchemasNeedNoJSONSchema2020(t *testing.T) {
 }
 
 // The edge bounds the work of validating a console request by the sizes its
-// contract declares (sizeLimits), so every collection a console request can
+// contract declares (schemaSet), so every collection a console request can
 // carry declares one: every array its maxItems, every object that takes
 // members it does not name its maxProperties. Then the schema engine's
-// failures number at most those sizes times the members they hold. Agent
-// requests are not validated against the contract (their contract is
-// frozen); their budget bounds them alone.
+// failures number at most those sizes times the members they hold.
 func TestEveryConsoleRequestCollectionDeclaresItsSize(t *testing.T) {
-	seen := map[*openapi3.Schema]bool{}
-	var visit func(where string, schema *openapi3.Schema)
-	visit = func(where string, schema *openapi3.Schema) {
-		if schema == nil || seen[schema] {
-			return
-		}
-		seen[schema] = true
+	consoleRequestSchemas(t, func(where string, schema *openapi3.Schema) {
 		if len(schema.OneOf) > 0 || len(schema.AnyOf) > 0 || schema.Not != nil {
 			t.Errorf("%s uses oneOf, anyOf or not, whose sizes the edge does not hold a body to", where)
 		}
@@ -100,6 +92,43 @@ func TestEveryConsoleRequestCollectionDeclaresItsSize(t *testing.T) {
 		if takesAnyMember(schema) && schema.MaxProps == nil {
 			t.Errorf("%s takes members it does not name without maxProperties", where)
 		}
+	})
+	// The decision model takes each semantic hook once.
+	if hooks := spec.Components.Schemas["DecisionModelInput"].Value.Properties["enabled_hooks"].Value; *hooks.MaxItems != uint64(len(control.SemanticDecisionHooks)) {
+		t.Errorf("DecisionModelInput.enabled_hooks takes %d hooks, the domain knows %d", *hooks.MaxItems, len(control.SemanticDecisionHooks))
+	}
+}
+
+// The edge refuses a console number the binder could not bind
+// (canonicalNumbers) by checking integers against int64 and other numbers
+// against float64, the types the binder binds an integer without a format
+// and a double to. A number without format double binds to float32, which
+// holds less, so no console request carries one, nor a narrower integer.
+func TestEveryConsoleRequestNumberBindsAsTheEdgeChecksIt(t *testing.T) {
+	consoleRequestSchemas(t, func(where string, schema *openapi3.Schema) {
+		switch {
+		case schema.Type.Is(openapi3.TypeNumber) && schema.Format != "double":
+			t.Errorf("%s is a number of format %q, not double", where, schema.Format)
+		case schema.Type.Is(openapi3.TypeInteger) && schema.Format != "" && schema.Format != "int64":
+			t.Errorf("%s is an integer of format %q", where, schema.Format)
+		}
+	})
+}
+
+// consoleRequestSchemas calls check with every schema a console request can
+// carry, once, and where it is first found. Agent requests are not
+// validated against the contract (their contract is frozen); their budget
+// bounds them alone.
+func consoleRequestSchemas(t *testing.T, check func(where string, schema *openapi3.Schema)) {
+	t.Helper()
+	seen := map[*openapi3.Schema]bool{}
+	var visit func(where string, schema *openapi3.Schema)
+	visit = func(where string, schema *openapi3.Schema) {
+		if schema == nil || seen[schema] {
+			return
+		}
+		seen[schema] = true
+		check(where, schema)
 		for _, part := range schema.AllOf {
 			visit(where, part.Value)
 		}
@@ -113,8 +142,9 @@ func TestEveryConsoleRequestCollectionDeclaresItsSize(t *testing.T) {
 			visit(where+"."+name, schema.Properties[name].Value)
 		}
 	}
-	for pattern, item := range spec.Paths.Map() {
-		for method := range item.Operations() {
+	for _, pattern := range slices.Sorted(maps.Keys(spec.Paths.Map())) {
+		item := spec.Paths.Value(pattern)
+		for _, method := range slices.Sorted(maps.Keys(item.Operations())) {
 			contract, err := contractFor(method, pattern)
 			if err != nil {
 				t.Fatal(err)
@@ -127,10 +157,6 @@ func TestEveryConsoleRequestCollectionDeclaresItsSize(t *testing.T) {
 			}
 			visit(contract.operation+" body", contract.body)
 		}
-	}
-	// The decision model takes each semantic hook once.
-	if hooks := spec.Components.Schemas["DecisionModelInput"].Value.Properties["enabled_hooks"].Value; *hooks.MaxItems != uint64(len(control.SemanticDecisionHooks)) {
-		t.Errorf("DecisionModelInput.enabled_hooks takes %d hooks, the domain knows %d", *hooks.MaxItems, len(control.SemanticDecisionHooks))
 	}
 }
 

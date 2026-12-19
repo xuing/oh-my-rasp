@@ -178,6 +178,63 @@ func TestEveryURIIsAnHTTPURL(t *testing.T) {
 	}
 }
 
+// A rule test's event attributes are any JSON values, which the binder
+// binds to any, reading every number in them, at any depth, as a float64.
+// One no float64 holds is refused out_of_range at its pointer, as the
+// review's request was, never answered 500; one nearer zero than the least
+// is 0, and an integer past 2^53 the nearest double. An agent event whose
+// attribute no float64 holds is invalid_json, as the frozen agent contract
+// answers a body it cannot decode.
+func TestANumberBoundToAnyIsADouble(t *testing.T) {
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	token := client.login(t)
+	ruleTest := func(attributes string) string {
+		return `{"rule":{"name":"r","hook":"sql","expression":"x"},"event":{"type":"attack","hook":"sql","attributes":` + attributes + `}}`
+	}
+	outOfRange := "must be between -1.7976931348623157e+308 and 1.7976931348623157e+308"
+	for _, tc := range []struct{ attributes, path string }{
+		{`{"amount":1e400}`, "/event/attributes/amount"},
+		{`{"amount":-1e400}`, "/event/attributes/amount"},
+		{`{"amount":{"by":[1,{"x":1e400}]}}`, "/event/attributes/amount/by/1/x"},
+	} {
+		rec := client.rawBody(t, http.MethodPost, "/api/v1/policies/test", token, nil, ruleTest(tc.attributes))
+		want := map[string]any{"path": tc.path, "code": "out_of_range", "message": outOfRange}
+		var answer struct {
+			Fields []map[string]any `json:"fields"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); rec.Code != http.StatusBadRequest || err != nil || len(answer.Fields) != 1 || !reflect.DeepEqual(answer.Fields[0], want) {
+			t.Errorf("%s: expected 400 with only %v, got %d: %s", tc.attributes, want, rec.Code, rec.Body.String())
+		}
+		if requests := dispatched.take("TestPolicyRule"); len(requests) != 0 {
+			t.Errorf("%s: expected the handler not reached, it received %d requests", tc.attributes, len(requests))
+		}
+	}
+	for _, tc := range []struct {
+		attributes string
+		bound      any
+	}{
+		{`{"amount":1e-400}`, 0.0},
+		{`{"amount":12345678901234567890}`, 12345678901234567890.0},
+		{`{"amount":[1.5,{"by":-2}]}`, []any{1.5, map[string]any{"by": -2.0}}},
+	} {
+		client.rawBody(t, http.MethodPost, "/api/v1/policies/test", token, nil, ruleTest(tc.attributes))
+		requests := dispatched.take("TestPolicyRule")
+		if len(requests) != 1 {
+			t.Errorf("%s: expected the handler reached once, it received %d requests", tc.attributes, len(requests))
+			continue
+		}
+		if got := (*requests[0].(generated.TestPolicyRuleRequestObject).Body.Event.Attributes)["amount"]; !reflect.DeepEqual(got, tc.bound) {
+			t.Errorf("%s: expected amount bound as %#v, got %#v", tc.attributes, tc.bound, got)
+		}
+	}
+
+	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "number-host")
+	rec := client.rawBody(t, http.MethodPost, "/api/v1/events/batch", "", defaultAppHeaders(), `{"application_id":"app_default","environment_id":"env_default","agent_id":"`+agentID+`","events":[{"type":"attack","hook":"sql","severity":"high","message":"m","attributes":{"amount":1e400}}]}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid_json"`) {
+		t.Fatalf("expected an agent attribute no float64 holds answered 400 invalid_json, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // A console body's integers reach the handler as the integers they are,
 // however the client wrote them (1.0, 1e0, 10e-1), because the handler
 // receives the value the edge validated; an integer no int64 holds and a
