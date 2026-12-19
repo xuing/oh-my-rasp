@@ -121,11 +121,11 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 	scrapeErrors := map[string]float64{"agents": 0, "overview": 0, "events": 0, "observability": 0}
 
 	scope := tenancy.FromContext(ctx)
-	agents, err := store.ListAgents(ctx, control.AgentQuery{Scope: scope})
+	agents, err := store.ListAgents(ctx, control.AgentQuery{Scope: scope, IncludeIgnored: true})
 	if err != nil {
 		scrapeErrors["agents"] = 1
 	} else {
-		renderAgentMetrics(b, agents)
+		renderAgentMetrics(b, agents.Items)
 	}
 
 	overview, err := store.Overview(ctx, control.OverviewQuery{Scope: scope})
@@ -175,7 +175,7 @@ type agentMetricGroup struct {
 	maxSeenSec int64
 }
 
-func renderAgentMetrics(b *strings.Builder, agents []control.Agent) {
+func renderAgentMetrics(b *strings.Builder, agents []control.AgentView) {
 	writeMetricHeader(b, "ohmyrasp_agents_total", "Registered Agent count", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agents_online", "Registered Agents currently online", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agents_by_status", "Registered Agent count by application, environment, and status", "gauge")
@@ -185,6 +185,9 @@ func renderAgentMetrics(b *strings.Builder, agents []control.Agent) {
 	groups := make(map[agentMetricGroupKey]*agentMetricGroup)
 	for _, agent := range agents {
 		status := canonicalMetricAgentStatus(agent.Status)
+		if agent.Connectivity == control.AgentOffline {
+			status = "offline"
+		}
 		if status == "online" {
 			online++
 		}
@@ -243,8 +246,8 @@ func canonicalMetricAgentStatus(raw string) string {
 		return "offline"
 	case "degraded":
 		return "degraded"
-	case "draining":
-		return "draining"
+	case "disabled":
+		return "disabled"
 	default:
 		return "unknown"
 	}

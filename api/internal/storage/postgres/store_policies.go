@@ -5,319 +5,150 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-func (s *Store) ListPolicies(ctx context.Context) ([]control.PolicySet, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id
-		FROM policies
-		WHERE organization_id = $1
-		ORDER BY name
-	`, s.organizationID)
+// readSnapshot is a read-only transaction whose statements all see one
+// snapshot, so a list and the revision it reports agree.
+var readSnapshot = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+
+// livePolicies limits policies (p) to those whose application (a, joined on
+// p.application_id) was not deleted.
+const livePolicies = `(p.application_id IS NULL OR a.deleted_at IS NULL)`
+
+const policySummarySelect = `
+	SELECT p.id, p.name, p.description, COALESCE(p.application_id, ''), COALESCE(a.name, ''),
+		COALESCE((SELECT max(v.version) FROM policy_versions v WHERE v.policy_id = p.id), 0),
+		p.archived_at, p.created_at, p.updated_at
+	FROM policies p
+	LEFT JOIN applications a ON a.id = p.application_id
+	WHERE p.organization_id = $1 AND ` + livePolicies
+
+func scanPolicySummary(row interface{ Scan(...any) error }) (control.PolicySummary, error) {
+	var summary control.PolicySummary
+	var archivedAt sql.NullTime
+	err := row.Scan(&summary.ID, &summary.Name, &summary.Description, &summary.ApplicationID, &summary.ApplicationName,
+		&summary.LatestVersion, &archivedAt, &summary.CreatedAt, &summary.UpdatedAt)
+	if archivedAt.Valid {
+		summary.ArchivedAt = &archivedAt.Time
+	}
+	return summary, err
+}
+
+func (s *Store) ListPolicies(ctx context.Context, query control.PolicyQuery) ([]control.PolicySummary, error) {
+	tx, err := s.db.BeginTx(ctx, readSnapshot)
+	if err != nil {
+		return nil, err
+	}
+	defer rollback(tx)
+	rows, err := tx.QueryContext(ctx, policySummarySelect+` AND (p.archived_at IS NOT NULL) = $2 ORDER BY lower(p.name), p.id`, s.organizationID, query.Archived)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []string
+	summaries := []control.PolicySummary{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		summary, err := scanPolicySummary(rows)
+		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		if query.Visible(summary.ApplicationID) {
+			summaries = append(summaries, summary)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	policies := make([]control.PolicySet, 0, len(ids))
-	for _, id := range ids {
-		policy, err := s.policyByID(ctx, s.db, id)
-		if err != nil {
-			return nil, err
-		}
-		policies = append(policies, policy)
+	current, err := s.currentAssignments(ctx, tx)
+	if err != nil {
+		return nil, err
 	}
-	return policies, nil
+	for i := range summaries {
+		summaries[i].AssignmentCount = len(current.UsedBy(summaries[i].ID, query.Scope))
+	}
+	return summaries, nil
 }
 
-func (s *Store) CreatePolicy(ctx context.Context, actorID string, input control.PolicySet) (control.PolicySet, error) {
-	if strings.TrimSpace(input.Name) == "" {
-		return control.PolicySet{}, fmt.Errorf("%w: policy name is required", control.ErrInvalid)
-	}
-	policy := control.PolicySet{
-		ID: control.NewID("pol"), ApplicationID: input.ApplicationID,
-		Name:        strings.TrimSpace(input.Name),
-		Description: input.Description,
-		CreatedAt:   s.now().UTC(),
-		Versions:    []control.PolicyVersion{},
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) GetPolicy(ctx context.Context, policyID string) (control.Policy, error) {
+	tx, err := s.db.BeginTx(ctx, readSnapshot)
 	if err != nil {
-		return control.PolicySet{}, err
+		return control.Policy{}, err
 	}
 	defer rollback(tx)
-	if err := s.requireApplication(ctx, tx, input.ApplicationID); err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO policies (id, organization_id, name, description, created_at, updated_at, application_id)
-		VALUES ($1, $2, $3, $4, $5, $5, NULLIF($6,''))
-	`, policy.ID, s.organizationID, policy.Name, policy.Description, policy.CreatedAt, policy.ApplicationID); err != nil {
-		return control.PolicySet{}, mapConstraintError(err)
-	}
-	if err := s.audit(ctx, tx, actorID, "policy.create", policy.ID, map[string]any{"name": policy.Name}); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.PolicySet{}, err
-	}
-	return policy, nil
+	return s.policyDetail(ctx, tx, policyID)
 }
 
-func (s *Store) AddPolicyVersion(ctx context.Context, actorID string, policyID string, rules []control.Rule) (control.PolicySet, error) {
-	validation := control.ValidateRules(rules)
-	if !validation.Valid {
-		return control.PolicySet{}, fmt.Errorf("%w: %s", control.ErrInvalid, strings.Join(validation.Errors, "; "))
-	}
-	ensureRuleIDs(rules)
-	rulesJSON, err := json.Marshal(rules)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	defer rollback(tx)
-	exists, err := rowExists(ctx, tx, `SELECT 1 FROM policies WHERE id = $1 AND organization_id = $2`, policyID, s.organizationID)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	if !exists {
-		return control.PolicySet{}, control.ErrNotFound
-	}
-	var version int
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM policy_versions WHERE policy_id = $1`, policyID).Scan(&version); err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO policy_versions (policy_id, version, status, rules, canary_percent, created_by, created_at)
-		VALUES ($1, $2, 'draft', $3::jsonb, 0, $4, $5)
-	`, policyID, version, string(rulesJSON), nullIfEmpty(actorID), s.now().UTC()); err != nil {
-		return control.PolicySet{}, mapConstraintError(err)
-	}
-	if err := s.audit(ctx, tx, actorID, "policy.version.create", policyID, map[string]any{"version": version}); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.PolicySet{}, err
-	}
-	if s.agentPolicyCache != nil {
-		_ = s.agentPolicyCache.InvalidateAgentPolicies(ctx)
-	}
-	return s.policyByID(ctx, s.db, policyID)
-}
-
-func (s *Store) UpdatePolicyVersionRules(ctx context.Context, actorID string, policyID string, version int, rules []control.Rule) (control.PolicySet, error) {
-	if version <= 0 {
-		return control.PolicySet{}, fmt.Errorf("%w: policy version must be positive", control.ErrInvalid)
-	}
-	validation := control.ValidateRules(rules)
-	if !validation.Valid {
-		return control.PolicySet{}, fmt.Errorf("%w: %s", control.ErrInvalid, strings.Join(validation.Errors, "; "))
-	}
-	ensureRuleIDs(rules)
-	rulesJSON, err := json.Marshal(rules)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	defer rollback(tx)
-	var status string
-	err = tx.QueryRowContext(ctx, `
-		SELECT pv.status
-		FROM policy_versions pv
-		JOIN policies p ON p.id = pv.policy_id
-		WHERE pv.policy_id = $1 AND pv.version = $2 AND p.organization_id = $3
-		FOR UPDATE
-	`, policyID, version, s.organizationID).Scan(&status)
+func (s *Store) policyDetail(ctx context.Context, q queryer, policyID string) (control.Policy, error) {
+	summary, err := scanPolicySummary(q.QueryRowContext(ctx, policySummarySelect+` AND p.id = $2`, s.organizationID, policyID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return control.PolicySet{}, control.ErrNotFound
+		return control.Policy{}, control.ErrNotFound
 	}
 	if err != nil {
-		return control.PolicySet{}, err
+		return control.Policy{}, err
 	}
-	if status != "draft" {
-		return control.PolicySet{}, fmt.Errorf("%w: only draft policy versions can be edited", control.ErrInvalid)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE policy_versions
-		SET rules = $3::jsonb
-		WHERE policy_id = $1 AND version = $2
-	`, policyID, version, string(rulesJSON)); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "policy.version.update", policyID, map[string]any{"version": version, "rule_count": len(rules)}); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.PolicySet{}, err
-	}
-	return s.policyByID(ctx, s.db, policyID)
-}
-
-func (s *Store) RestoreDefaultPolicy(ctx context.Context, actorID string, policyID string) (control.PolicySet, error) {
-	rules := control.DefaultPolicyRules()
-	validation := control.ValidateRules(rules)
-	if !validation.Valid {
-		return control.PolicySet{}, fmt.Errorf("%w: %s", control.ErrInvalid, strings.Join(validation.Errors, "; "))
-	}
-	ensureRuleIDs(rules)
-	rulesJSON, err := json.Marshal(rules)
+	detail := control.Policy{PolicySummary: summary, Versions: []control.PolicyVersionSummary{}}
+	rows, err := q.QueryContext(ctx, versionSelect+` WHERE v.policy_id = $1 ORDER BY v.version DESC`, policyID)
 	if err != nil {
-		return control.PolicySet{}, err
+		return control.Policy{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	defer rollback(tx)
-	exists, err := rowExists(ctx, tx, `SELECT 1 FROM policies WHERE id = $1 AND organization_id = $2`, policyID, s.organizationID)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	if !exists {
-		return control.PolicySet{}, control.ErrNotFound
-	}
-	var version int
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM policy_versions WHERE policy_id = $1`, policyID).Scan(&version); err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO policy_versions (policy_id, version, status, rules, canary_percent, created_by, created_at)
-		VALUES ($1, $2, 'draft', $3::jsonb, 0, $4, $5)
-	`, policyID, version, string(rulesJSON), nullIfEmpty(actorID), s.now().UTC()); err != nil {
-		return control.PolicySet{}, mapConstraintError(err)
-	}
-	if err := s.audit(ctx, tx, actorID, "policy.restore_default", policyID, map[string]any{"version": version, "rule_count": len(rules)}); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.PolicySet{}, err
-	}
-	if s.agentPolicyCache != nil {
-		_ = s.agentPolicyCache.InvalidateAgentPolicies(ctx)
-	}
-	return s.policyByID(ctx, s.db, policyID)
-}
-
-func ensureRuleIDs(rules []control.Rule) {
-	for i := range rules {
-		if rules[i].ID == "" {
-			rules[i].ID = control.NewID("rul")
-		}
-	}
-}
-
-func (s *Store) ValidateRules(_ context.Context, rules []control.Rule) control.RuleValidation {
-	return control.ValidateRules(rules)
-}
-
-func (s *Store) TestRule(_ context.Context, rule control.Rule, event control.SecurityEvent) control.RuleTestResult {
-	return control.TestRule(rule, event)
-}
-
-func (s *Store) RolloutPolicy(ctx context.Context, actorID string, policyID string, rollout control.PolicyRollout) (control.PolicySet, error) {
-	if rollout.CanaryPercent < 0 || rollout.CanaryPercent > 100 {
-		return control.PolicySet{}, fmt.Errorf("%w: canary percent must be between 0 and 100", control.ErrInvalid)
-	}
-	targetStatus := "active"
-	if rollout.CanaryPercent < 100 {
-		targetStatus = "canary"
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	defer rollback(tx)
-	if err := s.validatePolicyRolloutScope(ctx, tx, &rollout); err != nil {
-		return control.PolicySet{}, err
-	}
-	var owner string
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(application_id,'') FROM policies WHERE id=$1 AND organization_id=$2`, policyID, s.organizationID).Scan(&owner); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return control.PolicySet{}, control.ErrNotFound
-		}
-		return control.PolicySet{}, err
-	}
-	if owner != "" && owner != rollout.ApplicationID {
-		return control.PolicySet{}, control.ErrForbidden
-	}
-	exists, err := rowExists(ctx, tx, `SELECT 1 FROM policy_versions WHERE policy_id = $1 AND version = $2`, policyID, rollout.Version)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	if !exists {
-		return control.PolicySet{}, control.ErrNotFound
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE policy_versions
-		SET status = 'rolled_back'
-		WHERE policy_id = $1 AND status IN ('active', 'canary') AND version <> $2
-	`, policyID, rollout.Version); err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE policy_versions
-		SET status = $3, canary_percent = $4, published_at = $5
-		WHERE policy_id = $1 AND version = $2
-	`, policyID, rollout.Version, targetStatus, rollout.CanaryPercent, s.now().UTC()); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := s.updatePolicyAssignmentScope(ctx, tx, policyID, rollout); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "policy.rollout", policyID, policyRolloutAuditDetails(rollout)); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.PolicySet{}, err
-	}
-	if s.agentPolicyCache != nil {
-		_ = s.agentPolicyCache.InvalidateAgentPolicies(ctx)
-	}
-	return s.policyByID(ctx, s.db, policyID)
-}
-
-func (s *Store) validatePolicyRolloutScope(ctx context.Context, q queryer, rollout *control.PolicyRollout) error {
-	if rollout.EnvironmentID != "" {
-		var environmentAppID string
-		err := q.QueryRowContext(ctx, `
-			SELECT application_id
-			FROM environments
-			WHERE id = $1
-		`, rollout.EnvironmentID).Scan(&environmentAppID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return control.ErrNotFound
-		}
+	defer rows.Close()
+	for rows.Next() {
+		version, err := scanPolicyVersion(rows, false)
 		if err != nil {
-			return err
+			return control.Policy{}, err
 		}
-		if rollout.ApplicationID != "" && rollout.ApplicationID != environmentAppID {
-			return fmt.Errorf("%w: rollout environment does not belong to application", control.ErrInvalid)
-		}
-		rollout.ApplicationID = environmentAppID
+		detail.Versions = append(detail.Versions, version.PolicyVersionSummary)
 	}
-	return s.requireApplication(ctx, q, rollout.ApplicationID)
+	if err := rows.Err(); err != nil {
+		return control.Policy{}, err
+	}
+	current, err := s.currentAssignments(ctx, q)
+	if err != nil {
+		return control.Policy{}, err
+	}
+	detail.Assignments = current.UsedBy(policyID, nil)
+	detail.AssignmentCount = len(detail.Assignments)
+	return detail, nil
 }
 
+func (s *Store) CreatePolicy(ctx context.Context, actorID string, draft control.PolicyDraft) (control.Policy, error) {
+	draft, err := control.NormalizePolicyDraft(draft)
+	if err != nil {
+		return control.Policy{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return control.Policy{}, err
+	}
+	defer rollback(tx)
+	if err := s.requireApplication(ctx, tx, draft.ApplicationID); errors.Is(err, control.ErrNotFound) {
+		return control.Policy{}, control.InvalidField("/application_id", control.FieldNotFound, "does not name an application")
+	} else if err != nil {
+		return control.Policy{}, err
+	}
+	policyID, now := control.NewID("pol"), s.now().UTC()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO policies (id, organization_id, name, description, application_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $6)
+	`, policyID, s.organizationID, draft.Name, draft.Description, draft.ApplicationID, now); err != nil {
+		return control.Policy{}, mapConstraintError(err)
+	}
+	if _, _, err := s.allocateVersion(ctx, tx, actorID, policyID, draft.Rules, draft.Note); err != nil {
+		return control.Policy{}, err
+	}
+	if err := s.audit(ctx, tx, actorID, "policy.create", policyID, map[string]any{"name": draft.Name, "application_id": draft.ApplicationID}); err != nil {
+		return control.Policy{}, err
+	}
+	policy, err := s.policyDetail(ctx, tx, policyID)
+	if err != nil {
+		return control.Policy{}, err
+	}
+	return policy, tx.Commit()
+}
+
+// requireApplication answers ErrNotFound for an application id that names
+// no live application of the organization; an empty id needs none.
 func (s *Store) requireApplication(ctx context.Context, q queryer, appID string) error {
 	if appID != "" {
 		exists, err := rowExists(ctx, q, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, appID, s.organizationID)
@@ -331,235 +162,507 @@ func (s *Store) requireApplication(ctx context.Context, q queryer, appID string)
 	return nil
 }
 
-func (s *Store) updatePolicyAssignmentScope(ctx context.Context, tx *sql.Tx, policyID string, rollout control.PolicyRollout) error {
-	now := s.now().UTC()
-	if rollout.EnvironmentID != "" {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE environments
-			SET policy_id = $1, policy_version = $2, updated_at = $3
-			WHERE id = $4
-		`, policyID, rollout.Version, now, rollout.EnvironmentID); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `
-			UPDATE agents
-			SET policy_id = $1, policy_version = $2, updated_at = $3
-			WHERE environment_id = $4
-		`, policyID, rollout.Version, now, rollout.EnvironmentID)
-		return err
+// UpdatePolicy changes a policy. Archiving takes the organization lock that
+// assignment changes take, so no change can assign the policy while it is
+// archived.
+func (s *Store) UpdatePolicy(ctx context.Context, actorID string, policyID string, patch control.PolicyPatch) (control.Policy, error) {
+	patch, err := control.NormalizePolicyPatch(patch)
+	if err != nil {
+		return control.Policy{}, err
 	}
-	if rollout.ApplicationID != "" {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE applications
-			SET policy_id = $1, policy_version = $2, updated_at = $3
-			WHERE id = $4
-		`, policyID, rollout.Version, now, rollout.ApplicationID); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `
-			UPDATE agents
-			SET policy_id = $1, policy_version = $2, updated_at = $3
-			WHERE application_id = $4
-		`, policyID, rollout.Version, now, rollout.ApplicationID)
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE organizations
-		SET policy_id = $1, policy_version = $2
-		WHERE id = $3
-	`, policyID, rollout.Version, s.organizationID); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `
-		UPDATE agents AS ag
-		SET policy_id = $1, policy_version = $2, updated_at = $3
-		FROM applications AS app
-		WHERE ag.application_id = app.id
-			AND app.organization_id = $4
-			AND app.deleted_at IS NULL
-			AND (app.policy_id IS NULL OR app.policy_id = '' OR COALESCE(app.policy_version, 0) <= 0)
-			AND NOT EXISTS (
-				SELECT 1
-				FROM environments AS env
-				WHERE env.id = ag.environment_id
-					AND env.policy_id IS NOT NULL
-					AND env.policy_id <> ''
-					AND COALESCE(env.policy_version, 0) > 0
-			)
-	`, policyID, rollout.Version, now, s.organizationID)
-	return err
-}
-
-func policyRolloutAuditDetails(rollout control.PolicyRollout) map[string]any {
-	details := map[string]any{"version": rollout.Version, "canary_percent": rollout.CanaryPercent}
-	if rollout.ApplicationID != "" {
-		details["application_id"] = rollout.ApplicationID
-	}
-	if rollout.EnvironmentID != "" {
-		details["environment_id"] = rollout.EnvironmentID
-	}
-	return details
-}
-
-func (s *Store) RollbackPolicy(ctx context.Context, actorID string, policyID string) (control.PolicySet, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return control.PolicySet{}, err
+		return control.Policy{}, err
 	}
 	defer rollback(tx)
-	var activeVersion int
-	err = tx.QueryRowContext(ctx, `
-		SELECT version
-		FROM policy_versions
-		WHERE policy_id = $1 AND status IN ('active', 'canary')
-		ORDER BY published_at DESC NULLS LAST, version DESC
-		LIMIT 1
-	`, policyID).Scan(&activeVersion)
+	archiving := patch.Archived != nil && *patch.Archived
+	if archiving {
+		if _, err := s.lockAssignments(ctx, tx); err != nil {
+			return control.Policy{}, err
+		}
+	}
+	summary, err := scanPolicySummary(tx.QueryRowContext(ctx, policySummarySelect+` AND p.id = $2 FOR UPDATE OF p`, s.organizationID, policyID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return control.PolicySet{}, control.ErrNotFound
+		return control.Policy{}, control.ErrNotFound
 	}
 	if err != nil {
-		return control.PolicySet{}, err
+		return control.Policy{}, err
 	}
-	var targetVersion int
-	err = tx.QueryRowContext(ctx, `
-		SELECT version
-		FROM policy_versions
-		WHERE policy_id = $1 AND version < $2
-		ORDER BY version DESC
-		LIMIT 1
-	`, policyID, activeVersion).Scan(&targetVersion)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.PolicySet{}, control.ErrNotFound
-	}
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE policy_versions
-		SET status = 'rolled_back'
-		WHERE policy_id = $1 AND status IN ('active', 'canary')
-	`, policyID); err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE policy_versions
-		SET status = 'active', canary_percent = 100, published_at = $3
-		WHERE policy_id = $1 AND version = $2
-	`, policyID, targetVersion, s.now().UTC()); err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE agents
-		SET policy_id = $1, policy_version = $2, updated_at = $3
-		WHERE policy_id = $1
-	`, policyID, targetVersion, s.now().UTC()); err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE applications
-		SET policy_version = $2, updated_at = $3
-		WHERE policy_id = $1
-	`, policyID, targetVersion, s.now().UTC()); err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE environments
-		SET policy_version = $2, updated_at = $3
-		WHERE policy_id = $1
-	`, policyID, targetVersion, s.now().UTC()); err != nil {
-		return control.PolicySet{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE organizations
-		SET policy_version = $2
-		WHERE policy_id = $1
-	`, policyID, targetVersion); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "policy.rollback", policyID, map[string]any{"version": targetVersion}); err != nil {
-		return control.PolicySet{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.PolicySet{}, err
-	}
-	if s.agentPolicyCache != nil {
-		_ = s.agentPolicyCache.InvalidateAgentPolicies(ctx)
-	}
-	return s.policyByID(ctx, s.db, policyID)
-}
-
-func (s *Store) policyByID(ctx context.Context, q queryer, policyID string) (control.PolicySet, error) {
-	var policy control.PolicySet
-	err := q.QueryRowContext(ctx, `
-		SELECT id, name, description, created_at, COALESCE(application_id, '')
-		FROM policies
-		WHERE id = $1 AND organization_id = $2
-	`, policyID, s.organizationID).Scan(&policy.ID, &policy.Name, &policy.Description, &policy.CreatedAt, &policy.ApplicationID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.PolicySet{}, control.ErrNotFound
-	}
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	rows, err := q.QueryContext(ctx, `
-		SELECT version, status, rules::text, canary_percent, created_at, published_at
-		FROM policy_versions
-		WHERE policy_id = $1
-		ORDER BY version
-	`, policyID)
-	if err != nil {
-		return control.PolicySet{}, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		version, err := scanPolicyVersion(rows)
+	if archiving {
+		current, err := s.currentAssignments(ctx, tx)
 		if err != nil {
-			return control.PolicySet{}, err
+			return control.Policy{}, err
 		}
-		policy.Versions = append(policy.Versions, version)
-		if version.Status == "active" || version.Status == "canary" {
-			active := version
-			policy.Active = &active
+		if len(current.UsedBy(policyID, nil)) > 0 {
+			return control.Policy{}, control.ErrPolicyInUse
 		}
 	}
-	return policy, rows.Err()
-}
-
-func (s *Store) activePolicyVersion(ctx context.Context, policyID string, version int) (control.PolicyVersion, error) {
-	args := []any{}
-	query := `
-		SELECT version, status, rules::text, canary_percent, created_at, published_at
-		FROM policy_versions
-	`
-	if policyID != "" && version > 0 {
-		query += ` WHERE policy_id = $1 AND version = $2`
-		args = append(args, policyID, version)
-	} else if policyID != "" {
-		query += ` WHERE policy_id = $1 AND status IN ('active', 'canary')`
-		args = append(args, policyID)
-	} else {
-		query += ` WHERE status IN ('active', 'canary')`
+	now := s.now().UTC()
+	details := control.ApplyPolicyPatch(&summary, patch, now)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE policies SET name = $2, description = $3, archived_at = $4, updated_at = $5 WHERE id = $1
+	`, policyID, summary.Name, summary.Description, summary.ArchivedAt, now); err != nil {
+		return control.Policy{}, mapConstraintError(err)
 	}
-	query += ` ORDER BY published_at DESC NULLS LAST, version DESC LIMIT 1`
-	return scanPolicyVersion(s.db.QueryRowContext(ctx, query, args...))
+	if err := s.audit(ctx, tx, actorID, "policy.update", policyID, details); err != nil {
+		return control.Policy{}, err
+	}
+	policy, err := s.policyDetail(ctx, tx, policyID)
+	if err != nil {
+		return control.Policy{}, err
+	}
+	return policy, tx.Commit()
 }
 
-func scanPolicyVersion(row interface {
-	Scan(...any) error
-}) (control.PolicyVersion, error) {
-	var version control.PolicyVersion
-	var rulesJSON string
-	var publishedAt sql.NullTime
-	err := row.Scan(&version.Version, &version.Status, &rulesJSON, &version.CanaryPercent, &version.CreatedAt, &publishedAt)
+func (s *Store) CreatePolicyVersion(ctx context.Context, actorID string, policyID string, rules []control.Rule, note string) (control.PolicyVersion, bool, error) {
+	note, err := control.NormalizeVersionNote(note)
+	if err != nil {
+		return control.PolicyVersion{}, false, err
+	}
+	return s.inAllocation(ctx, func(tx *sql.Tx) (control.PolicyVersion, bool, error) {
+		return s.allocateVersion(ctx, tx, actorID, policyID, rules, note)
+	})
+}
+
+func (s *Store) RestorePolicyDefaults(ctx context.Context, actorID string, policyID string) (control.PolicyVersion, bool, error) {
+	return s.inAllocation(ctx, func(tx *sql.Tx) (control.PolicyVersion, bool, error) {
+		return s.allocateVersion(ctx, tx, actorID, policyID, control.DefaultPolicyRules(), control.RestoredDefaultsNote)
+	})
+}
+
+func (s *Store) inAllocation(ctx context.Context, allocate func(tx *sql.Tx) (control.PolicyVersion, bool, error)) (control.PolicyVersion, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return control.PolicyVersion{}, false, err
+	}
+	defer rollback(tx)
+	version, created, err := allocate(tx)
+	if err != nil {
+		return control.PolicyVersion{}, false, err
+	}
+	return version, created, tx.Commit()
+}
+
+// allocateVersion returns the version of the policy that holds rules, made
+// when none does. It holds the policy row's lock, so one allocation at a time
+// serves version creation, policy creation and restoring defaults, and it
+// returns exactly the version it made or found.
+func (s *Store) allocateVersion(ctx context.Context, tx *sql.Tx, actorID string, policyID string, rules []control.Rule, note string) (control.PolicyVersion, bool, error) {
+	var archived bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT p.archived_at IS NOT NULL
+		FROM policies p LEFT JOIN applications a ON a.id = p.application_id
+		WHERE p.id = $1 AND p.organization_id = $2 AND `+livePolicies+`
+		FOR UPDATE OF p
+	`, policyID, s.organizationID).Scan(&archived)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return control.PolicyVersion{}, false, control.ErrNotFound
+	case err != nil:
+		return control.PolicyVersion{}, false, err
+	case archived:
+		return control.PolicyVersion{}, false, control.ErrPolicyArchived
+	}
+	stored, digest, err := control.PrepareVersionRules(policyID, rules)
+	if err != nil {
+		return control.PolicyVersion{}, false, err
+	}
+	if err := s.digestEarlierVersions(ctx, tx, policyID); err != nil {
+		return control.PolicyVersion{}, false, err
+	}
+	var number int
+	err = tx.QueryRowContext(ctx, `
+		SELECT version FROM policy_versions WHERE policy_id = $1 AND rules_digest = $2 ORDER BY version DESC LIMIT 1
+	`, policyID, digest).Scan(&number)
+	if err == nil {
+		version, err := s.policyVersion(ctx, tx, policyID, number)
+		return version, false, err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return control.PolicyVersion{}, false, err
+	}
+	encoded, err := json.Marshal(stored)
+	if err != nil {
+		return control.PolicyVersion{}, false, err
+	}
+	now := s.now().UTC()
+	if err := tx.QueryRowContext(ctx, `
+		INSERT INTO policy_versions (policy_id, version, rules, note, rules_digest, created_by, created_at)
+		SELECT $1::text, COALESCE(max(version), 0) + 1, $2::jsonb, $3::text, $4::text, NULLIF($5::text, ''), $6::timestamptz
+		FROM policy_versions WHERE policy_id = $1::text
+		RETURNING version
+	`, policyID, string(encoded), note, digest, actorID, now).Scan(&number); err != nil {
+		return control.PolicyVersion{}, false, mapConstraintError(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE policies SET updated_at = $2 WHERE id = $1`, policyID, now); err != nil {
+		return control.PolicyVersion{}, false, err
+	}
+	if err := s.audit(ctx, tx, actorID, "policy.version.create", policyID, map[string]any{"version": number, "rule_count": len(stored)}); err != nil {
+		return control.PolicyVersion{}, false, err
+	}
+	version, err := s.policyVersion(ctx, tx, policyID, number)
+	return version, true, err
+}
+
+// digestEarlierVersions digests the versions stored before versions had
+// digests, so their rules are found like any other's.
+func (s *Store) digestEarlierVersions(ctx context.Context, tx *sql.Tx, policyID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT version, rules::text FROM policy_versions WHERE policy_id = $1 AND rules_digest IS NULL`, policyID)
+	if err != nil {
+		return err
+	}
+	digests := map[int]string{}
+	for rows.Next() {
+		var number int
+		var encoded string
+		if err := rows.Scan(&number, &encoded); err != nil {
+			rows.Close()
+			return err
+		}
+		var rules []control.Rule
+		if err := json.Unmarshal([]byte(encoded), &rules); err != nil {
+			rows.Close()
+			return err
+		}
+		digests[number] = control.DigestRules(policyID, rules)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for number, digest := range digests {
+		if _, err := tx.ExecContext(ctx, `UPDATE policy_versions SET rules_digest = $3 WHERE policy_id = $1 AND version = $2`, policyID, number, digest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) GetPolicyVersion(ctx context.Context, policyID string, number int) (control.PolicyVersion, error) {
+	live, err := rowExists(ctx, s.db, `
+		SELECT 1 FROM policies p LEFT JOIN applications a ON a.id = p.application_id
+		WHERE p.id = $1 AND p.organization_id = $2 AND `+livePolicies, policyID, s.organizationID)
 	if err != nil {
 		return control.PolicyVersion{}, err
 	}
-	if err := json.Unmarshal([]byte(rulesJSON), &version.Rules); err != nil {
+	if !live {
+		return control.PolicyVersion{}, control.ErrNotFound
+	}
+	return s.policyVersion(ctx, s.db, policyID, number)
+}
+
+const versionSelect = `
+	SELECT v.policy_id, v.version, jsonb_array_length(v.rules), v.note, COALESCE(v.created_by, ''), COALESCE(u.name, ''), COALESCE(u.email::text, ''),
+		v.created_at, v.rules::text
+	FROM policy_versions v
+	LEFT JOIN users u ON u.id = v.created_by`
+
+func (s *Store) policyVersion(ctx context.Context, q queryer, policyID string, number int) (control.PolicyVersion, error) {
+	version, err := scanPolicyVersion(q.QueryRowContext(ctx, versionSelect+` WHERE v.policy_id = $1 AND v.version = $2`, policyID, number), true)
+	if errors.Is(err, sql.ErrNoRows) {
+		return control.PolicyVersion{}, control.ErrNotFound
+	}
+	return version, err
+}
+
+func scanPolicyVersion(row interface{ Scan(...any) error }, withRules bool) (control.PolicyVersion, error) {
+	var version control.PolicyVersion
+	var authorID, authorName, authorEmail, encoded string
+	if err := row.Scan(&version.PolicyID, &version.Version, &version.RuleCount, &version.Note, &authorID, &authorName, &authorEmail, &version.CreatedAt, &encoded); err != nil {
 		return control.PolicyVersion{}, err
 	}
-	if publishedAt.Valid {
-		version.PublishedAt = publishedAt.Time
+	author := control.ActorFor(authorID, authorName, authorEmail)
+	version.CreatedBy = &author
+	if withRules {
+		if err := json.Unmarshal([]byte(encoded), &version.Rules); err != nil {
+			return control.PolicyVersion{}, err
+		}
 	}
 	return version, nil
+}
+
+// lockAssignments takes the organization row lock every assignment change
+// takes, and returns the revision it holds.
+func (s *Store) lockAssignments(ctx context.Context, tx *sql.Tx) (int64, error) {
+	var revision int64
+	err := tx.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = $1 FOR UPDATE`, s.organizationID).Scan(&revision)
+	return revision, err
+}
+
+// assignmentSelect reads assignment rows (pa) with the names they show,
+// leaving out rows of scopes whose application was deleted.
+const assignmentSelect = `
+	SELECT pa.id, pa.revision, pa.scope_kind, COALESCE(pa.application_id, ''), COALESCE(pa.environment_id, ''),
+		COALESCE(a.name, ''), COALESCE(e.name, ''),
+		COALESCE(pa.policy_id, ''), COALESCE(pa.policy_version, 0), COALESCE(tp.name, ''), COALESCE(pa.canary_percent, 0),
+		COALESCE(pa.baseline_policy_id, ''), COALESCE(pa.baseline_policy_version, 0), COALESCE(bp.name, ''),
+		COALESCE(pa.restored_from, ''), COALESCE(pa.created_by, ''), COALESCE(u.name, ''), COALESCE(u.email::text, ''),
+		pa.created_at, pa.superseded_at
+	FROM policy_assignments pa
+	LEFT JOIN applications a ON a.id = pa.application_id
+	LEFT JOIN environments e ON e.id = pa.environment_id
+	LEFT JOIN policies tp ON tp.id = pa.policy_id
+	LEFT JOIN policies bp ON bp.id = pa.baseline_policy_id
+	LEFT JOIN users u ON u.id = pa.created_by
+	WHERE pa.organization_id = $1 AND (pa.application_id IS NULL OR a.deleted_at IS NULL)`
+
+func scanAssignment(row interface{ Scan(...any) error }) (control.PolicyAssignment, error) {
+	var assignment control.PolicyAssignment
+	var kind, targetID, targetName, baselineID, baselineName, authorID, authorName, authorEmail string
+	var targetVersion, baselineVersion int
+	var supersededAt sql.NullTime
+	err := row.Scan(&assignment.ID, &assignment.Revision, &kind, &assignment.Scope.ApplicationID, &assignment.Scope.EnvironmentID,
+		&assignment.Scope.ApplicationName, &assignment.Scope.EnvironmentName,
+		&targetID, &targetVersion, &targetName, &assignment.CanaryPercent,
+		&baselineID, &baselineVersion, &baselineName,
+		&assignment.RestoredFrom, &authorID, &authorName, &authorEmail, &assignment.CreatedAt, &supersededAt)
+	if err != nil {
+		return control.PolicyAssignment{}, err
+	}
+	assignment.Scope.Kind = control.ScopeKind(kind)
+	if targetID != "" {
+		assignment.Target = &control.PolicyRef{PolicyID: targetID, PolicyName: targetName, Version: targetVersion}
+	}
+	if baselineID != "" {
+		assignment.Baseline = &control.PolicyRef{PolicyID: baselineID, PolicyName: baselineName, Version: baselineVersion}
+	}
+	assignment.CreatedBy = control.ActorFor(authorID, authorName, authorEmail)
+	if supersededAt.Valid {
+		assignment.SupersededAt = &supersededAt.Time
+	}
+	return assignment, nil
+}
+
+func (s *Store) queryAssignments(ctx context.Context, q queryer, clause string, args ...any) ([]control.PolicyAssignment, error) {
+	rows, err := q.QueryContext(ctx, assignmentSelect+clause, append([]any{s.organizationID}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var assignments []control.PolicyAssignment
+	for rows.Next() {
+		assignment, err := scanAssignment(rows)
+		if err != nil {
+			return nil, err
+		}
+		assignments = append(assignments, assignment)
+	}
+	return assignments, rows.Err()
+}
+
+func (s *Store) currentAssignments(ctx context.Context, q queryer) (control.Assignments, error) {
+	rows, err := s.queryAssignments(ctx, q, ` AND pa.superseded_at IS NULL`)
+	return control.NewAssignments(rows), err
+}
+
+// chainAssignments reads, in one statement, the current rows of the scopes
+// that decide what an agent of the application and environment runs.
+func (s *Store) chainAssignments(ctx context.Context, q queryer, appID string, envID string) (control.Assignments, error) {
+	rows, err := s.queryAssignments(ctx, q, ` AND pa.superseded_at IS NULL AND pa.scope_key IN ('organization', 'application:' || $2, 'environment:' || $3)`, appID, envID)
+	return control.NewAssignments(rows), err
+}
+
+func (s *Store) ListPolicyAssignments(ctx context.Context, query control.AssignmentQuery) (control.AssignmentList, error) {
+	tx, err := s.db.BeginTx(ctx, readSnapshot)
+	if err != nil {
+		return control.AssignmentList{}, err
+	}
+	defer rollback(tx)
+	list := control.AssignmentList{Items: []control.PolicyAssignment{}}
+	if err := tx.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = $1`, s.organizationID).Scan(&list.Revision); err != nil {
+		return control.AssignmentList{}, err
+	}
+	current, err := s.currentAssignments(ctx, tx)
+	if err != nil {
+		return control.AssignmentList{}, err
+	}
+	for _, row := range current.VisibleTo(query.Scope) {
+		if query.Matches(row) {
+			list.Items = append(list.Items, row)
+		}
+	}
+	return list, nil
+}
+
+func (s *Store) ListPolicyAssignmentHistory(ctx context.Context, query control.AssignmentHistoryQuery) (control.AssignmentPage, error) {
+	tx, err := s.db.BeginTx(ctx, readSnapshot)
+	if err != nil {
+		return control.AssignmentPage{}, err
+	}
+	defer rollback(tx)
+	if _, err := s.scopeView(ctx, tx, query.Scope); errors.Is(err, control.ErrInvalid) {
+		return control.AssignmentPage{}, control.ErrNotFound
+	} else if err != nil {
+		return control.AssignmentPage{}, err
+	}
+	rows, err := s.queryAssignments(ctx, tx, ` AND pa.scope_key = $2 AND ($3::bigint = 0 OR pa.revision < $3::bigint) ORDER BY pa.revision DESC LIMIT $4`,
+		query.Scope.Key(), query.Before, query.Limit+1)
+	if err != nil {
+		return control.AssignmentPage{}, err
+	}
+	return control.PageHistory(append([]control.PolicyAssignment{}, rows...), query), nil
+}
+
+func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.AssignmentDraft) (control.AssignmentPreview, error) {
+	tx, err := s.db.BeginTx(ctx, readSnapshot)
+	if err != nil {
+		return control.AssignmentPreview{}, err
+	}
+	defer rollback(tx)
+	var revision int64
+	if err := tx.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = $1`, s.organizationID).Scan(&revision); err != nil {
+		return control.AssignmentPreview{}, err
+	}
+	facts, err := s.assignmentFacts(ctx, tx, draft, revision)
+	if err != nil {
+		return control.AssignmentPreview{}, err
+	}
+	row, err := control.PlanAssignment(draft, facts)
+	if err != nil {
+		return control.AssignmentPreview{}, err
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT g.id, g.application_id, g.environment_id
+		FROM agents g JOIN applications a ON a.id = g.application_id
+		WHERE a.organization_id = $1 AND a.deleted_at IS NULL AND g.ignored_at IS NULL
+			AND ($2::text = '' OR g.application_id = $2::text) AND ($3::text = '' OR g.environment_id = $3::text)
+	`, s.organizationID, draft.Scope.ApplicationID, draft.Scope.EnvironmentID)
+	if err != nil {
+		return control.AssignmentPreview{}, err
+	}
+	defer rows.Close()
+	var agents []control.AgentPlacement
+	for rows.Next() {
+		var agent control.AgentPlacement
+		if err := rows.Scan(&agent.ID, &agent.ApplicationID, &agent.EnvironmentID); err != nil {
+			return control.AssignmentPreview{}, err
+		}
+		agents = append(agents, agent)
+	}
+	if err := rows.Err(); err != nil {
+		return control.AssignmentPreview{}, err
+	}
+	return control.PreviewAssignment(row, facts, agents)
+}
+
+// ChangePolicyAssignment makes one assignment change under the organization
+// row lock: every change is decided against the state the previous one left
+// and raises the one organization revision.
+func (s *Store) ChangePolicyAssignment(ctx context.Context, actorID string, draft control.AssignmentDraft, expectedRevision int64) (control.PolicyAssignment, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return control.PolicyAssignment{}, err
+	}
+	defer rollback(tx)
+	revision, err := s.lockAssignments(ctx, tx)
+	if err != nil {
+		return control.PolicyAssignment{}, err
+	}
+	facts, err := s.assignmentFacts(ctx, tx, draft, revision)
+	if err != nil {
+		return control.PolicyAssignment{}, err
+	}
+	if expectedRevision != revision {
+		return control.PolicyAssignment{}, control.ErrStaleAssignments
+	}
+	row, err := control.PlanAssignment(draft, facts)
+	if err != nil {
+		return control.PolicyAssignment{}, err
+	}
+	now := s.now().UTC()
+	row.ID, row.Revision = control.NewID("pas"), revision+1
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE policy_assignments SET superseded_at = $3 WHERE organization_id = $1 AND scope_key = $2 AND superseded_at IS NULL
+	`, s.organizationID, draft.Scope.Key(), now); err != nil {
+		return control.PolicyAssignment{}, err
+	}
+	target, baseline := row.Target, row.Baseline
+	if target == nil {
+		target = &control.PolicyRef{}
+	}
+	if baseline == nil {
+		baseline = &control.PolicyRef{}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO policy_assignments (id, organization_id, revision, scope_kind, scope_key, application_id, environment_id,
+			policy_id, policy_version, canary_percent, baseline_policy_id, baseline_policy_version, restored_from, created_by, created_at)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, 0), NULLIF($10, 0),
+			NULLIF($11, ''), NULLIF($12, 0), NULLIF($13, ''), NULLIF($14, ''), $15)
+	`, row.ID, s.organizationID, row.Revision, string(draft.Scope.Kind), draft.Scope.Key(), draft.Scope.ApplicationID, draft.Scope.EnvironmentID,
+		target.PolicyID, target.Version, row.CanaryPercent, baseline.PolicyID, baseline.Version, row.RestoredFrom, actorID, now); err != nil {
+		return control.PolicyAssignment{}, mapConstraintError(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE organizations SET assignment_revision = $2 WHERE id = $1`, s.organizationID, row.Revision); err != nil {
+		return control.PolicyAssignment{}, err
+	}
+	if err := s.audit(ctx, tx, actorID, "policy.assignment.change", row.ID, control.AssignmentAuditDetails(draft, row)); err != nil {
+		return control.PolicyAssignment{}, err
+	}
+	written, err := s.queryAssignments(ctx, tx, ` AND pa.id = $2`, row.ID)
+	if err != nil {
+		return control.PolicyAssignment{}, err
+	}
+	return written[0], tx.Commit()
+}
+
+func (s *Store) assignmentFacts(ctx context.Context, q queryer, draft control.AssignmentDraft, revision int64) (control.AssignmentFacts, error) {
+	scope, err := s.scopeView(ctx, q, draft.Scope)
+	if err != nil {
+		return control.AssignmentFacts{}, err
+	}
+	current, err := s.currentAssignments(ctx, q)
+	if err != nil {
+		return control.AssignmentFacts{}, err
+	}
+	facts := control.AssignmentFacts{Revision: revision, Scope: scope, Current: current}
+	if draft.Action == control.RestoreAssignment {
+		sources, err := s.queryAssignments(ctx, q, ` AND pa.id = $2`, draft.AssignmentID)
+		if err != nil {
+			return control.AssignmentFacts{}, err
+		}
+		if len(sources) == 1 {
+			facts.Source = &sources[0]
+		}
+	}
+	policyID, number := draft.TargetOf(facts.Source)
+	if policyID == "" {
+		return facts, nil
+	}
+	facts.Target.PolicyRef = control.PolicyRef{PolicyID: policyID, Version: number}
+	err = q.QueryRowContext(ctx, `
+		SELECT p.name, COALESCE(p.application_id, ''), p.archived_at IS NOT NULL, v.version IS NOT NULL, COALESCE(jsonb_array_length(v.rules), 0)
+		FROM policies p
+		LEFT JOIN applications a ON a.id = p.application_id
+		LEFT JOIN policy_versions v ON v.policy_id = p.id AND v.version = $3
+		WHERE p.id = $1 AND p.organization_id = $2 AND `+livePolicies,
+		policyID, s.organizationID, number).Scan(&facts.Target.PolicyName, &facts.Target.ApplicationID, &facts.Target.Archived, &facts.Target.VersionFound, &facts.Target.RuleCount)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return control.AssignmentFacts{}, err
+	default:
+		facts.Target.PolicyFound = true
+	}
+	return facts, nil
+}
+
+// scopeView names a scope, or reports which of its ids names nothing.
+func (s *Store) scopeView(ctx context.Context, q queryer, scope control.PolicyScope) (control.ScopeView, error) {
+	view := control.ScopeView{PolicyScope: scope}
+	if scope.Kind == control.ScopeOrganization {
+		return view, nil
+	}
+	err := q.QueryRowContext(ctx, `SELECT name FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`,
+		scope.ApplicationID, s.organizationID).Scan(&view.ApplicationName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return view, control.ScopeNotFound(scope, false, false)
+	}
+	if err != nil || scope.Kind != control.ScopeEnvironment {
+		return view, err
+	}
+	err = q.QueryRowContext(ctx, `SELECT name FROM environments WHERE id = $1 AND application_id = $2`, scope.EnvironmentID, scope.ApplicationID).Scan(&view.EnvironmentName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return view, control.ScopeNotFound(scope, true, false)
+	}
+	return view, err
 }

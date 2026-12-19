@@ -313,7 +313,7 @@ func newScopeFixture(t *testing.T) scopeFixture {
 		appID string
 		id    *string
 	}{{app.ID, &f.policy}, {"app_default", &f.ownPolicy}, {"", &f.orgPolicy}} {
-		policy, err := store.CreatePolicy(ctx, testAdminID, control.PolicySet{ApplicationID: target.appID, Name: "Policy " + target.appID})
+		policy, err := store.CreatePolicy(ctx, testAdminID, control.PolicyDraft{ApplicationID: target.appID, Name: "Policy " + target.appID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -348,7 +348,7 @@ const (
 // Each resolver kind hides another application's resource from a read with
 // 404 and refuses a write with 403 and an access.denied audit entry. In
 // scope, the request passes authorization and reaches the operation, which
-// answers 501 until its slice lands.
+// answers 501 until its slice lands or its own answer after.
 func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 	f := newScopeFixture(t)
 	for _, tc := range []struct {
@@ -373,8 +373,8 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"environment path write", "UpdateEnvironmentSettings", http.MethodPatch, "/api/v1/applications/" + f.app + "/environments/" + f.env + "/settings", map[string]any{}, refusedWrite},
 		{"own environment path", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/app_default/environments/env_default/settings", nil, inScope},
 		{"agent read", "GetAgent", http.MethodGet, "/api/v1/agents/" + f.agent, nil, hiddenRead},
-		{"agent write", "UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.agent, map[string]any{}, refusedWrite},
-		{"own agent", "DeleteAgent", http.MethodDelete, "/api/v1/agents/" + f.ownAgent, nil, inScope},
+		{"agent write", "DeleteAgent", http.MethodDelete, "/api/v1/agents/" + f.agent, nil, refusedWrite},
+		{"own agent", "UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, map[string]any{"alias": "Mine"}, inScope},
 		{"event read", "GetEvent", http.MethodGet, "/api/v1/events/" + f.event, nil, hiddenRead},
 		{"event export reads", "ExportEventCase", http.MethodPost, "/api/v1/events/" + f.event + "/export-case", map[string]any{"kind": "benign"}, hiddenRead},
 		{"rule test against an event reads", "TestPolicyRule", http.MethodPost, "/api/v1/policies/test", map[string]any{"event_id": f.event}, hiddenRead},
@@ -412,7 +412,7 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 			rec := f.client.raw(t, tc.method, tc.path, f.token, nil, tc.body)
 			switch tc.want {
 			case inScope:
-				if rec.Code != http.StatusNotImplemented {
+				if !passedAuthorization(rec) {
 					t.Fatalf("expected the request to pass authorization, got %d: %s", rec.Code, rec.Body.String())
 				}
 			case hiddenRead:
@@ -429,6 +429,12 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 			}
 		})
 	}
+}
+
+// passedAuthorization reports an answer from the operation itself: authorize
+// answers 401, 403 or 404.
+func passedAuthorization(rec *httptest.ResponseRecorder) bool {
+	return rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound
 }
 
 // A batch naming one resource outside the caller's applications is refused
@@ -452,7 +458,7 @@ func TestBatchesAreAuthorizedAsAWhole(t *testing.T) {
 		if missing.Code != http.StatusForbidden {
 			t.Fatalf("%s: expected a batch naming a missing id to be refused, got %d: %s", tc.operation, missing.Code, missing.Body.String())
 		}
-		if own := f.client.raw(t, http.MethodPost, tc.path, f.token, nil, map[string]any{"ids": []string{tc.own}}); own.Code != http.StatusNotImplemented {
+		if own := f.client.raw(t, http.MethodPost, tc.path, f.token, nil, map[string]any{"ids": []string{tc.own}}); !passedAuthorization(own) {
 			t.Fatalf("%s: expected an in-scope batch to pass authorization, got %d: %s", tc.operation, own.Code, own.Body.String())
 		}
 	}

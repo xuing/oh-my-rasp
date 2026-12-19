@@ -138,3 +138,111 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 		})
 	}
 }
+
+// The assignment model replaces the policy pointers in the same transaction
+// that creates it: each pointer of a live scope whose version exists becomes
+// one full assignment, the others are recorded in the audit log, and the
+// pointer columns are gone.
+func TestPolicyPointersBecomeAssignments(t *testing.T) {
+	all, err := List(Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgrade := slices.IndexFunc(all, func(m Migration) bool {
+		return strings.HasSuffix(m.Name, "_replace_policy_pointers_with_assignments.sql")
+	})
+	if upgrade < 0 {
+		t.Fatal("assignment migration not found")
+	}
+	conn := scratchConn(t)
+	ctx := t.Context()
+	if err := applyPostgresMigrations(ctx, conn, all[:upgrade]); err != nil {
+		t.Fatalf("apply migrations before the upgrade: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `
+		INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');
+		INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES
+			('app_live', 'org_default', 'Live', 'hash', 'preview'),
+			('app_gone', 'org_default', 'Gone', 'hash', 'preview');
+		UPDATE applications SET deleted_at = now() WHERE id = 'app_gone';
+		INSERT INTO environments (id, application_id, name, kind) VALUES
+			('env_live', 'app_live', 'production', 'production'),
+			('env_dangling', 'app_live', 'staging', 'staging');
+		INSERT INTO policies (id, organization_id, name) VALUES ('pol_a', 'org_default', 'A');
+		INSERT INTO policy_versions (policy_id, version, status, rules, canary_percent) VALUES
+			('pol_a', 1, 'active', '[{"name": "r"}]', 100),
+			('pol_a', 2, 'canary', '[{"name": "r2"}]', 25);
+		UPDATE organizations SET policy_id = 'pol_a', policy_version = 1;
+		UPDATE applications SET policy_id = 'pol_a', policy_version = 2 WHERE id IN ('app_live', 'app_gone');
+		UPDATE environments SET policy_id = 'pol_a', policy_version = 9 WHERE id = 'env_dangling';
+	`); err != nil {
+		t.Fatalf("create pointers: %v", err)
+	}
+	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+		t.Fatalf("apply the upgrade: %v", err)
+	}
+
+	rows, err := conn.QueryContext(ctx, `
+		SELECT revision, scope_key, policy_id, policy_version, canary_percent, baseline_policy_id IS NULL, superseded_at IS NULL
+		FROM policy_assignments ORDER BY revision`)
+	if err != nil {
+		t.Fatalf("read assignments: %v", err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var revision, version, percent int
+		var scope, policy string
+		var noBaseline, current bool
+		if err := rows.Scan(&revision, &scope, &policy, &version, &percent, &noBaseline, &current); err != nil {
+			t.Fatal(err)
+		}
+		if !noBaseline || !current {
+			t.Fatalf("%s: carried assignments are full and current", scope)
+		}
+		got = append(got, fmt.Sprintf("%d %s %s@%d %d%%", revision, scope, policy, version, percent))
+	}
+	want := []string{"1 organization pol_a@1 100%", "2 application:app_live pol_a@2 100%"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("assignments %v, want %v", got, want)
+	}
+	var revision int
+	if err := conn.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations`).Scan(&revision); err != nil || revision != 2 {
+		t.Fatalf("organization revision %d, %v", revision, err)
+	}
+
+	audits := map[string]string{}
+	auditRows, err := conn.QueryContext(ctx, `SELECT details->>'scope', action FROM audit_logs`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auditRows.Close()
+	for auditRows.Next() {
+		var scope, action string
+		if err := auditRows.Scan(&scope, &action); err != nil {
+			t.Fatal(err)
+		}
+		audits[scope] = action
+	}
+	for scope, action := range map[string]string{
+		"application:app_live":     "policy.assignment.migrate",
+		"application:app_gone":     "policy.assignment.migrate_skip",
+		"environment:env_dangling": "policy.assignment.migrate_skip",
+	} {
+		if audits[scope] != action {
+			t.Fatalf("audit of %s: %q, want %q (all: %v)", scope, audits[scope], action, audits)
+		}
+	}
+	if len(audits) != 3 {
+		t.Fatalf("a full pointer needs no note: %v", audits)
+	}
+
+	for table, column := range map[string]string{"organizations": "policy_id", "applications": "policy_version", "environments": "policy_id", "agents": "policy_id", "policy_versions": "canary_percent"} {
+		var exists bool
+		if err := conn.QueryRowContext(ctx, `
+			SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2)`,
+			table, column).Scan(&exists); err != nil || exists {
+			t.Fatalf("%s.%s survived the upgrade (%v)", table, column, err)
+		}
+	}
+}

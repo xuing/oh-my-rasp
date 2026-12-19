@@ -23,3 +23,9 @@ func TestMemoryStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 func TestMemoryStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	storetest.ResourceOwnersByPrimaryKey(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreFleet(t *testing.T) {
+	for name, check := range storetest.Fleet {
+		t.Run(name, func(t *testing.T) { check(t, control.NewMemoryStore(time.Now), "usr_admin") })
+	}
+}

@@ -25,3 +25,12 @@ func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.ResourceOwnersByPrimaryKey(t, store, adminID)
 }
+
+func TestPostgresStoreFleet(t *testing.T) {
+	for name, check := range storetest.Fleet {
+		t.Run(name, func(t *testing.T) {
+			store, adminID := openFreshStore(t)
+			check(t, store, adminID)
+		})
+	}
+}

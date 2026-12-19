@@ -32,11 +32,11 @@ func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, actorID strin
 	if err != nil {
 		t.Fatalf("ingest event: %v", err)
 	}
-	appPolicy, err := store.CreatePolicy(ctx, actorID, control.PolicySet{Name: "Owners " + control.NewID("pol"), ApplicationID: app.ID})
+	appPolicy, err := store.CreatePolicy(ctx, actorID, control.PolicyDraft{Name: "Owners " + control.NewID("pol"), ApplicationID: app.ID})
 	if err != nil {
 		t.Fatalf("create application policy: %v", err)
 	}
-	orgPolicy, err := store.CreatePolicy(ctx, actorID, control.PolicySet{Name: "Owners " + control.NewID("pol")})
+	orgPolicy, err := store.CreatePolicy(ctx, actorID, control.PolicyDraft{Name: "Owners " + control.NewID("pol")})
 	if err != nil {
 		t.Fatalf("create organization policy: %v", err)
 	}

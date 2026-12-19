@@ -1,308 +1,386 @@
 package control
 
 import (
+	"cmp"
 	"context"
-	"fmt"
-	"sort"
+	"slices"
 	"strings"
 )
 
-func (s *MemoryStore) ListPolicies(_ context.Context) ([]PolicySet, error) {
+// policyState is the memory store's policies and every assignment change.
+// Its zero value holds none.
+type policyState struct {
+	policies           []*memoryPolicy
+	assignments        []PolicyAssignment // oldest first; refs and scopes hold ids only
+	assignmentRevision int64
+}
+
+type memoryPolicy struct {
+	PolicySummary
+	versions []memoryVersion // oldest first
+}
+
+type memoryVersion struct {
+	PolicyVersion
+	createdBy string
+	digest    string
+}
+
+func (s *MemoryStore) ListPolicies(_ context.Context, query PolicyQuery) ([]PolicySummary, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	policies := make([]PolicySet, 0, len(s.policies))
+	current := s.currentAssignments()
+	summaries := []PolicySummary{}
 	for _, policy := range s.policies {
-		policies = append(policies, policy)
-	}
-	sort.Slice(policies, func(i, j int) bool { return policies[i].Name < policies[j].Name })
-	return policies, nil
-}
-
-func (s *MemoryStore) CreatePolicy(_ context.Context, actorID string, input PolicySet) (PolicySet, error) {
-	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" {
-		return PolicySet{}, fmt.Errorf("%w: policy name is required", ErrInvalid)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if input.ApplicationID != "" {
-		if _, ok := s.applications[input.ApplicationID]; !ok {
-			return PolicySet{}, ErrNotFound
-		}
-	}
-	for _, existing := range s.policies {
-		if existing.Name == input.Name {
-			return PolicySet{}, ErrPolicyNameTaken
-		}
-	}
-	input.ID = newID("pol")
-	input.CreatedAt = s.now()
-	input.Versions = []PolicyVersion{}
-	s.policies[input.ID] = input
-	s.audit(actorID, "policy.create", input.ID, map[string]any{"name": input.Name})
-	return input, nil
-}
-
-func (s *MemoryStore) AddPolicyVersion(_ context.Context, actorID string, policyID string, rules []Rule) (PolicySet, error) {
-	validation := s.ValidateRules(context.Background(), rules)
-	if !validation.Valid {
-		return PolicySet{}, fmt.Errorf("%w: %s", ErrInvalid, strings.Join(validation.Errors, "; "))
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	policy, ok := s.policies[policyID]
-	if !ok {
-		return PolicySet{}, ErrNotFound
-	}
-	ensureRuleIDs(rules)
-	version := PolicyVersion{
-		Version:   len(policy.Versions) + 1,
-		Status:    "draft",
-		Rules:     rules,
-		CreatedAt: s.now(),
-	}
-	policy.Versions = append(policy.Versions, version)
-	s.policies[policyID] = policy
-	s.audit(actorID, "policy.version.create", policyID, map[string]any{"version": version.Version})
-	return policy, nil
-}
-
-func (s *MemoryStore) UpdatePolicyVersionRules(_ context.Context, actorID string, policyID string, version int, rules []Rule) (PolicySet, error) {
-	if version <= 0 {
-		return PolicySet{}, fmt.Errorf("%w: policy version must be positive", ErrInvalid)
-	}
-	validation := s.ValidateRules(context.Background(), rules)
-	if !validation.Valid {
-		return PolicySet{}, fmt.Errorf("%w: %s", ErrInvalid, strings.Join(validation.Errors, "; "))
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	policy, ok := s.policies[policyID]
-	if !ok {
-		return PolicySet{}, ErrNotFound
-	}
-	for i := range policy.Versions {
-		if policy.Versions[i].Version != version {
+		if !s.policyLive(policy) || !query.Visible(policy.ApplicationID) || (policy.ArchivedAt != nil) != query.Archived {
 			continue
 		}
-		if policy.Versions[i].Status != "draft" {
-			return PolicySet{}, fmt.Errorf("%w: only draft policy versions can be edited", ErrInvalid)
-		}
-		ensureRuleIDs(rules)
-		policy.Versions[i].Rules = rules
-		s.policies[policyID] = policy
-		s.audit(actorID, "policy.version.update", policyID, map[string]any{"version": version, "rule_count": len(rules)})
-		return policy, nil
+		summary := s.policySummary(policy)
+		summary.AssignmentCount = len(current.UsedBy(policy.ID, query.Scope))
+		summaries = append(summaries, summary)
 	}
-	return PolicySet{}, ErrNotFound
+	slices.SortFunc(summaries, func(x, y PolicySummary) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)), cmp.Compare(x.ID, y.ID))
+	})
+	return summaries, nil
 }
 
-func (s *MemoryStore) RestoreDefaultPolicy(_ context.Context, actorID string, policyID string) (PolicySet, error) {
-	rules := DefaultPolicyRules()
-	validation := ValidateRules(rules)
-	if !validation.Valid {
-		return PolicySet{}, fmt.Errorf("%w: %s", ErrInvalid, strings.Join(validation.Errors, "; "))
+func (s *MemoryStore) GetPolicy(_ context.Context, policyID string) (Policy, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	policy, ok := s.livePolicy(policyID)
+	if !ok {
+		return Policy{}, ErrNotFound
+	}
+	return s.policyDetail(policy), nil
+}
+
+func (s *MemoryStore) CreatePolicy(_ context.Context, actorID string, draft PolicyDraft) (Policy, error) {
+	draft, err := NormalizePolicyDraft(draft)
+	if err != nil {
+		return Policy{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	policy, ok := s.policies[policyID]
-	if !ok {
-		return PolicySet{}, ErrNotFound
+	if _, ok := s.applications[draft.ApplicationID]; draft.ApplicationID != "" && !ok {
+		return Policy{}, InvalidField("/application_id", FieldNotFound, "does not name an application")
 	}
-	ensureRuleIDs(rules)
-	version := PolicyVersion{
-		Version:   len(policy.Versions) + 1,
-		Status:    "draft",
-		Rules:     rules,
-		CreatedAt: s.now(),
+	if s.policyNamed(draft.Name, "") {
+		return Policy{}, ErrPolicyNameTaken
 	}
-	policy.Versions = append(policy.Versions, version)
-	s.policies[policyID] = policy
-	s.audit(actorID, "policy.restore_default", policyID, map[string]any{"version": version.Version, "rule_count": len(rules)})
-	return policy, nil
+	now := s.now()
+	policy := &memoryPolicy{PolicySummary: PolicySummary{ID: newID("pol"), Name: draft.Name, Description: draft.Description, ApplicationID: draft.ApplicationID, CreatedAt: now, UpdatedAt: now}}
+	if _, _, err := s.allocateVersion(actorID, policy, draft.Rules, draft.Note); err != nil {
+		return Policy{}, err
+	}
+	s.policies = append(s.policies, policy)
+	s.audit(actorID, "policy.create", policy.ID, map[string]any{"name": policy.Name, "application_id": policy.ApplicationID})
+	return s.policyDetail(policy), nil
 }
 
-func (s *MemoryStore) ValidateRules(_ context.Context, rules []Rule) RuleValidation {
-	return ValidateRules(rules)
-}
-
-func (s *MemoryStore) TestRule(_ context.Context, rule Rule, event SecurityEvent) RuleTestResult {
-	return TestRule(rule, event)
-}
-
-func (s *MemoryStore) RolloutPolicy(_ context.Context, actorID string, policyID string, rollout PolicyRollout) (PolicySet, error) {
-	if rollout.CanaryPercent < 0 || rollout.CanaryPercent > 100 {
-		return PolicySet{}, fmt.Errorf("%w: canary percent must be between 0 and 100", ErrInvalid)
-	}
-	targetStatus := "active"
-	if rollout.CanaryPercent < 100 {
-		targetStatus = "canary"
+func (s *MemoryStore) UpdatePolicy(_ context.Context, actorID string, policyID string, patch PolicyPatch) (Policy, error) {
+	patch, err := NormalizePolicyPatch(patch)
+	if err != nil {
+		return Policy{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	policy, ok := s.policies[policyID]
+	policy, ok := s.livePolicy(policyID)
 	if !ok {
-		return PolicySet{}, ErrNotFound
+		return Policy{}, ErrNotFound
 	}
-	if err := s.validatePolicyRolloutScope(&rollout); err != nil {
-		return PolicySet{}, err
+	if patch.Name != nil && s.policyNamed(*patch.Name, policy.ID) {
+		return Policy{}, ErrPolicyNameTaken
 	}
-	if policy.ApplicationID != "" && policy.ApplicationID != rollout.ApplicationID {
-		return PolicySet{}, ErrForbidden
+	if patch.Archived != nil && *patch.Archived && len(s.currentAssignments().UsedBy(policy.ID, nil)) > 0 {
+		return Policy{}, ErrPolicyInUse
 	}
-	for i := range policy.Versions {
-		if policy.Versions[i].Version == rollout.Version {
-			for j := range policy.Versions {
-				if j != i && (policy.Versions[j].Status == "active" || policy.Versions[j].Status == "canary") {
-					policy.Versions[j].Status = "rolled_back"
-				}
-			}
-			policy.Versions[i].Status = targetStatus
-			policy.Versions[i].CanaryPercent = rollout.CanaryPercent
-			policy.Versions[i].PublishedAt = s.now()
-			active := policy.Versions[i]
-			policy.Active = &active
-			s.policies[policyID] = policy
-			s.setPolicyAssignmentDefault(policyID, rollout)
-			for id, agent := range s.agents {
-				if !s.policyRolloutMatchesAgent(agent, rollout) {
-					continue
-				}
-				agent.PolicyID = policyID
-				agent.PolicyVersion = rollout.Version
-				s.agents[id] = agent
-			}
-			s.audit(actorID, "policy.rollout", policyID, policyRolloutAuditDetails(rollout))
-			return policy, nil
-		}
-	}
-	return PolicySet{}, ErrNotFound
+	now := s.now()
+	details := ApplyPolicyPatch(&policy.PolicySummary, patch, now)
+	policy.UpdatedAt = now
+	s.audit(actorID, "policy.update", policy.ID, details)
+	return s.policyDetail(policy), nil
 }
 
-func (s *MemoryStore) validatePolicyRolloutScope(rollout *PolicyRollout) error {
-	if rollout.EnvironmentID != "" {
-		env, ok := s.environments[rollout.EnvironmentID]
-		if !ok {
-			return ErrNotFound
-		}
-		if rollout.ApplicationID != "" && rollout.ApplicationID != env.ApplicationID {
-			return fmt.Errorf("%w: rollout environment does not belong to application", ErrInvalid)
-		}
-		rollout.ApplicationID = env.ApplicationID
+func (s *MemoryStore) CreatePolicyVersion(_ context.Context, actorID string, policyID string, rules []Rule, note string) (PolicyVersion, bool, error) {
+	note, err := NormalizeVersionNote(note)
+	if err != nil {
+		return PolicyVersion{}, false, err
 	}
-	if rollout.ApplicationID != "" {
-		if _, ok := s.applications[rollout.ApplicationID]; !ok {
-			return ErrNotFound
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	policy, ok := s.livePolicy(policyID)
+	if !ok {
+		return PolicyVersion{}, false, ErrNotFound
+	}
+	return s.allocateVersion(actorID, policy, rules, note)
+}
+
+func (s *MemoryStore) RestorePolicyDefaults(_ context.Context, actorID string, policyID string) (PolicyVersion, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	policy, ok := s.livePolicy(policyID)
+	if !ok {
+		return PolicyVersion{}, false, ErrNotFound
+	}
+	return s.allocateVersion(actorID, policy, DefaultPolicyRules(), RestoredDefaultsNote)
+}
+
+// allocateVersion returns the version of the policy that holds rules, made
+// when none does. The caller holds the write lock: one allocation at a time
+// serves version creation, policy creation and restoring defaults.
+func (s *MemoryStore) allocateVersion(actorID string, policy *memoryPolicy, rules []Rule, note string) (PolicyVersion, bool, error) {
+	if policy.ArchivedAt != nil {
+		return PolicyVersion{}, false, ErrPolicyArchived
+	}
+	stored, digest, err := PrepareVersionRules(policy.ID, rules)
+	if err != nil {
+		return PolicyVersion{}, false, err
+	}
+	for i := len(policy.versions) - 1; i >= 0; i-- {
+		if policy.versions[i].digest == digest {
+			return s.policyVersion(policy.versions[i]), false, nil
+		}
+	}
+	version := memoryVersion{createdBy: actorID, digest: digest, PolicyVersion: PolicyVersion{
+		PolicyID:             policy.ID,
+		PolicyVersionSummary: PolicyVersionSummary{Version: len(policy.versions) + 1, RuleCount: len(stored), Note: note, CreatedAt: s.now()},
+		Rules:                stored,
+	}}
+	policy.versions = append(policy.versions, version)
+	policy.UpdatedAt = version.CreatedAt
+	s.audit(actorID, "policy.version.create", policy.ID, map[string]any{"version": version.Version, "rule_count": version.RuleCount})
+	return s.policyVersion(version), true, nil
+}
+
+func (s *MemoryStore) GetPolicyVersion(_ context.Context, policyID string, number int) (PolicyVersion, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	policy, ok := s.livePolicy(policyID)
+	if !ok || number < 1 || number > len(policy.versions) {
+		return PolicyVersion{}, ErrNotFound
+	}
+	return s.policyVersion(policy.versions[number-1]), nil
+}
+
+func (s *MemoryStore) ListPolicyAssignments(_ context.Context, query AssignmentQuery) (AssignmentList, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	list := AssignmentList{Items: []PolicyAssignment{}, Revision: s.assignmentRevision}
+	for _, row := range s.currentAssignments().VisibleTo(query.Scope) {
+		if query.Matches(row) {
+			list.Items = append(list.Items, row)
+		}
+	}
+	return list, nil
+}
+
+func (s *MemoryStore) ListPolicyAssignmentHistory(_ context.Context, query AssignmentHistoryQuery) (AssignmentPage, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, ok := s.scopeView(query.Scope); !ok {
+		return AssignmentPage{}, ErrNotFound
+	}
+	rows := []PolicyAssignment{}
+	for i := len(s.assignments) - 1; i >= 0 && len(rows) <= query.Limit; i-- {
+		row := s.assignments[i]
+		if row.Scope.Key() == query.Scope.Key() && (query.Before == 0 || row.Revision < query.Before) {
+			view, _ := s.assignmentView(row)
+			rows = append(rows, view)
+		}
+	}
+	return PageHistory(rows, query), nil
+}
+
+func (s *MemoryStore) PreviewPolicyAssignment(_ context.Context, draft AssignmentDraft) (AssignmentPreview, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	facts, err := s.assignmentFacts(draft)
+	if err != nil {
+		return AssignmentPreview{}, err
+	}
+	row, err := PlanAssignment(draft, facts)
+	if err != nil {
+		return AssignmentPreview{}, err
+	}
+	agents := make([]AgentPlacement, 0, len(s.agents))
+	for _, agent := range s.agents {
+		if _, live := s.liveAgent(agent.ID); live && agent.IgnoredAt.IsZero() {
+			agents = append(agents, AgentPlacement{ID: agent.ID, ApplicationID: agent.ApplicationID, EnvironmentID: agent.EnvironmentID})
+		}
+	}
+	return PreviewAssignment(row, facts, agents)
+}
+
+func (s *MemoryStore) ChangePolicyAssignment(_ context.Context, actorID string, draft AssignmentDraft, expectedRevision int64) (PolicyAssignment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	facts, err := s.assignmentFacts(draft)
+	if err != nil {
+		return PolicyAssignment{}, err
+	}
+	if expectedRevision != facts.Revision {
+		return PolicyAssignment{}, ErrStaleAssignments
+	}
+	row, err := PlanAssignment(draft, facts)
+	if err != nil {
+		return PolicyAssignment{}, err
+	}
+	now := s.now()
+	for i := range s.assignments {
+		if s.assignments[i].SupersededAt == nil && s.assignments[i].Scope.Key() == draft.Scope.Key() {
+			s.assignments[i].SupersededAt = &now
+		}
+	}
+	s.assignmentRevision++
+	row.ID, row.Revision, row.CreatedAt, row.CreatedBy = newID("pas"), s.assignmentRevision, now, Actor{Kind: "user", ID: actorID}
+	row.Scope = ScopeView{PolicyScope: draft.Scope}
+	s.assignments = append(s.assignments, row)
+	s.audit(actorID, "policy.assignment.change", row.ID, AssignmentAuditDetails(draft, row))
+	view, _ := s.assignmentView(row)
+	return view, nil
+}
+
+func (s *MemoryStore) assignmentFacts(draft AssignmentDraft) (AssignmentFacts, error) {
+	scope, ok := s.scopeView(draft.Scope)
+	if !ok {
+		_, appFound := s.applications[draft.Scope.ApplicationID]
+		return AssignmentFacts{}, ScopeNotFound(draft.Scope, appFound, false)
+	}
+	facts := AssignmentFacts{Revision: s.assignmentRevision, Scope: scope, Current: s.currentAssignments()}
+	if draft.Action == RestoreAssignment {
+		for _, row := range s.assignments {
+			if row.ID != draft.AssignmentID {
+				continue
+			}
+			if view, ok := s.assignmentView(row); ok {
+				facts.Source = &view
+			}
+		}
+	}
+	if policyID, number := draft.TargetOf(facts.Source); policyID != "" {
+		facts.Target.PolicyRef = PolicyRef{PolicyID: policyID, Version: number}
+		if policy, ok := s.livePolicy(policyID); ok {
+			facts.Target.PolicyFound, facts.Target.PolicyName = true, policy.Name
+			facts.Target.ApplicationID, facts.Target.Archived = policy.ApplicationID, policy.ArchivedAt != nil
+			if number >= 1 && number <= len(policy.versions) {
+				facts.Target.VersionFound, facts.Target.RuleCount = true, policy.versions[number-1].RuleCount
+			}
+		}
+	}
+	return facts, nil
+}
+
+// currentAssignments are the current rows of scopes that still exist, with
+// their names.
+func (s *MemoryStore) currentAssignments() Assignments {
+	current := Assignments{}
+	for _, row := range s.assignments {
+		if row.SupersededAt != nil {
+			continue
+		}
+		if view, ok := s.assignmentView(row); ok {
+			current[row.Scope.Key()] = view
+		}
+	}
+	return current
+}
+
+// assignmentView names a stored row's scope, policies and author; false when
+// its scope no longer exists.
+func (s *MemoryStore) assignmentView(row PolicyAssignment) (PolicyAssignment, bool) {
+	scope, ok := s.scopeView(row.Scope.PolicyScope)
+	row.Scope = scope
+	for _, ref := range []**PolicyRef{&row.Target, &row.Baseline} {
+		if *ref != nil {
+			named := **ref
+			if policy := s.policy(named.PolicyID); policy != nil {
+				named.PolicyName = policy.Name
+			}
+			*ref = &named
+		}
+	}
+	row.CreatedBy = s.actor(row.CreatedBy.ID)
+	return row, ok
+}
+
+func (s *MemoryStore) scopeView(scope PolicyScope) (ScopeView, bool) {
+	view := ScopeView{PolicyScope: scope}
+	if scope.Kind == ScopeOrganization {
+		return view, true
+	}
+	app, ok := s.applications[scope.ApplicationID]
+	if !ok {
+		return view, false
+	}
+	view.ApplicationName = app.Name
+	if scope.Kind == ScopeEnvironment {
+		env, ok := s.environments[scope.EnvironmentID]
+		if !ok || env.ApplicationID != app.ID {
+			return view, false
+		}
+		view.EnvironmentName = env.Name
+	}
+	return view, true
+}
+
+func (s *MemoryStore) actor(userID string) Actor {
+	user := s.users[userID]
+	return ActorFor(userID, user.Name, user.Email)
+}
+
+func (s *MemoryStore) policy(policyID string) *memoryPolicy {
+	for _, policy := range s.policies {
+		if policy.ID == policyID {
+			return policy
 		}
 	}
 	return nil
 }
 
-func (s *MemoryStore) setPolicyAssignmentDefault(policyID string, rollout PolicyRollout) {
-	if rollout.EnvironmentID != "" {
-		env := s.environments[rollout.EnvironmentID]
-		env.PolicyID = policyID
-		env.PolicyVersion = rollout.Version
-		s.environments[rollout.EnvironmentID] = env
-		return
-	}
-	if rollout.ApplicationID != "" {
-		app := s.applications[rollout.ApplicationID]
-		app.PolicyID = policyID
-		app.PolicyVersion = rollout.Version
-		s.applications[rollout.ApplicationID] = app
-		return
-	}
-	s.organization.PolicyID = policyID
-	s.organization.PolicyVersion = rollout.Version
+// livePolicy returns a policy that is not owned by a deleted application.
+func (s *MemoryStore) livePolicy(policyID string) (*memoryPolicy, bool) {
+	policy := s.policy(policyID)
+	return policy, policy != nil && s.policyLive(policy)
 }
 
-func (s *MemoryStore) policyRolloutMatchesAgent(agent Agent, rollout PolicyRollout) bool {
-	if rollout.EnvironmentID != "" {
-		return agent.EnvironmentID == rollout.EnvironmentID
-	}
-	if rollout.ApplicationID != "" {
-		return agent.ApplicationID == rollout.ApplicationID
-	}
-	// Organization-wide rollout only updates agents in this organization that do
-	// not have a more specific application- or environment-level policy override.
-	app, ok := s.applications[agent.ApplicationID]
-	if !ok {
-		return false
-	}
-	if app.PolicyID != "" && app.PolicyVersion > 0 {
-		return false
-	}
-	if env, ok := s.environments[agent.EnvironmentID]; ok && env.PolicyID != "" && env.PolicyVersion > 0 {
-		return false
-	}
-	return true
+func (s *MemoryStore) policyLive(policy *memoryPolicy) bool {
+	_, ok := s.applications[policy.ApplicationID]
+	return policy.ApplicationID == "" || ok
 }
 
-func policyRolloutAuditDetails(rollout PolicyRollout) map[string]any {
-	details := map[string]any{"version": rollout.Version, "canary_percent": rollout.CanaryPercent}
-	if rollout.ApplicationID != "" {
-		details["application_id"] = rollout.ApplicationID
-	}
-	if rollout.EnvironmentID != "" {
-		details["environment_id"] = rollout.EnvironmentID
-	}
-	return details
+func (s *MemoryStore) policyNamed(name string, except string) bool {
+	return slices.ContainsFunc(s.policies, func(policy *memoryPolicy) bool { return policy.Name == name && policy.ID != except })
 }
 
-func (s *MemoryStore) RollbackPolicy(_ context.Context, actorID string, policyID string) (PolicySet, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	policy, ok := s.policies[policyID]
-	if !ok {
-		return PolicySet{}, ErrNotFound
+func (s *MemoryStore) storedVersion(policyID string, number int) (PolicyVersion, bool) {
+	policy := s.policy(policyID)
+	if policy == nil || number < 1 || number > len(policy.versions) {
+		return PolicyVersion{}, false
 	}
-	if policy.Active == nil || len(policy.Versions) == 0 {
-		return PolicySet{}, ErrNotFound
+	return policy.versions[number-1].PolicyVersion, true
+}
+
+func (s *MemoryStore) policySummary(policy *memoryPolicy) PolicySummary {
+	summary := policy.PolicySummary
+	summary.LatestVersion = len(policy.versions)
+	summary.ApplicationName = s.applications[policy.ApplicationID].Name
+	return summary
+}
+
+func (s *MemoryStore) policyDetail(policy *memoryPolicy) Policy {
+	detail := Policy{PolicySummary: s.policySummary(policy), Versions: make([]PolicyVersionSummary, 0, len(policy.versions))}
+	for i := len(policy.versions) - 1; i >= 0; i-- {
+		detail.Versions = append(detail.Versions, s.policyVersion(policy.versions[i]).PolicyVersionSummary)
 	}
-	targetIndex := -1
-	for i := len(policy.Versions) - 1; i >= 0; i-- {
-		if policy.Versions[i].Version < policy.Active.Version {
-			targetIndex = i
-			break
-		}
-	}
-	if targetIndex == -1 {
-		return PolicySet{}, ErrNotFound
-	}
-	for i := range policy.Versions {
-		if policy.Versions[i].Status == "active" || policy.Versions[i].Status == "canary" {
-			policy.Versions[i].Status = "rolled_back"
-		}
-	}
-	policy.Versions[targetIndex].Status = "active"
-	policy.Versions[targetIndex].CanaryPercent = 100
-	policy.Versions[targetIndex].PublishedAt = s.now()
-	active := policy.Versions[targetIndex]
-	policy.Active = &active
-	s.policies[policyID] = policy
-	for id, app := range s.applications {
-		if app.PolicyID == policyID {
-			app.PolicyVersion = active.Version
-			s.applications[id] = app
-		}
-	}
-	for id, env := range s.environments {
-		if env.PolicyID == policyID {
-			env.PolicyVersion = active.Version
-			s.environments[id] = env
-		}
-	}
-	if s.organization.PolicyID == policyID {
-		s.organization.PolicyVersion = active.Version
-	}
-	for id, agent := range s.agents {
-		if agent.PolicyID != policyID {
-			continue
-		}
-		agent.PolicyVersion = active.Version
-		s.agents[id] = agent
-	}
-	s.audit(actorID, "policy.rollback", policyID, map[string]any{"version": active.Version})
-	return policy, nil
+	detail.Assignments = s.currentAssignments().UsedBy(policy.ID, nil)
+	detail.AssignmentCount = len(detail.Assignments)
+	return detail
+}
+
+func (s *MemoryStore) policyVersion(version memoryVersion) PolicyVersion {
+	view := version.PolicyVersion
+	actor := s.actor(version.createdBy)
+	view.CreatedBy, view.Rules = &actor, slices.Clone(view.Rules)
+	return view
 }

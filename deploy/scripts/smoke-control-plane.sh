@@ -152,17 +152,20 @@ app_secret="$(json_get "$tmp_dir/app-secret.json" secret)"
 require_non_empty "rotated application secret" "$app_secret"
 app_auth=(-H "X-OhMyRasp-App-ID: $app_id" -H "X-OhMyRasp-App-Secret: $app_secret")
 
-request_json POST /api/v1/policies "$tmp_dir/policy.json" "{\"name\":\"Smoke Policy $suffix\",\"description\":\"Disposable smoke-test policy\"}" "${auth[@]}"
+request_json POST /api/v1/policies "$tmp_dir/policy.json" "{\"name\":\"Smoke Policy $suffix\",\"description\":\"Disposable smoke-test policy\",\"rules\":[{\"name\":\"Block SQL smoke\",\"hook\":\"sql\",\"algorithm\":\"sql_userinput\",\"action\":\"block\",\"severity\":\"high\",\"expression\":\"' OR '1'='1\",\"tags\":[\"smoke\"],\"description\":\"Smoke test rule\"}]}" "${auth[@]}"
 policy_id="$(json_get "$tmp_dir/policy.json" id)"
 require_non_empty "policy id" "$policy_id"
 
-request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"rules":[{"name":"Block SQL smoke","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke"],"description":"Smoke test rule"}]}' "${auth[@]}"
-request_json PUT "/api/v1/policies/$policy_id/versions/1/rules" "$tmp_dir/policy-version-update.json" '{"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}]}' "${auth[@]}"
-if [[ "$(json_get "$tmp_dir/policy-version-update.json" versions.0.rules.0.name)" != "Block SQL smoke edited" ]]; then
-  echo "policy draft rule update did not persist" >&2
+# Versions are immutable: an edit is a new version, assigned to take effect.
+request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}],"note":"Smoke edit"}' "${auth[@]}"
+policy_version="$(json_get "$tmp_dir/policy-version.json" version)"
+if [[ "$policy_version" != "2" ]]; then
+  echo "editing the policy's rules did not create version 2 (got $policy_version)" >&2
   exit 1
 fi
-request_json POST "/api/v1/policies/$policy_id/rollout" "$tmp_dir/rollout.json" '{"version":1,"canary_percent":100}' "${auth[@]}"
+request_json GET "/api/v1/policy-assignments?application_id=$app_id" "$tmp_dir/assignments.json" "" "${auth[@]}"
+assignment_revision="$(json_get "$tmp_dir/assignments.json" revision)"
+request_json POST /api/v1/policy-assignments "$tmp_dir/assignment.json" '{"scope":{"kind":"application","application_id":"'"$app_id"'"},"action":"assign","policy_id":"'"$policy_id"'","version":'"$policy_version"',"expected_revision":'"$assignment_revision"'}' "${auth[@]}"
 
 request_json POST /api/v1/agents/register "$tmp_dir/agent.json" '{"environment_id":"'"$env_id"'","hostname":"smoke-agent-1","runtime":"java","version":"1.0.0"}' \
   -H "X-OhMyRasp-App-ID: $app_id" \
@@ -172,7 +175,10 @@ require_non_empty "agent id" "$agent_id"
 
 request_json POST "/api/v1/agents/$agent_id/heartbeat" "$tmp_dir/heartbeat.json" '{"status":"online"}' "${app_auth[@]}"
 request_json GET "/api/v1/agents/$agent_id/policy" "$tmp_dir/agent-policy.json" "" "${app_auth[@]}"
-require_non_empty "agent policy version" "$(json_get "$tmp_dir/agent-policy.json" version)"
+if [[ "$(json_get "$tmp_dir/agent-policy.json" policy_id)" != "$policy_id" || "$(json_get "$tmp_dir/agent-policy.json" version)" != "$policy_version" ]]; then
+  echo "the agent did not pull the assigned policy version" >&2
+  exit 1
+fi
 
 echo "Ingesting event and dependency telemetry"
 request_json POST /api/v1/events/attack "$tmp_dir/event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"sql","algorithm":"sql_userinput","severity":"critical","message":"Smoke SQL tautology blocked","attributes":{"path":"/smoke"}}' "${app_auth[@]}"

@@ -1,160 +1,199 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-func (s *Store) ListAgents(ctx context.Context, queries ...control.AgentQuery) ([]control.Agent, error) {
-	query := control.NormalizeAgentQuery(first(queries))
-	sqlQuery := `
-		SELECT id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
-			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
-		FROM agents
-	`
-	where, args := query.Scope.PostgreSQL("application_id", nil, nil)
+// agentSelect reads agents (g) of the organization's live applications.
+const agentSelect = `
+	SELECT g.id, g.application_id, g.environment_id, g.hostname, COALESCE(g.alias, ''), g.runtime, g.version, g.status,
+		g.last_seen_at, g.created_at, g.ignored_at, COALESCE(g.labels->'runtime_state', 'null'::jsonb)::text
+	FROM agents g
+	JOIN applications a ON a.id = g.application_id
+	WHERE a.organization_id = $1 AND a.deleted_at IS NULL`
+
+// ListAgents reads the agents, their assignments and the minimum version in
+// one snapshot, so every view is derived from the same state.
+func (s *Store) ListAgents(ctx context.Context, query control.AgentQuery) (control.AgentPage, error) {
+	tx, err := s.db.BeginTx(ctx, readSnapshot)
+	if err != nil {
+		return control.AgentPage{}, err
+	}
+	defer rollback(tx)
+	where, args := query.Scope.PostgreSQL("g.application_id", nil, []any{s.organizationID})
 	if query.ApplicationID != "" {
 		args = append(args, query.ApplicationID)
-		where = append(where, fmt.Sprintf("application_id = $%d", len(args)))
+		where = append(where, fmt.Sprintf("g.application_id = $%d", len(args)))
 	}
 	if query.EnvironmentID != "" {
 		args = append(args, query.EnvironmentID)
-		where = append(where, fmt.Sprintf("environment_id = $%d", len(args)))
+		where = append(where, fmt.Sprintf("g.environment_id = $%d", len(args)))
 	}
-	if len(where) > 0 {
-		sqlQuery += " WHERE " + strings.Join(where, " AND ")
+	if !query.IncludeIgnored {
+		where = append(where, "g.ignored_at IS NULL")
 	}
-	sqlQuery += " ORDER BY last_seen_at DESC"
-	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
+	sqlQuery := agentSelect
+	for _, clause := range where {
+		sqlQuery += " AND " + clause
+	}
+	rows, err := tx.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
-		return nil, err
+		return control.AgentPage{}, err
 	}
-	defer rows.Close()
-	now := s.now().UTC()
-	offlineTTL := s.offlineTTL()
 	var agents []control.Agent
 	for rows.Next() {
 		agent, err := scanAgent(rows)
 		if err != nil {
-			return nil, err
+			rows.Close()
+			return control.AgentPage{}, err
 		}
-		agent.Status = control.EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, offlineTTL)
 		agents = append(agents, agent)
 	}
-	return agents, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return control.AgentPage{}, err
+	}
+	fleet, current, err := s.agentContext(ctx, tx)
+	if err != nil {
+		return control.AgentPage{}, err
+	}
+	views := make([]control.AgentView, 0, len(agents))
+	for _, agent := range agents {
+		if agent.Effective, err = current.Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID); err != nil {
+			return control.AgentPage{}, err
+		}
+		views = append(views, fleet.View(agent))
+	}
+	return control.PageAgents(views, query), nil
 }
 
-func (s *Store) UpdateAgentAlias(ctx context.Context, actorID string, agentID string, alias string) (control.Agent, error) {
-	alias = strings.TrimSpace(alias)
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) GetAgent(ctx context.Context, agentID string) (control.AgentView, error) {
+	tx, err := s.db.BeginTx(ctx, readSnapshot)
 	if err != nil {
-		return control.Agent{}, err
+		return control.AgentView{}, err
 	}
 	defer rollback(tx)
-	row := tx.QueryRowContext(ctx, `
-		UPDATE agents
-		SET alias = $2, updated_at = $3
-		WHERE id = $1
-		RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
-			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
-	`, agentID, alias, s.now().UTC())
-	agent, err := scanAgent(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.Agent{}, control.ErrNotFound
-	}
-	if err != nil {
-		return control.Agent{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "agent.alias.update", agentID, map[string]any{"alias": alias}); err != nil {
-		return control.Agent{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.Agent{}, err
-	}
-	return agent, nil
+	return s.agentView(ctx, tx, agentID)
 }
 
-func (s *Store) SetAgentIgnored(ctx context.Context, actorID string, agentID string, ignored bool) (control.Agent, error) {
+func (s *Store) agentView(ctx context.Context, q queryer, agentID string) (control.AgentView, error) {
+	agent, err := scanAgent(q.QueryRowContext(ctx, agentSelect+` AND g.id = $2`, s.organizationID, agentID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return control.AgentView{}, control.ErrNotFound
+	}
+	if err != nil {
+		return control.AgentView{}, err
+	}
+	fleet, current, err := s.agentContext(ctx, q)
+	if err != nil {
+		return control.AgentView{}, err
+	}
+	if agent.Effective, err = current.Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID); err != nil {
+		return control.AgentView{}, err
+	}
+	return fleet.View(agent), nil
+}
+
+// agentContext reads what agent views are derived from besides the agents.
+func (s *Store) agentContext(ctx context.Context, q queryer) (control.AgentFleet, control.Assignments, error) {
+	fleet := control.AgentFleet{Now: s.now().UTC(), OfflineTTL: s.offlineTTL()}
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(value->>'version', '') FROM system_settings WHERE key = $1`, control.AgentMinimumVersionKey).Scan(&fleet.MinimumVersion)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return control.AgentFleet{}, nil, err
+	}
+	current, err := s.currentAssignments(ctx, q)
+	return fleet, current, err
+}
+
+func (s *Store) UpdateAgent(ctx context.Context, actorID string, agentID string, patch control.AgentPatch) (control.AgentView, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return control.Agent{}, err
+		return control.AgentView{}, err
 	}
 	defer rollback(tx)
-	var ignoredAt any
-	if ignored {
-		ignoredAt = s.now().UTC()
+	var alias sql.NullString
+	details := map[string]any{}
+	if patch.Alias != nil {
+		alias = sql.NullString{String: strings.TrimSpace(*patch.Alias), Valid: true}
+		details["alias"] = alias.String
 	}
-	row := tx.QueryRowContext(ctx, `
-		UPDATE agents
-		SET ignored_at = $2, updated_at = $3
-		WHERE id = $1
-		RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
-			COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
-	`, agentID, ignoredAt, s.now().UTC())
-	agent, err := scanAgent(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.Agent{}, control.ErrNotFound
+	var ignored sql.NullBool
+	if patch.Ignored != nil {
+		ignored = sql.NullBool{Bool: *patch.Ignored, Valid: true}
+		details["ignored"] = *patch.Ignored
 	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE agents g
+		SET alias = COALESCE($3, g.alias),
+			ignored_at = CASE WHEN $4::boolean IS NULL THEN g.ignored_at WHEN $4::boolean THEN COALESCE(g.ignored_at, $5) END,
+			updated_at = $5
+		FROM applications a
+		WHERE g.id = $2 AND a.id = g.application_id AND a.organization_id = $1 AND a.deleted_at IS NULL
+	`, s.organizationID, agentID, alias, ignored, s.now().UTC())
 	if err != nil {
-		return control.Agent{}, err
+		return control.AgentView{}, mapConstraintError(err)
 	}
-	if err := s.audit(ctx, tx, actorID, "agent.ignore.update", agentID, map[string]any{"ignored": ignored}); err != nil {
-		return control.Agent{}, err
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return control.AgentView{}, cmp.Or(err, control.ErrNotFound)
 	}
-	if err := tx.Commit(); err != nil {
-		return control.Agent{}, err
+	if err := s.audit(ctx, tx, actorID, "agent.update", agentID, details); err != nil {
+		return control.AgentView{}, err
 	}
-	return agent, nil
+	view, err := s.agentView(ctx, tx, agentID)
+	if err != nil {
+		return control.AgentView{}, err
+	}
+	return view, tx.Commit()
 }
 
+// DeleteAgents deletes the agents of live applications among ids and reports
+// them, in the order asked.
 func (s *Store) DeleteAgents(ctx context.Context, actorID string, agentIDs []string) (control.AgentBatchOperationReport, error) {
 	ids := control.NormalizeAgentIDs(agentIDs)
 	if len(ids) == 0 {
-		return control.AgentBatchOperationReport{}, fmt.Errorf("%w: agent ids are required", control.ErrInvalid)
+		return control.AgentBatchOperationReport{}, control.InvalidField("/ids", control.FieldTooShort, "must name at least one agent")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.AgentBatchOperationReport{}, err
 	}
 	defer rollback(tx)
-	placeholders := make([]string, 0, len(ids))
-	args := make([]any, 0, len(ids))
-	for i, id := range ids {
-		placeholders = append(placeholders, fmt.Sprintf("$%d", i+1))
-		args = append(args, id)
-	}
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
-		DELETE FROM agents
-		WHERE id IN (%s)
-		RETURNING id
-	`, strings.Join(placeholders, ",")), args...)
+	rows, err := tx.QueryContext(ctx, `
+		DELETE FROM agents g
+		USING applications a
+		WHERE g.id = ANY($2::text[]) AND a.id = g.application_id AND a.organization_id = $1 AND a.deleted_at IS NULL
+		RETURNING g.id
+	`, s.organizationID, ids)
 	if err != nil {
 		return control.AgentBatchOperationReport{}, err
 	}
-	defer rows.Close()
-	deleted := make([]string, 0, len(ids))
+	gone := map[string]bool{}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
+			rows.Close()
 			return control.AgentBatchOperationReport{}, err
 		}
-		deleted = append(deleted, id)
+		gone[id] = true
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
 		return control.AgentBatchOperationReport{}, err
 	}
-	if len(deleted) == 0 {
-		return control.AgentBatchOperationReport{}, control.ErrNotFound
-	}
-	if err := s.audit(ctx, tx, actorID, "agent.delete", "agents", map[string]any{"ids": deleted, "count": len(deleted)}); err != nil {
-		return control.AgentBatchOperationReport{}, err
+	deleted := slices.DeleteFunc(ids, func(id string) bool { return !gone[id] })
+	if len(deleted) > 0 {
+		if err := s.audit(ctx, tx, actorID, "agent.delete", "agents", map[string]any{"ids": deleted, "count": len(deleted)}); err != nil {
+			return control.AgentBatchOperationReport{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return control.AgentBatchOperationReport{}, err
@@ -164,13 +203,11 @@ func (s *Store) DeleteAgents(ctx context.Context, actorID string, agentIDs []str
 
 func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret string, input control.Agent) (control.Agent, error) {
 	var storedSecretHash string
-	var appPolicyID string
-	var appPolicyVersion int
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT secret_hash, COALESCE(policy_id, ''), COALESCE(policy_version, 0)
+		SELECT secret_hash
 		FROM applications
 		WHERE id = $1 AND deleted_at IS NULL
-	`, appID).Scan(&storedSecretHash, &appPolicyID, &appPolicyVersion); err != nil {
+	`, appID).Scan(&storedSecretHash); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.Agent{}, control.ErrUnauthorized
 		}
@@ -182,42 +219,19 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	if err := control.ValidateAgentRegistration(input); err != nil {
 		return control.Agent{}, err
 	}
-	var envPolicyID string
-	var envPolicyVersion int
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(policy_id, ''), COALESCE(policy_version, 0)
-		FROM environments
-		WHERE id = $1 AND application_id = $2
-	`, input.EnvironmentID, appID).Scan(&envPolicyID, &envPolicyVersion); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return control.Agent{}, control.ErrNotFound
-		}
+	exists, err := rowExists(ctx, s.db, `SELECT 1 FROM environments WHERE id = $1 AND application_id = $2`, input.EnvironmentID, appID)
+	if err != nil {
 		return control.Agent{}, err
 	}
-	var orgPolicyID string
-	var orgPolicyVersion int
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(policy_id, ''), COALESCE(policy_version, 0)
-		FROM organizations
-		WHERE id = $1
-	`, s.organizationID).Scan(&orgPolicyID, &orgPolicyVersion); err != nil {
-		return control.Agent{}, err
+	if !exists {
+		return control.Agent{}, control.ErrNotFound
 	}
 	agent := input
 	agent.ID = control.NewID("agt")
 	agent.ApplicationID = appID
-	if envPolicyID != "" && envPolicyVersion > 0 {
-		agent.PolicyID = envPolicyID
-		agent.PolicyVersion = envPolicyVersion
-	} else if appPolicyID != "" && appPolicyVersion > 0 {
-		agent.PolicyID = appPolicyID
-		agent.PolicyVersion = appPolicyVersion
-	} else if orgPolicyID != "" && orgPolicyVersion > 0 {
-		agent.PolicyID = orgPolicyID
-		agent.PolicyVersion = orgPolicyVersion
-	}
 	agent.Status = "online"
 	agent.LastSeenAt = s.now().UTC()
+	agent.RegisteredAt = agent.LastSeenAt
 	if strings.TrimSpace(agent.Runtime) == "" {
 		agent.Runtime = "java"
 	}
@@ -227,10 +241,17 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	}
 	defer rollback(tx)
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at, policy_id, policy_version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, 0), $8, $8)
-	`, agent.ID, agent.ApplicationID, agent.EnvironmentID, agent.Hostname, agent.Runtime, agent.Version, agent.Status, agent.LastSeenAt, agent.PolicyID, agent.PolicyVersion); err != nil {
+		INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $8)
+	`, agent.ID, agent.ApplicationID, agent.EnvironmentID, agent.Hostname, agent.Runtime, agent.Version, agent.Status, agent.LastSeenAt); err != nil {
 		return control.Agent{}, mapConstraintError(err)
+	}
+	chain, err := s.chainAssignments(ctx, tx, agent.ApplicationID, agent.EnvironmentID)
+	if err != nil {
+		return control.Agent{}, err
+	}
+	if agent.Effective, err = chain.Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID); err != nil {
+		return control.Agent{}, err
 	}
 	if err := s.audit(ctx, tx, "agent", "agent.register", agent.ID, map[string]any{"application_id": appID, "version": agent.Version}); err != nil {
 		return control.Agent{}, err
@@ -292,110 +313,91 @@ func (s *Store) AuthorizeAgent(ctx context.Context, appID string, appSecret stri
 	return nil
 }
 
+// HeartbeatAgent records a heartbeat, then resolves the agent's policy in
+// one statement.
 func (s *Store) HeartbeatAgent(ctx context.Context, agentID string, status string, runtimeState ...*control.AgentRuntimeState) (control.Agent, error) {
-	status = strings.ToLower(strings.TrimSpace(status))
-	if status == "" {
-		status = "online"
+	status, err := control.NormalizeReportedStatus(status)
+	if err != nil {
+		return control.Agent{}, err
 	}
-	var row *sql.Row
+	var stateJSON sql.NullString
 	if len(runtimeState) > 0 && runtimeState[0] != nil {
-		stateJSON, err := json.Marshal(runtimeState[0])
+		encoded, err := json.Marshal(runtimeState[0])
 		if err != nil {
 			return control.Agent{}, err
 		}
-		row = s.db.QueryRowContext(ctx, `
-			UPDATE agents
-			SET status = $2,
-				last_seen_at = $3,
-				updated_at = $3,
-				labels = COALESCE(labels, '{}'::jsonb) || jsonb_build_object('runtime_state', $4::jsonb)
-			WHERE id = $1
-			RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
-				COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
-		`, agentID, status, s.now().UTC(), string(stateJSON))
-	} else {
-		row = s.db.QueryRowContext(ctx, `
-			UPDATE agents
-			SET status = $2, last_seen_at = $3, updated_at = $3
-			WHERE id = $1
-			RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
-				COALESCE(policy_id, ''), COALESCE(policy_version, 0), ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
-		`, agentID, status, s.now().UTC())
+		stateJSON = sql.NullString{String: string(encoded), Valid: true}
 	}
-	agent, err := scanAgent(row)
+	agent, err := scanAgent(s.db.QueryRowContext(ctx, `
+		UPDATE agents
+		SET status = $2,
+			last_seen_at = $3,
+			updated_at = $3,
+			labels = CASE WHEN $4::jsonb IS NULL THEN labels ELSE COALESCE(labels, '{}'::jsonb) || jsonb_build_object('runtime_state', $4::jsonb) END
+		WHERE id = $1
+		RETURNING id, application_id, environment_id, hostname, COALESCE(alias, ''), runtime, version, status, last_seen_at,
+			created_at, ignored_at, COALESCE(labels->'runtime_state', 'null'::jsonb)::text
+	`, agentID, status, s.now().UTC(), stateJSON))
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.Agent{}, control.ErrAgentNotFound
 	}
 	if err != nil {
+		return control.Agent{}, mapConstraintError(err)
+	}
+	chain, err := s.chainAssignments(ctx, s.db, agent.ApplicationID, agent.EnvironmentID)
+	if err != nil {
 		return control.Agent{}, err
 	}
-	return agent, nil
+	agent.Effective, err = chain.Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID)
+	return agent, err
 }
 
-func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.PolicyVersion, error) {
-	// cacheEpoch stays empty when the cache is absent or unreachable; nothing
-	// is written back in that case.
-	var cacheEpoch string
-	if s.agentPolicyCache != nil {
-		policy, epoch, found, err := s.agentPolicyCache.GetAgentPolicy(ctx, agentID)
-		if err == nil {
-			if found && policy.Config != nil {
-				sanitizeCachedPolicy(&policy)
-				return policy, nil
-			}
-			cacheEpoch = epoch
-		}
-	}
-	cachePolicy := func(policy control.PolicyVersion) {
-		if cacheEpoch != "" {
-			_ = s.agentPolicyCache.SetAgentPolicy(ctx, agentID, cacheEpoch, policy, time.Minute)
-		}
-	}
-	var policyID string
-	var policyVersion int
-	var applicationID string
-	var environmentID string
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT application_id, environment_id, COALESCE(policy_id, ''), COALESCE(policy_version, 0)
-		FROM agents
-		WHERE id = $1
-	`, agentID).Scan(&applicationID, &environmentID, &policyID, &policyVersion); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return control.PolicyVersion{}, control.ErrNotFound
-		}
-		return control.PolicyVersion{}, err
-	}
-	config, err := s.ResolveApplicationConfig(ctx, applicationID, environmentID)
+// GetAgentPolicy resolves the agent's policy and reads the version it
+// selects in one snapshot.
+func (s *Store) GetAgentPolicy(ctx context.Context, agentID string) (control.AgentPolicy, error) {
+	tx, err := s.db.BeginTx(ctx, readSnapshot)
 	if err != nil {
-		return control.PolicyVersion{}, err
+		return control.AgentPolicy{}, err
 	}
-	if policyID == "" || policyVersion == 0 {
-		if err := s.db.QueryRowContext(ctx, `
-			SELECT COALESCE(policy_id, ''), COALESCE(policy_version, 0)
-			FROM organizations
-			WHERE id = $1
-		`, s.organizationID).Scan(&policyID, &policyVersion); err != nil {
-			return control.PolicyVersion{}, err
-		}
-	}
-	if policyID == "" || policyVersion == 0 {
-		empty := control.PolicyVersion{Version: 0, Status: "empty", Rules: []control.Rule{}, Config: &config}
-		cachePolicy(empty)
-		return empty, nil
-	}
-	version, err := s.activePolicyVersion(ctx, policyID, policyVersion)
+	defer rollback(tx)
+	var appID, envID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT g.application_id, g.environment_id
+		FROM agents g JOIN applications a ON a.id = g.application_id
+		WHERE g.id = $1 AND a.deleted_at IS NULL
+	`, agentID).Scan(&appID, &envID)
 	if errors.Is(err, sql.ErrNoRows) {
-		empty := control.PolicyVersion{Version: 0, Status: "empty", Rules: []control.Rule{}, Config: &config}
-		cachePolicy(empty)
-		return empty, nil
+		return control.AgentPolicy{}, control.ErrAgentNotFound
 	}
-	if err == nil {
-		version.Config = &config
+	if err != nil {
+		return control.AgentPolicy{}, err
 	}
-	if err == nil {
-		cachePolicy(version)
+	chain, err := s.chainAssignments(ctx, tx, appID, envID)
+	if err != nil {
+		return control.AgentPolicy{}, err
 	}
-	return version, err
+	effective, err := chain.Resolve(agentID, appID, envID)
+	if err != nil {
+		return control.AgentPolicy{}, err
+	}
+	var document control.AgentPolicy
+	if effective != nil {
+		version, err := s.policyVersion(ctx, tx, effective.PolicyID, effective.Version)
+		if errors.Is(err, control.ErrNotFound) {
+			return control.AgentPolicy{}, control.ErrInconsistentAssignment
+		}
+		if err != nil {
+			return control.AgentPolicy{}, err
+		}
+		document = control.AgentPolicy{PolicyID: effective.PolicyID, Version: effective.Version, Rules: version.Rules, CreatedAt: version.CreatedAt, AssignedAt: effective.AssignedAt}
+	}
+	if err := tx.Commit(); err != nil {
+		return control.AgentPolicy{}, err
+	}
+	if document.Config, err = s.ResolveApplicationConfig(ctx, appID, envID); err != nil {
+		return control.AgentPolicy{}, err
+	}
+	return document, nil
 }
 
 func (s *Store) agentEnvironmentID(ctx context.Context, agentID string) (string, error) {
@@ -425,8 +427,7 @@ func scanAgent(row interface {
 		&agent.Version,
 		&agent.Status,
 		&agent.LastSeenAt,
-		&agent.PolicyID,
-		&agent.PolicyVersion,
+		&agent.RegisteredAt,
 		&ignoredAt,
 		&runtimeStateJSON,
 	)

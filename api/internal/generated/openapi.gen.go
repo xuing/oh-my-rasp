@@ -1233,10 +1233,13 @@ type AgentPolicyDocument struct {
 	CanaryPercent int                `json:"canary_percent"`
 	Config        *ApplicationConfig `json:"config,omitempty"`
 	CreatedAt     time.Time          `json:"created_at"`
-	PublishedAt   *time.Time         `json:"published_at,omitempty"`
-	Rules         []Rule             `json:"rules"`
-	Status        string             `json:"status"`
-	Version       int                `json:"version"`
+
+	// PolicyId The policy the version belongs to; absent when nothing is assigned. The daemon records it as the installed policy.
+	PolicyId    *string    `json:"policy_id,omitempty"`
+	PublishedAt *time.Time `json:"published_at,omitempty"`
+	Rules       []Rule     `json:"rules"`
+	Status      string     `json:"status"`
+	Version     int        `json:"version"`
 }
 
 // AgentPolicyStatus in_sync / drift: the daemon's reported installed policy matches / differs from the effective one. refused: the daemon could not write the policy file. unknown: no report yet. unassigned: no effective policy.
@@ -8728,6 +8731,20 @@ func (response HeartbeatAgent500JSONResponse) VisitHeartbeatAgentResponse(w http
 	return err
 }
 
+type HeartbeatAgent503JSONResponse struct{ UnavailableJSONResponse }
+
+func (response HeartbeatAgent503JSONResponse) VisitHeartbeatAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetAgentPolicyRequestObject struct {
 	AgentID AgentID `json:"agentID"`
 	Params  GetAgentPolicyParams
@@ -8812,6 +8829,20 @@ func (response GetAgentPolicy500JSONResponse) VisitGetAgentPolicyResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAgentPolicy503JSONResponse struct{ UnavailableJSONResponse }
+
+func (response GetAgentPolicy503JSONResponse) VisitGetAgentPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnavailableJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }

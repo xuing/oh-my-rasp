@@ -39,7 +39,6 @@ type Store struct {
 	agentOfflineTTL     time.Duration
 	analytics           EventAnalytics
 	sessionCache        SessionCache
-	agentPolicyCache    AgentPolicyCache
 }
 
 type queryer interface {
@@ -78,14 +77,6 @@ type SessionCache interface {
 	DeleteSession(ctx context.Context, tokenHash string) error
 }
 
-type AgentPolicyCache interface {
-	// GetAgentPolicy also returns the cache epoch it read; SetAgentPolicy must
-	// be given that epoch so a load that races an invalidation is discarded.
-	GetAgentPolicy(ctx context.Context, agentID string) (control.PolicyVersion, string, bool, error)
-	SetAgentPolicy(ctx context.Context, agentID string, epoch string, policy control.PolicyVersion, ttl time.Duration) error
-	InvalidateAgentPolicies(ctx context.Context) error
-}
-
 func NewStore(db *sql.DB, now func() time.Time) *Store {
 	if now == nil {
 		now = time.Now
@@ -122,11 +113,6 @@ func (s *Store) WithEventAnalytics(analytics EventAnalytics) *Store {
 
 func (s *Store) WithSessionCache(cache SessionCache) *Store {
 	s.sessionCache = cache
-	return s
-}
-
-func (s *Store) WithAgentPolicyCache(cache AgentPolicyCache) *Store {
-	s.agentPolicyCache = cache
 	return s
 }
 
@@ -358,13 +344,6 @@ func emptyMap(value map[string]any) map[string]any {
 	return value
 }
 
-func nullIfEmpty(value string) any {
-	if value == "" {
-		return nil
-	}
-	return value
-}
-
 const (
 	uniqueViolation     = "23505"
 	foreignKeyViolation = "23503"
@@ -378,7 +357,12 @@ var uniqueConflicts = map[string]control.ConflictError{
 	"environments_application_id_name_key":      control.ErrEnvironmentNameTaken,
 	"policies_organization_id_name_key":         control.ErrPolicyNameTaken,
 	"users_email_key":                           control.ErrUserEmailTaken,
-	"policy_versions_pkey":                      control.ErrPolicyVersionTaken,
+}
+
+// checkRefusals are the field errors of check constraints that guard a
+// request member.
+var checkRefusals = map[string]control.ValidationError{
+	"agents_status_check": control.ErrReportedStatus,
 }
 
 // mapConstraintError turns an integrity violation into the domain error the
@@ -398,6 +382,9 @@ func mapConstraintError(err error) error {
 	case foreignKeyViolation:
 		return fmt.Errorf("%w: the request refers to a record that does not exist", control.ErrInvalid)
 	case checkViolation:
+		if refusal, ok := checkRefusals[pgErr.ConstraintName]; ok {
+			return refusal
+		}
 		return fmt.Errorf("%w: the request contains a value that is not allowed", control.ErrInvalid)
 	}
 	return err

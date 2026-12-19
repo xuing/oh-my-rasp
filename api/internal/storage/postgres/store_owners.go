@@ -8,9 +8,9 @@ import (
 )
 
 // resourceOwnerQueries read the owning application of resources by primary
-// key, limited to the store's organization ($2). Environments, agents and
-// alert rules of a deleted application are gone, as in the memory store;
-// its events stay resolvable in the recycle bin.
+// key, limited to the store's organization ($2). Environments, agents,
+// policies and alert rules of a deleted application are gone, as in the
+// memory store; its events stay resolvable in the recycle bin.
 var resourceOwnerQueries = map[control.ResourceKind]string{
 	control.ResourceEnvironment: `
 		SELECT e.id, e.application_id
@@ -25,9 +25,10 @@ var resourceOwnerQueries = map[control.ResourceKind]string{
 		FROM event_ingest_outbox e JOIN applications a ON a.id = e.application_id
 		WHERE e.id = ANY($1::text[]) AND a.organization_id = $2`,
 	control.ResourcePolicy: `
-		SELECT id, COALESCE(application_id, '')
-		FROM policies
-		WHERE id = ANY($1::text[]) AND organization_id = $2`,
+		SELECT p.id, COALESCE(p.application_id, '')
+		FROM policies p LEFT JOIN applications a ON a.id = p.application_id
+		WHERE p.id = ANY($1::text[]) AND p.organization_id = $2
+			AND (p.application_id IS NULL OR a.deleted_at IS NULL)`,
 	control.ResourceAlertRule: `
 		SELECT r.id, COALESCE(r.application_id, '')
 		FROM alert_rules r LEFT JOIN applications a ON a.id = r.application_id

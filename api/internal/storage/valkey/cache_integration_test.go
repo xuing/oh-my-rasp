@@ -20,8 +20,8 @@ func TestCacheIntegrationValkeyWorkflow(t *testing.T) {
 
 	suffix := time.Now().UnixNano()
 	// `go test ./...` runs packages in parallel and the postgres integration
-	// tests share this Valkey; namespace the keys so their policy-epoch bumps
-	// cannot invalidate the entries this test writes.
+	// tests share this Valkey; namespace the keys so their writes cannot
+	// collide with the entries this test writes.
 	cache, err := New(addr, os.Getenv("OHMYRASP_VALKEY_TEST_USERNAME"), os.Getenv("OHMYRASP_VALKEY_TEST_PASSWORD"))
 	if err != nil {
 		t.Fatalf("new cache: %v", err)
@@ -63,60 +63,11 @@ func TestCacheIntegrationValkeyWorkflow(t *testing.T) {
 		t.Fatalf("expected deleted session miss, found=%v err=%v", found, err)
 	}
 
-	agentID := fmt.Sprintf("agt_cache_%d", suffix)
-	policy := control.PolicyVersion{
-		Version: 1,
-		Status:  "active",
-		Rules: []control.Rule{{
-			ID:     "rul_cache",
-			Name:   "Cache Rule",
-			Hook:   "sql",
-			Action: "block",
-		}},
-		CanaryPercent: 100,
-		CreatedAt:     time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC),
+	if err := cache.SetSessionUser(ctx, sessionHash, user, time.Minute); err != nil {
+		t.Fatalf("set session user again: %v", err)
 	}
-	_, epoch, found, err := cache.GetAgentPolicy(ctx, agentID)
-	if err != nil || found {
-		t.Fatalf("expected initial policy miss, found=%v err=%v", found, err)
-	}
-	if err := cache.SetAgentPolicy(ctx, agentID, epoch, policy, time.Minute); err != nil {
-		t.Fatalf("set policy: %v", err)
-	}
-	gotPolicy, _, found, err := cache.GetAgentPolicy(ctx, agentID)
-	if err != nil {
-		t.Fatalf("get policy: %v", err)
-	}
-	if !found || gotPolicy.Version != policy.Version || len(gotPolicy.Rules) != 1 {
-		t.Fatalf("unexpected cached policy found=%v policy=%#v", found, gotPolicy)
-	}
-	if err := other.InvalidateAgentPolicies(ctx); err != nil {
-		t.Fatalf("invalidate other namespace: %v", err)
-	}
-	if _, _, found, err := cache.GetAgentPolicy(ctx, agentID); err != nil || !found {
-		t.Fatalf("invalidation in another namespace evicted policy, found=%v err=%v", found, err)
-	}
-	if _, _, found, err := other.GetAgentPolicy(ctx, agentID); err != nil || found {
-		t.Fatalf("policy leaked into another namespace, found=%v err=%v", found, err)
-	}
-	if err := cache.InvalidateAgentPolicies(ctx); err != nil {
-		t.Fatalf("invalidate policies: %v", err)
-	}
-	_, staleEpoch, found, err := cache.GetAgentPolicy(ctx, agentID)
-	if err != nil || found {
-		t.Fatalf("expected invalidated policy miss, found=%v err=%v", found, err)
-	}
-
-	// A database load that races an invalidation must not be served: the
-	// write-back lands under the epoch observed before the load.
-	if err := cache.InvalidateAgentPolicies(ctx); err != nil {
-		t.Fatalf("invalidate during load: %v", err)
-	}
-	if err := cache.SetAgentPolicy(ctx, agentID, staleEpoch, policy, time.Minute); err != nil {
-		t.Fatalf("set stale policy: %v", err)
-	}
-	if _, _, found, err := cache.GetAgentPolicy(ctx, agentID); err != nil || found {
-		t.Fatalf("policy loaded before an invalidation was served afterwards, found=%v err=%v", found, err)
+	if _, found, err := other.GetSessionUser(ctx, sessionHash); err != nil || found {
+		t.Fatalf("a session leaked into another namespace, found=%v err=%v", found, err)
 	}
 
 	rateKey := fmt.Sprintf("rate_%d", suffix)

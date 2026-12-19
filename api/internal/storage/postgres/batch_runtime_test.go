@@ -107,9 +107,9 @@ func TestPostgresHeartbeatRuntimeStateAndUnknownAgent404(t *testing.T) {
 		if strings.Contains(lower, "update agents") && strings.Contains(lower, "jsonb_build_object('runtime_state'") {
 			capturedHeartbeatStatus = args[1].Value.(string)
 			return &sliceRows{
-				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "policy_id", "policy_version", "ignored_at", "runtime_state"},
+				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "created_at", "ignored_at", "runtime_state"},
 				rows: [][]driver.Value{{
-					"agt_1", "app_default", "env_default", "host-1", "", "java", "1.0", capturedHeartbeatStatus, now, "pol_1", int64(2), nil, args[3].Value.(string),
+					"agt_1", "app_default", "env_default", "host-1", "", "java", "1.0", capturedHeartbeatStatus, now, now, nil, args[3].Value.(string),
 				}},
 			}, nil
 		}

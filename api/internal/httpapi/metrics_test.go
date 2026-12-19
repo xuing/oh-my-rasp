@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,12 +20,12 @@ type spyMetricsStore struct {
 	delay               time.Duration
 }
 
-func (s *spyMetricsStore) ListAgents(ctx context.Context, queries ...control.AgentQuery) ([]control.Agent, error) {
+func (s *spyMetricsStore) ListAgents(ctx context.Context, query control.AgentQuery) (control.AgentPage, error) {
 	s.listAgentsCalls.Add(1)
 	if s.delay > 0 {
 		time.Sleep(s.delay)
 	}
-	return s.MemoryStore.ListAgents(ctx, queries...)
+	return s.MemoryStore.ListAgents(ctx, query)
 }
 
 func (s *spyMetricsStore) ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
@@ -185,13 +186,13 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 	// Advance another 31s: agentA is 91s old (> 90s TTL -> offline), agentB is 31s old (online).
 	advance(31 * time.Second)
 
-	agents, err := store.ListAgents(ctx)
+	agents, err := store.ListAgents(ctx, control.AgentQuery{})
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
 	statusByID := map[string]string{}
-	for _, a := range agents {
-		statusByID[a.ID] = a.Status
+	for _, a := range agents.Items {
+		statusByID[a.ID] = a.Connectivity
 	}
 	if statusByID[agentA.ID] != "offline" || statusByID[agentB.ID] != "online" {
 		t.Fatalf("expected agentA=offline agentB=online, got %#v", statusByID)
@@ -262,7 +263,10 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	if updated, err := mem.HeartbeatAgent(ctx, a1.ID, "  ONLINE  "); err != nil || updated.Status != "online" {
 		t.Fatalf("expected lowercased heartbeat status \"online\", got %q err=%v", updated.Status, err)
 	}
-	if _, err := mem.HeartbeatAgent(ctx, a2.ID, "custom_unbounded_label_999"); err != nil {
+	if _, err := mem.HeartbeatAgent(ctx, a2.ID, "custom_unbounded_label_999"); !errors.Is(err, control.ErrInvalid) {
+		t.Fatalf("a heartbeat must refuse a status outside the known set, got %v", err)
+	}
+	if _, err := mem.HeartbeatAgent(ctx, a2.ID, "disabled"); err != nil {
 		t.Fatalf("heartbeat a2: %v", err)
 	}
 
@@ -270,11 +274,11 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	body := newMetricsRecorder().render(ctx, store, clock)
 
 	if strings.Contains(body, "custom_unbounded_label_999") {
-		t.Fatalf("unknown agent status must be canonicalized to \"unknown\", got:\n%s", body)
+		t.Fatalf("a refused status reached the metrics:\n%s", body)
 	}
 	for _, want := range []string{
 		`ohmyrasp_agents_by_status{application_id="app_default",environment_id="env_default",status="online"} 1`,
-		`ohmyrasp_agents_by_status{application_id="app_default",environment_id="env_default",status="unknown"} 1`,
+		`ohmyrasp_agents_by_status{application_id="app_default",environment_id="env_default",status="disabled"} 1`,
 		"ohmyrasp_agent_cpu_overhead_percent 37.25",
 	} {
 		if !strings.Contains(body, want) {

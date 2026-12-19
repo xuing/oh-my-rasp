@@ -16,7 +16,7 @@ func TestDeclarativeRuleReachesTheAgentPolicyDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	if validated := control.ValidateRules([]control.Rule{loaded}); !validated.Valid {
-		t.Fatal(validated.Errors)
+		t.Fatal(validated.Problems)
 	}
 	response := openAPIRules([]control.Rule{loaded})[0]
 	if response.Type == nil || *response.Type != "declarative" || response.When == nil || len(*response.When) != 1 || response.OutsideRequest == nil || *response.OutsideRequest {

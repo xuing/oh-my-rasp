@@ -697,6 +697,8 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         '500':
           $ref: "#/components/responses/InternalError"
+        '503':
+          $ref: "#/components/responses/Unavailable"
   "/api/v1/agents/{agentID}/policy":
     get:
       operationId: getAgentPolicy
@@ -713,7 +715,7 @@ paths:
         schema: {type: string}
       responses:
         '200':
-          description: Active or canary policy for the Agent.
+          description: "The policy version the Agent's effective assignment selects, or `status: empty` with version 0 when nothing is assigned."
           content:
             application/json:
               schema:
@@ -726,6 +728,8 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         '500':
           $ref: "#/components/responses/InternalError"
+        '503':
+          $ref: "#/components/responses/Unavailable"
   /api/v1/policies:
     get:
       operationId: listPolicies
@@ -3460,6 +3464,7 @@ components:
       type: object
       required: [version, status, rules, canary_percent, created_at]
       properties:
+        policy_id: {type: string, description: "The policy the version belongs to; absent when nothing is assigned. The daemon records it as the installed policy."}
         version: {type: integer}
         status: {type: string}
         rules:

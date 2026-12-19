@@ -25,14 +25,20 @@ var (
 	ErrLeaseLost = errors.New("lease lost")
 )
 
-// Machine-readable reasons for FieldError.Code. Add a code when a check
-// first reports it.
+// Machine-readable reasons for FieldError.Code, a closed list the console
+// localizes.
 const (
 	FieldRequired      = "required"
 	FieldInvalidType   = "invalid_type"
 	FieldInvalidFormat = "invalid_format"
+	FieldTooShort      = "too_short"
+	FieldTooLong       = "too_long"
+	FieldOutOfRange    = "out_of_range"
 	FieldNotFound      = "not_found"
+	FieldNotAllowed    = "not_allowed"
 	FieldConflict      = "conflict"
+	FieldIncorrect     = "incorrect"
+	FieldInvalid       = "invalid"
 )
 
 // FieldError is one invalid request member. Path is a JSON pointer into the
@@ -97,5 +103,4 @@ var (
 	ErrEnvironmentNameTaken = ConflictError{Resource: "environment", Field: "/name", Message: "This application already has an environment with this name."}
 	ErrPolicyNameTaken      = ConflictError{Resource: "policy", Field: "/name", Message: "A policy with this name already exists."}
 	ErrUserEmailTaken       = ConflictError{Resource: "user", Field: "/email", Message: "A user with this email already exists."}
-	ErrPolicyVersionTaken   = ConflictError{Resource: "policy_version", Message: "Another change created a version of this policy at the same time. Try again."}
 )

@@ -38,7 +38,7 @@ func TestValidateRulesAcceptsGeneratedCatalogueAlgorithms(t *testing.T) {
 
 	validation := ValidateRules(rules)
 	if !validation.Valid {
-		t.Fatalf("expected all generated-catalogue rules to validate, got errors: %#v", validation.Errors)
+		t.Fatalf("expected all generated-catalogue rules to validate, got errors: %#v", validation.Problems)
 	}
 
 	// Cross-hook assignment must still be rejected.
@@ -46,7 +46,7 @@ func TestValidateRulesAcceptsGeneratedCatalogueAlgorithms(t *testing.T) {
 		{Name: "Wrong hook", Hook: "sql", Algorithm: "archive_traversal", Action: "block", Expression: `algorithm == "archive_traversal"`},
 		{Name: "Unknown rule", Hook: "archive", Algorithm: "archive_nonexistent", Action: "block", Expression: `algorithm == "archive_nonexistent"`},
 	})
-	if bad.Valid || len(bad.Errors) != 2 {
+	if bad.Valid || len(bad.Problems) != 2 {
 		t.Fatalf("expected 2 validation errors for mismatched/unknown algorithms, got %#v", bad)
 	}
 }
@@ -67,7 +67,7 @@ func TestLegacyJava8PolicyAndAlertRulesMatchCanonicalIDsOnRead(t *testing.T) {
 		t.Fatalf("unmarshal legacy policy JSONB: %v", err)
 	}
 	if validation := ValidateRules([]Rule{legacyRule}); !validation.Valid {
-		t.Fatalf("stored legacy java8_* policy must stay valid: %#v", validation.Errors)
+		t.Fatalf("stored legacy java8_* policy must stay valid: %#v", validation.Problems)
 	}
 
 	canonicalEvent := SecurityEvent{

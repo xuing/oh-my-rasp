@@ -14,7 +14,6 @@ import (
 func (s *Store) ListApplications(ctx context.Context) ([]control.Application, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT a.id, a.name, a.description, a.created_at,
-			COALESCE(a.policy_id, ''), COALESCE(a.policy_version, 0),
 			COALESCE(json_agg(e.id ORDER BY e.name) FILTER (WHERE e.id IS NOT NULL), '[]')::text
 		FROM applications a
 		LEFT JOIN environments e ON e.application_id = a.id
@@ -30,7 +29,7 @@ func (s *Store) ListApplications(ctx context.Context) ([]control.Application, er
 	for rows.Next() {
 		var app control.Application
 		var envIDs string
-		if err := rows.Scan(&app.ID, &app.Name, &app.Description, &app.CreatedAt, &app.PolicyID, &app.PolicyVersion, &envIDs); err != nil {
+		if err := rows.Scan(&app.ID, &app.Name, &app.Description, &app.CreatedAt, &envIDs); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(envIDs), &app.EnvironmentIDs); err != nil {
@@ -99,19 +98,17 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, app
 			UPDATE applications
 			SET secret_hash = $1, secret_preview = $2, updated_at = $3
 			WHERE id = $4 AND organization_id = $5 AND deleted_at IS NULL
-			RETURNING id, name, description, created_at,
-				COALESCE(policy_id, '') AS policy_id,
-				COALESCE(policy_version, 0) AS policy_version
+			RETURNING id, name, description, created_at
 		)
-		SELECT u.id, u.name, u.description, u.created_at, u.policy_id, u.policy_version,
+		SELECT u.id, u.name, u.description, u.created_at,
 			COALESCE(json_agg(e.id ORDER BY e.name) FILTER (WHERE e.id IS NOT NULL), '[]')::text
 		FROM updated u
 		LEFT JOIN environments e ON e.application_id = u.id
-		GROUP BY u.id, u.name, u.description, u.created_at, u.policy_id, u.policy_version
+		GROUP BY u.id, u.name, u.description, u.created_at
 	`, hashSecret(secret), secretPreview(secret), now, appID, s.organizationID)
 	var app control.Application
 	var envIDs string
-	if err := row.Scan(&app.ID, &app.Name, &app.Description, &app.CreatedAt, &app.PolicyID, &app.PolicyVersion, &envIDs); err != nil {
+	if err := row.Scan(&app.ID, &app.Name, &app.Description, &app.CreatedAt, &envIDs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.Application{}, control.ErrNotFound
 		}

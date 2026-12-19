@@ -16,10 +16,8 @@ const (
 )
 
 type Organization struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	PolicyID      string `json:"policy_id,omitempty"`
-	PolicyVersion int    `json:"policy_version,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type User struct {
@@ -52,8 +50,6 @@ type Application struct {
 	Description    string    `json:"description"`
 	Secret         string    `json:"secret,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
-	PolicyID       string    `json:"policy_id,omitempty"`
-	PolicyVersion  int       `json:"policy_version,omitempty"`
 	EnvironmentIDs []string  `json:"environment_ids"`
 }
 
@@ -63,8 +59,6 @@ type Environment struct {
 	Name          string    `json:"name"`
 	Kind          string    `json:"kind"`
 	CreatedAt     time.Time `json:"created_at"`
-	PolicyID      string    `json:"policy_id,omitempty"`
-	PolicyVersion int       `json:"policy_version,omitempty"`
 }
 
 type AgentRuntimeState struct {
@@ -100,6 +94,8 @@ func (s *AgentRuntimeState) Clone() *AgentRuntimeState {
 	return &cp
 }
 
+// Agent is an agent as stored. Status is what the daemon last reported;
+// Effective is what its assignments make it run, nil for nothing.
 type Agent struct {
 	ID            string             `json:"id"`
 	ApplicationID string             `json:"application_id"`
@@ -110,16 +106,10 @@ type Agent struct {
 	Version       string             `json:"version"`
 	Status        string             `json:"status"`
 	LastSeenAt    time.Time          `json:"last_seen_at"`
-	PolicyID      string             `json:"policy_id,omitempty"`
-	PolicyVersion int                `json:"policy_version,omitempty"`
+	RegisteredAt  time.Time          `json:"registered_at"`
 	IgnoredAt     time.Time          `json:"ignored_at,omitempty"`
 	RuntimeState  *AgentRuntimeState `json:"runtime_state,omitempty"`
-}
-
-type AgentQuery struct {
-	tenancy.Scope `json:"-"`
-	ApplicationID string `json:"application_id,omitempty"`
-	EnvironmentID string `json:"environment_id,omitempty"`
+	Effective     *EffectivePolicy   `json:"-"`
 }
 
 type AgentBatchOperationReport struct {
@@ -140,33 +130,6 @@ type Rule struct {
 	Expression     string                  `json:"expression"`
 	Tags           []string                `json:"tags"`
 	Description    string                  `json:"description"`
-}
-
-type PolicySet struct {
-	ApplicationID string          `json:"application_id,omitempty"`
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Description   string          `json:"description"`
-	CreatedAt     time.Time       `json:"created_at"`
-	Active        *PolicyVersion  `json:"active,omitempty"`
-	Versions      []PolicyVersion `json:"versions"`
-}
-
-type PolicyVersion struct {
-	Version       int                `json:"version"`
-	Status        string             `json:"status"`
-	Rules         []Rule             `json:"rules"`
-	CanaryPercent int                `json:"canary_percent"`
-	CreatedAt     time.Time          `json:"created_at"`
-	PublishedAt   time.Time          `json:"published_at,omitempty"`
-	Config        *ApplicationConfig `json:"config,omitempty"`
-}
-
-type PolicyRollout struct {
-	Version       int    `json:"version"`
-	CanaryPercent int    `json:"canary_percent"`
-	ApplicationID string `json:"application_id,omitempty"`
-	EnvironmentID string `json:"environment_id,omitempty"`
 }
 
 type PolicyAlgorithm struct {
@@ -503,11 +466,6 @@ type PolicyPerformance struct {
 	CPUOverheadPCT   float64 `json:"cpu_overhead_pct"`
 	HookLatencyP95US int     `json:"hook_latency_p95_us"`
 	RuleEvalP95US    int     `json:"rule_eval_p95_us"`
-}
-
-type RuleValidation struct {
-	Valid  bool     `json:"valid"`
-	Errors []string `json:"errors"`
 }
 
 type RuleTestResult struct {

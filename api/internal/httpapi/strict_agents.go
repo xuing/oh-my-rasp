@@ -63,7 +63,7 @@ func (s *strictServer) HeartbeatAgent(ctx context.Context, request generated.Hea
 
 func (s *strictServer) GetAgentPolicy(ctx context.Context, request generated.GetAgentPolicyRequestObject) (generated.GetAgentPolicyResponseObject, error) {
 	started := time.Now()
-	var policy control.PolicyVersion
+	var policy control.AgentPolicy
 	err := s.authorizeAgent(ctx, request.Params.XOhMyRaspAppID, request.Params.XOhMyRaspAppSecret, "", request.AgentID)
 	if err == nil {
 		policy, err = s.server.store.GetAgentPolicy(ctx, request.AgentID)
@@ -305,14 +305,13 @@ func (s *strictServer) IngestBaselineFinding(ctx context.Context, request genera
 	return generated.IngestBaselineFinding202JSONResponse(openAPIReportedBaselineFinding(finding)), nil
 }
 
+// openAPIAgentEnrollment answers registration and heartbeat with the policy
+// version the agent's effective assignment selects.
 func openAPIAgentEnrollment(agent control.Agent) generated.AgentEnrollment {
 	var policyID *string
-	if agent.PolicyID != "" {
-		policyID = &agent.PolicyID
-	}
 	var policyVersion *int
-	if agent.PolicyVersion != 0 {
-		policyVersion = &agent.PolicyVersion
+	if agent.Effective != nil {
+		policyID, policyVersion = &agent.Effective.PolicyID, &agent.Effective.Version
 	}
 	var alias *string
 	if agent.Alias != "" {
@@ -407,27 +406,6 @@ func openAPIAgentRuntimeState(state *control.AgentRuntimeState) *generated.Agent
 		out.DaemonVersion = &v
 	}
 	return out
-}
-
-func openAPIAgentPolicyDocument(version control.PolicyVersion) generated.AgentPolicyDocument {
-	var publishedAt *time.Time
-	if !version.PublishedAt.IsZero() {
-		publishedAt = &version.PublishedAt
-	}
-	var config *generated.ApplicationConfig
-	if version.Config != nil {
-		converted := openAPIApplicationConfig(*version.Config)
-		config = &converted
-	}
-	return generated.AgentPolicyDocument{
-		Version:       version.Version,
-		Status:        version.Status,
-		Rules:         openAPIRules(version.Rules),
-		CanaryPercent: version.CanaryPercent,
-		CreatedAt:     version.CreatedAt,
-		PublishedAt:   publishedAt,
-		Config:        config,
-	}
 }
 
 func openAPIRules(rules []control.Rule) []generated.Rule {

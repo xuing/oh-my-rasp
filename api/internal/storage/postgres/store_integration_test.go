@@ -47,7 +47,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		// Isolate from the valkey package's integration test, which runs
 		// concurrently under `go test ./...` against the same server.
 		cache.WithKeyNamespace(fmt.Sprintf("test:postgres:%d", time.Now().UnixNano()))
-		store.WithSessionCache(cache).WithAgentPolicyCache(cache)
+		store.WithSessionCache(cache)
 	}
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -148,71 +148,60 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	policy, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: fmt.Sprintf("Default Web Protection %d", suffix)})
+	policy, err := store.CreatePolicy(ctx, admin.ID, control.PolicyDraft{
+		Name: fmt.Sprintf("Default Web Protection %d", suffix),
+		Rules: []control.Rule{{
+			Name:       "Block SQL user input",
+			Hook:       "sql",
+			Algorithm:  "sql_userinput",
+			Action:     "block",
+			Severity:   "high",
+			Expression: "' OR '1'='1",
+		}},
+	})
 	if err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
-	policy, err = store.AddPolicyVersion(ctx, admin.ID, policy.ID, []control.Rule{{
-		Name:       "Block SQL user input",
-		Hook:       "sql",
-		Algorithm:  "sql_userinput",
-		Action:     "block",
-		Severity:   "high",
-		Expression: "' OR '1'='1",
-	}})
-	if err != nil {
-		t.Fatalf("add policy v1: %v", err)
+	if policy.LatestVersion != 1 || len(policy.Versions) != 1 {
+		t.Fatalf("expected the policy to start at version 1, got %#v", policy)
 	}
-	policy, err = store.UpdatePolicyVersionRules(ctx, admin.ID, policy.ID, 1, []control.Rule{{
-		Name:        "Block SQL user input edited",
-		Hook:        "sql",
-		Algorithm:   "sql_userinput",
-		Action:      "block",
-		Severity:    "high",
-		Expression:  "' OR '1'='1",
-		Description: "Edited before rollout",
-	}})
-	if err != nil {
-		t.Fatalf("update policy v1 draft: %v", err)
+	v1, err := store.GetPolicyVersion(ctx, policy.ID, 1)
+	if err != nil || len(v1.Rules) != 1 || v1.Rules[0].ID == "" {
+		t.Fatalf("expected v1 with a minted rule id, got %#v err=%v", v1, err)
 	}
-	if len(policy.Versions) != 1 || len(policy.Versions[0].Rules) != 1 || policy.Versions[0].Rules[0].Name != "Block SQL user input edited" || policy.Versions[0].Rules[0].ID == "" {
-		t.Fatalf("expected updated draft rule with generated id, got %#v", policy.Versions)
-	}
-	policy, err = store.AddPolicyVersion(ctx, admin.ID, policy.ID, []control.Rule{{
+	v2, created, err := store.CreatePolicyVersion(ctx, admin.ID, policy.ID, []control.Rule{{
 		Name:       "Log command execution",
 		Hook:       "command",
 		Algorithm:  "command_userinput",
 		Action:     "log",
 		Severity:   "medium",
 		Expression: "sh",
-	}})
-	if err != nil {
-		t.Fatalf("add policy v2: %v", err)
+	}}, "")
+	if err != nil || !created || v2.Version != 2 {
+		t.Fatalf("add policy v2: version=%d created=%v err=%v", v2.Version, created, err)
 	}
-	if len(policy.Versions) != 2 {
-		t.Fatalf("expected two policy versions, got %#v", policy)
+	if again, created, err := store.CreatePolicyVersion(ctx, admin.ID, policy.ID, v1.Rules, ""); err != nil || created || again.Version != 1 {
+		t.Fatalf("resubmitting v1's rules must answer v1, got version=%d created=%v err=%v", again.Version, created, err)
 	}
-	policy, err = store.RolloutPolicy(ctx, admin.ID, policy.ID, control.PolicyRollout{Version: 1, CanaryPercent: 25})
-	if err != nil {
-		t.Fatalf("rollout: %v", err)
-	}
-	if policy.Active == nil || policy.Active.Version != 1 || policy.Active.CanaryPercent != 25 {
-		t.Fatalf("unexpected rollout active policy: %#v", policy.Active)
-	}
-	if _, err := store.UpdatePolicyVersionRules(ctx, admin.ID, policy.ID, 1, []control.Rule{{
-		Name:       "Mutate active policy",
-		Hook:       "sql",
-		Action:     "block",
-		Expression: "select",
-	}}); !errors.Is(err, control.ErrInvalid) {
-		t.Fatalf("expected active policy edit to be invalid, got %v", err)
-	}
-	policies, err := store.ListPolicies(ctx)
+	policies, err := store.ListPolicies(ctx, control.PolicyQuery{})
 	if err != nil {
 		t.Fatalf("list policies: %v", err)
 	}
 	if !containsPolicy(policies, policy.ID) {
 		t.Fatalf("expected persisted policy %s in %#v", policy.ID, policies)
+	}
+	appScope := control.PolicyScope{Kind: control.ScopeApplication, ApplicationID: app.ID}
+	assign := func(draft control.AssignmentDraft) (control.PolicyAssignment, error) {
+		draft.Scope = appScope
+		current, err := store.ListPolicyAssignments(ctx, control.AssignmentQuery{})
+		if err != nil {
+			t.Fatalf("list assignments: %v", err)
+		}
+		return store.ChangePolicyAssignment(ctx, admin.ID, draft, current.Revision)
+	}
+	first, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: policy.ID, Version: 1})
+	if err != nil {
+		t.Fatalf("assign v1: %v", err)
 	}
 
 	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{
@@ -231,56 +220,25 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if agent.Status != "online" {
 		t.Fatalf("expected online heartbeat, got %#v", agent)
 	}
-	pulled, err := store.GetAgentPolicy(ctx, agent.ID)
-	if err != nil {
-		t.Fatalf("pull policy: %v", err)
-	}
-	if pulled.Version != 1 {
-		t.Fatalf("expected policy v1, got %#v", pulled)
-	}
-	if cache != nil {
-		cached, _, found, err := cache.GetAgentPolicy(ctx, agent.ID)
-		if err != nil || !found || cached.Version != 1 {
-			t.Fatalf("expected valkey policy cache hit, found=%v policy=%#v err=%v", found, cached, err)
+	pull := func(want int) {
+		t.Helper()
+		pulled, err := store.GetAgentPolicy(ctx, agent.ID)
+		if err != nil {
+			t.Fatalf("pull policy: %v", err)
+		}
+		if pulled.PolicyID != policy.ID || pulled.Version != want {
+			t.Fatalf("expected %s v%d, got %s v%d", policy.ID, want, pulled.PolicyID, pulled.Version)
 		}
 	}
-	policy, err = store.RolloutPolicy(ctx, admin.ID, policy.ID, control.PolicyRollout{Version: 2, CanaryPercent: 100})
-	if err != nil {
-		t.Fatalf("rollout v2: %v", err)
+	pull(1)
+	if _, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: policy.ID, Version: 2}); err != nil {
+		t.Fatalf("assign v2: %v", err)
 	}
-	pulled, err = store.GetAgentPolicy(ctx, agent.ID)
-	if err != nil {
-		t.Fatalf("pull policy v2: %v", err)
+	pull(2)
+	if _, err := assign(control.AssignmentDraft{Action: control.RestoreAssignment, AssignmentID: first.ID}); err != nil {
+		t.Fatalf("restore v1: %v", err)
 	}
-	if pulled.Version != 2 {
-		t.Fatalf("expected policy v2 before rollback, got %#v", pulled)
-	}
-	if cache != nil {
-		cached, _, found, err := cache.GetAgentPolicy(ctx, agent.ID)
-		if err != nil || !found || cached.Version != 2 {
-			t.Fatalf("expected valkey policy cache hit for v2, found=%v policy=%#v err=%v", found, cached, err)
-		}
-	}
-	policy, err = store.RollbackPolicy(ctx, admin.ID, policy.ID)
-	if err != nil {
-		t.Fatalf("rollback policy: %v", err)
-	}
-	if policy.Active == nil || policy.Active.Version != 1 || policy.Active.CanaryPercent != 100 {
-		t.Fatalf("expected rollback active policy v1, got %#v", policy.Active)
-	}
-	pulled, err = store.GetAgentPolicy(ctx, agent.ID)
-	if err != nil {
-		t.Fatalf("pull policy after rollback: %v", err)
-	}
-	if pulled.Version != 1 {
-		t.Fatalf("expected policy v1 after rollback, got %#v", pulled)
-	}
-	if cache != nil {
-		cached, _, found, err := cache.GetAgentPolicy(ctx, agent.ID)
-		if err != nil || !found || cached.Version != 1 {
-			t.Fatalf("expected valkey policy cache refresh after rollback, found=%v policy=%#v err=%v", found, cached, err)
-		}
-	}
+	pull(1)
 
 	criticalAttackRule, err := store.CreateAlertRule(ctx, admin.ID, control.AlertRule{
 		ApplicationID: app.ID,
@@ -300,7 +258,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		EnvironmentID: env.ID,
 		AgentID:       agent.ID,
 		PolicyID:      policy.ID,
-		PolicyVersion: pulled.Version,
+		PolicyVersion: 1,
 		Hook:          "sql",
 		Algorithm:     "sql_userinput",
 		Severity:      "critical",
@@ -627,7 +585,7 @@ func containsUser(users []control.User, userID string) bool {
 	return false
 }
 
-func containsPolicy(policies []control.PolicySet, policyID string) bool {
+func containsPolicy(policies []control.PolicySummary, policyID string) bool {
 	for _, policy := range policies {
 		if policy.ID == policyID {
 			return true
@@ -679,126 +637,4 @@ func containsAlertDelivery(deliveries []control.AlertDelivery, ruleID string) bo
 		}
 	}
 	return false
-}
-
-func TestStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open postgres: %v", err)
-	}
-	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("ping postgres: %v", err)
-	}
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
-
-	now := func() time.Time { return time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC) }
-	store := NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin")
-	if err := store.EnsureSeedData(ctx); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	_, admin, err := store.Login(ctx, "admin@ohmyrasp.local", "postgres-test-admin-password")
-	if err != nil {
-		t.Fatalf("login admin: %v", err)
-	}
-
-	appA, err := store.CreateApplication(ctx, admin.ID, control.Application{Name: fmt.Sprintf("Rollback Scope A %d", time.Now().UnixNano())})
-	if err != nil {
-		t.Fatalf("create app A: %v", err)
-	}
-	appB, err := store.CreateApplication(ctx, admin.ID, control.Application{Name: fmt.Sprintf("Rollback Scope B %d", time.Now().UnixNano())})
-	if err != nil {
-		t.Fatalf("create app B: %v", err)
-	}
-	envA, err := store.CreateEnvironment(ctx, admin.ID, appA.ID, control.Environment{Name: "prod-a", Kind: "production"})
-	if err != nil {
-		t.Fatalf("create env A: %v", err)
-	}
-	envB, err := store.CreateEnvironment(ctx, admin.ID, appB.ID, control.Environment{Name: "prod-b", Kind: "production"})
-	if err != nil {
-		t.Fatalf("create env B: %v", err)
-	}
-
-	sqlRule := []control.Rule{{
-		Name:       "SQL",
-		Hook:       "sql",
-		Algorithm:  "sql_userinput",
-		Action:     "block",
-		Severity:   "high",
-		Expression: `algorithm == "sql_userinput"`,
-	}}
-
-	policyA, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: fmt.Sprintf("Rollback Scope Policy A %d", time.Now().UnixNano())})
-	if err != nil {
-		t.Fatalf("create policy A: %v", err)
-	}
-	policyA, err = store.AddPolicyVersion(ctx, admin.ID, policyA.ID, sqlRule)
-	if err != nil {
-		t.Fatalf("add policy A v1: %v", err)
-	}
-	policyA, err = store.AddPolicyVersion(ctx, admin.ID, policyA.ID, sqlRule)
-	if err != nil {
-		t.Fatalf("add policy A v2: %v", err)
-	}
-	if _, err := store.RolloutPolicy(ctx, admin.ID, policyA.ID, control.PolicyRollout{Version: 2, CanaryPercent: 100, ApplicationID: appA.ID}); err != nil {
-		t.Fatalf("rollout policy A v2: %v", err)
-	}
-
-	policyB, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: fmt.Sprintf("Rollback Scope Policy B %d", time.Now().UnixNano())})
-	if err != nil {
-		t.Fatalf("create policy B: %v", err)
-	}
-	policyB, err = store.AddPolicyVersion(ctx, admin.ID, policyB.ID, sqlRule)
-	if err != nil {
-		t.Fatalf("add policy B v1: %v", err)
-	}
-	if _, err := store.RolloutPolicy(ctx, admin.ID, policyB.ID, control.PolicyRollout{Version: 1, CanaryPercent: 100, ApplicationID: appB.ID}); err != nil {
-		t.Fatalf("rollout policy B v1: %v", err)
-	}
-
-	agentA, err := store.RegisterAgent(ctx, appA.ID, appA.Secret, control.Agent{EnvironmentID: envA.ID, Hostname: "rollback-a", Runtime: "java", Version: "1.0.0"})
-	if err != nil {
-		t.Fatalf("register agent A: %v", err)
-	}
-	agentB, err := store.RegisterAgent(ctx, appB.ID, appB.Secret, control.Agent{EnvironmentID: envB.ID, Hostname: "rollback-b", Runtime: "java", Version: "1.0.0"})
-	if err != nil {
-		t.Fatalf("register agent B: %v", err)
-	}
-
-	if _, err := store.RollbackPolicy(ctx, admin.ID, policyA.ID); err != nil {
-		t.Fatalf("rollback policy A: %v", err)
-	}
-
-	agents, err := store.ListAgents(ctx)
-	if err != nil {
-		t.Fatalf("list agents: %v", err)
-	}
-	byID := map[string]control.Agent{}
-	for _, agent := range agents {
-		byID[agent.ID] = agent
-	}
-	gotA, ok := byID[agentA.ID]
-	if !ok {
-		t.Fatalf("agent A not found in %#v", agents)
-	}
-	if gotA.PolicyID != policyA.ID || gotA.PolicyVersion != 1 {
-		t.Fatalf("expected agent A on policy A v1, got policy=%s v%d", gotA.PolicyID, gotA.PolicyVersion)
-	}
-
-	gotB, ok := byID[agentB.ID]
-	if !ok {
-		t.Fatalf("agent B not found in %#v", agents)
-	}
-	if gotB.PolicyID != policyB.ID || gotB.PolicyVersion != 1 {
-		t.Fatalf("expected agent B untouched on policy B v1, got policy=%s v%d", gotB.PolicyID, gotB.PolicyVersion)
-	}
 }

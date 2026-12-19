@@ -151,9 +151,6 @@ func (s *Store) UpsertApplicationSetting(ctx context.Context, actorID string, se
 	if err := tx.Commit(); err != nil {
 		return control.ApplicationSetting{}, err
 	}
-	if s.agentPolicyCache != nil {
-		_ = s.agentPolicyCache.InvalidateAgentPolicies(ctx)
-	}
 	return updated, nil
 }
 

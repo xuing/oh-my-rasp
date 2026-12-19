@@ -258,14 +258,17 @@ func TestPostgresDerivedOfflineAndFreshnessSQL(t *testing.T) {
 
 	capturedLeaseDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
 		lower := strings.ToLower(query)
-		if strings.Contains(lower, "from agents") && strings.Contains(lower, "order by last_seen_at desc") {
+		if strings.Contains(lower, "from agents g") {
 			return &sliceRows{
-				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "policy_id", "policy_version", "ignored_at", "runtime_state"},
+				cols: []string{"id", "application_id", "environment_id", "hostname", "alias", "runtime", "version", "status", "last_seen_at", "created_at", "ignored_at", "runtime_state"},
 				rows: [][]driver.Value{
-					{"agt_fresh", "app_default", "env_default", "h1", "", "java", "1.0", "online", now.Add(-30 * time.Second), "", int64(0), nil, "null"},
-					{"agt_stale", "app_default", "env_default", "h2", "", "java", "1.0", "online", now.Add(-120 * time.Second), "", int64(0), nil, "null"},
+					{"agt_fresh", "app_default", "env_default", "h1", "", "java", "1.0", "online", now.Add(-30 * time.Second), now, nil, "null"},
+					{"agt_stale", "app_default", "env_default", "h2", "", "java", "1.0", "online", now.Add(-120 * time.Second), now, nil, "null"},
 				},
 			}, nil
+		}
+		if strings.Contains(lower, "from system_settings") || strings.Contains(lower, "from policy_assignments") {
+			return &sliceRows{cols: []string{"value"}}, nil
 		}
 		if strings.Contains(lower, "max(occurred_at)") {
 			return &sliceRows{
@@ -278,12 +281,12 @@ func TestPostgresDerivedOfflineAndFreshnessSQL(t *testing.T) {
 
 	store := NewStore(db, func() time.Time { return now }).WithAgentOfflineTTL(90 * time.Second)
 
-	agents, err := store.ListAgents(context.Background())
+	agents, err := store.ListAgents(context.Background(), control.AgentQuery{})
 	if err != nil {
 		t.Fatalf("ListAgents: %v", err)
 	}
-	if len(agents) != 2 || agents[0].Status != "online" || agents[1].Status != "offline" {
-		t.Fatalf("expected agt_fresh=online agt_stale=offline, got %+v", agents)
+	if len(agents.Items) != 2 || agents.Items[0].ID != "agt_fresh" || agents.Items[0].Connectivity != control.AgentOnline || agents.Items[1].Connectivity != control.AgentOffline {
+		t.Fatalf("expected agt_fresh online and agt_stale offline, got %+v", agents.Items)
 	}
 
 	freshness, err := store.EventFreshness(context.Background())

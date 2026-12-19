@@ -27,10 +27,10 @@ func TestMapConstraintErrorReportsDomainErrorsWithoutDriverText(t *testing.T) {
 		{"environment name", violation("23505", "environments_application_id_name_key", "environments"), control.ErrEnvironmentNameTaken, control.ErrEnvironmentNameTaken.Message},
 		{"policy name", violation("23505", "policies_organization_id_name_key", "policies"), control.ErrPolicyNameTaken, control.ErrPolicyNameTaken.Message},
 		{"user email", violation("23505", "users_email_key", "users"), control.ErrUserEmailTaken, control.ErrUserEmailTaken.Message},
-		{"concurrent policy version", violation("23505", "policy_versions_pkey", "policy_versions"), control.ErrPolicyVersionTaken, control.ErrPolicyVersionTaken.Message},
 		{"other unique constraint", violation("23505", "dependency_inventory_pkey", "dependency_inventory"), control.ConflictError{Resource: "dependency_inventory", Message: "This record already exists."}, "This record already exists."},
 		{"foreign key", violation("23503", "agents_environment_id_fkey", "agents"), control.ErrInvalid, "invalid: the request refers to a record that does not exist"},
 		{"check constraint", violation("23514", "events_severity_check", "events"), control.ErrInvalid, "invalid: the request contains a value that is not allowed"},
+		{"agent status", violation("23514", "agents_status_check", "agents"), control.ErrInvalid, control.ErrReportedStatus.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := mapConstraintError(tc.err)
@@ -49,6 +49,11 @@ func TestMapConstraintErrorReportsDomainErrorsWithoutDriverText(t *testing.T) {
 				t.Fatalf("driver text leaked: %q", got.Error())
 			}
 		})
+	}
+
+	var status control.ValidationError
+	if !errors.As(mapConstraintError(violation("23514", "agents_status_check", "agents")), &status) || len(status.Fields) != 1 || status.Fields[0].Path != "/status" {
+		t.Fatalf("a refused agent status must name /status, got %#v", status)
 	}
 
 	other := &pgconn.PgError{Code: "40001", Message: "could not serialize access"}

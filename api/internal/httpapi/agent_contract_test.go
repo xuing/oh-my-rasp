@@ -42,7 +42,7 @@ func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 		Name: "Block SQL user input", Hook: "sql", Algorithm: "sql_userinput",
 		Action: "block", Severity: "high", Expression: `algorithm == "sql_userinput"`,
 	}})
-	client.rollout(t, policyID, control.PolicyRollout{Version: 1, CanaryPercent: 100, ApplicationID: "app_default"})
+	client.assign(t, applicationScope("app_default"), policyID, 1)
 	assertAgentGolden(t, "policy_active", client.raw(t, http.MethodGet, agentPath+"/policy", "", app, nil))
 
 	batch := func(events ...map[string]any) *httptest.ResponseRecorder {
@@ -104,7 +104,7 @@ func TestAgentContractAssignedAgentResponsesMatchGoldenFiles(t *testing.T) {
 		Action: "block", Severity: "high", Expression: `algorithm == "sql_userinput"`,
 	}})
 	const assignedVersion = 1
-	client.rollout(t, policyID, control.PolicyRollout{Version: assignedVersion, CanaryPercent: 100, ApplicationID: "app_default"})
+	client.assign(t, applicationScope("app_default"), policyID, assignedVersion)
 
 	register := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
 		"environment_id": "env_default", "hostname": "checkout-1", "runtime": "java", "version": "1.4.0",
