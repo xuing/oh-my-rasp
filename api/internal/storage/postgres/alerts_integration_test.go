@@ -100,12 +100,12 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 			exec(`INSERT INTO alert_deliveries (id, organization_id, application_id, alert_rule_id, alert_rule_name, event_id, event_type, severity, target, created_at) VALUES ($1, 'org_default', 'app_a', $2, $2, $1, 'attack', 'high', $3, '2026-01-01T00:00:00Z')`, id, rule.id, rule.target)
 			switch kind {
 			case "delivered":
-				exec(`UPDATE alert_deliveries SET status = 'delivered', attempts = 1, attempt_count = 1, delivered_at = '2026-01-02T00:00:00Z' WHERE id = $1`, id)
+				exec(`UPDATE alert_deliveries SET status = 'delivered', attempts = 1, attempt_count = 1, delivered_at = '2026-01-02T03:04:05.678901Z' WHERE id = $1`, id)
 			case "failed":
-				exec(`UPDATE alert_deliveries SET status = 'failed', attempts = 5, attempt_count = 5, last_error = 'webhook returned HTTP 500' WHERE id = $1`, id)
+				exec(`UPDATE alert_deliveries SET status = 'failed', attempts = 5, attempt_count = 4, last_error = 'webhook returned HTTP 500' WHERE id = $1`, id)
 			case "held":
-				exec(`UPDATE alert_deliveries SET attempts = 1, attempt_count = 1, last_error = 'earlier failure', claimed_by = 'old-worker',
-					lease_until = '2030-01-01T00:00:00Z', next_attempt_at = '2030-01-01T00:05:00Z' WHERE id = $1`, id)
+				exec(`UPDATE alert_deliveries SET attempts = 1, attempt_count = 2, last_error = 'earlier failure', claimed_by = 'old-worker',
+					lease_until = '2030-01-01T00:00:07.123456Z', next_attempt_at = '2030-01-01T00:05:09.654321Z' WHERE id = $1`, id)
 			}
 		}
 	}
@@ -125,26 +125,26 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 		ended := !rule.enabled || !strings.HasPrefix(rule.target, "https://")
 		for _, kind := range kinds {
 			row := map[string]string{
-				"delivered": "delivered 1 - - - - 2026-01-02T00:00",
-				"failed":    "failed 5 webhook-returned-HTTP-500 - - - -",
-				"fresh":     "queued 0 - - - - -",
-				"held":      "queued 1 earlier-failure old-worker 2030-01-01T00:00 2030-01-01T00:05 -",
+				"delivered": "delivered 1 1 - - - - 2026-01-02T03:04:05.678901",
+				"failed":    "failed 5 4 webhook-returned-HTTP-500 - - - -",
+				"fresh":     "queued 0 0 - - - - -",
+				"held":      "queued 1 2 earlier-failure old-worker 2030-01-01T00:00:07.123456 2030-01-01T00:05:09.654321 -",
 			}[kind]
 			if ended && kind == "fresh" {
-				row = "cancelled 0 - - - - -"
+				row = "cancelled 0 0 - - - - -"
 			}
 			if ended && kind == "held" {
-				row = "cancelled 1 earlier-failure - - - -"
+				row = "cancelled 1 2 earlier-failure - - - -"
 			}
 			want = append(want, rule.id+"_"+kind+" "+row+" - "+rule.target+" activation=1 owner=unknown")
 		}
 	}
 	got := queryLines(t, db, `
-		SELECT id, status, attempts, COALESCE(NULLIF(replace(last_error, ' ', '-'), ''), '-'), COALESCE(claimed_by, '-'),
-			COALESCE(to_char(lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI'), '-'),
-			COALESCE(to_char(next_attempt_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI'), '-'),
-			COALESCE(to_char(delivered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI'), '-'),
-			COALESCE(to_char(dispatching_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI'), '-'),
+		SELECT id, status, attempts, attempt_count, COALESCE(NULLIF(replace(last_error, ' ', '-'), ''), '-'), COALESCE(claimed_by, '-'),
+			COALESCE(to_char(lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
+			COALESCE(to_char(next_attempt_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
+			COALESCE(to_char(delivered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
+			COALESCE(to_char(dispatching_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
 			target, 'activation=' || rule_activation,
 			CASE WHEN ownership_known THEN 'owner=' || COALESCE(rule_application_id, 'organization') ELSE 'owner=unknown' END
 		FROM alert_deliveries ORDER BY id COLLATE "C"`)
@@ -165,10 +165,16 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 	if recordedErrors != 2*len(rules) {
 		t.Errorf("each rule's failed and held deliveries keep their errors: %d of %d", recordedErrors, 2*len(rules))
 	}
+	var moved []string
 	for _, delivery := range mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: "alr_moved"}) {
+		moved = append(moved, delivery.ID)
 		if delivery.RuleApplicationID != "" || delivery.Target != "https://hooks.example.test/org-SECRET" {
 			t.Errorf("history of a rule moved before the upgrade stays organization-wide: %s owner %q target %q", delivery.ID, delivery.RuleApplicationID, delivery.Target)
 		}
+	}
+	slices.Sort(moved)
+	if want := []string{"alr_moved_delivered", "alr_moved_failed", "alr_moved_fresh", "alr_moved_held"}; !slices.Equal(moved, want) {
+		t.Errorf("the moved rule lists all of its history: %q, want %q", moved, want)
 	}
 	if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: "app_a", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "after"}); err != nil {
 		t.Fatal(err)
