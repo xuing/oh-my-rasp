@@ -79,7 +79,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 
 修改任一格式时，请按[契约夹具 README](../java-agent/contracts/agent-daemon/README.md) 重新生成示例文件并审查 diff，另一侧的测试会自动指出还需要同步修改的地方。
 
-当云端上行不可达或关闭时，`outbox.rs` 立即将检测结果持久化到权限 `0600` 的有界分段 WAL 文件（接收这些事件的部署的状态目录 `<buffer.dir>/deployments/<key>/` 下的 `outbox/seg-*.ndjson`），附带原子确认检查点（`outbox.ack.json`）以及用于永久被拒载荷的有界 `deadletter.ndjson`，同时由独立的 HTTP 上报协程异步批量排空，不阻塞 spool 读取。即使守护进程不存在，agent 仍会继续保护 JVM 并将事件写入本地日志。
+当云端上行不可达或关闭时，`outbox.rs` 立即将检测结果持久化到权限 `0600` 的有界分段 WAL 文件（`<buffer.dir>/outbox/seg-*.ndjson`），附带原子确认检查点（`outbox.ack.json`）以及用于永久被拒载荷的有界 `deadletter.ndjson`，同时由独立的 HTTP 上报协程异步批量排空，不阻塞 spool 读取。即使守护进程不存在，agent 仍会继续保护 JVM 并将事件写入本地日志。
 
 ## 存储边界
 
