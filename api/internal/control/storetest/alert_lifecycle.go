@@ -456,8 +456,17 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 	if result.err != nil || result.processed != 1 {
 		t.Fatalf("the worker completes the one delivery it sent: %+v; claims %v, want [%v]; second target hits %d", result, recorder.claims, want, secondHits.Load())
 	}
-	if len(recorder.claims) != 1 || !slices.Equal(recorder.claims[0], want) {
+	if len(recorder.claims) != 1 || !slices.Equal(recorder.claims[0].ids(), want) {
 		t.Fatalf("one claim holds both deliveries, oldest first: got %v, want [%v]", recorder.claims, want)
+	}
+	// A lease runs from the claim, after the delivery was created, so one
+	// that lasts more than half its length past the creation is live.
+	claim := recorder.claims[0]
+	for _, delivery := range claim.claimed {
+		if delivery.ClaimedBy != claim.token || delivery.LeaseUntil == nil || !delivery.LeaseUntil.After(delivery.CreatedAt.Add(claim.leaseTTL/2)) {
+			t.Fatalf("each delivery is claimed under the worker's token %q, leased for %s: %s claimed by %q until %v, created %v",
+				claim.token, claim.leaseTTL, delivery.ID, delivery.ClaimedBy, delivery.LeaseUntil, delivery.CreatedAt)
+		}
 	}
 	if hits := secondHits.Load(); hits != 0 {
 		t.Fatalf("a cancelled delivery's target received %d requests", hits)
@@ -483,15 +492,27 @@ func newWorker(t *testing.T, store control.Store, opts httpapi.AlertDeliveryWork
 // the order the claim returned them.
 type claimRecorder struct {
 	control.Store
-	claims [][]string
+	claims []recordedClaim
+}
+
+// recordedClaim is one claim: the token and lease the worker asked for, and
+// what it got.
+type recordedClaim struct {
+	token    string
+	leaseTTL time.Duration
+	claimed  []control.AlertDelivery
+}
+
+func (c recordedClaim) ids() []string {
+	ids := make([]string, len(c.claimed))
+	for i, delivery := range c.claimed {
+		ids[i] = delivery.ID
+	}
+	return ids
 }
 
 func (r *claimRecorder) ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]control.AlertDelivery, error) {
 	claimed, err := r.Store.ClaimAlertDeliveries(ctx, workerID, limit, leaseTTL)
-	ids := make([]string, len(claimed))
-	for i, delivery := range claimed {
-		ids[i] = delivery.ID
-	}
-	r.claims = append(r.claims, ids)
+	r.claims = append(r.claims, recordedClaim{token: workerID, leaseTTL: leaseTTL, claimed: claimed})
 	return claimed, err
 }
