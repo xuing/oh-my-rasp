@@ -173,6 +173,24 @@ func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
 		t.Fatalf("expected agent credentials on console operations to be refused before any lookup, got %d lookups", n)
 	}
 
+	// Presence refuses, whatever the values: a repeated header whose first
+	// value is empty still carries application credentials.
+	for _, header := range []string{"X-OhMyRasp-App-ID", "X-OhMyRasp-App-Secret"} {
+		for _, values := range [][]string{{""}, {"", "app_default"}, {"", "dev-app-secret"}} {
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			for _, value := range values {
+				request.Header.Add(header, value)
+			}
+			rec := httptest.NewRecorder()
+			client.handler.ServeHTTP(rec, request)
+			assertErrorBody(t, rec, http.StatusUnauthorized, unauthorized)
+		}
+	}
+	if n := counter.lookups.Load(); n != 0 {
+		t.Fatalf("expected application credential headers on console operations to be refused before any lookup, got %d lookups", n)
+	}
+
 	for _, tc := range []struct {
 		method, path string
 		body         any

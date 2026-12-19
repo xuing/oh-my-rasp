@@ -399,12 +399,15 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 }
 
 // authenticateUser resolves the session token to its user. Agent credentials
-// authenticate agent operations only: a request carrying them is refused
-// before anything is looked up, whatever else it carries.
+// authenticate agent operations only: a request carrying either header, with
+// any values or none, is refused before anything is looked up, whatever else
+// it carries.
 func (s *Server) authenticateUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, hasAppID := r.Header[http.CanonicalHeaderKey(appIDHeader)]
+		_, hasAppSecret := r.Header[http.CanonicalHeaderKey(appSecretHeader)]
 		token := bearerToken(r)
-		if token == "" || r.Header.Get(appIDHeader) != "" || r.Header.Get(appSecretHeader) != "" {
+		if token == "" || hasAppID || hasAppSecret {
 			s.writeError(w, control.ErrUnauthorized)
 			return
 		}
