@@ -52,7 +52,8 @@ function FleetStatus() {
   );
 }
 
-export function Sidebar() {
+/** The navigation, in the desktop rail and in the phone drawer, which `onNavigate` closes on any choice, the current page included. */
+export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useI18n();
   const { can } = useMe();
   const { app, env } = useCurrentApp();
@@ -60,18 +61,26 @@ export function Sidebar() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="px-4 pt-4 pb-3">
-        <Link to="/" className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
+        <Link to="/" onClick={onNavigate} className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
           <Brand />
         </Link>
       </div>
       <div className="px-3 pb-3">
-        <AppSwitcher />
+        <AppSwitcher onNavigate={onNavigate} />
       </div>
       <nav aria-label={t.nav.sectionApplication} className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-3 pb-4">
         {app ? (
           <NavSection label={t.nav.sectionApplication}>
             {visiblePages(appPages, can).map(({ to, label, icon: Icon }) => (
-              <Link key={to} to={to} params={{ appId: app.id }} search={env ? { env } : {}} activeOptions={{ includeSearch: false }} className={navItem}>
+              <Link
+                key={to}
+                to={to}
+                params={{ appId: app.id }}
+                search={env ? { env } : {}}
+                activeOptions={{ includeSearch: false }}
+                onClick={onNavigate}
+                className={navItem}
+              >
                 <Icon />
                 {label(t)}
               </Link>
@@ -80,7 +89,7 @@ export function Sidebar() {
         ) : null}
         <NavSection label={t.nav.sectionOrganization}>
           {visiblePages(organizationPages, can).map(({ to, label, icon: Icon }) => (
-            <Link key={to} to={to} activeOptions={{ includeSearch: false }} className={navItem}>
+            <Link key={to} to={to} activeOptions={{ includeSearch: false }} onClick={onNavigate} className={navItem}>
               <Icon />
               {label(t)}
             </Link>
@@ -89,7 +98,7 @@ export function Sidebar() {
         {admin.length > 0 ? (
           <NavSection label={t.nav.sectionAdmin}>
             {admin.map(({ to, label, icon: Icon }) => (
-              <Link key={to} to={to} className={navItem}>
+              <Link key={to} to={to} onClick={onNavigate} className={navItem}>
                 <Icon />
                 {label(t)}
               </Link>

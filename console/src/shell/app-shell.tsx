@@ -8,6 +8,7 @@ import { useModKey } from "@/lib/use-hotkey";
 import { sessionUserId, useSession } from "@/lib/session";
 import { toast } from "@/ui/toaster";
 import { CommandMenu } from "./command-menu";
+import { NotFound } from "./route-states";
 import { SessionExpiredDialog } from "./session-expired-dialog";
 import { Sidebar } from "./sidebar";
 import { TopBar } from "./top-bar";
@@ -61,12 +62,25 @@ function useReportRefreshFailures() {
 export function AppShell() {
   return (
     <SignedIn>
-      <Shell />
+      <Shell content={<Outlet />} />
     </SignedIn>
   );
 }
 
-function Shell() {
+/**
+ * Whatever below the shell is not found (an unknown path, a page the caller may not open, an application deleted
+ * meanwhile) lands on the shell's route, whose not-found view this is: the router would otherwise show it in place of
+ * the whole shell, navigation included.
+ */
+export function AppShellNotFound() {
+  return (
+    <SignedIn>
+      <Shell content={<NotFound />} />
+    </SignedIn>
+  );
+}
+
+function Shell({ content }: { content: ReactNode }) {
   const { t } = useI18n();
   const [navOpen, setNavOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -92,14 +106,14 @@ function Shell() {
           <D.Content className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] border-r bg-surface shadow-pop data-[state=open]:animate-in data-[state=open]:slide-in-from-left lg:hidden">
             <D.Title className="sr-only">{t.nav.openMenu}</D.Title>
             <D.Description className="sr-only">{t.nav.sectionApplication}</D.Description>
-            <Sidebar />
+            <Sidebar onNavigate={() => setNavOpen(false)} />
           </D.Content>
         </D.Portal>
       </D.Root>
       <div className="flex min-w-0 flex-col">
         <TopBar onOpenNav={() => setNavOpen(true)} onOpenCommand={() => setCommandOpen(true)} />
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
-          <Outlet />
+          {content}
         </main>
       </div>
       <CommandMenu open={commandOpen} onOpenChange={setCommandOpen} />

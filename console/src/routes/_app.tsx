@@ -2,8 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { ApiError } from "@/api/errors";
 import { applicationsQuery, meQuery } from "@/api/me";
 import { endSession, sessionState } from "@/lib/session";
-import { AppShell } from "@/shell/app-shell";
-import { NotFound } from "@/shell/route-states";
+import { AppShell, AppShellNotFound } from "@/shell/app-shell";
 
 export const Route = createFileRoute("/_app")({
   beforeLoad: ({ location }) => {
@@ -25,5 +24,5 @@ export const Route = createFileRoute("/_app")({
     }
   },
   component: AppShell,
-  notFoundComponent: NotFound,
+  notFoundComponent: AppShellNotFound,
 });

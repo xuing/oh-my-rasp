@@ -19,8 +19,9 @@ type FieldProps = {
 
 /**
  * Label, control, hint and error with the ids wired once: the control gets
- * aria-describedby for the hint and error, and aria-invalid when there is an
- * error, so screen readers announce both.
+ * aria-describedby for the error and then the hint, and aria-invalid when there
+ * is an error. An error does not hide the hint: the error says what is wrong,
+ * the hint what would be right.
  */
 export function Field({ label, hint, error, aside, className, children }: FieldProps) {
   const id = useId();
@@ -36,9 +37,8 @@ export function Field({ label, hint, error, aside, className, children }: FieldP
         {aside ? <div className="text-xs text-fg-subtle">{aside}</div> : null}
       </div>
       {children({ id, "aria-describedby": describedBy, "aria-invalid": error ? true : undefined })}
-      {errorId ? (
-        <FieldProblem id={errorId} error={{ message: error }} />
-      ) : hint ? (
+      {errorId ? <FieldProblem id={errorId} error={{ message: error }} /> : null}
+      {hint ? (
         <p id={hintId} className="text-xs text-fg-subtle">
           {hint}
         </p>

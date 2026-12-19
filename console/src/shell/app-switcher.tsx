@@ -28,7 +28,7 @@ export function useSwitchApp() {
   return (app: Application) => void navigate({ to: page, params: { appId: app.id } });
 }
 
-export function AppSwitcher() {
+export function AppSwitcher({ onNavigate }: { onNavigate?: (() => void) | undefined }) {
   const { t, fmt } = useI18n();
   const apps = useApplications();
   const { can } = useMe();
@@ -38,6 +38,7 @@ export function AppSwitcher() {
   const [open, setOpen] = useState(false);
   const close = (action: () => void) => () => {
     setOpen(false);
+    onNavigate?.();
     action();
   };
 
