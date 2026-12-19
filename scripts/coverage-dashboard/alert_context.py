@@ -17,6 +17,11 @@ LABELS = {
     "war-file": "打开 WAR 文件准备写入",
     "jar-file": "打开 JAR 文件准备写入",
     "basic-auth": "HTTP 基本认证请求命中默认凭据规则",
+    "servlet-auth": "Servlet 入口命中默认凭据规则",
+    "upload-name": "检查表单上传的文件名",
+    "ftp-connect": "尝试建立 FTP 连接",
+    "webapp-write": "打开 webapp 目录下的文件准备写入",
+    "entity-url": "XML 解析器准备打开实体地址",
     "local-entity": "XML 解析器处理本地实体引用",
 }
 GIT = {
@@ -54,6 +59,12 @@ BASES = {
     "deployment_artifact": Basis(
         "writeFile_script", ("class-file", "war-file", "jar-file"), "准备写入部署文件",
         "文件位置和扩展名符合部署文件的条件。仅凭打开文件的记录无法确认写入是否完成或文件是否加载。"),
+    "source_webroot": Basis(
+        "writeFile_script", ("webapp-write",), "文件路径包含 webapp 目录",
+        "脚本文件路径中只有 webapp 目录符合规则。仅凭目录名无法确认文件能通过网站访问。"),
+    "parser_url_open": Basis(
+        "xxe_protocol", ("entity-url",), "XML 解析器准备打开实体地址",
+        "告警发生在解析器尝试打开实体地址时。记录无法说明是否已读取内容。"),
 }
 
 
@@ -91,6 +102,24 @@ def operation(event):
                     return extension + "-file"
     if rule == "request_default_credential" and hook == "request" and data.get("mechanism") == "basic":
         return "basic-auth"
+    # These events identify the operation without identifying the originating request or test.
+    if rule == "request_default_credential" and hook == "HttpServlet.service" and set(data) == {
+        "input_field", "input_value", "operand"
+    }:
+        return "servlet-auth"
+    if (rule == "fileUpload_multipart_html" and hook == "MultipartUpload.filename"
+            and set(data) in ({"filename"}, {"operand"})):
+        return "upload-name"
+    if rule == "ssrf_protocol" and hook == "FTP.connect" and set(data) == {"url"}:
+        return "ftp-connect"
+    if rule == "file_script_write" and hook == "FileOutputStream.open" and basis == "source_webroot":
+        path = data.get("path")
+        if (isinstance(path, str) and "webapp" in path.lower().replace("\\", "/").split("/")[:-1]
+                and not path.lower().endswith((".class", ".war", ".jar"))):
+            return "webapp-write"
+    if (rule == "xxe_external_entity_protocol" and hook == "XMLEntityManager.setupCurrentEntity"
+            and basis == "parser_url_open" and set(data) == {"entity", "decision_basis"}):
+        return "entity-url"
     if rule == "xxe_external_entity_protocol" and hook == "XMLEntityManager.setupCurrentEntity" and basis == "local_entity":
         return "local-entity"
     return None

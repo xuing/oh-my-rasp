@@ -24,6 +24,8 @@ BRANCHES = {
     "jmx_connector_lookup": ("backport/BackportProcessNetworkHooks.java", "classifyJndiLookup", "JmxConnectorLookup.onStack()"),
     "local_entity": ("backport/BackportDeserExpressionHooks.java", "classifyXxeEntity", "boolean localUrl ="),
     "deployment_artifact": ("file/ScriptFileWrite.java", "protectedWriteBasis", "isDeploymentArtifactExtension(normalized)"),
+    "source_webroot": ("file/ScriptFileWrite.java", "protectedWriteBasis", "hasOnlySingularWebappSegment(normalized)"),
+    "parser_url_open": ("backport/BackportDeserExpressionHooks.java", "beforeXmlEntityOpen", "if (target != null"),
 }
 
 

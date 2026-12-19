@@ -61,6 +61,52 @@ class ContextTest(unittest.TestCase):
                             ("test.zip", "deployment_artifact"), ("war", "deployment_artifact")):
             self.assertIsNone(alert_context.operation(dict(row, details=dict(path=name, decision_basis=basis))))
 
+    def test_http_operation_is_known_without_claiming_a_request_or_test_owner(self):
+        examples = [
+            ("java8_request_default_credential", "HttpServlet.service",
+             dict(input_field="PRIVATE", input_value="PRIVATE", operand="PRIVATE"), "servlet-auth"),
+            ("fileUpload_multipart_html", "MultipartUpload.filename", dict(filename="PRIVATE"), "upload-name"),
+            ("fileUpload_multipart_html", "MultipartUpload.filename", dict(operand="PRIVATE"), "upload-name"),
+            ("java17_ssrf_protocol", "FTP.connect", dict(url="PRIVATE"), "ftp-connect"),
+            ("java17_file_script_write", "FileOutputStream.open",
+             dict(path="/PRIVATE/webapp/example.jsp", decision_basis="source_webroot"), "webapp-write"),
+            ("java17_xxe_external_entity_protocol", "XMLEntityManager.setupCurrentEntity",
+             dict(entity="PRIVATE", decision_basis="parser_url_open"), "entity-url"),
+        ]
+        events, rows, aliases = [], [], {}
+        for i, (rule, hook, details, operation) in enumerate(examples, 1):
+            event = dict(algorithm=rule, hook=hook, action="log", details=details)
+            self.assertEqual(alert_context.operation(event), operation)
+            for replacement in (dict(details={}), dict(algorithm="different"), dict(hook="other"), dict(action="block")):
+                self.assertIsNone(alert_context.operation({**event, **replacement}))
+            events.append(event)
+            rows.append(dict(event_line=i, rule=rule, action="log", status="no-output-match", locations=[]))
+            aliases[rule] = {"webapp-write": "writeFile_script", "entity-url": "xxe_protocol"}.get(operation, rule)
+        with tempfile.TemporaryDirectory() as temp:
+            stream = Path(temp) / "events.jsonl"
+            raw = b"".join(json.dumps(event).encode() + b"\n" for event in events)
+            stream.write_bytes(raw)
+            contexts = alert_context.summarize(stream, hashlib.sha256(raw).hexdigest(), rows, aliases)
+        by_kind = {item["operation"]: item for item in contexts}
+        self.assertEqual(len(by_kind), 5)
+        self.assertEqual(by_kind["upload-name"]["count"], 2)
+        self.assertEqual(by_kind["webapp-write"]["bases"], {"source_webroot": 1})
+        self.assertEqual(by_kind["entity-url"]["bases"], {"parser_url_open": 1})
+        self.assertNotIn("bases", by_kind["ftp-connect"])
+        self.assertTrue(all(not (item["located"] or item["tests"] or item["suites"]) for item in contexts))
+        self.assertNotIn("PRIVATE", json.dumps(contexts))
+
+    def test_unknown_or_conflicting_record_shapes_remain_unclassified(self):
+        for rule, hook, details in [
+            ("fileUpload_multipart_html", "MultipartUpload.filename", {"filename": "name", "operand": "other"}),
+            ("request_default_credential", "HttpServlet.service", {"mechanism": "basic"}),
+            ("java8_ssrf_protocol", "URL.openConnection", {"url": "unused"}),
+            ("java17_file_script_write", "FileOutputStream.open", {"path": "webapps/file.jsp", "decision_basis": "source_webroot"}),
+            ("java17_file_script_write", "FileOutputStream.open", {"path": "webapp/file.jar", "decision_basis": "source_webroot"}),
+            ("xxe_external_entity_protocol", "XMLEntityManager.setupCurrentEntity", {"decision_basis": "parser_url_open"}),
+        ]:
+            self.assertIsNone(alert_context.operation(dict(algorithm=rule, action="log", hook=hook, details=details)))
+
     def test_only_bound_events_are_counted_and_no_details_are_retained(self):
         record = git("git -C /PRIVATE/path rev-parse --git-common-dir")
         row = dict(event_line=2, rule=record["algorithm"], action="log", status="ambiguous")
