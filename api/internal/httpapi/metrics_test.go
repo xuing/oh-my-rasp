@@ -27,9 +27,9 @@ func (s *spyMetricsStore) ListAgents(ctx context.Context, queries ...control.Age
 	return s.MemoryStore.ListAgents(ctx, queries...)
 }
 
-func (s *spyMetricsStore) ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
+func (s *spyMetricsStore) ListEvents(ctx context.Context, filter control.EventFilter, after *control.EventCursor, limit int) (control.EventPage, error) {
 	s.listEventsCalls.Add(1)
-	return s.MemoryStore.ListEvents(ctx, query)
+	return s.MemoryStore.ListEvents(ctx, filter, after, limit)
 }
 
 func (s *spyMetricsStore) EventFreshness(ctx context.Context) (map[string]time.Time, error) {

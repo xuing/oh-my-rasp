@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -126,5 +127,32 @@ func TestEventOutboxWorkerUsesLeasedDrainWhenSupported(t *testing.T) {
 	}
 	if drainer.workerID != "outbox-pod-1" || drainer.limit != 40 || drainer.leaseTTL != 45*time.Second {
 		t.Fatalf("unexpected leased drain args: worker=%q limit=%d ttl=%v", drainer.workerID, drainer.limit, drainer.leaseTTL)
+	}
+}
+
+type fakePurgingDrainer struct {
+	fakeOutboxDrainer
+	purges []string
+}
+
+func (f *fakePurgingDrainer) ProcessEventPurges(_ context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.purges = append(f.purges, fmt.Sprintf("%s/%d/%s", workerID, limit, leaseTTL))
+	return 2, nil
+}
+
+// The worker finishes due purges with its own identity, batch and lease when
+// its drainer can; a drainer that cannot purge is left alone.
+func TestEventOutboxWorkerFinishesPurges(t *testing.T) {
+	drainer := &fakePurgingDrainer{}
+	worker := NewEventOutboxWorker(drainer, discardLogger(), EventOutboxWorkerOptions{BatchSize: 25, WorkerID: "worker-7", LeaseTTL: 45 * time.Second})
+	finished, err := worker.ProcessPurgesOnce(context.Background())
+	if err != nil || finished != 2 || len(drainer.purges) != 1 || drainer.purges[0] != "worker-7/25/45s" {
+		t.Fatalf("expected one purge pass as worker-7/25/45s, got %v finished %d (%v)", drainer.purges, finished, err)
+	}
+	plain := NewEventOutboxWorker(&fakeOutboxDrainer{}, discardLogger(), EventOutboxWorkerOptions{})
+	if finished, err := plain.ProcessPurgesOnce(context.Background()); err != nil || finished != 0 {
+		t.Fatalf("expected no purges without a purger, got %d (%v)", finished, err)
 	}
 }

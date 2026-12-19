@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"slices"
-	"sort"
 	"strings"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *MemoryStore) IngestEvent(_ context.Context, event SecurityEvent) (SecurityEvent, error) {
@@ -22,7 +22,9 @@ func (s *MemoryStore) IngestEvent(_ context.Context, event SecurityEvent) (Secur
 	if event.OccurredAt.IsZero() {
 		event.OccurredAt = s.now()
 	}
-	s.events[event.ID] = event
+	stored := event
+	stored.OccurredAt = storedEventTime(event.OccurredAt)
+	s.events[event.ID] = stored
 	for _, rule := range s.alertRules {
 		if MatchAlertRule(rule, event) {
 			delivery := NewAlertDelivery(rule, event, s.now())
@@ -68,6 +70,7 @@ func (s *MemoryStore) IngestEventsBatch(_ context.Context, events []SecurityEven
 		if event.OccurredAt.IsZero() {
 			event.OccurredAt = now
 		}
+		event.OccurredAt = storedEventTime(event.OccurredAt)
 		s.events[event.ID] = event
 		result.Accepted++
 		for _, rule := range s.alertRules {
@@ -81,41 +84,81 @@ func (s *MemoryStore) IngestEventsBatch(_ context.Context, events []SecurityEven
 	return result, nil
 }
 
-func (s *MemoryStore) ListEvents(_ context.Context, query SecurityEventQuery) ([]SecurityEvent, error) {
-	query = NormalizeSecurityEventQuery(query)
+// storedEventTime keeps the microseconds Postgres keeps, so cursors and
+// ordering behave the same in both stores.
+func storedEventTime(at time.Time) time.Time {
+	return at.UTC().Truncate(time.Microsecond)
+}
+
+func (s *MemoryStore) ListEvents(ctx context.Context, filter EventFilter, after *EventCursor, limit int) (EventPage, error) {
+	scope := tenancy.FromContext(ctx)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if query.ID != "" {
-		if event, ok := s.events[query.ID]; ok && SecurityEventMatchesQuery(event, query) && !slices.Contains(query.ExcludeIDs, event.ID) {
-			return []SecurityEvent{event}, nil
-		}
-		return nil, nil
-	}
-	excluded := make(map[string]struct{}, len(query.ExcludeIDs))
-	for _, id := range query.ExcludeIDs {
-		excluded[id] = struct{}{}
-	}
-	events := make([]SecurityEvent, 0)
+	var events []SecurityEvent
 	for _, event := range s.events {
-		if _, skip := excluded[event.ID]; skip {
-			continue
-		}
-		if SecurityEventMatchesQuery(event, query) {
+		if filter.Matches(scope, event) && (after == nil || after.Precedes(event)) {
 			events = append(events, event)
 		}
 	}
-	sort.Slice(events, func(i, j int) bool {
-		if events[i].OccurredAt.Equal(events[j].OccurredAt) {
-			return events[i].ID > events[j].ID
-		}
-		return events[i].OccurredAt.After(events[j].OccurredAt)
-	})
-	if len(events) > query.Limit {
-		events = events[:query.Limit]
+	slices.SortFunc(events, CompareEventsNewestFirst)
+	page := EventPage{Items: make([]SecurityEvent, 0, min(len(events), limit))}
+	for _, event := range events[:min(len(events), limit)] {
+		page.Items = append(page.Items, s.browsedEvent(event))
 	}
-	return events, nil
+	if len(events) > limit {
+		last := page.Items[limit-1]
+		page.Next = &EventCursor{OccurredAt: last.OccurredAt, ID: last.ID}
+	}
+	return page, nil
 }
 
+func (s *MemoryStore) EventFacets(ctx context.Context, filter EventFilter) (EventFacets, error) {
+	scope := tenancy.FromContext(ctx)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	facets := EventFacets{Types: map[string]int{}, Severities: map[string]int{}, Actions: map[string]int{}, Hooks: map[string]int{}}
+	for _, event := range s.events {
+		if !filter.Matches(scope, event) {
+			continue
+		}
+		facets.Total++
+		facets.Types[event.Type]++
+		facets.Severities[EventSeverity(event.Severity)]++
+		facets.Actions[EventAction(event.Attributes)]++
+		if event.Hook != "" {
+			facets.Hooks[event.Hook]++
+		}
+	}
+	return facets, nil
+}
+
+func (s *MemoryStore) GetEvent(ctx context.Context, eventID string) (SecurityEvent, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	event, ok := s.events[eventID]
+	if !ok || event.PurgedAt != nil || !tenancy.FromContext(ctx).Allows(event.ApplicationID) {
+		return SecurityEvent{}, ErrNotFound
+	}
+	return s.browsedEvent(event), nil
+}
+
+// browsedEvent adds what browsing shows beside the stored event: the
+// reporting agent and the current name of the user who deleted it.
+func (s *MemoryStore) browsedEvent(event SecurityEvent) SecurityEvent {
+	if agent, ok := s.agents[event.AgentID]; ok {
+		event.Agent = &EventAgent{ID: agent.ID, Hostname: agent.Hostname, Alias: agent.Alias}
+	}
+	if event.DeletedBy != nil {
+		deleter := *event.DeletedBy
+		if user, ok := s.users[deleter.UserID]; ok {
+			deleter.Name, deleter.Email = user.Name, user.Email
+		} else {
+			deleter.UserID = ""
+		}
+		event.DeletedBy = &deleter
+	}
+	return event
+}
 func (s *MemoryStore) EventFreshness(ctx context.Context) (map[string]time.Time, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -132,116 +175,61 @@ func (s *MemoryStore) EventFreshness(ctx context.Context) (map[string]time.Time,
 	return latest, nil
 }
 
-func (s *MemoryStore) SoftDeleteEvents(_ context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error) {
-	ids, err := NormalizeEventRecycleBinIDs(request.IDs)
-	if err != nil {
-		return EventRecycleBinReport{}, err
-	}
+func (s *MemoryStore) DeleteEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
+	return s.changeEvents(ctx, actorID, "event.recycle.delete", eventIDs, func(event *SecurityEvent, now time.Time) bool {
+		if event.DeletedAt != nil {
+			return false
+		}
+		event.DeletedAt = &now
+		event.DeletedBy = &EventDeleter{UserID: actorID, Email: s.users[actorID].Email}
+		return true
+	})
+}
+
+func (s *MemoryStore) RestoreEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
+	return s.changeEvents(ctx, actorID, "event.recycle.restore", eventIDs, func(event *SecurityEvent, _ time.Time) bool {
+		if event.DeletedAt == nil || event.PurgedAt != nil {
+			return false
+		}
+		event.DeletedAt, event.DeletedBy = nil, nil
+		return true
+	})
+}
+
+// PurgeEvents keeps each purged event as a payload-less tombstone. This store
+// has no analytics copy to delete, so the payload goes at once.
+func (s *MemoryStore) PurgeEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
+	return s.changeEvents(ctx, actorID, "event.recycle.purge", eventIDs, func(event *SecurityEvent, now time.Time) bool {
+		if event.DeletedAt == nil || event.PurgedAt != nil {
+			return false
+		}
+		event.PurgedAt = &now
+		event.Message, event.Hook, event.Algorithm, event.Severity = "", "", "", ""
+		event.PolicyID, event.PolicyVersion, event.Attributes = "", 0, nil
+		return true
+	})
+}
+
+// changeEvents applies change to each event of the caller's applications and
+// audits the ids it changed.
+func (s *MemoryStore) changeEvents(ctx context.Context, actorID string, action string, eventIDs []string, change func(*SecurityEvent, time.Time) bool) ([]string, error) {
+	scope := tenancy.FromContext(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	deletedAt := s.now()
-	changed := make([]string, 0, len(ids))
-	for _, id := range ids {
+	now := s.now()
+	changed := []string{}
+	for _, id := range eventIDs {
 		event, ok := s.events[id]
-		if !ok || event.DeletedAt != nil {
+		if !ok || !scope.Allows(event.ApplicationID) || !change(&event, now) {
 			continue
 		}
-		event.DeletedAt = &deletedAt
-		event.DeletedBy = actorID
 		s.events[id] = event
 		changed = append(changed, id)
 	}
 	if len(changed) > 0 {
-		s.audit(actorID, "event.recycle.delete", "events", map[string]any{"ids": changed, "count": len(changed)})
+		s.audit(actorID, action, "events", map[string]any{"ids": changed, "count": len(changed)})
 	}
-	return EventRecycleBinReport{IDs: changed, Count: len(changed)}, nil
-}
-
-func (s *MemoryStore) RestoreDeletedEvents(_ context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error) {
-	ids, err := NormalizeEventRecycleBinIDs(request.IDs)
-	if err != nil {
-		return EventRecycleBinReport{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	changed := make([]string, 0, len(ids))
-	for _, id := range ids {
-		event, ok := s.events[id]
-		if !ok || event.DeletedAt == nil {
-			continue
-		}
-		event.DeletedAt = nil
-		event.DeletedBy = ""
-		s.events[id] = event
-		changed = append(changed, id)
-	}
-	if len(changed) > 0 {
-		s.audit(actorID, "event.recycle.restore", "events", map[string]any{"ids": changed, "count": len(changed)})
-	}
-	return EventRecycleBinReport{IDs: changed, Count: len(changed)}, nil
-}
-
-func (s *MemoryStore) PurgeDeletedEvents(_ context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error) {
-	ids, err := NormalizeEventRecycleBinIDs(request.IDs)
-	if err != nil {
-		return EventRecycleBinReport{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	changed := make([]string, 0, len(ids))
-	for _, id := range ids {
-		event, ok := s.events[id]
-		if !ok || event.DeletedAt == nil {
-			continue
-		}
-		delete(s.events, id)
-		for deliveryID, delivery := range s.alertDeliveries {
-			if delivery.EventID == id {
-				delete(s.alertDeliveries, deliveryID)
-			}
-		}
-		changed = append(changed, id)
-	}
-	if len(changed) > 0 {
-		s.audit(actorID, "event.recycle.purge", "events", map[string]any{"ids": changed, "count": len(changed)})
-	}
-	return EventRecycleBinReport{IDs: changed, Count: len(changed)}, nil
-}
-
-func NormalizeSecurityEventQuery(query SecurityEventQuery) SecurityEventQuery {
-	query.Limit = listLimit(query.Limit)
-	return query
-}
-
-func NormalizeEventRecycleBinIDs(ids []string) ([]string, error) {
-	normalized := normalizedIDs(ids)
-	if len(normalized) == 0 {
-		return nil, fmt.Errorf("%w: event id is required", ErrInvalid)
-	}
-	if len(normalized) > 1000 {
-		return nil, fmt.Errorf("%w: too many event ids", ErrInvalid)
-	}
-	return normalized, nil
-}
-
-func SecurityEventMatchesQuery(event SecurityEvent, query SecurityEventQuery) bool {
-	if query.DeletedOnly && event.DeletedAt == nil || !query.IncludeDeleted && !query.DeletedOnly && event.DeletedAt != nil {
-		return false
-	}
-	if !query.CursorOccurredAt.IsZero() && (event.OccurredAt.After(query.CursorOccurredAt) ||
-		event.OccurredAt.Equal(query.CursorOccurredAt) && (query.CursorID == "" || event.ID >= query.CursorID)) {
-		return false
-	}
-	return query.Scope.Allows(event.ApplicationID) && (query.ID == "" || query.ID == event.ID) &&
-		(query.Type == "" || query.Type == event.Type) &&
-		(query.ApplicationID == "" || query.ApplicationID == event.ApplicationID) &&
-		(query.EnvironmentID == "" || query.EnvironmentID == event.EnvironmentID) &&
-		(query.AgentID == "" || query.AgentID == event.AgentID) &&
-		(query.PolicyID == "" || query.PolicyID == event.PolicyID) &&
-		(query.Severity == "" || query.Severity == event.Severity) &&
-		(query.Hook == "" || query.Hook == event.Hook) &&
-		(query.OccurredAfter.IsZero() || !event.OccurredAt.Before(query.OccurredAfter)) &&
-		(query.OccurredBefore.IsZero() || !event.OccurredAt.After(query.OccurredBefore))
+	return changed, nil
 }
 
 func listLimit(limit int) int {

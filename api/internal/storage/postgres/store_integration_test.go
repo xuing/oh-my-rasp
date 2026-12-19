@@ -309,48 +309,30 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ingest event: %v", err)
 	}
-	events, err := store.ListEvents(ctx, control.SecurityEventQuery{
-		Type:          "attack",
-		ApplicationID: app.ID,
-		AgentID:       agent.ID,
-		Severity:      "critical",
-		Hook:          "sql",
-		PolicyID:      policy.ID,
-		Limit:         1,
-	})
+	filter := control.EventFilter{Types: []string{"attack"}, ApplicationID: app.ID, AgentID: agent.ID, Severities: []string{"critical"}, Hook: "sql", PolicyID: policy.ID}
+	page, err := store.ListEvents(ctx, filter, nil, 1)
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
-	if len(events) != 1 || events[0].AgentID != agent.ID || events[0].Severity != "critical" {
-		t.Fatalf("expected filtered attack event for agent %s in %#v", agent.ID, events)
+	if len(page.Items) != 1 || page.Items[0].AgentID != agent.ID || page.Items[0].Severity != "critical" {
+		t.Fatalf("expected filtered attack event for agent %s in %#v", agent.ID, page.Items)
 	}
-	recycled, err := store.SoftDeleteEvents(ctx, admin.ID, control.EventRecycleBinRequest{IDs: []string{events[0].ID}})
-	if err != nil {
-		t.Fatalf("soft-delete event: %v", err)
+	eventID := page.Items[0].ID
+	if recycled, err := store.DeleteEvents(ctx, admin.ID, []string{eventID}); err != nil || len(recycled) != 1 {
+		t.Fatalf("expected one recycled event, got %v %v", recycled, err)
 	}
-	if recycled.Count != 1 {
-		t.Fatalf("expected one recycled event, got %#v", recycled)
+	if live, err := store.ListEvents(ctx, control.EventFilter{ApplicationID: app.ID}, nil, 10); err != nil || len(live.Items) != 0 {
+		t.Fatalf("expected recycled event to leave the live list, got %#v %v", live.Items, err)
 	}
-	activeAfterDelete, err := store.ListEvents(ctx, control.SecurityEventQuery{Type: "attack", ApplicationID: app.ID, Limit: 10})
-	if err != nil {
-		t.Fatalf("list events after recycle: %v", err)
-	}
-	if len(activeAfterDelete) != 0 {
-		t.Fatalf("expected recycled event to leave active list, got %#v", activeAfterDelete)
-	}
-	recycleBin, err := store.ListEvents(ctx, control.SecurityEventQuery{Type: "attack", ApplicationID: app.ID, DeletedOnly: true, Limit: 10})
+	bin, err := store.ListEvents(ctx, control.EventFilter{ApplicationID: app.ID, Deleted: true}, nil, 10)
 	if err != nil {
 		t.Fatalf("list recycled events: %v", err)
 	}
-	if len(recycleBin) != 1 || recycleBin[0].DeletedAt == nil || recycleBin[0].DeletedBy != admin.ID {
-		t.Fatalf("expected deleted event metadata, got %#v", recycleBin)
+	if len(bin.Items) != 1 || bin.Items[0].DeletedAt == nil || bin.Items[0].DeletedBy == nil || bin.Items[0].DeletedBy.UserID != admin.ID {
+		t.Fatalf("expected deleted event metadata, got %#v", bin.Items)
 	}
-	restored, err := store.RestoreDeletedEvents(ctx, admin.ID, control.EventRecycleBinRequest{IDs: []string{events[0].ID}})
-	if err != nil {
-		t.Fatalf("restore event: %v", err)
-	}
-	if restored.Count != 1 {
-		t.Fatalf("expected one restored event, got %#v", restored)
+	if restored, err := store.RestoreEvents(ctx, admin.ID, []string{eventID}); err != nil || len(restored) != 1 {
+		t.Fatalf("expected one restored event, got %v %v", restored, err)
 	}
 	deliveries, err := store.ListAlertDeliveries(ctx)
 	if err != nil {
@@ -566,12 +548,12 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if appliedCleanup.Counts["events"] != previewCleanup.Counts["events"] || appliedCleanup.Counts["dependencies"] != previewCleanup.Counts["dependencies"] {
 		t.Fatalf("expected cleanup counts to match preview=%#v applied=%#v", previewCleanup, appliedCleanup)
 	}
-	eventsAfterCleanup, err := store.ListEvents(ctx, control.SecurityEventQuery{ApplicationID: app.ID, Limit: 10})
+	eventsAfterCleanup, err := store.ListEvents(ctx, control.EventFilter{ApplicationID: app.ID}, nil, 10)
 	if err != nil {
 		t.Fatalf("list events after cleanup: %v", err)
 	}
-	if len(eventsAfterCleanup) != 0 {
-		t.Fatalf("expected cleanup to purge application events, got %#v", eventsAfterCleanup)
+	if len(eventsAfterCleanup.Items) != 0 {
+		t.Fatalf("expected cleanup to purge application events, got %#v", eventsAfterCleanup.Items)
 	}
 	audit, err = store.ListAuditLogs(ctx)
 	if err != nil {

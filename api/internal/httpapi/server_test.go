@@ -378,9 +378,9 @@ func TestAgentReportRoutesDecodeAuthenticateAndStore(t *testing.T) {
 			"message":        eventType + " event",
 			"hook":           "servlet",
 		})
-		events, err := client.store.ListEvents(ctx, control.SecurityEventQuery{Type: eventType})
-		if err != nil || len(events) != 1 || events[0].Type != eventType {
-			t.Fatalf("expected one stored %s event, got %#v (%v)", eventType, events, err)
+		events, err := client.store.ListEvents(ctx, control.EventFilter{Types: []string{eventType}}, nil, 10)
+		if err != nil || len(events.Items) != 1 || events.Items[0].Type != eventType {
+			t.Fatalf("expected one stored %s event, got %#v (%v)", eventType, events.Items, err)
 		}
 	}
 	if !client.hasAuditAction(t, "dependency.ingest") || !client.hasAuditAction(t, "baseline.ingest") {
@@ -472,9 +472,9 @@ func TestSingleEventIngestQueuesAlertDeliveriesWithoutAuditing(t *testing.T) {
 		"attributes":     map[string]any{"exception_class": "java.lang.IllegalStateException"},
 	})
 
-	errorEvents, err := client.store.ListEvents(t.Context(), control.SecurityEventQuery{Type: "error"})
-	if err != nil || len(errorEvents) != 1 || errorEvents[0].Hook != "servlet" || errorEvents[0].Attributes["exception_class"] != "java.lang.IllegalStateException" {
-		t.Fatalf("expected the error event with its attributes, got %#v (%v)", errorEvents, err)
+	errorEvents, err := client.store.ListEvents(t.Context(), control.EventFilter{Types: []string{"error"}}, nil, 10)
+	if err != nil || len(errorEvents.Items) != 1 || errorEvents.Items[0].Hook != "servlet" || errorEvents.Items[0].Attributes["exception_class"] != "java.lang.IllegalStateException" {
+		t.Fatalf("expected the error event with its attributes, got %#v (%v)", errorEvents.Items, err)
 	}
 	deliveries, err := client.store.ListAlertDeliveries(t.Context())
 	if err != nil || len(deliveries) != 2 {

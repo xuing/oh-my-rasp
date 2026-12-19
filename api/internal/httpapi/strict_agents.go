@@ -529,10 +529,6 @@ func openAPIIngestedEvent(event control.SecurityEvent) generated.IngestedEvent {
 		copied := copyStringAnyMap(event.Attributes)
 		attributes = &copied
 	}
-	var deletedBy *string
-	if event.DeletedBy != "" {
-		deletedBy = &event.DeletedBy
-	}
 	return generated.IngestedEvent{
 		Id:            event.ID,
 		Type:          generated.IngestedEventType(event.Type),
@@ -548,7 +544,6 @@ func openAPIIngestedEvent(event control.SecurityEvent) generated.IngestedEvent {
 		OccurredAt:    event.OccurredAt,
 		Attributes:    attributes,
 		DeletedAt:     event.DeletedAt,
-		DeletedBy:     deletedBy,
 	}
 }
 

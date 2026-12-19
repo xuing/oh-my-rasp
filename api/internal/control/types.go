@@ -193,7 +193,7 @@ type SecurityEvent struct {
 	OccurredAt    time.Time      `json:"occurred_at"`
 	Attributes    map[string]any `json:"attributes,omitempty"`
 	DeletedAt     *time.Time     `json:"deleted_at,omitempty"`
-	DeletedBy     string         `json:"deleted_by,omitempty"`
+	DeletedBy     *EventDeleter  `json:"-"`
 	// PurgedAt marks a purged event, kept as a tombstone so a replayed batch
 	// cannot recreate it. Stores never return purged events.
 	PurgedAt *time.Time `json:"-"`
@@ -202,35 +202,6 @@ type SecurityEvent struct {
 }
 
 const DefaultAgentOfflineTTL = 90 * time.Second
-
-type SecurityEventQuery struct {
-	tenancy.Scope    `json:"-"`
-	ID               string    `json:"-"`
-	Type             string    `json:"type,omitempty"`
-	ApplicationID    string    `json:"application_id,omitempty"`
-	EnvironmentID    string    `json:"environment_id,omitempty"`
-	AgentID          string    `json:"agent_id,omitempty"`
-	PolicyID         string    `json:"policy_id,omitempty"`
-	Severity         string    `json:"severity,omitempty"`
-	Hook             string    `json:"hook,omitempty"`
-	OccurredAfter    time.Time `json:"occurred_after,omitempty"`
-	OccurredBefore   time.Time `json:"occurred_before,omitempty"`
-	Limit            int       `json:"limit,omitempty"`
-	DeletedOnly      bool      `json:"deleted_only,omitempty"`
-	IncludeDeleted   bool      `json:"include_deleted,omitempty"`
-	ExcludeIDs       []string  `json:"-"`
-	CursorOccurredAt time.Time `json:"-"`
-	CursorID         string    `json:"-"`
-}
-
-type EventRecycleBinRequest struct {
-	IDs []string `json:"ids"`
-}
-
-type EventRecycleBinReport struct {
-	IDs   []string `json:"ids"`
-	Count int      `json:"count"`
-}
 
 type Dependency struct {
 	ID              string                    `json:"id"`

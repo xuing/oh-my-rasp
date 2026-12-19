@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (control.SecurityEvent, error) {
@@ -26,14 +28,7 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 	if err != nil {
 		return control.SecurityEvent{}, err
 	}
-	var inlineClaimToken string
-	var claimedBy any
-	var leaseUntil any
-	if s.analytics != nil {
-		inlineClaimToken = control.NewID("inline")
-		claimedBy = inlineClaimToken
-		leaseUntil = now.Add(60 * time.Second)
-	}
+	inlineClaimToken, claimedBy, leaseUntil := s.inlineDeliveryClaim(now)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.SecurityEvent{}, err
@@ -76,13 +71,7 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 	if err := tx.Commit(); err != nil {
 		return control.SecurityEvent{}, err
 	}
-	if s.analytics != nil {
-		if err := s.analytics.IngestEvent(ctx, event); err == nil {
-			_ = s.CompleteEventOutboxDelivery(ctx, inlineClaimToken, []string{event.ID})
-		} else {
-			_ = s.ReleaseEventOutboxLease(ctx, inlineClaimToken, []string{event.ID})
-		}
-	}
+	s.deliverInline(ctx, inlineClaimToken, []control.SecurityEvent{event})
 	return event, nil
 }
 
@@ -101,14 +90,7 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 	defer rollback(tx)
 
 	now := s.now().UTC()
-	var inlineClaimToken string
-	var claimedBy any
-	var leaseUntil any
-	if s.analytics != nil {
-		inlineClaimToken = control.NewID("inline")
-		claimedBy = inlineClaimToken
-		leaseUntil = now.Add(60 * time.Second)
-	}
+	inlineClaimToken, claimedBy, leaseUntil := s.inlineDeliveryClaim(now)
 	var result control.EventBatchIngestResult
 	inserted := make([]control.SecurityEvent, 0, len(events))
 	for _, event := range events {
@@ -187,35 +169,7 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 		return control.EventBatchIngestResult{}, err
 	}
 
-	if s.analytics != nil && len(inserted) > 0 {
-		insertedIDs := make([]string, len(inserted))
-		for i, ev := range inserted {
-			insertedIDs[i] = ev.ID
-		}
-		if batcher, ok := s.analytics.(BatchEventAnalytics); ok {
-			if err := batcher.IngestEvents(ctx, inserted); err == nil {
-				_ = s.CompleteEventOutboxDelivery(ctx, inlineClaimToken, insertedIDs)
-			} else {
-				_ = s.ReleaseEventOutboxLease(ctx, inlineClaimToken, insertedIDs)
-			}
-		} else {
-			deliveredIDs := make([]string, 0, len(inserted))
-			var failedIDs []string
-			for i, ev := range inserted {
-				if err := s.analytics.IngestEvent(ctx, ev); err != nil {
-					failedIDs = insertedIDs[i:]
-					break
-				}
-				deliveredIDs = append(deliveredIDs, ev.ID)
-			}
-			if len(deliveredIDs) > 0 {
-				_ = s.CompleteEventOutboxDelivery(ctx, inlineClaimToken, deliveredIDs)
-			}
-			if len(failedIDs) > 0 {
-				_ = s.ReleaseEventOutboxLease(ctx, inlineClaimToken, failedIDs)
-			}
-		}
-	}
+	s.deliverInline(ctx, inlineClaimToken, inserted)
 	return result, nil
 }
 
@@ -243,39 +197,65 @@ func (s *Store) DrainEventOutboxWithLease(ctx context.Context, workerID string, 
 	if err != nil || len(events) == 0 {
 		return 0, err
 	}
-	if batcher, ok := s.analytics.(BatchEventAnalytics); ok {
-		allIDs := make([]string, len(events))
-		for i, event := range events {
-			allIDs[i] = event.ID
-		}
-		if err := batcher.IngestEvents(ctx, events); err != nil {
-			_ = s.ReleaseEventOutboxLease(ctx, workerID, allIDs)
-			return 0, err
-		}
-		if err := s.CompleteEventOutboxDelivery(ctx, workerID, allIDs); err != nil {
-			return 0, err
-		}
-		return len(allIDs), nil
-	}
-	deliveredIDs := make([]string, 0, len(events))
-	for i, event := range events {
-		if err := s.analytics.IngestEvent(ctx, event); err != nil {
-			if len(deliveredIDs) > 0 {
-				_ = s.CompleteEventOutboxDelivery(ctx, workerID, deliveredIDs)
-			}
-			remainingIDs := make([]string, 0, len(events)-i)
-			for _, rem := range events[i:] {
-				remainingIDs = append(remainingIDs, rem.ID)
-			}
-			_ = s.ReleaseEventOutboxLease(ctx, workerID, remainingIDs)
-			return len(deliveredIDs), err
-		}
-		deliveredIDs = append(deliveredIDs, event.ID)
-	}
-	if err := s.CompleteEventOutboxDelivery(ctx, workerID, deliveredIDs); err != nil {
+	delivered, deliverErr := s.deliverToAnalytics(ctx, events, min(leaseTTL, analyticsDeliveryDeadline))
+	if err := s.settleDelivery(ctx, workerID, events, delivered); err != nil {
 		return 0, err
 	}
-	return len(deliveredIDs), nil
+	return delivered, deliverErr
+}
+
+// inlineDeliveryClaim is the lease an ingest takes on the rows it inserts
+// when analytics is configured, so it can deliver them itself right after
+// commit while the outbox worker leaves them alone.
+func (s *Store) inlineDeliveryClaim(now time.Time) (token string, claimedBy any, leaseUntil any) {
+	if s.analytics == nil {
+		return "", nil, nil
+	}
+	token = control.NewID("inline")
+	return token, token, now.Add(analyticsDeliveryDeadline)
+}
+
+// deliverInline hands freshly committed events to analytics under the
+// ingest's inline claim; the outbox worker retries whatever does not arrive.
+func (s *Store) deliverInline(ctx context.Context, claim string, events []control.SecurityEvent) {
+	if s.analytics == nil || len(events) == 0 {
+		return
+	}
+	delivered, _ := s.deliverToAnalytics(ctx, events, analyticsDeliveryDeadline)
+	_ = s.settleDelivery(ctx, claim, events, delivered)
+}
+
+// deliverToAnalytics inserts events into analytics in order and returns how
+// many arrived. The deadline bounds when an insert can still land, which the
+// purge horizon relies on.
+func (s *Store) deliverToAnalytics(ctx context.Context, events []control.SecurityEvent, deadline time.Duration) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	if batcher, ok := s.analytics.(BatchEventAnalytics); ok {
+		if err := batcher.IngestEvents(ctx, events); err != nil {
+			return 0, err
+		}
+		return len(events), nil
+	}
+	for i, event := range events {
+		if err := s.analytics.IngestEvent(ctx, event); err != nil {
+			return i, err
+		}
+	}
+	return len(events), nil
+}
+
+// settleDelivery stamps the first delivered events as delivered and frees the
+// claim on the rest for a prompt retry.
+func (s *Store) settleDelivery(ctx context.Context, workerID string, events []control.SecurityEvent, delivered int) error {
+	ids := make([]string, len(events))
+	for i, event := range events {
+		ids[i] = event.ID
+	}
+	if delivered < len(ids) {
+		_ = s.ReleaseEventOutboxLease(ctx, workerID, ids[delivered:])
+	}
+	return s.CompleteEventOutboxDelivery(ctx, workerID, ids[:delivered])
 }
 
 // ClaimEventOutbox runs TX 1 of outbox draining: claims up to limit undelivered
@@ -304,6 +284,7 @@ func (s *Store) ClaimEventOutbox(ctx context.Context, workerID string, limit int
 			SELECT id
 			FROM event_ingest_outbox
 			WHERE delivered_to_clickhouse_at IS NULL
+				AND purged_at IS NULL
 				AND (lease_until IS NULL OR lease_until <= $1)
 			ORDER BY ingested_at ASC, id ASC
 			LIMIT $2
@@ -315,14 +296,14 @@ func (s *Store) ClaimEventOutbox(ctx context.Context, workerID string, limit int
 		FROM candidates
 		WHERE e.id = candidates.id
 		RETURNING e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
-			e.hook, e.algorithm, e.severity, e.message, e.attributes::text, e.occurred_at, e.deleted_at, COALESCE(e.deleted_by, '')
+			e.hook, e.algorithm, e.severity, e.message, e.attributes::text, e.occurred_at
 	`, now, limit, workerID, leaseUntil)
 	if err != nil {
 		return nil, err
 	}
 	events := make([]control.SecurityEvent, 0, limit)
 	for rows.Next() {
-		event, err := scanEventRows(rows)
+		event, err := scanOutboxEvent(rows)
 		if err != nil {
 			_ = rows.Close()
 			return nil, err
@@ -414,117 +395,11 @@ func (s *Store) ReleaseEventOutboxLease(ctx context.Context, workerID string, ev
 func (s *Store) UndeliveredEventOutboxCount(ctx context.Context) (int, error) {
 	var count int
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM event_ingest_outbox WHERE delivered_to_clickhouse_at IS NULL
+		SELECT COUNT(*) FROM event_ingest_outbox WHERE delivered_to_clickhouse_at IS NULL AND purged_at IS NULL
 	`).Scan(&count); err != nil {
 		return 0, err
 	}
 	return count, nil
-}
-
-const (
-	maxSoftDeletedExcludeIDs    = 2000
-	maxSoftDeletePaginationHops = 10
-)
-
-func (s *Store) ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
-	query = control.NormalizeSecurityEventQuery(query)
-	if s.analytics != nil && !query.DeletedOnly {
-		events, err := s.listEventsFromAnalytics(ctx, query)
-		if err == nil && (query.ID == "" || len(events) > 0) {
-			return events, nil
-		}
-	}
-	return s.listEventsFromPostgres(ctx, query)
-}
-
-func (s *Store) listEventsFromAnalytics(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
-	if query.IncludeDeleted {
-		return s.analytics.ListEvents(ctx, query)
-	}
-	targetLimit := query.Limit
-	if targetLimit <= 0 {
-		targetLimit = 100
-	}
-	deletedIDs, truncated, err := s.listSoftDeletedEventIDs(ctx, query, maxSoftDeletedExcludeIDs)
-	if err != nil {
-		return nil, err
-	}
-	pageQuery := query
-	if !truncated && len(deletedIDs) > 0 {
-		pageQuery.ExcludeIDs = append([]string(nil), query.ExcludeIDs...)
-		pageQuery.ExcludeIDs = append(pageQuery.ExcludeIDs, deletedIDs...)
-	}
-
-	collected := make([]control.SecurityEvent, 0, targetLimit)
-	exhausted := false
-	for hop := 0; hop < maxSoftDeletePaginationHops; hop++ {
-		remaining := targetLimit - len(collected)
-		if remaining <= 0 {
-			break
-		}
-		pageQuery.Limit = remaining
-		page, err := s.analytics.ListEvents(ctx, pageQuery)
-		if err != nil {
-			return nil, err
-		}
-		if len(page) == 0 {
-			exhausted = true
-			break
-		}
-		filtered := page
-		if len(deletedIDs) > 0 || truncated {
-			filtered, err = s.excludeDeletedEvents(ctx, page)
-			if err != nil {
-				return nil, err
-			}
-		}
-		collected = append(collected, filtered...)
-		if len(collected) >= targetLimit {
-			break
-		}
-		if len(page) < remaining {
-			exhausted = true
-			break
-		}
-		last := page[len(page)-1]
-		pageQuery.CursorOccurredAt = last.OccurredAt
-		pageQuery.CursorID = last.ID
-	}
-	if len(collected) < targetLimit && !exhausted {
-		return s.listEventsFromPostgres(ctx, query)
-	}
-	if len(collected) > targetLimit {
-		collected = collected[:targetLimit]
-	}
-	return collected, nil
-}
-
-func (s *Store) listSoftDeletedEventIDs(ctx context.Context, query control.SecurityEventQuery, capLimit int) ([]string, bool, error) {
-	sqlQuery := `SELECT id FROM event_ingest_outbox`
-	where, args := eventFilters(query, "deleted_at IS NOT NULL")
-	sqlQuery += ` WHERE ` + strings.Join(where, " AND ")
-	args = append(args, capLimit+1)
-	sqlQuery += fmt.Sprintf(` ORDER BY occurred_at DESC, id DESC LIMIT $%d`, len(args))
-	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	ids := make([]string, 0)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, false, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, false, err
-	}
-	if len(ids) > capLimit {
-		return ids[:capLimit], true, nil
-	}
-	return ids, false, nil
 }
 
 // EventFreshness returns the newest non-deleted event timestamp per event type
@@ -550,255 +425,326 @@ func (s *Store) EventFreshness(ctx context.Context) (map[string]time.Time, error
 	return latest, rows.Err()
 }
 
-func (s *Store) listEventsFromPostgres(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
-	sqlQuery := `
-		SELECT id, type, application_id, environment_id, agent_id, COALESCE(policy_id, ''), policy_version,
-			hook, algorithm, severity, message, attributes::text, occurred_at, deleted_at, COALESCE(deleted_by, '')
-		FROM event_ingest_outbox
-	`
-	where, args := eventFilters(query)
-	if len(query.ExcludeIDs) > 0 {
-		start := len(args) + 1
-		for _, id := range query.ExcludeIDs {
-			args = append(args, id)
+// eventSeveritySQL and eventActionSQL read a stored row the way
+// control.EventSeverity and control.EventAction read an event, rendered from
+// the same alias tables.
+var (
+	eventSeveritySQL = aliasCaseSQL("lower(btrim(e.severity))", control.EventSeverityAliases)
+	eventActionSQL   = aliasCaseSQL("e.attributes->>'action'", control.EventActionAliases)
+)
+
+// eventRequestURISQL reads the request URI the way control.EventRequestOf
+// does: the daemon's dotted key, else a nested request object, strings only.
+const eventRequestURISQL = `COALESCE(
+	CASE jsonb_typeof(e.attributes->'request.uri') WHEN 'string' THEN e.attributes->>'request.uri' END,
+	CASE jsonb_typeof(e.attributes#>'{request,uri}') WHEN 'string' THEN e.attributes#>>'{request,uri}' END,
+	'')`
+
+func aliasCaseSQL(subject string, aliases map[string]string) string {
+	var b strings.Builder
+	b.WriteString("(CASE " + subject)
+	for _, reported := range slices.Sorted(maps.Keys(aliases)) {
+		fmt.Fprintf(&b, " WHEN '%s' THEN '%s'", reported, aliases[reported])
+	}
+	b.WriteString(" ELSE 'unknown' END)")
+	return b.String()
+}
+
+// eventWhere renders what filter selects within scope as conditions on
+// event_ingest_outbox e. Purged rows match nothing.
+func eventWhere(scope tenancy.Scope, filter control.EventFilter) ([]string, []any) {
+	bin := "e.deleted_at IS NULL"
+	if filter.Deleted {
+		bin = "e.deleted_at IS NOT NULL"
+	}
+	where, args := scope.PostgreSQL("e.application_id", []string{"e.purged_at IS NULL", bin}, nil)
+	// add appends a condition whose "$?" placeholders all stand for value.
+	add := func(condition string, value any) {
+		args = append(args, value)
+		where = append(where, strings.ReplaceAll(condition, "$?", fmt.Sprintf("$%d", len(args))))
+	}
+	for _, equal := range []struct{ column, value string }{
+		{"e.application_id", filter.ApplicationID}, {"e.environment_id", filter.EnvironmentID},
+		{"e.agent_id", filter.AgentID}, {"e.policy_id", filter.PolicyID},
+		{"e.hook", filter.Hook}, {"e.algorithm", filter.Algorithm},
+	} {
+		if equal.value != "" {
+			add(equal.column+" = $?", equal.value)
 		}
-		where = append(where, fmt.Sprintf("id NOT IN (%s)", sqlPlaceholders(start, len(query.ExcludeIDs))))
 	}
-	if !query.CursorOccurredAt.IsZero() {
-		cursorAt := query.CursorOccurredAt.UTC()
-		if query.CursorID != "" {
-			tIdx := len(args) + 1
-			idIdx := len(args) + 2
-			args = append(args, cursorAt, query.CursorID)
-			where = append(where, fmt.Sprintf("(occurred_at < $%d OR (occurred_at = $%d AND id < $%d))", tIdx, tIdx, idIdx))
-		} else {
-			args = append(args, cursorAt)
-			where = append(where, fmt.Sprintf("occurred_at < $%d", len(args)))
+	for _, anyOf := range []struct {
+		expression string
+		values     []string
+	}{{"e.type", filter.Types}, {eventSeveritySQL, filter.Severities}, {eventActionSQL, filter.Actions}} {
+		if len(anyOf.values) > 0 {
+			add(anyOf.expression+" = ANY($?::text[])", anyOf.values)
 		}
 	}
-	if query.DeletedOnly {
-		where = append(where, "deleted_at IS NOT NULL")
-	} else if !query.IncludeDeleted {
-		where = append(where, "deleted_at IS NULL")
+	if filter.Search != "" {
+		add("(strpos(lower(e.message), lower($?)) > 0 OR strpos(lower("+eventRequestURISQL+"), lower($?)) > 0)", filter.Search)
 	}
-	if len(where) > 0 {
-		sqlQuery += ` WHERE ` + strings.Join(where, " AND ")
+	if !filter.From.IsZero() {
+		add("e.occurred_at >= $?", filter.From)
 	}
-	args = append(args, query.Limit)
-	sqlQuery += fmt.Sprintf(` ORDER BY occurred_at DESC, id DESC LIMIT $%d`, len(args))
-	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
+	if !filter.To.IsZero() {
+		add("e.occurred_at < $?", filter.To)
+	}
+	return where, args
+}
+
+// browseEvents selects the rows of events, a query on event_ingest_outbox
+// aliased e, with what browsing shows beside each: the user who deleted it and
+// the agent that reported it. The joins see only the rows events selected, so
+// a page is cut from the browse index before anything is joined to it.
+func browseEvents(events string, order string) string {
+	return `SELECT e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
+		e.hook, e.algorithm, e.severity, e.message, e.attributes::text, e.occurred_at, e.deleted_at,
+		COALESCE(e.deleted_by, ''), COALESCE(u.name, ''), COALESCE(u.email::text, e.deleted_by_email, ''),
+		a.id IS NOT NULL, COALESCE(a.hostname, ''), COALESCE(a.alias, '')
+	FROM (` + events + `) e
+	LEFT JOIN users u ON u.id = e.deleted_by
+	LEFT JOIN agents a ON a.id = e.agent_id` + order
+}
+
+const eventListOrder = `
+	ORDER BY e.occurred_at DESC, e.id COLLATE "C" DESC`
+
+// eventListSQL selects up to limit events after the cursor, newest first;
+// the order matches the browse indexes, ids compared byte by byte.
+func eventListSQL(scope tenancy.Scope, filter control.EventFilter, after *control.EventCursor, limit int) (string, []any) {
+	where, args := eventWhere(scope, filter)
+	if after != nil {
+		args = append(args, after.OccurredAt, after.ID)
+		where = append(where, fmt.Sprintf(`(e.occurred_at, e.id COLLATE "C") < ($%d, $%d)`, len(args)-1, len(args)))
+	}
+	args = append(args, limit)
+	page := `SELECT e.* FROM event_ingest_outbox e
+	WHERE ` + strings.Join(where, " AND ") + eventListOrder + fmt.Sprintf(`
+	LIMIT $%d`, len(args))
+	return browseEvents(page, eventListOrder), args
+}
+
+func (s *Store) ListEvents(ctx context.Context, filter control.EventFilter, after *control.EventCursor, limit int) (control.EventPage, error) {
+	query, args := eventListSQL(tenancy.FromContext(ctx), filter, after, limit+1)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return control.EventPage{}, err
 	}
 	defer rows.Close()
-	var events []control.SecurityEvent
+	page := control.EventPage{Items: []control.SecurityEvent{}}
 	for rows.Next() {
-		event, err := scanEventRows(rows)
+		event, err := scanBrowsedEvent(rows)
 		if err != nil {
-			return nil, err
+			return control.EventPage{}, err
 		}
-		events = append(events, event)
+		page.Items = append(page.Items, event)
 	}
-	return events, rows.Err()
+	if err := rows.Err(); err != nil {
+		return control.EventPage{}, err
+	}
+	if len(page.Items) > limit {
+		page.Items = page.Items[:limit]
+		last := page.Items[limit-1]
+		page.Next = &control.EventCursor{OccurredAt: last.OccurredAt, ID: last.ID}
+	}
+	return page, nil
 }
 
-func (s *Store) SoftDeleteEvents(ctx context.Context, actorID string, request control.EventRecycleBinRequest) (control.EventRecycleBinReport, error) {
-	ids, err := control.NormalizeEventRecycleBinIDs(request.IDs)
+func (s *Store) EventFacets(ctx context.Context, filter control.EventFilter) (control.EventFacets, error) {
+	where, args := eventWhere(tenancy.FromContext(ctx), filter)
+	rows, err := s.db.QueryContext(ctx, `
+		WITH selected AS (
+			SELECT e.type, `+eventSeveritySQL+` AS severity, `+eventActionSQL+` AS action, e.hook
+			FROM event_ingest_outbox e
+			WHERE `+strings.Join(where, " AND ")+`
+		)
+		SELECT CASE WHEN GROUPING(type) = 0 THEN 'type' WHEN GROUPING(severity) = 0 THEN 'severity'
+				WHEN GROUPING(action) = 0 THEN 'action' WHEN GROUPING(hook) = 0 THEN 'hook' ELSE 'total' END,
+			COALESCE(type, severity, action, hook, ''), count(*)
+		FROM selected
+		GROUP BY GROUPING SETS ((type), (severity), (action), (hook), ())
+	`, args...)
 	if err != nil {
-		return control.EventRecycleBinReport{}, err
+		return control.EventFacets{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	defer rollback(tx)
-	changed, err := updateEventRecycleBinRows(ctx, tx, ids, `
-		UPDATE event_ingest_outbox
-		SET deleted_at = $1, deleted_by = $2
-		WHERE id IN (%s) AND deleted_at IS NULL
-		RETURNING id
-	`, s.now().UTC(), actorID)
-	if err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	if len(changed) > 0 {
-		if err := s.audit(ctx, tx, actorID, "event.recycle.delete", "events", map[string]any{"ids": changed, "count": len(changed)}); err != nil {
-			return control.EventRecycleBinReport{}, err
+	defer rows.Close()
+	facets := control.EventFacets{Types: map[string]int{}, Severities: map[string]int{}, Actions: map[string]int{}, Hooks: map[string]int{}}
+	for rows.Next() {
+		var dimension, key string
+		var count int
+		if err := rows.Scan(&dimension, &key, &count); err != nil {
+			return control.EventFacets{}, err
+		}
+		switch dimension {
+		case "total":
+			facets.Total = count
+		case "type":
+			facets.Types[key] = count
+		case "severity":
+			facets.Severities[key] = count
+		case "action":
+			facets.Actions[key] = count
+		case "hook":
+			if key != "" {
+				facets.Hooks[key] = count
+			}
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	return control.EventRecycleBinReport{IDs: changed, Count: len(changed)}, nil
+	return facets, rows.Err()
 }
 
-func (s *Store) RestoreDeletedEvents(ctx context.Context, actorID string, request control.EventRecycleBinRequest) (control.EventRecycleBinReport, error) {
-	ids, err := control.NormalizeEventRecycleBinIDs(request.IDs)
-	if err != nil {
-		return control.EventRecycleBinReport{}, err
+func (s *Store) GetEvent(ctx context.Context, eventID string) (control.SecurityEvent, error) {
+	where, args := tenancy.FromContext(ctx).PostgreSQL("e.application_id", []string{"e.id = $1", "e.purged_at IS NULL"}, []any{eventID})
+	event, err := scanBrowsedEvent(s.db.QueryRowContext(ctx, browseEvents(`SELECT e.* FROM event_ingest_outbox e WHERE `+strings.Join(where, " AND "), ""), args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return control.SecurityEvent{}, control.ErrNotFound
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	defer rollback(tx)
-	changed, err := updateEventRecycleBinRows(ctx, tx, ids, `
-		UPDATE event_ingest_outbox
-		SET deleted_at = NULL, deleted_by = NULL
-		WHERE id IN (%s) AND deleted_at IS NOT NULL
-		RETURNING id
-	`)
-	if err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	if len(changed) > 0 {
-		if err := s.audit(ctx, tx, actorID, "event.recycle.restore", "events", map[string]any{"ids": changed, "count": len(changed)}); err != nil {
-			return control.EventRecycleBinReport{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	return control.EventRecycleBinReport{IDs: changed, Count: len(changed)}, nil
+	return event, err
 }
 
-func (s *Store) PurgeDeletedEvents(ctx context.Context, actorID string, request control.EventRecycleBinRequest) (control.EventRecycleBinReport, error) {
-	ids, err := control.NormalizeEventRecycleBinIDs(request.IDs)
-	if err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	defer rollback(tx)
-	changed, err := updateEventRecycleBinRows(ctx, tx, ids, `
-		DELETE FROM event_ingest_outbox
-		WHERE id IN (%s) AND deleted_at IS NOT NULL
-		RETURNING id
-	`)
-	if err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	if len(changed) > 0 {
-		if err := s.audit(ctx, tx, actorID, "event.recycle.purge", "events", map[string]any{"ids": changed, "count": len(changed)}); err != nil {
-			return control.EventRecycleBinReport{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return control.EventRecycleBinReport{}, err
-	}
-	if len(changed) > 0 {
-		if analytics, ok := s.analytics.(EventDeletionAnalytics); ok {
-			_ = analytics.DeleteEvents(ctx, changed)
-		}
-	}
-	return control.EventRecycleBinReport{IDs: changed, Count: len(changed)}, nil
-}
-
-func scanEventRows(rows *sql.Rows) (control.SecurityEvent, error) {
+func scanBrowsedEvent(row interface{ Scan(...any) error }) (control.SecurityEvent, error) {
 	var event control.SecurityEvent
-	var attrs string
+	var attributes string
 	var deletedAt sql.NullTime
-	if err := rows.Scan(
-		&event.ID,
-		&event.Type,
-		&event.ApplicationID,
-		&event.EnvironmentID,
-		&event.AgentID,
-		&event.PolicyID,
-		&event.PolicyVersion,
-		&event.Hook,
-		&event.Algorithm,
-		&event.Severity,
-		&event.Message,
-		&attrs,
-		&event.OccurredAt,
-		&deletedAt,
-		&event.DeletedBy,
+	var deleter control.EventDeleter
+	var agentExists bool
+	var agent control.EventAgent
+	if err := row.Scan(
+		&event.ID, &event.Type, &event.ApplicationID, &event.EnvironmentID, &event.AgentID, &event.PolicyID, &event.PolicyVersion,
+		&event.Hook, &event.Algorithm, &event.Severity, &event.Message, &attributes, &event.OccurredAt, &deletedAt,
+		&deleter.UserID, &deleter.Name, &deleter.Email,
+		&agentExists, &agent.Hostname, &agent.Alias,
 	); err != nil {
 		return control.SecurityEvent{}, err
 	}
-	if err := json.Unmarshal([]byte(attrs), &event.Attributes); err != nil {
+	if err := json.Unmarshal([]byte(attributes), &event.Attributes); err != nil {
 		return control.SecurityEvent{}, err
 	}
+	event.OccurredAt = event.OccurredAt.UTC()
 	if deletedAt.Valid {
-		event.DeletedAt = &deletedAt.Time
+		at := deletedAt.Time.UTC()
+		event.DeletedAt, event.DeletedBy = &at, &deleter
+	}
+	if agentExists {
+		agent.ID = event.AgentID
+		event.Agent = &agent
 	}
 	return event, nil
 }
 
-func (s *Store) excludeDeletedEvents(ctx context.Context, events []control.SecurityEvent) ([]control.SecurityEvent, error) {
-	if len(events) == 0 {
-		return events, nil
+// scanOutboxEvent reads an event as analytics receives it.
+func scanOutboxEvent(rows *sql.Rows) (control.SecurityEvent, error) {
+	var event control.SecurityEvent
+	var attributes string
+	if err := rows.Scan(
+		&event.ID, &event.Type, &event.ApplicationID, &event.EnvironmentID, &event.AgentID, &event.PolicyID, &event.PolicyVersion,
+		&event.Hook, &event.Algorithm, &event.Severity, &event.Message, &attributes, &event.OccurredAt,
+	); err != nil {
+		return control.SecurityEvent{}, err
 	}
-	ids := make([]string, 0, len(events))
-	for _, event := range events {
-		ids = append(ids, event.ID)
+	return event, json.Unmarshal([]byte(attributes), &event.Attributes)
+}
+
+func (s *Store) DeleteEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
+	return s.changeEvents(ctx, actorID, "event.recycle.delete", eventIDs, func(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
+		return updateEvents(ctx, tx, eventIDs,
+			`deleted_at = $2, deleted_by = $3, deleted_by_email = (SELECT u.email::text FROM users u WHERE u.id = $3)`,
+			`e.deleted_at IS NULL`, now, actorID)
+	})
+}
+
+func (s *Store) RestoreEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
+	return s.changeEvents(ctx, actorID, "event.recycle.restore", eventIDs, func(ctx context.Context, tx *sql.Tx, _ time.Time) ([]string, error) {
+		return updateEvents(ctx, tx, eventIDs, `deleted_at = NULL, deleted_by = NULL, deleted_by_email = NULL`,
+			`e.deleted_at IS NOT NULL AND e.purged_at IS NULL`)
+	})
+}
+
+// PurgeEvents marks events in the recycle bin purged, which hides them from
+// every read at once, and queues their removal from analytics in the same
+// transaction; the first removal runs right after commit. Without analytics
+// there is nothing to remove, and the payload is cleared at once.
+func (s *Store) PurgeEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
+	var job *eventPurge
+	purged, err := s.changeEvents(ctx, actorID, "event.recycle.purge", eventIDs, func(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
+		purged, err := updateEvents(ctx, tx, eventIDs, `purged_at = $2`, `e.deleted_at IS NOT NULL AND e.purged_at IS NULL`, now)
+		if err != nil || len(purged) == 0 {
+			return purged, err
+		}
+		if s.analytics == nil {
+			return purged, clearPurgedPayload(ctx, tx, purged)
+		}
+		// The job is claimed under its own id for the run right after commit.
+		job = &eventPurge{id: control.NewID("prg"), eventIDs: purged, purgedAt: now}
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO event_purges (id, event_ids, purged_at, due_at, claimed_by, lease_until)
+			VALUES ($1, $2::text[], $3, $3, $1, $4)
+		`, job.id, job.eventIDs, now, now.Add(analyticsDeliveryDeadline))
+		return purged, err
+	})
+	if err == nil && job != nil {
+		_, _ = s.runEventPurge(ctx, job.id, *job, analyticsDeliveryDeadline)
 	}
-	deleted, err := s.deletedEventIDSet(ctx, ids)
+	return purged, err
+}
+
+// changeEvents runs change in one transaction and audits the ids it changed.
+func (s *Store) changeEvents(ctx context.Context, actorID string, action string, eventIDs []string, change func(context.Context, *sql.Tx, time.Time) ([]string, error)) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	if len(deleted) == 0 {
-		return events, nil
+	defer rollback(tx)
+	changed, err := change(ctx, tx, s.now().UTC())
+	if err != nil {
+		return nil, err
 	}
-	filtered := make([]control.SecurityEvent, 0, len(events))
-	for _, event := range events {
-		if !deleted[event.ID] {
-			filtered = append(filtered, event)
+	if len(changed) > 0 {
+		if err := s.audit(ctx, tx, actorID, action, "events", map[string]any{"ids": changed, "count": len(changed)}); err != nil {
+			return nil, err
 		}
 	}
-	return filtered, nil
+	return changed, tx.Commit()
 }
 
-func (s *Store) deletedEventIDSet(ctx context.Context, ids []string) (map[string]bool, error) {
-	placeholders := sqlPlaceholders(1, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
-		SELECT id
-		FROM event_ingest_outbox
-		WHERE deleted_at IS NOT NULL AND id IN (%s)
-	`, placeholders), args...)
+// updateEvents sets columns on the events among eventIDs that meet condition
+// in the caller's applications and returns the ids it changed, in request
+// order. Rows are locked in id order, so overlapping batches cannot deadlock.
+// $1 is eventIDs; values follow from $2.
+func updateEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, set string, condition string, values ...any) ([]string, error) {
+	where, args := tenancy.FromContext(ctx).PostgreSQL("e.application_id", []string{"e.id = locked.id", condition}, append([]any{eventIDs}, values...))
+	rows, err := tx.QueryContext(ctx, `
+		WITH locked AS (
+			SELECT id FROM event_ingest_outbox WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE
+		)
+		UPDATE event_ingest_outbox e SET `+set+`
+		FROM locked
+		WHERE `+strings.Join(where, " AND ")+`
+		RETURNING e.id
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	deleted := map[string]bool{}
+	updated := map[string]bool{}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		deleted[id] = true
+		updated[id] = true
 	}
-	return deleted, rows.Err()
-}
-
-func updateEventRecycleBinRows(ctx context.Context, q queryer, ids []string, statement string, prefixArgs ...any) ([]string, error) {
-	placeholders := sqlPlaceholders(len(prefixArgs)+1, len(ids))
-	args := make([]any, 0, len(prefixArgs)+len(ids))
-	args = append(args, prefixArgs...)
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	rows, err := q.QueryContext(ctx, fmt.Sprintf(statement, placeholders), args...)
-	if err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	changed := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
+	for _, id := range eventIDs {
+		if updated[id] {
+			changed = append(changed, id)
+			delete(updated, id)
 		}
-		changed = append(changed, id)
 	}
-	return changed, rows.Err()
+	return changed, nil
 }
 
 func sqlPlaceholders(start int, count int) string {
@@ -807,45 +753,4 @@ func sqlPlaceholders(start int, count int) string {
 		parts[i] = fmt.Sprintf("$%d", start+i)
 	}
 	return strings.Join(parts, ", ")
-}
-
-func eventFilters(query control.SecurityEventQuery, where ...string) ([]string, []any) {
-	where, args := query.Scope.PostgreSQL("application_id", where, nil)
-	addFilter := func(column string, value any) {
-		args = append(args, value)
-		where = append(where, fmt.Sprintf("%s = $%d", column, len(args)))
-	}
-	if query.ID != "" {
-		addFilter("id", query.ID)
-	}
-	if query.Type != "" {
-		addFilter("type", query.Type)
-	}
-	if query.ApplicationID != "" {
-		addFilter("application_id", query.ApplicationID)
-	}
-	if query.EnvironmentID != "" {
-		addFilter("environment_id", query.EnvironmentID)
-	}
-	if query.AgentID != "" {
-		addFilter("agent_id", query.AgentID)
-	}
-	if query.PolicyID != "" {
-		addFilter("policy_id", query.PolicyID)
-	}
-	if query.Severity != "" {
-		addFilter("severity", query.Severity)
-	}
-	if query.Hook != "" {
-		addFilter("hook", query.Hook)
-	}
-	if !query.OccurredAfter.IsZero() {
-		args = append(args, query.OccurredAfter.UTC())
-		where = append(where, fmt.Sprintf("occurred_at >= $%d", len(args)))
-	}
-	if !query.OccurredBefore.IsZero() {
-		args = append(args, query.OccurredBefore.UTC())
-		where = append(where, fmt.Sprintf("occurred_at <= $%d", len(args)))
-	}
-	return where, args
 }

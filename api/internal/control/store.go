@@ -40,11 +40,17 @@ type Store interface {
 	RecordRuleOverhead(ctx context.Context, samples []RuleOverheadSample) error
 	IngestDependency(ctx context.Context, dep Dependency) (Dependency, error)
 	IngestBaselineFinding(ctx context.Context, finding BaselineFinding) (BaselineFinding, error)
-	ListEvents(ctx context.Context, query SecurityEventQuery) ([]SecurityEvent, error)
+	// ListEvents, EventFacets and GetEvent browse events in the caller's
+	// applications (the scope on ctx) and never return purged ones.
+	ListEvents(ctx context.Context, filter EventFilter, after *EventCursor, limit int) (EventPage, error)
+	EventFacets(ctx context.Context, filter EventFilter) (EventFacets, error)
+	GetEvent(ctx context.Context, eventID string) (SecurityEvent, error)
 	EventFreshness(ctx context.Context) (map[string]time.Time, error)
-	SoftDeleteEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
-	RestoreDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
-	PurgeDeletedEvents(ctx context.Context, actorID string, request EventRecycleBinRequest) (EventRecycleBinReport, error)
+	// DeleteEvents, RestoreEvents and PurgeEvents return the ids they changed,
+	// in request order; ids already in the requested state are left out.
+	DeleteEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error)
+	RestoreEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error)
+	PurgeEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error)
 	ListDependencies(ctx context.Context, query DependencyQuery) ([]Dependency, error)
 	DependencySummary(ctx context.Context, queries ...DependencyQuery) (DependencySummary, error)
 	ListBaselineFindings(ctx context.Context, query BaselineFindingQuery) ([]BaselineFinding, error)

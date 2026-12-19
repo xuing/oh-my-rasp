@@ -167,12 +167,12 @@ func TestDrainEventOutboxWithLeaseUsesTwoPhaseSkipLockedOutsideTx(t *testing.T) 
 				cols: []string{
 					"id", "type", "application_id", "environment_id", "agent_id",
 					"policy_id", "policy_version", "hook", "algorithm", "severity",
-					"message", "attributes", "occurred_at", "deleted_at", "deleted_by",
+					"message", "attributes", "occurred_at",
 				},
 				rows: [][]driver.Value{{
 					"evt_lease_1", "attack", "app_default", "env_default", "agt_1",
 					"pol_1", int64(1), "sql", "sql_regex", "high",
-					"sqli", `{"k":"v"}`, now, nil, "",
+					"sqli", `{"k":"v"}`, now,
 				}},
 			}, nil
 		}

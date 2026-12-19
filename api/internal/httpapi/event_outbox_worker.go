@@ -22,6 +22,13 @@ type LeasedEventOutboxDrainer interface {
 	DrainEventOutboxWithLease(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error)
 }
 
+// EventPurger finishes purges: it deletes purged events from analytics, again
+// after the delivery horizon, and then clears their stored payload. It is
+// implemented by the postgres store.
+type EventPurger interface {
+	ProcessEventPurges(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error)
+}
+
 type EventOutboxWorkerOptions struct {
 	Interval  time.Duration
 	BatchSize int
@@ -30,7 +37,8 @@ type EventOutboxWorkerOptions struct {
 }
 
 // EventOutboxWorker periodically drains the event ingest outbox so a single
-// ClickHouse blip no longer permanently loses events from analytics. It mirrors
+// ClickHouse blip no longer permanently loses events from analytics, and
+// finishes queued purges when its drainer is also an EventPurger. It mirrors
 // the AlertDeliveryWorker tick/loop structure.
 type EventOutboxWorker struct {
 	drainer EventOutboxDrainer
@@ -66,6 +74,11 @@ func (w *EventOutboxWorker) Run(ctx context.Context) {
 		} else if drained > 0 {
 			w.logger.Info("event outbox drained", "count", drained)
 		}
+		if finished, err := w.ProcessPurgesOnce(ctx); err != nil && ctx.Err() == nil {
+			w.logger.Warn("event purge failed", "error", err)
+		} else if finished > 0 {
+			w.logger.Info("event purges finished", "count", finished)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -80,4 +93,14 @@ func (w *EventOutboxWorker) ProcessOnce(ctx context.Context) (int, error) {
 		return leased.DrainEventOutboxWithLease(ctx, w.opts.WorkerID, w.opts.BatchSize, w.opts.LeaseTTL)
 	}
 	return w.drainer.DrainEventOutbox(ctx, w.opts.BatchSize)
+}
+
+// ProcessPurgesOnce runs the purge jobs that are due, up to one batch, and
+// returns how many finished.
+func (w *EventOutboxWorker) ProcessPurgesOnce(ctx context.Context) (int, error) {
+	purger, ok := w.drainer.(EventPurger)
+	if !ok {
+		return 0, nil
+	}
+	return purger.ProcessEventPurges(ctx, w.opts.WorkerID, w.opts.BatchSize, w.opts.LeaseTTL)
 }

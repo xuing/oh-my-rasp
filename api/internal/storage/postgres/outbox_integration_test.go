@@ -31,10 +31,6 @@ func (c *captureAnalytics) IngestDependency(context.Context, control.Dependency,
 	return nil
 }
 
-func (c *captureAnalytics) ListEvents(context.Context, control.SecurityEventQuery) ([]control.SecurityEvent, error) {
-	return nil, nil
-}
-
 func (c *captureAnalytics) EventOverview(context.Context) (control.EventOverview, error) {
 	return control.EventOverview{}, nil
 }

@@ -347,8 +347,7 @@ const (
 
 // Each resolver kind hides another application's resource from a read with
 // 404 and refuses a write with 403 and an access.denied audit entry. In
-// scope, the request passes authorization and reaches the operation, which
-// answers 501 until its slice lands.
+// scope, the request passes authorization and reaches the operation.
 func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 	f := newScopeFixture(t)
 	for _, tc := range []struct {
@@ -412,7 +411,7 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 			rec := f.client.raw(t, tc.method, tc.path, f.token, nil, tc.body)
 			switch tc.want {
 			case inScope:
-				if rec.Code != http.StatusNotImplemented {
+				if rec.Code == http.StatusForbidden || rec.Code == http.StatusNotFound {
 					t.Fatalf("expected the request to pass authorization, got %d: %s", rec.Code, rec.Body.String())
 				}
 			case hiddenRead:
@@ -452,13 +451,12 @@ func TestBatchesAreAuthorizedAsAWhole(t *testing.T) {
 		if missing.Code != http.StatusForbidden {
 			t.Fatalf("%s: expected a batch naming a missing id to be refused, got %d: %s", tc.operation, missing.Code, missing.Body.String())
 		}
-		if own := f.client.raw(t, http.MethodPost, tc.path, f.token, nil, map[string]any{"ids": []string{tc.own}}); own.Code != http.StatusNotImplemented {
+		if own := f.client.raw(t, http.MethodPost, tc.path, f.token, nil, map[string]any{"ids": []string{tc.own}}); own.Code == http.StatusForbidden || own.Code == http.StatusNotFound {
 			t.Fatalf("%s: expected an in-scope batch to pass authorization, got %d: %s", tc.operation, own.Code, own.Body.String())
 		}
 	}
-	events, err := f.client.store.ListEvents(t.Context(), control.SecurityEventQuery{})
-	if err != nil || len(events) != 2 {
-		t.Fatalf("a refused batch changed events: %v %v", events, err)
+	if foreign, err := f.client.store.GetEvent(t.Context(), f.event); err != nil || foreign.DeletedAt != nil {
+		t.Fatalf("a refused batch changed the other application's event: %#v %v", foreign, err)
 	}
 }
 
@@ -491,7 +489,7 @@ func TestWritesRefusedForACapabilityAreAudited(t *testing.T) {
 func TestMixedTenantRestoreIsRefusedAsAWhole(t *testing.T) {
 	f := newScopeFixture(t)
 	ids := []string{f.ownEvent, f.event}
-	if _, err := f.client.store.SoftDeleteEvents(t.Context(), testAdminID, control.EventRecycleBinRequest{IDs: ids}); err != nil {
+	if _, err := f.client.store.DeleteEvents(t.Context(), testAdminID, ids); err != nil {
 		t.Fatal(err)
 	}
 	rec := f.client.raw(t, http.MethodPost, "/api/v1/events/recycle-bin/restore", f.token, nil, map[string]any{"ids": ids})
@@ -499,9 +497,9 @@ func TestMixedTenantRestoreIsRefusedAsAWhole(t *testing.T) {
 	if denied := f.deniedWrites(t, "RestoreEvents"); denied != 1 {
 		t.Fatalf("expected the refused restore to be audited once, got %d", denied)
 	}
-	deleted, err := f.client.store.ListEvents(t.Context(), control.SecurityEventQuery{DeletedOnly: true})
-	if err != nil || len(deleted) != 2 {
-		t.Fatalf("expected both events to stay in the recycle bin, got %v (%v)", deleted, err)
+	deleted, err := f.client.store.ListEvents(t.Context(), control.EventFilter{Deleted: true}, nil, 10)
+	if err != nil || len(deleted.Items) != 2 {
+		t.Fatalf("expected both events to stay in the recycle bin, got %v (%v)", deleted.Items, err)
 	}
 }
 

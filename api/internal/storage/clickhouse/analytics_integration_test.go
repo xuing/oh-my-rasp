@@ -154,33 +154,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		t.Fatalf("record overhead: %v", err)
 	}
 
-	attacks, err := analytics.ListEvents(ctx, control.SecurityEventQuery{
-		Type:          "attack",
-		ApplicationID: appID,
-		EnvironmentID: envID,
-		AgentID:       agentID,
-		PolicyID:      policyID,
-		Severity:      "critical",
-		Hook:          "sql",
-		Limit:         1,
-	})
-	if err != nil {
-		t.Fatalf("list attack events: %v", err)
-	}
-	if len(attacks) != 1 || attacks[0].ID != events[0].ID {
-		t.Fatalf("expected filtered attack event %s in %#v", events[0].ID, attacks)
-	}
-	for _, check := range []struct {
-		scope []string
-		want  int
-	}{
-		{[]string{appID, "other"}, 1}, {[]string{"other"}, 0}, {[]string{}, 0},
-	} {
-		rows, err := analytics.ListEvents(ctx, control.SecurityEventQuery{Scope: check.scope, ID: events[0].ID, IncludeDeleted: true, Limit: 1})
-		if err != nil || len(rows) != check.want {
-			t.Fatalf("scoped ID lookup: %v %v", rows, err)
-		}
-	}
+	assertTableHasID(t, ctx, db, "security_events", events[0].ID)
 	overview, err := analytics.EventOverview(ctx)
 	if err != nil {
 		t.Fatalf("overview: %v", err)
@@ -193,7 +167,6 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	assertTableHasID(t, ctx, db, "crash_events", events[3].ID)
 	assertTableHasID(t, ctx, db, "dependency_observations", fmt.Sprintf("dep_ch_%d", suffix))
 	assertDependencyObservationMetadata(t, ctx, db, fmt.Sprintf("dep_ch_%d", suffix))
-
 	overhead, err := analytics.RuleOverhead(ctx, appID, policyID)
 	if err != nil {
 		t.Fatalf("rule overhead: %v", err)
@@ -221,15 +194,22 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	if len(report.PolicyPerformance) != 1 || report.PolicyPerformance[0].PolicyID != policyID || report.PolicyPerformance[0].RuleEvalP95US != 120 {
 		t.Fatalf("unexpected policy observability: %#v", report.PolicyPerformance)
 	}
-}
-
-func containsEvent(events []control.SecurityEvent, id string) bool {
-	for _, event := range events {
-		if event.ID == id {
-			return true
+	ids := make([]string, len(events))
+	for i, event := range events {
+		ids[i] = event.ID
+	}
+	if err := analytics.DeleteEvents(ctx, ids); err != nil {
+		t.Fatalf("delete events: %v", err)
+	}
+	for _, table := range []string{"security_events", "hook_events", "performance_events", "crash_events"} {
+		var left uint64
+		if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT count() FROM %s WHERE id IN (?, ?, ?, ?)", table), ids[0], ids[1], ids[2], ids[3]).Scan(&left); err != nil {
+			t.Fatalf("count %s after delete: %v", table, err)
+		}
+		if left != 0 {
+			t.Fatalf("expected %s to hide deleted events at once, %d left", table, left)
 		}
 	}
-	return false
 }
 
 func assertTableHasID(t *testing.T, ctx context.Context, db *sql.DB, table string, id string) {

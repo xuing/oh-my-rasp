@@ -244,49 +244,6 @@ func TestIngestEventsSecondaryFailureDoesNotDuplicateSecurityEventsOrWrittenDeta
 	}
 }
 
-func TestListEventsIncludesExcludeIDsAndKeysetCursor(t *testing.T) {
-	db := openCHCaptureDB(t)
-	now := time.Date(2026, 6, 2, 12, 0, 0, 456_000_000, time.UTC)
-	analytics := NewAnalytics(db, func() time.Time { return now })
-	cursorAt := now.Add(-time.Minute)
-
-	_, err := analytics.ListEvents(context.Background(), control.SecurityEventQuery{
-		ID:               "evt_target",
-		Type:             "attack",
-		ExcludeIDs:       []string{"evt_del_1", "evt_del_2"},
-		CursorOccurredAt: cursorAt,
-		CursorID:         "evt_cursor",
-		Limit:            10,
-	})
-	if err != nil {
-		t.Fatalf("ListEvents: %v", err)
-	}
-	if len(chDriver.queries) != 1 {
-		t.Fatalf("expected 1 query, got %d", len(chDriver.queries))
-	}
-	q := chDriver.queries[0]
-	for _, want := range []string{
-		"where id = ?",
-		"id not in (?, ?)",
-		"(occurred_at < fromunixtimestamp64milli(?) or (occurred_at = fromunixtimestamp64milli(?) and id < ?))",
-		"order by occurred_at desc, id desc limit ?",
-	} {
-		if !strings.Contains(q, want) {
-			t.Fatalf("expected ClickHouse ListEvents query to contain %q, got: %s", want, q)
-		}
-	}
-	wantMS := cursorAt.UTC().UnixMilli()
-	foundMS := 0
-	for _, arg := range chDriver.queryArgs[0] {
-		if v, ok := arg.Value.(int64); ok && v == wantMS {
-			foundMS++
-		}
-	}
-	if foundMS != 2 {
-		t.Fatalf("expected cursor millisecond timestamp %d bound twice, got args %+v", wantMS, chDriver.queryArgs[0])
-	}
-}
-
 type chValueRows struct {
 	cols []string
 	rows [][]driver.Value

@@ -23,3 +23,19 @@ func TestMemoryStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 func TestMemoryStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	storetest.ResourceOwnersByPrimaryKey(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreBrowsesEventsNewestFirst(t *testing.T) {
+	storetest.EventsBrowseNewestFirst(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
+	storetest.EventFacetsCountWhatTheListSelects(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStoreEventRecycleBin(t *testing.T) {
+	storetest.EventRecycleBin(t, control.NewMemoryStore(time.Now), "usr_admin")
+}
+
+func TestMemoryStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
+	storetest.PurgedEventsStayPurgedOnReplay(t, control.NewMemoryStore(time.Now), "usr_admin")
+}

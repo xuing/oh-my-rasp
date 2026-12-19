@@ -288,112 +288,16 @@ func (a *Analytics) IngestDependency(ctx context.Context, dep control.Dependency
 	return err
 }
 
-func (a *Analytics) ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error) {
-	query = control.NormalizeSecurityEventQuery(query)
-	sqlQuery := `
-		SELECT id, type, application_id, environment_id, agent_id, policy_id, policy_version,
-			hook, algorithm, severity, message, attributes_json, occurred_at
-		FROM security_events
-	`
-	where, args := query.Scope.ClickHouse("application_id", nil, nil)
-	addFilter := func(column string, value any) {
-		args = append(args, value)
-		where = append(where, column+" = ?")
-	}
-	if query.ID != "" {
-		addFilter("id", query.ID)
-	}
-	if query.Type != "" {
-		addFilter("type", query.Type)
-	}
-	if query.ApplicationID != "" {
-		addFilter("application_id", query.ApplicationID)
-	}
-	if query.EnvironmentID != "" {
-		addFilter("environment_id", query.EnvironmentID)
-	}
-	if query.AgentID != "" {
-		addFilter("agent_id", query.AgentID)
-	}
-	if query.PolicyID != "" {
-		addFilter("policy_id", query.PolicyID)
-	}
-	if query.Severity != "" {
-		addFilter("severity", query.Severity)
-	}
-	if query.Hook != "" {
-		addFilter("hook", query.Hook)
-	}
-	if !query.OccurredAfter.IsZero() {
-		args = append(args, query.OccurredAfter.UTC().UnixMilli())
-		where = append(where, "occurred_at >= fromUnixTimestamp64Milli(?)")
-	}
-	if !query.OccurredBefore.IsZero() {
-		args = append(args, query.OccurredBefore.UTC().UnixMilli())
-		where = append(where, "occurred_at <= fromUnixTimestamp64Milli(?)")
-	}
-	if len(query.ExcludeIDs) > 0 {
-		placeholders, excludeArgs := clickHouseIDPlaceholders(query.ExcludeIDs)
-		args = append(args, excludeArgs...)
-		where = append(where, fmt.Sprintf("id NOT IN (%s)", placeholders))
-	}
-	if !query.CursorOccurredAt.IsZero() {
-		cursorMS := query.CursorOccurredAt.UTC().UnixMilli()
-		if query.CursorID != "" {
-			args = append(args, cursorMS, cursorMS, query.CursorID)
-			where = append(where, "(occurred_at < fromUnixTimestamp64Milli(?) OR (occurred_at = fromUnixTimestamp64Milli(?) AND id < ?))")
-		} else {
-			args = append(args, cursorMS)
-			where = append(where, "occurred_at < fromUnixTimestamp64Milli(?)")
-		}
-	}
-	if len(where) > 0 {
-		sqlQuery += ` WHERE ` + strings.Join(where, " AND ")
-	}
-	args = append(args, uint64(query.Limit))
-	sqlQuery += ` ORDER BY occurred_at DESC, id DESC LIMIT ?`
-	rows, err := a.db.QueryContext(ctx, sqlQuery, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var events []control.SecurityEvent
-	for rows.Next() {
-		var event control.SecurityEvent
-		var attributes string
-		if err := rows.Scan(
-			&event.ID,
-			&event.Type,
-			&event.ApplicationID,
-			&event.EnvironmentID,
-			&event.AgentID,
-			&event.PolicyID,
-			&event.PolicyVersion,
-			&event.Hook,
-			&event.Algorithm,
-			&event.Severity,
-			&event.Message,
-			&attributes,
-			&event.OccurredAt,
-		); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(attributes), &event.Attributes); err != nil {
-			return nil, err
-		}
-		events = append(events, event)
-	}
-	return events, rows.Err()
-}
-
+// DeleteEvents removes events from every analytics table that holds them.
+// Lightweight deletes hide the rows as soon as the statement returns; later
+// merges reclaim the space.
 func (a *Analytics) DeleteEvents(ctx context.Context, ids []string) error {
-	ids, err := control.NormalizeEventRecycleBinIDs(ids)
-	if err != nil {
-		return err
+	if len(ids) == 0 {
+		return nil
 	}
 	placeholders, args := clickHouseIDPlaceholders(ids)
 	for _, table := range []string{"security_events", "hook_events", "performance_events", "crash_events"} {
-		if _, err := a.db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s DELETE WHERE id IN (%s)`, table, placeholders), args...); err != nil {
+		if _, err := a.db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s WHERE id IN (%s)`, table, placeholders), args...); err != nil {
 			return err
 		}
 	}

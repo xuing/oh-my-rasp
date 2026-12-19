@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
@@ -24,4 +25,24 @@ func TestPostgresStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.ResourceOwnersByPrimaryKey(t, store, adminID)
+}
+
+func TestPostgresStoreBrowsesEventsNewestFirst(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventsBrowseNewestFirst(t, store, adminID)
+}
+
+func TestPostgresStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventFacetsCountWhatTheListSelects(t, store, adminID)
+}
+
+func TestPostgresStoreEventRecycleBin(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.EventRecycleBin(t, store, adminID)
+}
+
+func TestPostgresStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
+	store, adminID := openIsolatedStore(t, time.Now)
+	storetest.PurgedEventsStayPurgedOnReplay(t, store, adminID)
 }
