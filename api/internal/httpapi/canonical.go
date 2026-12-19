@@ -148,7 +148,7 @@ func (s *Server) canonicalInputs(contract routeContract, budget bodyBudget, vali
 				return
 			}
 			report := newFieldReport()
-			r, query := canonicalQuery(r, contract.parameters, report)
+			query := declaredQuery(r, contract.parameters, report)
 			r, release, err := s.canonicalBody(w, r, contract, budget, validate, report)
 			defer release()
 			if err != nil {
@@ -174,16 +174,15 @@ func allStorable(values []string) bool {
 	return !slices.ContainsFunc(values, func(value string) bool { return !control.StorableText(value) })
 }
 
-// canonicalQuery reads the query parameters r's operation declares from
-// its query as sent, and returns r with them as its whole query, so the
-// validator and the binder read the same values. Reported at /<name>: a declared
-// parameter given more than once, unless it is an exploded array (the
-// validator would check the first value given that is not empty, and the
-// binder bind the first); a value not percent-encoded correctly or holding
-// a semicolon (Go's own reader drops it without a word, reading the request
-// as if it were not given); and text no store can hold. Undeclared
-// parameters are dropped: nothing reads them.
-func canonicalQuery(r *http.Request, parameters openapi3.Parameters, report *fieldReport) (*http.Request, url.Values) {
+// declaredQuery reads the query parameters r's operation declares from its
+// query as sent, for the validator. Reported at /<name>: a parameter given
+// more than once, unless it is an exploded array (the validator would check
+// the first value that is not empty, and the binder bind the first); a
+// value not percent-encoded correctly or holding a semicolon (Go's own
+// reader, which the binder uses, drops it without a word, as if it were not
+// given); and text no store can hold. Where it reports nothing, the binder
+// reads the same values.
+func declaredQuery(r *http.Request, parameters openapi3.Parameters, report *fieldReport) url.Values {
 	declared := map[string]*openapi3.Parameter{}
 	for _, parameter := range parameters {
 		if parameter.Value.In == openapi3.ParameterInQuery {
@@ -214,11 +213,7 @@ func canonicalQuery(r *http.Request, parameters openapi3.Parameters, report *fie
 			report.add(parameterPointer(name), control.FieldInvalidFormat, unstorableTextMessage)
 		}
 	}
-	canonical := *r.URL
-	canonical.RawQuery = query.Encode()
-	r = r.WithContext(r.Context())
-	r.URL = &canonical
-	return r, query
+	return query
 }
 
 func parameterPointer(name string) string {
