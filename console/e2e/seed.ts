@@ -129,7 +129,8 @@ export async function seed(client: Client): Promise<Seed> {
 
 /**
  * Removes exactly what the run's ledger lists, dependents first: alert rules; events (to the recycle bin, then purged);
- * applications, whose environments, instances and assignments go with them; policies, archived because the API keeps
+ * applications, whose environments, instances and assignments go with them, along with anything someone else attached
+ * to the run's application meanwhile, which is the run's by being there; policies, archived because the API keeps
  * them; users. Inventory the seeded instance reported has no removal by id and stays with its deleted application
  * until a maintenance cleanup, which the suite never runs on a shared stack. Only an answer confirms a removal:
  * success, or 404 for something already gone. Whatever is not confirmed, a refusal or a lost connection, stays in the
