@@ -129,6 +129,7 @@ export function UsersPage() {
           label={t.nav.users}
           columns={columns}
           rows={users.data?.items}
+          stale={users.isPlaceholderData}
           getRowId={(user) => user.id}
           loading={users.isPending}
           rowLink={(user) => ({ to: ".", search: (previous) => ({ ...previous, user: user.id, create: undefined }) })}
@@ -139,6 +140,7 @@ export function UsersPage() {
       <UserSheet
         open={Boolean(creating || selected)}
         user={creating ? undefined : selected}
+        fetchedAt={users.dataUpdatedAt}
         onClose={() => setSearch({ user: undefined, create: undefined })}
       />
     </Page>

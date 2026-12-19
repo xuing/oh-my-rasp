@@ -87,7 +87,7 @@ function toForm(rule: AlertRule | undefined, defaultScope: string): FormValues {
 }
 
 /** Create a rule, or read and edit one. Readers see the same form, disabled. */
-export function RuleSheet({ open, rule, onClose }: { open: boolean; rule: AlertRule | undefined; onClose: () => Promise<void> }) {
+export function RuleSheet({ open, rule, fetchedAt, onClose }: { open: boolean; rule: AlertRule | undefined; fetchedAt: number; onClose: () => Promise<void> }) {
   const { t } = useI18n();
   const shown = useLastShown(open ? { rule } : null);
   return (
@@ -97,12 +97,12 @@ export function RuleSheet({ open, rule, onClose }: { open: boolean; rule: AlertR
       title={shown?.rule?.name ?? t.alerts.newRule}
       description={shown?.rule ? t.alerts.editRule : undefined}
     >
-      {shown ? <RuleForm key={shown.rule?.id ?? "new"} rule={shown.rule} onClose={onClose} /> : null}
+      {shown ? <RuleForm key={shown.rule?.id ?? "new"} rule={shown.rule} fetchedAt={shown.rule ? fetchedAt : 0} onClose={onClose} /> : null}
     </Sheet>
   );
 }
 
-function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () => Promise<void> }) {
+function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; fetchedAt: number; onClose: () => Promise<void> }) {
   const { t, fmt } = useI18n();
   const { user, can } = useMe();
   const applications = useApplications();
@@ -110,7 +110,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
   const everyApp = user.access.mode === "all";
   const schema = useMemo(() => schemaFor(t), [t]);
   const server = toForm(rule, everyApp ? organization : (applications[0]?.id ?? organization));
-  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema));
+  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema), fetchedAt);
   const { errors } = form.formState;
   const [replacing, setReplacing] = useState(false);
   const unreadable = Boolean(rule?.condition_error) && !replacing;

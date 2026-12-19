@@ -208,7 +208,7 @@ function RuleEditor({
   const catalog = useQuery(listPolicyAlgorithmsOptions());
   const schema = useMemo(() => formSchema(t), [t]);
   const original = mode.kind === "edit" ? mode.rule : undefined;
-  const { form, changed } = useEditForm(toForm(original), zodResolver(schema));
+  const { form, changed } = useEditForm(toForm(original), zodResolver(schema), 0);
   const guard = useDiscardGuard(changed.size > 0);
   const when = useFieldArray({ control: form.control, name: "when" });
   const conditionsId = useId();

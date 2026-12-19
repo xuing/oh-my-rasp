@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../api/errors.ts";
 import { en } from "../i18n/en.ts";
-import { applyFieldErrors, changedFields, placeOf, rebase, sameValue } from "./form.ts";
+import { acknowledge, applyFieldErrors, changedFields, placeOf, rebase, reconcile, sameValue, startSync } from "./form.ts";
 
 function form() {
   const set: Record<string, string | undefined> = {};
@@ -95,4 +95,30 @@ test("a clash lasts while its edit does, and ends when the draft agrees with the
   assert.deepEqual([...unrelated.clashes], ["name"], "a later change elsewhere does not clear it");
   const agreed = rebase(rule({ name: "Theirs", description: "Second" }), rule({ name: "Mine", description: "Second" }), unrelated.draft, unrelated.clashes);
   assert.deepEqual([...agreed.clashes], []);
+});
+
+test("a save the server's refetch undoes is shown undone: someone restored the old value meanwhile", () => {
+  type Values = { name: string; description: string };
+  let sync = startSync<Values>({ name: "A", description: "" }, 1);
+  // The operator renames A to B and saves; the save succeeds before its refetch lands.
+  sync = acknowledge(sync, { name: "B" });
+  const draft = { name: "B", description: "" };
+  // Renders before the refetch still carry the read of time 1: nothing moves.
+  assert.equal(reconcile(sync, { name: "A", description: "" }, 1, draft), null);
+  // The refetch answers A: another administrator restored it after the save.
+  const restored = reconcile(sync, { name: "A", description: "" }, 2, draft);
+  assert.deepEqual(restored?.draft, { name: "A", description: "" });
+  assert.deepEqual(changedFields(restored!.sync.base, restored!.draft), new Set());
+});
+
+test("a refetch that confirms the save leaves an edit typed after submitting as the only change", () => {
+  type Values = { name: string; description: string };
+  let sync = startSync<Values>({ name: "A", description: "" }, 1);
+  sync = acknowledge(sync, { name: "B" });
+  const draft = { name: "B", description: "typed after submitting" };
+  const confirmed = reconcile(sync, { name: "B", description: "" }, 2, draft);
+  assert.deepEqual(confirmed?.draft, draft);
+  assert.deepEqual(changedFields(confirmed!.sync.base, confirmed!.draft), new Set(["description"]));
+  // A later poll with the same answer moves nothing.
+  assert.equal(reconcile(confirmed!.sync, { name: "B", description: "" }, 2, draft), null);
 });

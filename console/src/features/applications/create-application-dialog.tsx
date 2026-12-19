@@ -104,7 +104,7 @@ function CreateApplicationForm({ onCreated, close }: { onCreated: (created: Appl
   );
   type Values = z.input<typeof schema>;
   const defaults: Values = { name: "", description: "", environments: [{ name: "production", kind: "production" }] };
-  const { form, changed, submit, saved } = useEditForm(defaults, zodResolver(schema));
+  const { form, changed, submit, saved } = useEditForm(defaults, zodResolver(schema), 0);
   const environments = useFieldArray({ control: form.control, name: "environments" });
   const environmentsId = useId();
   const create = useAction(

@@ -55,11 +55,11 @@ const toForm = (settings: SystemSettings): FormValues => ({
   agent_minimum_version: settings.agent_minimum_version ?? "",
 });
 
-export function SettingsPanel({ settings }: { settings: SystemSettings }) {
+export function SettingsPanel({ settings, fetchedAt }: { settings: SystemSettings; fetchedAt: number }) {
   const { t, fmt } = useI18n();
   const schema = useMemo(() => schemaFor(t), [t]);
   const server = toForm(settings);
-  const { form, changed, incoming, submit, saved, discard } = useEditForm(server, zodResolver(schema));
+  const { form, changed, incoming, submit, saved, discard } = useEditForm(server, zodResolver(schema), fetchedAt);
   const { errors } = form.formState;
   const dirty = changed.size > 0;
   const save = useAction(

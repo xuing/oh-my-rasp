@@ -66,10 +66,10 @@ export function PolicyPage() {
       </Page>
     );
   }
-  return <PolicyDetail policy={policy.data} key={policy.data.id} />;
+  return <PolicyDetail policy={policy.data} fetchedAt={policy.dataUpdatedAt} key={policy.data.id} />;
 }
 
-function PolicyDetail({ policy }: { policy: Policy }) {
+function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number }) {
   const { t } = useI18n();
   const { can } = useMe();
   const navigate = route.useNavigate();
@@ -173,7 +173,7 @@ function PolicyDetail({ policy }: { policy: Policy }) {
           <WhereItRuns policy={policy} />
         </div>
       </div>
-      <PolicyDetailsDialog policy={policy} open={dialog === "details"} onOpenChange={(open) => setDialog(open ? "details" : null)} />
+      <PolicyDetailsDialog policy={policy} fetchedAt={fetchedAt} open={dialog === "details"} onOpenChange={(open) => setDialog(open ? "details" : null)} />
       <ConfirmDialog
         open={dialog === "restore"}
         onOpenChange={(open) => setDialog(open ? "restore" : null)}

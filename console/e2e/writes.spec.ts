@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
-import { createAlertRule, createApplication, createPolicy, createUser } from "../src/api/gen/sdk.gen";
-import { expect, t, test } from "./fixtures";
+import { createAlertRule, createApplication, createPolicy, createUser, deleteEnvironment, updateApplication, updateEnvironment } from "../src/api/gen/sdk.gen";
+import { expect, refetchInBackground, t, test } from "./fixtures";
 
 test.describe("as a person of its own", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -199,5 +199,69 @@ test.describe("while a save that reloads or closes its form is out, nothing in t
     await expect(sheet.getByLabel(t.alerts.descriptionLabel)).toBeDisabled();
     write.release();
     await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+});
+
+test.describe("an open form follows the server as it is now", () => {
+  test("a save that someone undoes before the refresh lands is shown undone, not as saved", async ({ page, seed, api: client }) => {
+    const name = `${seed.tag} restored`;
+    const { data: created } = await createApplication({
+      client,
+      throwOnError: true,
+      body: { name, environments: [{ name: "production", kind: "production" }] },
+    });
+    const appID = created.application.id;
+    // Every read of the application list after the save is sent is held until the other administrator has restored the name.
+    let saving = false;
+    const held: (() => void)[] = [];
+    await page.route(/\/api\/v1\/applications(\/[^/?]+)?(\?.*)?$/, async (route) => {
+      const method = route.request().method();
+      if (method === "PATCH") saving = true;
+      else if (method === "GET" && saving && new URL(route.request().url()).pathname === "/api/v1/applications")
+        await new Promise<void>((resolve) => held.push(resolve));
+      await route.continue().catch(() => undefined);
+    });
+    await page.goto(`/apps/${appID}/settings`);
+    const field = page.getByLabel(t.applications.name, { exact: true });
+    await field.fill(`${name} renamed`);
+    await page.getByRole("button", { name: t.common.saveChanges }).click();
+    await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+
+    await updateApplication({ client, throwOnError: true, path: { appID }, body: { name } });
+    held.splice(0).forEach((release) => release());
+    await expect(field).toHaveValue(name);
+    await expect(page.getByRole("button", { name: t.common.saveChanges })).toBeDisabled();
+  });
+
+  test("an environment renamed elsewhere shows the new name, and one deleted elsewhere cannot be saved", async ({ page, seed, api: client }) => {
+    const { data: created } = await createApplication({
+      client,
+      throwOnError: true,
+      body: {
+        name: `${seed.tag} renamed env`,
+        environments: [
+          { name: "production", kind: "production" },
+          { name: "qa", kind: "test" },
+        ],
+      },
+    });
+    const appID = created.application.id;
+    const qa = created.application.environments.find((environment) => environment.name === "qa");
+    if (!qa) throw new Error("the application was created without its qa environment");
+    await page.clock.install();
+    await page.goto(`/apps/${appID}/settings`);
+    await page.getByRole("button", { name: t.common.actionsFor("qa") }).click();
+    await page.getByRole("menuitem", { name: t.appSettings.editEnvironment }).click();
+    const dialog = page.getByRole("dialog", { name: t.appSettings.editEnvironment });
+
+    await updateEnvironment({ client, throwOnError: true, path: { appID, envID: qa.id }, body: { name: "staging" } });
+    await refetchInBackground(page);
+    await expect(dialog.getByLabel(t.applications.envName, { exact: true })).toHaveValue("staging");
+
+    await deleteEnvironment({ client, throwOnError: true, path: { appID, envID: qa.id } });
+    await refetchInBackground(page);
+    await expect(dialog.getByText(t.errors.notFound)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: t.common.save, exact: true })).toBeDisabled();
   });
 });

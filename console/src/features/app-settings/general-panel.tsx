@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { z } from "zod";
 import { updateApplicationMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Application } from "@/api/gen/types.gen";
+import { useApplicationsFetchedAt } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
@@ -26,7 +27,7 @@ export function GeneralPanel({ app, canManage }: { app: Application; canManage: 
   const { t } = useI18n();
   const schema = useMemo(() => z.object({ name: applicationNameSchema(t), description: applicationDescriptionSchema(t) }), [t]);
   const server = { name: app.name, description: app.description };
-  const { form, changed, incoming, submit, saved, discard } = useEditForm(server, zodResolver(schema));
+  const { form, changed, incoming, submit, saved, discard } = useEditForm(server, zodResolver(schema), useApplicationsFetchedAt());
   const save = useAction(
     {
       ...updateApplicationMutation(),

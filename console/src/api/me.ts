@@ -16,6 +16,11 @@ export function useApplications(): Application[] {
   return useSuspenseQuery(applicationsQuery()).data.items;
 }
 
+/** When the application list was last read: an edit form based on an application or environment reconciles at each read. */
+export function useApplicationsFetchedAt(): number {
+  return useSuspenseQuery(applicationsQuery()).dataUpdatedAt;
+}
+
 /** A page the caller may not open reads as not found, the way the API answers a read outside the caller's reach. */
 export async function requireCapability(queryClient: QueryClient, capability: Capability) {
   const me = await queryClient.ensureQueryData(meQuery());

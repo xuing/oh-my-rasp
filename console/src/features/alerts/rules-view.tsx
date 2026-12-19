@@ -146,6 +146,7 @@ export function RulesView() {
       <RuleSheet
         open={Boolean(creating || selected)}
         rule={creating ? undefined : selected}
+        fetchedAt={rules.dataUpdatedAt}
         onClose={() => setSearch({ rule: undefined, create: undefined })}
       />
     </>

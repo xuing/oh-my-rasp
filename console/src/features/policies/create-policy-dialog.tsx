@@ -71,7 +71,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
   );
   type Values = z.input<typeof schema>;
   const defaults: Values = { name: "", description: "", owner: organization, start: "defaults", copyFrom: "" };
-  const { form, changed, submit, saved } = useEditForm(defaults, zodResolver(schema));
+  const { form, changed, submit, saved } = useEditForm(defaults, zodResolver(schema), 0);
   // Leaving the page mid-copy (the operator confirmed it) abandons the copy: a read still waiting is cancelled,
   // nothing is created once they have gone, and a create already sent does not pull them back to its policy.
   const abandoned = useRef<AbortSignal | null>(null);

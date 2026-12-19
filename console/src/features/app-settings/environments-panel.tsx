@@ -3,6 +3,7 @@ import { MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { createEnvironmentMutation, deleteEnvironmentMutation, updateEnvironmentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Application, Environment, EnvironmentKind } from "@/api/gen/types.gen";
+import { useApplicationsFetchedAt } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { useDiscardGuard } from "@/ui/discard-guard";
@@ -16,6 +17,7 @@ import { Input } from "@/ui/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/ui/menu";
 import { Panel } from "@/ui/page";
 import { Select } from "@/ui/select";
+import { Notice } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
@@ -30,7 +32,8 @@ const errorPlaces: ErrorPlaces = {
 
 export function EnvironmentsPanel({ app, canManage }: { app: Application; canManage: boolean }) {
   const { t } = useI18n();
-  const [editing, setEditing] = useState<Environment | "new" | null>(null);
+  // The environment's id: the form reads it from the application as it is now, not as it was when opened.
+  const [editing, setEditing] = useState<string | "new" | null>(null);
   const [deleting, setDeleting] = useState<Environment | null>(null);
   const deletingShown = useLastShown(deleting);
   const remove = useAction(
@@ -74,7 +77,7 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
                   </IconButton>
                 </MenuTrigger>
                 <MenuContent>
-                  <MenuItem onSelect={() => setEditing(environment)}>
+                  <MenuItem onSelect={() => setEditing(environment.id)}>
                     <Pencil />
                     {t.appSettings.editEnvironment}
                   </MenuItem>
@@ -125,7 +128,7 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
   );
 }
 
-function EnvironmentDialog({ app, environment, onClose }: { app: Application; environment: Environment | "new" | null; onClose: () => void }) {
+function EnvironmentDialog({ app, environment, onClose }: { app: Application; environment: string | "new" | null; onClose: () => void }) {
   return (
     <SubjectDialog subject={environment} onOpenChange={(open) => !open && onClose()}>
       {(shown) => <EnvironmentForm app={app} environment={shown} close={onClose} />}
@@ -133,12 +136,18 @@ function EnvironmentDialog({ app, environment, onClose }: { app: Application; en
   );
 }
 
-function EnvironmentForm({ app, environment, close }: { app: Application; environment: Environment | "new"; close: () => void }) {
+/**
+ * Creates an environment, or edits one as the application holds it now. One deleted while open keeps its last values on
+ * screen, says it no longer exists, and cannot be saved.
+ */
+function EnvironmentForm({ app, environment, close }: { app: Application; environment: string | "new"; close: () => void }) {
   const { t } = useI18n();
   const schema = useMemo(() => environmentSchema(t), [t]);
-  const existing = environment === "new" ? null : environment;
+  const current = environment === "new" ? undefined : app.environments.find((candidate) => candidate.id === environment);
+  const existing = useLastShown(current) ?? null;
+  const gone = environment !== "new" && current === undefined;
   const server: { name: string; kind: EnvironmentKind } = existing ? { name: existing.name, kind: existing.kind } : { name: "", kind: "production" };
-  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema));
+  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema), useApplicationsFetchedAt());
   const done = (message: string) => {
     toast.success(message);
     return guard.leave(close);
@@ -166,6 +175,7 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
   const guard = useDiscardGuard(changed.size > 0, { busy: action.isPending });
 
   const onSubmit = submit((next, edits) => {
+    if (gone) return;
     if (!existing) return create.run({ path: { appID: app.id }, body: next });
     const body = { ...(edits.has("name") ? { name: next.name } : {}), ...(edits.has("kind") ? { kind: next.kind } : {}) };
     if (Object.keys(body).length === 0) return close();
@@ -183,13 +193,14 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
             <Button onClick={() => guard.confirm(close)} disabled={action.isPending}>
               {t.common.cancel}
             </Button>
-            <Button type="submit" form="environment" variant="primary" pending={action.isPending}>
+            <Button type="submit" form="environment" variant="primary" pending={action.isPending} disabled={gone}>
               {existing ? t.common.save : t.common.create}
             </Button>
           </>
         }
       >
         <form id="environment" onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-4">
+          {gone ? <Notice tone="warn">{t.errors.notFound}</Notice> : null}
           <Field label={t.applications.envName} hint={t.applications.envNameHint} error={errors.name?.message}>
             {(control) => <Input {...control} {...form.register("name")} maxLength={40} spellCheck={false} autoCapitalize="none" />}
           </Field>

@@ -21,20 +21,30 @@ const errorPlaces: ErrorPlaces = {
   "/description": "description",
 };
 
-export function PolicyDetailsDialog({ policy, open, onOpenChange }: { policy: Policy; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function PolicyDetailsDialog({
+  policy,
+  fetchedAt,
+  open,
+  onOpenChange,
+}: {
+  policy: Policy;
+  fetchedAt: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <PolicyDetails policy={policy} close={() => onOpenChange(false)} />
+      <PolicyDetails policy={policy} fetchedAt={fetchedAt} close={() => onOpenChange(false)} />
     </Dialog>
   );
 }
 
-function PolicyDetails({ policy, close }: { policy: Policy; close: () => void }) {
+function PolicyDetails({ policy, fetchedAt, close }: { policy: Policy; fetchedAt: number; close: () => void }) {
   const { t } = useI18n();
   const schema = useMemo(() => z.object({ name: nameSchema(t), description: textSchema(t, 500) }), [t]);
   type Values = z.input<typeof schema>;
   const server: Values = { name: policy.name, description: policy.description };
-  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema));
+  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema), fetchedAt);
   const save = useAction(
     {
       ...updatePolicyMutation(),

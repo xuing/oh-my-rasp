@@ -59,17 +59,17 @@ function schemaFor(t: Catalog, creating: boolean) {
 type FormValues = z.infer<ReturnType<typeof schemaFor>>;
 
 /** Add a user, or read and change one. The caller's own row edits only the name: the server refuses the rest. */
-export function UserSheet({ open, user, onClose }: { open: boolean; user: User | undefined; onClose: () => Promise<void> }) {
+export function UserSheet({ open, user, fetchedAt, onClose }: { open: boolean; user: User | undefined; fetchedAt: number; onClose: () => Promise<void> }) {
   const { t } = useI18n();
   const shown = useLastShown(open ? { user } : null);
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={shown?.user?.name ?? t.users.addUser} description={shown?.user?.email}>
-      {shown ? <UserForm key={shown.user?.id ?? "new"} user={shown.user} onClose={onClose} /> : null}
+      {shown ? <UserForm key={shown.user?.id ?? "new"} user={shown.user} fetchedAt={shown.user ? fetchedAt : 0} onClose={onClose} /> : null}
     </Sheet>
   );
 }
 
-function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Promise<void> }) {
+function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetchedAt: number; onClose: () => Promise<void> }) {
   const { t } = useI18n();
   const { user: me, can } = useMe();
   const applications = useApplications();
@@ -84,7 +84,7 @@ function UserForm({ user, onClose }: { user: User | undefined; onClose: () => Pr
     mode: user?.access.mode ?? "selected",
     application_ids: applications.filter((app) => user?.access.application_ids.includes(app.id)).map((app) => app.id),
   };
-  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema));
+  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema), fetchedAt);
   const { errors } = form.formState;
   const role = useWatch({ control: form.control, name: "role" });
   const [dialog, setDialog] = useState<"reset" | "disable" | "delete" | null>(null);
