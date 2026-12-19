@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +23,9 @@ type AlertHarness struct {
 	Actor string
 	// Elapse lets d pass for every lease and retry delay the store holds.
 	Elapse func(t *testing.T, d time.Duration)
+	// StoredDeliveries counts the deliveries the store holds for the
+	// application, those no read shows included.
+	StoredDeliveries func(t *testing.T, applicationID string) int
 }
 
 // Clock is a store clock for tests. It moves when told to, and by a
@@ -51,15 +55,16 @@ func (c *Clock) Advance(d time.Duration) {
 
 // AlertScenarios are the alert rule and delivery scenarios every store passes.
 var AlertScenarios = map[string]func(*testing.T, AlertHarness){
-	"rules of a deleted application are absent":               AlertRulesOfDeletedApplicationsAreAbsent,
-	"deleting a rule keeps its history":                       AlertRuleDeleteKeepsHistory,
-	"disabling a rule cancels queued deliveries":              DisablingAnAlertRuleCancelsQueuedDeliveries,
-	"deliveries filter and page":                              AlertDeliveriesFilterAndPage,
-	"organization rules are read-only to scoped callers":      AlertRulesOfTheOrganizationAreReadOnlyToScopedCallers,
-	"the contract's event types and severities are saved":     AlertRulesStoreWhatTheContractAllows,
-	"a rule changed before ingest queues nothing":             AlertRuleChangedBeforeIngestQueuesNothing,
-	"the last delivery shows only what the caller sees":       AlertLastDeliveryShowsOnlyWhatTheCallerMaySee,
-	"an ingest after its application's delete queues nothing": AlertIngestAfterItsApplicationWasDeletedQueuesNothing,
+	"rules of a deleted application are absent":                 AlertRulesOfDeletedApplicationsAreAbsent,
+	"deleting a rule keeps its history":                         AlertRuleDeleteKeepsHistory,
+	"disabling a rule cancels queued deliveries":                DisablingAnAlertRuleCancelsQueuedDeliveries,
+	"deliveries filter and page":                                AlertDeliveriesFilterAndPage,
+	"organization rules are read-only to scoped callers":        AlertRulesOfTheOrganizationAreReadOnlyToScopedCallers,
+	"the contract's event types and severities are saved":       AlertRulesStoreWhatTheContractAllows,
+	"a rule changed before ingest queues nothing":               AlertRuleChangedBeforeIngestQueuesNothing,
+	"the last delivery shows only what the caller sees":         AlertLastDeliveryShowsOnlyWhatTheCallerMaySee,
+	"an ingest after its application's delete queues nothing":   AlertIngestAfterItsApplicationWasDeletedQueuesNothing,
+	"a send claimed before its application's delete is refused": AlertSendClaimedBeforeItsApplicationWasDeletedIsRefused,
 
 	"dispatch refuses what cancellation took":                        AlertDispatchRefusesWhatCancellationTook,
 	"a claim holds until its lease runs out":                         AlertClaimHoldsUntilItsLeaseRunsOut,
@@ -661,10 +666,34 @@ func AlertLastDeliveryShowsOnlyWhatTheCallerMaySee(t *testing.T, h AlertHarness)
 	}
 }
 
+// AlertSendClaimedBeforeItsApplicationWasDeletedIsRefused checks deliveries a
+// worker claimed before their application was deleted, of an organization
+// rule and of the application's own: neither may begin its send.
+func AlertSendClaimedBeforeItsApplicationWasDeletedIsRefused(t *testing.T, h AlertHarness) {
+	t.Helper()
+	store, actorID := h.Store, h.Actor
+	ctx := t.Context()
+	f := newAlertFixture(t, h)
+	rules := []control.AlertRule{f.rule("", "Everywhere", "true"), f.rule(f.app.ID, "Own", "true")}
+	f.fire("high")
+	ids := []string{f.delivery(rules[0].ID).ID, f.delivery(rules[1].ID).ID}
+	if claimed := claimAs(t, store, "worker-a", time.Minute); len(claimed) != 2 {
+		t.Fatalf("the worker claims both deliveries: %s", brief(slices.Collect(maps.Values(claimed))))
+	}
+	if err := store.DeleteApplication(ctx, actorID, f.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range ids {
+		if err := store.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
+			t.Fatalf("the %s rule's delivery of a deleted application must not be sent, got %v", rules[i].Name, err)
+		}
+	}
+}
+
 // AlertIngestAfterItsApplicationWasDeletedQueuesNothing checks an ingest that
 // was authorized before its application was deleted and runs after: through
-// either ingest path, it queues nothing anyone can read or a worker can send,
-// and the organization rule's last delivery stays the one before.
+// either ingest path, it stores no delivery at all, and the organization
+// rule's last delivery stays the one before.
 func AlertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, h AlertHarness) {
 	t.Helper()
 	store, actorID := h.Store, h.Actor
@@ -677,8 +706,12 @@ func AlertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, h Alert
 	if err := store.DeleteApplication(ctx, actorID, f.app.ID); err != nil {
 		t.Fatal(err)
 	}
+	stored := h.StoredDeliveries(t, f.app.ID)
 	f.fire("high")
 	f.fireBatch("sql", "high")
+	if late := h.StoredDeliveries(t, f.app.ID) - stored; late != 0 {
+		t.Fatalf("the late ingests store no delivery, got %d", late)
+	}
 	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 0 {
 		t.Fatalf("deliveries of a deleted application are not listed: %s", brief(got))
 	}

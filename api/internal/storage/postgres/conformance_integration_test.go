@@ -45,6 +45,13 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 				`, d.Microseconds()); err != nil {
 					t.Fatal(err)
 				}
+			}, StoredDeliveries: func(t *testing.T, applicationID string) int {
+				t.Helper()
+				var stored int
+				if err := store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM alert_deliveries WHERE application_id = $1`, applicationID).Scan(&stored); err != nil {
+					t.Fatal(err)
+				}
+				return stored
 			}})
 		})
 	}

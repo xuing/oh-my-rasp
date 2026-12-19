@@ -28,10 +28,14 @@ func TestMemoryStoreAlertRulesAndDeliveries(t *testing.T) {
 	for name, check := range storetest.AlertScenarios {
 		t.Run(name, func(t *testing.T) {
 			clock := storetest.NewClock()
+			store := control.NewMemoryStore(clock.Now)
 			check(t, storetest.AlertHarness{
-				Store:  control.NewMemoryStore(clock.Now),
+				Store:  store,
 				Actor:  "usr_admin",
 				Elapse: func(_ *testing.T, d time.Duration) { clock.Advance(d) },
+				StoredDeliveries: func(_ *testing.T, applicationID string) int {
+					return store.StoredAlertDeliveries(applicationID)
+				},
 			})
 		})
 	}

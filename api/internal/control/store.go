@@ -65,7 +65,8 @@ type Store interface {
 	ListAlertDeliveries(ctx context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error)
 	// ClaimAlertDeliveries leases up to limit due deliveries to workerID, oldest
 	// first. A due delivery whose rule left the activation that queued it, or
-	// whose application was deleted, is cancelled instead of claimed.
+	// whose application or rule's application was deleted, is cancelled
+	// instead of claimed.
 	ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error)
 	// BeginAlertDispatch is the last step before a webhook is sent: it succeeds
 	// only for the current claim, under a lease still live on the store's

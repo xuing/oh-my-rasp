@@ -265,6 +265,47 @@ func TestPostgresReclaimDuringADisableCannotSend(t *testing.T) {
 	}
 }
 
+// Installations could move a rule to another application before deliveries
+// recorded their rule's owner, so a delivery of a live application can belong
+// to a rule whose application is now deleted. That rule is gone with its
+// application, so the delivery is not sent: a send claimed before the delete
+// is refused, and the next claim cancels instead of claiming.
+func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T) {
+	store, adminID := openScratchStore(t)
+	ctx := t.Context()
+	f := newPostgresAlertFixture(t, store, adminID)
+	owner, err := store.CreateApplication(ctx, adminID, control.Application{Name: "Later owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, err := store.CreateAlertRule(ctx, adminID, control.AlertRule{Name: "Moved", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/moved"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ingest()
+	f.ingest()
+	claimed, err := store.ClaimAlertDeliveries(ctx, "worker-a", 1, time.Minute)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("worker-a claims the older delivery: %+v %v", claimed, err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE alert_rules SET application_id = $1 WHERE id = $2`, owner.ID, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteApplication(ctx, adminID, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.BeginAlertDispatch(ctx, "worker-a", claimed[0].ID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a send of a rule whose application was deleted must not begin, got %v", err)
+	}
+	if again, err := store.ClaimAlertDeliveries(ctx, "worker-b", 10, time.Minute); err != nil || len(again) != 0 {
+		t.Fatalf("nothing of the rule is claimed: %+v %v", again, err)
+	}
+	if got := queryLines(t, store.db, `SELECT status FROM alert_deliveries WHERE alert_rule_id = $1`, rule.ID); !slices.Equal(got, []string{"cancelled", "cancelled"}) {
+		t.Fatalf("both deliveries are cancelled: %q", got)
+	}
+}
+
 // A disable holds the rule, before it touches any delivery, while a worker
 // begins sending one of the rule's deliveries. The dispatch waits for the rule
 // rather than taking the delivery first, so the disable then cancels the

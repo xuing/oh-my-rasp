@@ -218,10 +218,13 @@ func (s *Store) cancelQueuedAlertDeliveries(ctx context.Context, tx *sql.Tx, ale
 // (see lockAlertDelivery).
 const (
 	// sendableAlertDeliverySQL holds while the rule that queued d is in the
-	// activation that queued it and d's application, if any, is live.
+	// activation that queued it, and both the rule's application and d's, if
+	// any, are live. They differ only for a rule moved to another application
+	// before deliveries recorded their rule's owner.
 	sendableAlertDeliverySQL = `(EXISTS (
 			SELECT 1 FROM alert_rules r
-			WHERE r.id = d.alert_rule_id AND r.enabled AND r.deleted_at IS NULL AND r.activation = d.rule_activation)
+			WHERE r.id = d.alert_rule_id AND r.enabled AND r.deleted_at IS NULL AND r.activation = d.rule_activation
+				AND (r.application_id IS NULL OR EXISTS (SELECT 1 FROM applications ra WHERE ra.id = r.application_id AND ra.deleted_at IS NULL)))
 		AND (d.application_id IS NULL OR EXISTS (SELECT 1 FROM applications a WHERE a.id = d.application_id AND a.deleted_at IS NULL)))`
 	// unsentAlertDeliverySQL holds while d is queued and no worker is sending
 	// it under a lease that still holds.
@@ -474,6 +477,9 @@ func (s *Store) queueAlertDeliveries(ctx context.Context, tx *sql.Tx, rules []co
 	return nil
 }
 
+// listEnabledAlertRulesForEvent reads the rules an event of the application
+// may fire, none when the application was deleted: an ingest authorized
+// before the delete may run after it.
 func (s *Store) listEnabledAlertRulesForEvent(ctx context.Context, q queryer, eventType string, applicationID string) ([]control.AlertRule, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT id, COALESCE(application_id, ''), name, description, enabled, event_type, severity, condition, target, created_at, updated_at, activation
@@ -483,6 +489,7 @@ func (s *Store) listEnabledAlertRulesForEvent(ctx context.Context, q queryer, ev
 			AND deleted_at IS NULL
 			AND event_type = $2
 			AND (application_id IS NULL OR application_id = $3)
+			AND ($3 = '' OR EXISTS (SELECT 1 FROM applications a WHERE a.id = $3 AND a.organization_id = $1 AND a.deleted_at IS NULL))
 		ORDER BY name
 		FOR SHARE
 	`, s.organizationID, eventType, strings.TrimSpace(applicationID))

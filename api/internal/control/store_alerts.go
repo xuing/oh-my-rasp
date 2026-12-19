@@ -150,10 +150,12 @@ func (d AlertDelivery) unsent(now time.Time) bool {
 }
 
 // sendableLocked reports whether the delivery may still be sent: its rule is
-// in the activation that queued it, and its application is live.
+// in the activation that queued it, and both the rule's application and the
+// delivery's are live.
 func (s *MemoryStore) sendableLocked(delivery AlertDelivery) bool {
 	rule, ok := s.alertRules[delivery.AlertRuleID]
-	return ok && rule.Enabled && rule.DeletedAt == nil && rule.Activation == delivery.RuleActivation && s.applicationLiveLocked(delivery.ApplicationID)
+	return ok && rule.Enabled && rule.DeletedAt == nil && rule.Activation == delivery.RuleActivation &&
+		s.applicationLiveLocked(rule.ApplicationID) && s.applicationLiveLocked(delivery.ApplicationID)
 }
 
 // withLastDeliveryLocked sets the rule's newest delivery among those the
