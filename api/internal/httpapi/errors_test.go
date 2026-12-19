@@ -35,15 +35,15 @@ func TestWriteErrorMapsDomainErrorsToTheErrorContract(t *testing.T) {
 			name: "validation error with several fields",
 			err: control.ValidationError{Fields: []control.FieldError{
 				{Path: "/name", Code: control.FieldRequired, Message: "is required"},
-				{Path: "/rules/0/hook", Code: control.FieldNotAllowed, Message: "is not a supported hook"},
+				{Path: "/rules/0/hook", Code: control.FieldInvalidType, Message: "must be a string"},
 			}},
 			status: http.StatusBadRequest,
 			want: map[string]any{
 				"error":   "invalid_request",
-				"message": "name is required; rules.0.hook is not a supported hook.",
+				"message": "name is required; rules.0.hook must be a string.",
 				"fields": []any{
 					map[string]any{"path": "/name", "code": "required", "message": "is required"},
-					map[string]any{"path": "/rules/0/hook", "code": "not_allowed", "message": "is not a supported hook"},
+					map[string]any{"path": "/rules/0/hook", "code": "invalid_type", "message": "must be a string"},
 				},
 			},
 		},

@@ -22,17 +22,12 @@ var (
 	ErrLeaseLost = errors.New("lease lost")
 )
 
-// Machine-readable reasons for FieldError.Code.
+// Machine-readable reasons for FieldError.Code. Add a code when a check
+// first reports it.
 const (
-	FieldRequired      = "required"
-	FieldInvalidType   = "invalid_type"
-	FieldInvalidFormat = "invalid_format"
-	FieldTooShort      = "too_short"
-	FieldTooLong       = "too_long"
-	FieldOutOfRange    = "out_of_range"
-	FieldNotAllowed    = "not_allowed"
-	FieldConflict      = "conflict"
-	FieldInvalid       = "invalid"
+	FieldRequired    = "required"
+	FieldInvalidType = "invalid_type"
+	FieldConflict    = "conflict"
 )
 
 // FieldError is one invalid request member. Path is a JSON pointer into the
