@@ -140,6 +140,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserList"
+        '400':
+          $ref: "#/components/responses/BadRequest"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -718,6 +720,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AgentPolicyDocument"
+        '400':
+          $ref: "#/components/responses/BadRequest"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '404':
@@ -1682,6 +1686,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AlertRuleList"
+        '400':
+          $ref: "#/components/responses/BadRequest"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -2042,6 +2048,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicyAssignmentList"
+        '400':
+          $ref: "#/components/responses/BadRequest"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':

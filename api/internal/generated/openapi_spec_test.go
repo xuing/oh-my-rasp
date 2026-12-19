@@ -3,6 +3,7 @@ package generated
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,8 +69,12 @@ func TestSpecErrorResponsesUseTheSharedComponents(t *testing.T) {
 			if operation.Security == nil {
 				required = append(required, "401", "403", "429", "500")
 			}
-			if operation.RequestBody != nil || bindingCanReject(append(item.Parameters, operation.Parameters...)) {
+			parameters := slices.Concat(item.Parameters, operation.Parameters)
+			if operation.RequestBody != nil || parametersCanBeRefused(parameters) {
 				required = append(required, "400")
+			}
+			if slices.ContainsFunc(parameters, func(ref *openapi3.ParameterRef) bool { return ref.Value.In == openapi3.ParameterInPath }) {
+				required = append(required, "404")
 			}
 			for _, status := range required {
 				if declared[status] == nil {
@@ -80,25 +85,25 @@ func TestSpecErrorResponsesUseTheSharedComponents(t *testing.T) {
 	}
 }
 
-// bindingCanReject reports whether the generated router can refuse a request
-// while binding these path and query parameters: one is required, or its
-// value must parse as a number, a boolean or a date.
-func bindingCanReject(parameters openapi3.Parameters) bool {
+// parametersCanBeRefused reports whether a request can be refused with 400
+// for these parameters. The generated router refuses a header it binds when
+// it is repeated, a query parameter that is required and missing, a scalar
+// query parameter given more than once, and a path or query value that does
+// not parse as its number, boolean or date. The edge refuses a console
+// operation's query value that holds text no store can hold, array items
+// included; a path value that holds it names nothing (404).
+func parametersCanBeRefused(parameters openapi3.Parameters) bool {
 	for _, ref := range parameters {
 		parameter := ref.Value
-		if parameter.In != openapi3.ParameterInPath && parameter.In != openapi3.ParameterInQuery {
-			continue
-		}
-		if parameter.In == openapi3.ParameterInQuery && parameter.Required {
+		switch parameter.In {
+		case openapi3.ParameterInHeader, openapi3.ParameterInQuery:
 			return true
-		}
-		schema := parameter.Schema.Value
-		if schema.Type.Is(openapi3.TypeArray) {
-			schema = schema.Items.Value
-		}
-		if schema.Type.Includes(openapi3.TypeInteger) || schema.Type.Includes(openapi3.TypeNumber) || schema.Type.Includes(openapi3.TypeBoolean) ||
-			schema.Format == "date-time" || schema.Format == "date" {
-			return true
+		case openapi3.ParameterInPath:
+			schema := parameter.Schema.Value
+			if schema.Type.Includes(openapi3.TypeInteger) || schema.Type.Includes(openapi3.TypeNumber) || schema.Type.Includes(openapi3.TypeBoolean) ||
+				schema.Format == "date-time" || schema.Format == "date" {
+				return true
+			}
 		}
 	}
 	return false

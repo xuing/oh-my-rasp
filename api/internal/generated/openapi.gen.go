@@ -8751,6 +8751,20 @@ func (response GetAgentPolicy200JSONResponse) VisitGetAgentPolicyResponse(w http
 	return err
 }
 
+type GetAgentPolicy400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetAgentPolicy400JSONResponse) VisitGetAgentPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetAgentPolicy401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response GetAgentPolicy401JSONResponse) VisitGetAgentPolicyResponse(w http.ResponseWriter) error {
@@ -8949,6 +8963,20 @@ func (response ListAlertRules200JSONResponse) VisitListAlertRulesResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlertRules400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListAlertRules400JSONResponse) VisitListAlertRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15145,6 +15173,20 @@ func (response ListPolicyAssignments200JSONResponse) VisitListPolicyAssignmentsR
 	return err
 }
 
+type ListPolicyAssignments400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListPolicyAssignments400JSONResponse) VisitListPolicyAssignmentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPolicyAssignments401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response ListPolicyAssignments401JSONResponse) VisitListPolicyAssignmentsResponse(w http.ResponseWriter) error {
@@ -15976,6 +16018,20 @@ func (response ListUsers200JSONResponse) VisitListUsersResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUsers400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListUsers400JSONResponse) VisitListUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
