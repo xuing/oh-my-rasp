@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations/legacysettings"
 )
 
 //go:embed postgres/*.sql clickhouse/*.sql
@@ -53,7 +55,9 @@ type Step func(ctx context.Context, tx *sql.Tx) error
 
 // postgresSteps are the Go steps of PostgreSQL migrations, keyed by the name
 // of the migration they complete without its number, which merges renumber.
-var postgresSteps = map[string]Step{}
+var postgresSteps = map[string]Step{
+	"convert_application_settings_to_protection_settings": legacysettings.Convert,
+}
 
 var migrationName = regexp.MustCompile(`^(\d{3})_([a-z0-9_]+)\.sql$`)
 

@@ -14,9 +14,9 @@
 #      (AgentPolicy, the JDK java-agent/Dockerfile builds with) and the real
 #      daemon (decision broker).
 #   3. merge-readings.py adds both readings to every case.
-# make-doubles.py and NumberReadings.java produce ../java_double_strings.tsv:
-#   ./make-doubles.py > doubles.txt, then run NumberReadings on the JDK image
-#   (see run-oracles.sh for the invocation) with doubles.txt on stdin.
+# The Java agents' reading of single numbers has its own oracle beside the
+# conversion: api/internal/storage/migrations/legacysettings/testdata/
+# generate-doubles.sh.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)

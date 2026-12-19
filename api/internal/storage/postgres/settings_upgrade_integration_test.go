@@ -4,36 +4,63 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
 	"unicode"
 
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations/legacysettings"
 )
 
-// legacySettings is a scratch schema migrated up to just before the conversion
-// of application_settings, with an organization and a user, for tests that
-// write legacy rows and then convert them.
+// legacySettings is a scratch schema migrated by the runner up to just before
+// the conversion of application_settings, with an organization and a user,
+// for tests that write legacy rows and then convert them.
 type legacySettings struct {
-	t          *testing.T
-	db         *sql.DB
-	conversion migrations.Migration
+	t   *testing.T
+	db  *sql.DB
+	dsn string
 }
 
-func newLegacySettings(t *testing.T) *legacySettings {
+// newLegacySettings opens the schema with the given session settings
+// ("&name=value" pairs, which every connection of the DSN takes, the runner's
+// included).
+func newLegacySettings(t *testing.T, session string) *legacySettings {
 	t.Helper()
-	db := openEmptyScratchDB(t)
-	before, conversion := settingsConversion(t)
-	applyEach(t, db, before...)
-	l := &legacySettings{t: t, db: db, conversion: conversion}
+	dsn := emptyScratchSchema(t) + session
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.ApplyPostgresUpTo(t.Context(), db, settingsConversionVersion(t)-1); err != nil {
+		t.Fatalf("migrate up to the settings conversion: %v", err)
+	}
+	l := &legacySettings{t: t, db: db, dsn: dsn}
 	l.exec(`INSERT INTO organizations (id, name) VALUES ($1, 'Upgrade')`, defaultOrganizationID)
 	l.exec(`INSERT INTO users (id, organization_id, email, name, password_hash) VALUES ('usr_upgrade', $1, 'upgrade@example.com', 'Upgrade', 'x')`, defaultOrganizationID)
 	return l
+}
+
+// settingsConversionVersion is the version of the migration that converts
+// application_settings.
+func settingsConversionVersion(t *testing.T) int {
+	t.Helper()
+	all, err := migrations.List(migrations.Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(all, func(m migrations.Migration) bool {
+		return strings.HasSuffix(m.Name, "_convert_application_settings_to_protection_settings.sql")
+	})
+	if at < 0 || all[at].Step == nil {
+		t.Fatal("no migration with a Go step converts application_settings")
+	}
+	return all[at].Version
 }
 
 func (l *legacySettings) exec(query string, args ...any) {
@@ -43,7 +70,7 @@ func (l *legacySettings) exec(query string, args ...any) {
 	}
 }
 
-// addApplication creates an application with one environment, id and env_id.
+// addApplication creates an application with one environment, id and envID.
 func (l *legacySettings) addApplication(id, envID string) {
 	l.t.Helper()
 	l.exec(`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ($1, $2, $1, 'x', 'x')`, id, defaultOrganizationID)
@@ -57,9 +84,12 @@ func (l *legacySettings) addRow(appID, envID, key string, value json.RawMessage)
 		appID, envID, key, string(value))
 }
 
+// convert runs the conversion migration as the runner does.
 func (l *legacySettings) convert() {
 	l.t.Helper()
-	applyEach(l.t, l.db, l.conversion)
+	if err := migrations.ApplyPostgresUpTo(l.t.Context(), l.db, settingsConversionVersion(l.t)); err != nil {
+		l.t.Fatalf("convert: %v", err)
+	}
 }
 
 func (l *legacySettings) scalar(query string, args ...any) string {
@@ -70,6 +100,52 @@ func (l *legacySettings) scalar(query string, args ...any) string {
 	}
 	return out.String
 }
+
+// skippedRow is a settings.migration_skipped audit row, keyed the way the
+// golden cases name what they expect skipped.
+type skippedRow struct {
+	key    string // resource/scope[/environment]/setting
+	reason string
+}
+
+func (l *legacySettings) skippedRows() []skippedRow {
+	l.t.Helper()
+	rows, err := l.db.QueryContext(l.t.Context(), `SELECT resource, coalesce(actor_id, ''), details::text FROM audit_logs WHERE action = 'settings.migration_skipped' ORDER BY resource, details::text`)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []skippedRow
+	for rows.Next() {
+		var resource, actor, details string
+		if err := rows.Scan(&resource, &actor, &details); err != nil {
+			l.t.Fatal(err)
+		}
+		if actor != "" {
+			l.t.Errorf("a migration audit row names the actor %q", actor)
+		}
+		var d map[string]string
+		if err := json.Unmarshal([]byte(details), &d); err != nil {
+			l.t.Fatalf("audit details: %v", err)
+		}
+		if len(d) != 4 || d["reason"] == "" || d["setting"] == "" {
+			l.t.Errorf("audit details hold %d members, setting %q and reason %q: expected scope, environment_id, setting and a reason", len(d), d["setting"], d["reason"])
+		}
+		key := resource + "/" + d["scope"]
+		if d["scope"] == "environment" {
+			key += "/" + d["environment_id"]
+		}
+		out = append(out, skippedRow{key: key + "/" + d["setting"], reason: d["reason"]})
+	}
+	if err := rows.Err(); err != nil {
+		l.t.Fatal(err)
+	}
+	return out
+}
+
+// credentialCanaries are the credentials the golden cases and this test seed:
+// in API keys, and in endpoints' userinfo, queries and fragments.
+const credentialCanaries = `S3CR3T|sk-legacy|user:pass|token=|#frag`
 
 // What the real agents made of the config the API generated before the
 // conversion, recorded for every case by testdata/settings_upgrade/generate.sh:
@@ -89,10 +165,9 @@ type javaReading struct {
 type daemonReading struct {
 	OutsideRequest *string `json:"outside_request"`
 	DecisionModel  struct {
-		Present       bool               `json:"present"`
-		DecodeError   string             `json:"decode_error"`
-		Patch         map[string]any     `json:"patch"`
-		RefusedByHost map[string]*string `json:"refused_by_host"`
+		Present     bool           `json:"present"`
+		DecodeError string         `json:"decode_error"`
+		Patch       map[string]any `json:"patch"`
 	} `json:"decision_model"`
 }
 
@@ -100,8 +175,8 @@ type settingsUpgradeCase struct {
 	Name        string                     `json:"name"`
 	Application map[string]json.RawMessage `json:"application"`
 	Environment map[string]json.RawMessage `json:"environment"`
-	// Skipped names the scopes whose decision model the daemon refused before
-	// and the conversion therefore leaves unconfigured.
+	// Skipped names the legacy rows outside the input domain, which the
+	// conversion leaves out and audits: "<scope>/<key>".
 	Skipped []string `json:"skipped"`
 	Agents  map[string]struct {
 		Java   javaReading   `json:"java"`
@@ -123,13 +198,14 @@ var afterJavaRefused = map[string][]string{
 }
 
 // The conversion to protection_settings must leave every agent doing what it
-// did. For each recorded case, the config the API generates after the upgrade
-// is read the way the Java agent reads it, and matched against the requests
-// the real agent was asked about, and against what the real Java agent held
-// before; the decision model is compared with the members the real daemon
-// decoded before, or, where the daemon refused the model before, must be gone
-// and accounted for in the audit log. Credentials must not be left in what is
-// stored.
+// did, for every legacy row some release could have written. For each
+// recorded case, the config the API generates after the upgrade is read the
+// way the Java agent reads it and matched against what the real Java agent
+// held before, and the decision model is compared with the members the real
+// daemon decoded before. A row no release could have written is left out: its
+// scope then has exactly what it inherits, and the audit log says where and
+// why. Credentials are gone from every table. The whole run is repeated with
+// a session that prints doubles with fewer digits, which must change nothing.
 func TestSettingsUpgradeKeepsWhatAgentsReceive(t *testing.T) {
 	body, err := os.ReadFile("testdata/settings_upgrade_golden.json")
 	if err != nil {
@@ -139,48 +215,50 @@ func TestSettingsUpgradeKeepsWhatAgentsReceive(t *testing.T) {
 	if err := json.Unmarshal(body, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) < 80 {
+	if len(cases) < 110 {
 		t.Fatalf("only %d cases in the golden file", len(cases))
 	}
+	for _, session := range []struct{ name, params string }{
+		{"default session", ""},
+		{"extra_float_digits=0", "&extra_float_digits=0"},
+	} {
+		t.Run(session.name, func(t *testing.T) { checkSettingsUpgrade(t, cases, session.params) })
+	}
+}
 
-	legacy := newLegacySettings(t)
+func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session string) {
+	legacy := newLegacySettings(t, session)
 	ids := make([][2]string, len(cases))
 	for i, c := range cases {
 		app, env := fmt.Sprintf("app_upgrade_%d", i), fmt.Sprintf("env_upgrade_%d", i)
 		ids[i] = [2]string{app, env}
 		legacy.addApplication(app, env)
-		for _, scope := range []struct {
-			envID string
-			rows  map[string]json.RawMessage
-		}{{"", c.Application}, {env, c.Environment}} {
-			for key, value := range scope.rows {
-				legacy.addRow(app, scope.envID, key, value)
-			}
+		for key, value := range c.Application {
+			legacy.addRow(app, "", key, value)
+		}
+		for key, value := range c.Environment {
+			legacy.addRow(app, env, key, value)
 		}
 	}
-	legacy.convert()
-	if table := legacy.scalar(`SELECT to_regclass('application_settings')::text`); table != "" {
-		t.Fatalf("expected the legacy table to be dropped, got %q", table)
+	// A system setting under an application-scoped key, as alpha.1 and
+	// earlier stored any key: hidden from every read since, and holding an API
+	// key.
+	legacy.exec(`INSERT INTO system_settings (key, value) VALUES ('protection.decision_model', '{"api_key":"sk-legacy-system","endpoint":"https://user:pass@llm.example.com/v1?token=S3CR3T"}'), (' Protection.Hardening ', '{"mode":"enforce"}'), ('server.public_url', '{"url":""}')`)
+	// What operators see before upgrading (ohmyrasp-migrate -preview-settings).
+	preview, err := legacysettings.Preview(t.Context(), legacy.db)
+	if err != nil {
+		t.Fatal(err)
 	}
+	legacy.convert()
 
 	store := NewStore(legacy.db, time.Now)
 	for i, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
-			skipped := func(scope string) bool { return slices.Contains(c.Skipped, scope) }
-			hasOwnModel := func(rows map[string]json.RawMessage) bool {
-				return len(rows["protection.decision_model"]) > 0 && string(rows["protection.decision_model"]) != "null"
-			}
-			for _, scope := range []struct {
-				name  string
-				envID string
-				// Whether the model this scope reads is one the conversion
-				// left out: its own, or the application's it inherits.
-				modelDropped bool
-			}{
-				{"application", "", skipped("application")},
-				{"environment", ids[i][1], skipped("environment") || (skipped("application") && !hasOwnModel(c.Environment))},
-			} {
-				reading := c.Agents[scope.name]
+			skipped := func(scope, key string) bool { return slices.Contains(c.Skipped, scope+"/"+key) }
+			_, envHasModel := c.Environment["protection.decision_model"]
+			_, envHasAllowlist := c.Environment["protection.allowlist"]
+			configs := map[string]agentConfig{}
+			for _, scope := range []struct{ name, envID string }{{"application", ""}, {"environment", ids[i][1]}} {
 				config, err := store.ResolveApplicationConfig(t.Context(), ids[i][0], scope.envID)
 				if err != nil {
 					t.Fatalf("%s: %v", scope.name, err)
@@ -190,20 +268,43 @@ func TestSettingsUpgradeKeepsWhatAgentsReceive(t *testing.T) {
 					t.Fatal(err)
 				}
 				after := readConfig(t, encoded)
+				configs[scope.name] = after
+				reading := c.Agents[scope.name]
 
-				if reading.Java.Rejected != "" {
-					want, ok := afterJavaRefused[c.Name]
+				// Whether the scope reads a value the conversion left out:
+				// its own row's, or at an environment without its own row,
+				// the application's.
+				atEnvironment := scope.name == "environment"
+				allowlistLeftOut := skipped(scope.name, "protection.allowlist") ||
+					(atEnvironment && !envHasAllowlist && skipped("application", "protection.allowlist"))
+				modelLeftOut := skipped(scope.name, "protection.decision_model") ||
+					(atEnvironment && !envHasModel && skipped("application", "protection.decision_model"))
+
+				want := reading.Java
+				if allowlistLeftOut {
+					// The scope has what it inherits: the application's
+					// converted allowlist, or the defaults.
+					inherited := agentConfig{entries: []string{}}
+					if atEnvironment && skipped("environment", "protection.allowlist") {
+						inherited = configs["application"]
+					}
+					if after.allowlistEnabled != inherited.allowlistEnabled || !slices.Equal(after.entries, inherited.entries) {
+						t.Errorf("%s: the allowlist left out was replaced by enabled=%v with %d entries, expected what the scope inherits: enabled=%v with %d entries",
+							scope.name, after.allowlistEnabled, len(after.entries), inherited.allowlistEnabled, len(inherited.entries))
+					}
+					fromInherited := inherited.javaReading(reading.Java.Allowlisted)
+					want.AllowlistEnabled, want.AllowlistEntries, want.Allowlisted = fromInherited.AllowlistEnabled, fromInherited.AllowlistEntries, fromInherited.Allowlisted
+				}
+				if reading.Java.Rejected != "" && !allowlistLeftOut {
+					expected, ok := afterJavaRefused[c.Name]
 					if !ok {
 						t.Fatalf("%s: the Java agent refused the old config (%s) and no expectation says what it holds now", scope.name, reading.Java.Rejected)
 					}
-					if !slices.Equal(after.entries, want) {
-						t.Errorf("%s: allowlist entries after the upgrade are %q, expected %q", scope.name, after.entries, want)
+					if !slices.Equal(after.entries, expected) {
+						t.Errorf("%s: allowlist entries after the upgrade are %q, expected %q", scope.name, after.entries, expected)
 					}
-				} else {
-					got := after.javaReading(reading.Java.Allowlisted)
-					if !reflect.DeepEqual(got, reading.Java) {
-						t.Errorf("%s: the Java agent reads the upgraded config differently\nbefore: %+v\n after: %+v\nconfig: %s", scope.name, reading.Java, got, encoded)
-					}
+				} else if got := after.javaReading(want.Allowlisted); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s: the Java agent reads the upgraded config differently in %s", scope.name, strings.Join(javaDifferences(want, got), ", "))
 				}
 				// Only a cloud "log" changes what the daemon applies
 				// (AgentControl: cloud == Log, else the host's own), so a
@@ -213,24 +314,29 @@ func TestSettingsUpgradeKeepsWhatAgentsReceive(t *testing.T) {
 					t.Errorf("%s: the daemon reads outside_request %v after the upgrade, it read %v before", scope.name, deref(after.daemonOutsideRequest()), deref(reading.Daemon.OutsideRequest))
 				}
 
-				model := reading.Daemon.DecisionModel
-				if scope.modelDropped {
-					if model.DecodeError == "" && !refusedByEveryHost(model.RefusedByHost) {
-						t.Errorf("%s: the conversion left out a decision model the daemon accepted", scope.name)
+				if modelLeftOut {
+					// The application's converted model, or none.
+					var inherited map[string]any
+					if atEnvironment && skipped("environment", "protection.decision_model") {
+						inherited = configs["application"].decisionModel
+					}
+					if differing := modelDifferences(inherited, after.decisionModel); len(differing) > 0 {
+						t.Errorf("%s: the model left out was replaced by one other than the scope inherits, in %s", scope.name, strings.Join(differing, "; "))
 					}
 					continue
 				}
+				model := reading.Daemon.DecisionModel
 				if model.DecodeError != "" {
 					t.Errorf("%s: the daemon could not decode the old model (%s) and the conversion kept it", scope.name, model.DecodeError)
 				}
 				if !model.Present {
 					if after.decisionModel != nil {
-						t.Errorf("%s: the old config had no decision model, the upgraded one has %v", scope.name, after.decisionModel)
+						t.Errorf("%s: the old config had no decision model, the upgraded one has %d members", scope.name, len(after.decisionModel))
 					}
 					continue
 				}
-				if !reflect.DeepEqual(after.decisionModel, model.Patch) {
-					t.Errorf("%s: the daemon decodes the upgraded decision model differently\nbefore: %v\n after: %v", scope.name, model.Patch, after.decisionModel)
+				if differing := modelDifferences(model.Patch, after.decisionModel); len(differing) > 0 {
+					t.Errorf("%s: the daemon decodes the upgraded decision model differently in %s", scope.name, strings.Join(differing, "; "))
 				}
 			}
 		})
@@ -243,104 +349,112 @@ func TestSettingsUpgradeKeepsWhatAgentsReceive(t *testing.T) {
 	if probes := cases[i].Agents["application"].Java.Allowlisted; !probes["/p/8080.0"] || probes["/p/8080"] {
 		t.Errorf("the Java agent no longer matches the number 8080 the way the golden file says: %v", probes)
 	}
-
-	// Every model left out is accounted for in the audit log, once, with
-	// where it was and why, and without anything the model held.
-	rows, err := legacy.db.QueryContext(t.Context(), `SELECT resource, coalesce(actor_id, ''), details::text FROM audit_logs WHERE action = 'settings.migration_skipped'`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	logged := map[string]string{}
-	for rows.Next() {
-		var resource, actor, details string
-		if err := rows.Scan(&resource, &actor, &details); err != nil {
-			t.Fatal(err)
-		}
-		if actor != "" {
-			t.Errorf("a migration audit row names the actor %q", actor)
-		}
-		var d struct {
-			Scope, EnvironmentID, Setting, Reason string
-		}
-		decoder := json.NewDecoder(strings.NewReader(details))
-		var raw map[string]string
-		if err := decoder.Decode(&raw); err != nil {
-			t.Fatalf("audit details %s: %v", details, err)
-		}
-		d.Scope, d.EnvironmentID, d.Setting, d.Reason = raw["scope"], raw["environment_id"], raw["setting"], raw["reason"]
-		if d.Setting != "decision_model" || d.Reason == "" || len(raw) != 4 {
-			t.Errorf("unexpected migration audit details %s", details)
-		}
-		key := resource + "/" + d.Scope
-		if d.Scope == "environment" {
-			key += "/" + d.EnvironmentID
-		}
-		if _, twice := logged[key]; twice {
-			t.Errorf("%s is in the audit log twice", key)
-		}
-		logged[key] = d.Reason
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	var want []string
-	for i, c := range cases {
-		for _, scope := range c.Skipped {
-			key := ids[i][0] + "/" + scope
-			if scope == "environment" {
-				key += "/" + ids[i][1]
-			}
-			want = append(want, key)
-		}
-	}
-	var got []string
-	for key := range logged {
-		got = append(got, key)
-	}
-	sort.Strings(want)
-	sort.Strings(got)
-	if !slices.Equal(want, got) {
-		t.Errorf("audit rows for the models left out\nwant %v\n got %v", want, got)
-	}
-	if len(want) < 20 {
-		t.Errorf("only %d cases leave a decision model out", len(want))
-	}
-
-	// What is stored, looked at directly: no credential anywhere, and the
-	// endpoints as the API handed them to agents.
-	if leaked := legacy.scalar(`SELECT count(*)::text FROM protection_settings WHERE decision_model::text ~* 'S3CR3T|sk-legacy|api_key|user:pass|token=|frag'`); leaked != "0" {
-		t.Errorf("%s converted decision models still hold credentials", leaked)
-	}
-	if leaked := legacy.scalar(`SELECT count(*)::text FROM protection_settings WHERE decision_model ->> 'endpoint' ~ '[@?#]'`); leaked != "0" {
-		t.Errorf("%s stored endpoints hold userinfo, a query or a fragment", leaked)
-	}
-	if leaked := legacy.scalar(`SELECT count(*)::text FROM audit_logs WHERE details::text ~* 'S3CR3T|sk-legacy|pass@|token='`); leaked != "0" {
-		t.Errorf("%s audit rows hold credentials", leaked)
-	}
+	// And the endpoints of the review's sanitizer table, as url.Parse
+	// re-spelled them for agents.
 	for name, endpoint := range map[string]string{
-		"decision model at both scopes, the environment's carrying a legacy api_key and endpoint credentials": "https://llm.example.com/v1/chat",
-		"endpoint with credentials, query and fragment":                                                       "https://llm.example.com:8443/v1/chat",
-		"endpoint with an at sign in its credentials":                                                         "https://llm.example.com/v1",
-		"endpoint with a user name only":                                                                      "https://llm.example.com/v1",
+		"endpoint with a space in its path (agents received it escaped)":          "https://scorer.example.com/a%20b",
+		"endpoint with a host outside ASCII (agents received it percent-encoded)": "https://%E4%BE%8B%E3%81%88.example/score",
+		"endpoint with an escaped slash and a space in its path":                  "https://scorer.example.com/a/b/c%20d",
+		"endpoint with an escaped slash in its path":                              "https://scorer.example.com/a%2Fb/c",
+		"endpoint with a port past 65535":                                         "https://scorer.example.com:65536/score",
 	} {
 		i := slices.IndexFunc(cases, func(c settingsUpgradeCase) bool { return c.Name == name })
 		if i < 0 {
 			t.Fatalf("no case %q", name)
 		}
-		scope := `environment_id IS NULL`
-		if _, ok := cases[i].Environment["protection.decision_model"]; ok {
-			scope = `environment_id = '` + ids[i][1] + `'`
-		}
-		if got := legacy.scalar(`SELECT decision_model ->> 'endpoint' FROM protection_settings WHERE application_id = $1 AND `+scope, ids[i][0]); got != endpoint {
+		if got := legacy.scalar(`SELECT decision_model ->> 'endpoint' FROM protection_settings WHERE application_id = $1 AND environment_id IS NULL`, ids[i][0]); got != endpoint {
 			t.Errorf("%s: the stored endpoint is %q, expected %q", name, got, endpoint)
 		}
+	}
+
+	// Every row left out is in the audit log once, with where it was and why,
+	// and nothing it held; so are the system settings removed.
+	var want, got []string
+	for i, c := range cases {
+		for _, skipped := range c.Skipped {
+			scope, key, _ := strings.Cut(skipped, "/")
+			at := ids[i][0] + "/" + scope
+			if scope == "environment" {
+				at += "/" + ids[i][1]
+			}
+			want = append(want, at+"/"+key)
+		}
+	}
+	want = append(want, " Protection.Hardening /system/ Protection.Hardening ", "protection.decision_model/system/protection.decision_model")
+	for _, row := range legacy.skippedRows() {
+		got = append(got, row.key)
+	}
+	if missing, unexpected := setDifference(want, got), setDifference(got, want); len(missing)+len(unexpected) > 0 || len(want) != len(got) {
+		t.Errorf("audit rows for the rows left out: %d expected, %d logged\nmissing %q\nunexpected %q", len(want), len(got), missing, unexpected)
+	}
+	// The preview listed exactly these rows, for the same reasons.
+	var previewed, logged []string
+	for _, row := range preview {
+		at := row.ApplicationID + "/" + row.Scope
+		if row.Scope == "system" {
+			at = row.Setting + "/" + row.Scope
+		}
+		if row.Scope == "environment" {
+			at += "/" + row.EnvironmentID
+		}
+		previewed = append(previewed, at+"/"+row.Setting+": "+row.Reason)
+	}
+	for _, row := range legacy.skippedRows() {
+		logged = append(logged, row.key+": "+row.reason)
+	}
+	if missing, unexpected := setDifference(logged, previewed), setDifference(previewed, logged); len(missing)+len(unexpected) > 0 || len(previewed) != len(logged) {
+		t.Errorf("the preview differs from the audit log\nnot previewed %q\nnot logged %q", missing, unexpected)
+	}
+	if len(want) < 70 {
+		t.Errorf("only %d rows are left out", len(want))
+	}
+	if left := legacy.scalar(`SELECT string_agg(key, ',' ORDER BY key) FROM system_settings`); left != "server.public_url" {
+		t.Errorf("system settings after the upgrade: %s", left)
+	}
+
+	// No credential anywhere: the legacy table is kept for replicas of an
+	// older release, so its decision models are scrubbed too.
+	for _, table := range []string{"application_settings", "system_settings", "protection_settings", "audit_logs"} {
+		if leaked := legacy.scalar(`SELECT count(*)::text FROM `+table+` AS t WHERE t::text ~* $1`, credentialCanaries); leaked != "0" {
+			t.Errorf("%s rows of %s still hold a credential", leaked, table)
+		}
+	}
+	if leaked := legacy.scalar(`SELECT count(*)::text FROM protection_settings WHERE decision_model ->> 'endpoint' ~ '[@?#]'`); leaked != "0" {
+		t.Errorf("%s stored endpoints hold userinfo, a query or a fragment", leaked)
 	}
 
 	// The editor of the legacy rows is kept.
 	if unattributed := legacy.scalar(`SELECT count(*)::text FROM protection_settings WHERE updated_by IS DISTINCT FROM 'usr_upgrade' OR updated_by_email IS DISTINCT FROM 'upgrade@example.com'`); unattributed != "0" {
 		t.Errorf("%s converted rows lost their editor", unattributed)
 	}
+}
+
+// A failing upgrade test names the members that differ and never prints a
+// credential: endpoints lose their userinfo, query and fragment, and the Java
+// reading is compared part by part, without the entries.
+func TestUpgradeDiagnosticsHoldNoCredentials(t *testing.T) {
+	differing := strings.Join(modelDifferences(
+		map[string]any{"endpoint": "https://user:S3CR3T@llm.example.com/v1?token=S3CR3T#S3CR3T", "timeout_ms": 1500.0},
+		map[string]any{"endpoint": "https://llm.example.com/v1", "timeout_ms": 1500.0},
+	), "; ")
+	if strings.Contains(differing, "S3CR3T") || !strings.HasPrefix(differing, "endpoint: ") || strings.Contains(differing, "timeout_ms") {
+		t.Errorf("model differences %q: expected the endpoint alone, redacted", differing)
+	}
+	parts := javaDifferences(javaReading{AllowlistEntries: []string{"S3CR3T"}}, javaReading{Enforces: true})
+	if !slices.Equal(parts, []string{"allowlist_entries", "enforces"}) {
+		t.Errorf("Java reading differences %q, expected the names of the two parts", parts)
+	}
+}
+
+// setDifference is what a holds and b does not.
+func setDifference(a, b []string) []string {
+	var out []string
+	for _, item := range a {
+		if !slices.Contains(b, item) {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func isLog(s *string) bool { return s != nil && *s == "log" }
@@ -352,16 +466,55 @@ func deref(s *string) string {
 	return *s
 }
 
-func refusedByEveryHost(byHost map[string]*string) bool {
-	if len(byHost) == 0 {
-		return false
-	}
-	for _, reason := range byHost {
-		if reason == nil {
-			return false
+// javaDifferences names the parts of what the Java agent holds that differ,
+// without the values: entries and probes can be anything a row held.
+func javaDifferences(want, got javaReading) []string {
+	var out []string
+	w, g := reflect.ValueOf(want), reflect.ValueOf(got)
+	for i := range w.NumField() {
+		if !reflect.DeepEqual(w.Field(i).Interface(), g.Field(i).Interface()) {
+			out = append(out, w.Type().Field(i).Tag.Get("json"))
 		}
 	}
-	return true
+	return out
+}
+
+// modelDifferences names the decision model members that differ, with the
+// values a reader needs, endpoints without userinfo, query or fragment.
+func modelDifferences(want, got map[string]any) []string {
+	if (want == nil) != (got == nil) {
+		return []string{fmt.Sprintf("presence: expected a model %v, got one %v", want != nil, got != nil)}
+	}
+	var out []string
+	for _, name := range decisionModelMembers {
+		if !reflect.DeepEqual(want[name], got[name]) {
+			show := func(v any) string {
+				if s, ok := v.(string); ok && name == "endpoint" {
+					return redactEndpoint(s)
+				}
+				return fmt.Sprint(v)
+			}
+			out = append(out, fmt.Sprintf("%s: expected %s, got %s", name, show(want[name]), show(got[name])))
+		}
+	}
+	return out
+}
+
+// redactEndpoint is the endpoint as stored, unless it holds userinfo, a query
+// or a fragment, which are replaced.
+func redactEndpoint(endpoint string) string {
+	parsed, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		if strings.ContainsAny(endpoint, "@?#") {
+			return "<an endpoint that does not parse, with @, ? or #>"
+		}
+		return endpoint
+	}
+	if parsed.User == nil && parsed.RawQuery == "" && !parsed.ForceQuery && parsed.Fragment == "" {
+		return endpoint
+	}
+	parsed.User, parsed.RawQuery, parsed.Fragment = nil, "", ""
+	return parsed.String() + " (userinfo, query and fragment redacted)"
 }
 
 // agentConfig is a generated config as the agents read it.
@@ -391,13 +544,13 @@ func readConfig(t *testing.T, raw []byte) agentConfig {
 		// conversion has already turned entries into.
 		entry, ok := item.(string)
 		if !ok {
-			t.Fatalf("allowlist entry %v is a %T, not a string", item, item)
+			t.Fatalf("an allowlist entry is a %T, not a string", item)
 		}
 		read.entries = append(read.entries, entry)
 	}
 	for name, member := range config.DecisionModel {
 		if !slices.Contains(decisionModelMembers, name) || member == nil {
-			t.Fatalf("decision model member %q (%v) is not one the daemon takes from a cloud policy", name, member)
+			t.Fatalf("decision model member %q is not one the daemon takes from a cloud policy", name)
 		}
 	}
 	return read
