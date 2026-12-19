@@ -903,6 +903,22 @@ func TestTheHandlerReceivesTheQueryTheEdgeRead(t *testing.T) {
 			t.Errorf("%s: expected the handler to receive the values given, got %d requests (%d: %s)", tc.query, len(requests), rec.Code, rec.Body.String())
 		}
 	}
+	// Go's query reader reads nothing of a query of more than 10,000
+	// pairs; the handler receives what the edge read all the same, and
+	// nothing the operation does not declare.
+	for _, pairs := range []int{9_999, 10_000, 10_001, 50_000} {
+		query := "from=" + from + strings.Repeat("&x=1", pairs-2) + "&to=" + to
+		rec := client.raw(t, http.MethodGet, "/api/v1/events?"+query, token, nil, nil)
+		requests := dispatched.take("ListEvents")
+		if len(requests) != 1 {
+			t.Errorf("%d pairs: expected the handler reached once, got %d requests (%d: %.300s)", pairs, len(requests), rec.Code, rec.Body.String())
+			continue
+		}
+		params := requests[0].(generated.ListEventsRequestObject).Params
+		if params.From == nil || params.From.Format(time.RFC3339) != from || params.To == nil || params.To.Format(time.RFC3339) != to {
+			t.Errorf("%d pairs: expected the handler to receive from %s and to %s, got %v and %v", pairs, from, to, params.From, params.To)
+		}
+	}
 	for _, tc := range []struct {
 		query string
 		field map[string]any
@@ -913,6 +929,9 @@ func TestTheHandlerReceivesTheQueryTheEdgeRead(t *testing.T) {
 		{"q=%zz", map[string]any{"path": "/q", "code": "invalid_format", "message": "must be correctly percent-encoded"}},
 		{"limit=5;x", map[string]any{"path": "/limit", "code": "invalid_format", "message": "must be correctly percent-encoded"}},
 		{"from=", map[string]any{"path": "/from", "code": "invalid_format", "message": "must be an RFC 3339 date-time"}},
+		{"from=" + from + strings.Repeat("&from="+to, 10_000), map[string]any{"path": "/from", "code": "invalid", "message": "must be given once"}},
+		{strings.Repeat("severity=high&", 7) + "to=" + to, map[string]any{"path": "/severity", "code": "too_long", "message": "must have at most 6 items"}},
+		{strings.Repeat("severity=%zz&", 10_000) + "to=" + to, map[string]any{"path": "/severity", "code": "invalid_format", "message": "must be correctly percent-encoded"}},
 	} {
 		rec := client.raw(t, http.MethodGet, "/api/v1/events?"+tc.query, token, nil, nil)
 		var answer struct {
