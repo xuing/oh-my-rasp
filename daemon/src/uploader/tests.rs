@@ -530,6 +530,31 @@ async fn effect_of_pull_answer(status: StatusCode, body: &str) -> PullEffect {
     }
 }
 
+/// The answers the API records as its agent contract (`api/internal/httpapi/testdata/
+/// agent_contract`) do what the contract says: its empty document withdraws the policy, and its
+/// `agent_not_found` makes the agent register again.
+#[tokio::test]
+async fn the_apis_recorded_pull_answers_withdraw_and_register_as_the_contract_says() {
+    let recorded = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../api/internal/httpapi/testdata/agent_contract")
+            .join(format!("{name}.json"));
+        let golden: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let status = StatusCode::from_u16(golden["status"].as_u64().unwrap() as u16).unwrap();
+        (status, golden["body"].to_string())
+    };
+    let (status, body) = recorded("policy_empty");
+    assert_eq!(
+        effect_of_pull_answer(status, &body).await,
+        PullEffect::Withdraws
+    );
+    let (status, body) = recorded("policy_agent_not_found");
+    assert_eq!(
+        effect_of_pull_answer(status, &body).await,
+        PullEffect::Registers
+    );
+}
+
 /// Only an explicit empty document withdraws the policy, and only `agent_not_found` makes the
 /// agent register again. Anything else is a failed pull: the daemon keeps what it installed.
 #[tokio::test]
