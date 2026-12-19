@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"net/http"
@@ -210,13 +211,14 @@ type dependencyExport struct {
 }
 
 func (e dependencyExport) VisitExportDependenciesResponse(w http.ResponseWriter) error {
+	body := newIdleDeadlineWriter(w)
 	var out *csv.Writer
 	start := func() error {
 		header := w.Header()
 		header.Set("Content-Type", "text/csv; charset=utf-8")
 		header.Set("Content-Disposition", `attachment; filename="dependencies.csv"`)
 		w.WriteHeader(http.StatusOK)
-		out = csv.NewWriter(w)
+		out = csv.NewWriter(body)
 		return out.Write(dependencyCSVHeader)
 	}
 	err := e.store.StreamDependencies(e.ctx, e.query, func(dep control.Dependency) error {
@@ -246,7 +248,10 @@ func (e dependencyExport) VisitExportDependenciesResponse(w http.ResponseWriter)
 		}
 	}
 	out.Flush()
-	return out.Error()
+	if err := cmp.Or(out.Error(), body.finish()); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	return nil
 }
 
 func dependencyCSVRows(dep control.Dependency) [][]string {
@@ -262,7 +267,7 @@ func dependencyCSVRows(dep control.Dependency) [][]string {
 	for _, vulnerability := range dep.Vulnerabilities {
 		cvss := ""
 		if vulnerability.CVSS != 0 {
-			cvss = strconv.FormatFloat(vulnerability.CVSS, 'f', 1, 64)
+			cvss = strconv.FormatFloat(vulnerability.CVSS, 'f', -1, 64)
 		}
 		row := append(append([]string{}, base...), csvText(vulnerability.ID), string(vulnerabilitySeverityView(vulnerability.Severity)), cvss,
 			strconv.FormatBool(vulnerability.KnownExploited), csvText(vulnerability.FixedVersion), observed)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -174,6 +175,13 @@ func TestDependencyFiltersAreValidated(t *testing.T) {
 		path, want string
 	}{
 		{"/api/v1/dependencies?min_severity=info", "/min_severity:invalid_format"},
+		{"/api/v1/dependencies?min_severity=HIGH", "/min_severity:invalid_format"},
+		{"/api/v1/dependencies/summary?min_severity=%20high", "/min_severity:invalid_format"},
+		{"/api/v1/dependencies/export?min_severity=Critical", "/min_severity:invalid_format"},
+		{"/api/v1/dependencies?q=" + strings.Repeat("x", 200) + "%20", "/q:too_long"},
+		{"/api/v1/baseline-findings?severity=CRITICAL", "/severity:invalid_format"},
+		{"/api/v1/baseline-findings?status=FAILED", "/status:invalid_format"},
+		{"/api/v1/baseline-findings?q=" + strings.Repeat("x", 200) + "%20", "/q:too_long"},
 		{"/api/v1/dependencies?limit=0", "/limit:out_of_range"},
 		{"/api/v1/dependencies?limit=501", "/limit:out_of_range"},
 		{"/api/v1/dependencies?offset=-1", "/offset:out_of_range"},
@@ -410,5 +418,163 @@ func TestInventoryReadsStayWithinTheCallersApplications(t *testing.T) {
 		"/api/v1/baseline-findings?application_id=" + f.app,
 	} {
 		assertErrorBody(t, f.client.raw(t, http.MethodGet, path, f.token, nil, nil), http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
+	}
+}
+
+// Two environments report different packages: the environment filter of list,
+// summary and export keeps them apart.
+func TestDependencyEnvironmentFilterSeparatesEnvironments(t *testing.T) {
+	c := newInventoryClient(t)
+	staging, err := c.store.CreateEnvironment(t.Context(), testAdminID, "app_default", control.Environment{Name: "staging"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagingAgent := c.registerAgent(t, defaultAppHeaders(), staging.ID, "staging-1")
+	c.report(t, "prod-only")
+	c.requestWithHeaders(t, http.MethodPost, "/api/v1/dependencies", defaultAppHeaders(), map[string]any{
+		"application_id": "app_default", "agent_id": stagingAgent, "name": "staging-only", "version": "1.0", "ecosystem": "maven",
+	})
+
+	for environment, want := range map[string]string{"env_default": "prod-only", staging.ID: "staging-only"} {
+		query := "application_id=app_default&environment_id=" + environment
+		requireNamesEqual(t, itemNames(t, c.get(t, "/api/v1/dependencies?"+query)), want)
+		if summary := c.get(t, "/api/v1/dependencies/summary?"+query); summary["dependency_count"].(float64) != 1 {
+			t.Fatalf("%s: summary %#v", environment, summary)
+		}
+		rows := parseCSV(t, c.raw(t, http.MethodGet, "/api/v1/dependencies/export?"+query, c.token, nil, nil))
+		if len(rows) != 2 || rows[1][2] != want || rows[1][1] != environment {
+			t.Fatalf("%s: export %v", environment, rows)
+		}
+	}
+}
+
+// A score keeps the digits the agent reported, through the 32-bit wire format
+// to the list and the CSV.
+func TestReportedCVSSKeepsItsDigits(t *testing.T) {
+	c := newInventoryClient(t)
+	c.report(t, "lib", vulnerability("CVE-1", "high", 8.84, false), vulnerability("CVE-2", "high", 8.8, false))
+	list := c.get(t, "/api/v1/dependencies")
+	vulnerabilities := arrayValue(t, arrayValue(t, list, "items")[0].(map[string]any), "vulnerabilities")
+	if vulnerabilities[0].(map[string]any)["cvss"].(float64) != 8.84 || vulnerabilities[1].(map[string]any)["cvss"].(float64) != 8.8 {
+		t.Fatalf("scores: %#v", vulnerabilities)
+	}
+	rows := parseCSV(t, c.raw(t, http.MethodGet, "/api/v1/dependencies/export", c.token, nil, nil))
+	if rows[1][9] != "8.84" || rows[2][9] != "8.8" {
+		t.Fatalf("csv scores: %v", rows[1:])
+	}
+}
+
+// liveInventoryServer serves the API over a real connection with the given
+// store, for tests that need a client that can stop reading.
+func liveInventoryServer(t *testing.T, store control.Store) (url, token string) {
+	t.Helper()
+	server := NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)))
+	token = newTestClientWithServer(t, server).login(t)
+	live := httptest.NewServer(server.Routes())
+	t.Cleanup(live.Close)
+	return live.URL, token
+}
+
+func exportRequest(t *testing.T, url, token string) *http.Request {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/api/v1/dependencies/export", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	return request
+}
+
+// endlessStream yields large dependencies until the visitor refuses one, and
+// reports why it stopped.
+type endlessStream struct {
+	control.Store
+	stopped chan error
+}
+
+func (s endlessStream) StreamDependencies(_ context.Context, _ control.DependencyQuery, visit func(control.Dependency) error) error {
+	dep := control.Dependency{ApplicationID: "app_default", Name: "big", Version: "1", Ecosystem: "npm", PackagePath: strings.Repeat("p", 64<<10)}
+	for {
+		if err := visit(dep); err != nil {
+			s.stopped <- err
+			return err
+		}
+	}
+}
+
+// A client that stops reading must not keep the store's stream, and with it a
+// database connection, open for ever.
+func TestExportDependenciesReleasesTheStreamOfAStalledClient(t *testing.T) {
+	previous := exportIdleTimeout
+	exportIdleTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { exportIdleTimeout = previous })
+	stream := endlessStream{Store: testMemoryStore(time.Now), stopped: make(chan error, 1)}
+	url, token := liveInventoryServer(t, stream)
+
+	response, err := http.DefaultClient.Do(exportRequest(t, url, token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	// The client has the headers and never reads the body.
+	select {
+	case <-stream.stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream is still open although the client stopped reading")
+	}
+}
+
+// pausedStream yields rows and then waits, as a store does while a query is
+// still enumerating.
+type pausedStream struct {
+	control.Store
+	rows    int
+	resume  chan struct{}
+	started chan struct{}
+}
+
+func (s pausedStream) StreamDependencies(ctx context.Context, _ control.DependencyQuery, visit func(control.Dependency) error) error {
+	for i := range s.rows {
+		if err := visit(control.Dependency{ApplicationID: "app_default", Name: fmt.Sprintf("lib-%03d", i), Version: "1", Ecosystem: "npm", PackagePath: strings.Repeat("p", 100)}); err != nil {
+			return err
+		}
+	}
+	close(s.started)
+	select {
+	case <-s.resume:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+// Rows reach the client while the store is still enumerating; nothing waits
+// for the whole result.
+func TestExportDependenciesSendsRowsBeforeTheEnumerationEnds(t *testing.T) {
+	stream := pausedStream{Store: testMemoryStore(time.Now), rows: 200, resume: make(chan struct{}), started: make(chan struct{})}
+	url, token := liveInventoryServer(t, stream)
+	response, err := http.DefaultClient.Do(exportRequest(t, url, token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	<-stream.started
+	received := make(chan int, 1)
+	go func() {
+		buffer := make([]byte, 4096)
+		n, _ := io.ReadAtLeast(response.Body, buffer, 1024)
+		received <- n
+	}()
+	select {
+	case n := <-received:
+		if n < 1024 {
+			t.Fatalf("only %d bytes arrived", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no bytes reached the client while the store was still enumerating")
+	}
+	close(stream.resume)
+	rest, err := io.ReadAll(response.Body)
+	if err != nil || !strings.Contains(string(rest), "lib-199") {
+		t.Fatalf("the rest of the export: %v (%d bytes)", err, len(rest))
 	}
 }
