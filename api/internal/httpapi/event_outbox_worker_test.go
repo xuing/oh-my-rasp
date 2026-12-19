@@ -130,50 +130,50 @@ func TestEventOutboxWorkerUsesLeasedDrainWhenSupported(t *testing.T) {
 	}
 }
 
-type fakePurgingDrainer struct {
+type fakeRetractingDrainer struct {
 	fakeOutboxDrainer
-	purges []string
+	retractions []string
 }
 
-func (f *fakePurgingDrainer) ProcessEventPurges(_ context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error) {
+func (f *fakeRetractingDrainer) ProcessEventRetractions(_ context.Context, workerID string, limit int, leaseTTL time.Duration) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.purges = append(f.purges, fmt.Sprintf("%s/%d/%s", workerID, limit, leaseTTL))
+	f.retractions = append(f.retractions, fmt.Sprintf("%s/%d/%s", workerID, limit, leaseTTL))
 	return 2, nil
 }
 
-// The worker finishes due purges with its own identity, batch and lease when
-// its drainer can; a drainer that cannot purge is left alone.
-func TestEventOutboxWorkerFinishesPurges(t *testing.T) {
-	drainer := &fakePurgingDrainer{}
+// The worker runs due retractions with its own identity, batch and lease when
+// its drainer can; a drainer that cannot retract is left alone.
+func TestEventOutboxWorkerFinishesRetractions(t *testing.T) {
+	drainer := &fakeRetractingDrainer{}
 	worker := NewEventOutboxWorker(drainer, discardLogger(), EventOutboxWorkerOptions{BatchSize: 25, WorkerID: "worker-7", LeaseTTL: 45 * time.Second})
-	finished, err := worker.ProcessPurgesOnce(context.Background())
-	if err != nil || finished != 2 || len(drainer.purges) != 1 || drainer.purges[0] != "worker-7/25/45s" {
-		t.Fatalf("expected one purge pass as worker-7/25/45s, got %v finished %d (%v)", drainer.purges, finished, err)
+	finished, err := worker.ProcessRetractionsOnce(context.Background())
+	if err != nil || finished != 2 || len(drainer.retractions) != 1 || drainer.retractions[0] != "worker-7/25/45s" {
+		t.Fatalf("expected one retraction pass as worker-7/25/45s, got %v finished %d (%v)", drainer.retractions, finished, err)
 	}
 	plain := NewEventOutboxWorker(&fakeOutboxDrainer{}, discardLogger(), EventOutboxWorkerOptions{})
-	if finished, err := plain.ProcessPurgesOnce(context.Background()); err != nil || finished != 0 {
-		t.Fatalf("expected no purges without a purger, got %d (%v)", finished, err)
+	if finished, err := plain.ProcessRetractionsOnce(context.Background()); err != nil || finished != 0 {
+		t.Fatalf("expected no retractions without a retractor, got %d (%v)", finished, err)
 	}
 }
 
-// purgingDrainer is a drainer that also finishes purges and signals each time
-// the worker asks it to.
-type purgingDrainer struct {
+// retractingDrainer is a drainer that also runs retractions and signals each
+// time the worker asks it to.
+type retractingDrainer struct {
 	fakeOutboxDrainer
 	asked chan string
 	err   error
 }
 
-func (p *purgingDrainer) ProcessEventPurges(_ context.Context, workerID string, limit int, _ time.Duration) (int, error) {
+func (p *retractingDrainer) ProcessEventRetractions(_ context.Context, workerID string, limit int, _ time.Duration) (int, error) {
 	p.asked <- fmt.Sprintf("%s/%d", workerID, limit)
 	return 0, p.err
 }
 
-// The worker's loop runs purge jobs as well as the outbox drain, on every tick
-// and whether or not the previous purge failed.
-func TestEventOutboxWorkerRunProcessesPurges(t *testing.T) {
-	drainer := &purgingDrainer{asked: make(chan string, 16), err: errors.New("analytics down")}
+// The worker's loop runs retractions as well as the outbox drain, on every
+// tick and whether or not the previous retraction failed.
+func TestEventOutboxWorkerRunProcessesRetractions(t *testing.T) {
+	drainer := &retractingDrainer{asked: make(chan string, 16), err: errors.New("analytics down")}
 	worker := NewEventOutboxWorker(drainer, discardLogger(), EventOutboxWorkerOptions{Interval: time.Millisecond, BatchSize: 7, WorkerID: "worker-x"})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -186,11 +186,11 @@ func TestEventOutboxWorkerRunProcessesPurges(t *testing.T) {
 		select {
 		case asked := <-drainer.asked:
 			if asked != "worker-x/7" {
-				t.Fatalf("expected the purge run under the worker's id and batch size, got %q", asked)
+				t.Fatalf("expected the retractions run under the worker's id and batch size, got %q", asked)
 			}
 		case <-time.After(2 * time.Second):
 			cancel()
-			t.Fatal("the run loop did not process purges on two ticks")
+			t.Fatal("the run loop did not process retractions on two ticks")
 		}
 	}
 	cancel()
@@ -201,5 +201,50 @@ func TestEventOutboxWorkerRunProcessesPurges(t *testing.T) {
 	}
 	if drainer.callCount() < 2 {
 		t.Fatalf("expected the outbox to be drained on each tick too, got %d drains", drainer.callCount())
+	}
+}
+
+// backlogDrainer reports a full batch for its first full calls, as an outbox
+// does while an upgrade re-projects every stored event, and then less.
+type backlogDrainer struct {
+	fakeOutboxDrainer
+	full int
+}
+
+func (b *backlogDrainer) DrainEventOutbox(_ context.Context, limit int) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls++
+	if b.calls <= b.full {
+		return limit, nil
+	}
+	return 0, nil
+}
+
+// A full batch means more events wait, so the loop drains again at once
+// instead of a tick later; a short batch waits for the tick.
+func TestEventOutboxWorkerRunDrainsABacklogWithoutWaitingForTicks(t *testing.T) {
+	drainer := &backlogDrainer{full: 5}
+	worker := NewEventOutboxWorker(drainer, discardLogger(), EventOutboxWorkerOptions{Interval: time.Hour, BatchSize: 3})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		worker.Run(ctx)
+		close(done)
+	}()
+	deadline := time.After(2 * time.Second)
+	for drainer.callCount() < 6 {
+		select {
+		case <-deadline:
+			cancel()
+			t.Fatalf("expected five full batches and one short one without a tick, got %d drains", drainer.callCount())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	<-done
+	if calls := drainer.callCount(); calls != 6 {
+		t.Fatalf("expected the short batch to wait for the next tick, got %d drains", calls)
 	}
 }

@@ -153,20 +153,20 @@ func openCHCaptureDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func TestIngestEventsBatchesByTableViaPrepareBatch(t *testing.T) {
+func TestProjectEventsBatchesByTableViaPrepareBatch(t *testing.T) {
 	db := openCHCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	analytics := NewAnalytics(db, func() time.Time { return now }).WithAsyncInsert(true)
 
-	events := []control.SecurityEvent{
-		{ID: "evt_1", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "high", Message: "sqli"},
-		{ID: "evt_2", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "high", Message: "rce"},
-		{ID: "evt_3", Type: "hook", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Hook: "sql", Severity: "low", Message: "hook", Attributes: map[string]any{"latency_us": 120}},
-		{ID: "evt_4", Type: "crash", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "critical", Message: "npe"},
+	events := []control.ProjectedEvent{
+		{Generation: 1, SecurityEvent: control.SecurityEvent{ID: "evt_1", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "high", Message: "sqli"}},
+		{Generation: 2, SecurityEvent: control.SecurityEvent{ID: "evt_2", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "high", Message: "rce"}},
+		{Generation: 3, SecurityEvent: control.SecurityEvent{ID: "evt_3", Type: "hook", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Hook: "sql", Severity: "low", Message: "hook", Attributes: map[string]any{"latency_us": 120}}},
+		{Generation: 4, SecurityEvent: control.SecurityEvent{ID: "evt_4", Type: "crash", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "critical", Message: "npe"}},
 	}
 
-	if err := analytics.IngestEvents(context.Background(), events); err != nil {
-		t.Fatalf("IngestEvents: %v", err)
+	if err := analytics.ProjectEvents(context.Background(), events); err != nil {
+		t.Fatalf("ProjectEvents: %v", err)
 	}
 
 	// 3 batches total: security_events (4 rows), hook_events (1 row), crash_events (1 row).
@@ -188,59 +188,6 @@ func TestIngestEventsBatchesByTableViaPrepareBatch(t *testing.T) {
 	}
 	if secRows != 4 || hookRows != 1 || crashRows != 1 {
 		t.Fatalf("unexpected row counts per table batch: security=%d hook=%d crash=%d", secRows, hookRows, crashRows)
-	}
-	// Secondary detail tables must run BEFORE security_events.
-	if !strings.Contains(chDriver.prepared[len(chDriver.prepared)-1], "insert into security_events") {
-		t.Fatalf("expected security_events to be inserted LAST after detail tables, got order: %v", chDriver.prepared)
-	}
-}
-
-func TestIngestEventsSecondaryFailureDoesNotDuplicateSecurityEventsOrWrittenDetailTable(t *testing.T) {
-	db := openCHCaptureDB(t)
-	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
-	analytics := NewAnalytics(db, func() time.Time { return now })
-
-	events := []control.SecurityEvent{
-		{ID: "evt_h1", Type: "hook", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Hook: "sql", Severity: "low", Message: "hook"},
-		{ID: "evt_c1", Type: "crash", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "critical", Message: "crash"},
-	}
-
-	// Attempt 1: hook_events succeeds, crash_events fails -> security_events MUST NOT run.
-	failCrash := true
-	chDriver.prepareErr = func(query string) error {
-		if failCrash && strings.Contains(query, "insert into crash_events") {
-			return errors.New("clickhouse transient crash table error")
-		}
-		return nil
-	}
-	if err := analytics.IngestEvents(context.Background(), events); err == nil {
-		t.Fatal("expected error when crash_events insert fails")
-	}
-	for q := range chDriver.stmtExecs {
-		if strings.Contains(q, "insert into security_events") {
-			t.Fatalf("security_events must NOT be written when secondary table insert fails")
-		}
-	}
-
-	// Attempt 2 (retry): crash_events succeeds; hook_events is NOT duplicated; security_events written once.
-	failCrash = false
-	if err := analytics.IngestEvents(context.Background(), events); err != nil {
-		t.Fatalf("retry IngestEvents: %v", err)
-	}
-	var hookRows, crashRows, secRows int
-	for q, n := range chDriver.stmtExecs {
-		switch {
-		case strings.Contains(q, "insert into hook_events"):
-			hookRows = n
-		case strings.Contains(q, "insert into crash_events"):
-			crashRows = n
-		case strings.Contains(q, "insert into security_events"):
-			secRows = n
-		}
-	}
-	if hookRows != 1 || crashRows != 1 || secRows != 2 {
-		t.Fatalf("expected exactly-once writes across retry (hook=1 crash=1 security=2), got hook=%d crash=%d security=%d",
-			hookRows, crashRows, secRows)
 	}
 }
 
@@ -371,38 +318,20 @@ func TestObservabilityFleetMaxAgentCPUAndNonNestedRuleOverhead(t *testing.T) {
 	}
 }
 
-func TestIngestEventsPopulatesAlgorithmCanonicalWhileKeepingObservedAlgorithmVerbatim(t *testing.T) {
+func TestProjectEventsPopulatesAlgorithmCanonicalWhileKeepingObservedAlgorithmVerbatim(t *testing.T) {
 	db := openCHCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	analytics := NewAnalytics(db, func() time.Time { return now })
 
-	events := []control.SecurityEvent{
-		{
-			ID:            "evt_legacy_write",
-			Type:          "attack",
-			ApplicationID: "app_1",
-			EnvironmentID: "env_1",
-			AgentID:       "agt_1",
-			Hook:          "writefile",
-			Algorithm:     "java8_file_script_write",
-			Severity:      "high",
-			Message:       "legacy script write",
-		},
-		{
-			ID:            "evt_derby_jdbc",
-			Type:          "attack",
-			ApplicationID: "app_1",
-			EnvironmentID: "env_1",
-			AgentID:       "agt_1",
-			Hook:          "jdbc",
-			Algorithm:     "java8_jdbc_derby_code_loading",
-			Severity:      "critical",
-			Message:       "derby jdbc",
-		},
+	events := []control.ProjectedEvent{
+		{Generation: 1, SecurityEvent: control.SecurityEvent{ID: "evt_legacy_write", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1",
+			AgentID: "agt_1", Hook: "writefile", Algorithm: "java8_file_script_write", Severity: "high", Message: "legacy script write"}},
+		{Generation: 2, SecurityEvent: control.SecurityEvent{ID: "evt_derby_jdbc", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1",
+			AgentID: "agt_1", Hook: "jdbc", Algorithm: "java8_jdbc_derby_code_loading", Severity: "critical", Message: "derby jdbc"}},
 	}
 
-	if err := analytics.IngestEvents(context.Background(), events); err != nil {
-		t.Fatalf("IngestEvents: %v", err)
+	if err := analytics.ProjectEvents(context.Background(), events); err != nil {
+		t.Fatalf("ProjectEvents: %v", err)
 	}
 
 	var secQuery string
@@ -419,26 +348,11 @@ func TestIngestEventsPopulatesAlgorithmCanonicalWhileKeepingObservedAlgorithmVer
 	if len(rows) != 2 {
 		t.Fatalf("expected 2 inserted rows, got %d", len(rows))
 	}
-	// Column indices: 0=id, 1=type, 2=app, 3=env, 4=agent, 5=policy_id, 6=policy_ver, 7=hook, 8=algorithm, 9=algorithm_canonical
-	if gotAlg, gotCanon := rows[0][8].Value, rows[0][9].Value; gotAlg != "java8_file_script_write" || gotCanon != "writeFile_script" {
+	// Columns: the eight of the key and ingested_at, then type, agent, policy id and version, hook, algorithm, algorithm_canonical.
+	if gotAlg, gotCanon := rows[0][13].Value, rows[0][14].Value; gotAlg != "java8_file_script_write" || gotCanon != "writeFile_script" {
 		t.Fatalf("row 0: expected verbatim=java8_file_script_write canonical=writeFile_script, got %v / %v", gotAlg, gotCanon)
 	}
-	if gotAlg, gotCanon := rows[1][8].Value, rows[1][9].Value; gotAlg != "java8_jdbc_derby_code_loading" || gotCanon != "jdbc_derby_code_loading" {
+	if gotAlg, gotCanon := rows[1][13].Value, rows[1][14].Value; gotAlg != "java8_jdbc_derby_code_loading" || gotCanon != "jdbc_derby_code_loading" {
 		t.Fatalf("row 1: expected verbatim=java8_jdbc_derby_code_loading canonical=jdbc_derby_code_loading, got %v / %v", gotAlg, gotCanon)
-	}
-}
-
-// Without a deadline an insert sets no execution limit; with one it sets the
-// seconds left, rounded up and never below one.
-func TestDeadlineSettingsRoundUpTheTimeLeft(t *testing.T) {
-	if settings := deadlineSettings(context.Background()); len(settings) != 0 {
-		t.Fatalf("expected no settings without a deadline, got %d", len(settings))
-	}
-	for _, timeout := range []time.Duration{time.Millisecond, 1500 * time.Millisecond, time.Minute} {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		if settings := deadlineSettings(ctx); len(settings) != 1 {
-			t.Fatalf("expected one setting for a deadline in %s, got %d", timeout, len(settings))
-		}
-		cancel()
 	}
 }

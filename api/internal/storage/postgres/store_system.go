@@ -376,10 +376,7 @@ func cleanupWhere(table string, timeColumn string, request control.MaintenanceCl
 	args := []any{request.Before}
 	where := fmt.Sprintf(`WHERE t.%s < $1`, timeColumn)
 	if table == "event_ingest_outbox" {
-		// A tombstone whose purge still owes analytics a deletion must stay:
-		// the deletion is by id, and a replay accepted once the tombstone is
-		// gone would be deleted with it.
-		where += ` AND t.id NOT IN (SELECT unnest(event_ids) FROM event_purges)`
+		where += ` AND NOT EXISTS (SELECT 1 FROM event_retractions r WHERE r.event_id = t.id)`
 	}
 	if request.ApplicationID == "" {
 		return where, args

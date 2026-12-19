@@ -12,7 +12,7 @@ import (
 )
 
 type ruleOverheadCapturingAnalytics struct {
-	batchCapturingAnalytics
+	captureAnalytics
 	recorded [][]control.RuleOverheadSample
 }
 
@@ -27,18 +27,15 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 
 	seenIDs := map[string]bool{}
 	capturedLeaseDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
-		if rows, ok := stillClaimedRows(query, args); ok {
-			return rows, nil
-		}
 		lower := strings.Join(strings.Fields(strings.ToLower(query)), " ")
-		if strings.Contains(lower, "insert into event_ingest_outbox") && strings.Contains(lower, "on conflict (id) do nothing returning id") {
+		if strings.Contains(lower, "insert into event_ingest_outbox") && strings.Contains(lower, "on conflict (id) do nothing returning generation") {
 			id := args[0].Value.(string)
 			if seenIDs[id] {
 				// Simulate ON CONFLICT DO NOTHING returning 0 rows.
-				return &sliceRows{cols: []string{"id"}}, nil
+				return &sliceRows{cols: []string{"generation"}}, nil
 			}
 			seenIDs[id] = true
-			return &sliceRows{cols: []string{"id"}, rows: [][]driver.Value{{id}}}, nil
+			return &sliceRows{cols: []string{"generation"}, rows: [][]driver.Value{{int64(len(seenIDs))}}}, nil
 		}
 		if strings.Contains(lower, "from alert_rules") {
 			return &sliceRows{
@@ -66,11 +63,11 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 	if res.Accepted != 2 || res.Deduplicated != 1 {
 		t.Fatalf("expected accepted=2 (agt_1 + agt_2) deduplicated=1 (agt_1 dup), got %+v", res)
 	}
-	if len(analytics.batchCalls) != 1 || len(analytics.batchCalls[0]) != 2 {
-		t.Fatalf("expected ClickHouse batch insert for both distinct agents' newly inserted events, got %#v", analytics.batchCalls)
+	if len(analytics.batches) != 1 || len(analytics.batches[0]) != 2 {
+		t.Fatalf("expected ClickHouse batch insert for both distinct agents' newly inserted events, got %#v", analytics.batches)
 	}
-	if analytics.batchCalls[0][0].ID == analytics.batchCalls[0][1].ID {
-		t.Fatalf("expected agent-scoped storage IDs to differ across agt_1 and agt_2, both got %q", analytics.batchCalls[0][0].ID)
+	if analytics.batches[0][0].ID == analytics.batches[0][1].ID {
+		t.Fatalf("expected agent-scoped storage IDs to differ across agt_1 and agt_2, both got %q", analytics.batches[0][0].ID)
 	}
 
 	var alertInserts, auditInserts int

@@ -40,6 +40,7 @@ func TestPostgresRestoreAndPurgeHaveOneCompleteWinner(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
 	store := r.plain
+	restorer, purger := r.named(t, "restorer", false), r.named(t, "purger", false)
 	for round := range 4 {
 		ids := r.recycled(t, 6)
 		holder := beginEventLockHolder(t, store.db)
@@ -47,9 +48,9 @@ func TestPostgresRestoreAndPurgeHaveOneCompleteWinner(t *testing.T) {
 		reversed := slices.Clone(ids)
 		slices.Reverse(reversed)
 		var restored, purged []string
-		restore := inBackground(func() (err error) { restored, err = store.RestoreEvents(ctx, r.adminID, ids); return })
-		purge := inBackground(func() (err error) { purged, err = store.PurgeEvents(ctx, r.adminID, reversed); return })
-		awaitBlocked(t, store.db, holder, 2, restore, purge)
+		restore := inBackground(func() (err error) { restored, err = restorer.RestoreEvents(ctx, r.adminID, ids); return })
+		purge := inBackground(func() (err error) { purged, err = purger.PurgeEvents(ctx, r.adminID, reversed); return })
+		awaitWaiting(t, store.db, holder.pid, []string{"restorer", "purger"}, restore, purge)
 		holder.commit(t)
 		if err := restore.wait(t); err != nil {
 			t.Fatalf("round %d: restore: %v", round, err)
@@ -96,8 +97,9 @@ func TestPostgresBatchRefusedWhenAnApplicationIsDeletedUnderIt(t *testing.T) {
 	holder := beginEventLockHolder(t, store.db)
 	holder.exec(t, `UPDATE applications SET deleted_at = now() WHERE id = $1`, other.app.ID)
 	var purged []string
-	purge := inBackground(func() (err error) { purged, err = store.PurgeEvents(ctx, operator.ID, []string{own, foreign}); return })
-	awaitBlocked(t, store.db, holder, 1, purge)
+	purger := r.named(t, "purger", false)
+	purge := inBackground(func() (err error) { purged, err = purger.PurgeEvents(ctx, operator.ID, []string{own, foreign}); return })
+	awaitWaiting(t, store.db, holder.pid, []string{"purger"}, purge)
 	holder.commit(t)
 	if err := purge.wait(t); !errors.Is(err, control.ErrForbidden) || len(purged) != 0 {
 		t.Fatalf("expected the whole batch refused, got %v (%v)", purged, err)
@@ -130,16 +132,17 @@ func TestPostgresUserDeletionDuringABatchDoesNotDeadlock(t *testing.T) {
 
 	holder := beginEventLockHolder(t, store.db)
 	holder.exec(t, `SELECT id FROM event_ingest_outbox WHERE id = $1 FOR UPDATE`, first)
+	batcher, deleter := r.named(t, "batcher", false), r.named(t, "user-deleter", false)
 	batch := inBackground(func() error {
-		_, err := store.DeleteEvents(ctx, operator.ID, []string{first, second})
+		_, err := batcher.DeleteEvents(ctx, operator.ID, []string{first, second})
 		return err
 	})
-	awaitBlocked(t, store.db, holder, 1, batch)
+	awaitWaiting(t, store.db, holder.pid, []string{"batcher"}, batch)
 	leaving := inBackground(func() error {
-		_, err := store.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, operator.ID)
+		_, err := deleter.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, operator.ID)
 		return err
 	})
-	awaitStatementBlocked(t, store.db, "DELETE FROM users", leaving)
+	awaitWaiting(t, store.db, holder.pid, []string{"user-deleter"}, leaving)
 	holder.commit(t)
 	if err := batch.wait(t); err != nil {
 		t.Fatalf("batch: %v", err)
@@ -174,8 +177,9 @@ func TestPostgresOutboxCompletionLocksEventsInIdOrder(t *testing.T) {
 	}
 	holder := beginEventLockHolder(t, store.db)
 	holder.exec(t, `SELECT id FROM event_ingest_outbox WHERE id = $1 FOR UPDATE`, low)
-	completing := inBackground(func() error { return store.CompleteEventOutboxDelivery(ctx, "token", []string{high, low}) })
-	awaitBlocked(t, store.db, holder, 1, completing)
+	completer := r.named(t, "completer", false)
+	completing := inBackground(func() error { return completer.CompleteEventOutboxDelivery(ctx, "token", []string{high, low}) })
+	awaitWaiting(t, store.db, holder.pid, []string{"completer"}, completing)
 
 	probe, err := store.db.BeginTx(ctx, nil)
 	if err != nil {

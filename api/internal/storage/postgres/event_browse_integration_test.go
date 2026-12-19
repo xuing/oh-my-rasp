@@ -150,7 +150,12 @@ func TestPostgresEventTiesCompareIdsBytewise(t *testing.T) {
 // the rows that tests on a fixed clock look for among the newest.
 func openIsolatedStore(t *testing.T, now func() time.Time) (*Store, string) {
 	t.Helper()
-	store := NewStore(openScratchDB(t), now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
+	return seedIsolatedStore(t, openScratchDB(t), now)
+}
+
+func seedIsolatedStore(t *testing.T, db *sql.DB, now func() time.Time) (*Store, string) {
+	t.Helper()
+	store := NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")
 	if err := store.EnsureSeedData(t.Context()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

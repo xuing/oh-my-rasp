@@ -34,7 +34,8 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 		return control.SecurityEvent{}, err
 	}
 	defer rollback(tx)
-	if _, err := tx.ExecContext(ctx, insertEventSQL, eventInsertArgs(event, string(attrs), now, claim)...); err != nil {
+	projected := control.ProjectedEvent{SecurityEvent: event}
+	if err := tx.QueryRowContext(ctx, insertEventSQL+` RETURNING generation`, eventInsertArgs(event, string(attrs), now, claim)...).Scan(&projected.Generation); err != nil {
 		return control.SecurityEvent{}, mapConstraintError(err)
 	}
 	rules, err := s.listEnabledAlertRulesForEvent(ctx, tx, event.Type, event.ApplicationID)
@@ -65,7 +66,7 @@ func (s *Store) IngestEvent(ctx context.Context, event control.SecurityEvent) (c
 	if err := tx.Commit(); err != nil {
 		return control.SecurityEvent{}, err
 	}
-	s.deliverInline(ctx, claim, []control.SecurityEvent{event})
+	s.deliverInline(ctx, claim, []control.ProjectedEvent{projected})
 	return event, nil
 }
 
@@ -86,7 +87,7 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 	now := s.now().UTC()
 	claim := s.inlineDeliveryClaim()
 	var result control.EventBatchIngestResult
-	inserted := make([]control.SecurityEvent, 0, len(events))
+	inserted := make([]control.ProjectedEvent, 0, len(events))
 	for _, event := range events {
 		event.ID = control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
 		if event.ID == "" {
@@ -99,11 +100,11 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 		if err != nil {
 			return control.EventBatchIngestResult{}, err
 		}
-		var insertedID string
+		projected := control.ProjectedEvent{SecurityEvent: event}
 		err = tx.QueryRowContext(ctx, insertEventSQL+`
 			ON CONFLICT (id) DO NOTHING
-			RETURNING id
-		`, eventInsertArgs(event, string(attrs), now, claim)...).Scan(&insertedID)
+			RETURNING generation
+		`, eventInsertArgs(event, string(attrs), now, claim)...).Scan(&projected.Generation)
 		if errors.Is(err, sql.ErrNoRows) {
 			result.Deduplicated++
 			continue
@@ -112,7 +113,7 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 			return control.EventBatchIngestResult{}, mapConstraintError(err)
 		}
 		result.Accepted++
-		inserted = append(inserted, event)
+		inserted = append(inserted, projected)
 	}
 
 	// Evaluate alert_rules strictly for newly inserted events, caching rules per (type, application_id).
@@ -121,7 +122,8 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 		applicationID string
 	}
 	rulesCache := make(map[ruleKey][]control.AlertRule)
-	for _, event := range inserted {
+	for _, projected := range inserted {
+		event := projected.SecurityEvent
 		key := ruleKey{eventType: event.Type, applicationID: event.ApplicationID}
 		rules, ok := rulesCache[key]
 		if !ok {
@@ -162,12 +164,12 @@ func (s *Store) IngestEventsBatch(ctx context.Context, events []control.Security
 	return result, nil
 }
 
-// UndeliveredEventOutboxCount returns the number of events still awaiting
-// delivery to ClickHouse analytics, exposed as a /metrics backlog gauge.
+// UndeliveredEventOutboxCount returns the number of events analytics has not
+// acknowledged yet, exposed as a /metrics backlog gauge.
 func (s *Store) UndeliveredEventOutboxCount(ctx context.Context) (int, error) {
 	var count int
 	if err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM event_ingest_outbox WHERE delivered_to_clickhouse_at IS NULL AND purged_at IS NULL
+		SELECT COUNT(*) FROM event_ingest_outbox WHERE projected_at IS NULL AND purged_at IS NULL
 	`).Scan(&count); err != nil {
 		return 0, err
 	}

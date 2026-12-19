@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,20 +15,25 @@ import (
 
 // captureAnalytics is a minimal EventAnalytics used to observe replayed events
 // without a live ClickHouse instance.
+// captureAnalytics records what the store projects and fails with err.
 type captureAnalytics struct {
-	events []control.SecurityEvent
-	err    error
+	batches [][]control.ProjectedEvent
+	events  []control.ProjectedEvent
+	err     error
 }
 
-func (c *captureAnalytics) IngestEvent(_ context.Context, event control.SecurityEvent) error {
+func (c *captureAnalytics) ProjectEvents(_ context.Context, events []control.ProjectedEvent) error {
 	if c.err != nil {
 		return c.err
 	}
-	c.events = append(c.events, event)
+	c.batches = append(c.batches, slices.Clone(events))
+	c.events = append(c.events, events...)
 	return nil
 }
 
-func (c *captureAnalytics) DeleteEvents(context.Context, []string) error { return nil }
+func (c *captureAnalytics) RetractEvents(context.Context, []control.EventRetraction) error {
+	return nil
+}
 
 func (c *captureAnalytics) IngestDependency(context.Context, control.Dependency, string) error {
 	return nil
@@ -68,7 +74,7 @@ func TestDrainEventOutboxIntegration(t *testing.T) {
 	}
 
 	// Ingest with no analytics wired, so the event lands in the outbox and stays
-	// undelivered (delivered_to_clickhouse_at IS NULL) — the data-loss scenario.
+	// unprojected (projected_at IS NULL): the data-loss scenario.
 	event, err := store.IngestEvent(ctx, control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: defaultAppID,

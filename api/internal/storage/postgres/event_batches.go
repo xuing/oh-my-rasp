@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -26,71 +25,21 @@ func (s *Store) RestoreEvents(ctx context.Context, actorID string, eventIDs []st
 }
 
 // PurgeEvents marks events in the recycle bin purged, which hides them from
-// every read at once. An event that may have reached analytics (it was
-// claimed for delivery or delivered) also owes analytics a deletion, which a
-// queued job pays: once right after commit, again after any delivery that
-// claimed the event can no longer land, and then it clears the payload. This
-// holds whatever the replica that purges is configured with. An event that
-// never left Postgres has its payload cleared at once.
+// every read at once, clears what they reported and queues the retraction of
+// their analytics copies (see markEventsPurged). A replica with analytics runs
+// the retractions right after commit; the outbox worker retries any that fail.
 func (s *Store) PurgeEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
-	var job *eventPurge
+	var held claimedRetractions
 	purged, err := s.changeEvents(ctx, actorID, "event.recycle.purge", eventIDs, func(ctx context.Context, tx *sql.Tx, _ control.User, now time.Time) ([]string, error) {
-		purged, owed, err := markEventsPurged(ctx, tx, eventIDs, now)
-		if err != nil || len(purged) == 0 {
-			return purged, err
-		}
-		if unowed := slices.DeleteFunc(slices.Clone(purged), func(id string) bool { return slices.Contains(owed, id) }); len(unowed) > 0 {
-			if err := clearPurgedPayload(ctx, tx, unowed); err != nil {
-				return nil, err
-			}
-		}
-		if len(owed) > 0 {
-			job, err = s.queueEventPurge(ctx, tx, owed)
-		}
+		var err error
+		var purged []string
+		purged, held, err = s.markEventsPurged(ctx, tx, eventIDs, now)
 		return purged, err
 	})
-	if err == nil && job != nil && s.analytics != nil {
-		_, _ = s.runEventPurge(ctx, *job, eventPurgeLease)
+	if err == nil && held.claim != "" && len(held.retractions) > 0 {
+		_, _ = s.runEventRetractions(ctx, held)
 	}
 	return purged, err
-}
-
-// markEventsPurged purges the events among eventIDs that are in the recycle
-// bin and returns them in request order, with those among them that may have
-// reached analytics. The caller holds the events' locks.
-func markEventsPurged(ctx context.Context, tx *sql.Tx, eventIDs []string, now time.Time) (purged []string, owed []string, err error) {
-	rows, err := tx.QueryContext(ctx, `
-		UPDATE event_ingest_outbox e SET purged_at = $2
-		WHERE e.id = ANY($1::text[]) AND e.deleted_at IS NOT NULL AND e.purged_at IS NULL
-		RETURNING e.id, e.claimed_by IS NOT NULL OR e.delivered_to_clickhouse_at IS NOT NULL
-	`, eventIDs, now)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-	marked := map[string]bool{}
-	for rows.Next() {
-		var id string
-		var mayBeInAnalytics bool
-		if err := rows.Scan(&id, &mayBeInAnalytics); err != nil {
-			return nil, nil, err
-		}
-		marked[id] = mayBeInAnalytics
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-	purged = []string{}
-	for _, id := range eventIDs {
-		if mayBeInAnalytics, ok := marked[id]; ok {
-			purged = append(purged, id)
-			if mayBeInAnalytics {
-				owed = append(owed, id)
-			}
-			delete(marked, id)
-		}
-	}
-	return purged, owed, nil
 }
 
 // changeEvents runs change in one transaction, after locking the batch, and

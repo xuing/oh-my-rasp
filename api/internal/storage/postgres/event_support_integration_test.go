@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -12,70 +13,87 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// analyticsStore stands in for ClickHouse with state: it keeps the rows it
-// is given, removes the ones it is told to delete, and lets a test hold an
-// insert or a deletion in flight. A late insert brings a deleted event back,
-// as it would in the real thing.
-type analyticsStore struct {
-	mu           sync.Mutex
-	rows         map[string]control.SecurityEvent
-	inserts      int
-	deletions    [][]string
-	timeLeft     []time.Duration
-	deleteErr    error
-	beforeInsert func(context.Context)
-	afterInsert  func()
-	beforeDelete func()
+// analyticsRow is one physical row of an analytics event table.
+type analyticsRow struct {
+	generation int64
+	id         string
+	version    int
+	deleted    bool
+	message    string
 }
+
+// analyticsStore stands in for the ClickHouse event tables. It keeps every
+// physical row it is given, so a duplicate delivery shows as two rows, and
+// reads them the way FINAL does: per generation the row with the highest
+// version (the later of equals), left out when it is a tombstone. A
+// retraction writes tombstones and then deletes the data rows they mask, as
+// RetractEvents does. A test can hold or fail either write, or let a
+// projection store its rows and then lose the acknowledgement.
+type analyticsStore struct {
+	mu                  sync.Mutex
+	rows                []analyticsRow
+	projections         int
+	retractionCalls     int
+	projectErr          error
+	retractErr          error
+	loseAcknowledgement bool
+	beforeProject       func(context.Context)
+	afterProject        func()
+	beforeRetract       func()
+}
+
+var errAcknowledgementLost = errors.New("connection reset before the server answered")
 
 func newAnalyticsStore() *analyticsStore {
-	return &analyticsStore{rows: map[string]control.SecurityEvent{}}
+	return &analyticsStore{}
 }
 
-func (a *analyticsStore) IngestEvent(ctx context.Context, event control.SecurityEvent) error {
-	return a.IngestEvents(ctx, []control.SecurityEvent{event})
-}
-
-func (a *analyticsStore) IngestEvents(ctx context.Context, events []control.SecurityEvent) error {
+func (a *analyticsStore) ProjectEvents(ctx context.Context, events []control.ProjectedEvent) error {
 	a.mu.Lock()
-	before, after := a.beforeInsert, a.afterInsert
-	left := time.Duration(-1)
-	if deadline, ok := ctx.Deadline(); ok {
-		left = time.Until(deadline)
-	}
-	a.timeLeft = append(a.timeLeft, left)
+	before, after := a.beforeProject, a.afterProject
 	a.mu.Unlock()
 	if before != nil {
 		before(ctx)
 	}
 	a.mu.Lock()
-	a.inserts++
-	for _, event := range events {
-		a.rows[event.ID] = event
+	a.projections++
+	if a.projectErr != nil {
+		defer a.mu.Unlock()
+		return a.projectErr
 	}
+	for _, event := range events {
+		a.rows = append(a.rows, analyticsRow{generation: event.Generation, id: event.ID, version: 1, message: event.Message})
+	}
+	lost := a.loseAcknowledgement
 	a.mu.Unlock()
 	if after != nil {
 		after()
 	}
+	if lost {
+		return errAcknowledgementLost
+	}
 	return nil
 }
 
-func (a *analyticsStore) DeleteEvents(_ context.Context, ids []string) error {
+func (a *analyticsStore) RetractEvents(_ context.Context, retractions []control.EventRetraction) error {
 	a.mu.Lock()
-	before := a.beforeDelete
+	before := a.beforeRetract
 	a.mu.Unlock()
 	if before != nil {
 		before()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.deleteErr != nil {
-		return a.deleteErr
+	a.retractionCalls++
+	if a.retractErr != nil {
+		return a.retractErr
 	}
-	a.deletions = append(a.deletions, slices.Clone(ids))
-	for _, id := range ids {
-		delete(a.rows, id)
+	retracted := map[int64]bool{}
+	for _, r := range retractions {
+		a.rows = append(a.rows, analyticsRow{generation: r.Generation, id: r.ID, version: 2, deleted: true})
+		retracted[r.Generation] = true
 	}
+	a.rows = slices.DeleteFunc(a.rows, func(row analyticsRow) bool { return retracted[row.generation] && !row.deleted })
 	return nil
 }
 
@@ -91,41 +109,88 @@ func (a *analyticsStore) Observability(context.Context, control.ObservabilityQue
 	return control.ObservabilityReport{}, nil
 }
 
+// visible is what a FINAL read returns.
+func (a *analyticsStore) visible() []analyticsRow {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	winners := map[int64]analyticsRow{}
+	var order []int64
+	for _, row := range a.rows {
+		winner, seen := winners[row.generation]
+		if !seen {
+			order = append(order, row.generation)
+		}
+		if !seen || row.version >= winner.version {
+			winners[row.generation] = row
+		}
+	}
+	var live []analyticsRow
+	for _, generation := range order {
+		if winner := winners[generation]; !winner.deleted {
+			live = append(live, winner)
+		}
+	}
+	return live
+}
+
+// liveGenerations are the generations of id that reads see.
+func (a *analyticsStore) liveGenerations(id string) []int64 {
+	var generations []int64
+	for _, row := range a.visible() {
+		if row.id == id {
+			generations = append(generations, row.generation)
+		}
+	}
+	return generations
+}
+
 func (a *analyticsStore) has(id string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	_, ok := a.rows[id]
-	return ok
+	return len(a.liveGenerations(id)) > 0
 }
 
-func (a *analyticsStore) insertCount() int {
+// dataRows counts the physical data rows of id, which reads collapse or hide.
+func (a *analyticsStore) dataRows(id string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.inserts
+	count := 0
+	for _, row := range a.rows {
+		if row.id == id && !row.deleted {
+			count++
+		}
+	}
+	return count
 }
 
-func (a *analyticsStore) deletionCount() int {
+func (a *analyticsStore) projectionCount() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return len(a.deletions)
+	return a.projections
 }
 
-func (a *analyticsStore) failDeletions(err error) {
+func (a *analyticsStore) retractionCount() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.deleteErr = err
+	return a.retractionCalls
 }
 
-func (a *analyticsStore) holdInserts(hook func(context.Context)) {
+func (a *analyticsStore) set(change func(*analyticsStore)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.beforeInsert = hook
+	change(a)
 }
 
-func (a *analyticsStore) holdDeletions(hook func()) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.beforeDelete = hook
+// holdNextRetraction makes the next retraction wait for release, once it has
+// signalled reached; later retractions run at once.
+func (a *analyticsStore) holdNextRetraction() (reached chan struct{}, release chan struct{}) {
+	reached, release = make(chan struct{}), make(chan struct{})
+	a.set(func(a *analyticsStore) {
+		a.beforeRetract = func() {
+			a.set(func(a *analyticsStore) { a.beforeRetract = nil })
+			close(reached)
+			<-release
+		}
+	})
+	return reached, release
 }
 
 // eventReplicas are API replicas on one database: any number of stores with
@@ -133,6 +198,7 @@ func (a *analyticsStore) holdDeletions(hook func()) {
 // ClickHouse connection. The database's clock is the one clock they share.
 type eventReplicas struct {
 	plain     *Store
+	dsn       string
 	analytics *analyticsStore
 	adminID   string
 	fixture   eventFixture
@@ -140,8 +206,9 @@ type eventReplicas struct {
 
 func openEventReplicas(t *testing.T) *eventReplicas {
 	t.Helper()
-	plain, adminID := openIsolatedStore(t, time.Now)
-	return &eventReplicas{plain: plain, analytics: newAnalyticsStore(), adminID: adminID, fixture: newEventFixture(t, plain, adminID)}
+	db, dsn := openScratchSchema(t, true)
+	plain, adminID := seedIsolatedStore(t, db, time.Now)
+	return &eventReplicas{plain: plain, dsn: dsn, analytics: newAnalyticsStore(), adminID: adminID, fixture: newEventFixture(t, plain, adminID)}
 }
 
 // withAnalytics opens another replica that has the analytics connection.
@@ -152,6 +219,23 @@ func (r *eventReplicas) withAnalytics() *Store {
 // withoutAnalytics opens another replica that has none.
 func (r *eventReplicas) withoutAnalytics() *Store {
 	return NewStore(r.plain.db, time.Now)
+}
+
+// named opens a replica on a connection pool of its own whose backends carry
+// name as their application_name, so a test can tell which of its operations
+// waits for which lock.
+func (r *eventReplicas) named(t *testing.T, name string, analytics bool) *Store {
+	t.Helper()
+	db, err := sql.Open("pgx", r.dsn+"&application_name="+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	store := NewStore(db, time.Now)
+	if analytics {
+		store = store.WithEventAnalytics(r.analytics)
+	}
+	return store
 }
 
 // recycled ingests events no replica has delivered, and moves them to the
@@ -169,8 +253,7 @@ func (r *eventReplicas) recycled(t *testing.T, count int) []string {
 }
 
 // deliveredRecycled ingests events through a replica with analytics, which
-// delivers them at once, and moves them to the recycle bin: events whose purge
-// owes analytics a deletion.
+// delivers them at once, and moves them to the recycle bin.
 func (r *eventReplicas) deliveredRecycled(t *testing.T, count int) []string {
 	t.Helper()
 	ids := make([]string, count)
@@ -186,14 +269,21 @@ func (r *eventReplicas) deliveredRecycled(t *testing.T, count int) []string {
 	return ids
 }
 
+// purge purges events as a replica with analytics.
+func (r *eventReplicas) purge(t *testing.T, ids ...string) {
+	t.Helper()
+	if changed, err := r.withAnalytics().PurgeEvents(t.Context(), r.adminID, ids); err != nil || !slices.Equal(changed, ids) {
+		t.Fatalf("purge: %v (%v)", changed, err)
+	}
+}
+
 // advance moves every lease and due time the stores keep d into the past,
 // which is d passing on the database's clock.
 func (r *eventReplicas) advance(t *testing.T, d time.Duration) {
 	t.Helper()
 	for _, statement := range []string{
 		`UPDATE event_ingest_outbox SET lease_until = lease_until - make_interval(secs => $1::float8) WHERE lease_until IS NOT NULL`,
-		`UPDATE event_purges SET due_at = due_at - make_interval(secs => $1::float8), final_at = final_at - make_interval(secs => $1::float8),
-			lease_until = lease_until - make_interval(secs => $1::float8)`,
+		`UPDATE event_retractions SET due_at = due_at - make_interval(secs => $1::float8), lease_until = lease_until - make_interval(secs => $1::float8)`,
 	} {
 		if _, err := r.plain.db.ExecContext(t.Context(), statement, d.Seconds()); err != nil {
 			t.Fatal(err)
@@ -210,49 +300,57 @@ func (r *eventReplicas) databaseNow(t *testing.T) time.Time {
 	return now.UTC()
 }
 
-// finishPurges lets every lease and delay run out and runs the jobs that are
-// then due, as a replica with analytics does, until none is left.
-func (r *eventReplicas) finishPurges(t *testing.T) {
+// finishRetractions lets every lease and delay run out and runs the
+// retractions that are then due, as a replica with analytics does, until none
+// is left.
+func (r *eventReplicas) finishRetractions(t *testing.T) {
 	t.Helper()
 	r.advance(t, time.Hour)
 	for range 3 {
-		if len(r.jobs(t)) == 0 {
+		if len(r.retractions(t)) == 0 {
 			return
 		}
-		if _, err := r.withAnalytics().ProcessEventPurges(t.Context(), "finisher", 10, time.Minute); err != nil {
-			t.Fatalf("finish purges: %v", err)
+		if _, err := r.withAnalytics().ProcessEventRetractions(t.Context(), "finisher", 100, time.Minute); err != nil {
+			t.Fatalf("finish retractions: %v", err)
 		}
 	}
-	t.Fatalf("expected every purge job to end, left %+v", r.jobs(t))
+	t.Fatalf("expected every retraction to end, left %+v", r.retractions(t))
 }
 
-type purgeJob struct {
-	id        string
-	eventIDs  string
-	dueAt     time.Time
-	finalAt   time.Time
-	attempts  int
-	claimedBy sql.NullString
+type pendingRetraction struct {
+	generation int64
+	eventID    string
+	dueAt      time.Time
+	attempts   int
+	claimedBy  sql.NullString
 }
 
-func (r *eventReplicas) jobs(t *testing.T) []purgeJob {
+func (r *eventReplicas) retractions(t *testing.T) []pendingRetraction {
 	t.Helper()
-	rows, err := r.plain.db.QueryContext(t.Context(), `
-		SELECT id, array_to_string(event_ids, ','), due_at, final_at, attempts, claimed_by FROM event_purges ORDER BY id`)
+	rows, err := r.plain.db.QueryContext(t.Context(), `SELECT generation, event_id, due_at, attempts, claimed_by FROM event_retractions ORDER BY generation`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	var jobs []purgeJob
+	var pending []pendingRetraction
 	for rows.Next() {
-		var job purgeJob
-		if err := rows.Scan(&job.id, &job.eventIDs, &job.dueAt, &job.finalAt, &job.attempts, &job.claimedBy); err != nil {
+		var p pendingRetraction
+		if err := rows.Scan(&p.generation, &p.eventID, &p.dueAt, &p.attempts, &p.claimedBy); err != nil {
 			t.Fatal(err)
 		}
-		job.dueAt, job.finalAt = job.dueAt.UTC(), job.finalAt.UTC()
-		jobs = append(jobs, job)
+		p.dueAt = p.dueAt.UTC()
+		pending = append(pending, p)
 	}
-	return jobs
+	return pending
+}
+
+func (r *eventReplicas) generation(t *testing.T, id string) int64 {
+	t.Helper()
+	var generation int64
+	if err := r.plain.db.QueryRowContext(t.Context(), `SELECT generation FROM event_ingest_outbox WHERE id = $1`, id).Scan(&generation); err != nil {
+		t.Fatalf("generation of %s: %v", id, err)
+	}
+	return generation
 }
 
 func (r *eventReplicas) eventRow(t *testing.T, id string) (message string, purged bool) {
@@ -261,6 +359,15 @@ func (r *eventReplicas) eventRow(t *testing.T, id string) (message string, purge
 		t.Fatalf("event %s: %v", id, err)
 	}
 	return message, purged
+}
+
+func (r *eventReplicas) eventExists(t *testing.T, id string) bool {
+	t.Helper()
+	var count int
+	if err := r.plain.db.QueryRowContext(t.Context(), `SELECT count(*) FROM event_ingest_outbox WHERE id = $1`, id).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count == 1
 }
 
 func assertTombstones(t *testing.T, db *sql.DB, ids []string) {
@@ -342,57 +449,71 @@ func (h *eventLockHolder) commit(t *testing.T) {
 	}
 }
 
-// awaitBlocked returns once PostgreSQL reports count backends waiting for a
-// lock, directly or queued behind another waiter, on what the holder's backend
-// holds (the holder is the only backend that never waits), so a test releases the lock only after the
-// operations under test have reached it. It fails if one of them returns
+// waitingBehindSQL counts the backends of application $1 that wait for a lock
+// held by backend $2, directly or queued behind another backend that does.
+const waitingBehindSQL = `
+	WITH RECURSIVE behind(pid) AS (
+		SELECT pid FROM pg_stat_activity WHERE $2::int = ANY(pg_blocking_pids(pid))
+		UNION
+		SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid))
+	)
+	SELECT count(*) FROM pg_stat_activity a JOIN behind b ON b.pid = a.pid WHERE a.application_name = $1`
+
+// awaitWaiting returns once every named replica has a backend waiting behind
+// a lock the holder's backend holds, so a test releases the lock only after
+// the operations under test have reached it. It fails if an operation returns
 // first: it never waited.
-func awaitBlocked(t *testing.T, db *sql.DB, holder *eventLockHolder, count int, operations ...eventAsync) {
+func awaitWaiting(t *testing.T, db *sql.DB, holderPID int, names []string, operations ...eventAsync) {
+	t.Helper()
+	awaitCondition(t, db, operations, func() (bool, string) {
+		for _, name := range names {
+			var waiting int
+			if err := db.QueryRowContext(t.Context(), waitingBehindSQL, name, holderPID).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting == 0 {
+				return false, name + " is not waiting behind backend " + strconv.Itoa(holderPID)
+			}
+		}
+		return true, ""
+	})
+}
+
+// awaitAnyWait returns once every named replica has a backend waiting for a
+// lock, whoever holds it.
+func awaitAnyWait(t *testing.T, db *sql.DB, names []string, operations ...eventAsync) {
+	t.Helper()
+	awaitCondition(t, db, operations, func() (bool, string) {
+		for _, name := range names {
+			var waiting int
+			if err := db.QueryRowContext(t.Context(), `
+				SELECT count(*) FROM pg_stat_activity WHERE application_name = $1 AND cardinality(pg_blocking_pids(pid)) > 0
+			`, name).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting == 0 {
+				return false, name + " is not waiting for a lock"
+			}
+		}
+		return true, ""
+	})
+}
+
+func awaitCondition(t *testing.T, db *sql.DB, operations []eventAsync, met func() (bool, string)) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		for _, operation := range operations {
 			if err, done := operation.finished(); done {
-				t.Fatalf("an operation returned (%v) without waiting for the lock held by backend %d", err, holder.pid)
+				t.Fatalf("an operation returned (%v) without waiting for the lock", err)
 			}
 		}
-		var waiting int
-		if err := db.QueryRowContext(t.Context(), `
-			SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> $1 AND cardinality(pg_blocking_pids(pid)) > 0
-		`, holder.pid).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting >= count {
+		ok, why := met()
+		if ok {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("expected %d backends to wait behind the lock held by backend %d, saw %d", count, holder.pid, waiting)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-}
-
-// awaitStatementBlocked returns once a backend running a statement that
-// starts with prefix waits for a lock. It fails if the operation returns first.
-func awaitStatementBlocked(t *testing.T, db *sql.DB, prefix string, operation eventAsync) {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		if err, done := operation.finished(); done {
-			t.Fatalf("%s returned (%v) without waiting for a lock", prefix, err)
-		}
-		var waiting int
-		if err := db.QueryRowContext(t.Context(), `
-			SELECT count(*) FROM pg_stat_activity WHERE query LIKE $1 || '%' AND cardinality(pg_blocking_pids(pid)) > 0
-		`, prefix).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no backend running %q waited for a lock", prefix)
+			t.Fatal(why)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}

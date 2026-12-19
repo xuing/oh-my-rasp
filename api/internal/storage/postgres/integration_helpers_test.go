@@ -49,6 +49,14 @@ func openSeededStore(t *testing.T) (*Store, string) {
 // delete records other tests rely on. Extensions resolve from public.
 func openScratchDB(t *testing.T) *sql.DB {
 	t.Helper()
+	db, _ := openScratchSchema(t, true)
+	return db
+}
+
+// openScratchSchema opens a schema of its own on the test database, migrated
+// when migrate is set, and returns the DSN that reaches it.
+func openScratchSchema(t *testing.T, migrate bool) (*sql.DB, string) {
+	t.Helper()
 	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
 	if dsn == "" {
 		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
@@ -72,13 +80,16 @@ func openScratchDB(t *testing.T) *sql.DB {
 	if strings.Contains(dsn, "?") {
 		separator = "&"
 	}
-	db, err := sql.Open("pgx", dsn+separator+"search_path="+schema+",public")
+	scratchDSN := dsn + separator + "search_path=" + schema + ",public"
+	db, err := sql.Open("pgx", scratchDSN)
 	if err != nil {
 		t.Fatalf("open scratch schema: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
-		t.Fatalf("apply migrations: %v", err)
+	if migrate {
+		if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
+			t.Fatalf("apply migrations: %v", err)
+		}
 	}
-	return db
+	return db, scratchDSN
 }

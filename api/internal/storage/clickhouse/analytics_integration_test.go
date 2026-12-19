@@ -4,36 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	_ "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
 func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
-	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	db, err := sql.Open("clickhouse", dsn)
-	if err != nil {
-		t.Fatalf("open clickhouse: %v", err)
-	}
-	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("ping clickhouse: %v", err)
-	}
-	if err := migrations.Apply(ctx, db, migrations.ClickHouse); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
-
+	ctx, db := openAnalyticsDB(t)
 	now := func() time.Time { return time.Date(2026, 5, 31, 13, 0, 0, 0, time.UTC) }
 	analytics := NewAnalytics(db, now)
 	suffix := time.Now().UnixNano()
@@ -114,10 +94,14 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 			OccurredAt: now().Add(3 * time.Second),
 		},
 	}
-	for _, event := range events {
-		if err := analytics.IngestEvent(ctx, event); err != nil {
-			t.Fatalf("ingest %s: %v", event.Type, err)
-		}
+	projected := make([]control.ProjectedEvent, len(events))
+	retractions := make([]control.EventRetraction, len(events))
+	for i, event := range events {
+		projected[i] = control.ProjectedEvent{SecurityEvent: event, Generation: nextGeneration()}
+		retractions[i] = retractionOf(projected[i])
+	}
+	if err := analytics.ProjectEvents(ctx, projected); err != nil {
+		t.Fatalf("project events: %v", err)
 	}
 	if err := analytics.IngestDependency(ctx, control.Dependency{
 		ID:            fmt.Sprintf("dep_ch_%d", suffix),
@@ -194,21 +178,19 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	if len(report.PolicyPerformance) != 1 || report.PolicyPerformance[0].PolicyID != policyID || report.PolicyPerformance[0].RuleEvalP95US != 120 {
 		t.Fatalf("unexpected policy observability: %#v", report.PolicyPerformance)
 	}
-	ids := make([]string, len(events))
-	for i, event := range events {
-		ids[i] = event.ID
-	}
-	if err := analytics.DeleteEvents(ctx, ids); err != nil {
-		t.Fatalf("delete events: %v", err)
+	if err := analytics.RetractEvents(ctx, retractions); err != nil {
+		t.Fatalf("retract events: %v", err)
 	}
 	for _, table := range []string{"security_events", "hook_events", "performance_events", "crash_events"} {
-		var left uint64
-		if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT count() FROM %s WHERE id IN (?, ?, ?, ?)", table), ids[0], ids[1], ids[2], ids[3]).Scan(&left); err != nil {
-			t.Fatalf("count %s after delete: %v", table, err)
+		if live := liveRows(t, ctx, db, table, appID); live != 0 {
+			t.Fatalf("expected %s to show no retracted event, %d left", table, live)
 		}
-		if left != 0 {
-			t.Fatalf("expected %s to hide deleted events at once, %d left", table, left)
+		if data := dataRows(t, ctx, db, table, appID); data != 0 {
+			t.Fatalf("expected %s to keep no data row of a retracted event, %d left", table, data)
 		}
+	}
+	if tombstones := tombstoneRows(t, ctx, db, "security_events", appID); tombstones != uint64(len(events)) {
+		t.Fatalf("expected one tombstone per retracted generation in security_events, got %d", tombstones)
 	}
 }
 
@@ -238,58 +220,5 @@ func assertDependencyObservationMetadata(t *testing.T, ctx context.Context, db *
 	}
 	if packagePath == "" || !strings.Contains(vulnerabilitiesJSON, "critical") {
 		t.Fatalf("expected dependency metadata in ClickHouse, got package_path=%q vulnerabilities=%q", packagePath, vulnerabilitiesJSON)
-	}
-}
-
-// An insert carries its caller's deadline to the server as
-// max_execution_time, so the server gives up where the caller did: a purge
-// reckons on that when it decides no delivery can still land. The settings the
-// server logged for the insert are the proof.
-func TestAnalyticsIntegrationInsertCarriesTheCallersDeadline(t *testing.T) {
-	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	db, err := sql.Open("clickhouse", dsn)
-	if err != nil {
-		t.Fatalf("open clickhouse: %v", err)
-	}
-	defer db.Close()
-	if err := migrations.Apply(ctx, db, migrations.ClickHouse); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
-	analytics := NewAnalytics(db, time.Now)
-	marker := fmt.Sprintf("evt_deadline_%d", time.Now().UnixNano())
-	event := control.SecurityEvent{ID: marker, Type: "attack", ApplicationID: "app_deadline", EnvironmentID: "env_deadline", AgentID: "agt_deadline",
-		Hook: "sql", Algorithm: "sql_userinput", Severity: "high", Message: "deadline", OccurredAt: time.Now().UTC()}
-
-	for _, tc := range []struct {
-		name    string
-		timeout time.Duration
-		want    string
-	}{{"a deadline of about seven seconds", 6500 * time.Millisecond, "7"}, {"a deadline of under a second", 400 * time.Millisecond, "1"}} {
-		insertCtx, cancelInsert := context.WithTimeout(ctx, tc.timeout)
-		event.ID = fmt.Sprintf("%s_%s", marker, tc.want)
-		err := analytics.IngestEvents(insertCtx, []control.SecurityEvent{event})
-		cancelInsert()
-		if err != nil {
-			t.Fatalf("%s: insert: %v", tc.name, err)
-		}
-		if _, err := db.ExecContext(ctx, `SYSTEM FLUSH LOGS`); err != nil {
-			t.Skipf("cannot read the query log: %v", err)
-		}
-		var setting string
-		row := db.QueryRowContext(ctx, `
-			SELECT Settings['max_execution_time'] FROM system.query_log
-			WHERE type = 'QueryFinish' AND query LIKE 'INSERT INTO security_events%' AND event_time > now() - 120
-			ORDER BY event_time_microseconds DESC LIMIT 1`)
-		if err := row.Scan(&setting); err != nil {
-			t.Fatalf("%s: read the logged insert: %v", tc.name, err)
-		}
-		if setting != tc.want {
-			t.Fatalf("%s: expected the server to enforce max_execution_time=%s, it logged %q", tc.name, tc.want, setting)
-		}
 	}
 }

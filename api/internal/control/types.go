@@ -217,6 +217,25 @@ type SecurityEvent struct {
 	Agent *EventAgent `json:"-"`
 }
 
+// ProjectedEvent is one accepted copy of an event as analytics holds it. The
+// generation identifies the copy: it is assigned once, when the event is
+// accepted, and a replay accepted later is a new generation.
+type ProjectedEvent struct {
+	SecurityEvent
+	Generation int64
+}
+
+// EventRetraction withdraws one generation of a purged event from analytics.
+// It holds the analytics key of the copy, which a purge never clears.
+type EventRetraction struct {
+	Generation    int64
+	ID            string
+	Type          string
+	ApplicationID string
+	EnvironmentID string
+	OccurredAt    time.Time
+}
+
 const DefaultAgentOfflineTTL = 90 * time.Second
 
 type Dependency struct {
