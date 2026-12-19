@@ -10,7 +10,7 @@ from evidence_index import millis, verified
 
 DRIVER = Path(__file__).with_name("WorkerOptions.java")
 ARMS = ("baseline", "block")
-ROLES = {"gradle-test", "surefire-test", "ofbiz-test"}
+ROLES = {"gradle-test", "surefire-test", "ofbiz-test", "ant-test", "junit-platform"}
 
 
 def reader_digest():

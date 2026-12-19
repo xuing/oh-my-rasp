@@ -454,6 +454,40 @@ class LayerViewTest(unittest.TestCase):
             self.publish(self.report)
             self.assertFalse(self.snapshot()["layerReports"])
 
+    def test_partial_alert_times_are_bound_to_the_measured_worker(self):
+        basis, reference = "c" * 64, "b" * 64
+        folder = self.candidate.parent / ("sha256-" + reference) / "checks/offline-acceptance"
+        seed = dict(self.seed, reference_sha256=reference, application_ledger_sha256=basis)
+        self.report.update(reference_sha256=reference, pack_sha256=hashed(folder, "", seed))
+        run = "20261212T083520Z-348e1ca042a9"
+        phases = {"baseline": "a" * 64, "block": "b" * 64}
+        timing = dict(before=1, later=2, unknown=0, first_worker_ms=100)
+        workers = dict(phase_sha256=phases, baseline=dict(mismatched_workers=0),
+                       block=dict(mismatched_workers=0, first_worker_ms=100), alert_timing=timing)
+        sample = dict(application="mybatis-3", run=run, paired=True, status="recorded-only",
+                      workload_sha256="f" * 64, tests=4, blocked=0, receipt_sha256="d" * 64,
+                      phase_sha256=phases, worker_options=workers)
+        receipt = dict(schema=1, reference_sha256=self.sha, basis_ledger_sha256=basis,
+                       application_ledger_sha256="e" * 64, cases={self.app: dict(paired=False, status="not-run")},
+                       samples={"sample/mybatis-3/" + run: sample})
+        self.report["cases"][self.app].update(behavior="unverified", measured_samples={
+            run: dict(workload_sha256=sample["workload_sha256"], tests=4, blocked=0, behavior="recorded-only")})
+        def read():
+            self.report["measurements_sha256"] = hashed(self.checks, "", receipt)
+            self.publish(self.report)
+            return self.snapshot()["layerReports"]
+
+        result = read()[self.sha]["rows"]["app-mybatis-3"]
+        self.assertEqual({run: timing}, result["sampleAlertTiming"])
+        self.assertNotIn("alertTiming", result)
+        for invalid in (dict(first_worker_ms=101), dict(before=-1), dict(unknown=True), dict(extra="PRIVATE")):
+            workers["alert_timing"] = timing | invalid
+            self.assertFalse(read())
+        workers["alert_timing"] = timing
+        workers["block"]["mismatched_workers"] = 1
+        self.report["cases"][self.app]["measured_samples"][run]["behavior"] = "worker-options-mismatch"
+        self.assertFalse(read())
+
     def test_request_family_controls_do_not_replace_historical_inputs(self):
         import request_rule_controls as controls
 

@@ -26,6 +26,16 @@ def require(ok):
         raise ValueError("Unbound layered acceptance report")
 
 
+def alert_times(workers):
+    timing = workers.get("alert_timing")
+    if timing is not None:
+        require(isinstance(timing, dict) and set(timing) == {"before", "later", "unknown", "first_worker_ms"}
+                and all(type(n) is int and 0 <= n <= 2**53 - 1 for n in timing.values())
+                and timing["first_worker_ms"] == workers["block"]["first_worker_ms"] > 0
+                and not workers["block"]["mismatched_workers"])
+    return timing
+
+
 def counts(values, allowed):
     require(isinstance(values, dict) and values.keys() <= allowed)
     require(all(type(n) is int and n >= 0 for n in values.values()))
@@ -283,6 +293,14 @@ def read(pointer, archive, track, *, app_states, run_states):
         if case in sampled:
             checked[case]["samplesByRun"] = sampled[case]
         if case in samples:
+            times = {}
+            for run in samples[case]:
+                sample = snapshot["samples"]["sample/" + case.split("/", 1)[1] + "/" + run]
+                timing = alert_times(sample["worker_options"])
+                if timing:
+                    times[run] = timing
+            if times:
+                checked[case]["sampleAlertTiming"] = times
             checked[case]["supplemental"] = [
                 dict(behavior=v["behavior"], tests=v["tests"], blocked=v["blocked"])
                 for v in samples[case].values()
@@ -301,13 +319,8 @@ def read(pointer, archive, track, *, app_states, run_states):
                 else:
                     if alerts:
                         checked[case]["compilerAlerts"] = alerts
-            workers = measured[case]["worker_options"]
-            timing = workers.get("alert_timing")
+            timing = alert_times(measured[case]["worker_options"])
             if timing:
-                require(set(timing) == {"before", "later", "unknown", "first_worker_ms"}
-                        and all(type(n) is int and 0 <= n <= 2**53 - 1 for n in timing.values())
-                        and timing["first_worker_ms"] == workers["block"]["first_worker_ms"] > 0
-                        and not workers["block"]["mismatched_workers"])
                 checked[case]["alertTiming"] = dict(run=measured[case]["run"], **timing)
         policy = checked[case]["layers"]["policy"]
         if same_policy_reader:

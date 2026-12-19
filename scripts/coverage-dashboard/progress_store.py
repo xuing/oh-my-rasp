@@ -231,6 +231,23 @@ def _started(run):
         return None
 
 
+def _store_timing(db, key, scope, selected, layer):
+    run = selected["run"]
+    if scope == "full":
+        timing = layer.get("alertTiming")
+        if not timing or timing["run"] != run:
+            return
+    else:
+        timing = layer.get("sampleAlertTiming", {}).get(run)
+        if not timing:
+            return
+    amount = sum(hit["count"] for hit in selected["rules"] if hit["action"] == "log")
+    counts = timing["before"], timing["later"], timing["unknown"]
+    if amount and amount == sum(counts):
+        db.execute("INSERT INTO alert_timing VALUES(?,?,?,?,?,?,?)",
+                   (key, run, scope, timing["first_worker_ms"], *counts))
+
+
 def _experiment(db, key, item, scope, selected):
     db.execute("INSERT INTO experiments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
         key, item["run"], scope, int(selected), int(verified(item)), item["state"], item.get("verdict"),
@@ -455,13 +472,6 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                     db.executemany("INSERT INTO issue_causes VALUES(?,?,?)",
                                    ((key, code, explanation) for code, explanation in info.get("issues", {}).items()))
                 _rules(db, key, "source", group.get("rules", []), "script", count=0)
-            timing = layer.get("alertTiming")
-            if full and timing and timing["run"] == full["run"]:
-                amount = sum(hit["count"] for hit in full["rules"] if hit["action"] == "log")
-                if amount and amount == timing["before"] + timing["later"] + timing["unknown"]:
-                    db.execute("INSERT INTO alert_timing VALUES(?,?,?,?,?,?)",
-                               (key, full["run"], timing["first_worker_ms"], timing["before"],
-                                timing["later"], timing["unknown"]))
             checks = _steps(db, key, layer)
             db.executemany("INSERT INTO policy_actions VALUES(?,?,?,?,?)", (
                 (key, rule, context, action, count) for rule, modes in layer.get("actions", {}).items()
@@ -471,6 +481,7 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                 for item in items:
                     _experiment(db, key, item, scope, item["run"] in selected_ids)
                 for selected in chosen:
+                    _store_timing(db, key, scope, selected, layer)
                     for hit in selected["rules"]:
                         db.execute("INSERT INTO application_events VALUES(?,?,?,?,?,?) "
                                    "ON CONFLICT DO UPDATE SET occurrences=occurrences+excluded.occurrences",
@@ -574,8 +585,22 @@ def project(db, locations=None):
     for key, rule, context, action, n in db.execute("SELECT * FROM policy_actions ORDER BY scenario,rule,context,action"):
         actions = groups[key].setdefault("actions", {}).setdefault(rule, {})
         actions.setdefault(context, {})[action] = n
-    for row in db.execute("SELECT scenario,before,later,unknown FROM alert_timing"):
-        groups[row["scenario"]]["alertTiming"] = dict(row)
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 16:
+        # Aggregate each side before joining. A run may log more than one rule,
+        # and selected runs without timing must contribute to the unknown count.
+        for key, scope, before, later, logged in db.execute("""
+            SELECT scenario,scope,before,later,logged FROM (
+                SELECT scenario,scope,SUM(before) AS before,SUM(later) AS later
+                FROM alert_timing GROUP BY scenario,scope
+            ) JOIN (
+                SELECT scenario,scope,SUM(occurrences) AS logged
+                FROM application_events WHERE action='log' GROUP BY scenario,scope
+            ) USING(scenario,scope)"""):
+            field = "alertTiming" if scope == "full" else "componentAlertTiming"
+            groups[key][field] = dict(before=before, later=later, unknown=logged-before-later)
+    else:
+        for row in db.execute("SELECT scenario,before,later,unknown FROM alert_timing"):
+            groups[row["scenario"]]["alertTiming"] = dict(row)
     alert_context.project(db, groups)
     junit_failures.project(db, groups)
     finished = {}

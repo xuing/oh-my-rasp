@@ -758,6 +758,36 @@ class ProgressTest(unittest.TestCase):
             self.assertFalse(row["has_full"])
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
 
+    def test_component_timing_is_scoped_to_each_selected_run(self):
+        data = view()
+        layer = data["layerReports"][BUILD]["rows"][SCENARIO]
+        def measured(run, recipe, logs):
+            return pair(run, recipe=recipe, verdict="recorded-only", events=logs,
+                        rules=[dict(id="r", action="log", count=logs)])
+        old, first, second, missing = [RUN[:-1] + str(i) for i in (2, 3, 4, 5)]
+        data["builds"][BUILD][APP] = [measured(RUN, "full", 3)]
+        data["supplemental"] = {BUILD: {APP: [
+            measured(old, "one", 7), measured(first, "one", 4), measured(second, "two", 5),
+            measured(missing, "three", 6)]}}
+        def timing(before, later):
+            return dict(first_worker_ms=1797000000000, before=before, later=later, unknown=0)
+        layer["alertTiming"] = dict(run=RUN, **timing(1, 2))
+        layer["sampleAlertTiming"] = {old: timing(7, 0), first: timing(3, 1), second: timing(2, 3),
+                                      missing: timing(5, 0), RUN: timing(3, 0)}
+        with closing(progress_store.build_database(data)) as db:
+            report = progress_store.project(db)
+            counts = report["totals"]["applications"]
+            self.assertEqual((1, 18, 6, 6, 6), tuple(counts[k] for k in
+                             ("total", "alerts", "before_tests", "after_start", "unknown_time")))
+            card = report["scenarios"][SCENARIO]
+            self.assertEqual(1, card["alertTiming"]["before"])
+            self.assertEqual(dict(before=5, later=4, unknown=6), card["componentAlertTiming"])
+            self.assertEqual({RUN, first, second}, {r[0] for r in db.execute("SELECT run FROM alert_timing")})
+            self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
+        del layer["sampleAlertTiming"][first]
+        self.assertEqual(dict(before=2, later=3, unknown=10),
+                         read(data)["scenarios"][SCENARIO]["componentAlertTiming"])
+
     def test_alert_times_are_bound_to_a_run_without_discounting_alerts(self):
         data = view()
         data["builds"][BUILD][APP] = [pair(events=3, verdict="recorded-only",

@@ -616,7 +616,6 @@ const overview = (() => {
       + "尚有 " + fmt(stats.not_retested) + " 项缺少成对结果。";
   }
   function application(row) {
-    const time = row.alertTiming;
     const triggered = row.related.filter((item) => item.actual);
     const indirect = row.related.filter((item) => !item.actual);
     const measured = ["full", "components"].map((scope) => measuredScope(row, scope)).filter(Boolean);
@@ -632,8 +631,11 @@ const overview = (() => {
         <td>${fmt(item.protected_tests)} 项${duration("protected")}</td>
         <td>${fmt(item.baseline_failed)} / ${fmt(item.protected_failed)}</td></tr>${failures}`;
     }).join("");
-    const timing = time ? note(`完整测试中，首个有记录的测试进程启动前有 ${fmt(time.before)} 次告警，启动后有 ${fmt(time.later)} 次。`
-      + (time.unknown ? `另有 ${fmt(time.unknown)} 次时间未知。` : "") + "仅凭时间无法判断是否误报。") : "";
+    const intervals = [["完整测试", row.alertTiming], ["局部测试", row.componentAlertTiming]]
+      .filter(([, time]) => time)
+      .map(([label, time]) => `${label}中，各轮首个有记录的测试进程启动前有 ${fmt(time.before)} 次告警，启动后有 ${fmt(time.later)} 次。`
+        + (time.unknown ? `另有 ${fmt(time.unknown)} 次时间未知。` : ""));
+    const timing = intervals.length ? note(intervals.join("") + "时间先后不能确定告警来自哪个进程。") : "";
     const compare = counts ? `<table class="comparison" aria-label="开启和关闭防护的测试对比">
       <thead><tr><th>测试范围</th><th>关闭防护</th><th>开启防护</th><th>失败（关 / 开）</th></tr></thead><tbody>${counts}</tbody></table>` : "";
     const summary = row.note || (!row.has_full && !row.has_partial ? "目前缺少开关防护的对比结果。"

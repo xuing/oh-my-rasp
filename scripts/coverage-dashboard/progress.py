@@ -95,9 +95,9 @@ def tree(rows, descriptions=None):
                     else:
                         yield f"      离线策略检查　关联到请求时{decisions['request']}，没有关联到请求时{decisions['background']}。"
                 yield "      正常对照　" + method["normal"]
-        if row.get("alertTiming"):
-            timing = row["alertTiming"]
-            yield f"    完整测试告警　测试进程启动前 {timing['before']} 次，启动后 {timing['later']} 次，时间未知 {timing['unknown']} 次"
+        for key, label in (("alertTiming", "完整测试"), ("componentAlertTiming", "局部测试")):
+            if timing := row.get(key):
+                yield f"    {label}告警　各轮首个测试进程启动前 {timing['before']} 次，启动后 {timing['later']} 次，时间未知 {timing['unknown']} 次"
         for step in row["stages"]:
             yield "    " + STAGES[step["stage"]] + "  " + RESULTS.get(step["status"], "待核对")
 

@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 15;
+PRAGMA user_version = 16;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -90,8 +90,12 @@ CREATE TABLE phases(
   PRIMARY KEY(run,app,arm)
 ) WITHOUT ROWID;
 CREATE TABLE alert_timing(
-  scenario TEXT PRIMARY KEY REFERENCES scenarios(id), run TEXT NOT NULL, first_worker_ms INTEGER NOT NULL,
-  before INTEGER NOT NULL, later INTEGER NOT NULL, unknown INTEGER NOT NULL
+  scenario TEXT, run TEXT, scope TEXT CHECK(scope IN ('full','components')),
+  first_worker_ms INTEGER NOT NULL CHECK(first_worker_ms>0),
+  before INTEGER NOT NULL CHECK(before>=0), later INTEGER NOT NULL CHECK(later>=0),
+  unknown INTEGER NOT NULL CHECK(unknown>=0),
+  PRIMARY KEY(scenario,run,scope),
+  FOREIGN KEY(scenario,run,scope) REFERENCES experiments(scenario,run,scope)
 ) WITHOUT ROWID;
 CREATE TABLE alert_contexts(
   scenario TEXT, run TEXT, scope TEXT, rule TEXT, operation TEXT,
@@ -211,7 +215,9 @@ SELECT goal, COUNT(*) AS total, SUM(has_full) AS complete,
        SUM(COALESCE(later,0)) AS after_start,
        SUM(logged-COALESCE(before,0)-COALESCE(later,0)) AS unknown_time,
        SUM(running IS NOT NULL AND running<>'queued') AS active, SUM(running IS 'queued') AS queued
-FROM scenarios LEFT JOIN alert_timing ON id=scenario GROUP BY goal;
+FROM scenarios LEFT JOIN (
+  SELECT scenario, SUM(before) AS before, SUM(later) AS later FROM alert_timing GROUP BY scenario
+) t ON id=t.scenario GROUP BY goal;
 CREATE VIEW work_queue AS
 SELECT id,goal,product,title,running,status,next_step,
        CASE WHEN status IN ('changed','missed','blocked_unexpected') THEN 0
