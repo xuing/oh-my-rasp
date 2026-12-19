@@ -135,3 +135,30 @@ test("replacing an unreadable condition asks for one instead of saving the rule 
   await expect(sheet).toBeVisible();
   expect(patches).toEqual([]);
 });
+
+test("a test send speaks for the scope it was sent under: changing only the scope, even while it is out, hides its outcome", async ({ page, seed }) => {
+  let held: (() => void) | undefined;
+  await page.route(/\/api\/v1\/alert-rules\/test$/, async (route) => {
+    await new Promise<void>((release) => (held = release));
+    await route.fulfill({ json: { delivered: true, status_code: 204, duration_ms: 12 } });
+  });
+  await page.goto("/alerts");
+  await page.getByRole("button", { name: t.alerts.newRule }).click();
+  const sheet = page.getByRole("dialog", { name: t.alerts.newRule });
+  await sheet.getByLabel(t.alerts.target, { exact: true }).fill("https://example.invalid/hook");
+  const delivered = sheet.getByText(t.alerts.testDelivered("204", "12 ms"));
+
+  // Sent organization-wide, answered after the scope changed to one application.
+  await sheet.getByRole("button", { name: t.alerts.sendTest }).click();
+  await expect.poll(() => held !== undefined).toBe(true);
+  await sheet.getByRole("combobox", { name: t.alerts.scope }).click();
+  await page.getByRole("option", { name: seed.application.name, exact: true }).click();
+  held?.();
+  await expect(sheet.getByRole("button", { name: t.alerts.sendTest })).toBeEnabled();
+  await expect(delivered).toHaveCount(0);
+
+  // Back to the scope it was sent under, the outcome is its own again.
+  await sheet.getByRole("combobox", { name: t.alerts.scope }).click();
+  await page.getByRole("option", { name: t.alerts.organizationWide, exact: true }).click();
+  await expect(delivered).toBeVisible();
+});

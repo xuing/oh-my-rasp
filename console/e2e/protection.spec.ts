@@ -84,3 +84,30 @@ test("a canary share outside 1–99 says why it cannot be assigned", async ({ pa
   await expect(share).not.toHaveAttribute("aria-invalid");
   await expect(dialog.getByText(t.policies.canaryRange)).toHaveCount(0);
 });
+
+test("assigning through the console previews and writes a full rollout of the chosen version", async ({ page, seed, api: client }) => {
+  const { data: environment } = await createEnvironment({
+    client,
+    throwOnError: true,
+    path: { appID: seed.application.id },
+    body: { name: `${seed.tag}-assign`, kind: "development" },
+  });
+  const scope = { kind: "environment", application_id: seed.application.id, environment_id: environment.id };
+  const previews: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/policy-assignments/preview") previews.push(request.postDataJSON());
+  });
+  await page.goto(`/apps/${seed.application.id}/protection?env=${environment.id}`);
+  await page.getByRole("button", { name: t.policies.assign, exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: t.policies.policy }).click();
+  await page.getByRole("option", { name: new RegExp(seed.policy.name) }).click();
+
+  const draft = { scope, action: "assign", policy_id: seed.policy.id, version: 1, canary_percent: 100 };
+  await expect.poll(() => previews.at(-1)).toEqual(draft);
+  const write = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/policy-assignments");
+  await dialog.getByRole("button", { name: t.policies.assignAction }).click();
+  expect((await write).postDataJSON()).toEqual({ ...draft, expected_revision: expect.any(Number) });
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(t.protection.assignedHere)).toBeVisible();
+});
