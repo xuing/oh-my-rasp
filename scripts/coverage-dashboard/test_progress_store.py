@@ -718,6 +718,29 @@ class ProgressTest(unittest.TestCase):
         counts = read(data)["totals"]["vulnerabilities"]
         self.assertEqual((1, 0, 0), (counts["input_cases"], counts["decision_cases"], counts["complete"]))
 
+    def test_input_rule_overlap_requires_an_explicit_recording_for_the_rule(self):
+        data = view()
+        data["groups"] = {SID: {"rules": ["listed", "control_only"]}}
+        row = data["layerReports"][BUILD]["rows"][ADVISORY]
+        empty = dict(status="no-input", comparisons=0, differences=0, sources={}, rules=[])
+        row["layers"] = dict(policy=empty, hook=empty, detector=dict(
+            status="equal", comparisons=3, differences=0, rules=["listed", "other", "control_only"],
+            sources={"control": 1, "archived-event": 2}))
+        for inputs, expected in (({"listed": 1, "other": 1}, (1, 0, 0)),
+                                 ({"other": 2}, (0, 1, 0)), ({"other": 1}, (0, 0, 1)), ({}, (0, 0, 1))):
+            row["inputRules"] = inputs
+            result = read(data)
+            totals = result["totals"]["vulnerabilities"]
+            self.assertEqual(expected, tuple(totals[k] for k in ("input_overlap", "input_other", "input_unassigned")))
+            self.assertEqual((1, 0, 0), (totals["input_cases"], totals["complete"], totals["detected"]))
+            case = result["scenarios"][ADVISORY]
+            self.assertEqual(None if expected[2] else expected[0], case.get("inputOverlap"))
+            self.assertEqual(bool(expected[1]), "只用于复查其他规则" in " ".join(progress.tree([case])))
+        for bad in ({"listed": 3}, {"unrelated": 2}, {"other": True}):
+            row["inputRules"] = bad
+            with self.assertRaises(ValueError):
+                read(data)
+
     def test_old_markdown_cannot_turn_a_case_into_a_pass(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)

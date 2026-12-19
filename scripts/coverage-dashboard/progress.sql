@@ -1,5 +1,5 @@
 -- The current test plan, with one row for every available attempt on this build.
-PRAGMA user_version = 16;
+PRAGMA user_version = 17;
 PRAGMA foreign_keys = ON;
 CREATE TABLE snapshot(
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -65,6 +65,12 @@ CREATE TABLE stages(
 CREATE TABLE check_rules(
   scenario TEXT REFERENCES scenarios(id), stage TEXT, rule TEXT, source TEXT,
   occurrences INTEGER NOT NULL, PRIMARY KEY(scenario,stage,rule,source)
+) WITHOUT ROWID;
+-- Only the rule attached to a particular archived input is counted here.
+-- Neither source labels nor a policy lookup establish a detection.
+CREATE TABLE input_rule_checks(
+  scenario TEXT REFERENCES scenarios(id), rule TEXT, checks INTEGER NOT NULL CHECK(checks>0),
+  PRIMARY KEY(scenario,rule)
 ) WITHOUT ROWID;
 CREATE TABLE experiments(
   scenario TEXT REFERENCES scenarios(id), run TEXT, scope TEXT, selected INTEGER, verified INTEGER,

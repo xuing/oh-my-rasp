@@ -52,6 +52,11 @@ def tree(rows, descriptions=None):
                    f"尚缺成对结果 {counts['not_retested']:,} 项。")
         if row.get("inputChecks"):
             yield f"    用保存的输入测试识别规则 {row['inputChecks']} 次。"
+            if row.get("inputOverlap") == 0:
+                yield "    历史输入只用于复查其他规则，未测到脚本提及的规则。"
+            elif row.get("inputOverlap"):
+                listed = {item["rule"] for item in row["rules"] if item["source"] == "script"}
+                yield f"    脚本提及 {len(listed)} 条规则，其中 {row['inputOverlap']} 条用历史输入复查过。"
         if row.get("decisionChecks"):
             yield f"    核对命中后的处理策略 {row['decisionChecks']} 次。"
         for attempt in row.get("attempts", []):
@@ -207,6 +212,9 @@ def main():
         if goal == "vulnerabilities" and (counts.get("input_cases") or counts.get("decision_cases")):
             print(f"  历史复查　{counts['input_cases']} 个场景用保存的输入测过识别规则，"
                   f"{counts['decision_cases']} 个核对过命中后是告警还是拦截。")
+            if counts.get("input_cases") and "input_overlap" in counts:
+                print(f"  其中 {counts['input_overlap']} 个场景复查过脚本提及的规则，"
+                      f"{counts['input_other']} 个只复查了其他规则，{counts['input_unassigned']} 个缺少对应信息。")
         if goal == "vulnerabilities" and counts.get("cves"):
             print(f"  涉及 {counts['cves']} 个不同的 CVE 编号，{counts['detected_cves']} 个有本版检出记录。")
         rows = [r for r in result["items"] if r["goal"] == goal]

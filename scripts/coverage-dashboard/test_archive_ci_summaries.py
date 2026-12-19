@@ -10,6 +10,7 @@ import zipfile
 from archive_ci_summaries import archived_summaries, collect, observations, summary_member
 from coverage_data import case_evidence, runner_summaries, script_id
 import vulhub_runner
+import report_observations
 
 
 class ArchiveSummaryTests(unittest.TestCase):
@@ -80,6 +81,46 @@ class ArchiveSummaryTests(unittest.TestCase):
                     bundle.writestr(name + "/observations/" + digest + ".json", data)
                 with self.assertRaises(ValueError):
                     list(observations(raw.getvalue(), doc))
+
+    def test_conflicting_report_and_row_builds_never_establish_an_outcome(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = json.dumps(self.observation()).encode()
+            digest = hashlib.sha256(data).hexdigest()
+            name = "observations/" + digest + ".json"
+            (root / "observations").mkdir()
+            (root / name).write_bytes(data)
+            plain = json.loads(self.write_report(root))
+            for conflict in (dict(agent_sha256="d"*64), dict(protection_sha256="f"*64)):
+                with self.assertRaises(ValueError):
+                    report_observations.attach(root, plain["meta"], [plain["results"][0] | conflict])
+            plain["meta"]["agent_sha256"] = "d" * 64
+            summary = json.dumps(plain).encode()
+            (root / "summary.json").write_bytes(summary)
+            sources = {"sample/java11.sh": dict(scriptSha="c"*64, rules=["report"])}
+            earlier = root / "earlier"
+            (earlier / "observations").mkdir(parents=True)
+            stamp = "20251231T235959Z"
+            for build in ("b"*64, "d"*64):
+                raw = json.dumps(self.observation(agent_sha256=build, run_id=stamp)).encode()
+                token = hashlib.sha256(raw).hexdigest()
+                (earlier / "observations" / (token + ".json")).write_bytes(raw)
+                row = dict(script="sample/java11.sh", agent_sha256=build, status="passed", protection_sha256=token)
+                (earlier / (build + ".json")).write_text(json.dumps(dict(meta=dict(run_id=stamp), results=[row])))
+            past = sorted(earlier.glob("*.json"))
+            previous, errors = case_evidence(sources, past, {}, {"report":"report"})
+            self.assertEqual(0, errors)
+            self.assertEqual(["log", "log"], [v["verifiedAction"] for v in
+                             previous[script_id("sample/java11.sh")]["receipts"].values()])
+            cases, errors = case_evidence(sources, [*past, root / "summary.json"], {}, {"report":"report"})
+            self.assertEqual(1, errors)
+            for receipt in cases[script_id("sample/java11.sh")]["receipts"].values():
+                self.assertNotIn("verifiedAction", receipt)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as bundle:
+                bundle.writestr(self.time + "/" + name, data)
+            with self.assertRaises(ValueError):
+                list(observations(buf.getvalue(), summary))
 
     def test_referenced_observation_survives_ci_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:

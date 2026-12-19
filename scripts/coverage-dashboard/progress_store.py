@@ -472,6 +472,15 @@ def build_database(view, activity=None, phases=(), history=(), binding=None, loc
                     db.executemany("INSERT INTO issue_causes VALUES(?,?,?)",
                                    ((key, code, explanation) for code, explanation in info.get("issues", {}).items()))
                 _rules(db, key, "source", group.get("rules", []), "script", count=0)
+                inputs = layer.get("inputRules", {})
+                if inputs:
+                    detector = layer["layers"]["detector"]
+                    if (not inputs.keys() <= set(detector["rules"])
+                            or any(type(n) is not int or n <= 0 for n in inputs.values())
+                            or sum(inputs.values()) > detector["sources"].get("archived-event", 0)):
+                        raise ValueError("Unbound archived input rule")
+                    db.executemany("INSERT INTO input_rule_checks VALUES(?,?,?)",
+                                   ((key, rule, count) for rule, count in inputs.items()))
             checks = _steps(db, key, layer)
             db.executemany("INSERT INTO policy_actions VALUES(?,?,?,?,?)", (
                 (key, rule, context, action, count) for rule, modes in layer.get("actions", {}).items()
@@ -582,6 +591,24 @@ def project(db, locations=None):
         groups[key]["explanation"].setdefault("issues", {})[code] = issue
     for row in db.execute("SELECT * FROM rules ORDER BY scenario,rule"):
         groups[row["scenario"]]["rules"].append(dict(row))
+    if VULNERABILITIES in totals and db.execute("PRAGMA user_version").fetchone()[0] >= 17:
+        for key, rule, checks in db.execute("SELECT scenario,rule,checks FROM input_rule_checks ORDER BY scenario,rule"):
+            groups[key].setdefault("inputRules", {})[rule] = checks
+        overlap = other = 0
+        for item in groups.values():
+            if not item.get("inputChecks"):
+                continue
+            listed = {v["rule"] for v in item["rules"] if v["source"] == "script"}
+            tested = item.get("inputRules", {})
+            if not listed or sum(tested.values()) != item["inputChecks"]:
+                continue
+            item["inputOverlap"] = len(listed.intersection(tested))
+            if item["inputOverlap"]:
+                overlap += 1
+            else:
+                other += 1
+        totals[VULNERABILITIES].update(input_overlap=overlap, input_other=other,
+                                      input_unassigned=totals[VULNERABILITIES]["input_cases"] - overlap - other)
     for key, rule, context, action, n in db.execute("SELECT * FROM policy_actions ORDER BY scenario,rule,context,action"):
         actions = groups[key].setdefault("actions", {}).setdefault(rule, {})
         actions.setdefault(context, {})[action] = n

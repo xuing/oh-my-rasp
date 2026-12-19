@@ -216,6 +216,7 @@ def runner_summaries(archive, report_dirs):
 
 def case_evidence(names, summaries, inventory, alias):
     from archive_ci_summaries import verified_provenance
+    import report_observations
     acceptance_scripts, _ = catalogue_modules()
 
     cases = {
@@ -258,6 +259,7 @@ def case_evidence(names, summaries, inventory, alias):
     seen_contents = set()
     invalid = 0
     observations = collections.defaultdict(list)
+    conflicts = {}
     for f in summaries:
         try:
             raw = f.read_bytes()
@@ -292,7 +294,17 @@ def case_evidence(names, summaries, inventory, alias):
                     }
                 if duplicate:
                     continue
-                h = row.get("agent_sha256", meta.get("agent_sha256"))
+                try:
+                    h = report_observations.result_build(meta, row)
+                except ValueError:
+                    # The conflicting result belongs to neither build with certainty.
+                    # Do not revive an older success for either one.
+                    invalid += 1
+                    for source in (meta, row):
+                        build = source.get("agent_sha256")
+                        if valid_sha(build):
+                            conflicts[s, build] = max(run_id, conflicts.get((s, build), ""))
+                    continue
                 h = h if valid_sha(h) else "historical"
                 a = cases[s]["receipts"].setdefault(
                     h, {"counts": {}, "latest": "", "last": [], "files": []}
@@ -320,6 +332,8 @@ def case_evidence(names, summaries, inventory, alias):
         row["targets"] = []
         if not row["boundary"]:
             for build, result in row["receipts"].items():
+                if conflicts.get((s, build), "") >= result["latest"]:
+                    continue
                 sources = observations[s, build, result["latest"]]
                 if len(result["last"]) != 1 or len(sources) != 1 or not sources[0][1]:
                     continue

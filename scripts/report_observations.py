@@ -16,6 +16,14 @@ def script_name(value: str) -> str:
     return value.removeprefix("java-agent/acceptance/").removeprefix("vulhub/")
 
 
+def result_build(meta: dict, row: dict) -> str | None:
+    """A per-result build may fill in a missing report build but must never contradict it."""
+    if ("agent_sha256" in meta and "agent_sha256" in row
+            and meta["agent_sha256"] != row["agent_sha256"]):
+        raise ValueError("Conflicting agent builds in the same report")
+    return row.get("agent_sha256", meta.get("agent_sha256"))
+
+
 def validate(raw: bytes, digest: str, run: str) -> dict:
     """Only the portable result fields belong here. The dashboard checks the rule and source revision."""
     if hashlib.sha256(raw).hexdigest() != digest:
@@ -57,6 +65,8 @@ def attach(directory: Path, meta: dict, rows: list[dict]) -> None:
         if not result or row["status"] not in ("passed", "failed"):
             continue
         build, digest = result
-        if meta.get("agent_sha256", build) != build:
+        if (("agent_sha256" in meta or "agent_sha256" in row) and result_build(meta, row) != build):
             raise ValueError("Observation refers to another build")
+        if row.get("protection_sha256", digest) != digest:
+            raise ValueError("Observation conflicts with an existing result")
         row.update(agent_sha256=build, protection_sha256=digest)

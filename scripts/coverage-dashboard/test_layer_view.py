@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import layer_view
 
 from coverage_data import DashboardData, script_id
 from server import ROOT, Snapshots
@@ -25,6 +26,20 @@ def hashed(folder, prefix, doc):
 
 
 class LayerViewTest(unittest.TestCase):
+    def test_input_rule_counts_exclude_controls_and_repeated_log_occurrences(self):
+        case = "advisory/sample/java11.sh"
+        checks = [["a"*64,"observed","archived-event","b"*64,9],
+                  ["c"*64,"fixture","control","d"*64,1]]
+        detector = dict(rules=["observed", "fixture"], sources={"archived-event":1, "control":1})
+        pack = dict(detectors=dict(inputs={"a"*64: [], "c"*64: []}, cases={case:dict(checks=checks)}))
+        self.assertEqual({"observed":1}, layer_view.input_rules(pack, case, detector))
+        self.assertEqual({}, layer_view.input_rules({}, case, detector))
+        for index, bad in ((0,"f"*64), (1,"unrelated"), (2,"control"), (3,"short"), (4,0)):
+            saved, checks[0][index] = checks[0][index], bad
+            with self.assertRaises(ValueError):
+                layer_view.input_rules(pack, case, detector)
+            checks[0][index] = saved
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

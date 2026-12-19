@@ -132,7 +132,8 @@ const overview = (() => {
         const belongs = (c) => c.rule === (app === row ? id : row.id);
         const contexts = (app.alertContexts || []).filter(belongs);
         const reasons = (app.alertReasons || []).filter(belongs);
-        return { item, facts, kinds, contexts, reasons, actual: kinds.some(runtimeEvent) };
+        const inputChecks = row.goal === "rules" ? item.inputRules?.[row.id] : row.inputRules?.[id];
+        return { item, facts, kinds, contexts, reasons, inputChecks, actual: kinds.some(runtimeEvent) };
       }).sort((a, b) => Object.keys(sources).indexOf(a.kinds[0]) - Object.keys(sources).indexOf(b.kinds[0])
         || compare(shortTitle(a.item), shortTitle(b.item)));
       const info = row.explanation;
@@ -224,6 +225,7 @@ const overview = (() => {
     if (goal === "vulnerabilities") return {
       all: "全部结果", blocked: "已拦截", detected: "已检出（含拦截）", missed: "未检出", full: "有完整结果",
       missing: "缺完整结果", inputs: "用历史输入测过规则", decisions: "历史记录只核对了处理策略",
+      listedInputs: "复查过脚本提及的规则", otherInputs: "只复查了其他规则",
       replayed: "历史复查符合预期", setup: "只测到安装或授权", issues: "有差异或失败",
       multiple: "涉及多条规则", direct: "涉及明确条件", heuristic: "涉及启发式判断",
     };
@@ -272,6 +274,8 @@ const overview = (() => {
       case "active": return row.running && row.running !== "interrupted";
       case "setup": return !!row.boundary;
       case "inputs": return row.inputChecks > 0;
+      case "listedInputs": return row.inputOverlap > 0;
+      case "otherInputs": return row.inputOverlap === 0;
       case "decisions": return row.decisionChecks > 0 && !row.inputChecks;
       case "replayed": return stage(row, "recordings")?.status === "equal";
       case "detected": return ["detected", "blocked"].includes(row.status);
@@ -440,7 +444,9 @@ const overview = (() => {
     const app = entry.item.goal === "applications" || goal === "applications";
     return entry.kinds.map((kind) => {
       const actual = runtimeEvent(kind);
-      const text = sources[kind] + (app && actual && entry.facts[kind] ? " " + fmt(entry.facts[kind]) + " 次" : "");
+      const text = kind === "detector" && entry.inputChecks
+        ? "历史输入复查 " + fmt(entry.inputChecks) + " 次"
+        : sources[kind] + (app && actual && entry.facts[kind] ? " " + fmt(entry.facts[kind]) + " 次" : "");
       return `<span class="basis ${actual ? "observed" : kind === "script" ? "mention" : ""}">${text}</span>`;
     }).join("");
   }
@@ -563,7 +569,13 @@ const overview = (() => {
     const checks = [];
     if (row.inputChecks) checks.push("用保存的输入测试识别规则 " + fmt(row.inputChecks) + " 次");
     if (row.decisionChecks) checks.push("核对命中后的处理策略 " + fmt(row.decisionChecks) + " 次");
-    return checks.length ? checks.join("，") + "。" : "历史数据检查 " + fmt(level.checks) + " 次。";
+    let summary = checks.length ? checks.join("，") + "。" : "历史数据检查 " + fmt(level.checks) + " 次。";
+    if (row.inputOverlap === 0) summary += "历史输入只用于复查其他规则，未测到脚本提及的规则。";
+    if (row.inputOverlap > 0) {
+      const listed = row.related.filter((r) => r.kinds.includes("script")).length;
+      summary += "脚本提及 " + fmt(listed) + " 条规则，其中 " + fmt(row.inputOverlap) + " 条用历史输入复查过。";
+    }
+    return summary;
   }
   function investigation(row) {
     const ids = cves(row);

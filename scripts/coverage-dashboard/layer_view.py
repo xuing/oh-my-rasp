@@ -1,5 +1,6 @@
 """Read an immutable layered acceptance report; publish only coverage metadata."""
 
+from collections import Counter
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -101,6 +102,26 @@ def health_reads(row):
     if len(counts) == 1:
         expected, actual = counts.pop()
         return dict(expected=expected, actual=actual)
+
+
+def input_rules(reference, case, detector):
+    """Use per-check labels from the bound input pack, never every rule in a mixed layer."""
+    total = detector["sources"].get("archived-event", 0)
+    inventory = reference.get("detectors")
+    # Older packs can contain only application inputs or detached controls.
+    # Preserve the check total but leave these scenarios unassigned.
+    if not total or not inventory or case not in inventory.get("cases", {}):
+        return {}
+    bindings = Counter()
+    for key, rule, source, digest, occurrences in inventory["cases"][case]["checks"]:
+        if source != "archived-event":
+            continue
+        require(key in inventory["inputs"] and DIGEST.fullmatch(key) and DIGEST.fullmatch(digest)
+                and type(occurrences) is int and occurrences > 0 and rule in detector["rules"])
+        # One check can represent several equivalent observations.
+        bindings[rule] += 1
+    require(sum(bindings.values()) == total)
+    return dict(bindings)
 
 
 def policy_actions(seed, expected, row, changes):
@@ -338,6 +359,8 @@ def read(pointer, archive, track, *, app_states, run_states):
                                 for action in sorted(runner_findings.ACTIONS)},
                 }
         detector = checked[case]["layers"]["detector"]
+        if kind == "advisory" and (tested := input_rules(reference, case, detector)):
+            checked[case]["inputRules"] = tested
         if "rule-control" in detector["sources"] or "request_rule_controls" in row or (
                 control_profile and case in control_profile["setup"]):
             require(control_profile and case in control_profile["setup"] and checked[case]["setupOnly"])
@@ -487,6 +510,12 @@ def project(report, apps, cases, aliases, scenario_id):
                 **({"syntheticRoute": True} if route else {}),
                 **({"syntheticEncoding": True} if encoding else {}),
             }
+        if "inputRules" in record:
+            mapped = Counter()
+            for rule, n in record["inputRules"].items():
+                if rule in aliases:
+                    mapped[aliases[rule]] += n
+            record = dict(record, inputRules=dict(mapped))
         if "printed" in record:
             found = record["printed"]
             record = dict(record, printed=dict(found, rules=sorted({aliases[k] for k in found["rules"] if k in aliases})))

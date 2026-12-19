@@ -59,7 +59,7 @@ def observations(bundle, summary):
                 raise ValueError("Missing or duplicate observation member")
             data = archive.read(name)
             doc = report_observations.validate(data, checksum, run)
-            if (doc["agent_sha256"] != row.get("agent_sha256", report["meta"].get("agent_sha256"))
+            if (doc["agent_sha256"] != report_observations.result_build(report["meta"], row)
                     or doc["script"] != report_observations.script_name(row["script"])):
                 raise ValueError("Observation belongs to a different result")
             yield path, data
