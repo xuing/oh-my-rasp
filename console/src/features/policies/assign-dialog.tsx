@@ -63,7 +63,7 @@ function AssignForm({ scope, current, close }: { scope: PolicyScopeView; current
           action: "assign",
           policy_id: chosen.id,
           version,
-          canary_percent: rollout === "canary" ? percent : undefined,
+          canary_percent: rollout === "canary" ? percent : 100,
         }
       : undefined;
   const state = useAssignmentChange(draft, (assignment) => {
