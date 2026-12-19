@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -448,6 +449,41 @@ func TestWritesRefusedForACapabilityAreAudited(t *testing.T) {
 		if denied := f.deniedWrites(t, tc.operation) - before; denied != tc.denied {
 			t.Fatalf("%s: expected %d access.denied entries, got %d", tc.operation, tc.denied, denied)
 		}
+	}
+}
+
+// A restore naming an event of another application is refused as a whole
+// and audited once; both events stay in the recycle bin.
+func TestMixedTenantRestoreIsRefusedAsAWhole(t *testing.T) {
+	f := newScopeFixture(t)
+	ids := []string{f.ownEvent, f.event}
+	if _, err := f.client.store.SoftDeleteEvents(t.Context(), testAdminID, control.EventRecycleBinRequest{IDs: ids}); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.client.raw(t, http.MethodPost, "/api/v1/events/recycle-bin/restore", f.token, nil, map[string]any{"ids": ids})
+	assertErrorBody(t, rec, http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
+	if denied := f.deniedWrites(t, "RestoreEvents"); denied != 1 {
+		t.Fatalf("expected the refused restore to be audited once, got %d", denied)
+	}
+	deleted, err := f.client.store.ListEvents(t.Context(), control.SecurityEventQuery{DeletedOnly: true})
+	if err != nil || len(deleted) != 2 {
+		t.Fatalf("expected both events to stay in the recycle bin, got %v (%v)", deleted, err)
+	}
+}
+
+// An app-scoped user exports a case from an event of their own application.
+func TestAppScopedUsersExportCasesFromTheirEvents(t *testing.T) {
+	f := newScopeFixture(t)
+	rec := f.client.raw(t, http.MethodPost, "/api/v1/events/"+f.ownEvent+"/export-case", f.token, nil, map[string]any{"kind": "benign"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected the export to succeed, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var exported map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &exported); err != nil {
+		t.Fatal(err)
+	}
+	if exported["event_id"] != f.ownEvent || exported["kind"] != "benign" {
+		t.Fatalf("expected the case of %s, got %#v", f.ownEvent, exported)
 	}
 }
 

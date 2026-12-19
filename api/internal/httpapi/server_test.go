@@ -61,6 +61,42 @@ func TestAgentRegistrationHeartbeatAndPolicyPull(t *testing.T) {
 	if client.hasAuditAction(t, "agent.heartbeat") {
 		t.Fatal("expected agent heartbeat to be excluded from audit logs")
 	}
+	if !client.hasAuditAction(t, "application.secret.rotate") {
+		t.Fatal("expected the secret rotation to be audited")
+	}
+}
+
+// A successful sign-in is audited against the user who signed in.
+func TestSuccessfulSignInIsAudited(t *testing.T) {
+	client := newTestClient(t)
+	client.login(t)
+	logs, err := client.store.ListAuditLogs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range logs {
+		if entry.Action == "auth.login" && entry.ActorID == testAdminID {
+			return
+		}
+	}
+	t.Fatalf("expected an auth.login entry for %s, got %#v", testAdminID, logs)
+}
+
+// The public version route serves anyone and the console's needs a session;
+// both report the build.
+func TestVersionRoutesReportTheBuild(t *testing.T) {
+	client := newTestClient(t)
+	anonymous := client.raw(t, http.MethodGet, "/api/v1/system/version", "", nil, nil)
+	assertErrorBody(t, anonymous, http.StatusUnauthorized, map[string]any{"error": "unauthorized", "message": "Authentication is required."})
+	token := client.login(t)
+	for _, tc := range []struct{ path, token string }{{"/v1/version", ""}, {"/api/v1/system/version", token}} {
+		version := client.request(t, http.MethodGet, tc.path, tc.token, nil)
+		if stringValue(t, version, "component") != "ohmyrasp-control-api" {
+			t.Fatalf("%s: expected the control API component, got %#v", tc.path, version)
+		}
+		stringValue(t, version, "version")
+		stringValue(t, version, "go_version")
+	}
 }
 
 func TestApplicationDeleteAnswersNoContentThenNotFound(t *testing.T) {
