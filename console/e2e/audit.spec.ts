@@ -33,12 +33,16 @@ test("the filtered log exports as a CSV file naming the action", async ({ page, 
   await expect(page.getByRole("row").filter({ hasText: seed.application.id })).toBeVisible();
 
   const download = page.waitForEvent("download");
+  const request = page.waitForRequest((sent) => new URL(sent.url()).pathname === "/api/v1/audit-logs/export");
   await page.getByRole("button", { name: t.audit.exportCsv }).click();
+  expect(new URL((await request).url()).searchParams.get("action")).toBe(creation);
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/\.csv$/);
   const csv = await readFile(await file.path(), "utf8");
   expect(csv).toContain(creation);
   expect(csv).toContain(seed.application.id);
+  // The seed also created a policy; an unfiltered export would hold that entry.
+  expect(csv).not.toContain("policy.create");
   await expect(page.getByText(t.audit.exportTruncated)).toHaveCount(0);
 });
 

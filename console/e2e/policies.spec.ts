@@ -1,3 +1,4 @@
+import { createPolicy } from "../src/api/gen/sdk.gen";
 import { expect, t, test } from "./fixtures";
 
 test("the seeded policy is listed with its owner and assignment", async ({ page, seed }) => {
@@ -80,8 +81,17 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await expect(page).not.toHaveURL(/[?&]rule=/);
 });
 
-test("JSON edits are the draft, and text that is not rules holds Save and asks before the table drops it", async ({ page, seed }) => {
-  await page.goto(`/policies/${seed.policy.id}`);
+test("JSON edits are the draft, and text that is not rules holds Save and asks before the table drops it", async ({ page, seed, api }) => {
+  // Saving adds a version, so this test edits a policy of its own rather than the seeded one other tests read.
+  const { data: policy } = await createPolicy({
+    client: api,
+    throwOnError: true,
+    body: {
+      name: `${seed.tag} json draft`,
+      rules: [{ name: "Block SQL tautology", hook: "sql", algorithm: "sql_userinput", action: "block", severity: "high", expression: "' OR '1'='1" }],
+    },
+  });
+  await page.goto(`/policies/${policy.id}`);
   await page.getByRole("button", { name: t.policies.editRules }).click();
   await page.getByRole("radio", { name: t.policies.viewJson }).click();
   const json = page.getByRole("textbox", { name: t.policies.viewJson });
@@ -106,6 +116,49 @@ test("JSON edits are the draft, and text that is not rules holds Save and asks b
   await page.getByRole("radio", { name: t.policies.viewTable }).click();
   await discard.getByRole("button", { name: t.common.discard }).click();
   await expect(page.getByText(t.policies.changed(1))).toBeVisible();
+  await expect(saveVersion).toBeEnabled();
+
+  // What is saved is the JSON edit, not the version it started from.
+  await saveVersion.click();
+  const dialog = page.getByRole("dialog", { name: t.policies.saveTitle });
+  const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/v1/policies/${policy.id}/versions`);
+  await dialog.getByRole("button", { name: t.policies.saveVersion }).click();
+  const { rules } = (await sent).postDataJSON() as { rules: { action: string }[] };
+  expect(rules.map((rule) => rule.action)).toEqual(["log"]);
+  await expect(dialog).toBeHidden();
+
+  await page.reload();
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("radio", { name: t.policies.viewJson }).click();
+  await expect(json).toHaveValue(/"action": "log"/);
+  await expect(json).not.toHaveValue(/"action": "block"/);
+});
+
+test("while the check of an edit is still out, the verdict of the previous draft does not let it be saved", async ({ page, seed }) => {
+  let held: (() => void) | undefined;
+  let checks = 0;
+  await page.route(/\/api\/v1\/policies\/validate$/, async (route) => {
+    checks += 1;
+    if (checks > 1) await new Promise<void>((release) => (held = release));
+    await route.continue();
+  });
+  await page.goto(`/policies/${seed.policy.id}`);
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("radio", { name: t.policies.viewJson }).click();
+  const json = page.getByRole("textbox", { name: t.policies.viewJson });
+  const logged = (await json.inputValue()).replace('"action": "block"', '"action": "log"');
+  const saveVersion = page.getByRole("button", { name: t.policies.saveVersion });
+
+  await json.fill(logged);
+  await expect(page.getByText(t.policies.allValid)).toBeVisible();
+  await expect(saveVersion).toBeEnabled();
+
+  await json.fill(logged.replace('"severity": "high"', '"severity": "low"'));
+  await expect.poll(() => held !== undefined).toBe(true);
+  await expect(page.getByText(t.policies.checking)).toBeVisible();
+  await expect(saveVersion).toBeDisabled();
+  held?.();
+  await expect(page.getByText(t.policies.allValid)).toBeVisible();
   await expect(saveVersion).toBeEnabled();
 });
 

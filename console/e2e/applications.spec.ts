@@ -1,5 +1,5 @@
 import type { Response } from "@playwright/test";
-import { createApplication, deleteApplication, rotateApplicationSecret, updateApplication } from "../src/api/gen/sdk.gen";
+import { createApplication, rotateApplicationSecret, updateApplication } from "../src/api/gen/sdk.gen";
 import { expect, refetchInBackground, t, test } from "./fixtures";
 
 const isRequest = (method: string, suffix: string) => (response: Response) =>
@@ -87,26 +87,22 @@ test("a saved name follows a later rename elsewhere, and the next save carries o
   const name = `${seed.tag} settled`;
   const { data: created } = await createApplication({ ...options, body: { name, environments: [{ name: "production", kind: "production" }] } });
   const appID = created.application.id;
-  try {
-    await page.clock.install();
-    await page.goto(`/apps/${appID}/settings`);
-    const nameField = page.getByLabel(t.applications.name, { exact: true });
-    await nameField.fill(`${name} B`);
-    await page.getByRole("button", { name: t.common.saveChanges }).click();
-    await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
+  await page.clock.install();
+  await page.goto(`/apps/${appID}/settings`);
+  const nameField = page.getByLabel(t.applications.name, { exact: true });
+  await nameField.fill(`${name} B`);
+  await page.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
 
-    await updateApplication({ ...options, path: { appID }, body: { name: `${name} C` } });
-    await refetchInBackground(page);
-    await expect(nameField).toHaveValue(`${name} C`);
-    await expect(page.getByText(t.common.changedElsewhere)).toHaveCount(0);
+  await updateApplication({ ...options, path: { appID }, body: { name: `${name} C` } });
+  await refetchInBackground(page);
+  await expect(nameField).toHaveValue(`${name} C`);
+  await expect(page.getByText(t.common.changedElsewhere)).toHaveCount(0);
 
-    await page.getByLabel(t.applications.descriptionLabel).fill("Edited after");
-    const patch = page.waitForRequest((request) => request.method() === "PATCH" && new URL(request.url()).pathname.endsWith(`/applications/${appID}`));
-    await page.getByRole("button", { name: t.common.saveChanges }).click();
-    expect((await patch).postDataJSON()).toEqual({ description: "Edited after" });
-  } finally {
-    await deleteApplication({ ...options, path: { appID } });
-  }
+  await page.getByLabel(t.applications.descriptionLabel).fill("Edited after");
+  const patch = page.waitForRequest((request) => request.method() === "PATCH" && new URL(request.url()).pathname.endsWith(`/applications/${appID}`));
+  await page.getByRole("button", { name: t.common.saveChanges }).click();
+  expect((await patch).postDataJSON()).toEqual({ description: "Edited after" });
 });
 
 test("a rotation confirmation held open while someone else rotates says so and replaces nothing", async ({ page, seed, api: client }) => {
@@ -116,20 +112,108 @@ test("a rotation confirmation held open while someone else rotates says so and r
     body: { name: `${seed.tag} rotated elsewhere`, environments: [{ name: "production", kind: "production" }] },
   });
   const appID = created.application.id;
-  try {
-    await page.clock.install();
-    await page.goto(`/apps/${appID}/settings`);
-    await page.getByRole("button", { name: t.appSettings.rotate }).click();
-    const confirmation = page.getByRole("dialog", { name: t.appSettings.rotateTitle });
-    await expect(confirmation.getByRole("button", { name: t.appSettings.rotate })).toBeEnabled();
+  await page.clock.install();
+  await page.goto(`/apps/${appID}/settings`);
+  await page.getByRole("button", { name: t.appSettings.rotate }).click();
+  const confirmation = page.getByRole("dialog", { name: t.appSettings.rotateTitle });
+  await expect(confirmation.getByRole("button", { name: t.appSettings.rotate })).toBeEnabled();
 
-    await rotateApplicationSecret({ ...options, path: { appID }, body: { expected_secret_version: created.application.secret_version } });
-    await refetchInBackground(page);
-    await expect(confirmation.getByText(t.appSettings.rotatedMeanwhile(String(created.application.secret_version + 1)))).toBeVisible();
-    await expect(confirmation.getByRole("button", { name: t.appSettings.rotate })).toBeDisabled();
-  } finally {
-    await deleteApplication({ ...options, path: { appID } });
-  }
+  await rotateApplicationSecret({ ...options, path: { appID }, body: { expected_secret_version: created.application.secret_version } });
+  await refetchInBackground(page);
+  await expect(confirmation.getByText(t.appSettings.rotatedMeanwhile(String(created.application.secret_version + 1)))).toBeVisible();
+  await expect(confirmation.getByRole("button", { name: t.appSettings.rotate })).toBeDisabled();
+});
+
+test("a rotation someone else made unseen is refused, replaces nothing, and asks again at the version now current", async ({ page, seed, api: client }) => {
+  const options = { client, throwOnError: true } as const;
+  const { data: created } = await createApplication({
+    ...options,
+    body: { name: `${seed.tag} rotated unseen`, environments: [{ name: "production", kind: "production" }] },
+  });
+  const appID = created.application.id;
+  const first = created.application.secret_version;
+  await page.goto(`/apps/${appID}/settings`);
+  await page.getByRole("button", { name: t.appSettings.rotate }).click();
+  const confirmation = page.getByRole("dialog", { name: t.appSettings.rotateTitle });
+  await rotateApplicationSecret({ ...options, path: { appID }, body: { expected_secret_version: first } });
+
+  const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/secret/rotate"));
+  await confirmation.getByRole("button", { name: t.appSettings.rotate }).click();
+  expect((await sent).postDataJSON()).toEqual({ expected_secret_version: first });
+  await expect(confirmation.getByText(t.appSettings.rotatedMeanwhile(String(first + 1)))).toBeVisible();
+  await expect(confirmation.getByRole("button", { name: t.appSettings.rotate })).toBeDisabled();
+  await expect(page.getByRole("dialog", { name: t.appSettings.rotatedTitle })).toHaveCount(0);
+
+  await confirmation.getByRole("button", { name: t.common.cancel }).click();
+  await page.getByRole("button", { name: t.appSettings.rotate }).click();
+  const again = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/secret/rotate"));
+  await confirmation.getByRole("button", { name: t.appSettings.rotate }).click();
+  expect((await again).postDataJSON()).toEqual({ expected_secret_version: first + 1 });
+  await expect(page.getByRole("dialog", { name: t.appSettings.rotatedTitle })).toBeVisible();
+});
+
+test("leaving while a new secret is on its way or on screen asks first, and staying keeps it", async ({ page, seed, api: client }) => {
+  const { data: created } = await createApplication({
+    client,
+    throwOnError: true,
+    body: { name: `${seed.tag} kept secret`, environments: [{ name: "production", kind: "production" }] },
+  });
+  const appID = created.application.id;
+  let held: (() => void) | undefined;
+  await page.route(/\/secret\/rotate$/, async (route) => {
+    await new Promise<void>((release) => (held = release));
+    await route.continue();
+  });
+  await page.goto(`/apps/${appID}/overview`);
+  await page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true }).getByRole("link", { name: t.nav.appSettings, exact: true }).click();
+  await page.getByRole("button", { name: t.appSettings.rotate }).click();
+  await page.getByRole("dialog", { name: t.appSettings.rotateTitle }).getByRole("button", { name: t.appSettings.rotate }).click();
+  await expect.poll(() => held !== undefined).toBe(true);
+
+  const asked = page.getByRole("dialog", { name: t.applications.secretLeaveTitle });
+  await page.goBack();
+  await expect(asked).toBeVisible();
+  await asked.getByRole("button", { name: t.common.cancel }).click();
+  await expect(page).toHaveURL(/\/settings/);
+
+  const answer = page.waitForResponse((response) => response.url().endsWith("/secret/rotate"));
+  held?.();
+  const { secret } = (await (await answer).json()) as { secret: string };
+  const rotated = page.getByRole("dialog", { name: t.appSettings.rotatedTitle });
+  await page.goBack();
+  await expect(asked).toBeVisible();
+  await asked.getByRole("button", { name: t.common.cancel }).click();
+  await expect(rotated.getByRole("textbox", { name: t.applications.secret })).toHaveValue(secret);
+
+  await rotated.getByRole("button", { name: t.common.close, exact: true }).click();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/overview/);
+  await expect(asked).toHaveCount(0);
+});
+
+test("an application opens straight from the dialog that created it while the list is still refreshing", async ({ page, seed }) => {
+  await page.goto("/applications");
+  await expect(page.getByRole("row").filter({ hasText: seed.application.name })).toBeVisible();
+  // From here on the application list answers late, so opening cannot wait for the refreshed list to arrive first.
+  await page.route(/\/api\/v1\/applications(\?.*)?$/, async (route) => {
+    if (route.request().method() === "GET") await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await route.continue();
+  });
+  const name = `${seed.tag} opened at once`;
+  await page.getByRole("button", { name: t.applications.create }).click();
+  const form = page.getByRole("dialog", { name: t.applications.create });
+  await form.getByLabel(t.applications.name, { exact: true }).fill(name);
+  const created = page.waitForResponse(isRequest("POST", "/api/v1/applications"));
+  await form.getByRole("button", { name: t.common.create, exact: true }).click();
+  const { application } = (await (await created).json()) as { application: { id: string } };
+  await page
+    .getByRole("dialog", { name: t.applications.createdTitle(name) })
+    .getByRole("button", { name: t.applications.openApplication })
+    .click();
+
+  await expect(page).toHaveURL(new RegExp(`/apps/${application.id}/instances`));
+  await expect(page.getByRole("heading", { level: 1, name: t.nav.instances, exact: true })).toBeVisible();
+  await expect(page.getByText(t.errors.notFound)).toHaveCount(0);
 });
 
 test("a refused save is explained until the next edit, not after it", async ({ page, seed, api: client }) => {
@@ -139,18 +223,14 @@ test("a refused save is explained until the next edit, not after it", async ({ p
     body: { name: `${seed.tag} refused save`, environments: [{ name: "production", kind: "production" }] },
   });
   const appID = created.application.id;
-  try {
-    await page.route(
-      (url) => url.pathname.endsWith(`/applications/${appID}`),
-      (route) => (route.request().method() === "PATCH" ? route.fulfill({ status: 500, json: { error: "internal_error", message: "boom" } }) : route.fallback()),
-    );
-    await page.goto(`/apps/${appID}/settings`);
-    await page.getByLabel(t.applications.descriptionLabel).fill("First try");
-    await page.getByRole("button", { name: t.common.saveChanges }).click();
-    await expect(page.getByText(t.errors.server)).toBeVisible();
-    await page.getByLabel(t.applications.descriptionLabel).fill("Second try");
-    await expect(page.getByText(t.errors.server)).toHaveCount(0);
-  } finally {
-    await deleteApplication({ ...options, path: { appID } });
-  }
+  await page.route(
+    (url) => url.pathname.endsWith(`/applications/${appID}`),
+    (route) => (route.request().method() === "PATCH" ? route.fulfill({ status: 500, json: { error: "internal_error", message: "boom" } }) : route.fallback()),
+  );
+  await page.goto(`/apps/${appID}/settings`);
+  await page.getByLabel(t.applications.descriptionLabel).fill("First try");
+  await page.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect(page.getByText(t.errors.server)).toBeVisible();
+  await page.getByLabel(t.applications.descriptionLabel).fill("Second try");
+  await expect(page.getByText(t.errors.server)).toHaveCount(0);
 });

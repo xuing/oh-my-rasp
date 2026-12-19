@@ -77,6 +77,11 @@ function CreateApplicationForm({ close }: { close: () => void }) {
   );
 
   const guard = useDiscardGuard(changed.size > 0, { busy: create.isPending });
+  const revealed = useDiscardGuard(created !== null, {
+    title: t.applications.secretLeaveTitle,
+    description: t.applications.secretLeaveBody,
+    confirmLabel: t.applications.secretLeave,
+  });
   const onSubmit = submit((values) =>
     create.run({ body: { name: values.name, description: values.description || undefined, environments: values.environments } }),
   );
@@ -84,27 +89,32 @@ function CreateApplicationForm({ close }: { close: () => void }) {
 
   if (created) {
     return (
-      <DialogContent
-        dismissible={false}
-        className="max-w-2xl"
-        title={t.applications.createdTitle(created.application.name)}
-        footer={
-          <>
-            <Button onClick={close}>{t.common.close}</Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                close();
-                void navigate({ to: "/apps/$appId/instances", params: { appId: created.application.id } });
-              }}
-            >
-              {t.applications.openApplication}
-            </Button>
-          </>
-        }
-      >
-        <SecretReveal app={created.application} secret={created.secret} />
-      </DialogContent>
+      <>
+        <DialogContent
+          dismissible={false}
+          className="max-w-2xl"
+          title={t.applications.createdTitle(created.application.name)}
+          footer={
+            <>
+              <Button onClick={close}>{t.common.close}</Button>
+              <Button
+                variant="primary"
+                onClick={() =>
+                  void revealed.leave(() => {
+                    close();
+                    return navigate({ to: "/apps/$appId/instances", params: { appId: created.application.id } });
+                  })
+                }
+              >
+                {t.applications.openApplication}
+              </Button>
+            </>
+          }
+        >
+          <SecretReveal app={created.application} secret={created.secret} />
+        </DialogContent>
+        {revealed.dialog}
+      </>
     );
   }
 

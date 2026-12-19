@@ -8,6 +8,7 @@ import { ConfirmDialog, DialogContent, SubjectDialog } from "@/ui/dialog";
 import { Panel } from "@/ui/page";
 import { Notice } from "@/ui/states";
 import { useAction } from "@/api/use-action";
+import { useDiscardGuard } from "@/ui/discard-guard";
 import { SecretReveal } from "../applications/secret-reveal";
 
 export function SecretPanel({ app, canManage }: { app: Application; canManage: boolean }) {
@@ -26,6 +27,14 @@ export function SecretPanel({ app, canManage }: { app: Application; canManage: b
     },
     "inline",
   );
+
+  // From the confirmed rotation until the operator closes the new secret, leaving would lose it: the old one no
+  // longer works and the new one is shown only here, once.
+  const guard = useDiscardGuard(rotate.isPending || rotated !== null, {
+    title: t.applications.secretLeaveTitle,
+    description: t.applications.secretLeaveBody,
+    confirmLabel: t.applications.secretLeave,
+  });
 
   // Once seen, the secret is kept nowhere: not in this state, not in the write's result.
   const acknowledge = () => {
@@ -83,6 +92,7 @@ export function SecretPanel({ app, canManage }: { app: Application; canManage: b
           </DialogContent>
         )}
       </SubjectDialog>
+      {guard.dialog}
     </Panel>
   );
 }

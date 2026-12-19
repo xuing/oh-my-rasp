@@ -11,9 +11,13 @@ import { useConfirmDismiss } from "./overlay";
  * not asked about again. `leave(then)` is for a write that succeeded: the navigation `then` starts goes through
  * without asking, and its promise is awaited, so a write that leaves in its own onSuccess is gone before the refetch.
  * Nothing else lets navigation through: while `busy` (a write in flight) dismissing does nothing, so the outcome stays
- * in view, but leaving the page still asks, since a write that fails would take the edits with it.
+ * in view, but leaving the page still asks, since a write that fails would take the edits with it. The wording is the
+ * caller's when what would be lost is not an edit (a secret shown once).
  */
-export function useDiscardGuard(edited: boolean, { busy = false, description }: { busy?: boolean; description?: string } = {}) {
+export function useDiscardGuard(
+  edited: boolean,
+  { busy = false, title, description, confirmLabel }: { busy?: boolean; title?: string; description?: string; confirmLabel?: string } = {},
+) {
   const { t } = useI18n();
   // On while the navigation the operator or a successful write chose is under way.
   const leaving = useRef(false);
@@ -42,9 +46,9 @@ export function useDiscardGuard(edited: boolean, { busy = false, description }: 
         setDiscard(null);
         if (blocker.status === "blocked") blocker.reset();
       }}
-      title={t.common.discardTitle}
+      title={title ?? t.common.discardTitle}
       description={description ?? t.common.discardBody}
-      confirmLabel={t.common.discard}
+      confirmLabel={confirmLabel ?? t.common.discard}
       onConfirm={async () => {
         if (blocker.status === "blocked") blocker.proceed();
         else if (discard) await leave(discard);
