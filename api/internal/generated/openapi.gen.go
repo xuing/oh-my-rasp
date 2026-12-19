@@ -1162,7 +1162,7 @@ type Agent struct {
 	PolicyStatus AgentPolicyStatus `json:"policy_status"`
 	RegisteredAt time.Time         `json:"registered_at"`
 
-	// ReportedStatus Status string from the daemon's last heartbeat, as sent
+	// ReportedStatus Status string from the daemon's last heartbeat, as sent; `online` when it sent an empty one
 	ReportedStatus *string `json:"reported_status,omitempty"`
 	Runtime        string  `json:"runtime"`
 
@@ -1200,7 +1200,9 @@ type AgentEnrollment struct {
 type AgentHeartbeat struct {
 	// RuntimeState As reported by the daemon in its last heartbeat.
 	RuntimeState *AgentRuntimeState `json:"runtime_state,omitempty"`
-	Status       string             `json:"status"`
+
+	// Status online, offline, degraded or disabled, in any ASCII letter case and with surrounding ASCII whitespace, kept as sent. An empty string reports online and is recorded as `online`.
+	Status string `json:"status"`
 }
 
 // AgentList defines model for AgentList.

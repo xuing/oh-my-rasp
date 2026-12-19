@@ -38,7 +38,7 @@ func (s *MemoryStore) Overview(_ context.Context, queries ...OverviewQuery) (Ove
 			continue
 		}
 		overview.AgentCount++
-		if EffectiveAgentStatus(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL) == "online" {
+		if AgentConnectivity(agent.Status, agent.LastSeenAt, now, s.agentOfflineTTL) == AgentOnline {
 			overview.OnlineAgents++
 		}
 	}

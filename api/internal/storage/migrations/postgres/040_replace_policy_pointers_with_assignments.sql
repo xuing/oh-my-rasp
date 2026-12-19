@@ -39,10 +39,12 @@ BEGIN
 END
 $$;
 
--- A heartbeat reports its status as sent; what it means is derived from it.
+-- A heartbeat reports its status as sent; what it means is derived from it,
+-- as control.NormalizedStatus does: ASCII whitespace trimmed (\013 is the
+-- vertical tab) and ASCII case folded, whatever the database's locale.
 ALTER TABLE agents DROP CONSTRAINT IF EXISTS agents_status_check;
 ALTER TABLE agents ADD CONSTRAINT agents_status_check
-	CHECK (lower(btrim(status, E' \t\r\n\f\v')) IN ('online', 'offline', 'degraded', 'disabled'));
+	CHECK (lower(btrim(status, E' \t\r\n\f\013') COLLATE "C") IN ('online', 'offline', 'degraded', 'disabled'));
 
 -- Authors are recorded as they were when they wrote: the user id and the
 -- email it had, with no foreign key, so changing or deleting the account

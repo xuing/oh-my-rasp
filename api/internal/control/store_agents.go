@@ -17,24 +17,6 @@ func (s *MemoryStore) WithAgentOfflineTTL(ttl time.Duration) *MemoryStore {
 	return s
 }
 
-func EffectiveAgentStatus(status string, lastSeenAt time.Time, now time.Time, offlineTTL time.Duration) string {
-	if offlineTTL <= 0 {
-		offlineTTL = DefaultAgentOfflineTTL
-	}
-	normalized := strings.ToLower(strings.TrimSpace(status))
-	if normalized != "online" {
-		if normalized == "" {
-			return "offline"
-		}
-		return normalized
-	}
-	cutoff := now.UTC().Add(-offlineTTL)
-	if lastSeenAt.IsZero() || lastSeenAt.UTC().Before(cutoff) {
-		return "offline"
-	}
-	return "online"
-}
-
 func (s *MemoryStore) ListAgents(_ context.Context, query AgentQuery) (AgentPage, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

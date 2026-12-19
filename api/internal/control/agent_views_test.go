@@ -48,13 +48,15 @@ func TestAgentConnectivityFollowsHeartbeatsAndReports(t *testing.T) {
 }
 
 func TestCheckReportedStatusKeepsTheReportAsSent(t *testing.T) {
-	for input, want := range map[string]string{"": "online", " Degraded ": " Degraded ", "disabled": "disabled", "ONLINE": "ONLINE"} {
+	for input, want := range map[string]string{"": "online", " Degraded ": " Degraded ", "disabled": "disabled", "ONLINE": "ONLINE", "\voffline\v": "\voffline\v"} {
 		if got, err := CheckReportedStatus(input); err != nil || got != want {
 			t.Fatalf("%q: %q, %v", input, got, err)
 		}
 	}
-	if _, err := CheckReportedStatus("asleep"); err == nil {
-		t.Fatal("an unknown status was accepted")
+	for _, refused := range []string{"asleep", "vofflinev", "onl\u0130ne", "\u00a0online", "  "} {
+		if _, err := CheckReportedStatus(refused); err == nil {
+			t.Fatalf("%q was accepted", refused)
+		}
 	}
 	now := time.Now()
 	if got := AgentConnectivity(" OFFLINE\t", now, now, time.Minute); got != AgentOffline {

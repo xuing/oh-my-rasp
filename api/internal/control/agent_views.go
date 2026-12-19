@@ -111,15 +111,22 @@ var reportedStatuses = []string{"online", "offline", "degraded", "disabled"}
 var ErrReportedStatus = InvalidField("/status", FieldInvalidFormat, "must be online, offline, degraded or disabled")
 
 // NormalizedStatus is what a reported status means: surrounding ASCII
-// whitespace removed and case folded. The report itself is kept as sent, so
-// whatever derives a state from it goes through here.
+// whitespace removed and ASCII letters folded to lower case, nothing else, so
+// the database derives the same meaning whatever its locale. The report
+// itself is kept as sent, so whatever derives a state from it goes through
+// here or its SQL twin in the postgres store.
 func NormalizedStatus(reported string) string {
-	return strings.ToLower(strings.Trim(reported, " \t\r\n\f\v"))
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, strings.Trim(reported, " \t\r\n\f\v"))
 }
 
 // CheckReportedStatus accepts a heartbeat's status when it means one of the
-// statuses agents report, and returns it as sent. An empty one is online, as
-// it always was.
+// statuses agents report, and returns it as sent. An empty one reports
+// online and is recorded as online, as it always was.
 func CheckReportedStatus(status string) (string, error) {
 	if status == "" {
 		return "online", nil

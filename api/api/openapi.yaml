@@ -2791,7 +2791,7 @@ components:
           $ref: "#/components/schemas/AgentRuntimeState"
         reported_status:
           type: string
-          description: "Status string from the daemon's last heartbeat, as sent"
+          description: "Status string from the daemon's last heartbeat, as sent; `online` when it sent an empty one"
     AgentRuntimeState:
       type: object
       description: As reported by the daemon in its last heartbeat.
@@ -2818,7 +2818,9 @@ components:
       type: object
       required: [status]
       properties:
-        status: {type: string}
+        status:
+          type: string
+          description: "online, offline, degraded or disabled, in any ASCII letter case and with surrounding ASCII whitespace, kept as sent. An empty string reports online and is recorded as `online`."
         runtime_state:
           $ref: "#/components/schemas/AgentRuntimeState"
     PolicyAlgorithmCatalog:

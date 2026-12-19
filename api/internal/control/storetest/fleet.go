@@ -707,6 +707,51 @@ func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID stri
 	}
 }
 
+// ReportedStatusesMeanOneThing checks that a heartbeat's status means the same
+// to every read: padded, upper-case and vertical-tab-wrapped reports are kept
+// as sent and derive the agent views' connectivity, the overview counts as
+// online exactly the agents the connectivity filter does, and an empty
+// report is recorded as online.
+func ReportedStatusesMeanOneThing(t *testing.T, store control.Store, actorID string) {
+	f := newFleet(t, store, actorID)
+	ctx := t.Context()
+	app, env := f.application("Statuses")
+	want := map[string]struct{ recorded, connectivity string }{
+		"":              {"online", control.AgentOnline},
+		" ONLINE ":      {" ONLINE ", control.AgentOnline},
+		"Degraded":      {"Degraded", control.AgentOnline},
+		"\vOFFLINE\v": {"\vOFFLINE\v", control.AgentOffline},
+		"\tdisabled\f": {"\tdisabled\f", control.AgentOnline},
+	}
+	online := 0
+	for reported, expected := range want {
+		agent := f.agent(app, env, fmt.Sprintf("status-%q", reported))
+		if _, err := store.HeartbeatAgent(ctx, agent.ID, reported); err != nil {
+			t.Fatalf("heartbeat %q: %v", reported, err)
+		}
+		view, err := store.GetAgent(ctx, agent.ID)
+		if err != nil || view.Status != expected.recorded || view.Connectivity != expected.connectivity {
+			t.Fatalf("heartbeat %q: recorded %q connectivity %q, want %q %q (%v)", reported, view.Status, view.Connectivity, expected.recorded, expected.connectivity, err)
+		}
+		if expected.connectivity == control.AgentOnline {
+			online++
+		}
+	}
+	page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID, Connectivity: control.AgentOnline})
+	if err != nil || page.Total != online {
+		t.Fatalf("connectivity filter: %d online, want %d (%v)", page.Total, online, err)
+	}
+	overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID})
+	if err != nil || overview.OnlineAgents != online {
+		t.Fatalf("overview: %d online, want %d as the connectivity filter counts (%v)", overview.OnlineAgents, online, err)
+	}
+	for _, refused := range []string{"vofflinev", "onl\u0130ne", "\u00a0online", "  "} {
+		agent := f.agent(app, env, fmt.Sprintf("refused-%q", refused))
+		_, err := store.HeartbeatAgent(ctx, agent.ID, refused)
+		requireField(t, fmt.Sprintf("heartbeat %q", refused), err, "/status", control.FieldInvalidFormat)
+	}
+}
+
 // Corruption makes a stored version unusable in a way no write can, so tests
 // can see what reads and changes do with an assignment that names it.
 type Corruption func(policyID string, version int)
@@ -1016,4 +1061,5 @@ var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
 	"StoredRulesAndMetadataAreNeverShared":           StoredRulesAndMetadataAreNeverShared,
 	"ArchivingAdvancesTheAssignmentRevision":         ArchivingAdvancesTheAssignmentRevision,
 	"AgentsAreRegisteredAndDeletedWithTheirDefaults": AgentsAreRegisteredAndDeletedWithTheirDefaults,
+	"ReportedStatusesMeanOneThing":                   ReportedStatusesMeanOneThing,
 }

@@ -33,7 +33,7 @@ func (s *Store) Overview(ctx context.Context, queries ...control.OverviewQuery) 
 	}
 	onlineCutoff := s.now().UTC().Add(-s.offlineTTL())
 	onlineArgs := append(append([]any(nil), scopeArgs...), onlineCutoff)
-	onlineCondition := fmt.Sprintf("LOWER(status) = 'online' AND last_seen_at >= $%d", len(onlineArgs))
+	onlineCondition := connectivitySQL("status", "last_seen_at", fmt.Sprintf("$%d", len(onlineArgs))) + " = 'online'"
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agents`+whereClauseWith(scopeWhere, onlineCondition), onlineArgs...).Scan(&overview.OnlineAgents); err != nil {
 		return control.Overview{}, err
 	}

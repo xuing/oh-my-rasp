@@ -23,6 +23,19 @@ func (a *sqlArgs) add(value any) string {
 	return fmt.Sprintf("$%d", len(*a))
 }
 
+// normalizedStatusSQL is control.NormalizedStatus in SQL: the report trimmed
+// of ASCII whitespace (chr(11), the vertical tab, is \013: escape strings
+// have no \v) and folded under the C collation, which folds ASCII only.
+func normalizedStatusSQL(column string) string {
+	return `lower(btrim(` + column + `, E' \t\r\n\f\013') COLLATE "C")`
+}
+
+// connectivitySQL is control.AgentConnectivity in SQL, for agents whose last
+// heartbeat before cutoff makes them offline.
+func connectivitySQL(status string, lastSeen string, cutoff string) string {
+	return `CASE WHEN ` + normalizedStatusSQL(status) + ` = 'offline' OR ` + lastSeen + ` < ` + cutoff + `::timestamptz THEN 'offline' ELSE 'online' END`
+}
+
 // agentRow is what one agent view is read from.
 const agentColumns = `id, application_id, environment_id, hostname, alias, runtime, version, status, last_seen_at, created_at, ignored_at,
 	runtime_state, connectivity, policy_status, inconsistent,
@@ -85,7 +98,7 @@ func (s *Store) agentViewsSQL(filter agentFilter, now time.Time, args *sqlArgs) 
 		SELECT g.id, g.application_id, g.environment_id, g.hostname, COALESCE(g.alias, '') AS alias, g.runtime, g.version, g.status,
 			g.last_seen_at, g.created_at, g.ignored_at,
 			NULLIF(NULLIF(g.labels->'runtime_state', 'null'::jsonb), '{}'::jsonb) AS state,
-			CASE WHEN lower(btrim(g.status, E' \t\r\n\f\v')) = 'offline' OR g.last_seen_at < ` + cutoff + `::timestamptz THEN 'offline' ELSE 'online' END AS connectivity,
+			` + connectivitySQL("g.status", "g.last_seen_at", cutoff) + ` AS connectivity,
 			d.id AS assignment_id, d.scope_kind, d.created_at AS assigned_at, d.canary_percent,
 			d.policy_id AS target_id, d.policy_version AS target_version,
 			d.baseline_policy_id AS baseline_id, d.baseline_policy_version AS baseline_version,

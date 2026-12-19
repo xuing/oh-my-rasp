@@ -3,6 +3,7 @@ package postgres
 import (
 	"testing"
 
+	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
@@ -76,4 +77,23 @@ func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
 	storetest.AuthorsAreRecordedAtWriteTime(t, store, adminID,
 		func(userID string, email string) { exec(`UPDATE users SET email = $2 WHERE id = $1`, userID, email) },
 		func(userID string) { exec(`DELETE FROM users WHERE id = $1`, userID) })
+}
+
+// TestPostgresStatusConstraintMeansWhatGoMeans checks the stored-status
+// constraint against rows written behind the store's back: it holds what
+// control.NormalizedStatus accepts and refuses what it refuses.
+func TestPostgresStatusConstraintMeansWhatGoMeans(t *testing.T) {
+	store, _ := openFreshStore(t)
+	ctx := t.Context()
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at)
+		VALUES ('agt_status', $1, $2, 'status', 'java', '1.0.0', 'online', now())`, defaultAppID, defaultEnvironmentID); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"\voffline\v", " ONLINE ", "\tdisabled\f", "vofflinev", "onl\u0130ne", "\u00a0online"} {
+		_, err := store.db.ExecContext(ctx, `UPDATE agents SET status = $1 WHERE id = 'agt_status'`, status)
+		_, goErr := control.CheckReportedStatus(status)
+		if (err == nil) != (goErr == nil) {
+			t.Errorf("status %q: database says %v, Go says %v", status, err, goErr)
+		}
+	}
 }
