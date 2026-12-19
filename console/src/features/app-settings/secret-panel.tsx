@@ -6,14 +6,16 @@ import { useI18n } from "@/i18n";
 import { Button } from "@/ui/button";
 import { ConfirmDialog, DialogContent, SubjectDialog } from "@/ui/dialog";
 import { Panel } from "@/ui/page";
+import { Notice } from "@/ui/states";
 import { useAction } from "@/api/use-action";
 import { SecretReveal } from "../applications/secret-reveal";
 
 export function SecretPanel({ app, canManage }: { app: Application; canManage: boolean }) {
   const { t, fmt } = useI18n();
-  // The version on screen when the operator chose Rotate: the confirmation replaces that one or, if someone rotated it
-  // meanwhile, fails with a conflict instead of replacing a secret the operator never saw.
+  // The version on screen when the operator chose Rotate: the confirmation replaces that one, never a secret the operator
+  // never saw. A rotation elsewhere seen while it is open holds it; one not yet seen fails with a conflict.
   const [confirming, setConfirming] = useState<number | null>(null);
+  const moved = confirming !== null && confirming !== app.secret_version;
   const [rotated, setRotated] = useState<ApplicationSecret | null>(null);
   const rotate = useAction(
     {
@@ -56,8 +58,11 @@ export function SecretPanel({ app, canManage }: { app: Application; canManage: b
         description={t.appSettings.rotateBody}
         confirmLabel={t.appSettings.rotate}
         errors={{ conflict: t.appSettings.rotateStale }}
+        disabled={moved}
         onConfirm={() => rotate.runAsync({ path: { appID: app.id }, body: { expected_secret_version: confirming ?? app.secret_version } })}
-      />
+      >
+        {moved ? <Notice tone="warn">{t.appSettings.rotatedMeanwhile(fmt.number(app.secret_version))}</Notice> : null}
+      </ConfirmDialog>
       <SubjectDialog subject={rotated} onOpenChange={(open) => !open && acknowledge()}>
         {(shown) => (
           <DialogContent

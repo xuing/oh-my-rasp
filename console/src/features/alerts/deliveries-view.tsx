@@ -14,7 +14,8 @@ import { Select } from "@/ui/select";
 import { EmptyState, ErrorState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { SeverityBadge } from "../events/presentation";
-import { DeliveryStatus, eventTypeLabel, targetHost } from "./presentation";
+import { DeliveryStatus, eventTypeLabel } from "./presentation";
+import { targetHost } from "./target";
 import type { AlertsSearch } from "./search";
 
 const route = getRouteApi("/_app/alerts/");

@@ -5,22 +5,22 @@ How things are done in `console/`. `npm test` enforces what it can (generated co
 ## Data
 
 - The API client in `src/api/gen/` is generated from `api/api/openapi.yaml` by `npm run gen`. Never edit it. Components use its `…Options` and `…Mutation` helpers with TanStack Query and never call `fetch`; downloads go through the SDK with `parseAs: "text"` so the session token is sent.
-- After a write, invalidate by operation name with `invalidateOperations(queryClient, operations)`. Keep each feature's list next to it (`alertQueries`, `userQueries`); the `Operation` type makes a misspelled name a type error.
-- Show errors from their `code`, never the server's prose: `errorMessage(error, t, overrides)` for a sentence, `applyFieldErrors(form, error, t)` to put field errors on their inputs. Pass `overrides` for codes an action expects, such as `conflict`.
+- A write needs no invalidation code: after any mutation settles, the mutation cache (`src/api/write-invalidation.ts`) cancels reads in flight and marks every cached read stale, so what is on screen refetches. A write that cannot change anything cached (an export, a test send) passes `meta: { invalidates: false }`.
+- Show errors from their `code`, never the server's prose: `errorMessage(error, t, overrides)` for a sentence. A form declares `errorPlaces`, the JSON pointer of each request member it shows mapped to its form field (`"/rules/#/when/#/field": "rules.#.when.#.base"`), and `applyFieldErrors(form, error, t, errorPlaces)` puts each field error beside that control; anything unplaced goes to the form's own error line. Pass `overrides` for codes an action expects, such as `conflict`.
 - A write that carries `expected_revision` or `expected_secret_version` and loses the race gets 409 with that field. `isStale(error)` recognises it; the screen says what happened and refetches.
 - Filters, tabs and the open sheet live in the URL: each route declares a zod `validateSearch` schema whose fields `.catch(undefined)`, so a hand-edited link degrades to defaults instead of an error.
 
 ## Forms
 
 - `react-hook-form` with `zodResolver`. Schemas take the catalog for their messages and mirror the server's limits (`nameSchema`, `textSchema`, `passwordSchema`).
-- Send only what changed (`formState.dirtyFields`), so two people editing different fields do not overwrite each other.
+- A form that edits what the server holds uses `useEditForm` (`src/lib/form.ts`). When the server changes, fields the operator has not edited take the new value and edited ones keep the edit. Send only `changed`, the fields edited against the snapshot the draft is based on, so two people editing different fields do not overwrite each other, and call `saved()` in the write's `onSuccess`. react-hook-form's `dirtyFields` misses a removed list item, so nothing reads it.
 - A form with unsaved changes uses `useDiscardGuard`: it asks before Cancel, in-app navigation and reload.
 - Buttons that write use `useAction`, which ignores a second click while the first request runs.
 
 ## Layout
 
 - `src/features/<screen>/` holds a screen's components and its pure modules. Logic that branches goes in a `.ts` module with a `.test.ts` beside it (`settings-model.ts`, `cleanup.ts`), so it is tested without rendering.
-- Route files in `src/routes/` only wire the search schema, guards and the page. A page that needs a capability checks it in `beforeLoad` with `requireCapability`, so a page the caller cannot use reads as not found.
+- Route files in `src/routes/` only wire the search schema, guards and the page. A page in the navigation checks its capability in `beforeLoad` with `requirePage(queryClient, path)`, which reads it from the page lists in `src/shell/nav.ts`, so a page the caller cannot use reads as not found and the link to it is hidden by the same entry. A link into an application goes to `firstAppPage(capabilities)`; a panel that reads more than its page's capability checks `can()` before it mounts, so its queries never start.
 - `src/ui/` primitives know nothing about the API. `src/shell/` is the frame around every page.
 
 ## Text

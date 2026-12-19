@@ -29,7 +29,7 @@ export function ProtectionPage() {
     <Page>
       <PageHeader title={t.nav.protection} description={t.protection.description(scopeName(t, scope))} />
       <div className="grid gap-4">
-        <PolicyPanel key={`policy:${app.id}:${environment?.id ?? ""}`} scope={scope} />
+        {can("policies:read") ? <PolicyPanel key={`policy:${app.id}:${environment?.id ?? ""}`} scope={scope} /> : null}
         {settings.isPending ? (
           <Skeleton className="h-96" />
         ) : settings.isLoadingError ? (

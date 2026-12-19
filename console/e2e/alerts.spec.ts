@@ -103,3 +103,38 @@ test("an open rule keeps its edits through another administrator's change, and a
   await expect(page.getByRole("dialog", { name: t.common.discardTitle })).toHaveCount(0);
   await expect(page).not.toHaveURL(/[?&]rule=/);
 });
+
+test("replacing an unreadable condition asks for one instead of saving the rule unconditional", async ({ page, seed }) => {
+  const { client } = await adminClient();
+  const name = `${seed.tag} unreadable`;
+  const { data: rule } = await createAlertRule({
+    client,
+    throwOnError: true,
+    body: {
+      name,
+      enabled: true,
+      application_id: seed.application.id,
+      event_type: "attack",
+      severity: "high",
+      conditions: [{ field: "severity", operator: "at_least", value: "high" }],
+      target: "https://example.invalid/hook",
+    },
+  });
+  // A rule whose stored condition the server could not read, as a legacy row is listed.
+  await page.route(/\/api\/v1\/alert-rules(\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const item of body.items)
+      if (item.id === rule.id) Object.assign(item, { conditions: [], condition_error: "unreadable", raw_condition: "severity >= ??" });
+    await route.fulfill({ response, json: body });
+  });
+  const patches: string[] = [];
+  page.on("request", (request) => request.method() === "PATCH" && request.url().endsWith(`/alert-rules/${rule.id}`) && patches.push(request.url()));
+  await page.goto(`/alerts?rule=${rule.id}`);
+  const sheet = page.getByRole("dialog", { name });
+  await sheet.getByRole("button", { name: t.alerts.replaceConditions }).click();
+  await sheet.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect(sheet.getByRole("combobox", { name: t.alerts.conditionControl.value(1) })).toHaveAccessibleDescription(t.errors.field.required);
+  await expect(sheet).toBeVisible();
+  expect(patches).toEqual([]);
+});

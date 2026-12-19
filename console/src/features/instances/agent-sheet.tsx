@@ -144,15 +144,8 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => Pro
   const canManage = useMe().can("agents:manage");
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const update = useAction(
-    {
-      ...updateAgentMutation(),
-      onSuccess: (_, variables) => {
-        toast.success(
-          variables.body.ignored === undefined ? t.instances.renamed : variables.body.ignored ? t.instances.ignoredDone : t.instances.unignoredDone,
-        );
-      },
-    },
+  const ignore = useAction(
+    { ...updateAgentMutation(), onSuccess: (_, variables) => toast.success(variables.body.ignored ? t.instances.ignoredDone : t.instances.unignoredDone) },
     "toast",
   );
   const remove = useAction(
@@ -175,12 +168,7 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => Pro
         <Pencil />
         <span className="max-sm:sr-only">{t.instances.rename}</span>
       </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        pending={update.isPending && update.variables?.body.ignored !== undefined}
-        onClick={() => update.run({ path, body: { ignored: !agent.ignored_at } })}
-      >
+      <Button size="sm" variant="ghost" pending={ignore.isPending} onClick={() => ignore.run({ path, body: { ignored: !agent.ignored_at } })}>
         {agent.ignored_at ? <Eye /> : <EyeOff />}
         <span className="max-sm:sr-only">{agent.ignored_at ? t.instances.unignore : t.instances.ignore}</span>
       </Button>

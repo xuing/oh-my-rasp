@@ -149,6 +149,8 @@ type ConfirmProps = {
   tone?: "danger" | "primary";
   /** When set, the user must type this exact text before confirming. */
   confirmPhrase?: string;
+  /** Holds the confirm button while what it would act on is no longer what the dialog showed; say why in `children`. */
+  disabled?: boolean;
   onConfirm: () => Promise<unknown>;
   /** Sentences for errors this action can expect, such as `conflict` when something still depends on the target. */
   errors?: ErrorOverrides;
@@ -170,6 +172,7 @@ function Confirmation({
   confirmLabel,
   tone = "danger",
   confirmPhrase,
+  disabled = false,
   onConfirm,
   errors,
   children,
@@ -182,7 +185,7 @@ function Confirmation({
   const running = useRef(false);
 
   const confirm = async () => {
-    if (running.current) return;
+    if (running.current || disabled) return;
     running.current = true;
     setPending(true);
     setError(null);
@@ -197,7 +200,7 @@ function Confirmation({
     }
   };
 
-  const blocked = confirmPhrase !== undefined && typed !== confirmPhrase;
+  const blocked = disabled || (confirmPhrase !== undefined && typed !== confirmPhrase);
   return (
     <DialogContent
       title={title}

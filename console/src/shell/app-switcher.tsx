@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/ui/popover";
 import { useCurrentApp, useCurrentAppPage } from "./app-scope";
+import { firstAppPage } from "./nav";
 
 export function AppMonogram({ name, className }: { name: string; className?: string }) {
   return (
@@ -22,7 +23,8 @@ export function AppMonogram({ name, className }: { name: string; className?: str
 
 export function useSwitchApp() {
   const navigate = useNavigate();
-  const page = useCurrentAppPage() ?? "/apps/$appId/overview";
+  const entry = firstAppPage(useMe().capabilities);
+  const page = useCurrentAppPage() ?? entry;
   return (app: Application) => void navigate({ to: page, params: { appId: app.id } });
 }
 

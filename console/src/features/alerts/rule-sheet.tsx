@@ -27,6 +27,7 @@ import { CodeBlock } from "@/ui/text";
 import { FormError } from "@/ui/form-error";
 import { blankCondition, eventTypes, operatorOptions, valuesFor, withField } from "./conditions";
 import { conditionValueLabel, eventTypeLabel, scopeLabel } from "./presentation";
+import { isTarget } from "./target";
 import { useLastShown } from "@/ui/overlay";
 
 /** Where this form shows each server field error; any other is said at the form level. */
@@ -44,14 +45,6 @@ const errorPlaces: ErrorPlaces = {
 };
 
 const organization = "*";
-
-const isHttpUrl = (value: string) => {
-  try {
-    return ["http:", "https:"].includes(new URL(value).protocol);
-  } catch {
-    return false;
-  }
-};
 
 function schemaFor(t: Catalog) {
   return z.object({
@@ -74,7 +67,7 @@ function schemaFor(t: Catalog) {
         }),
       )
       .max(16, t.validation.atMost(16)),
-    target: z.string().trim().min(1, t.errors.field.required).max(2048, t.validation.atMost(2048)).refine(isHttpUrl, t.errors.field.invalid_format),
+    target: z.string().trim().min(1, t.errors.field.required).max(2048, t.validation.atMost(2048)).refine(isTarget, t.errors.field.invalid_format),
   });
 }
 
@@ -190,7 +183,16 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
         {unreadable ? (
           <Notice tone="warn" title={t.alerts.conditionError}>
             {rule?.raw_condition ? <CodeBlock value={rule.raw_condition} name={t.alerts.storedCondition} className="mt-2" /> : null}
-            <Button size="sm" className="mt-3" onClick={() => setReplacing(true)}>
+            <Button
+              size="sm"
+              className="mt-3"
+              onClick={() => {
+                // One condition with no value: Save asks for one, so the rule gets a condition the operator chose or,
+                // by removing the row, none, never one guessed for them.
+                conditions.replace([{ ...blankCondition("severity"), value: "" }]);
+                setReplacing(true);
+              }}
+            >
               {t.alerts.replaceConditions}
             </Button>
           </Notice>
@@ -283,7 +285,7 @@ function RuleForm({ rule, onClose }: { rule: AlertRule | undefined; onClose: () 
           {(props) => (
             <div className="flex gap-2">
               <Input {...props} {...form.register("target")} type="url" inputMode="url" spellCheck={false} className="min-w-0 flex-1 font-mono text-[13px]" />
-              <Button onClick={() => test.run({ body: tested })} disabled={!isHttpUrl(target.trim())} pending={test.isPending}>
+              <Button onClick={() => test.run({ body: tested })} disabled={!isTarget(target.trim())} pending={test.isPending}>
                 <Send />
                 {t.alerts.sendTest}
               </Button>
@@ -396,6 +398,7 @@ function ConditionRow({
                 {...describe("value")}
                 value={field.value}
                 onValueChange={field.onChange}
+                placeholder={t.common.choose}
                 options={values.map((value) => ({ value, label: conditionValueLabel(t, condition.field, value) }))}
               />
             ) : (

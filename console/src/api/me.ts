@@ -9,7 +9,7 @@ export const applicationsQuery = () => queryOptions({ ...listApplicationsOptions
 
 export function useMe() {
   const { data } = useSuspenseQuery(meQuery());
-  return { user: data.user, can: (capability: Capability) => data.capabilities.includes(capability) };
+  return { user: data.user, capabilities: data.capabilities, can: (capability: Capability) => data.capabilities.includes(capability) };
 }
 
 export function useApplications(): Application[] {

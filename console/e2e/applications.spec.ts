@@ -1,5 +1,5 @@
 import type { Response } from "@playwright/test";
-import { createApplication, deleteApplication, updateApplication } from "../src/api/gen/sdk.gen";
+import { createApplication, deleteApplication, rotateApplicationSecret, updateApplication } from "../src/api/gen/sdk.gen";
 import { adminClient } from "./api";
 import { expect, refetchInBackground, t, test } from "./fixtures";
 
@@ -102,6 +102,30 @@ test("a saved name follows a later rename elsewhere, and the next save carries o
     const patch = page.waitForRequest((request) => request.method() === "PATCH" && new URL(request.url()).pathname.endsWith(`/applications/${appID}`));
     await page.getByRole("button", { name: t.common.saveChanges }).click();
     expect((await patch).postDataJSON()).toEqual({ description: "Edited after" });
+  } finally {
+    await deleteApplication({ ...options, path: { appID } });
+  }
+});
+
+test("a rotation confirmation held open while someone else rotates says so and replaces nothing", async ({ page, seed }) => {
+  const { client } = await adminClient();
+  const options = { client, throwOnError: true } as const;
+  const { data: created } = await createApplication({
+    ...options,
+    body: { name: `${seed.tag} rotated elsewhere`, environments: [{ name: "production", kind: "production" }] },
+  });
+  const appID = created.application.id;
+  try {
+    await page.clock.install();
+    await page.goto(`/apps/${appID}/settings`);
+    await page.getByRole("button", { name: t.appSettings.rotate }).click();
+    const confirmation = page.getByRole("dialog", { name: t.appSettings.rotateTitle });
+    await expect(confirmation.getByRole("button", { name: t.appSettings.rotate })).toBeEnabled();
+
+    await rotateApplicationSecret({ ...options, path: { appID }, body: { expected_secret_version: created.application.secret_version } });
+    await refetchInBackground(page);
+    await expect(confirmation.getByText(t.appSettings.rotatedMeanwhile(String(created.application.secret_version + 1)))).toBeVisible();
+    await expect(confirmation.getByRole("button", { name: t.appSettings.rotate })).toBeDisabled();
   } finally {
     await deleteApplication({ ...options, path: { appID } });
   }

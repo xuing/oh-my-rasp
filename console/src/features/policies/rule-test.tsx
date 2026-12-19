@@ -34,15 +34,17 @@ function parseAttributes(text: string): Record<string, unknown> | undefined | nu
 export function RuleTest({ rule }: { rule: RuleInput }) {
   const { t } = useI18n();
   const [source, setSource] = useState<Source>("recorded");
-  // A recorded event is picked from the rule's hook; changing the hook leaves nothing picked.
-  const [picked, setPicked] = useState<{ hook: string; id: string }>();
-  const eventId = picked?.hook === rule.hook ? picked.id : undefined;
+  // A recorded event is picked from the rule's hook's recent events. A hook change clears the pick (coming back to the
+  // hook does not restore it), and a pick that has left the recent list no longer counts.
+  const [picked, setPicked] = useState<{ hook: string; id?: string }>({ hook: rule.hook });
+  if (picked.hook !== rule.hook) setPicked({ hook: rule.hook });
   const [type, setType] = useState<EventType>("attack");
   const [algorithm, setAlgorithm] = useState(rule.algorithm ?? "");
   const [message, setMessage] = useState("");
   const [attributesText, setAttributesText] = useState("{}");
   const recent = useQuery({ ...listEventsOptions({ query: { hook: rule.hook, limit: 8 } }), enabled: source === "recorded" && Boolean(rule.hook) });
   const attributes = parseAttributes(attributesText);
+  const eventId = picked.hook === rule.hook && recent.data?.items.some((event) => event.id === picked.id) ? picked.id : undefined;
 
   const request: RuleTestInput | undefined =
     source === "recorded"

@@ -64,7 +64,7 @@ const capabilityOf = Object.fromEntries([...appPages, ...organizationPages, ...a
 export const visiblePages = <P extends { capability: Capability }>(pages: readonly P[], can: (capability: Capability) => boolean) =>
   pages.filter((page) => can(page.capability));
 
-/** Where an application opens for a caller: the first of its pages they may see. */
+/** Where an application opens for a caller: the first of its pages they may see. Every way into an application uses it. */
 export const firstAppPage = (capabilities: readonly Capability[]): AppPagePath =>
   appPages.find((page) => capabilities.includes(page.capability))?.to ?? "/apps/$appId/overview";
 

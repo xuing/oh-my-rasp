@@ -13,7 +13,8 @@ import { Select } from "@/ui/select";
 import { EmptyState, ErrorState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { SeverityBadge } from "../events/presentation";
-import { ConditionSummary, DeliveryStatus, eventTypeLabel, scopeLabel, targetHost } from "./presentation";
+import { ConditionSummary, DeliveryStatus, eventTypeLabel, scopeLabel } from "./presentation";
+import { targetHost } from "./target";
 import { RuleSheet } from "./rule-sheet";
 import { type AlertsSearch, organizationScope } from "./search";
 

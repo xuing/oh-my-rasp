@@ -39,8 +39,8 @@ export function Truncate({ children, title, className }: { children: ReactNode; 
   );
 }
 
-/** An identifier in mono, truncated in the middle-free way (end ellipsis) with copy. */
-export function Identifier({ value, name, className }: { value: string; className?: string } & ({ name: string } | { name?: undefined })) {
+/** An identifier in mono, truncated at the end, with a copy button when given a `name` for the button to announce. */
+export function Identifier({ value, name, className }: { value: string; name?: string; className?: string }) {
   return (
     <span className={cn("inline-flex max-w-full min-w-0 items-center gap-0.5", className)}>
       <Truncate className="font-mono text-xs text-fg-muted">{value}</Truncate>

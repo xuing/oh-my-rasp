@@ -7,6 +7,7 @@ import { AppMonogram } from "@/shell/app-switcher";
 import { Badge, StatusDot } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { type Column, DataTable } from "@/ui/data-table";
+import { firstAppPage } from "@/shell/nav";
 import { Page, PageHeader } from "@/ui/page";
 import { EmptyState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
@@ -17,7 +18,9 @@ const route = getRouteApi("/_app/applications");
 export function ApplicationsPage() {
   const { t, fmt } = useI18n();
   const apps = useApplications();
-  const canManage = useMe().can("applications:manage");
+  const me = useMe();
+  const canManage = me.can("applications:manage");
+  const entry = firstAppPage(me.capabilities);
   const { create } = route.useSearch();
   const navigate = route.useNavigate();
   const setCreating = (open: boolean) => void navigate({ search: { create: open || undefined }, replace: true });
@@ -83,7 +86,7 @@ export function ApplicationsPage() {
         columns={columns}
         rows={apps}
         getRowId={(app) => app.id}
-        rowLink={(app) => ({ to: "/apps/$appId/overview", params: { appId: app.id } })}
+        rowLink={(app) => ({ to: entry, params: { appId: app.id } })}
         empty={
           <EmptyState
             icon={Boxes}
