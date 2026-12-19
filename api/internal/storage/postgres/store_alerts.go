@@ -340,8 +340,10 @@ func (s *Store) BeginAlertDispatch(ctx context.Context, workerID string, deliver
 		return err
 	}
 	defer rollback(tx)
-	if found, err := s.lockRuleOfAlertDelivery(ctx, tx, deliveryID); err != nil || !found {
-		return errors.Join(err, control.ErrLeaseLost)
+	if found, err := s.lockRuleOfAlertDelivery(ctx, tx, deliveryID); err != nil {
+		return err
+	} else if !found {
+		return control.ErrLeaseLost
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE alert_deliveries d
@@ -353,8 +355,12 @@ func (s *Store) BeginAlertDispatch(ctx context.Context, workerID string, deliver
 	if err != nil {
 		return err
 	}
-	if affected, err := result.RowsAffected(); err != nil || affected == 1 {
-		return errors.Join(err, tx.Commit())
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 1 {
+		return tx.Commit()
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE alert_deliveries d SET `+cancelledAlertDeliverySQL+`

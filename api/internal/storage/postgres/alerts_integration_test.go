@@ -290,7 +290,7 @@ func TestPostgresDisableAndDispatchTakeTheRuleFirst(t *testing.T) {
 		t.Fatalf("the disable completes: %v", err)
 	}
 	if err := <-dispatched; !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("the dispatch refuses once the disable committed, got %v", err)
+		t.Fatalf("the dispatch refuses once the disable committed, without a deadlock, got %v", err)
 	}
 	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].Status != "cancelled" {
 		t.Fatalf("the disable cancelled the delivery: %+v", got)
