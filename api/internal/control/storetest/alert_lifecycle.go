@@ -211,6 +211,35 @@ func AlertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h AlertH
 	}
 }
 
+// AlertClaimHandsOutTheOldestFirst checks that a claim returns its deliveries
+// in the order they were created, which the worker sends them in. Eight
+// deliveries with random IDs leave one chance in 40320 that another order
+// passes.
+func AlertClaimHandsOutTheOldestFirst(t *testing.T, h AlertHarness) {
+	t.Helper()
+	f := newAlertFixture(t, h)
+	rule := f.rule(f.app.ID, "Ordered", "true")
+	const deliveries = 8
+	for range deliveries {
+		f.fire("high")
+	}
+	var want []string
+	for _, delivery := range f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID}) {
+		want = append([]string{delivery.ID}, want...)
+	}
+	claimed, err := h.Store.ClaimAlertDeliveries(t.Context(), "worker-a", deliveries, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, delivery := range claimed {
+		got = append(got, delivery.ID)
+	}
+	if len(want) != deliveries || !slices.Equal(got, want) {
+		t.Fatalf("the claim hands out the oldest first:\n got %v\nwant %v", got, want)
+	}
+}
+
 // AlertCompletionRecordsTheWorkersErrorAsSanitized checks that an error
 // recorded with a completion reads back as the worker's own wording, which
 // readers who may not see the target are shown, whatever the outcome.
@@ -407,7 +436,7 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 		t.Fatalf("delete: %v", deleted)
 	}
 	if result.err != nil || result.processed != 1 {
-		t.Fatalf("the worker completes the one delivery it sent: %+v", result)
+		t.Fatalf("the worker completes the one delivery it sent: %+v; claims %v, want [%v]; second target hits %d", result, recorder.claims, want, secondHits.Load())
 	}
 	if len(recorder.claims) != 1 || !slices.Equal(recorder.claims[0], want) {
 		t.Fatalf("one claim holds both deliveries, oldest first: got %v, want [%v]", recorder.claims, want)
