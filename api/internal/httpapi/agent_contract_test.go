@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -103,24 +104,52 @@ func TestAgentContractAssignedAgentResponsesMatchGoldenFiles(t *testing.T) {
 	app := defaultAppHeaders()
 
 	policy := client.request(t, http.MethodPost, "/api/v1/policies", token, map[string]any{"name": "Checkout protection"})
-	policyPath := "/api/v1/policies/" + stringValue(t, policy, "id")
+	policyID := stringValue(t, policy, "id")
+	policyPath := "/api/v1/policies/" + policyID
 	client.request(t, http.MethodPost, policyPath+"/versions", token, map[string]any{
 		"rules": []map[string]any{{
 			"name": "Block SQL user input", "hook": "sql", "algorithm": "sql_userinput",
 			"action": "block", "severity": "high", "expression": `algorithm == "sql_userinput"`,
 		}},
 	})
-	client.request(t, http.MethodPost, policyPath+"/rollout", token, map[string]any{"version": 1, "canary_percent": 100, "application_id": "app_default"})
+	const assignedVersion = 1
+	client.request(t, http.MethodPost, policyPath+"/rollout", token, map[string]any{"version": assignedVersion, "canary_percent": 100, "application_id": "app_default"})
 
 	register := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
 		"environment_id": "env_default", "hostname": "checkout-1", "runtime": "java", "version": "1.4.0",
 	})
 	assertAgentGolden(t, "register_assigned", register)
+	assertAssignment(t, "register_assigned", register, policyID, assignedVersion)
 	var agent struct{ ID string }
 	if err := json.Unmarshal(register.Body.Bytes(), &agent); err != nil || agent.ID == "" {
 		t.Fatalf("register returned no agent id: %v %s", err, register.Body.String())
 	}
-	assertAgentGolden(t, "heartbeat_assigned", client.raw(t, http.MethodPost, "/api/v1/agents/"+agent.ID+"/heartbeat", "", app, map[string]any{"status": "online"}))
+	heartbeat := client.raw(t, http.MethodPost, "/api/v1/agents/"+agent.ID+"/heartbeat", "", app, map[string]any{"status": "online"})
+	assertAgentGolden(t, "heartbeat_assigned", heartbeat)
+	assertAssignment(t, "heartbeat_assigned", heartbeat, policyID, assignedVersion)
+}
+
+// assertAssignment checks what the goldens cannot: they replace every policy ID
+// with "<pol_id>" and compare numbers as float64. The daemon uses the policy ID
+// to pull the policy and reads policy_version with Value::as_i64, which
+// rejects 1.0 and falls back to 0.
+func assertAssignment(t *testing.T, name string, rec *httptest.ResponseRecorder, policyID string, version int64) {
+	t.Helper()
+	var body struct {
+		PolicyID      string      `json:"policy_id"`
+		PolicyVersion json.Number `json:"policy_version"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(rec.Body.Bytes()))
+	decoder.UseNumber()
+	if err := decoder.Decode(&body); err != nil {
+		t.Fatalf("%s: decode assignment: %v; body=%s", name, err, rec.Body.String())
+	}
+	if body.PolicyID != policyID {
+		t.Fatalf("%s: policy_id is %q, the rolled-out policy is %q", name, body.PolicyID, policyID)
+	}
+	if body.PolicyVersion.String() != strconv.FormatInt(version, 10) {
+		t.Fatalf("%s: policy_version is %s, want the JSON integer %d", name, body.PolicyVersion, version)
+	}
 }
 
 var (
