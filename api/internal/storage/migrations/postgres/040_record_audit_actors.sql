@@ -43,7 +43,7 @@ WITH ids AS (
 	) found
 	WHERE email IS NOT NULL
 	ORDER BY who, created_at DESC
-), identities AS (
+), identities AS MATERIALIZED (
 	SELECT ids.id,
 		CASE WHEN ids.is_agent THEN 'agent' ELSE 'user' END AS kind,
 		COALESCE(u.email::text, seen.email) AS email,
