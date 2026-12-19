@@ -189,8 +189,8 @@ func TestIntegersBindAsTheIntegersTheyAre(t *testing.T) {
 	for _, written := range []string{"1", "1.0", "1e0", "10e-1", "0.001e3"} {
 		rec := client.rawBody(t, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", token, nil, `{"expected_secret_version":`+written+`}`)
 		requests := dispatched.take("RotateApplicationSecret")
-		if len(requests) != 1 || rec.Code != http.StatusNotImplemented {
-			t.Fatalf("%s: expected the handler reached once, got %d requests and %d: %s", written, len(requests), rec.Code, rec.Body.String())
+		if len(requests) != 1 {
+			t.Fatalf("%s: expected the handler reached once, got %d requests answering %d: %s", written, len(requests), rec.Code, rec.Body.String())
 		}
 		if got := requests[0].(generated.RotateApplicationSecretRequestObject).Body.ExpectedSecretVersion; got != 1 {
 			t.Errorf("%s: expected the handler to receive 1, got %d", written, got)

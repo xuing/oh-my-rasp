@@ -436,7 +436,7 @@ func TestParameterBindingErrorsNameTheParameter(t *testing.T) {
 
 func TestDeclaredOperationsWithoutAHandlerAnswerNotImplemented(t *testing.T) {
 	client := newTestClient(t)
-	rec := client.raw(t, http.MethodGet, "/api/v1/users", client.login(t), nil, nil)
+	rec := client.raw(t, http.MethodGet, "/api/v1/audit-logs", client.login(t), nil, nil)
 	assertErrorBody(t, rec, http.StatusNotImplemented, map[string]any{"error": "not_implemented", "message": "This operation is not available on this server yet."})
 }
 

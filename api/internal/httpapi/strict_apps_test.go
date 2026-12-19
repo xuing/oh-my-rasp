@@ -152,7 +152,8 @@ func TestApplicationAndEnvironmentNamesAreUnique(t *testing.T) {
 func TestApplicationRequestsAreValidatedAgainstTheContract(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
-	pattern := "must use lowercase letters, digits and hyphens, starting with a letter or digit"
+	pattern := "is not in the expected format"
+	kinds := `must be one of "production", "staging", "test", "development", "other"`
 	for _, tc := range []struct {
 		name   string
 		method string
@@ -162,18 +163,18 @@ func TestApplicationRequestsAreValidatedAgainstTheContract(t *testing.T) {
 	}{
 		{"missing name", http.MethodPost, "/api/v1/applications", map[string]any{}, invalidField("/name", "required", "is required")},
 		{"long name", http.MethodPost, "/api/v1/applications", map[string]any{"name": strings.Repeat("n", 81)}, invalidField("/name", "too_long", "must be at most 80 characters")},
-		{"padded name", http.MethodPost, "/api/v1/applications", map[string]any{"name": "x "}, invalidField("/name", "invalid_format", "must not start or end with a space")},
-		{"null character", http.MethodPost, "/api/v1/applications", map[string]any{"name": "a\u0000b"}, invalidField("/name", "invalid_format", "must not contain null characters")},
+		{"padded name", http.MethodPost, "/api/v1/applications", map[string]any{"name": "x "}, invalidField("/name", "invalid_format", pattern)},
+		{"null character", http.MethodPost, "/api/v1/applications", map[string]any{"name": "a\u0000b"}, invalidField("/name", "invalid_format", "must be UTF-8 text without NUL characters")},
 		{"long description", http.MethodPost, "/api/v1/applications", map[string]any{"name": "ok", "description": strings.Repeat("d", 501)}, invalidField("/description", "too_long", "must be at most 500 characters")},
 		{"environment name", http.MethodPost, "/api/v1/applications", map[string]any{"name": "ok", "environments": []any{map[string]any{"name": "Prod", "kind": "production"}}}, invalidField("/environments/0/name", "invalid_format", pattern)},
-		{"environment kind", http.MethodPost, "/api/v1/applications", map[string]any{"name": "ok", "environments": []any{map[string]any{"name": "prod", "kind": "custom"}}}, invalidField("/environments/0/kind", "invalid_format", "must be production, staging, test, development or other")},
+		{"environment kind", http.MethodPost, "/api/v1/applications", map[string]any{"name": "ok", "environments": []any{map[string]any{"name": "prod", "kind": "custom"}}}, invalidField("/environments/0/kind", "invalid", kinds)},
 		{"name type", http.MethodPost, "/api/v1/applications", map[string]any{"name": 7}, invalidField("/name", "invalid_type", "must be a string")},
-		{"empty application patch", http.MethodPatch, "/api/v1/applications/app_default", map[string]any{}, invalidField("", "required", "must change at least one member")},
+		{"empty application patch", http.MethodPatch, "/api/v1/applications/app_default", map[string]any{}, invalidField("", "too_short", "must have at least 1 member")},
 		{"environment create without kind", http.MethodPost, "/api/v1/applications/app_default/environments", map[string]any{"name": "qa"}, invalidField("/kind", "required", "is required")},
 		{"environment create name", http.MethodPost, "/api/v1/applications/app_default/environments", map[string]any{"name": "Q A", "kind": "test"}, invalidField("/name", "invalid_format", pattern)},
-		{"environment patch kind", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"kind": "custom"}, invalidField("/kind", "invalid_format", "must be production, staging, test, development or other")},
-		{"empty environment patch", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{}, invalidField("", "required", "must change at least one member")},
-		{"rotation without a version", http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{}, invalidField("/expected_secret_version", "out_of_range", "must be at least 1")},
+		{"environment patch kind", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"kind": "custom"}, invalidField("/kind", "invalid", kinds)},
+		{"empty environment patch", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{}, invalidField("", "too_short", "must have at least 1 member")},
+		{"rotation without a version", http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{}, invalidField("/expected_secret_version", "required", "is required")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertErrorBody(t, client.raw(t, tc.method, tc.path, token, nil, tc.body), http.StatusBadRequest, tc.want)
@@ -303,11 +304,14 @@ func TestBootstrapSecretPreviewCountsCharactersForAViewer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }
-			store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
+			store, err := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
 				AdminEmail:        "admin@ohmyrasp.local",
 				AdminPassword:     "change-me",
 				ApplicationSecret: tc.secret,
 			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			client := newTestClientWithServer(t, NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil))))
 			_, token := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
 
@@ -357,8 +361,8 @@ func TestSecretRotationVersionIsA64BitInteger(t *testing.T) {
 	})
 	for _, body := range []string{`{"expected_secret_version": 9223372036854775808}`, `{"expected_secret_version": 1e30}`} {
 		assertErrorBody(t, client.rawBody(t, http.MethodPost, path, token, nil, body), http.StatusBadRequest, map[string]any{
-			"error": "invalid_request", "message": "expected_secret_version must be an integer.",
-			"fields": []any{map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
+			"error": "invalid_request", "message": "expected_secret_version must be between -9223372036854775808 and 9223372036854775807.",
+			"fields": []any{map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
 		})
 	}
 	var nothingRotated map[string]any

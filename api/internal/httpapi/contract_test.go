@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -98,9 +99,20 @@ func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
 			}
 		}
 	}
-	// Logout ends the session the other requests use, so it goes last.
+	// A deletion removes what later requests name (env_default), so
+	// deletions go after every other request, and Logout, which ends the
+	// session the others use, goes last.
+	order := func(c routeContract) int {
+		switch {
+		case c.operation == "Logout":
+			return 2
+		case c.method == http.MethodDelete:
+			return 1
+		}
+		return 0
+	}
 	slices.SortStableFunc(routes, func(a, b routeContract) int {
-		return strings.Compare(strconv.FormatBool(a.operation == "Logout")+a.operation, strconv.FormatBool(b.operation == "Logout")+b.operation)
+		return cmp.Or(cmp.Compare(order(a), order(b)), strings.Compare(a.operation, b.operation))
 	})
 	for _, contract := range routes {
 		op := operations[contract.operation]
