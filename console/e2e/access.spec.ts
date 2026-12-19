@@ -62,3 +62,27 @@ test("a caller who may not read analytics or policies enters applications where 
   await expect(page.getByRole("heading", { level: 1, name: t.nav.protection, exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: t.protection.policy, exact: true })).toHaveCount(0);
 });
+
+test("a caller who may create applications but not read instances opens a new one where they may, and sees fleet status as text", async ({ page, seed }) => {
+  await page.route(/\/api\/v1\/me$/, async (route) => {
+    const response = await route.fetch();
+    const me = await response.json();
+    me.capabilities = me.capabilities.filter((capability: string) => capability !== "agents:read");
+    await route.fulfill({ response, json: me });
+  });
+  await page.goto("/applications");
+  const name = `${seed.tag} opened without instances`;
+  await page.getByRole("button", { name: t.applications.create }).click();
+  const form = page.getByRole("dialog", { name: t.applications.create });
+  await form.getByLabel(t.applications.name, { exact: true }).fill(name);
+  await form.getByRole("button", { name: t.common.create, exact: true }).click();
+  await page
+    .getByRole("dialog", { name: t.applications.createdTitle(name) })
+    .getByRole("button", { name: t.applications.openApplication })
+    .click();
+
+  await expect(page).toHaveURL(/\/apps\/[^/]+\/overview$/);
+  await expect(page.getByRole("heading", { level: 1, name: t.nav.overview, exact: true })).toBeVisible();
+  await expect(page.getByText(t.shell.fleetNone)).toBeVisible();
+  await expect(page.getByRole("link", { name: new RegExp(t.shell.instancesLink) })).toHaveCount(0);
+});

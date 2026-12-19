@@ -27,11 +27,12 @@ function FleetStatus() {
   const { t, fmt } = useI18n();
   const apps = useApplications();
   const { app } = useCurrentApp();
+  const { can } = useMe();
   const fleet =
     app?.fleet ?? apps.reduce((sum, each) => ({ online: sum.online + each.fleet.online, total: sum.total + each.fleet.total }), { online: 0, total: 0 });
   const label = fleet.total > 0 ? t.shell.fleetOnline(fmt.number(fleet.online), fmt.number(fleet.total)) : t.shell.fleetNone;
   const dot = <StatusDot tone={fleet.online > 0 ? "ok" : "off"} />;
-  if (!app) {
+  if (!app || !can("agents:read")) {
     return (
       <p className="flex items-center gap-2 px-2 text-xs text-fg-muted">
         {dot}

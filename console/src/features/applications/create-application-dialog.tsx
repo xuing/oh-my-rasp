@@ -18,6 +18,8 @@ import { Select } from "@/ui/select";
 import { FormError } from "@/ui/form-error";
 import { applicationDescriptionSchema, applicationNameSchema, environmentKinds, environmentSchema } from "./schemas";
 import { SecretReveal } from "./secret-reveal";
+import { useMe } from "@/api/me";
+import { firstAppPage } from "@/shell/nav";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -46,6 +48,9 @@ function CreateApplication({ close }: { close: () => unknown }) {
 function CreatedApplication({ created, close }: { created: ApplicationCreated; close: () => unknown }) {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const me = useMe();
+  // A new application has no instance yet, and its Instances page is where one is installed, for a caller who may see it.
+  const entry = me.can("agents:read") ? "/apps/$appId/instances" : firstAppPage(me.capabilities);
   const revealed = useDiscardGuard(true, {
     title: t.applications.secretLeaveTitle,
     description: t.applications.secretLeaveBody,
@@ -65,7 +70,7 @@ function CreatedApplication({ created, close }: { created: ApplicationCreated; c
               onClick={() =>
                 void revealed.leave(async () => {
                   await close();
-                  await navigate({ to: "/apps/$appId/instances", params: { appId: created.application.id } });
+                  await navigate({ to: entry, params: { appId: created.application.id } });
                 })
               }
             >
