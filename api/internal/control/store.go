@@ -67,6 +67,7 @@ type Store interface {
 	RecordAlertDeliveryAttempt(ctx context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context) ([]AuditLog, error)
+	ResourceOwners(ctx context.Context, kind ResourceKind, ids []string) (map[string]string, error)
 }
 
 type MemoryStore struct {

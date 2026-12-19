@@ -19,3 +19,7 @@ func TestMemoryStoreListsApplicationsWithoutSecrets(t *testing.T) {
 func TestMemoryStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 	storetest.AgentRegistrationNeedsEnvironment(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
+
+func TestMemoryStoreResourceOwnersByPrimaryKey(t *testing.T) {
+	storetest.ResourceOwnersByPrimaryKey(t, control.NewMemoryStore(time.Now), "usr_admin")
+}

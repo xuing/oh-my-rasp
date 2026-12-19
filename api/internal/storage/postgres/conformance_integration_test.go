@@ -20,3 +20,8 @@ func TestPostgresStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	storetest.AgentRegistrationNeedsEnvironment(t, store, adminID)
 }
+
+func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ResourceOwnersByPrimaryKey(t, store, adminID)
+}

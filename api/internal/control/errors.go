@@ -17,6 +17,9 @@ var (
 	ErrInvalid            = errors.New("invalid")
 	ErrConflict           = errors.New("conflict")
 	ErrUnavailable        = errors.New("unavailable")
+	// ErrNotImplemented answers an operation the contract declares but this
+	// build does not serve yet.
+	ErrNotImplemented = errors.New("not implemented")
 	// ErrLeaseLost reaches only the background workers that hold leases; no
 	// request path returns it.
 	ErrLeaseLost = errors.New("lease lost")
@@ -25,9 +28,11 @@ var (
 // Machine-readable reasons for FieldError.Code. Add a code when a check
 // first reports it.
 const (
-	FieldRequired    = "required"
-	FieldInvalidType = "invalid_type"
-	FieldConflict    = "conflict"
+	FieldRequired      = "required"
+	FieldInvalidType   = "invalid_type"
+	FieldInvalidFormat = "invalid_format"
+	FieldNotFound      = "not_found"
+	FieldConflict      = "conflict"
 )
 
 // FieldError is one invalid request member. Path is a JSON pointer into the
