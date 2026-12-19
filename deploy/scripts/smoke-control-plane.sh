@@ -127,11 +127,10 @@ auth=(-H "Authorization: Bearer $token")
 
 request_json GET /api/v1/me "$tmp_dir/me.json" "" "${auth[@]}"
 require_non_empty "current user" "$(json_get "$tmp_dir/me.json" user.email)"
-request_json GET /api/v1/system/edition "$tmp_dir/edition.json" "" "${auth[@]}"
-if [[ "$(json_get "$tmp_dir/edition.json" edition)" != "oss_self_hosted" || "$(json_get "$tmp_dir/edition.json" license_required)" != "False" ]]; then
-  echo "unexpected edition status" >&2
-  exit 1
-fi
+request_json PATCH /api/v1/system-settings "$tmp_dir/system-settings.json" '{"agent_minimum_version":"1.0.0"}' "${auth[@]}"
+require_non_empty "agent minimum version" "$(json_get "$tmp_dir/system-settings.json" agent_minimum_version)"
+request_json GET "/api/v1/audit-logs?action=system_settings.update&limit=1" "$tmp_dir/audit-settings.json" "" "${auth[@]}"
+require_non_empty "system settings audit entry" "$(json_get "$tmp_dir/audit-settings.json" items.0.id)"
 
 suffix="$(date -u +%Y%m%d%H%M%S)"
 app_name="Smoke App $suffix"
