@@ -1,9 +1,8 @@
 import { ChevronsUpDown, KeyRound, Languages, LogOut } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { logoutMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { useMe } from "@/api/me";
 import { isLocale, localeNames, locales, useI18n } from "@/i18n";
-import { endSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme";
 import {
   Menu,
@@ -18,7 +17,6 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "@/ui/menu";
-import { useAction } from "@/api/use-action";
 import { ChangePasswordDialog } from "./change-password-dialog";
 import { isThemePreference, themeIcons, useThemeOptions } from "./preferences";
 
@@ -33,10 +31,10 @@ export function initials(name: string): string {
   );
 }
 
-/** Ends the session here even when the server cannot be reached; the shell then returns to sign-in. */
+/** Signing out is leaving the signed-in pages, through /sign-out: unsaved edits are asked about first. */
 export function useSignOut() {
-  const logout = useAction({ ...logoutMutation(), meta: { invalidates: false }, onSettled: () => endSession() }, "toast");
-  return () => logout.run({});
+  const navigate = useNavigate();
+  return () => void navigate({ to: "/sign-out" });
 }
 
 export function UserMenu() {

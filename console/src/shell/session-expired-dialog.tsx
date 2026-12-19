@@ -5,8 +5,9 @@ import { z } from "zod";
 import { errorMessage } from "@/api/errors";
 import { meQuery } from "@/api/me";
 import { useI18n } from "@/i18n";
-import { endSession, useSession } from "@/lib/session";
+import { useSession } from "@/lib/session";
 import { useSignIn } from "@/routes/login";
+import { useSignOut } from "./user-menu";
 import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
@@ -29,6 +30,7 @@ function SignInAgain() {
   const email = useQueryClient().getQueryData(meQuery().queryKey)?.user.email ?? "";
   const form = useForm({ resolver: zodResolver(schema), defaultValues: { password: "" } });
   const signIn = useSignIn();
+  const signOut = useSignOut();
   const submit = form.handleSubmit(({ password }) => signIn.run({ body: { email, password } }));
 
   return (
@@ -38,7 +40,7 @@ function SignInAgain() {
       description={t.auth.expiredBody(email)}
       footer={
         <>
-          <Button variant="ghost" onClick={endSession}>
+          <Button variant="ghost" onClick={signOut}>
             {t.auth.otherAccount}
           </Button>
           <Button type="submit" form="session-expired" variant="primary" pending={signIn.isPending}>

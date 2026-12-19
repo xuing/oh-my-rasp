@@ -44,12 +44,8 @@ export const queryClient: QueryClient = new QueryClient({
   },
 });
 
-// Another person now holds the session (signed in from another tab): nothing the previous one had open may stay, not
-// its cache, not a draft, not a request still in flight, so the page starts over as the new person. Signing out
-// clears the cache and leaves for the sign-in page.
+// The same person signed in again after their session expired: what is on screen was kept, and refreshes. A change of
+// person is the signed-in shell's to handle (it stops rendering, then the page loads afresh).
 subscribeSession((next, previous) => {
-  const [before, after] = [sessionUserId(previous), sessionUserId(next)];
-  if (before !== undefined && after !== undefined && before !== after) window.location.reload();
-  else if (before !== after) queryClient.clear();
-  else if (previous.kind === "expired" && next.kind === "active") void queryClient.invalidateQueries();
+  if (previous.kind === "expired" && next.kind === "active" && sessionUserId(previous) === sessionUserId(next)) void queryClient.invalidateQueries();
 });

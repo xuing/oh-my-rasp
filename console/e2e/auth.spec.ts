@@ -1,5 +1,5 @@
 import { createClient, createConfig } from "../src/api/gen/client";
-import { createUser, deleteUser, logout } from "../src/api/gen/sdk.gen";
+import { createUser, deleteUser, login, logout } from "../src/api/gen/sdk.gen";
 import { adminClient } from "./api";
 import { adminCredentials, baseURL } from "./env";
 import { expect, t, test } from "./fixtures";
@@ -28,16 +28,30 @@ test.describe("signed in through the form", () => {
   // Its own session: signing out revokes the token, and the stored admin token is shared by every other test.
   test.use({ storageState: { cookies: [], origins: [] } });
 
-  test("signing out returns to the sign-in page and forgets the session", async ({ page, seed }) => {
+  test("signing out asks about unsaved edits first, then returns to sign-in and forgets the session", async ({ page, seed }) => {
     const { email, password } = adminCredentials();
-    await page.goto(`/apps/${seed.application.id}/overview`);
+    await page.goto(`/apps/${seed.application.id}/settings`);
     await page.getByLabel(t.auth.email).fill(email);
     await page.getByLabel(t.auth.password).fill(password);
     await page.getByRole("button", { name: t.auth.signIn }).click();
-    await expect(page.getByRole("heading", { name: t.nav.overview })).toBeVisible();
+    const description = page.getByLabel(t.applications.descriptionLabel);
+    await description.fill(`${seed.tag} unsaved`);
 
-    await page.getByRole("button", { name: new RegExp(`^${t.shell.signedInAs("")}`) }).click();
-    await page.getByRole("menuitem", { name: t.auth.signOut }).click();
+    const signOut = async () => {
+      await page.getByRole("button", { name: new RegExp(`^${t.shell.signedInAs("")}`) }).click();
+      await page.getByRole("menuitem", { name: t.auth.signOut }).click();
+    };
+    // Staying keeps the edit and the session: nothing has been revoked yet.
+    await signOut();
+    const ask = page.getByRole("dialog", { name: t.common.discardTitle });
+    await ask.getByRole("button", { name: t.common.cancel }).click();
+    await expect(description).toHaveValue(`${seed.tag} unsaved`);
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: t.nav.appSettings })).toBeVisible();
+
+    await description.fill(`${seed.tag} unsaved`);
+    await signOut();
+    await ask.getByRole("button", { name: t.common.discard }).click();
     await expect(page.getByRole("heading", { name: t.auth.title })).toBeVisible();
     await page.goto(`/apps/${seed.application.id}/overview`);
     await expect(page.getByRole("heading", { name: t.auth.title })).toBeVisible();
@@ -78,7 +92,7 @@ test.describe("a session the server no longer accepts", () => {
   });
 });
 
-test("signing in as someone else in another tab reloads this one as them", async ({ page, seed }) => {
+test("someone else signing in from another tab replaces this one at once, unsaved edits and all, without a prompt", async ({ page, seed }) => {
   const { client } = await adminClient();
   const other = { name: `${seed.tag} second tab`, email: `${seed.tag}-second-tab@example.com`, password: `${seed.tag}-second-tab-password` };
   const { data: created } = await createUser({
@@ -87,18 +101,32 @@ test("signing in as someone else in another tab reloads this one as them", async
     throwOnError: true,
   });
   try {
-    await page.goto(`/apps/${seed.application.id}/overview`);
-    await expect(page.getByRole("button", { name: new RegExp(`^${t.shell.signedInAs("")}`) })).not.toHaveAccessibleName(t.shell.signedInAs(other.name));
+    await page.goto(`/apps/${seed.application.id}/settings`);
+    const description = page.getByLabel(t.applications.descriptionLabel);
+    await description.fill(`${seed.tag} unsaved`);
+    // A prompt here (the unsaved-edits unload prompt) is the failure: dismissing it would keep the previous person's page.
+    const prompts: string[] = [];
+    page.on("dialog", (dialog) => {
+      prompts.push(dialog.type());
+      void dialog.dismiss();
+    });
 
+    const { data } = await login({
+      client: createClient(createConfig({ baseUrl: baseURL })),
+      body: { email: other.email, password: other.password },
+      throwOnError: true,
+    });
     const second = await page.context().newPage();
     await second.goto("/login");
-    await second.evaluate(() => localStorage.removeItem("ohmyrasp.session"));
-    await second.reload();
-    await second.getByLabel(t.auth.email).fill(other.email);
-    await second.getByLabel(t.auth.password).fill(other.password);
-    await second.getByRole("button", { name: t.auth.signIn }).click();
+    await second.evaluate((session) => localStorage.setItem("ohmyrasp.session", JSON.stringify(session)), {
+      token: data.session.token,
+      userId: data.session.user_id,
+      expiresAt: data.session.expires_at,
+    });
 
     await expect(page.getByRole("button", { name: t.shell.signedInAs(other.name) })).toBeVisible();
+    await expect(description).not.toHaveValue(`${seed.tag} unsaved`);
+    expect(prompts).toEqual([]);
     await second.close();
   } finally {
     await deleteUser({ client, path: { userID: created.id } });
