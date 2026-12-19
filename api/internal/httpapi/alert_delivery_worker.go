@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -14,15 +15,20 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-const (
-	defaultAlertDeliveryBatchSize      = 5
-	defaultAlertDeliveryMaxAttempts    = 5
-	defaultAlertDeliveryRetryBaseDelay = 10 * time.Second
-	defaultAlertDeliveryMaxRetryDelay  = 5 * time.Minute
-	// alertDispatchMargin is how much longer than one request a send's lease
-	// lasts, for the store to record the outcome before the lease runs out.
-	alertDispatchMargin = 5 * time.Second
-)
+// alertDispatchMargin is how much longer than one request a send's lease
+// lasts, for the store to record the outcome before the lease runs out.
+const alertDispatchMargin = 5 * time.Second
+
+// alertDeliveryDefaults are the options a worker takes where it is given none.
+var alertDeliveryDefaults = AlertDeliveryWorkerOptions{
+	Interval:       10 * time.Second,
+	RequestTimeout: 5 * time.Second,
+	BatchSize:      5,
+	LeaseTTL:       60 * time.Second,
+	MaxAttempts:    5,
+	RetryBaseDelay: 10 * time.Second,
+	MaxRetryDelay:  5 * time.Minute,
+}
 
 type AlertDeliveryWorkerOptions struct {
 	Interval       time.Duration
@@ -56,51 +62,58 @@ func defaultWorkerID(prefix string) string {
 	return fmt.Sprintf("%s-%s-%s", prefix, host, control.NewID("w"))
 }
 
-func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts AlertDeliveryWorkerOptions) *AlertDeliveryWorker {
+// NewAlertDeliveryWorker builds a worker, and the sender it shares with
+// alert target tests, from options whose zero members take their defaults.
+// It refuses options it cannot run with: a negative duration, a request
+// timeout the lease does not exceed, or one too long to add the margin to.
+func NewAlertDeliveryWorker(store control.Store, logger *slog.Logger, opts AlertDeliveryWorkerOptions) (*AlertDeliveryWorker, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if opts.Interval <= 0 {
-		opts.Interval = 10 * time.Second
+	defaults := alertDeliveryDefaults
+	for _, duration := range []struct {
+		name          string
+		value         *time.Duration
+		defaultsValue time.Duration
+	}{
+		{"interval", &opts.Interval, defaults.Interval},
+		{"request timeout", &opts.RequestTimeout, defaults.RequestTimeout},
+		{"lease", &opts.LeaseTTL, defaults.LeaseTTL},
+		{"retry base delay", &opts.RetryBaseDelay, defaults.RetryBaseDelay},
+		{"longest retry delay", &opts.MaxRetryDelay, defaults.MaxRetryDelay},
+	} {
+		switch {
+		case *duration.value < 0:
+			return nil, fmt.Errorf("the alert delivery %s (%s) must be positive", duration.name, *duration.value)
+		case *duration.value == 0:
+			*duration.value = duration.defaultsValue
+		}
 	}
-	if opts.RequestTimeout <= 0 {
-		opts.RequestTimeout = 5 * time.Second
+	if opts.RequestTimeout > math.MaxInt64-alertDispatchMargin {
+		return nil, fmt.Errorf("the alert delivery request timeout (%s) is too long to add the %s margin to", opts.RequestTimeout, alertDispatchMargin)
+	}
+	if opts.RequestTimeout >= opts.LeaseTTL {
+		return nil, fmt.Errorf("the alert delivery request timeout (%s) must be shorter than the lease (%s)", opts.RequestTimeout, opts.LeaseTTL)
 	}
 	if opts.BatchSize <= 0 {
-		opts.BatchSize = defaultAlertDeliveryBatchSize
-	}
-	if strings.TrimSpace(opts.WorkerID) == "" {
-		opts.WorkerID = defaultWorkerID("alert")
-	}
-	if opts.LeaseTTL <= 0 {
-		opts.LeaseTTL = 60 * time.Second
-		if minLease := opts.RequestTimeout * 2; minLease > opts.LeaseTTL {
-			opts.LeaseTTL = minLease
-		}
+		opts.BatchSize = defaults.BatchSize
 	}
 	// A batch is sent one delivery after another, and a delivery whose claim
 	// ran out before its turn is refused and waits for another claim, so the
 	// batch is cut to what one lease can usually cover.
-	if maxSafeBatch := int((opts.LeaseTTL - opts.RequestTimeout) / opts.RequestTimeout); maxSafeBatch < 1 {
-		opts.BatchSize = 1
-	} else if opts.BatchSize > maxSafeBatch {
-		opts.BatchSize = maxSafeBatch
-	}
+	opts.BatchSize = max(1, min(opts.BatchSize, int((opts.LeaseTTL-opts.RequestTimeout)/opts.RequestTimeout)))
 	if opts.MaxAttempts <= 0 {
-		opts.MaxAttempts = defaultAlertDeliveryMaxAttempts
+		opts.MaxAttempts = defaults.MaxAttempts
 	}
-	if opts.RetryBaseDelay <= 0 {
-		opts.RetryBaseDelay = defaultAlertDeliveryRetryBaseDelay
-	}
-	if opts.MaxRetryDelay <= 0 {
-		opts.MaxRetryDelay = defaultAlertDeliveryMaxRetryDelay
+	if strings.TrimSpace(opts.WorkerID) == "" {
+		opts.WorkerID = defaultWorkerID("alert")
 	}
 	return &AlertDeliveryWorker{
 		webhookSender: newWebhookSender(opts),
 		store:         store,
 		logger:        logger,
 		opts:          opts,
-	}
+	}, nil
 }
 
 func (w *AlertDeliveryWorker) Run(ctx context.Context) {

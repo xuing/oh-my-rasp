@@ -487,7 +487,11 @@ func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 	slow, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(-time.Hour) })
 	fast, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(time.Hour) })
 	worker := func(store *Store, id string) *httpapi.AlertDeliveryWorker {
-		return httpapi.NewAlertDeliveryWorker(store, nil, httpapi.AlertDeliveryWorkerOptions{WorkerID: id, LeaseTTL: time.Minute, AllowPrivateTargets: true})
+		worker, err := httpapi.NewAlertDeliveryWorker(store, nil, httpapi.AlertDeliveryWorkerOptions{WorkerID: id, LeaseTTL: time.Minute, AllowPrivateTargets: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return worker
 	}
 
 	type outcome struct {

@@ -71,10 +71,9 @@ type webhookSender struct {
 	lookupIPAddr func(ctx context.Context, host string) ([]net.IPAddr, error)
 }
 
+// newWebhookSender builds the sender for options NewAlertDeliveryWorker
+// checked, or for alertDeliveryDefaults.
 func newWebhookSender(opts AlertDeliveryWorkerOptions) *webhookSender {
-	if opts.RequestTimeout <= 0 {
-		opts.RequestTimeout = 5 * time.Second
-	}
 	sender := &webhookSender{lookupIPAddr: net.DefaultResolver.LookupIPAddr}
 	baseDialer := &net.Dialer{
 		Timeout:   opts.RequestTimeout,
@@ -178,10 +177,10 @@ func requestFailure(origin string, err error) *webhookError {
 	return &webhookError{reason: "the request to " + origin + " failed"}
 }
 
-// WithAlertWebhook configures the transport that alert target tests use with
-// the delivery worker's options, so a test and a delivery behave alike.
-func (s *Server) WithAlertWebhook(opts AlertDeliveryWorkerOptions) *Server {
-	s.webhook = newWebhookSender(opts)
+// WithAlertWebhook makes alert target tests send through the worker's own
+// sender, so a test reaches exactly what a delivery would.
+func (s *Server) WithAlertWebhook(worker *AlertDeliveryWorker) *Server {
+	s.webhook = worker.webhookSender
 	return s
 }
 

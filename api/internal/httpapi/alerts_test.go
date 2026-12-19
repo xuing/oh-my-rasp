@@ -282,8 +282,8 @@ func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNoDelivery(t *testing.T
 		t.Fatal("the private target was reached")
 	}
 
-	server := NewServer(testMemoryStore(func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }), discardLogger()).
-		WithAlertWebhook(AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
+	store := testMemoryStore(func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) })
+	server := NewServer(store, discardLogger()).WithAlertWebhook(newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{AllowPrivateTargets: true}))
 	client := newTestClientWithServer(t, server)
 	token = client.login(t)
 	status, answer = client.call(t, http.MethodPost, "/api/v1/alert-rules/test", token, map[string]any{"target": webhook.URL + "/hook"})
@@ -362,8 +362,8 @@ func TestDeliveryErrorsNameTheTargetByOriginOnly(t *testing.T) {
 	}
 
 	store := control.NewMemoryStore(time.Now)
-	open := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{AllowPrivateTargets: true, RequestTimeout: 200 * time.Millisecond})
-	guarded := NewAlertDeliveryWorker(store, discardLogger(), AlertDeliveryWorkerOptions{})
+	open := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{AllowPrivateTargets: true, RequestTimeout: 200 * time.Millisecond})
+	guarded := newTestAlertWorker(t, store, AlertDeliveryWorkerOptions{})
 	guarded.lookupIPAddr = func(_ context.Context, name string) ([]net.IPAddr, error) {
 		if name == "metadata.example.test" {
 			return []net.IPAddr{{IP: net.ParseIP("169.254.169.254")}}, nil

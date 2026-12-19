@@ -236,7 +236,7 @@ func AlertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h AlertHarness) 
 				t.Fatal(err)
 			}
 			f.fire("high")
-			worker := httpapi.NewAlertDeliveryWorker(h.Store, nil, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true, MaxAttempts: 1})
+			worker := newWorker(t, h.Store, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true, MaxAttempts: 1})
 			done := make(chan error, 1)
 			go func() {
 				_, err := worker.ProcessOnce(ctx)
@@ -359,7 +359,7 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 	want := []string{f.delivery(rules["first"].ID).ID, f.delivery(rules["second"].ID).ID}
 
 	recorder := &claimRecorder{Store: h.Store}
-	worker := httpapi.NewAlertDeliveryWorker(recorder, nil, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
+	worker := newWorker(t, recorder, httpapi.AlertDeliveryWorkerOptions{AllowPrivateTargets: true})
 	type outcome struct {
 		processed int
 		err       error
@@ -397,6 +397,15 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 	if got := f.deliveries(control.AlertDeliveryQuery{ApplicationID: f.app.ID, Status: "cancelled"}); len(got) != 1 || got[0].AlertRuleName != "second" {
 		t.Fatalf("the second delivery is cancelled: %s", brief(got))
 	}
+}
+
+func newWorker(t *testing.T, store control.Store, opts httpapi.AlertDeliveryWorkerOptions) *httpapi.AlertDeliveryWorker {
+	t.Helper()
+	worker, err := httpapi.NewAlertDeliveryWorker(store, nil, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return worker
 }
 
 // claimRecorder is a store that records the deliveries of every claim, in

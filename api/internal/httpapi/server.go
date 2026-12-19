@@ -55,7 +55,7 @@ func NewServer(store control.Store, logger *slog.Logger) *Server {
 		now:             time.Now,
 		metricsCacheTTL: 10 * time.Second,
 		loginThrottle:   newLoginThrottle(defaultLoginMaxFailures, defaultLoginLockout),
-		webhook:         newWebhookSender(AlertDeliveryWorkerOptions{}),
+		webhook:         newWebhookSender(alertDeliveryDefaults),
 	}
 }
 
