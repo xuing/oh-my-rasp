@@ -1,5 +1,5 @@
-import type { AgentList } from "../src/api/gen/types.gen";
-import { zListAgentsResponse } from "../src/api/gen/zod.gen";
+import type { Agent, AgentList } from "../src/api/gen/types.gen";
+import { zAgent, zListAgentsResponse } from "../src/api/gen/zod.gen";
 import { contract, expect, refetchInBackground, t, test } from "./fixtures";
 
 test("the seeded host is listed online with its version and policy", async ({ page, seed }) => {
@@ -99,4 +99,18 @@ test("a removal confirmed for selected instances is withdrawn when a refresh dro
   await refetchInBackground(page);
   await expect(ghost.getByRole("checkbox")).not.toBeChecked();
   await expect(page.getByRole("button", { name: t.instances.delete, exact: true })).toHaveCount(0);
+});
+
+test("hook misses reported only as a count of suppressed ones still show", async ({ page, seed }) => {
+  // The contract makes both parts optional; this agent reports only the ones it did not list one by one.
+  await page.route(new RegExp(`/api/v1/agents/${seed.agent.id}$`), async (route) => {
+    const response = await route.fetch();
+    const agent = (await response.json()) as Agent;
+    const runtime_state = { ...agent.runtime_state, hook_misses_suppressed: 7 };
+    delete runtime_state.hook_misses_count;
+    await route.fulfill({ response, json: contract(zAgent, { ...agent, runtime_state }) });
+  });
+  await page.goto(`/apps/${seed.application.id}/instances?agent=${seed.agent.id}`);
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText(t.instances.hookMissesSuppressedOnly("7"))).toBeVisible();
 });

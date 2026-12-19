@@ -244,6 +244,7 @@ export const zh: Catalog = {
   },
   instances: {
     hookMissesWithSuppressed: (count, suppressed) => `${count}（另有 ${suppressed} 次未逐条上报）`,
+    hookMissesSuppressedOnly: (suppressed) => `${suppressed} 次（未逐条上报）`,
     rowName: (name, registered) => `${name}（${registered} 注册）`,
     description: "运行本应用探针的主机，以及各自执行的策略。",
     searchPlaceholder: "搜索主机名或别名",

@@ -243,6 +243,7 @@ export const en = {
   },
   instances: {
     hookMissesWithSuppressed: (count: string, suppressed: string) => `${count} (${suppressed} more not reported one by one)`,
+    hookMissesSuppressedOnly: (suppressed: string) => `${suppressed} not reported one by one`,
     rowName: (name: string, registered: string) => `${name}, registered ${registered}`,
     description: "Hosts running the agent for this application, and the policy each one enforces.",
     searchPlaceholder: "Search host name or alias",

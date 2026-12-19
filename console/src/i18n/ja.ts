@@ -244,6 +244,7 @@ export const ja: Catalog = {
   },
   instances: {
     hookMissesWithSuppressed: (count, suppressed) => `${count}（ほかに ${suppressed} 件は個別に報告されていません）`,
+    hookMissesSuppressedOnly: (suppressed) => `${suppressed} 件（個別には報告されていません）`,
     rowName: (name, registered) => `${name}（${registered} 登録）`,
     description: "このアプリケーションのエージェントが動いているホストと、それぞれが適用しているポリシー。",
     searchPlaceholder: "ホスト名またはエイリアスを検索",

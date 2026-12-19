@@ -5,7 +5,8 @@ import { errorMessage } from "@/api/errors";
 import { deleteAgentMutation, getAgentOptions, updateAgentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Agent } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
-import { useI18n } from "@/i18n";
+import { type Formatters, useI18n } from "@/i18n";
+import type { Catalog } from "@/i18n/catalog";
 import { scoped, useAppScope } from "@/shell/app-scope";
 import { Badge } from "@/ui/badge";
 import { Button, IconButton } from "@/ui/button";
@@ -58,7 +59,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
   const environment = app.environments.find((candidate) => candidate.id === agent.environment_id);
   const state = agent.runtime_state;
   const policy = agent.effective_policy;
-  const misses = state?.hook_misses_count;
+  const misses = hookMisses(t, fmt, state?.hook_misses_count, state?.hook_misses_suppressed);
   const policyNote = { drift: t.instances.driftNote, refused: t.instances.refusedNote, unassigned: t.instances.unassignedNote }[
     agent.policy_status as "drift" | "refused" | "unassigned"
   ];
@@ -137,16 +138,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             },
             ...(state?.mode ? [{ label: t.instances.mode, value: state.mode }] : []),
             ...(state?.outside_request ? [{ label: t.instances.outsideRequest, value: state.outside_request }] : []),
-            ...(misses !== undefined
-              ? [
-                  {
-                    label: t.instances.hookMisses,
-                    value: state?.hook_misses_suppressed
-                      ? t.instances.hookMissesWithSuppressed(fmt.number(misses), fmt.number(state.hook_misses_suppressed))
-                      : fmt.number(misses),
-                  },
-                ]
-              : []),
+            ...(misses ? [{ label: t.instances.hookMisses, value: misses }] : []),
           ]}
         />
       </section>
@@ -255,4 +247,10 @@ function Rename({ agent, close }: { agent: Agent; close: () => void }) {
       </form>
     </DialogContent>
   );
+}
+
+/** An agent reports hook misses in two optional parts, those listed one by one and those only counted; either can come alone. */
+function hookMisses(t: Catalog, fmt: Formatters, count: number | undefined, suppressed: number | undefined) {
+  if (count === undefined) return suppressed ? t.instances.hookMissesSuppressedOnly(fmt.number(suppressed)) : undefined;
+  return suppressed ? t.instances.hookMissesWithSuppressed(fmt.number(count), fmt.number(suppressed)) : fmt.number(count);
 }
