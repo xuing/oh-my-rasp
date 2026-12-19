@@ -62,13 +62,15 @@ func main() {
 		}
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	alertOptions := httpapi.AlertDeliveryWorkerOptions{
+		Interval:       envDuration("OHMYRASP_ALERT_DELIVERY_INTERVAL", 10*time.Second),
+		RequestTimeout: envDuration("OHMYRASP_ALERT_DELIVERY_TIMEOUT", 5*time.Second),
+		BatchSize:      envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50),
+		LeaseTTL:       envDuration("OHMYRASP_ALERT_DELIVERY_LEASE_TTL", 60*time.Second),
+	}
+	server.WithAlertWebhook(alertOptions)
 	if envBool("OHMYRASP_ALERT_DELIVERY_ENABLED", true) {
-		worker := httpapi.NewAlertDeliveryWorker(store, logger, httpapi.AlertDeliveryWorkerOptions{
-			Interval:       envDuration("OHMYRASP_ALERT_DELIVERY_INTERVAL", 10*time.Second),
-			RequestTimeout: envDuration("OHMYRASP_ALERT_DELIVERY_TIMEOUT", 5*time.Second),
-			BatchSize:      envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50),
-			LeaseTTL:       envDuration("OHMYRASP_ALERT_DELIVERY_LEASE_TTL", 60*time.Second),
-		})
+		worker := httpapi.NewAlertDeliveryWorker(store, logger, alertOptions)
 		go worker.Run(workerCtx)
 		logger.Info("alert delivery worker enabled")
 	}

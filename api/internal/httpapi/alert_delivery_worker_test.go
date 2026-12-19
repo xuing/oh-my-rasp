@@ -90,53 +90,15 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	}
 }
 
+// Rules saved before targets were validated can still hold one that is not a
+// web address; its deliveries fail at once, whatever the retry budget.
 func TestAlertDeliveryWorkerFailsUnsupportedTargets(t *testing.T) {
-	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	})
-	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
-		Name:      "Unsupported target",
-		Enabled:   true,
-		EventType: "attack",
-		Severity:  "medium",
-		Condition: "severity == medium",
-		Target:    "webhook://security-operations",
-	})
-	if err != nil {
-		t.Fatalf("create alert rule: %v", err)
-	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
-		Type:          "attack",
-		ApplicationID: "app_default",
-		EnvironmentID: "env_default",
-		AgentID:       "agt_live",
-		Severity:      "medium",
-		Message:       "monitored request",
-	}); err != nil {
-		t.Fatalf("ingest event: %v", err)
-	}
-
-	worker := NewAlertDeliveryWorker(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)), AlertDeliveryWorkerOptions{})
-	processed, err := worker.ProcessOnce(ctx)
-	if err != nil {
-		t.Fatalf("process alert deliveries: %v", err)
-	}
-	if processed != 1 {
-		t.Fatalf("expected one processed delivery, got %d", processed)
-	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
-	if err != nil {
-		t.Fatalf("list alert deliveries: %v", err)
-	}
-	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
-	if delivery.Status != "failed" || delivery.Attempts != 1 || delivery.LastError == "" || delivery.DeliveredAt != nil {
-		t.Fatalf("expected failed unsupported delivery, got %#v", delivery)
+	worker := NewAlertDeliveryWorker(control.NewMemoryStore(time.Now), discardLogger(), AlertDeliveryWorkerOptions{})
+	for _, target := range []string{"webhook://security-operations", "security-operations", "ftp://hooks.example.test/a"} {
+		status, lastError, deliveredAt, nextAttemptAt := worker.deliver(context.Background(), control.AlertDelivery{ID: "adl_1", Target: target})
+		if status != "failed" || lastError == "" || deliveredAt != nil || nextAttemptAt != nil {
+			t.Errorf("%q: expected an immediate failure with a reason, got %s %q %v %v", target, status, lastError, deliveredAt, nextAttemptAt)
+		}
 	}
 }
 
