@@ -193,7 +193,9 @@ func (r settingsRow) stored() control.StoredSettings {
 		fields.Allowlist.Entries = &entries
 	}
 	if r.decisionModel.Valid {
-		model := control.ReadDecisionModelFields([]byte(r.decisionModel.String))
+		// Every writer, the upgrade from the legacy settings included, stores a whole model.
+		model := control.DecisionModel{}
+		_ = json.Unmarshal([]byte(r.decisionModel.String), &model)
 		fields.DecisionModel = &model
 	}
 	stored.Revision = r.revision

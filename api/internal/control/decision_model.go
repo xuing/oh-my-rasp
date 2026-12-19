@@ -182,103 +182,32 @@ type DecisionModel struct {
 	URIExcludelist    []string `json:"uri_excludelist"`
 }
 
-// DecisionModelFields are the members of a decision model a scope stores. A
-// model written through the API sets all thirteen. A record from before the
-// settings were typed may set fewer, and agents receive exactly the members
-// set: the daemon reads the object as a patch over its own configuration, so
-// filling a missing member with a server default would change what it
-// enforces.
-type DecisionModelFields struct {
-	Enabled           *bool     `json:"enabled,omitempty"`
-	Provider          *string   `json:"provider,omitempty"`
-	Endpoint          *string   `json:"endpoint,omitempty"`
-	Model             *string   `json:"model,omitempty"`
-	BlockThreshold    *float64  `json:"block_threshold,omitempty"`
-	LogThreshold      *float64  `json:"log_threshold,omitempty"`
-	TimeoutMs         *int      `json:"timeout_ms,omitempty"`
-	FailMode          *string   `json:"fail_mode,omitempty"`
-	TriggerMode       *string   `json:"trigger_mode,omitempty"`
-	RequireSuspicious *bool     `json:"require_suspicious,omitempty"`
-	EnabledHooks      *[]string `json:"enabled_hooks,omitempty"`
-	URIAllowlist      *[]string `json:"uri_allowlist,omitempty"`
-	URIExcludelist    *[]string `json:"uri_excludelist,omitempty"`
+// decisionModelInput is a decision model as a request sends it, member by
+// member: a member that is missing or did not decode is nil.
+type decisionModelInput struct {
+	Enabled           *bool
+	Provider          *string
+	Endpoint          *string
+	Model             *string
+	BlockThreshold    *float64
+	LogThreshold      *float64
+	TimeoutMs         *int
+	FailMode          *string
+	TriggerMode       *string
+	RequireSuspicious *bool
+	EnabledHooks      *[]string
+	URIAllowlist      *[]string
+	URIExcludelist    *[]string
 }
 
-// wholeDecisionModel sets every member to the model's.
-func wholeDecisionModel(m DecisionModel) DecisionModelFields {
-	m = m.clone()
-	return DecisionModelFields{
-		Enabled: &m.Enabled, Provider: &m.Provider, Endpoint: &m.Endpoint, Model: &m.Model,
-		BlockThreshold: &m.BlockThreshold, LogThreshold: &m.LogThreshold, TimeoutMs: &m.TimeoutMs,
-		FailMode: &m.FailMode, TriggerMode: &m.TriggerMode, RequireSuspicious: &m.RequireSuspicious,
-		EnabledHooks: &m.EnabledHooks, URIAllowlist: &m.URIAllowlist, URIExcludelist: &m.URIExcludelist,
+// model is the decision model of an input every member of which decoded.
+func (f decisionModelInput) model() DecisionModel {
+	return DecisionModel{
+		Enabled: *f.Enabled, Provider: *f.Provider, Endpoint: *f.Endpoint, Model: *f.Model,
+		BlockThreshold: *f.BlockThreshold, LogThreshold: *f.LogThreshold, TimeoutMs: *f.TimeoutMs,
+		FailMode: *f.FailMode, TriggerMode: *f.TriggerMode, RequireSuspicious: *f.RequireSuspicious,
+		EnabledHooks: slices.Clone(*f.EnabledHooks), URIAllowlist: slices.Clone(*f.URIAllowlist), URIExcludelist: slices.Clone(*f.URIExcludelist),
 	}
-}
-
-// Over is the model the members set take the place of the base's.
-func (f DecisionModelFields) Over(base DecisionModel) DecisionModel {
-	base = base.clone()
-	if f.Enabled != nil {
-		base.Enabled = *f.Enabled
-	}
-	if f.Provider != nil {
-		base.Provider = *f.Provider
-	}
-	if f.Endpoint != nil {
-		base.Endpoint = *f.Endpoint
-	}
-	if f.Model != nil {
-		base.Model = *f.Model
-	}
-	if f.BlockThreshold != nil {
-		base.BlockThreshold = *f.BlockThreshold
-	}
-	if f.LogThreshold != nil {
-		base.LogThreshold = *f.LogThreshold
-	}
-	if f.TimeoutMs != nil {
-		base.TimeoutMs = *f.TimeoutMs
-	}
-	if f.FailMode != nil {
-		base.FailMode = *f.FailMode
-	}
-	if f.TriggerMode != nil {
-		base.TriggerMode = *f.TriggerMode
-	}
-	if f.RequireSuspicious != nil {
-		base.RequireSuspicious = *f.RequireSuspicious
-	}
-	if f.EnabledHooks != nil {
-		base.EnabledHooks = slices.Clone(*f.EnabledHooks)
-	}
-	if f.URIAllowlist != nil {
-		base.URIAllowlist = slices.Clone(*f.URIAllowlist)
-	}
-	if f.URIExcludelist != nil {
-		base.URIExcludelist = slices.Clone(*f.URIExcludelist)
-	}
-	return base
-}
-
-// clone copies the members; a nil receiver (no model stored) stays nil.
-func (f *DecisionModelFields) clone() *DecisionModelFields {
-	if f == nil {
-		return nil
-	}
-	out := DecisionModelFields{
-		Enabled: clonePointer(f.Enabled), Provider: clonePointer(f.Provider), Endpoint: clonePointer(f.Endpoint), Model: clonePointer(f.Model),
-		BlockThreshold: clonePointer(f.BlockThreshold), LogThreshold: clonePointer(f.LogThreshold), TimeoutMs: clonePointer(f.TimeoutMs),
-		FailMode: clonePointer(f.FailMode), TriggerMode: clonePointer(f.TriggerMode), RequireSuspicious: clonePointer(f.RequireSuspicious),
-	}
-	for _, list := range []struct{ from, to **[]string }{
-		{&f.EnabledHooks, &out.EnabledHooks}, {&f.URIAllowlist, &out.URIAllowlist}, {&f.URIExcludelist, &out.URIExcludelist},
-	} {
-		if *list.from != nil {
-			copied := slices.Clone(**list.from)
-			*list.to = &copied
-		}
-	}
-	return &out
 }
 
 // DefaultDecisionModel is where a scope that configures no decision model
@@ -307,15 +236,29 @@ func (m DecisionModel) clone() DecisionModel {
 	return m
 }
 
+func cloneDecisionModel(m *DecisionModel) *DecisionModel {
+	if m == nil {
+		return nil
+	}
+	copied := m.clone()
+	return &copied
+}
+
 func validateDecisionModel(m DecisionModel) fieldProblems {
-	return validateDecisionMembers(wholeDecisionModel(m))
+	m = m.clone()
+	return validateDecisionMembers(decisionModelInput{
+		Enabled: &m.Enabled, Provider: &m.Provider, Endpoint: &m.Endpoint, Model: &m.Model,
+		BlockThreshold: &m.BlockThreshold, LogThreshold: &m.LogThreshold, TimeoutMs: &m.TimeoutMs,
+		FailMode: &m.FailMode, TriggerMode: &m.TriggerMode, RequireSuspicious: &m.RequireSuspicious,
+		EnabledHooks: &m.EnabledHooks, URIAllowlist: &m.URIAllowlist, URIExcludelist: &m.URIExcludelist,
+	})
 }
 
 // validateDecisionMembers checks each member that is set, on its own, and the
 // rules that tie members together only when every member they need is set and
 // valid: a log threshold above the block threshold, an enabled model without
 // an endpoint. Lengths are of the values as sent, before any trimming.
-func validateDecisionMembers(f DecisionModelFields) fieldProblems {
+func validateDecisionMembers(f decisionModelInput) fieldProblems {
 	var problems fieldProblems
 	at := func(member string) string { return "/decision_model/" + member }
 	if f.Provider != nil && !slices.Contains(decisionModelProviders, *f.Provider) {
@@ -445,7 +388,7 @@ func parseDecisionModelInput(raw json.RawMessage) (DecisionModel, fieldProblems)
 			problems.add(at("api_key"), FieldNotAllowed, "must be configured on each host daemon (OHMYRASP_DECISION_MODEL_API_KEY), never here")
 		}
 	}
-	var f DecisionModelFields
+	var f decisionModelInput
 	f.Enabled = decodeMember[bool](members, "enabled", "true or false", &problems)
 	f.Provider = decodeMember[string](members, "provider", "a string", &problems)
 	f.Endpoint = decodeMember[string](members, "endpoint", "a string", &problems)
@@ -463,7 +406,7 @@ func parseDecisionModelInput(raw json.RawMessage) (DecisionModel, fieldProblems)
 	if len(problems) > 0 {
 		return DecisionModel{}, problems
 	}
-	m := f.Over(DecisionModel{})
+	m := f.model()
 	m.Endpoint = canonicalEndpoint(m.Endpoint)
 	m.Model = strings.TrimSpace(m.Model)
 	slices.Sort(m.EnabledHooks)
@@ -509,37 +452,4 @@ func normalizePatterns(patterns []string) []string {
 		}
 	}
 	return out
-}
-
-// ReadDecisionModelFields reads a stored decision model, member by member: a
-// member that is missing, null or of the wrong type is not set. Every writer
-// stores well-typed members, so this only decides what a hand-edited row means.
-func ReadDecisionModelFields(raw []byte) DecisionModelFields {
-	var members map[string]json.RawMessage
-	if json.Unmarshal(raw, &members) != nil {
-		return DecisionModelFields{}
-	}
-	return DecisionModelFields{
-		Enabled:           readMember[bool](members, "enabled"),
-		Provider:          readMember[string](members, "provider"),
-		Endpoint:          readMember[string](members, "endpoint"),
-		Model:             readMember[string](members, "model"),
-		BlockThreshold:    readMember[float64](members, "block_threshold"),
-		LogThreshold:      readMember[float64](members, "log_threshold"),
-		TimeoutMs:         readMember[int](members, "timeout_ms"),
-		FailMode:          readMember[string](members, "fail_mode"),
-		TriggerMode:       readMember[string](members, "trigger_mode"),
-		RequireSuspicious: readMember[bool](members, "require_suspicious"),
-		EnabledHooks:      readMember[[]string](members, "enabled_hooks"),
-		URIAllowlist:      readMember[[]string](members, "uri_allowlist"),
-		URIExcludelist:    readMember[[]string](members, "uri_excludelist"),
-	}
-}
-
-func readMember[T any](members map[string]json.RawMessage, name string) *T {
-	var value *T
-	if json.Unmarshal(members[name], &value) != nil {
-		return nil
-	}
-	return value
 }

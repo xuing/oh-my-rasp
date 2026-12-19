@@ -46,7 +46,7 @@ type Allowlist struct {
 type SettingsFields struct {
 	Hardening     HardeningFields
 	Allowlist     AllowlistFields
-	DecisionModel *DecisionModelFields
+	DecisionModel *DecisionModel
 }
 
 type HardeningFields struct {
@@ -97,9 +97,9 @@ type ScopeSettings struct {
 	UpdatedBy *SettingsEditor
 	UpdatedAt time.Time
 
-	// agentModel is the decision model members agents receive: those of the
-	// scope whose model is in effect, nil when none is.
-	agentModel *DecisionModelFields
+	// agentModel is the decision model agents receive: the one in effect, nil
+	// when no scope configures one.
+	agentModel *DecisionModel
 }
 
 // EffectiveSettings are the settings in effect at a scope. DecisionModel is
@@ -127,7 +127,7 @@ type SettingsSources struct {
 type ApplicationConfig struct {
 	Allowlist     Allowlist            `json:"allowlist"`
 	Hardening     Hardening            `json:"hardening"`
-	DecisionModel *DecisionModelFields `json:"decision_model,omitempty"`
+	DecisionModel *DecisionModel `json:"decision_model,omitempty"`
 }
 
 func DefaultHardening() Hardening {
@@ -158,10 +158,9 @@ func ResolveSettings(scope SettingsScope, application StoredSettings, environmen
 	effective.Hardening.OutsideRequest, sources.OutsideRequest = layered(defaults.OutsideRequest, app.Hardening.OutsideRequest, env.Hardening.OutsideRequest)
 	effective.Allowlist.Enabled, sources.AllowlistEnabled = layered(false, app.Allowlist.Enabled, env.Allowlist.Enabled)
 	effective.Allowlist.Entries, sources.AllowlistEntries = layered([]string{}, app.Allowlist.Entries, env.Allowlist.Entries)
-	model, source := layered(DecisionModelFields{}, app.DecisionModel, env.DecisionModel)
-	effective.DecisionModel, sources.DecisionModel = model.Over(DefaultDecisionModel()), source
-	if source != SourceDefault {
-		view.agentModel = model.clone()
+	effective.DecisionModel, sources.DecisionModel = layered(DefaultDecisionModel(), app.DecisionModel, env.DecisionModel)
+	if sources.DecisionModel != SourceDefault {
+		view.agentModel = cloneDecisionModel(&effective.DecisionModel)
 	}
 	view.Scope = scope
 	view.Effective = view.Effective.clone()
@@ -184,7 +183,7 @@ func layered[T any](fallback T, application *T, environment *T) (T, SettingSourc
 
 // AgentConfig is the configuration agents of this scope receive.
 func (v ScopeSettings) AgentConfig() ApplicationConfig {
-	return ApplicationConfig{Allowlist: v.Effective.Allowlist, Hardening: v.Effective.Hardening, DecisionModel: v.agentModel.clone()}
+	return ApplicationConfig{Allowlist: v.Effective.Allowlist, Hardening: v.Effective.Hardening, DecisionModel: cloneDecisionModel(v.agentModel)}
 }
 
 func (f SettingsFields) clone() SettingsFields {
@@ -200,7 +199,7 @@ func (f SettingsFields) clone() SettingsFields {
 		entries := slices.Clone(*f.Allowlist.Entries)
 		out.Allowlist.Entries = &entries
 	}
-	out.DecisionModel = f.DecisionModel.clone()
+	out.DecisionModel = cloneDecisionModel(f.DecisionModel)
 	return out
 }
 

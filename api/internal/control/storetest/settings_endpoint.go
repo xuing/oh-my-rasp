@@ -43,10 +43,10 @@ func SettingsEndpointIsCanonical(t *testing.T, store control.Store, actorID stri
 	const canonical = "https://Scorer.Example.com/v1/Score"
 	stored := func(settings control.ScopeSettings) string {
 		t.Helper()
-		if settings.Own.DecisionModel == nil || settings.Own.DecisionModel.Endpoint == nil {
-			t.Fatalf("no endpoint stored: %+v", settings.Own)
+		if settings.Own.DecisionModel == nil {
+			t.Fatalf("no decision model stored: %+v", settings.Own)
 		}
-		return *settings.Own.DecisionModel.Endpoint
+		return settings.Own.DecisionModel.Endpoint
 	}
 	if got := stored(first); got != canonical {
 		t.Fatalf("expected the stored endpoint %q, got %q", canonical, got)
@@ -62,7 +62,7 @@ func SettingsEndpointIsCanonical(t *testing.T, store control.Store, actorID stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.DecisionModel == nil || config.DecisionModel.Endpoint == nil || *config.DecisionModel.Endpoint != canonical {
+	if config.DecisionModel == nil || config.DecisionModel.Endpoint != canonical {
 		t.Fatalf("expected agents to receive %q, got %+v", canonical, config.DecisionModel)
 	}
 

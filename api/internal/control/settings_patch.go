@@ -38,7 +38,7 @@ var settingFields = []settingField{
 	field("hardening.outside_request", func(f *SettingsFields) **string { return &f.Hardening.OutsideRequest }),
 	field("allowlist.enabled", func(f *SettingsFields) **bool { return &f.Allowlist.Enabled }),
 	field("allowlist.entries", func(f *SettingsFields) **[]string { return &f.Allowlist.Entries }),
-	field("decision_model", func(f *SettingsFields) **DecisionModelFields { return &f.DecisionModel }),
+	field("decision_model", func(f *SettingsFields) **DecisionModel { return &f.DecisionModel }),
 }
 
 // Names lists the fields set, in contract order.
@@ -97,8 +97,7 @@ func PrepareSettingsPatch(patch SettingsPatch) (SettingsChange, error) {
 	if patch.DecisionModel != nil {
 		model, modelProblems := parseDecisionModelInput(patch.DecisionModel)
 		problems = append(problems, modelProblems...)
-		whole := wholeDecisionModel(model)
-		change.set.DecisionModel = &whole
+		change.set.DecisionModel = &model
 	}
 	change.set = change.set.clone()
 	named := map[string]bool{}
@@ -189,7 +188,7 @@ func validateSettingsFields(f SettingsFields) fieldProblems {
 		problems = append(problems, validatePatterns("/allowlist/entries", *entries, MaxAllowlistEntries, MaxAllowlistBytes, true)...)
 	}
 	if f.DecisionModel != nil {
-		problems = append(problems, validateDecisionModel(f.DecisionModel.Over(DefaultDecisionModel()))...)
+		problems = append(problems, validateDecisionModel(*f.DecisionModel)...)
 	}
 	return problems
 }
