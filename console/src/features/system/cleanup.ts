@@ -12,10 +12,30 @@ export type CleanupChoice = {
   classes: readonly CleanupClass[];
 };
 
-/** The request for a choice. Classes go in a fixed order, so the same choice always makes the same request. */
-export function cleanupRequest(choice: CleanupChoice, dryRun: boolean): CleanupRequest {
+/**
+ * The instant a calendar day ("YYYY-MM-DD") begins in the reader's time zone, or undefined when the text is not a real
+ * day or the day has not begun yet (nothing recorded so far is older than a future day, so it would only mislead).
+ */
+export function cutoffInstant(day: string, now: Date): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return undefined;
+  const [year, month, date] = match.slice(1).map(Number) as [number, number, number];
+  const midnight = new Date(0);
+  midnight.setFullYear(year, month - 1, date);
+  midnight.setHours(0, 0, 0, 0);
+  if (midnight.getFullYear() !== year || midnight.getMonth() !== month - 1 || midnight.getDate() !== date || midnight > now) return undefined;
+  return midnight.toISOString();
+}
+
+/**
+ * The request for a choice, or undefined while the choice cannot make one (no real day up to today, no class, or no
+ * application for an application scope). Classes go in a fixed order, so the same choice always makes the same request.
+ */
+export function cleanupRequest(choice: CleanupChoice, dryRun: boolean, now: Date): CleanupRequest | undefined {
+  const before = cutoffInstant(choice.before, now);
+  if (before === undefined || choice.classes.length === 0 || (choice.scope === "application" && !choice.applicationId)) return undefined;
   return {
-    before: new Date(`${choice.before}T00:00:00`).toISOString(),
+    before,
     scope: choice.scope,
     application_id: choice.scope === "application" ? choice.applicationId : undefined,
     classes: cleanupClasses.filter((name) => choice.classes.includes(name)),
@@ -25,10 +45,10 @@ export function cleanupRequest(choice: CleanupChoice, dryRun: boolean): CleanupR
 }
 
 /** Deleting is offered only for exactly the request that was previewed: the key is that request. */
-export const previewKey = (choice: CleanupChoice) => JSON.stringify(cleanupRequest(choice, true));
-
-export const complete = (choice: CleanupChoice) =>
-  choice.before !== "" && choice.classes.length > 0 && (choice.scope === "organization" || Boolean(choice.applicationId));
+export function previewKey(choice: CleanupChoice, now: Date): string | undefined {
+  const request = cleanupRequest(choice, true, now);
+  return request && JSON.stringify(request);
+}
 
 export const totalRows = (counts: CleanupCounts) =>
   counts.events + counts.dependencies + counts.baseline_findings + counts.alert_deliveries + counts.cascaded_alert_deliveries;

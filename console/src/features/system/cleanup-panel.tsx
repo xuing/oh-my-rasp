@@ -16,7 +16,7 @@ import { Select } from "@/ui/select";
 import { Notice } from "@/ui/states";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
-import { type CleanupChoice, cleanupClasses, cleanupRequest, complete, confirmationPhrase, daysBefore, previewKey, totalRows } from "./cleanup";
+import { type CleanupChoice, cleanupClasses, cleanupRequest, confirmationPhrase, cutoffInstant, daysBefore, previewKey, totalRows } from "./cleanup";
 
 /** Every list that shows data a cleanup can delete. */
 
@@ -34,12 +34,19 @@ export function CleanupPanel() {
   const run = useAction(cleanupOperationalDataMutation(), "inline");
   const change = (patch: Partial<CleanupChoice>) => setChoice((previous) => ({ ...previous, ...patch }));
 
-  const key = previewKey(choice);
-  const current = result?.key === key ? result.report : undefined;
+  const now = new Date();
+  const key = previewKey(choice, now);
+  const current = key !== undefined && result?.key === key ? result.report : undefined;
   const stale = result !== null && result.key !== key && result.report.dry_run;
-  const preview = () => run.mutate({ body: cleanupRequest(choice, true) }, { onSuccess: (report) => setResult({ key, report }) });
+  const badDay = choice.before !== "" && cutoffInstant(choice.before, now) === undefined;
+  const preview = () => {
+    const body = cleanupRequest(choice, true, now);
+    if (body && key) run.mutate({ body }, { onSuccess: (report) => setResult({ key, report }) });
+  };
   const apply = async () => {
-    const report = await run.mutateAsync({ body: cleanupRequest(choice, false) });
+    const body = cleanupRequest(choice, false, new Date());
+    if (!body || !key) return;
+    const report = await run.mutateAsync({ body });
     setResult({ key, report });
     toast.success(t.system.deletedToast);
   };
@@ -48,13 +55,13 @@ export function CleanupPanel() {
     <Panel title={t.system.cleanup} description={t.system.cleanupHint}>
       <div className="grid gap-5">
         <div className="grid gap-4 sm:grid-cols-[auto_1fr]">
-          <Field label={t.system.cutoff}>
+          <Field label={t.system.cutoff} error={badDay ? t.system.cutoffInvalid : undefined}>
             {(props) => (
               <Input
                 {...props}
                 type="date"
                 value={choice.before}
-                max={daysBefore(new Date(), 0)}
+                max={daysBefore(now, 0)}
                 onChange={(event) => change({ before: event.target.value })}
                 className="sm:w-44"
               />
@@ -103,7 +110,7 @@ export function CleanupPanel() {
         {current ? <CleanupResult report={current} /> : null}
         {run.isError && !confirming ? <Notice tone="danger">{errorMessage(run.error, t)}</Notice> : null}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button onClick={preview} disabled={!complete(choice)} pending={run.isPending && !confirming}>
+          <Button onClick={preview} disabled={key === undefined} pending={run.isPending && !confirming}>
             <Eye />
             {t.system.preview}
           </Button>
