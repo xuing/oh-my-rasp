@@ -804,13 +804,16 @@ func TestEveryBrokenMemberIsReportedOnce(t *testing.T) {
 	}
 }
 
-// A body is read only as the JSON it is declared to be, on every operation
-// that declares one, all 41: one declared otherwise, or not at all, is
-// refused 415 before a byte of it is read, after the caller is
-// authenticated; application/json with no charset or charset utf-8, in
-// any case, is read, and a request without a body is answered as missing
-// one, not as undeclared.
-func TestEveryBodyMustBeDeclaredJSON(t *testing.T) {
+// A body is read only when its request is unambiguous, on every operation
+// that declares one, all 41, and only after the caller is authenticated:
+// declared JSON once (one declared otherwise, twice or not at all is
+// refused 415 before a byte of it is read; application/json with no
+// charset or charset utf-8, in any case, is read), and, on an agent
+// operation, each credential header given once (one given twice is refused
+// as the binder refuses a repeated parameter, before the body is read,
+// unless its first value does not authenticate). A request without a body
+// is answered as missing one, not as undeclared.
+func TestABodyIsReadOnlyWhenItsRequestIsUnambiguous(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
 	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "declared")
@@ -836,34 +839,61 @@ func TestEveryBodyMustBeDeclaredJSON(t *testing.T) {
 			if op.principal != principalAgent {
 				headers = authHeaders(token)
 			}
-			send := func(contentType string, credentials map[string]string) (*httptest.ResponseRecorder, int) {
-				body := &spaces{size: 64}
-				request := httptest.NewRequest(method, target, body)
-				if contentType != "" {
-					request.Header.Set("Content-Type", contentType)
+			with := func(credentials map[string]string, contentTypes ...string) http.Header {
+				header := http.Header{}
+				for _, contentType := range contentTypes {
+					header.Add("Content-Type", contentType)
 				}
 				for key, value := range credentials {
-					request.Header.Set(key, value)
+					header.Set(key, value)
 				}
+				return header
+			}
+			send := func(header http.Header) (*httptest.ResponseRecorder, int) {
+				body := &spaces{size: 64}
+				request := httptest.NewRequest(method, target, body)
+				request.Header = header
 				rec := httptest.NewRecorder()
 				client.handler.ServeHTTP(rec, request)
 				return rec, body.read
 			}
-			for _, contentType := range []string{"", "text/plain", "application/x-www-form-urlencoded", "application/json; charset=latin1", "application/jsonx"} {
-				rec, read := send(contentType, headers)
+			for _, contentTypes := range [][]string{
+				nil, {"text/plain"}, {"application/x-www-form-urlencoded"}, {"application/json; charset=latin1"}, {"application/jsonx"},
+				{"application/json-patch+json"}, {"application/json", "text/plain"}, {"application/json", "application/json"},
+			} {
+				rec, read := send(with(headers, contentTypes...))
 				var answer map[string]any
 				if err := json.Unmarshal(rec.Body.Bytes(), &answer); rec.Code != http.StatusUnsupportedMediaType || err != nil || !reflect.DeepEqual(answer, unsupported) || read != 0 {
-					t.Errorf("%s with %q: expected 415 %v before reading, got %d after reading %d bytes: %s", contract.operation, contentType, unsupported, rec.Code, read, rec.Body.String())
+					t.Errorf("%s with %q: expected 415 %v before reading, got %d after reading %d bytes: %s", contract.operation, contentTypes, unsupported, rec.Code, read, rec.Body.String())
 				}
 			}
-			for _, contentType := range []string{"application/json", "Application/JSON; charset=UTF-8"} {
-				if rec, read := send(contentType, headers); rec.Code == http.StatusUnsupportedMediaType || read == 0 {
+			for _, contentType := range []string{"application/json", "Application/JSON; charset=UTF-8", `application/json; charset="utf-8"`} {
+				if rec, read := send(with(headers, contentType)); rec.Code == http.StatusUnsupportedMediaType || read == 0 {
 					t.Errorf("%s with %q: expected the body read, got %d after reading %d bytes: %s", contract.operation, contentType, rec.Code, read, rec.Body.String())
 				}
 			}
 			if op.principal != principalPublic {
-				if rec, read := send("text/plain", nil); rec.Code != http.StatusUnauthorized || read != 0 {
+				if rec, read := send(with(nil, "text/plain")); rec.Code != http.StatusUnauthorized || read != 0 {
 					t.Errorf("%s without credentials: expected 401 before the declaration is checked, got %d after reading %d bytes", contract.operation, rec.Code, read)
+				}
+			}
+			if op.principal == principalAgent {
+				for _, name := range []string{"X-OhMyRasp-App-ID", "X-OhMyRasp-App-Secret"} {
+					header := with(headers, "application/json")
+					header.Add(name, header.Get(name))
+					rec, read := send(header)
+					want := map[string]any{"error": "invalid_request", "message": name + " must be given once.",
+						"fields": []any{map[string]any{"path": "/" + name, "code": "invalid", "message": "must be given once"}}}
+					var answer map[string]any
+					if err := json.Unmarshal(rec.Body.Bytes(), &answer); rec.Code != http.StatusBadRequest || err != nil || !reflect.DeepEqual(answer, want) || read != 0 {
+						t.Errorf("%s with %s given twice: expected 400 %v before reading, got %d after reading %d bytes: %s", contract.operation, name, want, rec.Code, read, rec.Body.String())
+					}
+				}
+				header := with(map[string]string{"X-OhMyRasp-App-Secret": "dev-app-secret"}, "application/json")
+				header.Add("X-OhMyRasp-App-ID", "app_unknown")
+				header.Add("X-OhMyRasp-App-ID", "app_default")
+				if rec, read := send(header); rec.Code != http.StatusUnauthorized || read != 0 {
+					t.Errorf("%s with its first application id unknown and a second: expected 401 before reading, got %d after reading %d bytes", contract.operation, rec.Code, read)
 				}
 			}
 		}

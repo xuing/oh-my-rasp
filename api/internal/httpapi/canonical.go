@@ -149,12 +149,16 @@ var errBodiesBusy = errors.New("the server is holding as many request bodies as 
 // canonicalInputs makes the rest of a request canonical once, after its
 // caller is authenticated, so every later reader sees the same request. A
 // path parameter no store can hold (control.StorableText) names nothing:
-// 404. A body is read only when the operation declares one, within its
-// budget, as exactly one JSON document, which then replaces it. Console
-// requests are then validated against the operation's contract; agent
-// requests keep their frozen contract and are not. Every member that fails
-// is reported, whichever check it fails (fieldReport); only a body that is
-// not one JSON document, or is over its budget, is refused at once.
+// 404. The query becomes the declared values the edge read
+// (canonicalQuery), and a declared header must be given once; a request
+// these refuse is answered before its body is admitted or read. A body is
+// read only when the operation declares one, with room for it among the
+// bodies held (holdBody), within its budget, as exactly one JSON document,
+// which then replaces it. Console requests are then validated against the
+// operation's contract; agent requests keep their frozen contract and are
+// not. Every member that fails is reported, whichever check it fails
+// (fieldReport); only a body that is not one JSON document, or is over its
+// budget, is refused at once.
 func (s *Server) canonicalInputs(contract routeContract, budget bodyBudget, validate bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +168,13 @@ func (s *Server) canonicalInputs(contract routeContract, budget bodyBudget, vali
 			}
 			report := newFieldReport()
 			r, query := canonicalQuery(r, contract.parameters, report)
+			// A declared header is a scalar, given once, as the binder
+			// requires; the caller has authenticated with its first value.
+			for _, parameter := range contract.parameters {
+				if name := parameter.Value.Name; parameter.Value.In == openapi3.ParameterInHeader && len(r.Header.Values(name)) > 1 {
+					report.add(checkDocument, pointerText(parameterPointer(name)), control.FieldInvalid, "must be given once")
+				}
+			}
 			serve := func() {
 				r, err := canonicalBody(w, r, contract, budget, validate, report)
 				if err != nil {
@@ -184,6 +195,12 @@ func (s *Server) canonicalInputs(contract routeContract, budget bodyBudget, vali
 			}
 			if contract.body == nil {
 				serve()
+				return
+			}
+			// A request its parameters refuse is answered before its body
+			// is admitted or read, as the binder answers them.
+			if err := report.err(); err != nil {
+				s.writeError(w, err)
 				return
 			}
 			if err := s.holdBody(r, budget, serve); err != nil {
@@ -526,9 +543,10 @@ func requestDocument(r *http.Request) any {
 // and within its budget waits for room, as one of at most maxBodyWaiters,
 // for at most bodyAdmissionWait.
 func (s *Server) holdBody(r *http.Request, budget bodyBudget, serve func()) error {
-	// A body is read only as the JSON it is declared to be; a request
-	// without one (no length declared, or none) needs no declaration.
-	if r.ContentLength != 0 && !declaresJSON(r.Header.Get("Content-Type")) {
+	// A body is read only as the JSON it is declared to be, declared once;
+	// a request without one (no length declared, or none) needs no
+	// declaration.
+	if declared := r.Header.Values("Content-Type"); r.ContentLength != 0 && (len(declared) != 1 || !declaresJSON(declared[0])) {
 		return errNotJSONMediaType
 	}
 	if r.ContentLength > budget.bytes {
