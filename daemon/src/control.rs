@@ -561,8 +561,8 @@ impl Controller {
     ///
     /// `before_write` is called with the policy text the document will hold (after the decision
     /// broker has stripped what must not reach the file), once the write is certain to be
-    /// attempted and before the file is replaced; or, when the file already holds that document,
-    /// before anything acts on it. An error from it stops the write and is returned. This is
+    /// attempted and before the file is replaced; or, when the file already holds that document
+    /// and the agents read it, before anything acts on it. An error from it stops the write and is returned. This is
     /// where the caller records what it is about to install, so that a crash right after the
     /// replacement leaves a record to recover from, and nothing is installed unrecorded.
     pub fn set_policy_assigned_with(
@@ -595,7 +595,9 @@ impl Controller {
         let dm_unchanged = next_dm
             .as_ref()
             .is_none_or(|dm| guard.decision_model == *dm);
-        if guard.policy == policy && dm_unchanged {
+        // The document is already the one wanted, but only a file the agents read holds it for
+        // them: one they ignore is replaced first, or the change refused.
+        if guard.policy == policy && dm_unchanged && self.agents_read_file() {
             before_write(policy.as_deref())?;
             if let Some(p) = pending {
                 p.commit();
@@ -625,6 +627,12 @@ impl Controller {
             p.commit();
         }
         written.map(|()| true)
+    }
+
+    /// Whether the agents read the control file on disk: it is there, and no larger than they
+    /// read.
+    fn agents_read_file(&self) -> bool {
+        std::fs::metadata(&self.path).is_ok_and(|meta| meta.len() <= MAX_CONTROL_BYTES as u64)
     }
 
     /// Whether a policy the cloud asks for is refused.

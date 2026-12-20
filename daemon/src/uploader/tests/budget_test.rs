@@ -151,6 +151,7 @@ async fn a_policy_served_at_the_budget_installs_on_the_reference_host_and_surviv
         let addr = mock_batch_control_plane(mock.clone()).await;
         let dir = tempfile::tempdir().unwrap();
         let (path, controller) = crate::contract_tests::reference_host(dir.path());
+        let host_projection = serde_json::to_value(controller.snapshot().decision_model).unwrap();
         let controller = Arc::new(controller);
         let broker = crate::decision::DecisionBroker::disabled();
         broker.set_bound_addr("127.0.0.1:9".parse().unwrap());
@@ -173,17 +174,25 @@ async fn a_policy_served_at_the_budget_installs_on_the_reference_host_and_surviv
             "{origin}: the control file is {} bytes",
             written.len()
         );
-        let served_model =
-            serde_json::from_str::<Value>(&served).unwrap()["config"]["decision_model"].clone();
+        // The whole projection the served document makes for the agents, threshold and
+        // timeout included: the reference host's own differ, so one kept is told apart.
+        let expected = {
+            let broker = crate::decision::DecisionBroker::disabled();
+            broker.set_bound_addr("127.0.0.1:9".parse().unwrap());
+            serde_json::to_value(
+                broker
+                    .prepare_cloud_policy(Some(served.clone()))
+                    .agent_control(),
+            )
+            .unwrap()
+        };
         let projection =
             serde_json::from_slice::<Value>(&written).unwrap()["decision_model"].clone();
-        assert_eq!(projection["enabled"], served_model["enabled"], "{origin}");
-        if served_model["enabled"] == true {
-            assert_eq!(
-                projection["enabled_hooks"], served_model["enabled_hooks"],
-                "{origin}"
-            );
-        }
+        assert_ne!(
+            host_projection, expected,
+            "{origin}: the host's own would pass unseen"
+        );
+        assert_eq!(projection, expected, "{origin}");
 
         drop(controller);
         let restarted = Controller::load_or_init(&path, Mode::Monitor).unwrap();
@@ -191,6 +200,11 @@ async fn a_policy_served_at_the_budget_installs_on_the_reference_host_and_surviv
             restarted.snapshot().policy.as_deref(),
             Some(served.as_str()),
             "{origin}"
+        );
+        assert_eq!(
+            serde_json::to_value(&restarted.snapshot().decision_model).unwrap(),
+            expected,
+            "{origin}: after a restart"
         );
         let cfg = CloudConfig {
             enabled: true,
