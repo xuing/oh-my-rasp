@@ -1,7 +1,7 @@
 import { createClient, createConfig } from "../src/api/gen/client";
-import { login } from "../src/api/gen/sdk.gen";
+import { createUser, deleteUser, login, updateUser } from "../src/api/gen/sdk.gen";
 import { baseURL } from "./env";
-import { expect, t, test } from "./fixtures";
+import { expect, refetchInBackground, t, test } from "./fixtures";
 
 test("a user is added, reset, disabled, enabled and deleted", async ({ page, seed }) => {
   const name = `${seed.tag} operator`;
@@ -128,4 +128,34 @@ test("a refusal about a control the form is not showing is said at the form leve
   await form.getByRole("radio", { name: t.users.accessModes.all }).check();
   await form.getByRole("button", { name: t.users.addUser }).click();
   await expect(form.getByText(t.errors.invalidFields(1))).toBeVisible();
+});
+
+test("an open user stays open with its draft when it leaves the filtered list, and reads as not found once deleted", async ({ page, seed, api: client }) => {
+  const { data: user } = await createUser({
+    client,
+    throwOnError: true,
+    body: {
+      name: `${seed.tag} filtered`,
+      email: `${seed.tag}-filtered@example.com`,
+      password: `${seed.tag}-password`,
+      roles: ["viewer"],
+      access: { mode: "all", application_ids: [] },
+    },
+  });
+  await page.clock.install();
+  await page.goto(`/admin/users?status=active&user=${user.id}`);
+  const sheet = page.getByRole("dialog", { name: user.name });
+  const name = sheet.getByLabel(t.users.nameLabel, { exact: true });
+  await name.fill(`${user.name} draft`);
+
+  // Disabled elsewhere: the list shows active users, so the row goes, and the sheet keeps the draft.
+  await updateUser({ client, throwOnError: true, path: { userID: user.id }, body: { disabled: true, expected_revision: user.revision } });
+  await refetchInBackground(page);
+  await expect(page.getByRole("row", { name: new RegExp(user.email) })).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await expect(name).toHaveValue(`${user.name} draft`);
+
+  await deleteUser({ client, throwOnError: true, path: { userID: user.id } });
+  await refetchInBackground(page);
+  await expect(page.getByRole("dialog").getByText(t.errors.notFound)).toBeVisible();
 });

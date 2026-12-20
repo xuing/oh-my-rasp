@@ -17,7 +17,7 @@ import { RelativeTime } from "@/ui/time";
 import { Truncate } from "@/ui/text";
 import { primaryRole, roles } from "./roles";
 import type { UsersSearch } from "./search";
-import { UserSheet } from "./user-sheet";
+import { UserSheet, type UserSheetSubject } from "./user-sheet";
 
 const route = getRouteApi("/_app/admin/users");
 const anyRole = "*";
@@ -30,8 +30,8 @@ export function UsersPage() {
   const setSearch = (patch: Partial<UsersSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const users = useQuery({ ...listUsersOptions({ query: { q: search.q, role: search.role, status: search.status } }), placeholderData: keepPreviousData });
   const filtered = Boolean(search.q || search.role || search.status);
-  const selected = users.data?.items.find((user) => user.id === search.user);
-  const creating = search.create === true && can("users:manage");
+  const subject: UserSheetSubject | null =
+    search.create === true && can("users:manage") ? { kind: "new" } : search.user ? { kind: "user", id: search.user } : null;
 
   const columns: Column<User>[] = [
     {
@@ -137,12 +137,7 @@ export function UsersPage() {
           empty={<EmptyState icon={Users} title={filtered ? t.users.filteredTitle : t.users.addUser} />}
         />
       )}
-      <UserSheet
-        open={Boolean(creating || selected)}
-        user={creating ? undefined : selected}
-        fetchedAt={users.dataUpdatedAt}
-        onClose={() => setSearch({ user: undefined, create: undefined })}
-      />
+      <UserSheet subject={subject} onClose={() => setSearch({ user: undefined, create: undefined })} />
     </Page>
   );
 }

@@ -1,10 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { KeyRound, Trash2, UserCheck, UserX } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { KeyRound, SearchX, Trash2, UserCheck, UserX } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { type Control, Controller, useWatch } from "react-hook-form";
 import { z } from "zod";
-import { errorMessage } from "@/api/errors";
-import { createUserMutation, deleteUserMutation, updateUserMutation } from "@/api/gen/@tanstack/react-query.gen";
+import { errorMessage, isApiError } from "@/api/errors";
+import { createUserMutation, deleteUserMutation, getUserOptions, updateUserMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Role, User, UserPatch } from "@/api/gen/types.gen";
 import { zRole } from "@/api/gen/zod.gen";
 import { useApplications, useMe } from "@/api/me";
@@ -22,7 +23,7 @@ import { Field, FieldProblem } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Segmented } from "@/ui/segmented";
 import { Sheet } from "@/ui/sheet";
-import { Notice } from "@/ui/states";
+import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 import { ResetPasswordDialog } from "./reset-password-dialog";
@@ -64,13 +65,42 @@ function schemaFor(t: Catalog, creating: boolean) {
 
 type FormValues = z.infer<ReturnType<typeof schemaFor>>;
 
-/** Add a user, or read and change one. The caller's own row edits only the name: the server refuses the rest. */
-export function UserSheet({ open, user, fetchedAt, onClose }: { open: boolean; user: User | undefined; fetchedAt: number; onClose: () => Promise<void> }) {
+/** What the sheet is open on: a new user, or one user by id. */
+export type UserSheetSubject = { kind: "new" } | { kind: "user"; id: string };
+
+/**
+ * Add a user, or read and change one. A user is read by id, not taken from the list behind the sheet, so a sheet stays
+ * open with its draft when its user leaves the list's filter (disabled elsewhere while the list shows active users), and
+ * one deleted elsewhere reads as not found. The caller's own row edits only the name: the server refuses the rest.
+ */
+export function UserSheet({ subject, onClose }: { subject: UserSheetSubject | null; onClose: () => Promise<void> }) {
   const { t } = useI18n();
-  const shown = useLastShown(open ? { user } : null);
+  const shown = useLastShown(subject);
+  const id = shown?.kind === "user" ? shown.id : undefined;
+  const query = useQuery({ ...getUserOptions({ path: { userID: id ?? "" } }), enabled: subject?.kind === "user" });
+  const user = id === undefined ? undefined : query.data;
+  const gone = id !== undefined && isApiError(query.error, "not_found");
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && onClose()} title={shown?.user?.name ?? t.users.addUser} description={shown?.user?.email}>
-      {shown ? <UserForm key={shown.user?.id ?? "new"} user={shown.user} fetchedAt={shown.user ? fetchedAt : 0} onClose={onClose} /> : null}
+    <Sheet
+      open={subject !== null}
+      onOpenChange={(next) => !next && onClose()}
+      title={shown?.kind === "new" ? t.users.addUser : (user?.name ?? t.users.user)}
+      description={user?.email}
+    >
+      {shown?.kind === "new" ? (
+        <UserForm key="new" user={undefined} fetchedAt={0} onClose={onClose} />
+      ) : gone ? (
+        <EmptyState icon={SearchX} title={t.errors.notFound} className="m-5" />
+      ) : query.isLoadingError ? (
+        <ErrorState error={query.error} onRetry={() => void query.refetch()} className="m-5" />
+      ) : user ? (
+        <UserForm key={user.id} user={user} fetchedAt={query.dataUpdatedAt} onClose={onClose} />
+      ) : (
+        <div className="grid gap-3 p-5">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-40" />
+        </div>
+      )}
     </Sheet>
   );
 }
