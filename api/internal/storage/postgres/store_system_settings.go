@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"errors"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
@@ -30,14 +29,10 @@ func (s *Store) GetSystemSettings(ctx context.Context) (control.SystemSettings, 
 	return s.systemSettings(ctx, s.one())
 }
 
-// systemSettings reads the settings through q. An installation nobody has
-// configured has no row: every setting is unset, at revision 0.
+// systemSettings reads the settings through q. The row exists from the
+// start (migration 054); one nobody has edited holds no value and no editor.
 func (s *Store) systemSettings(ctx context.Context, q reader) (control.SystemSettings, error) {
-	settings, err := scanSystemSettings(q.QueryRowContext(ctx, `SELECT `+systemSettingsColumns+` FROM installation_settings`))
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.SystemSettings{}, nil
-	}
-	return settings, err
+	return scanSystemSettings(q.QueryRowContext(ctx, `SELECT `+systemSettingsColumns+` FROM installation_settings`))
 }
 
 // UpdateSystemSettings changes the members the change names and no other,
@@ -65,12 +60,10 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, change control.SystemS
 		actor := callerActor(ctx)
 		next.UpdatedAt, next.UpdatedBy = s.auditTime(), &actor
 		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO installation_settings (public_url, agent_minimum_version, updated_by, updated_by_email, updated_by_name, updated_at)
-			VALUES (NULLIF($1, ''), NULLIF($2, ''), NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6)
-			ON CONFLICT (id) DO UPDATE
-			SET public_url = EXCLUDED.public_url, agent_minimum_version = EXCLUDED.agent_minimum_version,
-				updated_by = EXCLUDED.updated_by, updated_by_email = EXCLUDED.updated_by_email, updated_by_name = EXCLUDED.updated_by_name,
-				updated_at = EXCLUDED.updated_at, revision = installation_settings.revision + 1
+			UPDATE installation_settings
+			SET public_url = NULLIF($1, ''), agent_minimum_version = NULLIF($2, ''),
+				updated_by = NULLIF($3, ''), updated_by_email = NULLIF($4, ''), updated_by_name = NULLIF($5, ''),
+				updated_at = $6, revision = revision + 1
 			RETURNING revision
 		`, next.PublicURL, next.AgentMinimumVersion, actor.ID, actor.Email, actor.Name, next.UpdatedAt).Scan(&next.Revision); err != nil {
 			return control.SystemSettings{}, err

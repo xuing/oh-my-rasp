@@ -204,11 +204,14 @@ func TestUpgradeConvertsSystemSettingsToTypedColumns(t *testing.T) {
 			err := conn.QueryRowContext(ctx, `
 				SELECT COALESCE(public_url, ''), COALESCE(agent_minimum_version, ''), COALESCE(updated_by, ''), COALESCE(updated_by_email, ''), COALESCE(updated_by_name, '')
 				FROM installation_settings`).Scan(&got.url, &got.version, &got.by, &got.email, &got.name)
-			switch {
-			case tc.want == nil && err != sql.ErrNoRows:
-				t.Fatalf("expected no row, got %+v (%v)", got, err)
-			case tc.want != nil && (err != nil || got != *tc.want):
-				t.Fatalf("got %+v (%v), want %+v", got, err, *tc.want)
+			// Nothing to carry over leaves the row the installation starts
+			// with, holding nothing.
+			want := settings{}
+			if tc.want != nil {
+				want = *tc.want
+			}
+			if err != nil || got != want {
+				t.Fatalf("got %+v (%v), want %+v", got, err, want)
 			}
 			rows, err := conn.QueryContext(ctx, `SELECT key, reason FROM unmigrated_system_settings`)
 			if err != nil {
@@ -250,9 +253,6 @@ func TestSettingColumnChecksAreTheGrammarsTheAPIEnforces(t *testing.T) {
 	conn := scratchConn(t)
 	ctx := t.Context()
 	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.ExecContext(ctx, `INSERT INTO installation_settings DEFAULT VALUES`); err != nil {
 		t.Fatal(err)
 	}
 	held := func(column string, value string) bool {

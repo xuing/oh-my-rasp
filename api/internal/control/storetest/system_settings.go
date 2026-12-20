@@ -42,7 +42,7 @@ func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adm
 		}
 		return settings
 	}
-	if got := read(); got.PublicURL != "" || got.AgentMinimumVersion != "" || got.UpdatedBy != nil || !got.UpdatedAt.IsZero() || got.Revision != 0 {
+	if got := read(); got.PublicURL != "" || got.AgentMinimumVersion != "" || got.UpdatedBy != nil || !got.UpdatedAt.IsZero() || got.Revision != 1 {
 		t.Fatalf("expected nothing set, got %+v", got)
 	}
 	update := func(change control.SystemSettingsChange) control.SystemSettings {
@@ -59,20 +59,20 @@ func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adm
 	}
 
 	got := update(control.SystemSettingsChange{PublicURL: set("https://rasp.example.test/api")})
-	if got.PublicURL != "https://rasp.example.test/api" || got.AgentMinimumVersion != "" || got.Revision != 1 {
+	if got.PublicURL != "https://rasp.example.test/api" || got.AgentMinimumVersion != "" || got.Revision != 2 {
 		t.Fatalf("expected the URL only, got %+v", got)
 	}
 	if by := got.UpdatedBy; by == nil || by.Kind != control.ActorUser || by.ID != admin.User.ID || by.Email == "" || got.UpdatedAt.IsZero() {
 		t.Fatalf("expected the change recorded under the administrator, got %+v", got)
 	}
 	got = update(control.SystemSettingsChange{AgentMinimumVersion: set("2.0.0-rc.1+build.5")})
-	if got.PublicURL != "https://rasp.example.test/api" || got.AgentMinimumVersion != "2.0.0-rc.1+build.5" || got.Revision != 2 {
+	if got.PublicURL != "https://rasp.example.test/api" || got.AgentMinimumVersion != "2.0.0-rc.1+build.5" || got.Revision != 3 {
 		t.Fatalf("expected the second change to leave the URL, got %+v", got)
 	}
 	stamp := got.UpdatedAt
 	var stale control.ConflictError
-	if _, err := store.UpdateSystemSettings(admin.In(ctx), control.SystemSettingsChange{ExpectedRevision: 1, PublicURL: unset}); !errors.As(err, &stale) ||
-		stale.Field != "/expected_revision" || stale.Current.(control.SystemSettings).Revision != 2 {
+	if _, err := store.UpdateSystemSettings(admin.In(ctx), control.SystemSettingsChange{ExpectedRevision: 2, PublicURL: unset}); !errors.As(err, &stale) ||
+		stale.Field != "/expected_revision" || stale.Current.(control.SystemSettings).Revision != 3 {
 		t.Fatalf("expected a change prepared at revision 1 to be refused with the settings at revision 2, got %v", err)
 	}
 
@@ -91,7 +91,7 @@ func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adm
 		{PublicURL: set("https://rasp.example.test/api")},
 		{AgentMinimumVersion: set("2.0.0-rc.1+build.5"), PublicURL: set("https://rasp.example.test/api")},
 	} {
-		if got := update(change); !got.UpdatedAt.Equal(stamp) || got.Revision != 2 {
+		if got := update(change); !got.UpdatedAt.Equal(stamp) || got.Revision != 3 {
 			t.Fatalf("expected %+v to change nothing, got %+v", change, got)
 		}
 	}
@@ -212,7 +212,7 @@ func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin
 		t.Fatal(err)
 	}
 	want := control.RecordedActor{Kind: control.ActorUser, ID: engineer.ID, Email: engineer.Email, Name: "Ada"}
-	if _, err := store.UpdateUser(admin.In(ctx), engineer.ID, control.UserPatch{Name: new("Grace")}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, engineer.ID, control.UserPatch{Name: new("Grace")}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	deleteUser(t, engineer.ID)
