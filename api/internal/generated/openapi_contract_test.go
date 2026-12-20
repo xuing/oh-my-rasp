@@ -53,3 +53,21 @@ func moduleRoot(t *testing.T) string {
 	}
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 }
+
+// The edge reads each request body once, into the value its operation
+// takes (internal/plan), and hands it over with WithRequestBody. The
+// generated code takes it from there: nothing in it reads a body.
+func TestNoGeneratedHandlerReadsARequestBody(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(moduleRoot(t), "internal", "generated", "openapi.gen.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reader := range []string{"r.Body", "BindJSONBody", "json.NewDecoder", "io.ReadAll", "ParseForm", "MultipartReader"} {
+		if bytes.Contains(source, []byte(reader)) {
+			t.Errorf("the generated code reads a request body: it uses %s", reader)
+		}
+	}
+	if handed := bytes.Count(source, []byte("request.Body = RequestBody[")); handed != 41 {
+		t.Errorf("%d generated handlers take the body the edge read, the contract declares 41", handed)
+	}
+}

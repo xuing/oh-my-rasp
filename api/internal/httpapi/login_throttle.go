@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
 const (
@@ -236,12 +237,14 @@ func loginThrottleKey(ip string, email string) string {
 }
 
 // loginEmail is the account key a sign-in names (control.LoginEmail), from
-// the email member of the document the edge read, which is exactly the
-// member the handler binds; "" when it names no account.
+// the body the edge read, which is the one the handler is handed; "" when
+// it names no account.
 func loginEmail(r *http.Request) string {
-	document, _ := requestDocument(r).(map[string]any)
-	email, _ := document["email"].(string)
-	key, _ := control.LoginEmail(email)
+	body := generated.RequestBody[generated.LoginJSONRequestBody](r)
+	if body == nil {
+		return ""
+	}
+	key, _ := control.LoginEmail(body.Email)
 	return key
 }
 

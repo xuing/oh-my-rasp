@@ -113,7 +113,7 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 			if op.principal != principalAgent {
 				headers = authHeaders(token)
 			}
-			budget := op.body
+			budget := contract.limits
 			padded := func(document string, size int64) []byte {
 				return append([]byte(document), bytes.Repeat([]byte(" "), int(size)-len(document))...)
 			}
@@ -124,12 +124,12 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 				chunked bool
 				want    map[string]any
 			}{
-				{"over its bytes, declared", padded(`{}`, budget.bytes+1), false, refusal("Request body exceeds the maximum size.")},
-				{"over its bytes, chunked", padded(`{}`, budget.bytes+1), true, refusal("Request body exceeds the maximum size.")},
-				{"the smallest request at its bytes, declared", padded(smallest, budget.bytes), false, nil},
-				{"the smallest request at its bytes, chunked", padded(smallest, budget.bytes), true, nil},
-				{"one value too many", []byte(`{"x":[` + strings.Repeat("0,", budget.values-2) + `0]}`), false, refusal("Request body holds more JSON values than this operation takes.")},
-				{"one level too deep", []byte(`{"x":` + strings.Repeat("[", budget.depth) + `0` + strings.Repeat("]", budget.depth) + `}`), false, refusal("Request body nests deeper than this operation takes.")},
+				{"over its bytes, declared", padded(`{}`, budget.Bytes+1), false, refusal("Request body exceeds the maximum size.")},
+				{"over its bytes, chunked", padded(`{}`, budget.Bytes+1), true, refusal("Request body exceeds the maximum size.")},
+				{"the smallest request at its bytes, declared", padded(smallest, budget.Bytes), false, nil},
+				{"the smallest request at its bytes, chunked", padded(smallest, budget.Bytes), true, nil},
+				{"one value too many", []byte(`{"x":[` + strings.Repeat("0,", budget.Values-2) + `0]}`), false, refusal("Request body holds more JSON values than this operation takes.")},
+				{"one level too deep", []byte(`{"x":` + strings.Repeat("[", budget.Depth) + `0` + strings.Repeat("]", budget.Depth) + `}`), false, refusal("Request body nests deeper than this operation takes.")},
 			} {
 				request := httptest.NewRequest(method, target, bytes.NewReader(tc.body))
 				if tc.chunked {
@@ -207,10 +207,12 @@ func TestAChunkedBodyIsBoundedOnTheWire(t *testing.T) {
 }
 
 // Over a real connection, a request refused before its body is read is
-// answered before the client sends a byte of the body, on a connection that
-// then closes: one over its budget, and one that does not authenticate. A
-// request whose body is read keeps its connection, and a client that
-// leaves while its body is read gives its room back.
+// answered before the client sends a byte of the body, on a connection the
+// server then closes without waiting for the client to send it or to
+// leave: one over its limit, one that does not authenticate, one not
+// declared JSON and one that is not JSON. A request whose body is read
+// keeps its connection, which serves the next, and a client that leaves
+// while its body is read gives its room back.
 func TestARequestRefusedOrLeftEarlyHoldsNoRoom(t *testing.T) {
 	server := NewServer(testMemoryStore(time.Now), discardLogger())
 	listener := httptest.NewServer(server.Routes())
@@ -235,29 +237,43 @@ func TestARequestRefusedOrLeftEarlyHoldsNoRoom(t *testing.T) {
 	}{
 		{"over its budget", "POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: 8193\r\n\r\n", http.StatusBadRequest},
 		{"without credentials", "POST /api/v1/policies/validate HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n", http.StatusUnauthorized},
+		{"not declared JSON", "POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\n", http.StatusUnsupportedMediaType},
+		{"not JSON", "POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{]", http.StatusBadRequest},
+		{"chunked and not JSON", "POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{]\r\n", http.StatusBadRequest},
 	} {
 		conn, reader := dial(tc.head)
 		response, err := http.ReadResponse(reader, nil)
 		if err != nil {
 			t.Fatalf("%s: expected an answer before any of the body was sent, got %v", tc.name, err)
 		}
-		response.Body.Close()
-		conn.Close()
 		if response.StatusCode != tc.want || !response.Close {
 			t.Errorf("%s: expected %d on a connection that closes, got %d, closing: %v", tc.name, tc.want, response.StatusCode, response.Close)
 		}
+		// The client stays, having sent none of its body: the server ends
+		// the connection itself, and does not wait to read what it refused.
+		if _, err := io.Copy(io.Discard, reader); err != nil {
+			t.Errorf("%s: expected the server to close the connection of a client that stays, got %v", tc.name, err)
+		}
+		conn.Close()
 	}
 	credentials := `{"email":"admin@ohmyrasp.local","password":"change-me"}`
-	conn, reader := dial(fmt.Sprintf("POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(credentials), credentials))
-	response, err := http.ReadResponse(reader, nil)
-	if err != nil {
-		t.Fatal(err)
+	signIn := fmt.Sprintf("POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(credentials), credentials)
+	conn, reader := dial(signIn)
+	for _, request := range []string{"a sign-in read whole", "a second on its connection"} {
+		response, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", request, err)
+		}
+		_, _ = io.Copy(io.Discard, response.Body)
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK || response.Close {
+			t.Errorf("%s: expected 200 on a connection kept, got %d, closing: %v", request, response.StatusCode, response.Close)
+		}
+		if _, err := io.WriteString(conn, signIn); err != nil {
+			t.Fatalf("%s: expected its connection kept for the next request, got %v", request, err)
+		}
 	}
-	response.Body.Close()
 	conn.Close()
-	if response.StatusCode != http.StatusOK || response.Close {
-		t.Errorf("a sign-in read whole: expected 200 on a connection kept, got %d, closing: %v", response.StatusCode, response.Close)
-	}
 
 	leaving, _ := dial("POST /api/v1/auth/login HTTP/1.1\r\nHost: control\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"email\":")
 	for deadline := time.Now().Add(5 * time.Second); server.bodies.held.Load() != 1; time.Sleep(time.Millisecond) {
@@ -273,11 +289,11 @@ func TestARequestRefusedOrLeftEarlyHoldsNoRoom(t *testing.T) {
 	}
 }
 
-// A JSON body is read as exactly one document, and the request is rebuilt
-// from it, so the validator and the handler see the same members: data after
-// the document, a member given twice, raw bytes that are not UTF-8, half a
-// surrogate pair and an escaped NUL are refused at the member's pointer, even
-// next to a number no float can hold.
+// A JSON body is read as exactly one document, once, into the value its
+// handler takes: data after the document, a member given twice, raw bytes
+// that are not UTF-8, half a surrogate pair and an escaped NUL are refused
+// at the member's pointer. A member the contract does not name is read
+// past, whatever it holds: nothing is kept of it.
 func TestJSONBodiesAreOneCanonicalDocument(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
@@ -295,6 +311,9 @@ func TestJSONBodiesAreOneCanonicalDocument(t *testing.T) {
 	notOneDocument := map[string]any{"error": "invalid_json", "message": "Request body must contain a single JSON value."}
 	event := func(attributes string) string {
 		return `{"application_id":"app_default","environment_id":"env_default","agent_id":"` + agentID + `","severity":"high","message":"m","attributes":` + attributes + `}`
+	}
+	ruleTest := func(attributes string) string {
+		return `{"rule":{"name":"r","hook":"sql","expression":"x"},"event":{"type":"attack","hook":"sql","attributes":` + attributes + `}}`
 	}
 	for _, tc := range []struct {
 		name, path string
@@ -317,8 +336,8 @@ func TestJSONBodiesAreOneCanonicalDocument(t *testing.T) {
 		{"raw bytes that are not UTF-8", "/api/v1/applications", authHeaders(token), "{\"name\":\"bad\xff\"}", fields("invalid_format", "invalid_request", "/name", unstorable)},
 		{"a high surrogate alone", "/api/v1/applications", authHeaders(token), `{"name":"bad\ud800"}`, fields("invalid_format", "invalid_request", "/name", unstorable)},
 		{"a low surrogate alone", "/api/v1/applications", authHeaders(token), `{"name":"bad\udc00x"}`, fields("invalid_format", "invalid_request", "/name", unstorable)},
-		{"a NUL in a member name", "/api/v1/applications", authHeaders(token), `{"name":"ok","a\u0000b":1}`, fields("invalid_format", "invalid_request", "/a\x00b", unstorable)},
-		{"a pointer that needs escaping", "/api/v1/applications", authHeaders(token), `{"name":"ok","a/b~c":"x\u0000"}`, fields("invalid_format", "invalid_request", "/a~1b~0c", unstorable)},
+		{"a NUL in a member name", "/api/v1/policies/test", authHeaders(token), ruleTest(`{"a\u0000b":1}`), fields("invalid_format", "invalid_request", "/event/attributes/a\x00b", unstorable)},
+		{"a pointer that needs escaping", "/api/v1/policies/test", authHeaders(token), ruleTest(`{"a/b~c":"x\u0000"}`), fields("invalid_format", "invalid_request", "/event/attributes/a~1b~0c", unstorable)},
 		{"every refused member, by pointer", "/api/v1/applications", authHeaders(token), `{"name":"bad\u0000","description":"x\u0000"}`,
 			fields("invalid_format", "invalid_request", "/description", unstorable, "/name", unstorable)},
 
@@ -339,6 +358,13 @@ func TestJSONBodiesAreOneCanonicalDocument(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			assertErrorBody(t, client.rawBody(t, http.MethodPost, tc.path, token, tc.headers, tc.body), http.StatusBadRequest, tc.want)
 		})
+	}
+
+	// A member the contract does not name is not the request's: whatever
+	// it holds, the request is read without it.
+	rec := client.rawBody(t, http.MethodPost, "/api/v1/agents/batch-delete", token, nil, `{"ids":["agt_missing"],"not named":{"a\u0000":["\ud800",1e999],"a\u0000":{}}}`)
+	if rec.Code == http.StatusBadRequest {
+		t.Fatalf("expected a member the contract does not name read past, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// U+FFFD the request spells out, and a complete surrogate pair, are text.
@@ -503,12 +529,11 @@ func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 // once.
 const admissionPool = 128 << 20
 
-// charge is what the server publishes a request whose body declares length
-// bytes is charged when it is admitted, its budget taking values JSON
-// values: 12 for each byte, 192 for each value that many bytes can hold (one
-// in two bytes), and 32 KiB for the request.
-func charge(length int64, values int64) int64 {
-	return 12*length + 192*min(values, (length+1)/2) + 32<<10
+// signInCharge is what a sign-in whose body declares length bytes (-1 for
+// none declared) is charged when it is admitted: what reading it can cost.
+func signInCharge(t testing.TB, length int64) int64 {
+	t.Helper()
+	return bodyPlan(t, "Login").Cost(length)
 }
 
 // holdsNoBodies reports whether the whole admission pool is free: every
@@ -564,23 +589,26 @@ func (panickingSignIn) Login(context.Context, string, string) (control.Session, 
 	panic("the store broke")
 }
 
-// The costliest body any operation takes, chunked to its whole budget, is
-// charged less than the room, so every request the contract allows is
-// admitted once the room is free, and none waits for room that cannot come.
+// A body that could cost more than the room would wait for room that
+// cannot come, so the server does not start with one: every operation's
+// costliest body, chunked to its whole limit, is charged less.
 func TestTheCostliestBodyFitsTheRoom(t *testing.T) {
-	for name, op := range operations {
-		if op.body == (bodyBudget{}) {
+	costliest := int64(0)
+	for name := range operations {
+		if body, err := bodyType(name); err != nil || body == nil {
 			continue
 		}
-		if cost := charge(op.body.bytes, int64(op.body.values)); cost > admissionPool {
-			t.Errorf("%s: its costliest body is charged %d bytes, more than the room of %d", name, cost, admissionPool)
-		}
+		costliest = max(costliest, bodyPlan(t, name).Cost(-1))
 	}
+	if costliest == 0 || costliest > admissionPool {
+		t.Fatalf("the costliest body is charged %d bytes of a room of %d", costliest, admissionPool)
+	}
+	t.Logf("the costliest body is charged %d bytes of a room of %d", costliest, admissionPool)
 }
 
 // Request bodies wait for room among the bodies the server holds, each
 // charged for its declared length or, chunked, for its operation's whole
-// budget (8 KiB and 128 values to sign in). One that finds no room within
+// limit (8 KiB to sign in). One that finds no room within
 // bodyAdmissionWait is refused as a rate limit.
 func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 	defer func(wait time.Duration) { bodyAdmissionWait = wait }(bodyAdmissionWait)
@@ -598,7 +626,7 @@ func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 		client.handler.ServeHTTP(rec, request)
 		return rec
 	}
-	held := admissionPool - charge(int64(len(credentials)), 128)
+	held := admissionPool - signInCharge(t, int64(len(credentials)))
 	if !server.bodies.room.TryAcquire(held) {
 		t.Fatal("expected the server to hold no bodies")
 	}
@@ -611,7 +639,7 @@ func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 		t.Fatalf("expected Retry-After 1, got %q", got)
 	}
 	server.bodies.room.Release(held)
-	held = admissionPool - charge(8<<10, 128)
+	held = admissionPool - signInCharge(t, -1)
 	if !server.bodies.room.TryAcquire(held) {
 		t.Fatal("expected the server to hold no bodies")
 	}
@@ -640,11 +668,11 @@ func (b *gatedBody) Read(p []byte) (int, error) {
 	return b.text.Read(p)
 }
 
-// Every request the server admits to hold a body is charged 32 KiB on top
-// of what its body can cost, so a room of 128 MiB holds 4,069 requests
-// whose bodies are 2 bytes (32,984 bytes each), and the 4,070th waits. At most 512 requests wait; the next is refused at
-// once, as a rate limit. A waiter that gives up leaves its place, and a
-// body over its budget or not declared JSON is refused without waiting.
+// Every request the server admits to hold a body is charged what reading it
+// can cost, so the room holds only so many requests whose bodies are 2
+// bytes, and the next waits. At most 512 requests wait; the next is refused
+// at once, as a rate limit. A waiter that gives up leaves its place, and a
+// body over its limit or not declared JSON is refused without waiting.
 // Every request admitted gives its room back, and every waiter is served.
 // /metrics reports each: what is held and waiting, the most of either, and
 // the requests admitted and refused.
@@ -673,7 +701,11 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 			t.Fatalf("expected /metrics to report the admission as %v, got %v", want, got)
 		}
 	}
-	held := 4069 * charge(2, 128)
+	holders := int(admissionPool / signInCharge(t, 2))
+	held := int64(holders) * signInCharge(t, 2)
+	if holders < 1000 {
+		t.Fatalf("the room holds only %d of the smallest requests", holders)
+	}
 	open := make(chan struct{})
 	post := func(ctx context.Context, contentType string, length int64, body io.Reader) <-chan *httptest.ResponseRecorder {
 		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/auth/login", body)
@@ -707,7 +739,7 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 	}
 
 	var served []<-chan *httptest.ResponseRecorder
-	for range 4069 {
+	for range holders {
 		body := newGatedBody(`{}`, open)
 		served = append(served, post(t.Context(), "application/json", 2, body))
 		<-body.reading
@@ -729,13 +761,13 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 	}
 	admission(map[string]float64{
 		"ohmyrasp_request_bodies_room_bytes":                     128 << 20,
-		"ohmyrasp_request_bodies_held":                           4069,
+		"ohmyrasp_request_bodies_held":                           float64(holders),
 		"ohmyrasp_request_bodies_held_bytes":                     float64(held),
 		"ohmyrasp_request_bodies_waiting":                        512,
-		"ohmyrasp_request_bodies_held_max":                       4069,
+		"ohmyrasp_request_bodies_held_max":                       float64(holders),
 		"ohmyrasp_request_bodies_held_bytes_max":                 float64(held),
 		"ohmyrasp_request_bodies_waiting_max":                    512,
-		"ohmyrasp_request_bodies_admitted_total":                 4069,
+		"ohmyrasp_request_bodies_admitted_total":                 float64(holders),
 		`ohmyrasp_request_bodies_refused_total{reason="full"}`:   1,
 		`ohmyrasp_request_bodies_refused_total{reason="waited"}`: 0,
 	})
@@ -775,7 +807,7 @@ func TestEachRequestIsChargedAndItsWaitersBounded(t *testing.T) {
 		"ohmyrasp_request_bodies_held":                           0,
 		"ohmyrasp_request_bodies_held_bytes":                     0,
 		"ohmyrasp_request_bodies_waiting":                        0,
-		"ohmyrasp_request_bodies_held_max":                       4069,
+		"ohmyrasp_request_bodies_held_max":                       float64(holders),
 		"ohmyrasp_request_bodies_held_bytes_max":                 float64(held),
 		"ohmyrasp_request_bodies_waiting_max":                    512,
 		"ohmyrasp_request_bodies_admitted_total":                 float64(len(served)),
@@ -804,12 +836,6 @@ func TestARefusalSaysWhenItListsOnlySomeMembers(t *testing.T) {
 	for i := range actions {
 		actions[i] = map[string]any{"name": fmt.Sprintf("r%d", i), "hook": "sql", "expression": "x", "action": "block\u0000"}
 	}
-	alertRule := func(members map[string]any) map[string]any {
-		rule := map[string]any{"enabled": true, "name": "r", "event_type": "attack", "severity": "high", "conditions": []any{}, "target": "https://example.test/hook"}
-		maps.Copy(rule, members)
-		return rule
-	}
-	longName := strings.Repeat("n", 16<<10)
 	for _, tc := range []struct {
 		name, target string
 		body         any
@@ -820,24 +846,44 @@ func TestARefusalSaysWhenItListsOnlySomeMembers(t *testing.T) {
 		{"101 failing members", "/api/v1/agents/batch-delete", failingIDs(101), pointers("/ids/%d", 100), true},
 		{"150 failing members", "/api/v1/agents/batch-delete", failingIDs(150), pointers("/ids/%d", 100), true},
 		{"100 members each failing twice", "/api/v1/policies/validate", map[string]any{"rules": actions}, pointers("/rules/%d/action", 100), false},
-		{"pointers past 16 KiB of text", "/api/v1/alert-rules", alertRule(map[string]any{
-			strings.Repeat("a", 4000): "\u0000", strings.Repeat("b", 4000): "\u0000", strings.Repeat("c", 4000): "\u0000",
-			strings.Repeat("d", 4000): "\u0000", strings.Repeat("e", 4000): "\u0000",
-		}), []string{"/" + strings.Repeat("a", 4000), "/" + strings.Repeat("b", 4000), "/" + strings.Repeat("c", 4000), "/" + strings.Repeat("d", 4000)}, true},
-		{"the only failure's pointer too long to list", "/api/v1/alert-rules", alertRule(map[string]any{longName: "\u0000"}), nil, true},
-		{"a later failure's pointer too long to list", "/api/v1/alert-rules", alertRule(map[string]any{"a": "\u0000", longName: "\u0000"}), []string{"/a"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := client.raw(t, http.MethodPost, tc.target, token, nil, tc.body)
-			assertRefusalLists(t, rec, tc.listed, tc.truncated)
+			assertRefusalLists(t, rec, "invalid_request", tc.listed, tc.truncated)
 		})
 	}
-	t.Run("a member given twice, its pointer too long to list", func(t *testing.T) {
-		rule := string(mustJSON(t, alertRule(nil)))
-		body := rule[:len(rule)-1] + `,"` + longName + `":1,"` + longName + `":2}`
-		assertRefusalLists(t, client.rawBody(t, http.MethodPost, "/api/v1/alert-rules", token, nil, body), nil, true)
-	})
-	for _, operation := range []string{"DeleteAgents", "ValidatePolicyRules", "CreateAlertRule"} {
+	// Only an agent's event carries members of any name in a body large
+	// enough for pointers this long; its refusal is the same list, in the
+	// frozen agent contract's envelope.
+	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "refusals")
+	event := func(attributes string) string {
+		return `{"application_id":"app_default","environment_id":"env_default","agent_id":"` + agentID + `","severity":"high","message":"m","attributes":{` + attributes + `}}`
+	}
+	member := func(letter string) string { return `"` + strings.Repeat(letter, 4000) + `":"\u0000"` }
+	listed := func(letters ...string) []string {
+		pointers := []string{}
+		for _, letter := range letters {
+			pointers = append(pointers, "/attributes/"+strings.Repeat(letter, 4000))
+		}
+		return pointers
+	}
+	longName := strings.Repeat("n", 16<<10)
+	for _, tc := range []struct {
+		name, attributes string
+		listed           []string
+	}{
+		{"pointers past 16 KiB of text", member("a") + "," + member("b") + "," + member("c") + "," + member("d") + "," + member("e"), listed("a", "b", "c", "d")},
+		{"the only failure's pointer too long to list", `"` + longName + `":"\u0000"`, nil},
+		{"a failure under a pointer too long to list", `"` + longName + `":{"deep":["\u0000"]}`, nil},
+		{"a later failure's pointer too long to list", `"a":"\u0000","` + longName + `":"\u0000"`, []string{"/attributes/a"}},
+		{"a member given twice, its pointer too long to list", `"` + longName + `":1,"` + longName + `":2`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := client.rawBody(t, http.MethodPost, "/api/v1/events/attack", "", defaultAppHeaders(), event(tc.attributes))
+			assertRefusalLists(t, rec, "invalid_json", tc.listed, true)
+		})
+	}
+	for _, operation := range []string{"DeleteAgents", "ValidatePolicyRules", "IngestAttackEvent"} {
 		if requests := dispatched.take(operation); len(requests) != 0 {
 			t.Errorf("expected no refused request to reach %s, %d did", operation, len(requests))
 		}
@@ -904,7 +950,7 @@ func pointers(format string, n int) []string {
 // assertRefusalLists asserts that rec refuses its request listing exactly
 // the members at pointers, in any order, and saying it lists only some
 // exactly when truncated.
-func assertRefusalLists(t *testing.T, rec *httptest.ResponseRecorder, listed []string, truncated bool) {
+func assertRefusalLists(t *testing.T, rec *httptest.ResponseRecorder, envelope string, listed []string, truncated bool) {
 	t.Helper()
 	var refusal struct {
 		Error   string `json:"error"`
@@ -914,8 +960,8 @@ func assertRefusalLists(t *testing.T, rec *httptest.ResponseRecorder, listed []s
 		} `json:"fields"`
 		Truncated *bool `json:"fields_truncated"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &refusal); rec.Code != http.StatusBadRequest || err != nil || refusal.Error != "invalid_request" {
-		t.Fatalf("expected 400 invalid_request, got %d: %.300s", rec.Code, rec.Body.String())
+	if err := json.Unmarshal(rec.Body.Bytes(), &refusal); rec.Code != http.StatusBadRequest || err != nil || refusal.Error != envelope {
+		t.Fatalf("expected 400 %s, got %d: %.300s", envelope, rec.Code, rec.Body.String())
 	}
 	got := []string{}
 	for _, field := range refusal.Fields {
@@ -1193,5 +1239,127 @@ func TestRequestsAtTheContractsEdgesReachTheirHandlers(t *testing.T) {
 		if bound := string(mustJSON(t, tc.read(requests[0]))); bound != tc.bound {
 			t.Errorf("%s: expected the handler to receive %s, got %s", tc.name, tc.bound, bound)
 		}
+	}
+}
+
+// A rule test's event attributes are any JSON values, which the binder
+// binds to any, reading every number in them, at any depth, as a float64.
+// One no float64 holds is refused out_of_range at its pointer, as the
+// review's request was, never answered 500; one nearer zero than the least
+// is 0, and an integer past 2^53 the nearest double. An agent event whose
+// attribute no float64 holds is invalid_json, as the frozen agent contract
+// answers a body it cannot decode.
+func TestANumberBoundToAnyIsADouble(t *testing.T) {
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	token := client.login(t)
+	ruleTest := func(attributes string) string {
+		return `{"rule":{"name":"r","hook":"sql","expression":"x"},"event":{"type":"attack","hook":"sql","attributes":` + attributes + `}}`
+	}
+	outOfRange := "must be between -1.7976931348623157e+308 and 1.7976931348623157e+308"
+	for _, tc := range []struct{ attributes, path string }{
+		{`{"amount":1e400}`, "/event/attributes/amount"},
+		{`{"amount":-1e400}`, "/event/attributes/amount"},
+		{`{"amount":{"by":[1,{"x":1e400}]}}`, "/event/attributes/amount/by/1/x"},
+	} {
+		rec := client.rawBody(t, http.MethodPost, "/api/v1/policies/test", token, nil, ruleTest(tc.attributes))
+		want := map[string]any{"path": tc.path, "code": "out_of_range", "message": outOfRange}
+		var answer struct {
+			Fields []map[string]any `json:"fields"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); rec.Code != http.StatusBadRequest || err != nil || len(answer.Fields) != 1 || !reflect.DeepEqual(answer.Fields[0], want) {
+			t.Errorf("%s: expected 400 with only %v, got %d: %s", tc.attributes, want, rec.Code, rec.Body.String())
+		}
+		if requests := dispatched.take("TestPolicyRule"); len(requests) != 0 {
+			t.Errorf("%s: expected the handler not reached, it received %d requests", tc.attributes, len(requests))
+		}
+	}
+	for _, tc := range []struct {
+		attributes string
+		bound      any
+	}{
+		{`{"amount":1e-400}`, 0.0},
+		{`{"amount":12345678901234567890}`, 12345678901234567890.0},
+		{`{"amount":[1.5,{"by":-2}]}`, []any{1.5, map[string]any{"by": -2.0}}},
+	} {
+		client.rawBody(t, http.MethodPost, "/api/v1/policies/test", token, nil, ruleTest(tc.attributes))
+		requests := dispatched.take("TestPolicyRule")
+		if len(requests) != 1 {
+			t.Errorf("%s: expected the handler reached once, it received %d requests", tc.attributes, len(requests))
+			continue
+		}
+		if got := (*requests[0].(generated.TestPolicyRuleRequestObject).Body.Event.Attributes)["amount"]; !reflect.DeepEqual(got, tc.bound) {
+			t.Errorf("%s: expected amount bound as %#v, got %#v", tc.attributes, tc.bound, got)
+		}
+	}
+
+	agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "number-host")
+	rec := client.rawBody(t, http.MethodPost, "/api/v1/events/batch", "", defaultAppHeaders(), `{"application_id":"app_default","environment_id":"env_default","agent_id":"`+agentID+`","events":[{"type":"attack","hook":"sql","severity":"high","message":"m","attributes":{"amount":1e400}}]}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid_json"`) {
+		t.Fatalf("expected an agent attribute no float64 holds answered 400 invalid_json, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A console body's integers reach the handler as the integers they are,
+// however the client wrote them (1.0, 1e0, 10e-1), because the handler
+// receives the value the edge validated; an integer no int64 holds and a
+// number no double holds are refused at their pointers, and a number that
+// is not an integer is the wrong type, all before any handler.
+func TestIntegersBindAsTheIntegersTheyAre(t *testing.T) {
+	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	client, dispatched := newRecordingClient(t, server)
+	token := client.login(t)
+	for _, written := range []string{"1", "1.0", "1e0", "10e-1", "0.001e3"} {
+		rec := client.rawBody(t, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", token, nil, `{"expected_secret_version":`+written+`}`)
+		requests := dispatched.take("RotateApplicationSecret")
+		if len(requests) != 1 || rec.Code != http.StatusNotImplemented {
+			t.Fatalf("%s: expected the handler reached once, got %d requests and %d: %s", written, len(requests), rec.Code, rec.Body.String())
+		}
+		if got := requests[0].(generated.RotateApplicationSecretRequestObject).Body.ExpectedSecretVersion; got != 1 {
+			t.Errorf("%s: expected the handler to receive 1, got %d", written, got)
+		}
+	}
+	for _, tc := range []struct {
+		target, body string
+		field        map[string]any
+	}{
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":9223372036854775808}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":1e999999999}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":1.5}`,
+			map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":1e-999999999}`,
+			map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
+		// Exponents at the bounds of a machine integer, around digits that
+		// would move them past it.
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":1e9223372036854775807}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":10e9223372036854775807}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":-1e9223372036854775807}`,
+			map[string]any{"path": "/expected_secret_version", "code": "out_of_range", "message": "must be between -9223372036854775808 and 9223372036854775807"}},
+		{"/api/v1/applications/app_default/secret/rotate", `{"expected_secret_version":0.1e-9223372036854775808}`,
+			map[string]any{"path": "/expected_secret_version", "code": "invalid_type", "message": "must be an integer"}},
+		{"/api/v1/applications/app_default/settings", `{"decision_model":{"block_threshold":1e400}}`,
+			map[string]any{"path": "/decision_model/block_threshold", "code": "out_of_range", "message": "must be between -1.7976931348623157e+308 and 1.7976931348623157e+308"}},
+	} {
+		method := http.MethodPost
+		if strings.HasSuffix(tc.target, "/settings") {
+			method = http.MethodPatch
+		}
+		rec := client.rawBody(t, method, tc.target, token, nil, tc.body)
+		var answer struct {
+			Fields []map[string]any `json:"fields"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &answer)
+		if rec.Code != http.StatusBadRequest || !slices.ContainsFunc(answer.Fields, func(field map[string]any) bool { return reflect.DeepEqual(field, tc.field) }) {
+			t.Errorf("%s: expected 400 with %v, got %d: %s", tc.body, tc.field, rec.Code, rec.Body.String())
+		}
+	}
+	if requests := dispatched.take("RotateApplicationSecret"); len(requests) != 0 {
+		t.Errorf("expected no refused body to reach the handler, %d did", len(requests))
+	}
+	if !holdsNoBodies(server) {
+		t.Error("expected every refused body's share of the admission pool given back")
 	}
 }

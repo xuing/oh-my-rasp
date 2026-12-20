@@ -375,7 +375,7 @@ func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
 		}, "edge: GET /api/v1/me: the endpoint serves ListUsers, the spec GetMe"},
 		{"a generated endpoint under a method the spec does not declare", func(r chi.Router) {
 			r.Post("/api/v1/me", wrapper.GetMe)
-		}, "edge: POST /api/v1/me: the spec declares no operation POST /api/v1/me"},
+		}, "edge: POST /api/v1/me: the contract declares no operation POST /api/v1/me"},
 		{"an operation without a registry entry", func(r chi.Router) {
 			r.Get("/api/v1/me", wrapper.GetMe)
 			entry := operations["GetMe"]

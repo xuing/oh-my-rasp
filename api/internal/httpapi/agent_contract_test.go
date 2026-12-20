@@ -35,8 +35,11 @@ func TestTheDaemonsUploadsAtTheSharedLimitsPassTheEdge(t *testing.T) {
 			limits[name] = value
 		}
 	}
-	if limits["max_upload_values"] != strconv.Itoa(agentReport.values) || limits["max_upload_depth"] != strconv.Itoa(agentReport.depth) {
-		t.Fatalf("agentReport takes %d values %d deep, the contract file says %s and %s", agentReport.values, agentReport.depth, limits["max_upload_values"], limits["max_upload_depth"])
+	// The daemon sends batches of up to MAX_BATCH_PAYLOAD_BYTES
+	// (daemon/src/uploader/shipper.rs).
+	const daemonBatchBytes = 2<<20 - 4096
+	if batch := bodyPlan(t, "IngestEventBatch").Limits; limits["max_upload_values"] != strconv.Itoa(batch.Values) || limits["max_upload_depth"] != strconv.Itoa(batch.Depth) || batch.Bytes < daemonBatchBytes {
+		t.Fatalf("an event batch takes %d bytes, %d values, %d deep; the daemon sends %d bytes and the contract file says %s values, %s deep", batch.Bytes, batch.Values, batch.Depth, daemonBatchBytes, limits["max_upload_values"], limits["max_upload_depth"])
 	}
 
 	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))

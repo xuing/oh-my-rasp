@@ -4,6 +4,45 @@ servers:
 - {url: /}
 security:
 - bearerAuth: []
+# x-body-limits, on each request body, is what the body may be at most: its
+# encoded bytes, the JSON values it holds (every scalar, object and array,
+# at any depth) and how deeply they nest (the document's own members are at
+# depth 1). A body over any of them is answered 400 batch_too_large before
+# the rest of it is read, and the server admits a request by what reading a
+# body within them can cost. The limits hold the largest body the schema
+# allows, written by the encoder that writes it longest (one that writes <,
+# > and & as six bytes), which the server checks when it starts; what a
+# schema leaves unbounded, the limits alone bound. Six sets are in use:
+#
+# 8192 bytes, 128 values, depth 8: sign-in and most console forms, the
+#   largest of which are an application with its environments (6,267 bytes)
+#   and a rule test (102 values). For sign-in they also bound the email,
+#   which the schema does not: the longest account email, 254 characters,
+#   written escaped (1,524 bytes), with a password leaves over 5 KiB for the
+#   white space sign-in trims.
+# 65536 bytes, 2048 values, depth 8: alert rules (36,310 bytes), webhook
+#   tests, system settings, lists of up to 500 ids (502 values), and users
+#   with up to 500 applications (511 values).
+# 655360 bytes, 2048 values, depth 8: application and environment settings
+#   (605,304 bytes, 427 values).
+# 1064960 bytes, 65536 values, depth 8: policies, their versions and rule
+#   validation. Encoded rules are limited to 512 KiB (as the server encodes
+#   them); a client may escape or space them otherwise, so they are allowed
+#   twice that, and 16 KiB more for the other members. The values hold the
+#   46,506 the schema allows a policy, 16 tags to each of its 500 rules.
+# 65536 bytes, 1024 values, depth 16: an agent's registration and heartbeat
+#   (308 bytes and 13 values by the schema's bounds). Their text the schema
+#   leaves unbounded; the daemon cuts the agent's texts a heartbeat carries
+#   to 512 characters, so its longest heartbeat is 6,461 bytes.
+# 2097152 bytes, 65536 values, depth 16: event batches and single events,
+#   rule overhead, dependencies and baseline findings. The daemon sends a
+#   batch of at most 200 events in 2 MiB - 4,096 bytes, 65,536 values and 16
+#   deep: the values and depth are the contract file
+#   java-agent/contracts/agent-daemon/control/limits.properties, which the
+#   daemon reads too, and it leaves out of an event what would not fit. It
+#   posts single events only to a server that does not serve batches, each
+#   an event it would have batched, so a single report takes as much as a
+#   batch.
 paths:
   /healthz:
     get:
@@ -60,6 +99,7 @@ paths:
       tags: [auth]
       security: []
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -156,6 +196,7 @@ paths:
       operationId: createUser
       tags: [users]
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -205,6 +246,7 @@ paths:
       operationId: createApplication
       tags: [applications]
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -275,6 +317,7 @@ paths:
       operationId: updateApplication
       tags: [applications]
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -308,6 +351,7 @@ paths:
       operationId: createEnvironment
       tags: [applications]
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -366,6 +410,7 @@ paths:
       tags: [settings]
       description: "Fields present are set at application level; `clear` returns fields to the default."
       requestBody:
+        x-body-limits: {bytes: 655360, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -423,6 +468,7 @@ paths:
       tags: [settings]
       description: "Fields present override the application at this environment; `clear` makes them inherit again."
       requestBody:
+        x-body-limits: {bytes: 655360, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -481,6 +527,7 @@ paths:
         '409':
           $ref: "#/components/responses/Conflict"
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -552,6 +599,7 @@ paths:
       tags: [agents]
       description: "Removes agent records. A running daemon registers again on its next heartbeat with a new id, which can change its canary membership."
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -620,6 +668,7 @@ paths:
       operationId: updateAgent
       tags: [agents]
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -660,6 +709,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 65536, values: 1024, depth: 16}
         required: true
         content:
           application/json:
@@ -699,6 +749,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 65536, values: 1024, depth: 16}
         required: true
         content:
           application/json:
@@ -784,6 +835,7 @@ paths:
       tags: [policies]
       description: "Creates the policy and its version 1. Without `rules`, version 1 holds the default rules."
       requestBody:
+        x-body-limits: {bytes: 1064960, values: 65536, depth: 8}
         required: true
         content:
           application/json:
@@ -869,6 +921,7 @@ paths:
         \ with 200 instead of creating one.\n The rules' encoded size is limited to 512 KiB, so the daemon's control file stays under its 1 MiB\
         \ limit."
       requestBody:
+        x-body-limits: {bytes: 1064960, values: 65536, depth: 8}
         required: true
         content:
           application/json:
@@ -910,6 +963,7 @@ paths:
       operationId: validatePolicyRules
       tags: [policies]
       requestBody:
+        x-body-limits: {bytes: 1064960, values: 65536, depth: 8}
         required: true
         content:
           application/json:
@@ -941,6 +995,7 @@ paths:
       operationId: testPolicyRule
       tags: [policies]
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -981,6 +1036,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 2097152, values: 65536, depth: 16}
         required: true
         content:
           application/json:
@@ -1019,6 +1075,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 2097152, values: 65536, depth: 16}
         required: true
         content:
           application/json:
@@ -1057,6 +1114,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 2097152, values: 65536, depth: 16}
         required: true
         content:
           application/json:
@@ -1095,6 +1153,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 2097152, values: 65536, depth: 16}
         required: true
         content:
           application/json:
@@ -1133,6 +1192,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 2097152, values: 65536, depth: 16}
         required: true
         content:
           application/json:
@@ -1171,6 +1231,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 2097152, values: 65536, depth: 16}
         required: true
         content:
           application/json:
@@ -1209,6 +1270,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 2097152, values: 65536, depth: 16}
         required: true
         content:
           application/json:
@@ -1239,6 +1301,7 @@ paths:
       tags: [events]
       description: Moves events to the recycle bin.
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -1268,6 +1331,7 @@ paths:
       operationId: restoreEvents
       tags: [events]
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -1301,6 +1365,7 @@ paths:
         \ at once and from analytics shortly after. A purged event cannot be restored. While its record is retained, a replay of the same batch\
         \ event id from the same agent is ignored."
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -1384,6 +1449,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 2097152, values: 65536, depth: 16}
         required: true
         content:
           application/json:
@@ -1548,6 +1614,7 @@ paths:
         required: true
         schema: {type: string}
       requestBody:
+        x-body-limits: {bytes: 2097152, values: 65536, depth: 16}
         required: true
         content:
           application/json:
@@ -1659,6 +1726,7 @@ paths:
       operationId: updateSystemSettings
       tags: [system]
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -1709,6 +1777,7 @@ paths:
       description: "Deletes stored data older than `before` for the chosen classes and scope. `dry_run: true` only counts. Applying requires `confirmation:\
         \ DELETE`; the console shows a preview of the exact request first."
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -1762,6 +1831,7 @@ paths:
       operationId: createAlertRule
       tags: [alerts]
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -1863,6 +1933,7 @@ paths:
       description: "Changes the caller's password. A wrong current password is 400 with field /current_password (the session stays). Every other\
         \ session of the caller ends; this one stays."
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -1891,6 +1962,7 @@ paths:
       description: "Absent fields are unchanged. Refused (409) when it would leave the organization without an active admin, or when callers demote,\
         \ disable or restrict themselves. Disabling ends the user's sessions.\n"
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -1946,6 +2018,7 @@ paths:
       tags: [users]
       description: "Sets a new password for another user and ends all of that user's sessions. Refused (409) for the caller, who uses POST /me/password."
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -1977,6 +2050,7 @@ paths:
       operationId: updateEnvironment
       tags: [applications]
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -2051,6 +2125,7 @@ paths:
       tags: [policies]
       description: Archiving is refused (409) while a current assignment uses the policy as target or baseline.
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -2142,6 +2217,7 @@ paths:
         \ checks to the copied target and percent and is refused when a copied baseline differs from the scope's current fallback. Archived policies\
         \ and versions without rules cannot be assigned."
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -2340,6 +2416,7 @@ paths:
       operationId: exportEventCase
       tags: [events]
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:
@@ -2372,6 +2449,7 @@ paths:
       tags: [alerts]
       description: Sends a sample notification to the target through the same restricted transport as real deliveries. Nothing is stored.
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -2423,6 +2501,7 @@ paths:
       operationId: updateAlertRule
       tags: [alerts]
       requestBody:
+        x-body-limits: {bytes: 65536, values: 2048, depth: 8}
         required: true
         content:
           application/json:
@@ -2510,6 +2589,7 @@ paths:
       description: "What the change would do now, computed from one snapshot together with the revision it describes; apply with that revision.\
         \ Agent counts are estimates: agents that register or go away later are not covered by the revision."
       requestBody:
+        x-body-limits: {bytes: 8192, values: 128, depth: 8}
         required: true
         content:
           application/json:

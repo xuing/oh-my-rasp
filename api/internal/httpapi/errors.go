@@ -1,11 +1,8 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +11,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/plan"
 )
 
 // errorClasses maps domain errors to their HTTP status and wire code, most
@@ -69,44 +67,27 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 	writeErrorResponse(w, http.StatusInternalServerError, "internal_error", "The server could not complete the request.", nil)
 }
 
-// writeRequestError answers a request whose body the edge could not read as
-// one document, or the binder could not decode. Agent clients keep the
-// frozen agent contract, where every such body is invalid_json.
+// writeRequestError answers a request whose body the edge refused: not
+// declared JSON, over its limits, without room to be read, not one JSON
+// document, or one with members that break the contract. Agent clients
+// keep the frozen agent contract, where a body that breaks it in any way is
+// invalid_json.
 func (s *Server) writeRequestError(w http.ResponseWriter, r *http.Request, err error) {
-	var tooLarge overBudget
-	if errors.As(err, &tooLarge) {
-		writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", string(tooLarge), nil)
-		return
-	}
-	if errors.Is(err, errBodiesBusy) || errors.Is(err, errBindingFallback) {
-		s.writeError(w, err)
-		return
-	}
-	if errors.Is(err, errNotJSONMediaType) {
-		writeErrorResponse(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Request body must be declared application/json.", nil)
-		return
-	}
-	var code, message string
-	var fields []control.FieldError
-	var malformed bodyError
+	var tooLarge plan.OverLimit
+	var malformed plan.Malformed
 	var invalid control.ValidationError
 	switch {
+	case errors.As(err, &tooLarge):
+		writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", string(tooLarge), nil)
+	case errors.Is(err, errNotJSONMediaType):
+		writeErrorResponse(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Request body must be declared application/json.", nil)
 	case errors.As(err, &malformed):
-		code, message = "invalid_json", string(malformed)
-	case errors.As(err, &invalid):
-		code = "invalid_request"
-		if isAgentClient(r.Context()) {
-			code = "invalid_json"
-		}
-		writeValidationError(w, code, invalid)
-		return
+		writeErrorResponse(w, http.StatusBadRequest, "invalid_json", string(malformed), nil)
+	case errors.As(err, &invalid) && isAgentClient(r.Context()):
+		writeValidationError(w, "invalid_json", invalid)
 	default:
-		code, message, fields = describeDecodeError(err)
+		s.writeError(w, err)
 	}
-	if isAgentClient(r.Context()) {
-		code = "invalid_json"
-	}
-	writeErrorResponse(w, http.StatusBadRequest, code, message, fields)
 }
 
 // writeParameterError answers a path, query or header parameter the
@@ -160,57 +141,7 @@ func describeParameterError(err error) control.FieldError {
 }
 
 func parameterField(name string, code string, message string) control.FieldError {
-	return control.FieldError{Path: "/" + jsonPointerEscaper.Replace(name), Code: code, Message: message}
-}
-
-// describeDecodeError explains a JSON decoding failure without decoder or Go
-// type text.
-func describeDecodeError(err error) (code string, message string, fields []control.FieldError) {
-	var typeErr *json.UnmarshalTypeError
-	var syntaxErr *json.SyntaxError
-	switch {
-	case errors.As(err, &typeErr):
-		field := control.FieldError{Path: jsonPointer(typeErr.Field), Code: control.FieldInvalidType, Message: "must be " + jsonTypeName(typeErr.Type)}
-		return "invalid_request", sentence(control.FieldName(field.Path) + " " + field.Message), []control.FieldError{field}
-	case errors.As(err, &syntaxErr), errors.Is(err, io.ErrUnexpectedEOF):
-		return "invalid_json", "Request body is not valid JSON.", nil
-	case errors.Is(err, io.EOF):
-		return "invalid_json", "Request body is required.", nil
-	default:
-		// A member's own decoder rejected it (an email or a timestamp); the
-		// decoder does not say which member.
-		return "invalid_request", "Request body contains a value in the wrong format.", nil
-	}
-}
-
-// jsonPointer turns encoding/json's dotted field path ("rules.0.hook") into a
-// JSON pointer ("/rules/0/hook"). encoding/json already escapes "~" and "/".
-func jsonPointer(field string) string {
-	if field == "" {
-		return ""
-	}
-	return "/" + strings.ReplaceAll(field, ".", "/")
-}
-
-func jsonTypeName(t reflect.Type) string {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	switch t.Kind() {
-	case reflect.String:
-		return "a string"
-	case reflect.Bool:
-		return "true or false"
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return "an integer"
-	case reflect.Float32, reflect.Float64:
-		return "a number"
-	case reflect.Slice, reflect.Array:
-		return "an array"
-	default:
-		return "an object"
-	}
+	return control.FieldError{Path: plan.Pointer(name), Code: code, Message: message}
 }
 
 // errorDetail extracts the text a domain error adds to its sentinel

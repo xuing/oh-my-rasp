@@ -964,7 +964,6 @@ func newRecordingClient(t *testing.T, server *Server) (*testClient, *dispatchRec
 		}
 	}
 	strict := generated.NewStrictHandlerWithOptions(&strictServer{server: server}, []generated.StrictMiddlewareFunc{record, server.authorize}, generated.StrictHTTPServerOptions{
-		RequestErrorHandlerFunc:  server.writeRequestError,
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) { server.writeError(w, err) },
 	})
 	source := chi.NewRouter()

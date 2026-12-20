@@ -5,3 +5,8 @@ generate:
   strict-server: true
   models: true
   embedded-spec: true
+output-options:
+  user-templates:
+    # The strict handlers take each request body from the edge, which has
+    # read it; the path is relative to api/, where go generate runs.
+    strict/strict-http.tmpl: api/strict-http.tmpl

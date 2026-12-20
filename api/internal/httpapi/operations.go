@@ -34,69 +34,6 @@ type operation struct {
 	// reads marks an operation that changes nothing although its input
 	// travels in a POST body; it answers out-of-scope resources like a read.
 	reads bool
-	// body bounds the request body of an operation that declares one.
-	body bodyBudget
-}
-
-// bodyBudget bounds a request body: its encoded bytes, the JSON values it
-// holds (every scalar, object and array, at any depth) and how deeply they
-// nest (the document's own members are at depth 1). Parsing a body costs
-// memory in proportion to both its bytes and its values, so each is bounded;
-// a body over any bound is refused before the rest of it is parsed.
-type bodyBudget struct {
-	bytes  int64
-	values int
-	depth  int
-}
-
-// The budget classes. Each holds the largest body the contract allows
-// every operation of the class, written by the encoder that writes it
-// longest (encoding/json, which escapes <, > and & as six bytes);
-// TestEveryBodyBudgetHoldsTheLargestBodyItsSchemaAllows derives those
-// bodies from the schemas. A member the schema leaves unbounded is bounded
-// by its class alone.
-var (
-	// smallForm: sign-in and most console forms, the largest of which are
-	// an application with its environments (6,267 bytes) and a rule test
-	// (102 values). For sign-in it also bounds the email, which the schema
-	// does not: the longest account email, 254 characters, written escaped
-	// (1,524 bytes), with a password leaves over 5 KiB for the white space
-	// sign-in trims.
-	smallForm = bodyBudget{bytes: 8 << 10, values: 128, depth: 8}
-	// form: alert rules (36,310 bytes), webhook tests, system settings,
-	// lists of up to 500 ids (502 values), and users with up to 500
-	// applications (511 values).
-	form = bodyBudget{bytes: 64 << 10, values: 2048, depth: 8}
-	// settings: application and environment settings (605,304 bytes, 427
-	// values).
-	settings = bodyBudget{bytes: 640 << 10, values: 2048, depth: 8}
-	// rules: policies, their versions and rule validation. Encoded rules
-	// are limited to 512 KiB (in Go's encoding); a client may escape or
-	// space them otherwise, so they are allowed twice that, and 16 KiB more
-	// for the other members. The values bound holds the 46,506 the schema
-	// allows a policy, 16 tags to each of its 500 rules.
-	rules = bodyBudget{bytes: 1<<20 + 16<<10, values: 1 << 16, depth: 8}
-	// agentState: an agent's registration and heartbeat (308 bytes and 13
-	// values by the schema's bounds). Their text the schema leaves unbounded;
-	// the daemon cuts the agent's texts a heartbeat carries to 512
-	// characters, so its longest heartbeat is 6,461 bytes.
-	agentState = bodyBudget{bytes: 64 << 10, values: 1024, depth: 16}
-	// agentReport: event batches and single events, rule overhead,
-	// dependencies and baseline findings. The daemon sends a batch of at
-	// most 200 events in 2 MiB - 4,096 bytes (MAX_BATCH_PAYLOAD_BYTES),
-	// 65,536 values and 16 deep: the values and depth are the contract file
-	// java-agent/contracts/agent-daemon/control/limits.properties, which the
-	// daemon reads too, and it leaves out of an event what would not fit
-	// (TestTheDaemonsUploadsAtTheSharedLimitsPassTheEdge). It posts single
-	// events only to a server that does not serve batches, each an event it
-	// would have batched, so a single report takes as much as a batch.
-	agentReport = bodyBudget{bytes: 2 << 20, values: 1 << 16, depth: 16}
-)
-
-// takes gives the operation the body budget of its class.
-func (op operation) takes(budget bodyBudget) operation {
-	op.body = budget
-	return op
 }
 
 var (
@@ -120,77 +57,77 @@ var operations = map[string]operation{
 	"GetReadiness": publicOp,
 	"GetMetrics":   publicOp, // the edge applies its own bearer gate
 	"GetVersion":   publicOp,
-	"Login":        publicOp.takes(smallForm), // the edge throttles it
+	"Login":        publicOp, // the edge throttles it
 
-	"RegisterAgent":          agentOp.takes(agentState),
-	"HeartbeatAgent":         agentOp.takes(agentState),
+	"RegisterAgent":          agentOp,
+	"HeartbeatAgent":         agentOp,
 	"GetAgentPolicy":         agentOp,
-	"IngestEventBatch":       agentOp.takes(agentReport),
-	"IngestRuleOverhead":     agentOp.takes(agentReport),
-	"IngestAttackEvent":      agentOp.takes(agentReport),
-	"IngestHookEvent":        agentOp.takes(agentReport),
-	"IngestPerformanceEvent": agentOp.takes(agentReport),
-	"IngestCrashEvent":       agentOp.takes(agentReport),
-	"IngestErrorEvent":       agentOp.takes(agentReport),
-	"IngestDependency":       agentOp.takes(agentReport),
-	"IngestBaselineFinding":  agentOp.takes(agentReport),
+	"IngestEventBatch":       agentOp,
+	"IngestRuleOverhead":     agentOp,
+	"IngestAttackEvent":      agentOp,
+	"IngestHookEvent":        agentOp,
+	"IngestPerformanceEvent": agentOp,
+	"IngestCrashEvent":       agentOp,
+	"IngestErrorEvent":       agentOp,
+	"IngestDependency":       agentOp,
+	"IngestBaselineFinding":  agentOp,
 
 	"Logout":            userOp(permissionReadProfile, unscoped),
 	"GetMe":             userOp(permissionReadProfile, unscoped),
-	"ChangeOwnPassword": userOp(permissionReadProfile, unscoped).takes(smallForm),
+	"ChangeOwnPassword": userOp(permissionReadProfile, unscoped),
 	"ListUsers":         userOp(permissionReadUsers, wholeOrganization),
-	"CreateUser":        userOp(permissionManageUsers, wholeOrganization).takes(form),
-	"UpdateUser":        userOp(permissionManageUsers, administrators).takes(form),
+	"CreateUser":        userOp(permissionManageUsers, wholeOrganization),
+	"UpdateUser":        userOp(permissionManageUsers, administrators),
 	"DeleteUser":        userOp(permissionManageUsers, administrators),
-	"ResetUserPassword": userOp(permissionManageUsers, administrators).takes(smallForm),
+	"ResetUserPassword": userOp(permissionManageUsers, administrators),
 
 	"ListApplications":        userOp(permissionReadApplications, unscoped),
-	"CreateApplication":       userOp(permissionManageApplications, wholeOrganization).takes(smallForm),
+	"CreateApplication":       userOp(permissionManageApplications, wholeOrganization),
 	"GetApplication":          userOp(permissionReadApplications, application(func(r generated.GetApplicationRequestObject) string { return r.AppID })),
-	"UpdateApplication":       userOp(permissionManageApplications, application(func(r generated.UpdateApplicationRequestObject) string { return r.AppID })).takes(smallForm),
+	"UpdateApplication":       userOp(permissionManageApplications, application(func(r generated.UpdateApplicationRequestObject) string { return r.AppID })),
 	"DeleteApplication":       userOp(permissionManageApplications, application(func(r generated.DeleteApplicationRequestObject) string { return r.AppID })),
-	"RotateApplicationSecret": userOp(permissionManageApplications, application(func(r generated.RotateApplicationSecretRequestObject) string { return r.AppID })).takes(smallForm),
-	"CreateEnvironment":       userOp(permissionManageApplications, application(func(r generated.CreateEnvironmentRequestObject) string { return r.AppID })).takes(smallForm),
+	"RotateApplicationSecret": userOp(permissionManageApplications, application(func(r generated.RotateApplicationSecretRequestObject) string { return r.AppID })),
+	"CreateEnvironment":       userOp(permissionManageApplications, application(func(r generated.CreateEnvironmentRequestObject) string { return r.AppID })),
 	"UpdateEnvironment": userOp(permissionManageApplications, environment(func(r generated.UpdateEnvironmentRequestObject) (string, string) {
 		return r.AppID, r.EnvID
-	})).takes(smallForm),
+	})),
 	"DeleteEnvironment": userOp(permissionManageApplications, environment(func(r generated.DeleteEnvironmentRequestObject) (string, string) {
 		return r.AppID, r.EnvID
 	})),
 
 	"GetApplicationSettings":    userOp(permissionReadSettings, application(func(r generated.GetApplicationSettingsRequestObject) string { return r.AppID })),
-	"UpdateApplicationSettings": userOp(permissionManageSettings, application(func(r generated.UpdateApplicationSettingsRequestObject) string { return r.AppID })).takes(settings),
+	"UpdateApplicationSettings": userOp(permissionManageSettings, application(func(r generated.UpdateApplicationSettingsRequestObject) string { return r.AppID })),
 	"GetEnvironmentSettings": userOp(permissionReadSettings, environment(func(r generated.GetEnvironmentSettingsRequestObject) (string, string) {
 		return r.AppID, r.EnvID
 	})),
 	"UpdateEnvironmentSettings": userOp(permissionManageSettings, environment(func(r generated.UpdateEnvironmentSettingsRequestObject) (string, string) {
 		return r.AppID, r.EnvID
-	})).takes(settings),
+	})),
 
 	"ListAgents": userOp(permissionReadAgents, filters(func(r generated.ListAgentsRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),
 	"GetAgent":    userOp(permissionReadAgents, owned(control.ResourceAgent, func(r generated.GetAgentRequestObject) []string { return []string{r.AgentID} })),
-	"UpdateAgent": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.UpdateAgentRequestObject) []string { return []string{r.AgentID} })).takes(smallForm),
+	"UpdateAgent": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.UpdateAgentRequestObject) []string { return []string{r.AgentID} })),
 	"DeleteAgent": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.DeleteAgentRequestObject) []string { return []string{r.AgentID} })),
 	"DeleteAgents": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.DeleteAgentsRequestObject) []string {
 		return r.Body.Ids
-	})).takes(form),
+	})),
 
 	"ListPolicies":          userOp(permissionReadPolicies, unscoped),
 	"ListPolicyAlgorithms":  userOp(permissionReadPolicies, unscoped),
 	"GetPolicy":             userOp(permissionReadPolicies, policy(func(r generated.GetPolicyRequestObject) string { return r.PolicyID })),
 	"GetPolicyVersion":      userOp(permissionReadPolicies, policy(func(r generated.GetPolicyVersionRequestObject) string { return r.PolicyID })),
-	"UpdatePolicy":          userOp(permissionManagePolicies, policy(func(r generated.UpdatePolicyRequestObject) string { return r.PolicyID })).takes(smallForm),
-	"CreatePolicyVersion":   userOp(permissionManagePolicies, policy(func(r generated.CreatePolicyVersionRequestObject) string { return r.PolicyID })).takes(rules),
+	"UpdatePolicy":          userOp(permissionManagePolicies, policy(func(r generated.UpdatePolicyRequestObject) string { return r.PolicyID })),
+	"CreatePolicyVersion":   userOp(permissionManagePolicies, policy(func(r generated.CreatePolicyVersionRequestObject) string { return r.PolicyID })),
 	"RestorePolicyDefaults": userOp(permissionManagePolicies, policy(func(r generated.RestorePolicyDefaultsRequestObject) string { return r.PolicyID })),
 	"CreatePolicy": userOp(permissionManagePolicies, application(func(r generated.CreatePolicyRequestObject) string {
 		return stringFromPointer(r.Body.ApplicationId)
-	})).takes(rules),
-	"ValidatePolicyRules": userOp(permissionEvaluatePolicies, unscoped).readOnly().takes(rules),
+	})),
+	"ValidatePolicyRules": userOp(permissionEvaluatePolicies, unscoped).readOnly(),
 	"TestPolicyRule": userOp(permissionEvaluatePolicies, owned(control.ResourceEvent, func(r generated.TestPolicyRuleRequestObject) []string {
 		return optionalID(stringFromPointer(r.Body.EventId))
-	})).readOnly().takes(smallForm),
+	})).readOnly(),
 	"ListPolicyAssignments": userOp(permissionReadPolicies, filters(func(r generated.ListPolicyAssignmentsRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId}
 	})),
@@ -199,10 +136,10 @@ var operations = map[string]operation{
 	})),
 	"CreatePolicyAssignment": userOp(permissionManagePolicies, assignment(func(r generated.CreatePolicyAssignmentRequestObject) (generated.PolicyScope, *string) {
 		return r.Body.Scope, r.Body.PolicyId
-	})).takes(smallForm),
+	})),
 	"PreviewPolicyAssignment": userOp(permissionManagePolicies, assignment(func(r generated.PreviewPolicyAssignmentRequestObject) (generated.PolicyScope, *string) {
 		return r.Body.Scope, r.Body.PolicyId
-	})).readOnly().takes(smallForm),
+	})).readOnly(),
 
 	"ListEvents": userOp(permissionReadEvents, filters(func(r generated.ListEventsRequestObject) filterSet {
 		p := r.Params
@@ -213,16 +150,16 @@ var operations = map[string]operation{
 		return filterSet{application: p.ApplicationId, environment: p.EnvironmentId, agent: p.AgentId, policy: p.PolicyId}
 	})),
 	"GetEvent":        userOp(permissionReadEvents, owned(control.ResourceEvent, func(r generated.GetEventRequestObject) []string { return []string{r.EventID} })),
-	"ExportEventCase": userOp(permissionReadEvents, owned(control.ResourceEvent, func(r generated.ExportEventCaseRequestObject) []string { return []string{r.EventID} })).readOnly().takes(smallForm),
+	"ExportEventCase": userOp(permissionReadEvents, owned(control.ResourceEvent, func(r generated.ExportEventCaseRequestObject) []string { return []string{r.EventID} })).readOnly(),
 	"DeleteEvents": userOp(permissionManageEvents, owned(control.ResourceEvent, func(r generated.DeleteEventsRequestObject) []string {
 		return r.Body.Ids
-	})).takes(form),
+	})),
 	"RestoreEvents": userOp(permissionManageEvents, owned(control.ResourceEvent, func(r generated.RestoreEventsRequestObject) []string {
 		return r.Body.Ids
-	})).takes(form),
+	})),
 	"PurgeEvents": userOp(permissionManageEvents, owned(control.ResourceEvent, func(r generated.PurgeEventsRequestObject) []string {
 		return r.Body.Ids
-	})).takes(form),
+	})),
 
 	"ListDependencies": userOp(permissionReadEvents, filters(func(r generated.ListDependenciesRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
@@ -248,22 +185,22 @@ var operations = map[string]operation{
 		return filterSet{application: r.Params.ApplicationId}
 	})),
 	"GetAlertRule":    userOp(permissionReadAlertRules, owned(control.ResourceAlertRule, func(r generated.GetAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
-	"UpdateAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.UpdateAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })).takes(form),
+	"UpdateAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.UpdateAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
 	"DeleteAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.DeleteAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
 	"CreateAlertRule": userOp(permissionManageAlertRules, application(func(r generated.CreateAlertRuleRequestObject) string {
 		return stringFromPointer(r.Body.ApplicationId)
-	})).takes(form),
+	})),
 	"TestAlertTarget": userOp(permissionManageAlertRules, application(func(r generated.TestAlertTargetRequestObject) string {
 		return stringFromPointer(r.Body.ApplicationId)
-	})).takes(form),
+	})),
 	"ListAlertDeliveries": userOp(permissionReadAlertDeliveries, filters(func(r generated.ListAlertDeliveriesRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, alertRule: r.Params.RuleId}
 	})),
 
 	"GetSystemSettings":      userOp(permissionReadProfile, unscoped),
-	"UpdateSystemSettings":   userOp(permissionManageSystem, wholeOrganization).takes(form),
+	"UpdateSystemSettings":   userOp(permissionManageSystem, wholeOrganization),
 	"GetSystemVersion":       userOp(permissionReadSettings, unscoped),
-	"CleanupOperationalData": userOp(permissionManageSystem, wholeOrganization).takes(smallForm),
+	"CleanupOperationalData": userOp(permissionManageSystem, wholeOrganization),
 	"ListAuditLogs":          userOp(permissionReadAuditLogs, wholeOrganization),
 	"ExportAuditLogs":        userOp(permissionReadAuditLogs, wholeOrganization),
 }
