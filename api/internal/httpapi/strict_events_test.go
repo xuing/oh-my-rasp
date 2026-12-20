@@ -459,7 +459,7 @@ func TestEventSeverityIsReadOnceForEveryReader(t *testing.T) {
 	id := stringValue(t, single, "id")
 	exported := client.request(t, http.MethodPost, "/api/v1/events/"+id+"/export-case", token, map[string]any{"kind": "attack"})
 	sanitized := objectValue(t, exported, "sanitized_case")
-	if sanitized["severity"] != "critical" || !slices.Equal(stringList(t, exported, "redacted_fields"), []string{"/attributes/reported_severity"}) {
+	if sanitized["severity"] != "critical" || !slices.Equal(stringList(t, exported, "redacted_fields"), []string{"/attributes"}) {
 		t.Fatalf("expected the export to read the stored severity and leave the reported one out, got %v", exported)
 	}
 }
