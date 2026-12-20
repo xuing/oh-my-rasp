@@ -41,7 +41,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if settings, err := store.GetSystemSettings(ctx); err != nil || settings != (control.SystemSettings{}) {
+	if settings, err := store.GetSystemSettings(ctx); err != nil || settings != (control.SystemSettings{Revision: 1}) {
 		t.Fatalf("expected a fresh installation to set no system setting, got %#v (%v)", settings, err)
 	}
 	session, admin, err := store.Login(ctx, "admin@ohmyrasp.local", "postgres-test-admin-password")
