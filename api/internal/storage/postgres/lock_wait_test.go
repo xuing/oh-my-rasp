@@ -38,6 +38,9 @@ func (o outcome[T]) String() string { return fmt.Sprint(o.err) }
 
 // worker is the store on a connection of its own, so that a wait Postgres
 // reports can be attributed to the work this store runs and to nothing else.
+// A test parks a worker behind a lock it holds for as long as it takes to
+// prove the worker queued, so a worker waits for its turn far longer than the
+// store a client reaches: what it proves is the order, never the wait.
 type worker struct {
 	*Store
 	pid int
@@ -57,6 +60,7 @@ func newWorker(t *testing.T, store *Store) worker {
 	t.Cleanup(func() { _ = db.Close() })
 	own := *store
 	own.db = db
+	own.lockWait = time.Minute
 	w := worker{Store: &own}
 	if err := db.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&w.pid); err != nil {
 		t.Fatal(err)
