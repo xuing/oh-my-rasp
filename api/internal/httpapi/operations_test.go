@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
@@ -151,7 +152,7 @@ type lookupCounter struct {
 	lookups atomic.Int32
 }
 
-func (c *lookupCounter) AuthorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) error {
+func (c *lookupCounter) AuthorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) (control.AgentCredential, error) {
 	c.lookups.Add(1)
 	return c.Store.AuthorizeAgent(ctx, appID, appSecret, environmentID, agentID)
 }
@@ -496,7 +497,7 @@ func newScopeFixture(t *testing.T) scopeFixture {
 		{app.ID, app.Secret, envID, &f.agent, &f.event},
 		{"app_default", "dev-app-secret", "env_default", &f.ownAgent, &f.ownEvent},
 	} {
-		agent, err := store.RegisterAgent(ctx, target.appID, target.secret, control.Agent{EnvironmentID: target.envID, Hostname: "reports-1"})
+		agent, err := storetest.RegisterAgent(ctx, store, target.appID, target.secret, control.Agent{EnvironmentID: target.envID, Hostname: "reports-1"})
 		if err != nil {
 			t.Fatal(err)
 		}

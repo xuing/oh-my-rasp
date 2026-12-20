@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 // A metrics scrape shows only the caller's applications, and an organization
@@ -14,7 +15,7 @@ func TestMetricsScrapeFollowsTheCallersApplications(t *testing.T) {
 	client := newTestClient(t)
 	admin := client.login(t)
 	app, envID := client.createApplication(t, "Private reports")
-	if _, err := client.store.RegisterAgent(t.Context(), app.ID, app.Secret, control.Agent{EnvironmentID: envID, Hostname: "reports-1"}); err != nil {
+	if _, err := storetest.RegisterAgent(t.Context(), client.store, app.ID, app.Secret, control.Agent{EnvironmentID: envID, Hostname: "reports-1"}); err != nil {
 		t.Fatal(err)
 	}
 	_, scoped := client.createUser(t, "scoped@example.test", []control.Role{control.RoleSecurityEngineer}, []string{"app_default"})

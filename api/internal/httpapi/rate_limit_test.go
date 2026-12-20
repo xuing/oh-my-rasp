@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 func TestRateLimiterRejectsAPIRequests(t *testing.T) {
@@ -139,7 +140,7 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	agentA, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+	agentA, err := storetest.RegisterAgent(context.Background(), store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "node-a",
 		Runtime:       "java",
@@ -148,7 +149,7 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register agent A: %v", err)
 	}
-	agentB, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+	agentB, err := storetest.RegisterAgent(context.Background(), store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "node-b",
 		Runtime:       "java",
@@ -230,7 +231,7 @@ func TestUnauthenticatedAgentRequestsCannotExhaustAgentQuota(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	agent, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+	agent, err := storetest.RegisterAgent(context.Background(), store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "node-victim",
 		Runtime:       "java",

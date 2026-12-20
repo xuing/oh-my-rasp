@@ -30,7 +30,7 @@ func TestPostgresRegistrationWaitsForAnEnvironmentDeletionInFlight(t *testing.T)
 	registrar := newWorker(t, store)
 	holder := holdInstallation(t, store)
 	registration := pending(func() error {
-		_, err := registrar.RegisterAgent(t.Context(), app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "late-1", Version: "1.0.0"})
+		_, err := storetest.RegisterAgent(t.Context(), registrar, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "late-1", Version: "1.0.0"})
 		return err
 	})
 	requireBlocked(t, store, "registration", holder, registrar, registration)
@@ -87,7 +87,7 @@ func TestPostgresApplicationDeletionWaitsForARegistrationInFlight(t *testing.T) 
 	if err := requireFinished(t, "application deletion", deletion); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
-	if _, err := store.RegisterAgent(t.Context(), app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "late-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
+	if _, err := storetest.RegisterAgent(t.Context(), store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "late-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("registering into a deleted application: expected ErrUnauthorized, got %v", err)
 	}
 }
@@ -137,10 +137,10 @@ func TestPostgresConcurrentRotationsHaveOneWinner(t *testing.T) {
 	if err != nil || read.SecretVersion != 2 || secrets[winner].Version != 2 || read.SecretPreview != secrets[winner].Preview {
 		t.Fatalf("the version must advance once to the winner's, got %#v (%v) for %#v", read, err, secrets[winner])
 	}
-	if _, err := store.RegisterAgent(t.Context(), app.ID, secrets[winner].Secret, control.Agent{EnvironmentID: env.ID, Hostname: "winner-1", Version: "1.0.0"}); err != nil {
+	if _, err := storetest.RegisterAgent(t.Context(), store, app.ID, secrets[winner].Secret, control.Agent{EnvironmentID: env.ID, Hostname: "winner-1", Version: "1.0.0"}); err != nil {
 		t.Fatalf("the winner's secret must be the stored one: %v", err)
 	}
-	if _, err := store.RegisterAgent(t.Context(), app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "first-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
+	if _, err := storetest.RegisterAgent(t.Context(), store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "first-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("the first secret must stop working, got %v", err)
 	}
 }
@@ -195,7 +195,7 @@ func TestPostgresApplicationReadsShowOneSnapshot(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
 	app, env := newApplicationWithEnvironment(t, store, admin)
-	if _, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "snap-1", Version: "1.0.0"}); err != nil {
+	if _, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "snap-1", Version: "1.0.0"}); err != nil {
 		t.Fatal(err)
 	}
 	for name, read := range map[string]func(*Store) (control.Application, error){
@@ -244,7 +244,7 @@ func TestPostgresApplicationReadsShowOneSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "snap-2", Version: "1.0.0"}); err != nil {
+			if _, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "snap-2", Version: "1.0.0"}); err != nil {
 				t.Fatal(err)
 			}
 		})

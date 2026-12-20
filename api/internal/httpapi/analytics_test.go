@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 var analyticsNow = time.Date(2026, 3, 10, 10, 30, 0, 0, time.UTC)
@@ -213,7 +214,7 @@ func TestOverviewAnalyticsCountsTheFleetThatIsNotIgnored(t *testing.T) {
 	token := client.login(t)
 	ctx := t.Context()
 	register := func(host, version string) control.Agent {
-		agent, err := client.store.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{EnvironmentID: "env_default", Hostname: host, Runtime: "java", Version: version})
+		agent, err := storetest.RegisterAgent(ctx, client.store, "app_default", "dev-app-secret", control.Agent{EnvironmentID: "env_default", Hostname: host, Runtime: "java", Version: version})
 		if err != nil {
 			t.Fatal(err)
 		}

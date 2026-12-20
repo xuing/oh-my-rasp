@@ -102,18 +102,19 @@ func ApplicationReads(t *testing.T, store control.Store, admin Actor) {
 	envID := got.Environments[0].ID
 	var agents []control.Agent
 	for _, host := range []string{"online-1", "degraded-1", "offline-1", "ignored-1"} {
-		agent, err := store.RegisterAgent(ctx, created.ID, created.Secret, control.Agent{EnvironmentID: envID, Hostname: host, Version: "1.0.0"})
+		agent, err := RegisterAgent(ctx, store, created.ID, created.Secret, control.Agent{EnvironmentID: envID, Hostname: host, Version: "1.0.0"})
 		if err != nil {
 			t.Fatalf("register %s: %v", host, err)
 		}
 		agents = append(agents, agent)
 	}
+	reporting := AsAgentOf(t, store, created)
 	for i, status := range map[int]string{1: "degraded", 2: "offline"} {
-		if _, err := store.HeartbeatAgent(ctx, agents[i].ID, status); err != nil {
+		if _, err := store.HeartbeatAgent(reporting, agents[i].ID, status); err != nil {
 			t.Fatalf("heartbeat: %v", err)
 		}
 	}
-	if _, err := store.UpdateAgent(admin.In(ctx), agents[3].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
+	if _, err := store.UpdateAgent(admin.In(ctx), agents[3].ID, control.AgentPatch{ExpectedRevision: agents[3].Revision, Ignored: new(true)}); err != nil {
 		t.Fatalf("ignore agent: %v", err)
 	}
 	listed, ok := listedApplication(t, store, tenancy.All(), created.ID)
@@ -229,7 +230,7 @@ func ApplicationUpdates(t *testing.T, store control.Store, admin Actor) {
 		t.Fatalf("an environment name is scoped to its application: %v", err)
 	}
 
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: production.ID, Hostname: "kept-1", Version: "1.0.0"})
+	agent, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: production.ID, Hostname: "kept-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
@@ -282,10 +283,10 @@ func SecretRotation(t *testing.T, store control.Store, admin Actor) {
 	if preview, _ := control.SecretPreview(rotated.Secret); rotated.Version != 2 || rotated.Secret == "" || rotated.Secret == app.Secret || rotated.Preview != preview || preview == "" {
 		t.Fatalf("unexpected rotation %#v", rotated)
 	}
-	if _, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: envID, Hostname: "old-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
+	if _, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: envID, Hostname: "old-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("the old secret must stop working, got %v", err)
 	}
-	if _, err := store.RegisterAgent(ctx, app.ID, rotated.Secret, control.Agent{EnvironmentID: envID, Hostname: "new-1", Version: "1.0.0"}); err != nil {
+	if _, err := RegisterAgent(ctx, store, app.ID, rotated.Secret, control.Agent{EnvironmentID: envID, Hostname: "new-1", Version: "1.0.0"}); err != nil {
 		t.Fatalf("the new secret must work: %v", err)
 	}
 	read, err := store.GetApplication(ctx, app.ID)
@@ -342,10 +343,10 @@ func SecretRotation(t *testing.T, store control.Store, admin Actor) {
 	if read, _ := store.GetApplication(ctx, app.ID); read.SecretVersion != 3 || winner.Version != 3 || read.SecretPreview != winner.Preview {
 		t.Fatalf("the version must advance once to the winner's, got %#v for the winner %#v", read, winner)
 	}
-	if _, err := store.RegisterAgent(ctx, app.ID, winner.Secret, control.Agent{EnvironmentID: envID, Hostname: "winner-1", Version: "1.0.0"}); err != nil {
+	if _, err := RegisterAgent(ctx, store, app.ID, winner.Secret, control.Agent{EnvironmentID: envID, Hostname: "winner-1", Version: "1.0.0"}); err != nil {
 		t.Fatalf("the winner's secret must be the stored one: %v", err)
 	}
-	if _, err := store.RegisterAgent(ctx, app.ID, rotated.Secret, control.Agent{EnvironmentID: envID, Hostname: "previous-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
+	if _, err := RegisterAgent(ctx, store, app.ID, rotated.Secret, control.Agent{EnvironmentID: envID, Hostname: "previous-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("the secret the race replaced must stop working, got %v", err)
 	}
 }
@@ -366,7 +367,7 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, admin Actor) {
 		t.Fatalf("create second application: %v", err)
 	}
 	env := app.Environments[0]
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "gone-1", Version: "1.0.0"})
+	agent, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "gone-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
@@ -376,6 +377,7 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, admin Actor) {
 	if _, err := store.GetAgentPolicy(ctx, agent.ID); err != nil {
 		t.Fatalf("policy of a live application's agent: %v", err)
 	}
+	reporting := AsAgentOf(t, store, app)
 	if err := store.DeleteApplication(admin.In(ctx), app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
@@ -417,21 +419,21 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, admin Actor) {
 	if report, err := store.DeleteAgents(admin.In(ctx), []string{agent.ID}); err != nil || report.Count != 0 || len(report.IDs) != 0 {
 		t.Fatalf("a batch delete deletes no agent of a deleted application: %#v, %v", report, err)
 	}
-	if _, err := store.HeartbeatAgent(ctx, agent.ID, "online"); !errors.Is(err, control.ErrAgentNotFound) {
-		t.Fatalf("heartbeat of a deleted application's agent: expected ErrAgentNotFound, got %v", err)
+	if _, err := store.HeartbeatAgent(reporting, agent.ID, "online"); !errors.Is(err, control.ErrUnauthorized) {
+		t.Fatalf("heartbeat with the credential of a deleted application: expected ErrUnauthorized, got %v", err)
 	}
-	if _, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "late-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
+	if _, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "late-1", Version: "1.0.0"}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("registering into a deleted application: expected ErrUnauthorized, got %v", err)
 	}
-	if err := store.AuthorizeAgent(ctx, app.ID, app.Secret, env.ID, agent.ID); !errors.Is(err, control.ErrUnauthorized) {
+	if _, err := store.AuthorizeAgent(ctx, app.ID, app.Secret, env.ID, agent.ID); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a deleted application's agent: expected ErrUnauthorized, got %v", err)
 	}
 	// A live application's credentials do not reach a deleted application's
 	// agent: it answers as an id that never existed does.
-	if err := store.AuthorizeAgent(ctx, survivor.ID, survivor.Secret, "", agent.ID); !errors.Is(err, control.ErrAgentNotFound) {
+	if _, err := store.AuthorizeAgent(ctx, survivor.ID, survivor.Secret, "", agent.ID); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("a deleted application's agent under another application's credentials: expected ErrAgentNotFound, got %v", err)
 	}
-	if err := store.AuthorizeAgent(ctx, survivor.ID, survivor.Secret, "", "agt_missing"); !errors.Is(err, control.ErrAgentNotFound) {
+	if _, err := store.AuthorizeAgent(ctx, survivor.ID, survivor.Secret, "", "agt_missing"); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("an agent that never existed: expected ErrAgentNotFound, got %v", err)
 	}
 	for _, kind := range []control.ResourceKind{control.ResourceEnvironment, control.ResourceAgent} {
@@ -500,7 +502,7 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, adm
 			go func() {
 				defer wg.Done()
 				<-start
-				agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "racer", Version: "1.0.0"})
+				agent, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "racer", Version: "1.0.0"})
 				results[i] = registration{agent, err}
 			}()
 		}
@@ -632,14 +634,15 @@ func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, admin A
 		t.Fatalf("create application: %v", err)
 	}
 	env := app.Environments[0]
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "inventory-1", Version: "1.0.0"})
+	agent, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "inventory-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
-	if _, err := store.IngestDependency(ctx, control.Dependency{ApplicationID: app.ID, AgentID: agent.ID, Name: "log4j-core", Version: "2.14.0", Ecosystem: "maven"}); err != nil {
+	reporting := AsAgentOf(t, store, app)
+	if _, err := store.IngestDependency(reporting, control.Dependency{ApplicationID: app.ID, AgentID: agent.ID, Name: "log4j-core", Version: "2.14.0", Ecosystem: "maven"}); err != nil {
 		t.Fatalf("ingest dependency: %v", err)
 	}
-	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+	if _, err := store.IngestBaselineFinding(reporting, control.BaselineFinding{
 		ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID,
 		CheckID: "jvm.debug", Title: "Debug port open", Severity: "high", Status: "failed", Resource: "jvm",
 	}); err != nil {
@@ -648,23 +651,23 @@ func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, admin A
 	served := func() (dependencies int, summarized int, exported int, findings int) {
 		t.Helper()
 		for _, applicationID := range []string{"", app.ID} {
-			listed, err := store.ListDependencies(ctx, control.DependencyQuery{ApplicationID: applicationID})
+			listed, err := store.ListDependencies(admin.In(ctx), control.DependencyQuery{ApplicationID: applicationID})
 			if err != nil || listed.Total != len(listed.Items) {
 				t.Fatalf("list dependencies: total %d with %d items (%v)", listed.Total, len(listed.Items), err)
 			}
 			dependencies += len(listed.Items)
-			summary, err := store.DependencySummary(ctx, control.DependencyQuery{ApplicationID: applicationID})
+			summary, err := store.DependencySummary(admin.In(ctx), control.DependencyQuery{ApplicationID: applicationID})
 			if err != nil {
 				t.Fatalf("dependency summary: %v", err)
 			}
 			summarized += summary.DependencyCount
-			if err := store.StreamDependencies(ctx, control.DependencyQuery{ApplicationID: applicationID}, func(control.Dependency) error {
+			if err := store.StreamDependencies(admin.In(ctx), control.DependencyQuery{ApplicationID: applicationID}, func(control.Dependency) error {
 				exported++
 				return nil
 			}); err != nil {
 				t.Fatalf("export dependencies: %v", err)
 			}
-			baselines, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: applicationID})
+			baselines, err := store.ListBaselineFindings(admin.In(ctx), control.BaselineFindingQuery{ApplicationID: applicationID})
 			if err != nil || baselines.Total != len(baselines.Items) {
 				t.Fatalf("list baseline findings: total %d with %d items (%v)", baselines.Total, len(baselines.Items), err)
 			}

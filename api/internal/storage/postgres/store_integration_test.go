@@ -178,7 +178,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("assign v1: %v", err)
 	}
 
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{
+	agent, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "payments-1",
 		Runtime:       "java",
@@ -187,7 +187,8 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
-	agent, err = store.HeartbeatAgent(ctx, agent.ID, "online")
+	reporting := storetest.AsAgentOf(t, store, app)
+	agent, err = store.HeartbeatAgent(reporting, agent.ID, "online")
 	if err != nil {
 		t.Fatalf("heartbeat: %v", err)
 	}
@@ -274,7 +275,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if !containsAlertDelivery(deliveries, criticalAttackRule.ID) {
 		t.Fatalf("expected critical attack alert delivery in %#v", deliveries)
 	}
-	if _, err := store.IngestDependency(ctx, control.Dependency{
+	if _, err := store.IngestDependency(reporting, control.Dependency{
 		ApplicationID: app.ID,
 		AgentID:       agent.ID,
 		Name:          "spring-web",
@@ -292,7 +293,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ingest dependency: %v", err)
 	}
-	dependencies, err := store.ListDependencies(ctx, control.DependencyQuery{
+	dependencies, err := store.ListDependencies(adminActor.In(ctx), control.DependencyQuery{
 		ApplicationID: app.ID,
 		EnvironmentID: env.ID,
 		Q:             "spring",
@@ -306,7 +307,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if dependencies.Total != 1 || len(dependencies.Items) != 1 || dependencies.Items[0].Name != "spring-web" || dependencies.Items[0].AgentID != agent.ID || dependencies.Items[0].EnvironmentID != env.ID || dependencies.Items[0].PackagePath == "" || len(dependencies.Items[0].Vulnerabilities) != 1 {
 		t.Fatalf("expected filtered dependency inventory to include spring-web for agent %s, got %#v", agent.ID, dependencies)
 	}
-	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+	if _, err := store.IngestBaselineFinding(reporting, control.BaselineFinding{
 		ApplicationID: app.ID,
 		EnvironmentID: env.ID,
 		AgentID:       agent.ID,
@@ -321,7 +322,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ingest baseline finding: %v", err)
 	}
-	findings, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{
+	findings, err := store.ListBaselineFindings(adminActor.In(ctx), control.BaselineFindingQuery{
 		ApplicationID: app.ID,
 		EnvironmentID: env.ID,
 		Severity:      "medium",
@@ -335,7 +336,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if len(findings.Items) != 1 || findings.Items[0].CheckID != "jvm.security_manager" || findings.Items[0].Attributes["runtime"] != "java" || findings.Items[0].AgentHostname != agent.Hostname {
 		t.Fatalf("expected filtered baseline finding for agent %s, got %#v", agent.ID, findings)
 	}
-	findings, err = store.ListBaselineFindings(ctx, control.BaselineFindingQuery{
+	findings, err = store.ListBaselineFindings(adminActor.In(ctx), control.BaselineFindingQuery{
 		ApplicationID: app.ID,
 		Status:        "failed",
 		Limit:         1,

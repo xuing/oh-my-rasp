@@ -425,20 +425,21 @@ func AuditRecordsSignInsAndNotAgents(t *testing.T, store control.Store, admin Ac
 		t.Fatalf("expected the log to hold what setting up wrote, got %v (%v)", page.Items, err)
 	}
 	newest := page.Items[0]
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "agent-1", Version: "1.0.0"})
+	agent, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "agent-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if err := store.AuthorizeAgent(ctx, app.ID, app.Secret, env.ID, agent.ID); err != nil {
+	if _, err := store.AuthorizeAgent(ctx, app.ID, app.Secret, env.ID, agent.ID); err != nil {
 		t.Fatalf("authenticate: %v", err)
 	}
-	if _, err := store.HeartbeatAgent(ctx, agent.ID, "online"); err != nil {
+	reporting := AsAgentOf(t, store, app)
+	if _, err := store.HeartbeatAgent(reporting, agent.ID, "online"); err != nil {
 		t.Fatalf("heartbeat: %v", err)
 	}
-	if _, err := store.IngestDependency(ctx, control.Dependency{ApplicationID: app.ID, AgentID: agent.ID, Name: "lib", Version: "1", Ecosystem: "maven"}); err != nil {
+	if _, err := store.IngestDependency(reporting, control.Dependency{ApplicationID: app.ID, AgentID: agent.ID, Name: "lib", Version: "1", Ecosystem: "maven"}); err != nil {
 		t.Fatalf("ingest dependency: %v", err)
 	}
-	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, CheckID: "c1", Title: "t", Severity: "low", Status: "failed"}); err != nil {
+	if _, err := store.IngestBaselineFinding(reporting, control.BaselineFinding{ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, CheckID: "c1", Title: "t", Severity: "low", Status: "failed"}); err != nil {
 		t.Fatalf("ingest finding: %v", err)
 	}
 	var added []string

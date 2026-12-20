@@ -42,7 +42,7 @@ func (s *strictServer) RegisterAgent(ctx context.Context, request generated.Regi
 	if request.Body.Runtime != nil {
 		input.Runtime = *request.Body.Runtime
 	}
-	agent, err := s.server.store.RegisterAgent(ctx, request.Params.XOhMyRaspAppID, request.Params.XOhMyRaspAppSecret, input)
+	agent, err := s.server.store.RegisterAgent(ctx, input)
 	if err != nil {
 		return nil, err
 	}

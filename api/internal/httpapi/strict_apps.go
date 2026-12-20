@@ -190,6 +190,11 @@ func (s *strictServer) UpdateAgent(ctx context.Context, request generated.Update
 	if err != nil {
 		return nil, err
 	}
+	current, err := s.server.store.GetAgent(ctx, request.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	patch.ExpectedRevision = current.Revision
 	view, err := s.server.store.UpdateAgent(ctx, request.AgentID, patch)
 	if err != nil {
 		return nil, err

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
@@ -55,7 +56,7 @@ func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 	ctx := context.Background()
 
 	// Register two agents in the same app/env with different hostnames and versions.
-	if _, err := base.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	if _, err := storetest.RegisterAgent(ctx, base, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "host-alpha.internal",
 		Runtime:       "java",
@@ -63,7 +64,7 @@ func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("register agent 1: %v", err)
 	}
-	if _, err := base.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	if _, err := storetest.RegisterAgent(ctx, base, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "host-beta.internal",
 		Runtime:       "java",
@@ -158,7 +159,7 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 
 	store := testStore(t, clock).WithAgentOfflineTTL(90 * time.Second)
 	ctx := context.Background()
-	agentA, err := store.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	agentA, err := storetest.RegisterAgent(ctx, store, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "agent-stale",
 		Runtime:       "java",
@@ -170,7 +171,7 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 
 	// Advance 60s and register a fresh agent.
 	advance(60 * time.Second)
-	agentB, err := store.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	agentB, err := storetest.RegisterAgent(ctx, store, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "agent-fresh",
 		Runtime:       "java",
@@ -231,7 +232,7 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	base := testStore(t, clock)
 	ctx := context.Background()
 
-	a1, err := base.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	a1, err := storetest.RegisterAgent(ctx, base, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "host-upper",
 		Runtime:       "java",
@@ -240,7 +241,7 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register a1: %v", err)
 	}
-	a2, err := base.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	a2, err := storetest.RegisterAgent(ctx, base, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "host-weird",
 		Runtime:       "java",

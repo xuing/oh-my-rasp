@@ -32,8 +32,8 @@ type Store interface {
 	AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]AgentStatusGroup, error)
 	UpdateAgent(ctx context.Context, agentID string, patch AgentPatch) (AgentView, error)
 	DeleteAgents(ctx context.Context, agentIDs []string) (AgentBatchOperationReport, error)
-	RegisterAgent(ctx context.Context, appID string, appSecret string, input Agent) (Agent, error)
-	AuthorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) error
+	RegisterAgent(ctx context.Context, input Agent) (Agent, error)
+	AuthorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) (AgentCredential, error)
 	HeartbeatAgent(ctx context.Context, agentID string, status string, runtimeState ...*AgentRuntimeState) (Agent, error)
 	GetAgentPolicy(ctx context.Context, agentID string) (AgentPolicy, error)
 	ListPolicies(ctx context.Context, query PolicyQuery) ([]PolicySummary, error)

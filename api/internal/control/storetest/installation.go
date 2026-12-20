@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -30,17 +31,18 @@ func AgentsResolveTheInstallationPolicy(t *testing.T, store control.Store, admin
 	}
 
 	agents := [2][]control.Agent{}
+	reporting := [2]context.Context{AsAgentOf(t, store, tenants[0].app), AsAgentOf(t, store, tenants[1].app)}
 	var wg sync.WaitGroup
 	errs := make(chan error, 2*8)
 	for i, tn := range tenants {
 		wg.Go(func() {
 			for n := range 8 {
-				agent, err := store.RegisterAgent(t.Context(), tn.app.ID, tn.app.Secret, control.Agent{EnvironmentID: tn.env.ID, Hostname: fmt.Sprintf("tenant-%d-%d", i, n), Version: "1.4.0"})
+				agent, err := RegisterAgent(t.Context(), store, tn.app.ID, tn.app.Secret, control.Agent{EnvironmentID: tn.env.ID, Hostname: fmt.Sprintf("tenant-%d-%d", i, n), Version: "1.4.0"})
 				if err != nil {
 					errs <- fmt.Errorf("tenant %d: register: %w", i, err)
 					return
 				}
-				beat, err := store.HeartbeatAgent(t.Context(), agent.ID, "online")
+				beat, err := store.HeartbeatAgent(reporting[i], agent.ID, "online")
 				if err != nil {
 					errs <- fmt.Errorf("tenant %d: heartbeat: %w", i, err)
 					return
@@ -68,10 +70,10 @@ func AgentsResolveTheInstallationPolicy(t *testing.T, store control.Store, admin
 
 	ctx := t.Context()
 	own := tenants[0]
-	if err := store.AuthorizeAgent(ctx, own.app.ID, own.app.Secret, "", "agt_missing"); !errors.Is(err, control.ErrAgentNotFound) {
+	if _, err := store.AuthorizeAgent(ctx, own.app.ID, own.app.Secret, "", "agt_missing"); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("credentials naming an unknown agent: expected ErrAgentNotFound, got %v", err)
 	}
-	if _, err := store.HeartbeatAgent(ctx, "agt_missing", "online"); !errors.Is(err, control.ErrAgentNotFound) {
+	if _, err := store.HeartbeatAgent(reporting[0], "agt_missing", "online"); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("heartbeat of an unknown agent: expected ErrAgentNotFound, got %v", err)
 	}
 	if document, err := store.GetAgentPolicy(ctx, "agt_missing"); !errors.Is(err, control.ErrAgentNotFound) || document.PolicyID != "" {

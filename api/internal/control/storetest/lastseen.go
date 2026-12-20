@@ -20,10 +20,11 @@ func LastSeenNeverGoesBack(t *testing.T, store control.Store, admin Actor, setNo
 	setNow(start)
 	app, env := f.application("Clock")
 	agent := f.agent(app, env, "stepping")
+	reporting := AsAgentOf(t, store, app)
 	beat := func(at time.Time, status string, state *control.AgentRuntimeState) control.AgentView {
 		t.Helper()
 		setNow(at)
-		if _, err := store.HeartbeatAgent(ctx, agent.ID, status, state); err != nil {
+		if _, err := store.HeartbeatAgent(reporting, agent.ID, status, state); err != nil {
 			t.Fatalf("heartbeat at %s: %v", at.Format(time.TimeOnly), err)
 		}
 		view, err := store.GetAgent(ctx, agent.ID)

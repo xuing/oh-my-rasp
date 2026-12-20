@@ -22,11 +22,11 @@ func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, admin Actor) 
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "owner-1", Version: "1.0.0"})
+	agent, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "owner-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
-	event, err := store.IngestEvent(ctx, control.SecurityEvent{
+	event, err := store.IngestEvent(AsAgentOf(t, store, app), control.SecurityEvent{
 		Type: "attack", ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, Severity: "high", Message: "owned",
 	})
 	if err != nil {
