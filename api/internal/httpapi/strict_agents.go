@@ -473,21 +473,6 @@ func openAPIRules(rules []control.Rule) []generated.Rule {
 	return result
 }
 
-func openAPIApplicationConfig(config control.ApplicationConfig) generated.ApplicationConfig {
-	var decisionModel *map[string]any
-	if config.DecisionModel != nil {
-		dm := control.MaskDecisionModelSetting(config.DecisionModel)
-		decisionModel = &dm
-	}
-	return generated.ApplicationConfig{
-		Allowlist:                     copyStringAnyMap(config.Allowlist),
-		Hardening:                     copyStringAnyMap(config.Hardening),
-		DecisionModel:                 decisionModel,
-		AlertDelivery:                 copyStringAnyMap(config.AlertDelivery),
-		DependencyVulnerabilityPolicy: copyStringAnyMap(config.DependencyVulnerabilityPolicy),
-	}
-}
-
 func controlSecurityEventFromOpenAPI(event generated.SecurityEventInput, eventType string) control.SecurityEvent {
 	output := control.SecurityEvent{
 		Type:          eventType,

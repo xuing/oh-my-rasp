@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -166,19 +165,6 @@ func (s *Store) CreateApplication(ctx context.Context, actorID string, input con
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
 	`, app.ID, s.organizationID, app.Name, app.Description, hashSecret(secret), app.SecretPreview, now); err != nil {
 		return control.Application{}, mapConstraintError(err)
-	}
-	for _, setting := range control.DefaultApplicationSettings(app.ID, "", now) {
-		body, err := json.Marshal(setting.Value)
-		if err != nil {
-			return control.Application{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO application_settings (application_id, environment_id, key, value, updated_by, updated_at)
-			VALUES ($1, NULLIF($2, ''), $3, $4::jsonb, $5, $6)
-			ON CONFLICT (application_id, key) WHERE environment_id IS NULL DO NOTHING
-		`, setting.ApplicationID, setting.EnvironmentID, setting.Key, string(body), actorID, setting.UpdatedAt.UTC()); err != nil {
-			return control.Application{}, mapConstraintError(err)
-		}
 	}
 	for _, input := range input.Environments {
 		env, err := s.insertEnvironment(ctx, tx, app.ID, input, now)

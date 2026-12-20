@@ -76,9 +76,8 @@ type Store interface {
 	Observability(ctx context.Context, query ObservabilityQuery) (ObservabilityReport, error)
 	ListSystemSettings(ctx context.Context) ([]SystemSetting, error)
 	UpsertSystemSetting(ctx context.Context, actorID string, setting SystemSetting) (SystemSetting, error)
-	ListApplicationSettings(ctx context.Context, appID string, environmentID string) ([]ApplicationSetting, error)
-	UpsertApplicationSetting(ctx context.Context, actorID string, setting ApplicationSetting) (ApplicationSetting, error)
-	DeleteApplicationSetting(ctx context.Context, actorID string, appID string, environmentID string, key string) error
+	ScopeSettings(ctx context.Context, scope SettingsScope) (ScopeSettings, error)
+	UpdateScopeSettings(ctx context.Context, actorID string, scope SettingsScope, patch SettingsPatch) (ScopeSettings, error)
 	ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (ApplicationConfig, error)
 	MaintenanceCleanup(ctx context.Context, actorID string, request MaintenanceCleanupRequest) (MaintenanceCleanupReport, error)
 	ListAlertRules(ctx context.Context, queries ...AlertRuleQuery) ([]AlertRule, error)
@@ -113,27 +112,27 @@ type Store interface {
 }
 
 type MemoryStore struct {
-	mu                  sync.RWMutex
-	now                 func() time.Time
-	agentOfflineTTL     time.Duration
-	organization        Organization
-	users               map[string]User
-	sessions            map[string]Session
-	applications        map[string]Application
-	environments        map[string]Environment
-	agents              map[string]Agent
-	events              map[string]SecurityEvent
-	dependencies        map[string]Dependency
-	baselineFindings    map[string]BaselineFinding
-	settings            map[string]SystemSetting
-	applicationSettings map[string]ApplicationSetting
-	alertRules          map[string]AlertRule
-	alertDeliveries     map[string]AlertDelivery
-	auditLogs           []AuditLog
-	checkPassword       PasswordCheck
+	mu               sync.RWMutex
+	now              func() time.Time
+	agentOfflineTTL  time.Duration
+	organization     Organization
+	users            map[string]User
+	sessions         map[string]Session
+	applications     map[string]Application
+	environments     map[string]Environment
+	agents           map[string]Agent
+	events           map[string]SecurityEvent
+	dependencies     map[string]Dependency
+	baselineFindings map[string]BaselineFinding
+	settings         map[string]SystemSetting
+	alertRules       map[string]AlertRule
+	alertDeliveries  map[string]AlertDelivery
+	auditLogs        []AuditLog
+	checkPassword    PasswordCheck
 
 	analyticsState
 	policyState
+	settingsState
 }
 
 type MemorySeed struct {
@@ -170,21 +169,20 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) (*MemoryStore
 		return nil, err
 	}
 	store := &MemoryStore{
-		now:                 now,
-		agentOfflineTTL:     DefaultAgentOfflineTTL,
-		organization:        Organization{ID: "org_default", Name: "Default Organization"},
-		users:               make(map[string]User),
-		sessions:            make(map[string]Session),
-		applications:        make(map[string]Application),
-		environments:        make(map[string]Environment),
-		agents:              make(map[string]Agent),
-		events:              make(map[string]SecurityEvent),
-		dependencies:        make(map[string]Dependency),
-		baselineFindings:    make(map[string]BaselineFinding),
-		settings:            make(map[string]SystemSetting),
-		applicationSettings: make(map[string]ApplicationSetting),
-		alertRules:          make(map[string]AlertRule),
-		alertDeliveries:     make(map[string]AlertDelivery),
+		now:              now,
+		agentOfflineTTL:  DefaultAgentOfflineTTL,
+		organization:     Organization{ID: "org_default", Name: "Default Organization"},
+		users:            make(map[string]User),
+		sessions:         make(map[string]Session),
+		applications:     make(map[string]Application),
+		environments:     make(map[string]Environment),
+		agents:           make(map[string]Agent),
+		events:           make(map[string]SecurityEvent),
+		dependencies:     make(map[string]Dependency),
+		baselineFindings: make(map[string]BaselineFinding),
+		settings:         make(map[string]SystemSetting),
+		alertRules:       make(map[string]AlertRule),
+		alertDeliveries:  make(map[string]AlertDelivery),
 	}
 	admin := User{
 		ID:           "usr_admin",
@@ -216,7 +214,6 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) (*MemoryStore
 	for _, setting := range DefaultSystemSettings(now()) {
 		store.settings[setting.Key] = setting
 	}
-	store.seedApplicationSettings(app.ID, "", now())
 	return store, nil
 }
 

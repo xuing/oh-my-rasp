@@ -413,3 +413,23 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresStoreLayersScopeSettings(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ScopeSettingsLayering(t, store, adminID)
+}
+
+func TestPostgresStoreSerializesConcurrentSettingsWrites(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.ConcurrentSettingsWrites(t, store, adminID)
+}
+
+func TestPostgresStoreKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.SettingsEndpointIsCanonical(t, store, adminID)
+}
+
+func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
+	store, adminID := openSeededStore(t)
+	storetest.SettingsWritesAreAudited(t, store, adminID)
+}

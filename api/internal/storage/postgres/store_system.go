@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -69,157 +68,6 @@ func (s *Store) UpsertSystemSetting(ctx context.Context, actorID string, setting
 		return control.SystemSetting{}, err
 	}
 	return updated, nil
-}
-
-func (s *Store) ListApplicationSettings(ctx context.Context, appID string, environmentID string) ([]control.ApplicationSetting, error) {
-	appID = strings.TrimSpace(appID)
-	environmentID = strings.TrimSpace(environmentID)
-	if appID == "" {
-		return nil, fmt.Errorf("%w: application id is required", control.ErrInvalid)
-	}
-	if err := s.validateApplicationSettingScope(ctx, s.db, appID, environmentID); err != nil {
-		return nil, err
-	}
-	settings := make([]control.ApplicationSetting, 0, len(control.MovedApplicationSettingKeys()))
-	for _, key := range control.MovedApplicationSettingKeys() {
-		setting, err := s.effectiveApplicationSetting(ctx, s.db, appID, environmentID, key)
-		if err != nil {
-			return nil, err
-		}
-		settings = append(settings, setting)
-	}
-	return settings, nil
-}
-
-func (s *Store) UpsertApplicationSetting(ctx context.Context, actorID string, setting control.ApplicationSetting) (control.ApplicationSetting, error) {
-	setting.ApplicationID = strings.TrimSpace(setting.ApplicationID)
-	setting.EnvironmentID = strings.TrimSpace(setting.EnvironmentID)
-	setting.Key = normalizeSettingKey(setting.Key)
-	if setting.ApplicationID == "" {
-		return control.ApplicationSetting{}, fmt.Errorf("%w: application id is required", control.ErrInvalid)
-	}
-	if !control.IsApplicationScopedSetting(setting.Key) {
-		return control.ApplicationSetting{}, fmt.Errorf("%w: setting key is not application-scoped", control.ErrInvalid)
-	}
-	if setting.Value == nil {
-		return control.ApplicationSetting{}, fmt.Errorf("%w: setting value is required", control.ErrInvalid)
-	}
-	if err := control.ValidateApplicationSettingValue(setting.Key, setting.Value); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	defer rollback(tx)
-	if err := s.validateApplicationSettingScope(ctx, tx, setting.ApplicationID, setting.EnvironmentID); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	if err := s.mergeDecisionModelSecret(ctx, tx, &setting); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	body, err := json.Marshal(setting.Value)
-	if err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	// Exactly one statement runs: a second QueryRowContext on the transaction while the first row is
-	// unread leaves two queries in flight on one connection, which fails with "bad connection".
-	query := `
-		INSERT INTO application_settings (application_id, environment_id, key, value, updated_by, updated_at)
-		VALUES ($1, NULLIF($2, ''), $3, $4::jsonb, NULLIF($5, ''), $6)
-		ON CONFLICT (application_id, key) WHERE environment_id IS NULL
-		DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-		RETURNING application_id, COALESCE(environment_id, ''), key, value::text, COALESCE(updated_by, ''), updated_at
-	`
-	if setting.EnvironmentID != "" {
-		query = `
-			INSERT INTO application_settings (application_id, environment_id, key, value, updated_by, updated_at)
-			VALUES ($1, $2, $3, $4::jsonb, NULLIF($5, ''), $6)
-			ON CONFLICT (application_id, environment_id, key) WHERE environment_id IS NOT NULL
-			DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-			RETURNING application_id, COALESCE(environment_id, ''), key, value::text, COALESCE(updated_by, ''), updated_at
-		`
-	}
-	row := tx.QueryRowContext(ctx, query, setting.ApplicationID, setting.EnvironmentID, setting.Key, string(body), actorID, s.now().UTC())
-	updated, err := scanApplicationSetting(row)
-	if err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "application_settings.upsert", updated.ApplicationID, map[string]any{"environment_id": updated.EnvironmentID, "key": updated.Key}); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	return updated, nil
-}
-
-func (s *Store) ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (control.ApplicationConfig, error) {
-	appID = strings.TrimSpace(appID)
-	environmentID = strings.TrimSpace(environmentID)
-	if appID == "" {
-		return control.ApplicationConfig{}, fmt.Errorf("%w: application id is required", control.ErrInvalid)
-	}
-	if err := s.validateApplicationSettingScope(ctx, s.db, appID, environmentID); err != nil {
-		return control.ApplicationConfig{}, err
-	}
-	return s.applicationConfig(ctx, s.db, appID, environmentID)
-}
-
-// applicationConfig resolves the settings of a scope that exists, read
-// through q so that a caller holding a snapshot gets its configuration. A
-// pull calls it with the placement it has just validated, so nothing in it
-// can answer an agent with a bare not-found.
-func (s *Store) applicationConfig(ctx context.Context, q queryer, appID string, environmentID string) (control.ApplicationConfig, error) {
-	settings := map[string]control.ApplicationSetting{}
-	for _, key := range control.MovedApplicationSettingKeys() {
-		if key == control.SettingKeyDecisionModel {
-			if err := s.attachSavedDecisionModel(ctx, q, settings, appID, environmentID); err != nil {
-				return control.ApplicationConfig{}, err
-			}
-			continue
-		}
-		setting, err := s.effectiveApplicationSetting(ctx, q, appID, environmentID, key)
-		if err != nil {
-			return control.ApplicationConfig{}, err
-		}
-		settings[key] = setting
-	}
-	return control.ApplicationConfigFromSettings(settings), nil
-}
-
-func (s *Store) effectiveApplicationSetting(ctx context.Context, q queryer, appID string, environmentID string, key string) (control.ApplicationSetting, error) {
-	hardening := normalizeSettingKey(key) == "protection.hardening"
-	application, err := s.applicationSettingByScope(ctx, q, appID, "", key)
-	appFound := err == nil
-	switch {
-	case err == nil:
-		if hardening {
-			application.Value = control.DefaultHardeningMembers(application.Value)
-		}
-	case errors.Is(err, sql.ErrNoRows):
-		application = control.DefaultApplicationSetting(appID, environmentID, key, s.now().UTC())
-	default:
-		return control.ApplicationSetting{}, err
-	}
-	if environmentID != "" {
-		setting, err := s.applicationSettingByScope(ctx, q, appID, environmentID, key)
-		if err == nil {
-			if hardening {
-				setting.Value, setting.Inherited = control.InheritHardeningMembers(setting.Value, application.Value)
-			}
-			control.MarkDecisionModelInheritance(&setting, environmentID, appFound, true)
-			return setting, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return control.ApplicationSetting{}, err
-		}
-		if hardening {
-			application.Inherited = control.InheritableHardeningMembers()
-		}
-	}
-	control.MarkDecisionModelInheritance(&application, environmentID, appFound, false)
-	return application, nil
 }
 
 func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
@@ -452,20 +300,6 @@ func scanSystemSetting(row interface {
 	}
 	if err := json.Unmarshal([]byte(valueJSON), &setting.Value); err != nil {
 		return control.SystemSetting{}, err
-	}
-	return setting, nil
-}
-
-func scanApplicationSetting(row interface {
-	Scan(...any) error
-}) (control.ApplicationSetting, error) {
-	var setting control.ApplicationSetting
-	var valueJSON string
-	if err := row.Scan(&setting.ApplicationID, &setting.EnvironmentID, &setting.Key, &valueJSON, &setting.UpdatedBy, &setting.UpdatedAt); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	if err := json.Unmarshal([]byte(valueJSON), &setting.Value); err != nil {
-		return control.ApplicationSetting{}, err
 	}
 	return setting, nil
 }

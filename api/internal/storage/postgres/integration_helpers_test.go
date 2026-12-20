@@ -53,7 +53,7 @@ func openSeededStore(t *testing.T) (*Store, string) {
 
 // openScratchDB migrates a fresh schema of the integration database and drops
 // it when the test ends, for tests that need an uninitialized installation or
-// delete records other tests rely on. Extensions resolve from public.
+// delete records other tests rely on.
 func openScratchDB(t *testing.T) *sql.DB {
 	t.Helper()
 	db, _ := openScratchSchema(t, true)
@@ -94,7 +94,6 @@ func openScratchSchema(t *testing.T, migrate bool) (*sql.DB, string) {
 	}
 	connectionStrings.Store(db, scratchDSN)
 	t.Cleanup(func() { _ = db.Close() })
-	connectionStrings.Store(db, scratchDSN)
 	if migrate {
 		if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
 			t.Fatalf("apply migrations: %v", err)

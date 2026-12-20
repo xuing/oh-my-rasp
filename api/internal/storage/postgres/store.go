@@ -225,19 +225,6 @@ func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 	`, defaultEnvironmentID, defaultAppID, "production", "production"); err != nil {
 		return err
 	}
-	for _, setting := range control.DefaultApplicationSettings(defaultAppID, "", s.now().UTC()) {
-		body, err := json.Marshal(setting.Value)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO application_settings (application_id, environment_id, key, value, updated_by, updated_at)
-			VALUES ($1, NULLIF($2, ''), $3, $4::jsonb, $5, $6)
-			ON CONFLICT (application_id, key) WHERE environment_id IS NULL DO NOTHING
-		`, setting.ApplicationID, setting.EnvironmentID, setting.Key, string(body), defaultAdminID, setting.UpdatedAt.UTC()); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

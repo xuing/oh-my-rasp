@@ -80,7 +80,6 @@ func (s *MemoryStore) CreateApplication(_ context.Context, actorID string, input
 	input.SecretVersion = 1
 	input.CreatedAt = s.now()
 	s.applications[input.ID] = input
-	s.seedApplicationSettings(input.ID, "", input.CreatedAt)
 	for _, env := range environments {
 		env.ID = newID("env")
 		env.ApplicationID = input.ID
@@ -177,11 +176,7 @@ func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID
 			delete(s.agents, id)
 		}
 	}
-	for id, setting := range s.applicationSettings {
-		if setting.ApplicationID == appID {
-			delete(s.applicationSettings, id)
-		}
-	}
+	s.deleteApplicationSettingsLocked(appID)
 	s.endApplicationAlertingLocked(appID)
 	s.audit(actorID, "application.delete", appID, map[string]any{"name": app.Name})
 	return nil
@@ -247,11 +242,7 @@ func (s *MemoryStore) DeleteEnvironment(_ context.Context, actorID string, appID
 		return ErrEnvironmentInUse(agents)
 	}
 	delete(s.environments, envID)
-	for key, setting := range s.applicationSettings {
-		if setting.EnvironmentID == envID {
-			delete(s.applicationSettings, key)
-		}
-	}
+	delete(s.protectionSettings, SettingsScope{ApplicationID: appID, EnvironmentID: envID})
 	for id, finding := range s.baselineFindings {
 		if finding.EnvironmentID == envID {
 			delete(s.baselineFindings, id)

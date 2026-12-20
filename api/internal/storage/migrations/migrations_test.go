@@ -17,8 +17,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 47 {
-		t.Fatalf("expected 47 postgres migrations, got %d", len(got))
+	if len(got) != 48 {
+		t.Fatalf("expected 48 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -70,6 +70,9 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"CREATE TABLE IF NOT EXISTS application_settings",
 		"idx_application_settings_app_key",
 		"idx_application_settings_environment_key",
+		"CREATE TABLE protection_settings",
+		"idx_protection_settings_application",
+		"idx_protection_settings_environment",
 		"DELETE FROM system_settings",
 		"ADD COLUMN IF NOT EXISTS application_id TEXT REFERENCES applications(id) ON DELETE CASCADE",
 		"idx_alert_rules_application_enabled",
@@ -238,7 +241,14 @@ type migCaptureConn struct {
 func (c *migCaptureConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
 func (c *migCaptureConn) Close() error                        { return nil }
 func (c *migCaptureConn) Begin() (driver.Tx, error) {
-	c.drv.record(c.target, "begin")
+	return c.BeginTx(context.Background(), driver.TxOptions{})
+}
+func (c *migCaptureConn) BeginTx(_ context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	begin := "begin"
+	if level := sql.IsolationLevel(opts.Isolation); level != sql.LevelDefault {
+		begin += " " + level.String()
+	}
+	c.drv.record(c.target, begin)
 	return migCaptureTx{conn: c}, nil
 }
 func (c *migCaptureConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
@@ -315,53 +325,57 @@ func openCaptureDB(t *testing.T, target string) *sql.DB {
 	return db
 }
 
-// transactionSteps reduces the recorded Postgres statements to the steps of
-// applying the newest migration.
-func transactionSteps(t *testing.T) []string {
+// captureMigration applies one migration on the recording driver, with no
+// version applied before it, and returns the steps of its transaction.
+func captureMigration(t *testing.T, failOn string) ([]string, error) {
 	t.Helper()
+	migDriver.reset()
+	db := openCaptureDB(t, "pg")
 	all, err := List(Postgres)
 	if err != nil {
 		t.Fatal(err)
 	}
-	latest := strings.Join(strings.Fields(strings.ToLower(all[len(all)-1].SQL)), " ")
+	migDriver.pending = len(all)
+	migDriver.failOn = failOn
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	migration := Migration{Version: 1, Name: "001_capture.sql", Path: "test/001_capture.sql", SQL: "create table captured (id int)"}
+	applyErr := applyPostgresMigrations(t.Context(), conn, []Migration{migration})
 	var steps []string
 	for _, ev := range migDriver.events {
 		switch {
 		case ev.target != "pg":
-		case ev.query == "begin" || ev.query == "commit" || ev.query == "rollback":
+		case strings.HasPrefix(ev.query, "begin") || ev.query == "commit" || ev.query == "rollback":
 			steps = append(steps, ev.query)
-		case ev.query == latest:
+		case ev.query == migration.SQL:
 			steps = append(steps, "migration")
 		case strings.HasPrefix(ev.query, "insert into schema_migrations"):
 			steps = append(steps, "record")
 		}
 	}
-	return steps
+	return steps, applyErr
 }
 
 func TestPostgresMigrationCommitsWithItsRecord(t *testing.T) {
-	migDriver.reset()
-	db := openCaptureDB(t, "pg")
-	migDriver.pending = 1
-	if err := Apply(context.Background(), db, Postgres); err != nil {
+	steps, err := captureMigration(t, "")
+	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	if got, want := transactionSteps(t), []string{"begin", "migration", "record", "commit"}; !slices.Equal(got, want) {
-		t.Fatalf("expected %v, got %v", want, got)
+	if want := []string{"begin read committed", "migration", "record", "commit"}; !slices.Equal(steps, want) {
+		t.Fatalf("expected %v, got %v", want, steps)
 	}
 }
 
 func TestPostgresMigrationRollsBackWhenItsRecordFails(t *testing.T) {
-	migDriver.reset()
-	db := openCaptureDB(t, "pg")
-	migDriver.pending = 1
-	migDriver.failOn = "insert into schema_migrations"
-	err := Apply(context.Background(), db, Postgres)
-	if err == nil || !strings.Contains(err.Error(), "record postgres/") {
+	steps, err := captureMigration(t, "insert into schema_migrations")
+	if err == nil || !strings.Contains(err.Error(), "record test/001_capture.sql") {
 		t.Fatalf("expected the record failure to be reported, got %v", err)
 	}
-	if got, want := transactionSteps(t), []string{"begin", "migration", "record", "rollback"}; !slices.Equal(got, want) {
-		t.Fatalf("expected %v, got %v", want, got)
+	if want := []string{"begin read committed", "migration", "record", "rollback"}; !slices.Equal(steps, want) {
+		t.Fatalf("expected %v, got %v", want, steps)
 	}
 }
 
@@ -426,5 +440,14 @@ func TestDependencyInventoryMigrationIsFoundByNameNotNumber(t *testing.T) {
 		if got := dependencyInventoryMigration(t, tc.all); got != tc.want {
 			t.Errorf("prefix %s: found index %d, want %d", tc.prefix, got, tc.want)
 		}
+	}
+}
+
+func TestPostgresMigrationStepWithoutItsMigrationIsAnError(t *testing.T) {
+	saved := postgresSteps
+	t.Cleanup(func() { postgresSteps = saved })
+	postgresSteps = map[string]Step{"renamed_away": func(context.Context, *sql.Tx) error { return nil }}
+	if _, err := List(Postgres); err == nil || !strings.Contains(err.Error(), `"renamed_away"`) {
+		t.Fatalf("expected an error naming the step whose migration is missing, got %v", err)
 	}
 }
