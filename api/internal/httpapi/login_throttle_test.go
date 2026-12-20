@@ -208,7 +208,7 @@ func TestLoginThrottleUsesDistributedStoreAndFallsBackOnError(t *testing.T) {
 // against the administrator.
 func TestLoginThrottleCountsTheAccountKeyTheStoreLooksUp(t *testing.T) {
 	now := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	server := NewServer(testMemoryStore(func() time.Time { return now }), discardLogger())
+	server := NewServer(testStore(t, func() time.Time { return now }), discardLogger())
 	server.now = func() time.Time { return now }
 	server.loginThrottle = newLoginThrottle(2, 15*time.Minute)
 	handler := server.Routes()
@@ -243,7 +243,7 @@ func TestLoginThrottleCountsTheAccountKeyTheStoreLooksUp(t *testing.T) {
 
 func TestLoginThrottleIgnoresUntrustedXFFSpoofing(t *testing.T) {
 	now := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	server := NewServer(testMemoryStore(func() time.Time { return now }), discardLogger())
+	server := NewServer(testStore(t, func() time.Time { return now }), discardLogger())
 	server.now = func() time.Time { return now }
 	server.loginThrottle = newLoginThrottle(2, 15*time.Minute)
 	handler := server.Routes()

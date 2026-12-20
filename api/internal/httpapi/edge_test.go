@@ -270,7 +270,7 @@ func (s *idRecorder) DeleteApplication(ctx context.Context, actorID string, appI
 // escape cannot carry a NUL past the edge, and a literal percent sign is not
 // decoded twice.
 func TestPathParametersAreCheckedAsTheHandlerReceivesThem(t *testing.T) {
-	store := &idRecorder{Store: testMemoryStore(time.Now)}
+	store := &idRecorder{Store: testStore(t, time.Now)}
 	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 	token := client.login(t)
 	for _, tc := range []struct {
@@ -343,7 +343,7 @@ func TestUndeclaredQueryParametersAreIgnored(t *testing.T) {
 // a decoy: "EMAIL" sorts before "email", and "emaİl" after it, which
 // strings.ToLower makes "email" (Go's own decoder does not fold U+0130).
 func TestSignInThrottleCountsTheAccountSignInChecks(t *testing.T) {
-	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
 	for i := range defaultLoginMaxFailures {
 		decoy := "decoy-" + string(rune('a'+i))
 		body := `{"EMAIL":"` + decoy + `-before@example.test","email":"admin@ohmyrasp.local","emaİl":"` + decoy + `-after@example.test","password":"wrong-password"}`
@@ -366,7 +366,7 @@ func TestSignInThrottleCountsTheAccountSignInChecks(t *testing.T) {
 func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 	defer func(timeout time.Duration) { bodyReadTimeout = timeout }(bodyReadTimeout)
 	bodyReadTimeout = 200 * time.Millisecond
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testStore(t, time.Now), discardLogger())
 	listener := httptest.NewServer(server.Routes())
 	defer listener.Close()
 	conn, err := net.Dial("tcp", listener.Listener.Addr().String())
@@ -407,7 +407,7 @@ func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 	defer func(wait time.Duration) { bodyAdmissionWait = wait }(bodyAdmissionWait)
 	bodyAdmissionWait = 50 * time.Millisecond
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testStore(t, time.Now), discardLogger())
 	client := newTestClientWithServer(t, server)
 	credentials := `{"email":"admin@ohmyrasp.local","password":"change-me"}`
 	signIn := func(chunked bool) *httptest.ResponseRecorder {
@@ -599,7 +599,7 @@ func TestEveryBodyMustBeDeclaredJSON(t *testing.T) {
 // a lone empty value the contract refuses never reach the handler;
 // undeclared parameters are ignored, however they are written.
 func TestTheHandlerReceivesTheQueryTheEdgeRead(t *testing.T) {
-	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
 	token := client.login(t)
 	from, to := "2026-05-01T00:00:00Z", "2026-05-02T00:00:00Z"
 	for _, tc := range []struct {
@@ -664,7 +664,7 @@ func TestBothPathAccessorsReadTheCanonicalParameter(t *testing.T) {
 // date-time with fractional seconds and an offset, and a condition value
 // that holds a single &.
 func TestRequestsAtTheContractsEdgesReachTheirHandlers(t *testing.T) {
-	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
 	token := client.login(t)
 	alertRule := map[string]any{"enabled": true, "name": "r", "event_type": "attack", "severity": "high", "target": "https://example.test/hook",
 		"conditions": []any{map[string]any{"field": "hook", "operator": "contains", "value": "a&b&"}}}

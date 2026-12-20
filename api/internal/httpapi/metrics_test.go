@@ -14,7 +14,7 @@ import (
 )
 
 type spyMetricsStore struct {
-	*control.MemoryStore
+	control.Store
 	listEventsCalls     atomic.Int32
 	eventFreshnessCalls atomic.Int32
 	statusGroupCalls    atomic.Int32
@@ -26,7 +26,7 @@ func (s *spyMetricsStore) AgentStatusGroups(ctx context.Context, scope tenancy.S
 	if s.delay > 0 {
 		time.Sleep(s.delay)
 	}
-	return s.MemoryStore.AgentStatusGroups(ctx, scope)
+	return s.Store.AgentStatusGroups(ctx, scope)
 }
 
 // ListAgents is never what a scrape reads: it materializes every agent.
@@ -36,23 +36,26 @@ func (s *spyMetricsStore) ListAgents(context.Context, control.AgentQuery) (contr
 
 func (s *spyMetricsStore) ListEvents(ctx context.Context, filter control.EventFilter, after *control.EventCursor, limit int) (control.EventPage, error) {
 	s.listEventsCalls.Add(1)
-	return s.MemoryStore.ListEvents(ctx, filter, after, limit)
+	return s.Store.ListEvents(ctx, filter, after, limit)
 }
 
 func (s *spyMetricsStore) EventFreshness(ctx context.Context) (map[string]time.Time, error) {
 	s.eventFreshnessCalls.Add(1)
-	return s.MemoryStore.EventFreshness(ctx)
+	return s.Store.EventFreshness(ctx)
 }
 
 func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	mem := testMemoryStore(clock)
-	spy := &spyMetricsStore{MemoryStore: mem}
+	base := testStore(t, clock)
+	// One agent's performance sample, as the analytics store reports it.
+	spy := &spyMetricsStore{Store: telemetry{Store: base, rows: []telemetryRow{
+		{applicationID: "app_default", environmentID: "env_default", agent: &control.AgentOverhead{AgentID: "agt_1", Samples: 1, CPUOverheadPCT: 2.5}},
+	}}}
 	ctx := context.Background()
 
 	// Register two agents in the same app/env with different hostnames and versions.
-	if _, err := mem.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	if _, err := base.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "host-alpha.internal",
 		Runtime:       "java",
@@ -60,7 +63,7 @@ func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("register agent 1: %v", err)
 	}
-	if _, err := mem.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	if _, err := base.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "host-beta.internal",
 		Runtime:       "java",
@@ -68,7 +71,7 @@ func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("register agent 2: %v", err)
 	}
-	if _, err := mem.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := base.IngestEvent(ctx, control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -78,18 +81,6 @@ func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 		OccurredAt:    now.Add(-30 * time.Second),
 	}); err != nil {
 		t.Fatalf("ingest attack event: %v", err)
-	}
-	if _, err := mem.IngestEvent(ctx, control.SecurityEvent{
-		Type:          "performance",
-		ApplicationID: "app_default",
-		EnvironmentID: "env_default",
-		AgentID:       "agt_1",
-		Severity:      "low",
-		Message:       "perf",
-		OccurredAt:    now.Add(-10 * time.Second),
-		Attributes:    map[string]any{"cpu_overhead_pct": 2.5},
-	}); err != nil {
-		t.Fatalf("ingest perf event: %v", err)
 	}
 
 	recorder := newMetricsRecorder()
@@ -124,8 +115,8 @@ func TestMetricsSingleflightCoalescesConcurrentRefreshes(t *testing.T) {
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	spy := &spyMetricsStore{
-		MemoryStore: testMemoryStore(clock),
-		delay:       40 * time.Millisecond,
+		Store: testStore(t, clock),
+		delay: 40 * time.Millisecond,
 	}
 	recorder := newMetricsRecorder()
 
@@ -165,7 +156,7 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 		mu.Unlock()
 	}
 
-	store := testMemoryStore(clock).WithAgentOfflineTTL(90 * time.Second)
+	store := testStore(t, clock).WithAgentOfflineTTL(90 * time.Second)
 	ctx := context.Background()
 	agentA, err := store.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
@@ -218,12 +209,12 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 }
 
 type fleetCPUMetricsStore struct {
-	*control.MemoryStore
+	control.Store
 	fleetMaxCPU float64
 }
 
 func (s *fleetCPUMetricsStore) Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
-	report, err := s.MemoryStore.Observability(ctx, query)
+	report, err := s.Store.Observability(ctx, query)
 	if err != nil {
 		return report, err
 	}
@@ -237,10 +228,10 @@ func (s *fleetCPUMetricsStore) Observability(ctx context.Context, query control.
 func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	mem := testMemoryStore(clock)
+	base := testStore(t, clock)
 	ctx := context.Background()
 
-	a1, err := mem.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	a1, err := base.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "host-upper",
 		Runtime:       "java",
@@ -249,7 +240,7 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register a1: %v", err)
 	}
-	a2, err := mem.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
+	a2, err := base.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "host-weird",
 		Runtime:       "java",
@@ -258,17 +249,17 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register a2: %v", err)
 	}
-	if updated, err := mem.HeartbeatAgent(ctx, a1.ID, "  ONLINE  "); err != nil || updated.Status != "  ONLINE  " {
+	if updated, err := base.HeartbeatAgent(ctx, a1.ID, "  ONLINE  "); err != nil || updated.Status != "  ONLINE  " {
 		t.Fatalf("expected the heartbeat status as sent, got %q err=%v", updated.Status, err)
 	}
-	if _, err := mem.HeartbeatAgent(ctx, a2.ID, "custom_unbounded_label_999"); !errors.Is(err, control.ErrInvalid) {
+	if _, err := base.HeartbeatAgent(ctx, a2.ID, "custom_unbounded_label_999"); !errors.Is(err, control.ErrInvalid) {
 		t.Fatalf("a heartbeat must refuse a status outside the known set, got %v", err)
 	}
-	if _, err := mem.HeartbeatAgent(ctx, a2.ID, "disabled"); err != nil {
+	if _, err := base.HeartbeatAgent(ctx, a2.ID, "disabled"); err != nil {
 		t.Fatalf("heartbeat a2: %v", err)
 	}
 
-	store := &fleetCPUMetricsStore{MemoryStore: mem, fleetMaxCPU: 37.25}
+	store := &fleetCPUMetricsStore{Store: base, fleetMaxCPU: 37.25}
 	body := newMetricsRecorder().render(ctx, store, clock)
 
 	if strings.Contains(body, "custom_unbounded_label_999") {
@@ -286,7 +277,7 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 }
 
 type backlogMetricsStore struct {
-	*control.MemoryStore
+	control.Store
 	backlog control.EventAnalyticsBacklog
 	err     error
 }
@@ -299,7 +290,7 @@ func (s backlogMetricsStore) EventAnalyticsBacklog(context.Context) (control.Eve
 // name, and none of it when the store cannot count it.
 func TestMetricsShowTheEventAnalyticsBacklog(t *testing.T) {
 	clock := func() time.Time { return time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC) }
-	store := backlogMetricsStore{MemoryStore: testMemoryStore(clock), backlog: control.EventAnalyticsBacklog{
+	store := backlogMetricsStore{Store: testStore(t, clock), backlog: control.EventAnalyticsBacklog{
 		Unprojected: 7, QuarantinedProjections: 2, OutstandingRetractions: 5, QuarantinedRetractions: 1,
 	}}
 	body := newMetricsRecorder().render(t.Context(), store, clock)

@@ -38,7 +38,7 @@ func recordAudit(t *testing.T, store control.Store, actorID string, action strin
 // as it was recorded, and takes each filter the contract declares.
 func TestAuditLogsListWithFiltersPagesAndActors(t *testing.T) {
 	now := time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)
-	store := testMemoryStore(func() time.Time { return now })
+	store := testStore(t, func() time.Time { return now })
 	client := newTestClientWithServer(t, NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	token := client.login(t)
 	ada, _ := client.createUser(t, "ada@example.test", []control.Role{control.RoleViewer}, []string{"app_default"})
@@ -383,7 +383,7 @@ func TestAuditExportStopsAtTenThousandAndSaysSo(t *testing.T) {
 	// handler uses cannot change what the test expects.
 	const contractCap = 10_000
 	tick := time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)
-	store := testMemoryStore(func() time.Time { tick = tick.Add(time.Microsecond); return tick })
+	store := testStore(t, func() time.Time { tick = tick.Add(time.Microsecond); return tick })
 	client := newTestClientWithServer(t, NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	token := client.login(t)
 	for i := range contractCap {
@@ -451,7 +451,7 @@ func scriptedEntry(i int) control.AuditLog {
 
 func serveScripted(t *testing.T, export control.AuditExport) (*httptest.Server, string) {
 	t.Helper()
-	store := exportingStore{Store: testMemoryStore(time.Now), export: export}
+	store := exportingStore{Store: testStore(t, time.Now), export: export}
 	server := httptest.NewServer(NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil))).Routes())
 	t.Cleanup(server.Close)
 	body, _ := io.ReadAll(must(http.Post(server.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"email":"admin@ohmyrasp.local","password":"change-me"}`))).Body)

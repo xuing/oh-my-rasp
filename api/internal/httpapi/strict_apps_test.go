@@ -11,6 +11,10 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
+	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
 )
 
 func conflictOn(path string, message string) map[string]any {
@@ -123,12 +127,12 @@ func TestApplicationLifecycleOverHTTP(t *testing.T) {
 func TestApplicationAndEnvironmentNamesAreUnique(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
-	assertErrorBody(t, client.raw(t, http.MethodPost, "/api/v1/applications", token, nil, map[string]any{"name": "Test Java Service"}),
+	assertErrorBody(t, client.raw(t, http.MethodPost, "/api/v1/applications", token, nil, map[string]any{"name": "Demo Java Service"}),
 		http.StatusConflict, conflictOn("/name", control.ErrApplicationNameTaken.Message))
 
 	other := client.request(t, http.MethodPost, "/api/v1/applications", token, map[string]any{"name": "Ledger"})
 	otherID := stringValue(t, objectValue(t, other, "application"), "id")
-	assertErrorBody(t, client.raw(t, http.MethodPatch, "/api/v1/applications/"+otherID, token, nil, map[string]any{"name": "Test Java Service"}),
+	assertErrorBody(t, client.raw(t, http.MethodPatch, "/api/v1/applications/"+otherID, token, nil, map[string]any{"name": "Demo Java Service"}),
 		http.StatusConflict, conflictOn("/name", control.ErrApplicationNameTaken.Message))
 	if rec := client.raw(t, http.MethodPatch, "/api/v1/applications/"+otherID, token, nil, map[string]any{"name": "Ledger"}); rec.Code != http.StatusOK {
 		t.Fatalf("keeping the name is not a conflict, got %d: %s", rec.Code, rec.Body.String())
@@ -241,7 +245,7 @@ func TestListApplicationsReturnsTheCallersScopeWithEnvironmentsAndFleetCounts(t 
 		}
 		return result
 	}
-	if got := strings.Join(names(token), ","); got != "Hidden,Test Java Service,Visible" {
+	if got := strings.Join(names(token), ","); got != "Demo Java Service,Hidden,Visible" {
 		t.Fatalf("an administrator lists every application by name, got %s", got)
 	}
 	items := arrayValue(t, client.request(t, http.MethodGet, "/api/v1/applications", scoped, nil), "items")
@@ -304,12 +308,15 @@ func TestBootstrapSecretPreviewCountsCharactersForAViewer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }
-			store, err := control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-				AdminEmail:        "admin@ohmyrasp.local",
-				AdminPassword:     "change-me",
-				ApplicationSecret: tc.secret,
-			})
+			db, _ := pgtest.Schema(t, migrations.PostgresMigrationLockID)
+			if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
+				t.Fatal(err)
+			}
+			store, err := postgres.NewStore(db, now).WithBootstrapAdmin(postgrestest.AdminEmail, postgrestest.AdminPassword, "")
 			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.WithBootstrapApplicationSecret(tc.secret).EnsureSeedData(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			client := newTestClientWithServer(t, NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil))))

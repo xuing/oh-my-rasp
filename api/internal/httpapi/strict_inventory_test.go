@@ -302,7 +302,7 @@ func (s brokenStream) StreamDependencies(ctx context.Context, query control.Depe
 }
 
 func TestExportDependenciesFailureIsNeverPassedOffAsACompleteFile(t *testing.T) {
-	store := testMemoryStore(time.Now)
+	store := testStore(t, time.Now)
 	for _, name := range []string{"a", "b", "c"} {
 		if _, err := store.IngestDependency(t.Context(), control.Dependency{ApplicationID: "app_default", Name: name, Version: "1", Ecosystem: "npm"}); err != nil {
 			t.Fatal(err)
@@ -560,7 +560,7 @@ func TestExportDependenciesReleasesTheStreamOfAStalledClient(t *testing.T) {
 	withIdleTimeout(t, 300*time.Millisecond)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	stream := endlessStream{Store: testMemoryStore(time.Now), stopped: make(chan error, 1)}
+	stream := endlessStream{Store: testStore(t, time.Now), stopped: make(chan error, 1)}
 	live := startInventory(t, stream, false)
 
 	// The client has the headers and never reads the body.
@@ -582,7 +582,7 @@ func TestExportDependenciesAllowsAProgressingDownloadAndStopsAStalledOne(t *test
 	withIdleTimeout(t, timeout)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	stream := endlessStream{Store: testMemoryStore(time.Now), stopped: make(chan error, 1)}
+	stream := endlessStream{Store: testStore(t, time.Now), stopped: make(chan error, 1)}
 	live := startInventory(t, stream, false)
 	answer := await(ctx, t, "the export never started", live.startExport(ctx, t))
 	if answer.err != nil {
@@ -641,12 +641,13 @@ func (s slowStream) StreamDependencies(ctx context.Context, _ control.Dependency
 // HTTP/1 and over HTTP/2, which cannot revive a deadline once it fired.
 func TestExportDependenciesSurvivesASlowStore(t *testing.T) {
 	const timeout = 200 * time.Millisecond
+	store := testStore(t, time.Now)
 	for name, http2 := range map[string]bool{"http1": false, "http2": true} {
 		t.Run(name, func(t *testing.T) {
 			withIdleTimeout(t, timeout)
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			stream := slowStream{Store: testMemoryStore(time.Now), batches: 4, perBatch: 20, pause: 3 * timeout / 2}
+			stream := slowStream{Store: store, batches: 4, perBatch: 20, pause: 3 * timeout / 2}
 			live := startInventory(t, stream, http2)
 			answer := await(ctx, t, "the export never started", live.startExport(ctx, t))
 			if answer.err != nil {
@@ -687,7 +688,7 @@ func (w *flushFailingWriter) SetWriteDeadline(time.Time) error { return w.deadli
 // A writer without deadlines has no connection to stall and is served as usual,
 // but a deadline that cannot be set on a writer that has them fails the export.
 func TestExportDependenciesFailsWhenTheConnectionFails(t *testing.T) {
-	store := testMemoryStore(time.Now)
+	store := testStore(t, time.Now)
 	if _, err := store.IngestDependency(t.Context(), control.Dependency{ApplicationID: "app_default", Name: "lib", Version: "1", Ecosystem: "npm"}); err != nil {
 		t.Fatal(err)
 	}
@@ -752,7 +753,7 @@ func (s pausedStream) StreamDependencies(ctx context.Context, _ control.Dependen
 func TestExportDependenciesSendsRowsBeforeTheEnumerationEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	stream := pausedStream{Store: testMemoryStore(time.Now), rows: 200, resume: make(chan struct{}), started: make(chan struct{})}
+	stream := pausedStream{Store: testStore(t, time.Now), rows: 200, resume: make(chan struct{}), started: make(chan struct{})}
 	live := startInventory(t, stream, false)
 	answer := await(ctx, t, "no response while the store was still enumerating", live.startExport(ctx, t))
 	if answer.err != nil {

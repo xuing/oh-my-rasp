@@ -166,7 +166,7 @@ func (c *lookupCounter) UserForToken(ctx context.Context, token string) (control
 // anything up, so the answer is the same whichever agent the path names; an
 // agent operation refuses a session before binding its parameters.
 func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
-	counter := &lookupCounter{Store: testMemoryStore(time.Now)}
+	counter := &lookupCounter{Store: testStore(t, time.Now)}
 	client := newTestClientWithServer(t, NewServer(counter, discardLogger()))
 	token := client.login(t)
 	own := client.registerAgent(t, defaultAppHeaders(), "env_default", "own-1")
@@ -225,7 +225,7 @@ func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
 	}
 
 	// Behind the edge, the registry refuses a user on an agent operation too.
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testStore(t, time.Now), discardLogger())
 	reached := false
 	next := func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 		reached = true
@@ -247,7 +247,7 @@ func TestPrincipalsCannotUseEachOthersOperations(t *testing.T) {
 // without credentials), never by the fallbacks, which answer everything
 // else. It is opaque: no router anything could be added to.
 func TestRoutesServesExactlyTheSpecsOperations(t *testing.T) {
-	handler := NewServer(testMemoryStore(time.Now), discardLogger()).Routes()
+	handler := NewServer(testStore(t, time.Now), discardLogger()).Routes()
 	if _, router := handler.(chi.Routes); router {
 		t.Fatal("expected an opaque handler, got a router")
 	}
@@ -292,7 +292,7 @@ func TestRoutesServesExactlyTheSpecsOperations(t *testing.T) {
 // edge, a handler mounted whole, or a declared operation left out stops it
 // from serving at all.
 func TestServeTakesOnlyRoutesFromItsSource(t *testing.T) {
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testStore(t, time.Now), discardLogger())
 	leak := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	terminating := func(http.Handler) http.Handler { return leak }
 	operationRoutes := func(base chi.Router) chi.Router {
@@ -377,7 +377,7 @@ func TestServeTakesOnlyRoutesFromItsSource(t *testing.T) {
 // registry entry, stops the router from being built, so the server never
 // serves a route without knowing its checks.
 func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testStore(t, time.Now), discardLogger())
 	wrapper := generated.ServerInterfaceWrapper{Handler: server.openAPIStrictHandler()}
 	inner := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.ServeHTTP(w, r) })

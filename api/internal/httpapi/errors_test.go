@@ -21,7 +21,7 @@ import (
 )
 
 func TestWriteErrorMapsDomainErrorsToTheErrorContract(t *testing.T) {
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testStore(t, time.Now), discardLogger())
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -198,7 +198,7 @@ func TestConsoleErrorResponsesUseTheSharedEnvelope(t *testing.T) {
 	missing := client.raw(t, http.MethodGet, "/api/v1/applications", "", nil, nil)
 	assertErrorBody(t, missing, http.StatusUnauthorized, map[string]any{"error": "unauthorized", "message": "Authentication is required."})
 
-	limited := newTestClientWithServer(t, NewServer(testMemoryStore(time.Now), discardLogger()).
+	limited := newTestClientWithServer(t, NewServer(testStore(t, time.Now), discardLogger()).
 		WithRateLimiter(staticLimiter{allowed: false}, 1, 30*time.Second))
 	rec := limited.raw(t, http.MethodGet, "/api/v1/applications", "", nil, nil)
 	assertErrorBody(t, rec, http.StatusTooManyRequests, map[string]any{"error": "rate_limited", "message": "Too many requests. Try again later."})
@@ -215,7 +215,7 @@ func TestConsoleErrorResponsesUseTheSharedEnvelope(t *testing.T) {
 // anything is looked up, the same way whichever account it would name.
 func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 	checks := &storetest.PasswordChecks{}
-	store := testMemoryStore(time.Now).WithPasswordCheck(checks.Check)
+	store := testStore(t, time.Now).WithPasswordCheck(checks.Check)
 	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 	leaver, _ := client.createUser(t, "leaver@example.test", []control.Role{control.RoleViewer}, nil)
 	disabled := true
