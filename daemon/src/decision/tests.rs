@@ -1132,6 +1132,12 @@ async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale
         store: store.clone(),
         wal_notify: notify.clone(),
         next_seq: Arc::new(AtomicU64::new(100)),
+        installed: Arc::new(crate::installed_policy::InstalledPolicy::standalone_under(
+            crate::identity_store::PolicyRef {
+                id: Some("pol_a".into()),
+                version: 4,
+            },
+        )),
     });
 
     let app = evaluate_router(broker.clone());
@@ -1273,6 +1279,14 @@ async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale
         observe_client_event_id("host-a", "obs_1234567890abcdef")
     );
     assert_eq!(wal_items[0].record.raw["action"], "log");
+    // Recorded under the policy installed at the time, whatever is installed when it ships.
+    assert_eq!(
+        wal_items[0].record.policy,
+        Some(crate::identity_store::PolicyRef {
+            id: Some("pol_a".into()),
+            version: 4,
+        })
+    );
     assert_eq!(wal_items[0].record.raw["latency_us"], 0);
     assert!(wal_items[0].record.raw["details"]["scoring_latency_ms"].is_string());
     assert_eq!(
@@ -1304,7 +1318,10 @@ async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale
 
     // Bounded queue full drops with 503 and increments observe_dropped_full_total.
     let (tx, _rx_held) = tokio::sync::mpsc::channel::<ObserveJob>(1);
-    *broker.observe.tx.lock().unwrap() = Some(tx);
+    *broker.observe.tx.lock().unwrap() = Some((
+        tx,
+        Arc::new(crate::installed_policy::InstalledPolicy::standalone()),
+    ));
     let (s1, a1) = broker.enqueue_observe(obs_req.clone());
     assert_eq!(s1, StatusCode::ACCEPTED);
     assert!(a1.accepted);
@@ -1313,5 +1330,109 @@ async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale
     assert_eq!(a2.reason, "queue_full");
     assert_eq!(broker.metrics_snapshot().observe_dropped_full_total, 1);
 
+    server.abort();
+}
+
+/// An observation is admitted while policy A is installed and scored after B has replaced it.
+/// Only the rules change, so the decision model's settings (and the broker's generation) stay
+/// as they were and the observation is not dropped as stale: it is recorded, under A.
+#[tokio::test]
+async fn an_observation_is_recorded_under_the_policy_installed_when_it_was_admitted() {
+    let scoring = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let upstream = Router::new().fallback(post({
+        let (scoring, release) = (scoring.clone(), release.clone());
+        move || async move {
+            scoring.notify_one();
+            release.notified().await;
+            Json(json!({ "answers": { "should_block": { "noul": 0.96 } } }))
+        }
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, upstream).await;
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let controller = Arc::new(
+        crate::control::Controller::load_or_init(
+            &dir.path().join("control.json"),
+            crate::control::Mode::Monitor,
+        )
+        .unwrap(),
+    );
+    let broker = Arc::new(
+        DecisionBroker::new(DecisionModelConfig {
+            enabled: true,
+            provider: "jev".into(),
+            endpoint: format!("http://{addr}/v1/systemone"),
+            model: "jev-latest".into(),
+            api_key: Some("k".into()),
+            block_threshold: 0.85,
+            log_threshold: 0.50,
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    controller.attach_decision_broker(broker.clone());
+    let installed = Arc::new(crate::installed_policy::InstalledPolicy::recover(
+        crate::installed_policy::record_path(dir.path()),
+        None,
+    ));
+    let policy = |id: &str, version: i64, rule: &str| {
+        (
+            crate::identity_store::PolicyDocument::parse(
+                json!({ "policy_id": id, "version": version, "status": "active", "rules": [{ "id": rule }] })
+                    .to_string(),
+            )
+            .unwrap(),
+            crate::identity_store::PolicyRef {
+                id: Some(id.into()),
+                version,
+            },
+        )
+    };
+    let (a_doc, a) = policy("pol_a", 1, "r1");
+    let (b_doc, b) = policy("pol_b", 2, "r2");
+    installed.install(&controller, a_doc, &a).unwrap();
+
+    let outbox = Arc::new(
+        Outbox::open(&crate::config::BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 1000,
+            max_pending_bytes: 4 * 1024 * 1024,
+        })
+        .unwrap(),
+    );
+    broker.start_observe_workers(ObserveEventSink {
+        hostname: "host-a".into(),
+        outbox: outbox.clone(),
+        store: Arc::new(EventStore::new(16)),
+        wal_notify: Arc::new(tokio::sync::Notify::new()),
+        next_seq: Arc::new(AtomicU64::new(1)),
+        installed: installed.clone(),
+    });
+    let (status, _) = broker.enqueue_observe(DecisionObserveRequest {
+        eval: sample_sql_request(),
+        observation_id: "obs_admitted_under_a".into(),
+        observed_at: "2026-12-01T00:00:00Z".into(),
+        request_seq: 1,
+    });
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    scoring.notified().await;
+    installed.install(&controller, b_doc, &b).unwrap();
+    assert_eq!(installed.current(), Some(b));
+    release.notify_one();
+    broker.shutdown_observe_queue().await;
+
+    let recorded: Vec<_> = outbox
+        .peek_batch(10)
+        .unwrap()
+        .into_iter()
+        .map(|item| item.record.policy)
+        .collect();
+    assert_eq!(recorded, vec![Some(a)]);
     server.abort();
 }

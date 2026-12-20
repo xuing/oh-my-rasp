@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "agent_not_found",
+    "message": "Agent not found."
+  },
+  "status": 404
+}

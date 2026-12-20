@@ -10,6 +10,12 @@
 //! only *after* downstream WAL persistence succeeds. If a batch is not committed
 //! (e.g. WAL append failed), [`Tailer::poll_batch`] re-emits the same pending
 //! batch on the next poll instead of advancing or committing past it.
+//!
+//! Where reading stands after a line ([`TailLine::end`]) is recorded with what is kept of the
+//! line, in the same write, by whoever receives it, so the cursor file is a cache of the newest
+//! of those receipts: a start resumes from a receipt newer than the file ([`Tailer::new`]), and a
+//! crash between an append and the cursor commit, or in the middle of an append, never has the
+//! next daemon, whichever deployment it runs for, receive a line again.
 
 use std::collections::VecDeque;
 use std::io::{self, SeekFrom};
@@ -42,6 +48,43 @@ pub struct SpoolCursor {
     pub dev: u64,
     pub ino: u64,
     pub offset: u64,
+    /// The lines read up to this position, counted since the cursor was first kept: it orders
+    /// positions, which the offset cannot, as a spool truncated in place restarts at 0 and an
+    /// inode can be reused.
+    pub seq: u64,
+}
+
+/// The cursor file as this or an earlier version wrote it.
+#[derive(Deserialize)]
+struct StoredCursor {
+    dev: u64,
+    ino: u64,
+    offset: u64,
+    /// None in a file written by a version that kept no count, and so no receipts: such a file
+    /// is newer than every receipt there is.
+    seq: Option<u64>,
+}
+
+impl StoredCursor {
+    fn numbered(&self, seq: u64) -> SpoolCursor {
+        SpoolCursor {
+            dev: self.dev,
+            ino: self.ino,
+            offset: self.offset,
+            seq,
+        }
+    }
+}
+
+impl SpoolCursor {
+    /// The newer of two positions; `a` when neither is.
+    pub fn newer(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        match (a, b) {
+            (Some(a), Some(b)) if b.seq > a.seq => Some(b),
+            (None, b) => b,
+            (a, _) => a,
+        }
+    }
 }
 
 /// One complete line read from the spool alongside its source coordinates.
@@ -52,6 +95,8 @@ pub struct TailLine {
     /// Byte offset where this line begins in `(dev, ino)`.
     pub line_offset: u64,
     pub text: String,
+    /// Where reading stands once this line is read.
+    pub end: SpoolCursor,
 }
 
 /// Identity of a drained `.draining` file eligible for unlink after cursor commit.
@@ -101,6 +146,10 @@ pub struct Tailer {
     leftover: Vec<u8>,
     dropping_oversized: bool,
     saved_cursor: Option<SpoolCursor>,
+    /// The newest position a receiver recorded, which the cursor file may not hold yet.
+    received: Option<SpoolCursor>,
+    /// [`SpoolCursor::seq`] where reading stands.
+    lines_read: u64,
     initialized: bool,
     last_committed: Option<SpoolCursor>,
     /// Uncommitted batch held until [`Tailer::commit_cursor`] succeeds. If WAL
@@ -116,7 +165,13 @@ pub struct Tailer {
 }
 
 impl Tailer {
-    pub fn new(cfg: SpoolConfig, cursor_path: Option<PathBuf>) -> Self {
+    /// A tailer resuming from the cursor at `cursor_path`, or from `received`, the newest
+    /// [`TailLine::end`] a receiver recorded, when that is newer.
+    pub fn new(
+        cfg: SpoolConfig,
+        cursor_path: Option<PathBuf>,
+        received: Option<SpoolCursor>,
+    ) -> Self {
         Self {
             cfg,
             cursor_path,
@@ -124,6 +179,8 @@ impl Tailer {
             leftover: Vec::new(),
             dropping_oversized: false,
             saved_cursor: None,
+            received,
+            lines_read: 0,
             initialized: false,
             last_committed: None,
             pending_batch: None,
@@ -146,6 +203,7 @@ impl Tailer {
             dev: a.dev,
             ino: a.ino,
             offset: a.committed_offset,
+            seq: self.lines_read,
         })
     }
 
@@ -153,20 +211,27 @@ impl Tailer {
     /// release any pending uncommitted batch. Call this only *after* all lines
     /// from the latest [`PollBatch`] have been durably appended to the WAL.
     pub fn commit_cursor(&mut self) -> io::Result<()> {
-        if let Some(cursor_path) = &self.cursor_path
-            && let Some(cursor) = self.current_cursor()
+        if let Some(cursor) = self.current_cursor()
             && self.last_committed != Some(cursor)
         {
-            if let Some(parent) = cursor_path.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                crate::util::ensure_private_dir(parent, 0o700)?;
-            }
-            let json = serde_json::to_vec(&cursor).map_err(io::Error::other)?;
-            crate::util::atomic_write_file(cursor_path, &json, 0o600)?;
+            self.store_cursor(cursor)?;
             self.last_committed = Some(cursor);
         }
         self.pending_batch = None;
+        Ok(())
+    }
+
+    fn store_cursor(&self, cursor: SpoolCursor) -> io::Result<()> {
+        let Some(cursor_path) = &self.cursor_path else {
+            return Ok(());
+        };
+        if let Some(parent) = cursor_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            crate::util::ensure_private_dir(parent, 0o700)?;
+        }
+        let json = serde_json::to_vec(&cursor).map_err(io::Error::other)?;
+        crate::util::atomic_write_file(cursor_path, &json, 0o600)?;
         Ok(())
     }
 
@@ -380,8 +445,30 @@ impl Tailer {
 
     async fn init_active(&mut self) -> io::Result<()> {
         self.initialized = true;
-        self.saved_cursor = self.load_cursor();
+        let stored = self.load_cursor();
+        let numbered = stored
+            .as_ref()
+            .and_then(|stored| stored.seq.map(|seq| stored.numbered(seq)));
+        self.saved_cursor = match &stored {
+            Some(unnumbered @ StoredCursor { seq: None, .. }) => {
+                Some(unnumbered.numbered(self.received.map_or(0, |received| received.seq)))
+            }
+            _ => SpoolCursor::newer(numbered, self.received),
+        };
+        if self.saved_cursor != numbered
+            && let Some(resumed) = self.saved_cursor
+        {
+            tracing::info!(
+                ?numbered,
+                ?resumed,
+                "resuming the spool where the newest line recorded or the cursor file says"
+            );
+            if let Err(err) = self.store_cursor(resumed) {
+                tracing::warn!(%err, "failed to persist spool cursor");
+            }
+        }
         self.last_committed = self.saved_cursor;
+        self.lines_read = self.saved_cursor.map_or(0, |cursor| cursor.seq);
 
         // Recover any leftover `.draining` file left by a prior crash before
         // opening the live spool, unless the persisted cursor has already
@@ -685,6 +772,7 @@ impl Tailer {
             }
             *budget -= n;
             active.read_offset += n as u64;
+            let read_before = lines.len();
             consume_bytes(
                 &self.read_buf[..n],
                 active.dev,
@@ -694,14 +782,18 @@ impl Tailer {
                 &mut self.dropping_oversized,
                 lines,
             );
+            for line in &mut lines[read_before..] {
+                self.lines_read += 1;
+                line.end.seq = self.lines_read;
+            }
         }
         Ok(false)
     }
 
-    fn load_cursor(&self) -> Option<SpoolCursor> {
+    fn load_cursor(&self) -> Option<StoredCursor> {
         let path = self.cursor_path.as_ref()?;
         match crate::util::read_to_string_nofollow(path) {
-            Ok(text) => match serde_json::from_str::<SpoolCursor>(&text) {
+            Ok(text) => match serde_json::from_str::<StoredCursor>(&text) {
                 Ok(cursor) => Some(cursor),
                 Err(err) => {
                     tracing::warn!(
@@ -729,17 +821,20 @@ impl Tailer {
 /// each batch of complete lines and committing the cursor (plus unlinking any
 /// drained reclaim file) only when `on_batch` succeeds. If `on_batch` returns
 /// `false`, the cursor is NOT advanced and the failed batch is retried on the
-/// next poll.
+/// next poll. `on_batch` records each line's [`TailLine::end`] with what it keeps of the line,
+/// and `received` is the newest end so recorded, wherever that is: reading resumes from it when
+/// the cursor file is older.
 pub async fn run<F>(
     cfg: SpoolConfig,
     cursor_path: Option<PathBuf>,
+    received: Option<SpoolCursor>,
     mut shutdown: watch::Receiver<bool>,
     mut on_batch: F,
 ) where
     F: FnMut(&[TailLine]) -> bool,
 {
     let poll = Duration::from_millis(cfg.poll_interval_ms.max(20));
-    let mut tailer = Tailer::new(cfg, cursor_path);
+    let mut tailer = Tailer::new(cfg, cursor_path, received);
 
     loop {
         if *shutdown.borrow() {
@@ -833,6 +928,13 @@ fn consume_bytes(
                 ino,
                 line_offset,
                 text: String::from_utf8_lossy(raw).into_owned(),
+                // Numbered by the tailer.
+                end: SpoolCursor {
+                    dev,
+                    ino,
+                    offset: *committed_offset + i as u64 + 1,
+                    seq: 0,
+                },
             });
             consumed = i + 1;
         }
@@ -905,7 +1007,7 @@ mod tests {
         let sink = seen.clone();
 
         let handle = tokio::spawn(async move {
-            run(cfg, None, rx, move |lines| {
+            run(cfg, None, None, rx, move |lines| {
                 let mut g = sink.lock().unwrap();
                 for l in lines {
                     g.push(l.text.clone());
@@ -944,7 +1046,7 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::<String>::new()));
         let sink = seen.clone();
         let handle = tokio::spawn(async move {
-            run(cfg, None, rx, move |lines| {
+            run(cfg, None, None, rx, move |lines| {
                 let mut g = sink.lock().unwrap();
                 for l in lines {
                     g.push(l.text.clone());
@@ -978,7 +1080,11 @@ mod tests {
         let cursor_path = dir.path().join("state").join("spool.cursor.json");
         std::fs::write(&path, b"{\"seq\":1}\n{\"seq\":2}\n{\"seq\":3").unwrap();
 
-        let mut t1 = Tailer::new(test_cfg(path.clone(), true), Some(cursor_path.clone()));
+        let mut t1 = Tailer::new(
+            test_cfg(path.clone(), true),
+            Some(cursor_path.clone()),
+            None,
+        );
         let b1 = t1.poll_batch().await.unwrap();
         let texts1: Vec<&str> = b1.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts1, vec!["{\"seq\":1}", "{\"seq\":2}"]);
@@ -1013,7 +1119,11 @@ mod tests {
             f.write_all(b"}\n{\"seq\":4}\n").unwrap();
         }
 
-        let mut t2 = Tailer::new(test_cfg(path.clone(), false), Some(cursor_path.clone()));
+        let mut t2 = Tailer::new(
+            test_cfg(path.clone(), false),
+            Some(cursor_path.clone()),
+            None,
+        );
         let b2 = t2.poll_batch().await.unwrap();
         let texts2: Vec<&str> = b2.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(texts2, vec!["{\"seq\":3}", "{\"seq\":4}"]);
@@ -1029,7 +1139,11 @@ mod tests {
         std::fs::write(&path, b"{\"seq\":1}\n{\"seq\":2}\n").unwrap();
 
         // Direct Tailer contract: uncommitted batch is re-emitted identically on next poll.
-        let mut t = Tailer::new(test_cfg(path.clone(), true), Some(cursor_path.clone()));
+        let mut t = Tailer::new(
+            test_cfg(path.clone(), true),
+            Some(cursor_path.clone()),
+            None,
+        );
         let b1 = t.poll_batch().await.unwrap();
         assert_eq!(b1.lines.len(), 2);
         // Simulate WAL failure -> do NOT call commit_cursor().
@@ -1054,17 +1168,23 @@ mod tests {
         let a = attempts.clone();
         let d = delivered.clone();
         let handle = tokio::spawn(async move {
-            run(test_cfg(path, true), Some(cursor2), rx, move |lines| {
-                let n = a.fetch_add(1, Ordering::SeqCst);
-                if n < 2 {
-                    return false; // simulated WAL failure
-                }
-                let mut g = d.lock().unwrap();
-                for l in lines {
-                    g.push(l.text.clone());
-                }
-                true
-            })
+            run(
+                test_cfg(path, true),
+                Some(cursor2),
+                None,
+                rx,
+                move |lines| {
+                    let n = a.fetch_add(1, Ordering::SeqCst);
+                    if n < 2 {
+                        return false; // simulated WAL failure
+                    }
+                    let mut g = d.lock().unwrap();
+                    for l in lines {
+                        g.push(l.text.clone());
+                    }
+                    true
+                },
+            )
             .await;
         });
 
@@ -1090,7 +1210,11 @@ mod tests {
         let cursor_path = dir.path().join("spool.cursor.json");
 
         std::fs::write(&path, b"{\"n\":1}\n").unwrap();
-        let mut tailer = Tailer::new(test_cfg(path.clone(), true), Some(cursor_path.clone()));
+        let mut tailer = Tailer::new(
+            test_cfg(path.clone(), true),
+            Some(cursor_path.clone()),
+            None,
+        );
         let b1 = tailer.poll_batch().await.unwrap();
         assert_eq!(b1.lines.len(), 1);
         assert_eq!(b1.lines[0].text, "{\"n\":1}");
@@ -1129,13 +1253,94 @@ mod tests {
         assert_eq!(b2.lines[1].line_offset, 0);
     }
 
+    /// Reading resumes from the newer, by number, of the cursor file and the newest receipt: the
+    /// offset does not tell, as a spool truncated in place restarts at 0. A cursor file an earlier
+    /// version wrote, without a number, is newer than any receipt.
+    #[tokio::test]
+    async fn resumes_from_the_newer_of_the_cursor_file_and_the_newest_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        std::fs::write(&path, b"{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n").unwrap();
+        let (dev, ino) = dev_ino(&std::fs::metadata(&path).unwrap());
+        let after = |line: u64, seq: u64| SpoolCursor {
+            dev,
+            ino,
+            offset: 8 * line,
+            seq,
+        };
+        let cursor_path = dir.path().join("spool.cursor.json");
+        let cases = [
+            (
+                "a newer receipt",
+                after(1, 1),
+                after(2, 2),
+                vec!["{\"n\":3}"],
+                after(2, 2),
+            ),
+            (
+                "an older receipt further on",
+                after(1, 2),
+                after(3, 1),
+                vec!["{\"n\":2}", "{\"n\":3}"],
+                after(1, 2),
+            ),
+        ];
+        let unnumbered = |cursor: SpoolCursor| serde_json::json!({ "dev": cursor.dev, "ino": cursor.ino, "offset": cursor.offset });
+        let cases = cases
+            .into_iter()
+            .map(|(case, stored, received, read, resumed_from)| {
+                (
+                    case,
+                    serde_json::to_value(stored).unwrap(),
+                    received,
+                    read,
+                    resumed_from,
+                )
+            });
+        let cases = cases.chain([(
+            // An earlier version, which records no receipts, ran after the receipt was recorded
+            // and read on: what it read is not read again.
+            "a cursor file an earlier version wrote",
+            unnumbered(after(2, 0)),
+            after(1, 5),
+            vec!["{\"n\":3}"],
+            after(2, 5),
+        )]);
+        for (case, stored, received, read, resumed_from) in cases {
+            std::fs::write(&cursor_path, serde_json::to_vec(&stored).unwrap()).unwrap();
+            let mut tailer = Tailer::new(
+                test_cfg(path.clone(), false),
+                Some(cursor_path.clone()),
+                Some(received),
+            );
+            let batch = tailer.poll_batch().await.unwrap();
+            let texts: Vec<&str> = batch.lines.iter().map(|l| l.text.as_str()).collect();
+            assert_eq!(texts, read, "{case}");
+            let file: SpoolCursor =
+                serde_json::from_slice(&std::fs::read(&cursor_path).unwrap()).unwrap();
+            assert_eq!(file, resumed_from, "{case}: the cursor file");
+            let ends: Vec<SpoolCursor> = batch.lines.iter().map(|line| line.end).collect();
+            let expected: Vec<SpoolCursor> = (1..=read.len() as u64)
+                .map(|n| SpoolCursor {
+                    offset: resumed_from.offset + 8 * n,
+                    seq: resumed_from.seq + n,
+                    ..resumed_from
+                })
+                .collect();
+            assert_eq!(
+                ends, expected,
+                "{case}: where reading stands after each line"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn resets_offset_on_in_place_truncation() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.jsonl");
         std::fs::write(&path, b"{\"a\":1}\n{\"b\":2}\n").unwrap();
 
-        let mut tailer = Tailer::new(test_cfg(path.clone(), true), None);
+        let mut tailer = Tailer::new(test_cfg(path.clone(), true), None, None);
         let b1 = tailer.poll_batch().await.unwrap();
         assert_eq!(
             b1.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
@@ -1169,7 +1374,7 @@ mod tests {
         let mut data = vec![b'a'; MAX_LEFTOVER + 16];
         std::fs::write(&path, &data).unwrap();
 
-        let mut tailer = Tailer::new(test_cfg(path.clone(), true), None);
+        let mut tailer = Tailer::new(test_cfg(path.clone(), true), None, None);
         let b1 = tailer.poll_batch().await.unwrap();
         assert!(b1.lines.is_empty(), "no complete line emitted");
         assert_eq!(tailer.current_cursor().unwrap().offset, data.len() as u64);
@@ -1206,7 +1411,7 @@ mod tests {
         let total_bytes = (expected_lines * line_payload.len()) as u64;
         assert!(total_bytes > 10 * 1024 * 1024);
 
-        let mut tailer = Tailer::new(test_cfg(path.clone(), true), None);
+        let mut tailer = Tailer::new(test_cfg(path.clone(), true), None, None);
         let mut polls = 0usize;
         let mut total_lines = 0usize;
         let mut expected_offset = 0u64;
@@ -1244,7 +1449,7 @@ mod tests {
         let mut no_rot_cfg = test_cfg(path.clone(), true);
         no_rot_cfg.max_bytes = 32;
         std::fs::write(&path, b"{\"seq\":1,\"pad\":\"12345678901234567890\"}\n").unwrap();
-        let mut no_rot = Tailer::new(no_rot_cfg, None);
+        let mut no_rot = Tailer::new(no_rot_cfg, None, None);
         let _ = no_rot.poll_batch().await.unwrap();
         assert!(path.exists());
         assert!(!draining_path(&path).exists());
@@ -1254,7 +1459,7 @@ mod tests {
         let mut rot_cfg = test_cfg(path.clone(), true);
         rot_cfg.rotate = true;
         rot_cfg.max_bytes = 32;
-        let mut tailer = Tailer::new(rot_cfg, Some(cursor_path.clone()))
+        let mut tailer = Tailer::new(rot_cfg, Some(cursor_path.clone()), None)
             .with_reclaim_grace(Duration::from_millis(25));
 
         let b1 = tailer.poll_batch().await.unwrap();
@@ -1310,10 +1515,15 @@ mod tests {
             dev: d_dev,
             ino: d_ino,
             offset: 10,
+            seq: 1,
         };
         std::fs::write(&cursor_path, serde_json::to_vec(&saved).unwrap()).unwrap();
 
-        let mut tailer = Tailer::new(test_cfg(path.clone(), false), Some(cursor_path.clone()));
+        let mut tailer = Tailer::new(
+            test_cfg(path.clone(), false),
+            Some(cursor_path.clone()),
+            None,
+        );
         let b = tailer.poll_batch().await.unwrap();
         let texts: Vec<&str> = b.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(
@@ -1355,7 +1565,7 @@ mod tests {
 
         // First poll starts after initializing; simulate an existing .draining
         // file appearing right before reclamation triggers.
-        let mut tailer = Tailer::new(rot_cfg, None);
+        let mut tailer = Tailer::new(rot_cfg, None, None);
         // Initialize active on live path first without triggering reclaim yet.
         tailer.init_active().await.unwrap();
         std::fs::write(&drain_file, b"{\"keep\":true}\n").unwrap();

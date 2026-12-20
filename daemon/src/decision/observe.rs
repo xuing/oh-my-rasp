@@ -9,6 +9,8 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::identity_store::PolicyRef;
+use crate::installed_policy::InstalledPolicy;
 use crate::model::AgentEvent;
 use crate::outbox::{Outbox, WalRecord};
 use crate::store::EventStore;
@@ -33,12 +35,16 @@ pub struct ObserveEventSink {
     pub store: Arc<EventStore>,
     pub wal_notify: Arc<tokio::sync::Notify>,
     pub next_seq: Arc<AtomicU64>,
+    /// The policy installed when an observation is admitted is the one it is uploaded under.
+    pub installed: Arc<InstalledPolicy>,
 }
 
 pub(super) struct ObserveJob {
     pub(super) req: DecisionObserveRequest,
     pub(super) enqueued_at: Instant,
     pub(super) admitted_generation: u64,
+    /// The policy installed when the job was admitted.
+    pub(super) policy: Option<PolicyRef>,
 }
 
 /// Owned queue, concurrency budget, and worker handles for async semantic observations.
@@ -49,8 +55,9 @@ pub(super) struct ObserveQueue {
     in_flight_limit: RwLock<Arc<Semaphore>>,
     /// Serializes async observation WAL publication + generation check off the Tokio async pool.
     publish_lock: Arc<tokio::sync::Mutex<()>>,
-    /// Bounded volatile queue sender for non-blocking `POST /api/decision/observe` jobs.
-    pub(super) tx: Mutex<Option<tokio::sync::mpsc::Sender<ObserveJob>>>,
+    /// Bounded volatile queue sender for non-blocking `POST /api/decision/observe` jobs, and the
+    /// installed policy each job is admitted under.
+    pub(super) tx: Mutex<Option<(tokio::sync::mpsc::Sender<ObserveJob>, Arc<InstalledPolicy>)>>,
     /// Fixed background worker tasks draining `tx` into WAL -> EventStore -> `wal_notify`.
     workers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// Approximate count of admitted async observations not yet finished (for shutdown drop accounting).
@@ -238,7 +245,7 @@ impl DecisionBroker {
         let (tx, rx) = tokio::sync::mpsc::channel::<ObserveJob>(cap);
         {
             let mut tx_guard = self.observe.tx.lock().expect("observe tx lock");
-            *tx_guard = Some(tx);
+            *tx_guard = Some((tx, sink.installed.clone()));
         }
         let shared_rx = Arc::new(tokio::sync::Mutex::new(rx));
         let mut handles = Vec::with_capacity(workers);
@@ -392,7 +399,7 @@ impl DecisionBroker {
         }
 
         let tx_opt = self.observe.tx.lock().expect("observe tx lock").clone();
-        let Some(tx) = tx_opt else {
+        let Some((tx, installed)) = tx_opt else {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 DecisionObserveAck {
@@ -407,6 +414,7 @@ impl DecisionBroker {
             req,
             enqueued_at: Instant::now(),
             admitted_generation: generation,
+            policy: installed.current(),
         };
         match tx.try_send(job) {
             Ok(()) => {
@@ -502,6 +510,8 @@ impl DecisionBroker {
             client_event_id,
             received_at: scored_at.clone(),
             raw: raw_event.clone(),
+            policy: job.policy.clone(),
+            received_to: None,
         };
         // Serialize publication + final generation check, and offload blocking WAL fsync onto
         // Tokio's blocking pool so async broker handlers (/challenge, /evaluate) are never stalled.

@@ -127,9 +127,20 @@ auth=(-H "Authorization: Bearer $token")
 
 request_json GET /api/v1/me "$tmp_dir/me.json" "" "${auth[@]}"
 require_non_empty "current user" "$(json_get "$tmp_dir/me.json" user.email)"
-request_json GET /api/v1/system/edition "$tmp_dir/edition.json" "" "${auth[@]}"
-if [[ "$(json_get "$tmp_dir/edition.json" edition)" != "oss_self_hosted" || "$(json_get "$tmp_dir/edition.json" license_required)" != "False" ]]; then
-  echo "unexpected edition status" >&2
+# The settings and the audit log are the installation's own: read them, never
+# change them, so the script is safe against an installation in use. Signing in
+# above wrote an auth.login entry, so the log is never empty.
+request_json GET /api/v1/system-settings "$tmp_dir/system-settings.json" "" "${auth[@]}"
+if ! python3 -c 'import json, sys; sys.exit(0 if isinstance(json.load(open(sys.argv[1])), dict) else 1)' "$tmp_dir/system-settings.json"; then
+  echo "system settings are not a JSON object" >&2
+  exit 1
+fi
+request_json GET "/api/v1/audit-logs?action=auth.login&limit=1" "$tmp_dir/audit-logins.json" "" "${auth[@]}"
+audit_entry_id="$(json_get "$tmp_dir/audit-logins.json" items.0.id)"
+require_non_empty "sign-in audit entry" "$audit_entry_id"
+request_json GET "/api/v1/audit-logs/$audit_entry_id" "$tmp_dir/audit-entry.json" "" "${auth[@]}"
+if [[ "$(json_get "$tmp_dir/audit-entry.json" id)" != "$audit_entry_id" ]]; then
+  echo "audit entry $audit_entry_id did not open by its id" >&2
   exit 1
 fi
 
@@ -138,7 +149,7 @@ app_name="Smoke App $suffix"
 
 echo "Creating application, environment, policy, and Agent"
 request_json POST /api/v1/applications "$tmp_dir/app.json" "{\"name\":\"$app_name\",\"description\":\"Disposable smoke-test application\"}" "${auth[@]}"
-app_id="$(json_get "$tmp_dir/app.json" id)"
+app_id="$(json_get "$tmp_dir/app.json" application.id)"
 app_secret="$(json_get "$tmp_dir/app.json" secret)"
 require_non_empty "application id" "$app_id"
 require_non_empty "application secret" "$app_secret"
@@ -147,22 +158,25 @@ request_json POST "/api/v1/applications/$app_id/environments" "$tmp_dir/env.json
 env_id="$(json_get "$tmp_dir/env.json" id)"
 require_non_empty "environment id" "$env_id"
 
-request_json POST "/api/v1/applications/$app_id/secret/rotate" "$tmp_dir/app-secret.json" '{}' "${auth[@]}"
+request_json POST "/api/v1/applications/$app_id/secret/rotate" "$tmp_dir/app-secret.json" '{"expected_secret_version":1}' "${auth[@]}"
 app_secret="$(json_get "$tmp_dir/app-secret.json" secret)"
 require_non_empty "rotated application secret" "$app_secret"
 app_auth=(-H "X-OhMyRasp-App-ID: $app_id" -H "X-OhMyRasp-App-Secret: $app_secret")
 
-request_json POST /api/v1/policies "$tmp_dir/policy.json" "{\"name\":\"Smoke Policy $suffix\",\"description\":\"Disposable smoke-test policy\"}" "${auth[@]}"
+request_json POST /api/v1/policies "$tmp_dir/policy.json" "{\"name\":\"Smoke Policy $suffix\",\"description\":\"Disposable smoke-test policy\",\"rules\":[{\"name\":\"Block SQL smoke\",\"hook\":\"sql\",\"algorithm\":\"sql_userinput\",\"action\":\"block\",\"severity\":\"high\",\"expression\":\"' OR '1'='1\",\"tags\":[\"smoke\"],\"description\":\"Smoke test rule\"}]}" "${auth[@]}"
 policy_id="$(json_get "$tmp_dir/policy.json" id)"
 require_non_empty "policy id" "$policy_id"
 
-request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"rules":[{"name":"Block SQL smoke","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke"],"description":"Smoke test rule"}]}' "${auth[@]}"
-request_json PUT "/api/v1/policies/$policy_id/versions/1/rules" "$tmp_dir/policy-version-update.json" '{"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}]}' "${auth[@]}"
-if [[ "$(json_get "$tmp_dir/policy-version-update.json" versions.0.rules.0.name)" != "Block SQL smoke edited" ]]; then
-  echo "policy draft rule update did not persist" >&2
+# Versions are immutable: an edit is a new version, assigned to take effect.
+request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}],"note":"Smoke edit"}' "${auth[@]}"
+policy_version="$(json_get "$tmp_dir/policy-version.json" version)"
+if [[ "$policy_version" != "2" ]]; then
+  echo "editing the policy's rules did not create version 2 (got $policy_version)" >&2
   exit 1
 fi
-request_json POST "/api/v1/policies/$policy_id/rollout" "$tmp_dir/rollout.json" '{"version":1,"canary_percent":100}' "${auth[@]}"
+request_json GET "/api/v1/policy-assignments?application_id=$app_id" "$tmp_dir/assignments.json" "" "${auth[@]}"
+assignment_revision="$(json_get "$tmp_dir/assignments.json" revision)"
+request_json POST /api/v1/policy-assignments "$tmp_dir/assignment.json" '{"scope":{"kind":"application","application_id":"'"$app_id"'"},"action":"assign","policy_id":"'"$policy_id"'","version":'"$policy_version"',"expected_revision":'"$assignment_revision"'}' "${auth[@]}"
 
 request_json POST /api/v1/agents/register "$tmp_dir/agent.json" '{"environment_id":"'"$env_id"'","hostname":"smoke-agent-1","runtime":"java","version":"1.0.0"}' \
   -H "X-OhMyRasp-App-ID: $app_id" \
@@ -172,41 +186,62 @@ require_non_empty "agent id" "$agent_id"
 
 request_json POST "/api/v1/agents/$agent_id/heartbeat" "$tmp_dir/heartbeat.json" '{"status":"online"}' "${app_auth[@]}"
 request_json GET "/api/v1/agents/$agent_id/policy" "$tmp_dir/agent-policy.json" "" "${app_auth[@]}"
-require_non_empty "agent policy version" "$(json_get "$tmp_dir/agent-policy.json" version)"
-
-echo "Ingesting event and dependency telemetry"
-request_json POST /api/v1/events/attack "$tmp_dir/event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"sql","algorithm":"sql_userinput","severity":"critical","message":"Smoke SQL tautology blocked","attributes":{"path":"/smoke"}}' "${app_auth[@]}"
-request_json POST /api/v1/events/hook "$tmp_dir/hook-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"servlet","algorithm":"request_trace","severity":"low","message":"Smoke Hook event","attributes":{"latency_us":1200}}' "${app_auth[@]}"
-request_json POST /api/v1/events/performance "$tmp_dir/performance-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"sql","algorithm":"overhead_sample","severity":"low","message":"Smoke performance sample","attributes":{"cpu_overhead_pct":1.2}}' "${app_auth[@]}"
-request_json POST /api/v1/events/crash "$tmp_dir/crash-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":1,"hook":"transform","algorithm":"crash_report","severity":"high","message":"Smoke crash report","attributes":{"exception":"SmokeException"}}' "${app_auth[@]}"
-request_json GET "/api/v1/events/attack?application_id=$app_id&environment_id=$env_id&agent_id=$agent_id&policy_id=$policy_id&severity=critical&hook=sql&limit=1" "$tmp_dir/event-filtered.json" "" "${auth[@]}"
-attack_event_id="$(json_get "$tmp_dir/event-filtered.json" items.0.id)"
-require_non_empty "filtered attack event" "$attack_event_id"
-request_json POST /api/v1/events/recycle-bin/delete "$tmp_dir/event-recycle-delete.json" '{"ids":["'"$attack_event_id"'"]}' "${auth[@]}"
-if [[ "$(json_get "$tmp_dir/event-recycle-delete.json" count)" != "1" ]]; then
-  echo "event recycle delete did not affect one event" >&2
+if [[ "$(json_get "$tmp_dir/agent-policy.json" policy_id)" != "$policy_id" || "$(json_get "$tmp_dir/agent-policy.json" version)" != "$policy_version" ]]; then
+  echo "the agent did not pull the assigned policy version" >&2
   exit 1
 fi
-request_json GET "/api/v1/events/recycle-bin?type=attack&application_id=$app_id&limit=1" "$tmp_dir/event-recycle-bin.json" "" "${auth[@]}"
+
+echo "Ingesting event and dependency telemetry"
+request_json POST /api/v1/events/attack "$tmp_dir/event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"sql","algorithm":"sql_userinput","severity":"critical","message":"Smoke SQL tautology blocked","attributes":{"path":"/smoke"}}' "${app_auth[@]}"
+request_json POST /api/v1/events/hook "$tmp_dir/hook-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"servlet","algorithm":"request_trace","severity":"low","message":"Smoke Hook event","attributes":{"latency_us":1200}}' "${app_auth[@]}"
+request_json POST /api/v1/events/performance "$tmp_dir/performance-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"sql","algorithm":"overhead_sample","severity":"low","message":"Smoke performance sample","attributes":{"cpu_overhead_pct":1.2}}' "${app_auth[@]}"
+request_json POST /api/v1/events/crash "$tmp_dir/crash-event.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","policy_id":"'"$policy_id"'","policy_version":'"$policy_version"',"hook":"transform","algorithm":"crash_report","severity":"high","message":"Smoke crash report","attributes":{"exception":"SmokeException"}}' "${app_auth[@]}"
+# Each event is read back by the id its ingestion answered, and must carry
+# the policy version the agent pulled.
+for event in attack:event hook:hook-event performance:performance-event crash:crash-event; do
+  event_type="${event%%:*}"
+  ingested="$tmp_dir/${event#*:}.json"
+  event_id="$(json_get "$ingested" id)"
+  require_non_empty "$event_type event id" "$event_id"
+  request_json GET "/api/v1/events/$event_id" "$tmp_dir/$event_type-read.json" "" "${auth[@]}"
+  if [[ "$(json_get "$tmp_dir/$event_type-read.json" type)" != "$event_type" \
+    || "$(json_get "$tmp_dir/$event_type-read.json" policy_id)" != "$policy_id" \
+    || "$(json_get "$tmp_dir/$event_type-read.json" policy_version)" != "$policy_version" ]]; then
+    echo "the $event_type event $event_id was not stored as a $event_type event of policy $policy_id version $policy_version" >&2
+    exit 1
+  fi
+done
+attack_event_id="$(json_get "$tmp_dir/event.json" id)"
+request_json POST /api/v1/events/recycle-bin/delete "$tmp_dir/event-recycle-delete.json" '{"ids":["'"$attack_event_id"'"]}' "${auth[@]}"
+if [[ "$(json_get "$tmp_dir/event-recycle-delete.json" ids.0)" != "$attack_event_id" ]]; then
+  echo "event recycle delete did not report the deleted event" >&2
+  exit 1
+fi
+request_json GET "/api/v1/events?deleted=true&type=attack&application_id=$app_id&limit=1" "$tmp_dir/event-recycle-bin.json" "" "${auth[@]}"
 if [[ "$(json_get "$tmp_dir/event-recycle-bin.json" items.0.id)" != "$attack_event_id" ]]; then
   echo "event recycle bin did not contain deleted event" >&2
   exit 1
 fi
 request_json POST /api/v1/events/recycle-bin/restore "$tmp_dir/event-recycle-restore.json" '{"ids":["'"$attack_event_id"'"]}' "${auth[@]}"
-if [[ "$(json_get "$tmp_dir/event-recycle-restore.json" count)" != "1" ]]; then
-  echo "event recycle restore did not affect one event" >&2
+if [[ "$(json_get "$tmp_dir/event-recycle-restore.json" ids.0)" != "$attack_event_id" ]]; then
+  echo "event recycle restore did not report the restored event" >&2
+  exit 1
+fi
+request_json GET "/api/v1/events/facets?application_id=$app_id" "$tmp_dir/event-facets.json" "" "${auth[@]}"
+if [[ "$(json_get "$tmp_dir/event-facets.json" total)" != "4" ]]; then
+  echo "event facets did not count the four ingested events" >&2
   exit 1
 fi
 request_json POST /api/v1/dependencies "$tmp_dir/dependency.json" '{"application_id":"'"$app_id"'","agent_id":"'"$agent_id"'","name":"smoke-lib","version":"1.0.0","ecosystem":"maven","package_path":"com/example/smoke-lib/1.0.0/smoke-lib-1.0.0.jar","licenses":["Apache-2.0"],"vulnerabilities":[{"id":"CVE-2026-SMOKE","severity":"critical","cvss":9.1,"known_exploited":true,"fixed_version":"1.0.1"}]}' "${app_auth[@]}"
-request_json GET "/api/v1/dependencies?application_id=$app_id&agent_id=$agent_id&name=smoke-lib&ecosystem=maven&vulnerability_severity=critical&limit=1" "$tmp_dir/dependency-filtered.json" "" "${auth[@]}"
+request_json GET "/api/v1/dependencies?application_id=$app_id&environment_id=$env_id&q=smoke-lib&ecosystem=maven&min_severity=critical&limit=1" "$tmp_dir/dependency-filtered.json" "" "${auth[@]}"
 require_non_empty "filtered dependency" "$(json_get "$tmp_dir/dependency-filtered.json" items.0.id)"
 require_non_empty "filtered dependency package path" "$(json_get "$tmp_dir/dependency-filtered.json" items.0.package_path)"
 require_non_empty "filtered dependency vulnerability" "$(json_get "$tmp_dir/dependency-filtered.json" items.0.vulnerabilities.0.id)"
 request_json POST /api/v1/baseline-findings "$tmp_dir/baseline.json" '{"application_id":"'"$app_id"'","environment_id":"'"$env_id"'","agent_id":"'"$agent_id"'","check_id":"jvm.security_manager","title":"JVM security manager disabled","category":"runtime","severity":"medium","status":"warning","resource":"'"$agent_id"'","remediation":"Enable explicit policy controls before production rollout.","attributes":{"runtime":"java"}}' "${app_auth[@]}"
-request_json GET "/api/v1/baseline-findings?application_id=$app_id&environment_id=$env_id&agent_id=$agent_id&severity=medium&status=warning&category=runtime&limit=1" "$tmp_dir/baseline-filtered.json" "" "${auth[@]}"
+request_json GET "/api/v1/baseline-findings?application_id=$app_id&environment_id=$env_id&severity=medium&status=warning&q=jvm.security&limit=1" "$tmp_dir/baseline-filtered.json" "" "${auth[@]}"
 require_non_empty "filtered baseline finding" "$(json_get "$tmp_dir/baseline-filtered.json" items.0.id)"
 require_non_empty "filtered baseline check" "$(json_get "$tmp_dir/baseline-filtered.json" items.0.check_id)"
-request_json GET "/api/v1/analytics/observability?application_id=$app_id&policy_id=$policy_id" "$tmp_dir/observability-filtered.json" "" "${auth[@]}"
+request_json GET "/api/v1/analytics/observability?application_id=$app_id&environment_id=$env_id" "$tmp_dir/observability-filtered.json" "" "${auth[@]}"
 request_json POST /api/v1/maintenance/cleanup "$tmp_dir/maintenance-cleanup-preview.json" '{"application_id":"'"$app_id"'","before":"1970-01-01T00:00:00Z","dry_run":true}' "${auth[@]}"
 if [[ "$(json_get "$tmp_dir/maintenance-cleanup-preview.json" dry_run)" != "True" && "$(json_get "$tmp_dir/maintenance-cleanup-preview.json" dry_run)" != "true" ]]; then
   echo "maintenance cleanup preview did not run in dry-run mode" >&2
@@ -219,10 +254,8 @@ for route in \
   /api/v1/applications \
   /api/v1/agents \
   /api/v1/policies \
-  /api/v1/events/attack \
-  /api/v1/events/hook \
-  /api/v1/events/performance \
-  /api/v1/events/crash \
+  /api/v1/events \
+  /api/v1/events/facets \
   /api/v1/dependencies \
   /api/v1/baseline-findings \
   /api/v1/analytics/overview \

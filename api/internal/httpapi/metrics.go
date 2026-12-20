@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,10 +28,10 @@ type metricsRecorder struct {
 	renderGroup  singleflight.Group
 }
 
-// eventOutboxBacklogCounter is implemented by stores that expose an
-// undelivered-events count so /metrics can surface analytics delivery backlog.
-type eventOutboxBacklogCounter interface {
-	UndeliveredEventOutboxCount(ctx context.Context) (int, error)
+// eventAnalyticsBacklogCounter is implemented by stores that count the
+// analytics work they owe, so /metrics can surface it.
+type eventAnalyticsBacklogCounter interface {
+	EventAnalyticsBacklog(ctx context.Context) (control.EventAnalyticsBacklog, error)
 }
 
 func newMetricsRecorder() *metricsRecorder {
@@ -121,18 +123,18 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 	scrapeErrors := map[string]float64{"agents": 0, "overview": 0, "events": 0, "observability": 0}
 
 	scope := tenancy.FromContext(ctx)
-	agents, err := store.ListAgents(ctx, control.AgentQuery{Scope: scope})
+	groups, err := store.AgentStatusGroups(ctx, scope)
 	if err != nil {
 		scrapeErrors["agents"] = 1
 	} else {
-		renderAgentMetrics(b, agents)
+		renderAgentMetrics(b, groups)
 	}
 
-	overview, err := store.Overview(ctx, control.OverviewQuery{Scope: scope})
+	totals, err := store.EventTotals(ctx, scope)
 	if err != nil {
 		scrapeErrors["overview"] = 1
 	} else {
-		renderOverviewMetrics(b, overview)
+		renderEventTotalMetrics(b, totals)
 	}
 
 	latestByType, err := store.EventFreshness(ctx)
@@ -149,13 +151,18 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 		renderObservabilityMetrics(b, report)
 	}
 
-	if counter, ok := store.(eventOutboxBacklogCounter); ok && scope == nil {
-		writeMetricHeader(b, "ohmyrasp_event_outbox_undelivered", "Events awaiting delivery to ClickHouse analytics", "gauge")
+	if counter, ok := store.(eventAnalyticsBacklogCounter); ok && scope == nil {
 		scrapeErrors["event_outbox"] = 0
-		if backlog, err := counter.UndeliveredEventOutboxCount(ctx); err != nil {
+		if backlog, err := counter.EventAnalyticsBacklog(ctx); err != nil {
 			scrapeErrors["event_outbox"] = 1
 		} else {
-			writeMetric(b, "ohmyrasp_event_outbox_undelivered", nil, float64(backlog))
+			writeMetricHeader(b, "ohmyrasp_event_outbox_undelivered", "Events awaiting delivery to ClickHouse analytics", "gauge")
+			writeMetric(b, "ohmyrasp_event_outbox_undelivered", nil, float64(backlog.Unprojected))
+			writeMetricHeader(b, "ohmyrasp_event_retractions_outstanding", "Purged events whose retraction from ClickHouse analytics is not acknowledged yet", "gauge")
+			writeMetric(b, "ohmyrasp_event_retractions_outstanding", nil, float64(backlog.OutstandingRetractions))
+			writeMetricHeader(b, "ohmyrasp_event_analytics_quarantined", "Event rows whose analytics write failed alone repeatedly; retried alone at the longest delay", "gauge")
+			writeMetric(b, "ohmyrasp_event_analytics_quarantined", labels{"work": "projection"}, float64(backlog.QuarantinedProjections))
+			writeMetric(b, "ohmyrasp_event_analytics_quarantined", labels{"work": "retraction"}, float64(backlog.QuarantinedRetractions))
 		}
 	}
 
@@ -164,101 +171,42 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 	}
 }
 
-type agentMetricGroupKey struct {
-	applicationID string
-	environmentID string
-	status        string
-}
-
-type agentMetricGroup struct {
-	count      int
-	maxSeenSec int64
-}
-
-func renderAgentMetrics(b *strings.Builder, agents []control.Agent) {
+func renderAgentMetrics(b *strings.Builder, groups []control.AgentStatusGroup) {
 	writeMetricHeader(b, "ohmyrasp_agents_total", "Registered Agent count", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agents_online", "Registered Agents currently online", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agents_by_status", "Registered Agent count by application, environment, and status", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agent_last_seen_timestamp_seconds", "Newest Agent heartbeat timestamp by application, environment, and status", "gauge")
 
-	online := 0
-	groups := make(map[agentMetricGroupKey]*agentMetricGroup)
-	for _, agent := range agents {
-		status := canonicalMetricAgentStatus(agent.Status)
-		if status == "online" {
-			online++
-		}
-		key := agentMetricGroupKey{
-			applicationID: agent.ApplicationID,
-			environmentID: agent.EnvironmentID,
-			status:        status,
-		}
-		seenSec := agent.LastSeenAt.Unix()
-		group, ok := groups[key]
-		if !ok {
-			groups[key] = &agentMetricGroup{count: 1, maxSeenSec: seenSec}
-			continue
-		}
-		group.count++
-		if seenSec > group.maxSeenSec {
-			group.maxSeenSec = seenSec
-		}
-	}
-
-	keys := make([]agentMetricGroupKey, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].applicationID != keys[j].applicationID {
-			return keys[i].applicationID < keys[j].applicationID
-		}
-		if keys[i].environmentID != keys[j].environmentID {
-			return keys[i].environmentID < keys[j].environmentID
-		}
-		return keys[i].status < keys[j].status
+	slices.SortFunc(groups, func(x, y control.AgentStatusGroup) int {
+		return cmp.Or(cmp.Compare(x.ApplicationID, y.ApplicationID), cmp.Compare(x.EnvironmentID, y.EnvironmentID), cmp.Compare(x.Status, y.Status))
 	})
-
-	for _, key := range keys {
-		group := groups[key]
-		metricLabels := labels{
-			"application_id": key.applicationID,
-			"environment_id": key.environmentID,
-			"status":         key.status,
+	total, online := 0, 0
+	for _, group := range groups {
+		total += group.Agents
+		if group.Status == control.AgentOnline {
+			online += group.Agents
 		}
-		writeMetric(b, "ohmyrasp_agents_by_status", metricLabels, float64(group.count))
-		writeMetric(b, "ohmyrasp_agent_last_seen_timestamp_seconds", metricLabels, float64(group.maxSeenSec))
+		metricLabels := labels{
+			"application_id": group.ApplicationID,
+			"environment_id": group.EnvironmentID,
+			"status":         group.Status,
+		}
+		writeMetric(b, "ohmyrasp_agents_by_status", metricLabels, float64(group.Agents))
+		writeMetric(b, "ohmyrasp_agent_last_seen_timestamp_seconds", metricLabels, float64(group.LastSeenAt.Unix()))
 	}
-	writeMetric(b, "ohmyrasp_agents_total", nil, float64(len(agents)))
+	writeMetric(b, "ohmyrasp_agents_total", nil, float64(total))
 	writeMetric(b, "ohmyrasp_agents_online", nil, float64(online))
 }
 
-func canonicalMetricAgentStatus(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "":
-		return "offline"
-	case "online":
-		return "online"
-	case "offline":
-		return "offline"
-	case "degraded":
-		return "degraded"
-	case "draining":
-		return "draining"
-	default:
-		return "unknown"
-	}
-}
-
-func renderOverviewMetrics(b *strings.Builder, overview control.Overview) {
+func renderEventTotalMetrics(b *strings.Builder, totals control.EventTotals) {
 	writeMetricHeader(b, "ohmyrasp_applications_total", "Application count", "gauge")
 	writeMetricHeader(b, "ohmyrasp_events_total", "Security events accepted by type and severity", "counter")
-	writeMetric(b, "ohmyrasp_applications_total", nil, float64(overview.ApplicationCount))
-	for _, eventType := range sortedKeys(overview.EventsByType) {
-		writeMetric(b, "ohmyrasp_events_total", labels{"type": eventType, "severity": ""}, float64(overview.EventsByType[eventType]))
+	writeMetric(b, "ohmyrasp_applications_total", nil, float64(totals.ApplicationCount))
+	for _, eventType := range sortedKeys(totals.ByType) {
+		writeMetric(b, "ohmyrasp_events_total", labels{"type": eventType, "severity": ""}, float64(totals.ByType[eventType]))
 	}
-	for _, severity := range sortedKeys(overview.EventsBySeverity) {
-		writeMetric(b, "ohmyrasp_events_total", labels{"type": "", "severity": severity}, float64(overview.EventsBySeverity[severity]))
+	for _, severity := range sortedKeys(totals.BySeverity) {
+		writeMetric(b, "ohmyrasp_events_total", labels{"type": "", "severity": severity}, float64(totals.BySeverity[severity]))
 	}
 }
 
@@ -283,10 +231,10 @@ func renderObservabilityMetrics(b *strings.Builder, report control.Observability
 	writeMetricHeader(b, "ohmyrasp_hook_latency_p95_seconds", "Hook latency p95 by hook", "gauge")
 	writeMetricHeader(b, "ohmyrasp_rule_eval_latency_p95_seconds", "Policy rule evaluation latency p95 by policy version", "gauge")
 	writeMetricHeader(b, "ohmyrasp_agent_cpu_overhead_percent", "Max reported Agent CPU overhead percent", "gauge")
-	for _, item := range report.HookLatency {
+	for _, item := range report.DetectionLatency.Items {
 		writeMetric(b, "ohmyrasp_hook_latency_p95_seconds", labels{"hook": item.Hook}, microsecondsToSeconds(item.P95LatencyUS))
 	}
-	for _, item := range report.PolicyPerformance {
+	for _, item := range report.PolicyPerformance.Items {
 		writeMetric(b, "ohmyrasp_rule_eval_latency_p95_seconds", labels{
 			"policy_id":      item.PolicyID,
 			"policy_version": strconv.Itoa(item.PolicyVersion),
@@ -294,9 +242,9 @@ func renderObservabilityMetrics(b *strings.Builder, report control.Observability
 	}
 	if report.MaxAgentCPUOverheadPCT != nil {
 		writeMetric(b, "ohmyrasp_agent_cpu_overhead_percent", nil, *report.MaxAgentCPUOverheadPCT)
-	} else if len(report.AgentOverhead) > 0 {
-		maxCPU := report.AgentOverhead[0].CPUOverheadPCT
-		for _, item := range report.AgentOverhead[1:] {
+	} else if len(report.AgentOverhead.Items) > 0 {
+		maxCPU := report.AgentOverhead.Items[0].CPUOverheadPCT
+		for _, item := range report.AgentOverhead.Items[1:] {
 			if item.CPUOverheadPCT > maxCPU {
 				maxCPU = item.CPUOverheadPCT
 			}

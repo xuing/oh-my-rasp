@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config::CloudConfig;
+use crate::identity_store::PolicyDocument;
 use crate::model::{BatchEventItem, CloudIdentity};
 
 const APP_ID_HEADER: &str = "X-OhMyRasp-App-ID";
@@ -30,8 +31,9 @@ pub const MAX_RETRY_AFTER_SECS: u64 = 300;
 pub enum UploadError {
     /// HTTP `400`, `413`, `422`: payload permanently rejected — move to dead-letter.
     PermanentReject { status: u16, body: String },
-    /// HTTP `404` with `error == "agent_not_found"` (or `404` on `/agents/{id}/heartbeat`):
-    /// server no longer recognizes `agent_id` — clear persisted identity and re-register.
+    /// HTTP `404` with `error == "agent_not_found"`: the control plane no longer knows the
+    /// `agent_id` — clear the persisted identity and register again. A `404` without it (a
+    /// proxy, a route) says nothing about the agent.
     AgentNotFound { body: String },
     /// HTTP `404` (without `agent_not_found`) or `405`: endpoint not supported by a legacy API.
     EndpointUnsupported { status: u16, body: String },
@@ -377,9 +379,6 @@ impl CloudClient {
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
         let text = resp.text().await.unwrap_or_default();
-        if status.as_u16() == 404 {
-            return Err(UploadError::AgentNotFound { body: text });
-        }
         if !status.is_success() {
             return Err(classify_http_status(
                 status.as_u16(),
@@ -391,15 +390,16 @@ impl CloudClient {
         Ok(assignment_from(Some(agent_id.to_string()), &value))
     }
 
-    /// Pull the assigned policy document, if any.
-    ///
-    /// Distinguishes HTTP `404` with `error == "agent_not_found"` (returns
-    /// `Err(UploadError::AgentNotFound)` so the daemon re-registers) from a
-    /// plain `404` meaning no policy is currently assigned (`Ok(None)`).
+    /// Pull the policy document assigned to `agent_id`. A document is the only answer that
+    /// replaces what is installed, and a `status: empty` document the only withdrawal; `404
+    /// agent_not_found` is [`UploadError::AgentNotFound`] (register again). Every other answer
+    /// is a failure and the daemon keeps what it installed: a bare `404`, a `200` that is no
+    /// JSON object, or another `2xx`, can come from a proxy or a route as well as the control
+    /// plane, and is no evidence that anything was withdrawn.
     pub async fn pull_policy(
         &self,
         agent_id: &str,
-    ) -> std::result::Result<Option<String>, UploadError> {
+    ) -> std::result::Result<PolicyDocument, UploadError> {
         let resp = self
             .http
             .get(self.url(&format!("/agents/{}/policy", encode_segment(agent_id))))
@@ -419,12 +419,6 @@ impl CloudClient {
             status: Some(status.as_u16()),
             message: format!("policy response body read failed: {err}"),
         })?;
-        if status.as_u16() == 404 {
-            if is_agent_not_found_body(&text) {
-                return Err(UploadError::AgentNotFound { body: text });
-            }
-            return Ok(None);
-        }
         if !status.is_success() {
             return Err(classify_http_status(
                 status.as_u16(),
@@ -432,7 +426,16 @@ impl CloudClient {
                 text,
             ));
         }
-        Ok(Some(text))
+        if status != reqwest::StatusCode::OK {
+            return Err(UploadError::Transient {
+                status: Some(status.as_u16()),
+                message: format!("a {status} answer to a policy pull serves no document"),
+            });
+        }
+        PolicyDocument::parse(text).ok_or_else(|| UploadError::Transient {
+            status: Some(status.as_u16()),
+            message: "the policy response is not a JSON object".into(),
+        })
     }
 
     /// Upload a batch of events (`<= 200` items, `< 2 MiB`) to `POST /api/v1/events/batch`.

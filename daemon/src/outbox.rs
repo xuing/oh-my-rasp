@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::BufferConfig;
+use crate::identity_store::PolicyRef;
 use crate::model::AgentEvent;
+use crate::tailer::SpoolCursor;
 use crate::util::{self, now_rfc3339};
 
 /// Maximum bytes per WAL segment (`4 MiB`).
@@ -30,9 +32,15 @@ pub const DEFAULT_SEGMENT_MAX_RECORDS: usize = 2_000;
 /// Maximum bytes for `deadletter.ndjson` before rotating to `.1` (`10 MiB`).
 pub const DEFAULT_DEADLETTER_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
-/// Deterministic event idempotency key: `evt_<sha256(host, dev, ino, line_offset)[:24]>`.
-pub fn client_event_id(host: &str, dev: u64, ino: u64, line_offset: u64) -> String {
-    let material = format!("{host}\0{dev}\0{ino}\0{line_offset}");
+/// Records moved from one outbox to another per append.
+const MOVE_BATCH: usize = 500;
+
+/// Deterministic event idempotency key: `evt_<sha256(host, dev, ino, line_offset, line)[:24]>`.
+/// A line read again (`--from-start`) keeps its key, and the control plane drops the copy; the
+/// line a spool truncated in place, or a new file on a reused inode, has at the same offset is
+/// another event and gets a key of its own.
+pub fn client_event_id(host: &str, dev: u64, ino: u64, line_offset: u64, line: &str) -> String {
+    let material = format!("{host}\0{dev}\0{ino}\0{line_offset}\0{line}");
     let hex = util::sha256_hex(material.as_bytes());
     format!("evt_{}", &hex[..24])
 }
@@ -43,6 +51,19 @@ pub struct WalRecord {
     pub client_event_id: String,
     pub received_at: String,
     pub raw: Value,
+    /// The policy installed in the control file when the daemon received the event, and so the
+    /// one the event is uploaded under whatever is installed by then. A record without it (one
+    /// written before the daemon kept it, or received with no policy installed) is uploaded
+    /// with no policy attribution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<PolicyRef>,
+    /// On a record of a spool line: where reading stands after that line
+    /// ([`crate::tailer::TailLine::end`]). The line is received when its record is durable, and
+    /// is not received again, here or in another deployment's outbox, even when the cursor file
+    /// is not updated after it. Records of anything else (an observation, an earlier daemon's
+    /// event) have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_to: Option<SpoolCursor>,
 }
 
 /// Persisted read checkpoint in `outbox/outbox.ack.json`.
@@ -135,6 +156,12 @@ struct Inner {
     /// while awaiting `outbox.ack.json` advancement, preventing duplicate
     /// dead-letter entries if an ack write fails and retries.
     dead_lettered_acks: HashSet<OutboxAck>,
+    /// The newest [`WalRecord::received_to`] appended here. Every checkpoint records it, so it
+    /// outlives the segment holding it.
+    received_to: Option<SpoolCursor>,
+    /// Why appends are refused until the outbox is opened again: a failed append could not be
+    /// rolled back, so what this handle holds no longer matches the segments.
+    unusable: Option<String>,
     #[cfg(test)]
     fail_append_after_records: Option<usize>,
     #[cfg(test)]
@@ -170,7 +197,7 @@ impl Outbox {
         let deadletter_path = buffer_dir.join("deadletter.ndjson");
 
         let mut on_disk = list_segments(&wal_dir)?;
-        let saved_ack = load_ack(&ack_path)?;
+        let (saved_ack, acked_receipt) = load_ack(&ack_path)?;
 
         // Never delete unacked outbox files on startup; only unlink segments
         // strictly older than an already-persisted ack checkpoint.
@@ -255,6 +282,11 @@ impl Outbox {
             normalized_ack.offset = head_meta.bytes;
         }
 
+        let received_to = SpoolCursor::newer(
+            acked_receipt,
+            receipts_waiting(&wal_dir, &on_disk, normalized_ack)?,
+        );
+
         let inner = Inner {
             wal_dir,
             ack_path,
@@ -270,6 +302,8 @@ impl Outbox {
             dropped_total: 0,
             dead_lettered_total: 0,
             dead_lettered_acks: HashSet::new(),
+            received_to,
+            unusable: None,
             #[cfg(test)]
             fail_append_after_records: None,
             #[cfg(test)]
@@ -296,6 +330,9 @@ impl Outbox {
     /// the shipper never observes a prefix that the tailer will replay.
     pub fn append_batch(&self, records: &[WalRecord]) -> Result<OutboxStats> {
         let mut inner = self.inner.lock().expect("outbox mutex");
+        if let Some(reason) = &inner.unusable {
+            anyhow::bail!("the outbox must be opened again after {reason}");
+        }
         if records.is_empty() {
             return Ok(inner.stats());
         }
@@ -382,10 +419,18 @@ impl Outbox {
         if let Err(err) = write_result {
             // Roll back partially written records/segments so the shipper never
             // observes a prefix that the tailer will replay on retry.
+            // Newest first, each removal durable before the next, so what an interrupted
+            // rollback leaves is a prefix of the batch: no record survives one taken before it.
             inner.write_file.take();
-            for seg_id in created_segs {
+            for &seg_id in created_segs.iter().rev() {
                 inner.segments.remove(&seg_id);
-                let _ = std::fs::remove_file(segment_path(&inner.wal_dir, seg_id));
+                let removed = util::remove_entry(&segment_path(&inner.wal_dir, seg_id))
+                    .and_then(|()| util::sync_parent_dir(&inner.wal_dir));
+                if let Err(rollback) = removed {
+                    let reason = format!("rolling back an append: {rollback}");
+                    inner.unusable = Some(reason.clone());
+                    return Err(err.context(reason));
+                }
             }
             if start_seg_existed {
                 let start_path = segment_path(&inner.wal_dir, start_write_seg);
@@ -401,6 +446,9 @@ impl Outbox {
             return Err(err);
         }
 
+        for record in records {
+            inner.received_to = SpoolCursor::newer(inner.received_to, record.received_to);
+        }
         // Enforce bounded retention only after the full batch is durable on disk.
         inner.enforce_bounds()?;
 
@@ -489,6 +537,8 @@ impl Outbox {
                             client_event_id: format!("corrupt_{seg_id}_{cursor_offset}"),
                             received_at: now_rfc3339(),
                             raw: json!({ "corrupt_wal_line": trimmed }),
+                            policy: None,
+                            received_to: None,
                         };
                         if !inner.dead_lettered_acks.contains(&next_ack)
                             && inner
@@ -505,6 +555,63 @@ impl Outbox {
         }
 
         Ok(items)
+    }
+
+    /// Moves the records waiting here into `into`, a batch at a time: each is appended there,
+    /// less the records `into` already holds (those a move interrupted before its
+    /// acknowledgement appended), and only then acknowledged here. Returns how many records
+    /// `into` received.
+    pub fn move_pending_into(&self, into: &Outbox) -> Result<usize> {
+        let held = into.pending_ids()?;
+        let mut moved = 0;
+        loop {
+            let items = self.peek_batch(MOVE_BATCH)?;
+            let Some(last) = items.last().map(|item| item.next_ack) else {
+                return Ok(moved);
+            };
+            let bytes = items.iter().map(|item| item.record_bytes).sum();
+            let count = items.len();
+            let records: Vec<WalRecord> = items
+                .into_iter()
+                .map(|item| item.record)
+                .filter(|record| !held.contains(&record.client_event_id))
+                .collect();
+            if !records.is_empty() {
+                into.append_batch(&records)?;
+            }
+            moved += records.len();
+            self.advance_ack(last, count, bytes)?;
+        }
+    }
+
+    /// The ids of the records waiting here.
+    fn pending_ids(&self) -> Result<HashSet<String>> {
+        #[derive(Deserialize)]
+        struct Id {
+            client_event_id: String,
+        }
+        let inner = self.inner.lock().expect("outbox mutex");
+        let mut ids = HashSet::new();
+        for (&seg_id, _) in inner.segments.range(inner.ack.segment..) {
+            let path = segment_path(&inner.wal_dir, seg_id);
+            let mut file = match util::open_read_nofollow(&path) {
+                Ok(file) => file,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| format!("opening WAL segment {}", path.display()));
+                }
+            };
+            if seg_id == inner.ack.segment {
+                file.seek(SeekFrom::Start(inner.ack.offset))?;
+            }
+            for line in BufReader::new(file).lines() {
+                if let Ok(id) = serde_json::from_str::<Id>(&line?) {
+                    ids.insert(id.client_event_id);
+                }
+            }
+        }
+        Ok(ids)
     }
 
     /// Atomically advance `outbox.ack.json` past one or more uploaded records
@@ -593,9 +700,11 @@ impl Outbox {
                 && event.is_detection()
             {
                 migrated.push(WalRecord {
-                    client_event_id: client_event_id("legacy", 0, 0, idx as u64),
+                    client_event_id: client_event_id("legacy", 0, 0, idx as u64, line),
                     received_at: event.received_at,
                     raw: event.raw,
+                    policy: None,
+                    received_to: None,
                 });
             }
         }
@@ -695,7 +804,7 @@ impl Inner {
             };
 
             // Persist ack advancement BEFORE unlinking the evicted segment.
-            persist_ack(&self.ack_path, next_ack)?;
+            persist_ack(&self.ack_path, next_ack, self.received_to)?;
             self.ack = next_ack;
             self.dead_lettered_acks.retain(|&a| a > self.ack);
             self.segments.remove(&evict_id);
@@ -754,7 +863,7 @@ impl Inner {
             self.fail_ack_once = false;
             anyhow::bail!("injected outbox.ack.json persist failure");
         }
-        persist_ack(&self.ack_path, target)?;
+        persist_ack(&self.ack_path, target, self.received_to)?;
         self.ack = target;
         self.dead_lettered_acks.retain(|&a| a > self.ack);
         self.pending_records = self.pending_records.saturating_sub(acked_records);
@@ -851,6 +960,37 @@ fn parse_segment_id(file_name: &str) -> Option<u64> {
         .and_then(|digits| digits.parse::<u64>().ok())
 }
 
+/// The records waiting to be uploaded from the outbox under `buffer_dir` (and in the
+/// `outbox.ndjson` of a daemon from before segments), counted without opening it: opening
+/// repairs and migrates it, which is for the daemon that uploads from it.
+pub fn pending_records(buffer_dir: &Path) -> Result<usize> {
+    let wal_dir = buffer_dir.join("outbox");
+    let mut pending = 0;
+    if std::fs::symlink_metadata(&wal_dir).is_ok_and(|meta| meta.is_dir()) {
+        let (ack, _) = load_ack(&wal_dir.join("outbox.ack.json"))?;
+        for segment in list_segments(&wal_dir)? {
+            let start = match ack {
+                Some(ack) if segment < ack.segment => continue,
+                Some(ack) if segment == ack.segment => ack.offset,
+                _ => 0,
+            };
+            pending += count_unacked_from(&segment_path(&wal_dir, segment), start)?.0;
+        }
+    }
+    match util::read_to_string_nofollow(&buffer_dir.join("outbox.ndjson")) {
+        Ok(text) => {
+            pending += text
+                .lines()
+                .filter_map(|line| AgentEvent::parse_line(0, String::new(), line))
+                .filter(AgentEvent::is_detection)
+                .count();
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err).context("reading outbox.ndjson"),
+    }
+    Ok(pending)
+}
+
 fn list_segments(wal_dir: &Path) -> Result<Vec<u64>> {
     let mut ids = Vec::new();
     for entry in std::fs::read_dir(wal_dir)
@@ -867,25 +1007,127 @@ fn list_segments(wal_dir: &Path) -> Result<Vec<u64>> {
     Ok(ids)
 }
 
-fn load_ack(ack_path: &Path) -> Result<Option<OutboxAck>> {
+/// `outbox.ack.json`: the read checkpoint, and the newest receipt appended by then.
+#[derive(Serialize, Deserialize)]
+struct AckFile {
+    #[serde(flatten)]
+    ack: OutboxAck,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    received_to: Option<SpoolCursor>,
+}
+
+/// The checkpoint at `ack_path`, an error when it cannot be read or is damaged.
+fn read_ack(ack_path: &Path) -> Result<Option<AckFile>> {
     match util::read_to_string_nofollow(ack_path) {
-        Ok(text) => match serde_json::from_str::<OutboxAck>(&text) {
-            Ok(ack) => Ok(Some(ack)),
-            Err(err) => {
-                tracing::warn!(%err, path = %ack_path.display(), "ignoring corrupt outbox.ack.json");
-                Ok(None)
-            }
-        },
+        Ok(text) => serde_json::from_str(&text)
+            .map(Some)
+            .with_context(|| format!("reading {}", ack_path.display())),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err).with_context(|| format!("reading {}", ack_path.display())),
     }
 }
 
-fn persist_ack(ack_path: &Path, ack: OutboxAck) -> Result<()> {
-    let bytes = serde_json::to_vec(&ack).context("serializing outbox.ack.json")?;
+/// The checkpoint at `ack_path`, or none when it is damaged: the outbox then holds every record
+/// it has as waiting.
+fn load_ack(ack_path: &Path) -> Result<(Option<OutboxAck>, Option<SpoolCursor>)> {
+    match read_ack(ack_path) {
+        Ok(file) => Ok(file.map_or((None, None), |file| (Some(file.ack), file.received_to))),
+        Err(err) if err.downcast_ref::<serde_json::Error>().is_some() => {
+            tracing::warn!(err = format!("{err:#}"), "ignoring corrupt outbox.ack.json");
+            Ok((None, None))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn persist_ack(ack_path: &Path, ack: OutboxAck, received_to: Option<SpoolCursor>) -> Result<()> {
+    let bytes =
+        serde_json::to_vec(&AckFile { ack, received_to }).context("serializing outbox.ack.json")?;
     util::atomic_write_file(ack_path, &bytes, 0o600)
         .with_context(|| format!("persisting {}", ack_path.display()))?;
     Ok(())
+}
+
+/// The newest [`WalRecord::received_to`] in the outbox under `buffer_dir`, read without opening
+/// it (see [`receipts_waiting`]), or, once the segment holding it is acknowledged, in its
+/// checkpoint. An error when any of it cannot be read: nothing then tells where the spool was
+/// received to.
+pub fn newest_receipt(buffer_dir: &Path) -> Result<Option<SpoolCursor>> {
+    let wal_dir = buffer_dir.join("outbox");
+    match std::fs::symlink_metadata(&wal_dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => anyhow::bail!("{} is not a directory", wal_dir.display()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err).with_context(|| format!("inspecting {}", wal_dir.display())),
+    }
+    let checkpoint = read_ack(&wal_dir.join("outbox.ack.json"))?;
+    let waiting = receipts_waiting(
+        &wal_dir,
+        &list_segments(&wal_dir)?,
+        checkpoint.as_ref().map_or(
+            OutboxAck {
+                segment: 0,
+                offset: 0,
+            },
+            |file| file.ack,
+        ),
+    )?;
+    Ok(SpoolCursor::newer(
+        checkpoint.and_then(|file| file.received_to),
+        waiting,
+    ))
+}
+
+/// The newest receipt among the records waiting in `segments` of `wal_dir` from `ack` on, all
+/// segments read: a record counts only when it and every record before it there is complete
+/// (ends in a newline) and whole (parses), since a record after a torn or damaged one does not
+/// show its line was received. What is read is made durable first, so no receipt is trusted
+/// that a power loss can still take away.
+fn receipts_waiting(
+    wal_dir: &Path,
+    segments: &[u64],
+    ack: OutboxAck,
+) -> Result<Option<SpoolCursor>> {
+    #[derive(Deserialize)]
+    struct Record {
+        #[allow(dead_code)]
+        client_event_id: String,
+        #[serde(default)]
+        received_to: Option<SpoolCursor>,
+    }
+    let mut newest = None;
+    'segments: for &segment in segments.iter().filter(|&&segment| segment >= ack.segment) {
+        let path = segment_path(wal_dir, segment);
+        let mut file = match util::open_read_nofollow(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+            Err(err) => {
+                return Err(err).with_context(|| format!("opening WAL segment {}", path.display()));
+            }
+        };
+        file.sync_all()
+            .with_context(|| format!("syncing WAL segment {}", path.display()))?;
+        if segment == ack.segment {
+            file.seek(SeekFrom::Start(ack.offset))?;
+        }
+        let mut reader = BufReader::new(file);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            match line
+                .strip_suffix(b"\n")
+                .and_then(|line| serde_json::from_slice::<Record>(line).ok())
+            {
+                Some(record) => newest = SpoolCursor::newer(newest, record.received_to),
+                None => break 'segments,
+            }
+        }
+    }
+    util::sync_parent_dir(wal_dir).with_context(|| format!("syncing {}", wal_dir.display()))?;
+    Ok(newest)
 }
 
 /// Scan a segment file for complete lines. On the last segment, truncate any
@@ -1021,7 +1263,7 @@ mod tests {
 
     fn wal_record(seq: u64) -> WalRecord {
         WalRecord {
-            client_event_id: client_event_id("host-1", 10, 20, seq * 100),
+            client_event_id: client_event_id("host-1", 10, 20, seq * 100, ""),
             received_at: "2026-06-06T00:00:00Z".into(),
             raw: json!({
                 "hook": "sql",
@@ -1029,18 +1271,252 @@ mod tests {
                 "action": "block",
                 "seq": seq,
             }),
+            policy: None,
+            received_to: None,
+        }
+    }
+
+    /// The segment holding the newest receipt is acknowledged and unlinked (another record
+    /// rolled the WAL past it) before the tailer commits the cursor: the receipt is still read.
+    #[test]
+    fn a_receipt_outlives_the_segment_holding_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = OutboxOptions {
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+            segment_max_bytes: 1024 * 1024,
+            segment_max_records: 1,
+            deadletter_max_bytes: DEFAULT_DEADLETTER_MAX_BYTES,
+        };
+        let receipt = SpoolCursor {
+            dev: 1,
+            ino: 2,
+            offset: 300,
+            seq: 7,
+        };
+        let outbox = Outbox::open_with_options(dir.path(), opts).unwrap();
+        let received = WalRecord {
+            received_to: Some(receipt),
+            ..wal_record(1)
+        };
+        outbox.append_batch(&[received]).unwrap();
+        outbox.append_batch(&[wal_record(2)]).unwrap();
+        let items = outbox.peek_batch(10).unwrap();
+        let bytes = items.iter().map(|item| item.record_bytes).sum();
+        outbox
+            .advance_ack(items.last().unwrap().next_ack, items.len(), bytes)
+            .unwrap();
+        assert!(!segment_path(&dir.path().join("outbox"), 1).exists());
+
+        assert_eq!(newest_receipt(dir.path()).unwrap(), Some(receipt));
+        drop(outbox);
+        let reopened = Outbox::open_with_options(dir.path(), opts).unwrap();
+        reopened.append_batch(&[wal_record(3)]).unwrap();
+        let items = reopened.peek_batch(10).unwrap();
+        reopened
+            .advance_ack(items[0].next_ack, 1, items[0].record_bytes)
+            .unwrap();
+        assert_eq!(newest_receipt(dir.path()).unwrap(), Some(receipt));
+    }
+
+    fn received(seq: u64, receipt: u64) -> WalRecord {
+        WalRecord {
+            received_to: Some(SpoolCursor {
+                dev: 1,
+                ino: 2,
+                offset: 100 * receipt,
+                seq: receipt,
+            }),
+            ..wal_record(seq)
+        }
+    }
+
+    fn segments_of(records: usize) -> OutboxOptions {
+        OutboxOptions {
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+            segment_max_bytes: 1024 * 1024,
+            segment_max_records: records,
+            deadletter_max_bytes: DEFAULT_DEADLETTER_MAX_BYTES,
+        }
+    }
+
+    /// A receipt counts only on a record that is complete and follows only whole records: one cut
+    /// before its newline (a write torn by a crash, which opening the outbox truncates) or after a
+    /// damaged line does not show its line was received.
+    #[test]
+    fn only_a_complete_record_after_whole_ones_shows_its_line_was_received() {
+        type Damage = (&'static str, fn(&mut Vec<u8>));
+        let cases: [Damage; 2] = [
+            ("cut before its newline", |wal| {
+                wal.pop();
+            }),
+            ("after a damaged line", |wal| {
+                let last = wal[..wal.len() - 1]
+                    .iter()
+                    .rposition(|&b| b == b'\n')
+                    .unwrap();
+                wal.splice(last + 1..last + 1, b"{damaged\n".iter().copied());
+            }),
+        ];
+        for (case, damage) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let outbox =
+                Outbox::open_with_options(dir.path(), segments_of(DEFAULT_SEGMENT_MAX_RECORDS))
+                    .unwrap();
+            outbox
+                .append_batch(&[received(1, 1), received(2, 2)])
+                .unwrap();
+            drop(outbox);
+            let segment = segment_path(&dir.path().join("outbox"), 1);
+            let mut wal = std::fs::read(&segment).unwrap();
+            damage(&mut wal);
+            std::fs::write(&segment, &wal).unwrap();
+
+            let first = received(1, 1).received_to;
+            assert_eq!(newest_receipt(dir.path()).unwrap(), first, "{case}");
+            let reopened =
+                Outbox::open_with_options(dir.path(), segments_of(DEFAULT_SEGMENT_MAX_RECORDS))
+                    .unwrap();
+            assert_eq!(
+                reopened.inner.lock().unwrap().received_to,
+                first,
+                "{case}: opened"
+            );
+        }
+    }
+
+    /// The newest receipt is the highest numbered wherever it is: a batch appended again after
+    /// its cursor could not be committed puts a lower number in a later segment.
+    #[test]
+    fn the_newest_receipt_is_the_highest_numbered_in_any_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox = Outbox::open_with_options(dir.path(), segments_of(1)).unwrap();
+        outbox.append_batch(&[received(1, 12)]).unwrap();
+        outbox.append_batch(&[received(2, 11)]).unwrap();
+        assert_eq!(
+            newest_receipt(dir.path()).unwrap(),
+            received(1, 12).received_to
+        );
+    }
+
+    /// A damaged checkpoint may hold the only copy of the newest receipt: where the spool was
+    /// received to cannot be told, which is an error, while the outbox itself still opens.
+    #[test]
+    fn a_damaged_checkpoint_does_not_tell_where_the_spool_was_received_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let outbox =
+            Outbox::open_with_options(dir.path(), segments_of(DEFAULT_SEGMENT_MAX_RECORDS))
+                .unwrap();
+        outbox.append_batch(&[received(1, 1)]).unwrap();
+        drop(outbox);
+        std::fs::write(
+            dir.path().join("outbox").join("outbox.ack.json"),
+            b"{damaged",
+        )
+        .unwrap();
+        assert!(newest_receipt(dir.path()).is_err());
+        assert!(
+            Outbox::open_with_options(dir.path(), segments_of(DEFAULT_SEGMENT_MAX_RECORDS)).is_ok()
+        );
+    }
+
+    /// A batch spread over new segments fails, and its rollback is interrupted at each of its
+    /// steps: the outbox holds a prefix of what was appended, never a record without one before it.
+    #[test]
+    fn an_interrupted_rollback_leaves_a_prefix_of_the_batch() {
+        use crate::util::crash;
+        let appended = ["a", "b", "c", "d"];
+        for cut in 0..3 {
+            let dir = tempfile::tempdir().unwrap();
+            let outbox = Outbox::open_with_options(dir.path(), segments_of(1)).unwrap();
+            let record = |n: usize| WalRecord {
+                client_event_id: appended[n].into(),
+                ..wal_record(n as u64)
+            };
+            outbox.append_batch(&[record(0)]).unwrap();
+            outbox.inner.lock().unwrap().fail_append_after_records = Some(3);
+            crash::reset_count();
+            crash::allow_writes(Some(cut));
+            let failed = outbox.append_batch(&[record(1), record(2), record(3)]);
+            crash::allow_writes(None);
+            assert!(failed.is_err());
+            drop(outbox);
+
+            let reopened = Outbox::open_with_options(dir.path(), segments_of(1)).unwrap();
+            let held: Vec<String> = reopened
+                .peek_batch(10)
+                .unwrap()
+                .into_iter()
+                .map(|item| item.record.client_event_id)
+                .collect();
+            assert_eq!(
+                held,
+                appended[..4 - cut],
+                "interrupted after {cut} removals"
+            );
         }
     }
 
     #[test]
     fn client_event_id_is_deterministic_with_evt_prefix() {
-        let id1 = client_event_id("web-01", 7, 42, 1024);
-        let id2 = client_event_id("web-01", 7, 42, 1024);
-        let id3 = client_event_id("web-01", 7, 42, 2048);
+        let id1 = client_event_id("web-01", 7, 42, 1024, "line");
+        let id2 = client_event_id("web-01", 7, 42, 1024, "line");
+        let id3 = client_event_id("web-01", 7, 42, 2048, "line");
+        let id4 = client_event_id("web-01", 7, 42, 1024, "another line");
         assert_eq!(id1, id2);
         assert_ne!(id1, id3);
+        assert_ne!(id1, id4);
         assert!(id1.starts_with("evt_"));
         assert_eq!(id1.len(), 28, "evt_ + 24 hex chars: {id1}");
+    }
+
+    #[test]
+    fn a_record_keeps_the_policy_it_was_received_under_and_an_older_record_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = BufferConfig {
+            dir: dir.path().to_path_buf(),
+            max_pending: 100,
+            max_pending_bytes: 1024 * 1024,
+        };
+        let under_a = WalRecord {
+            policy: Some(PolicyRef {
+                id: Some("pol_a".into()),
+                version: 4,
+            }),
+            ..wal_record(1)
+        };
+        {
+            let ob = Outbox::open(&cfg).unwrap();
+            ob.append_batch(&[under_a.clone(), wal_record(2)]).unwrap();
+        }
+        // A record written before the daemon kept the policy: no such member on the line.
+        let segment = std::fs::read_dir(dir.path().join("outbox"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "ndjson"))
+            .unwrap();
+        let mut lines: Vec<String> = std::fs::read_to_string(&segment)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert!(lines[0].contains("\"policy\""), "{}", lines[0]);
+        assert!(!lines[1].contains("policy"), "{}", lines[1]);
+        lines.push(
+            json!({ "client_event_id": "evt_legacy", "received_at": "2026-06-06T00:00:00Z", "raw": {"seq": 3} })
+                .to_string(),
+        );
+        std::fs::write(&segment, lines.join("\n") + "\n").unwrap();
+
+        let ob = Outbox::open(&cfg).unwrap();
+        let read: Vec<_> = ob
+            .peek_batch(10)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.record.policy)
+            .collect();
+        assert_eq!(read, vec![under_a.policy, None, None]);
     }
 
     #[test]

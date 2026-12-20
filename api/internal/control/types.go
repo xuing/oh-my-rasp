@@ -1,9 +1,13 @@
 package control
 
 import (
+	"cmp"
+	"encoding/json"
+	"slices"
+	"time"
+
 	"github.com/ohmyrasp/control-plane/internal/declarative"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
-	"time"
 )
 
 type Role string
@@ -16,10 +20,8 @@ const (
 )
 
 type Organization struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	PolicyID      string `json:"policy_id,omitempty"`
-	PolicyVersion int    `json:"policy_version,omitempty"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type User struct {
@@ -32,6 +34,25 @@ type User struct {
 	CreatedAt             time.Time     `json:"created_at"`
 	UpdatedAt             time.Time     `json:"updated_at"`
 	DisabledAt            *time.Time    `json:"disabled_at,omitempty"`
+	LastLoginAt           *time.Time    `json:"last_login_at,omitempty"`
+}
+
+// EntitlementScope is the set of applications the user may see; nil is every
+// application. Administrators always see every application.
+func (u User) EntitlementScope() tenancy.Scope {
+	if slices.Contains(u.Roles, RoleAdmin) {
+		return nil
+	}
+	return u.AllowedApplicationIDs
+}
+
+// EventManagerRoles are the roles that may move events to the recycle bin,
+// restore them and purge them (events:manage).
+var EventManagerRoles = []Role{RoleAdmin, RoleSecurityEngineer}
+
+// CanManageEvents reports whether the user holds a role in EventManagerRoles.
+func (u User) CanManageEvents() bool {
+	return slices.ContainsFunc(u.Roles, func(role Role) bool { return slices.Contains(EventManagerRoles, role) })
 }
 
 type UserQuery struct {
@@ -46,15 +67,19 @@ type Session struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// Application is an application and, on reads, its environments and fleet
+// counts. Secret holds the plaintext only in the answer to the request that
+// minted it; the memory store also keeps it, to authenticate agents.
 type Application struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Description    string    `json:"description"`
-	Secret         string    `json:"secret,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	PolicyID       string    `json:"policy_id,omitempty"`
-	PolicyVersion  int       `json:"policy_version,omitempty"`
-	EnvironmentIDs []string  `json:"environment_ids"`
+	ID            string        `json:"id"`
+	Name          string        `json:"name"`
+	Description   string        `json:"description"`
+	Secret        string        `json:"secret,omitempty"`
+	SecretPreview string        `json:"secret_preview,omitempty"`
+	SecretVersion int64         `json:"secret_version"`
+	CreatedAt     time.Time     `json:"created_at"`
+	Environments  []Environment `json:"environments"`
+	Fleet         FleetCounts   `json:"fleet"`
 }
 
 type Environment struct {
@@ -63,8 +88,6 @@ type Environment struct {
 	Name          string    `json:"name"`
 	Kind          string    `json:"kind"`
 	CreatedAt     time.Time `json:"created_at"`
-	PolicyID      string    `json:"policy_id,omitempty"`
-	PolicyVersion int       `json:"policy_version,omitempty"`
 }
 
 type AgentRuntimeState struct {
@@ -79,6 +102,27 @@ type AgentRuntimeState struct {
 	JavaVersion            string `json:"java_version,omitempty"`
 	DaemonVersion          string `json:"daemon_version,omitempty"`
 }
+
+// Normalized is the state as stored: nil when it reports nothing, so an empty
+// object and no report are the same state in every store.
+func (s *AgentRuntimeState) Normalized() *AgentRuntimeState {
+	if encoded, err := json.Marshal(s); s == nil || err != nil || string(encoded) == "{}" {
+		return nil
+	}
+	return s.Clone()
+}
+
+// ParseRuntimeState reads a stored runtime state; what is not a state is none.
+func ParseRuntimeState(encoded string) *AgentRuntimeState {
+	var state AgentRuntimeState
+	if err := json.Unmarshal([]byte(encoded), &state); err != nil {
+		return nil
+	}
+	return state.Normalized()
+}
+
+// DefaultAgentRuntime is the runtime of an agent that registers without one.
+const DefaultAgentRuntime = "java"
 
 func (s *AgentRuntimeState) Clone() *AgentRuntimeState {
 	if s == nil {
@@ -100,6 +144,8 @@ func (s *AgentRuntimeState) Clone() *AgentRuntimeState {
 	return &cp
 }
 
+// Agent is an agent as stored. Status is what the daemon last reported;
+// Effective is what its assignments make it run, nil for nothing.
 type Agent struct {
 	ID            string             `json:"id"`
 	ApplicationID string             `json:"application_id"`
@@ -110,16 +156,10 @@ type Agent struct {
 	Version       string             `json:"version"`
 	Status        string             `json:"status"`
 	LastSeenAt    time.Time          `json:"last_seen_at"`
-	PolicyID      string             `json:"policy_id,omitempty"`
-	PolicyVersion int                `json:"policy_version,omitempty"`
+	RegisteredAt  time.Time          `json:"registered_at"`
 	IgnoredAt     time.Time          `json:"ignored_at,omitempty"`
 	RuntimeState  *AgentRuntimeState `json:"runtime_state,omitempty"`
-}
-
-type AgentQuery struct {
-	tenancy.Scope `json:"-"`
-	ApplicationID string `json:"application_id,omitempty"`
-	EnvironmentID string `json:"environment_id,omitempty"`
+	Effective     *EffectivePolicy   `json:"-"`
 }
 
 type AgentBatchOperationReport struct {
@@ -140,33 +180,6 @@ type Rule struct {
 	Expression     string                  `json:"expression"`
 	Tags           []string                `json:"tags"`
 	Description    string                  `json:"description"`
-}
-
-type PolicySet struct {
-	ApplicationID string          `json:"application_id,omitempty"`
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Description   string          `json:"description"`
-	CreatedAt     time.Time       `json:"created_at"`
-	Active        *PolicyVersion  `json:"active,omitempty"`
-	Versions      []PolicyVersion `json:"versions"`
-}
-
-type PolicyVersion struct {
-	Version       int                `json:"version"`
-	Status        string             `json:"status"`
-	Rules         []Rule             `json:"rules"`
-	CanaryPercent int                `json:"canary_percent"`
-	CreatedAt     time.Time          `json:"created_at"`
-	PublishedAt   time.Time          `json:"published_at,omitempty"`
-	Config        *ApplicationConfig `json:"config,omitempty"`
-}
-
-type PolicyRollout struct {
-	Version       int    `json:"version"`
-	CanaryPercent int    `json:"canary_percent"`
-	ApplicationID string `json:"application_id,omitempty"`
-	EnvironmentID string `json:"environment_id,omitempty"`
 }
 
 type PolicyAlgorithm struct {
@@ -192,44 +205,60 @@ type SecurityEvent struct {
 	Message       string         `json:"message"`
 	OccurredAt    time.Time      `json:"occurred_at"`
 	Attributes    map[string]any `json:"attributes,omitempty"`
-	DeletedAt     *time.Time     `json:"deleted_at,omitempty"`
-	DeletedBy     string         `json:"deleted_by,omitempty"`
+	// ReportedSeverity is the severity exactly as the agent reported it. Only
+	// the ingest edge sets it, which keeps it apart from attributes, which a
+	// producer controls; empty on events stored before it was kept, which
+	// read as their Severity.
+	ReportedSeverity string        `json:"-"`
+	DeletedAt        *time.Time    `json:"deleted_at,omitempty"`
+	DeletedBy        *EventDeleter `json:"-"`
+	// PurgedAt marks a purged event, kept as a tombstone so a replayed batch
+	// cannot recreate it. Stores never return purged events.
+	PurgedAt *time.Time `json:"-"`
+	// Agent is filled by browsing reads; nil when the agent no longer exists.
+	Agent *EventAgent `json:"-"`
+}
+
+// ProjectedEvent is one accepted copy of an event as analytics holds it. The
+// generation identifies the copy: it is assigned once, when the event is
+// accepted, and a replay accepted later is a new generation.
+type ProjectedEvent struct {
+	SecurityEvent
+	Generation int64
+}
+
+// EventRetraction withdraws one generation of a purged event from analytics.
+// It holds the analytics key of the copy, which a purge never clears.
+type EventRetraction struct {
+	Generation    int64
+	ID            string
+	Type          string
+	ApplicationID string
+	EnvironmentID string
+	OccurredAt    time.Time
+}
+
+// EventAnalyticsBacklog is the analytics work a store still owes: events not
+// projected yet, purged events whose retraction analytics has not
+// acknowledged, and of each the rows quarantined after their writes failed
+// alone again and again.
+type EventAnalyticsBacklog struct {
+	Unprojected            int
+	QuarantinedProjections int
+	OutstandingRetractions int
+	QuarantinedRetractions int
 }
 
 const DefaultAgentOfflineTTL = 90 * time.Second
 
-type SecurityEventQuery struct {
-	tenancy.Scope    `json:"-"`
-	ID               string    `json:"-"`
-	Type             string    `json:"type,omitempty"`
-	ApplicationID    string    `json:"application_id,omitempty"`
-	EnvironmentID    string    `json:"environment_id,omitempty"`
-	AgentID          string    `json:"agent_id,omitempty"`
-	PolicyID         string    `json:"policy_id,omitempty"`
-	Severity         string    `json:"severity,omitempty"`
-	Hook             string    `json:"hook,omitempty"`
-	OccurredAfter    time.Time `json:"occurred_after,omitempty"`
-	OccurredBefore   time.Time `json:"occurred_before,omitempty"`
-	Limit            int       `json:"limit,omitempty"`
-	DeletedOnly      bool      `json:"deleted_only,omitempty"`
-	IncludeDeleted   bool      `json:"include_deleted,omitempty"`
-	ExcludeIDs       []string  `json:"-"`
-	CursorOccurredAt time.Time `json:"-"`
-	CursorID         string    `json:"-"`
-}
-
-type EventRecycleBinRequest struct {
-	IDs []string `json:"ids"`
-}
-
-type EventRecycleBinReport struct {
-	IDs   []string `json:"ids"`
-	Count int      `json:"count"`
-}
-
+// Dependency is a package an application reported, observed in one
+// environment (empty when the report could not be attributed to one).
+// MaxSeverity and KnownExploited are computed from every vulnerability, which
+// are held highest severity first.
 type Dependency struct {
 	ID              string                    `json:"id"`
 	ApplicationID   string                    `json:"application_id"`
+	EnvironmentID   string                    `json:"environment_id,omitempty"`
 	AgentID         string                    `json:"agent_id"`
 	Name            string                    `json:"name"`
 	Version         string                    `json:"version"`
@@ -237,6 +266,8 @@ type Dependency struct {
 	PackagePath     string                    `json:"package_path,omitempty"`
 	Licenses        []string                  `json:"licenses,omitempty"`
 	Vulnerabilities []DependencyVulnerability `json:"vulnerabilities,omitempty"`
+	MaxSeverity     string                    `json:"max_severity,omitempty"`
+	KnownExploited  bool                      `json:"known_exploited,omitempty"`
 	ObservedAt      time.Time                 `json:"observed_at"`
 }
 
@@ -248,31 +279,53 @@ type DependencyVulnerability struct {
 	FixedVersion   string  `json:"fixed_version,omitempty"`
 }
 
+// DependencyQuery is the one filter set list, summary and export share. The
+// caller's applications come from the context (tenancy.FromContext).
 type DependencyQuery struct {
-	tenancy.Scope         `json:"-"`
-	ApplicationID         string    `json:"application_id,omitempty"`
-	AgentID               string    `json:"agent_id,omitempty"`
-	Name                  string    `json:"name,omitempty"`
-	Ecosystem             string    `json:"ecosystem,omitempty"`
-	VulnerabilitySeverity string    `json:"vulnerability_severity,omitempty"`
-	ObservedAfter         time.Time `json:"observed_after,omitempty"`
-	ObservedBefore        time.Time `json:"observed_before,omitempty"`
-	Limit                 int       `json:"limit,omitempty"`
+	ApplicationID string
+	EnvironmentID string
+	// Q matches the package name, ignoring case.
+	Q         string
+	Ecosystem string
+	// MinSeverity keeps dependencies whose worst vulnerability is at least
+	// this severe.
+	MinSeverity    string
+	Vulnerable     *bool
+	KnownExploited *bool
+	// Limit and Offset page a list; summary and export ignore them.
+	Limit  int
+	Offset int
+}
+
+type DependencyPage struct {
+	Items []Dependency
+	Total int
 }
 
 type DependencySummary struct {
-	DependencyCount           int            `json:"dependency_count"`
-	VulnerableDependencyCount int            `json:"vulnerable_dependency_count"`
-	KnownExploitedCount       int            `json:"known_exploited_count"`
-	DependenciesByEcosystem   map[string]int `json:"dependencies_by_ecosystem"`
-	VulnerabilitiesBySeverity map[string]int `json:"vulnerabilities_by_severity"`
+	DependencyCount     int
+	VulnerableCount     int
+	KnownExploitedCount int
+	// BySeverity counts vulnerable dependencies by their worst severity; it
+	// always holds critical, high, medium, low and unknown.
+	BySeverity map[string]int
+	// ByEcosystem is ordered by count, then name.
+	ByEcosystem []DependencyEcosystemCount
+}
+
+type DependencyEcosystemCount struct {
+	Ecosystem string
+	Count     int
 }
 
 type BaselineFinding struct {
-	ID            string         `json:"id"`
-	ApplicationID string         `json:"application_id"`
-	EnvironmentID string         `json:"environment_id"`
-	AgentID       string         `json:"agent_id"`
+	ID            string `json:"id"`
+	ApplicationID string `json:"application_id"`
+	EnvironmentID string `json:"environment_id"`
+	AgentID       string `json:"agent_id"`
+	// AgentHostname and AgentAlias are filled when findings are listed.
+	AgentHostname string         `json:"-"`
+	AgentAlias    string         `json:"-"`
 	CheckID       string         `json:"check_id"`
 	Title         string         `json:"title"`
 	Category      string         `json:"category"`
@@ -284,54 +337,28 @@ type BaselineFinding struct {
 	ObservedAt    time.Time      `json:"observed_at"`
 }
 
+// AgentDisplayName is how people name the reporting agent: its alias, else
+// its hostname, else its id.
+func (f BaselineFinding) AgentDisplayName() string {
+	return cmp.Or(f.AgentAlias, f.AgentHostname, f.AgentID)
+}
+
+// BaselineFindingQuery filters findings; the caller's applications come from
+// the context (tenancy.FromContext).
 type BaselineFindingQuery struct {
-	tenancy.Scope  `json:"-"`
-	ApplicationID  string    `json:"application_id,omitempty"`
-	EnvironmentID  string    `json:"environment_id,omitempty"`
-	AgentID        string    `json:"agent_id,omitempty"`
-	Severity       string    `json:"severity,omitempty"`
-	Status         string    `json:"status,omitempty"`
-	Category       string    `json:"category,omitempty"`
-	ObservedAfter  time.Time `json:"observed_after,omitempty"`
-	ObservedBefore time.Time `json:"observed_before,omitempty"`
-	Limit          int       `json:"limit,omitempty"`
+	ApplicationID string
+	EnvironmentID string
+	Severity      string
+	Status        string
+	// Q matches the title, check id or resource, ignoring case.
+	Q      string
+	Limit  int
+	Offset int
 }
 
-type AuditLog struct {
-	ID        string         `json:"id"`
-	ActorID   string         `json:"actor_id"`
-	Action    string         `json:"action"`
-	Resource  string         `json:"resource"`
-	Details   map[string]any `json:"details,omitempty"`
-	CreatedAt time.Time      `json:"created_at"`
-}
-
-type SystemSetting struct {
-	Key       string         `json:"key"`
-	Value     map[string]any `json:"value"`
-	UpdatedBy string         `json:"updated_by,omitempty"`
-	UpdatedAt time.Time      `json:"updated_at"`
-}
-
-type ApplicationSetting struct {
-	ApplicationID string         `json:"application_id"`
-	EnvironmentID string         `json:"environment_id,omitempty"`
-	Key           string         `json:"key"`
-	Value         map[string]any `json:"value"`
-	// Inherited names the members of Value an environment's setting takes from the application's
-	// instead of its own row. It is read-only metadata for the console: it is never stored, and
-	// ApplicationConfig (what the hosts download) carries Value alone.
-	Inherited []string  `json:"inherited,omitempty"`
-	UpdatedBy string    `json:"updated_by,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-type ApplicationConfig struct {
-	Allowlist                     map[string]any `json:"allowlist"`
-	Hardening                     map[string]any `json:"hardening"`
-	DecisionModel                 map[string]any `json:"decision_model,omitempty"`
-	AlertDelivery                 map[string]any `json:"alert_delivery"`
-	DependencyVulnerabilityPolicy map[string]any `json:"dependency_vulnerability_policy"`
+type BaselineFindingPage struct {
+	Items []BaselineFinding
+	Total int
 }
 
 type MaintenanceCleanupRequest struct {
@@ -364,6 +391,35 @@ type AlertRule struct {
 	Target        string    `json:"target"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+	// LastDelivery is the newest delivery the rule queued; lists and single
+	// reads fill it, writes do not.
+	LastDelivery *AlertRuleLastDelivery `json:"last_delivery,omitempty"`
+	DeletedAt    *time.Time             `json:"-"`
+	// Activation goes up by one whenever the rule stops being active (it is
+	// disabled or deleted). A delivery may be sent only while the rule is in
+	// the activation that queued it.
+	Activation int64 `json:"-"`
+	// LegacyCondition marks a rule whose condition an earlier version stored:
+	// the text reads as legacy text, whatever it starts with. Only such a rule
+	// has it; this version's writes clear it.
+	LegacyCondition bool `json:"-"`
+}
+
+type AlertRuleLastDelivery struct {
+	Status string    `json:"status"`
+	At     time.Time `json:"at"`
+}
+
+// AlertRulePatch changes the members that are set; nil members stay as
+// stored. Condition is the stored text, from CompileAlertConditions.
+type AlertRulePatch struct {
+	Name        *string
+	Description *string
+	Enabled     *bool
+	EventType   *string
+	Severity    *string
+	Condition   *string
+	Target      *string
 }
 
 type AlertRuleQuery struct {
@@ -388,42 +444,36 @@ type AlertDelivery struct {
 	ClaimedBy     string     `json:"-"`
 	LeaseUntil    *time.Time `json:"-"`
 	NextAttemptAt *time.Time `json:"-"`
+	// DispatchingAt is when the claiming worker began the send; a delivery in
+	// flight under a live lease can no longer be cancelled.
+	DispatchingAt *time.Time `json:"-"`
+	// RuleApplicationID is the application of the rule that queued the
+	// delivery, as it was then: "" for an organization-wide rule, and for a
+	// delivery recorded before owners were kept, which counts as one.
+	RuleApplicationID string `json:"-"`
+	// RuleActivation is the rule's activation when it queued the delivery.
+	RuleActivation int64 `json:"-"`
+	// LastErrorSanitized is set when the delivery worker of this version
+	// worded LastError, naming the target by scheme and host only. An error
+	// recorded by an earlier version, unset here, can hold the whole URL.
+	LastErrorSanitized bool `json:"-"`
 }
 
+// AlertDeliveryQuery lists deliveries newest first. After, when set, resumes
+// after the delivery at that position; Limit 0 returns everything.
 type AlertDeliveryQuery struct {
 	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
+	RuleID        string `json:"rule_id,omitempty"`
+	Status        string `json:"status,omitempty"`
+	After         *AlertDeliveryPosition
+	Limit         int
 }
 
-type Overview struct {
-	ApplicationCount   int            `json:"application_count"`
-	AgentCount         int            `json:"agent_count"`
-	OnlineAgents       int            `json:"online_agents"`
-	EventCount         int            `json:"event_count"`
-	EventsByType       map[string]int `json:"events_by_type"`
-	EventsBySeverity   map[string]int `json:"events_by_severity"`
-	AttackTrend        []TrendPoint   `json:"attack_trend"`
-	AttacksByHook      map[string]int `json:"attacks_by_hook"`
-	AttacksByAlgorithm map[string]int `json:"attacks_by_algorithm"`
-	AttacksByUserAgent map[string]int `json:"attacks_by_user_agent"`
-	CrashCount         int            `json:"crash_count"`
-}
-
-type OverviewQuery struct {
-	tenancy.Scope `json:"-"`
-	ApplicationID string `json:"application_id,omitempty"`
-	EnvironmentID string `json:"environment_id,omitempty"`
-}
-
-type EventOverview struct {
-	EventCount       int            `json:"event_count"`
-	EventsByType     map[string]int `json:"events_by_type"`
-	EventsBySeverity map[string]int `json:"events_by_severity"`
-}
-
-type TrendPoint struct {
-	BucketStart time.Time `json:"bucket_start"`
-	Count       int       `json:"count"`
+// AlertDeliveryPosition is where a page of deliveries ended.
+type AlertDeliveryPosition struct {
+	CreatedAt time.Time
+	ID        string
 }
 
 type RateLimitDecision struct {
@@ -431,20 +481,6 @@ type RateLimitDecision struct {
 	Limit      int64         `json:"limit"`
 	Remaining  int64         `json:"remaining"`
 	RetryAfter time.Duration `json:"retry_after"`
-}
-
-type ObservabilityQuery struct {
-	tenancy.Scope `json:"-"`
-	ApplicationID string `json:"application_id,omitempty"`
-	PolicyID      string `json:"policy_id,omitempty"`
-}
-
-type ObservabilityReport struct {
-	RuleOverhead           []RuleOverhead      `json:"rule_overhead"`
-	HookLatency            []HookLatency       `json:"hook_latency"`
-	AgentOverhead          []AgentOverhead     `json:"agent_overhead"`
-	PolicyPerformance      []PolicyPerformance `json:"policy_performance"`
-	MaxAgentCPUOverheadPCT *float64            `json:"-"`
 }
 
 type EventBatchIngestResult struct {
@@ -464,50 +500,6 @@ type RuleOverheadSample struct {
 	Blocked       uint64    `json:"blocked"`
 	TotalNS       uint64    `json:"total_ns"`
 	MaxNS         uint64    `json:"max_ns"`
-}
-
-type RuleOverhead struct {
-	PolicyID         string  `json:"policy_id"`
-	PolicyVersion    int     `json:"policy_version"`
-	RuleID           string  `json:"rule_id"`
-	Hook             string  `json:"hook"`
-	Executions       int     `json:"executions"`
-	Blocked          int     `json:"blocked"`
-	AverageLatencyUS float64 `json:"average_latency_us"`
-	P95LatencyUS     int     `json:"p95_latency_us"`
-	MaxLatencyUS     int     `json:"max_latency_us"`
-}
-
-type HookLatency struct {
-	Hook             string  `json:"hook"`
-	Calls            int     `json:"calls"`
-	AverageLatencyUS float64 `json:"average_latency_us"`
-	P50LatencyUS     int     `json:"p50_latency_us"`
-	P95LatencyUS     int     `json:"p95_latency_us"`
-	MaxLatencyUS     int     `json:"max_latency_us"`
-}
-
-type AgentOverhead struct {
-	AgentID             string  `json:"agent_id"`
-	Samples             int     `json:"samples"`
-	CPUOverheadPCT      float64 `json:"cpu_overhead_pct"`
-	MemoryOverheadBytes int64   `json:"memory_overhead_bytes"`
-	HookLatencyP95US    int     `json:"hook_latency_p95_us"`
-	RuleEvalP95US       int     `json:"rule_eval_p95_us"`
-}
-
-type PolicyPerformance struct {
-	PolicyID         string  `json:"policy_id"`
-	PolicyVersion    int     `json:"policy_version"`
-	Samples          int     `json:"samples"`
-	CPUOverheadPCT   float64 `json:"cpu_overhead_pct"`
-	HookLatencyP95US int     `json:"hook_latency_p95_us"`
-	RuleEvalP95US    int     `json:"rule_eval_p95_us"`
-}
-
-type RuleValidation struct {
-	Valid  bool     `json:"valid"`
-	Errors []string `json:"errors"`
 }
 
 type RuleTestResult struct {

@@ -3,6 +3,7 @@ package declarative
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -30,42 +31,43 @@ func IsField(field string) bool {
 	return false
 }
 
-// ValidatePredicate validates operator & value compatibility for a declarative field.
+// ValidatePredicate validates operator & value compatibility for a declarative field. A
+// failure is a Problem located at the predicate's "field", "op" or "value" member.
 func ValidatePredicate(field, operator, value string) error {
 	f := strings.ToLower(strings.TrimSpace(field))
 	op := strings.ToLower(strings.TrimSpace(operator))
 	if !IsField(f) {
-		return fmt.Errorf("field %q is not supported", field)
+		return Problem{Member: "field", Kind: Unsupported, Reason: fmt.Sprintf("%q is not a supported field", field)}
 	}
 	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("value is required for field %q", field)
+		return Problem{Member: "value", Kind: Missing, Reason: "is required"}
 	}
 	switch op {
 	case "==", "!=", "equals", "not_equals", "not_contains", "contains", "starts_with", "ends_with", "matches", "prefix":
 	default:
-		return fmt.Errorf("operator %q is not supported", operator)
+		return Problem{Member: "op", Kind: Unsupported, Reason: fmt.Sprintf("%q is not a supported operator", operator)}
 	}
 	if f == "request.correlated" {
 		v := strings.ToLower(strings.TrimSpace(value))
 		if v != "true" && v != "false" {
-			return fmt.Errorf("request.correlated requires true or false")
+			return Problem{Member: "value", Kind: Unsupported, Reason: "must be true or false for request.correlated"}
 		}
 		if op != "==" && op != "!=" && op != "equals" && op != "not_equals" {
-			return fmt.Errorf("operator %q is not supported for request.correlated", operator)
+			return Problem{Member: "op", Kind: NotAllowed, Reason: fmt.Sprintf("%q is not allowed for request.correlated", operator)}
 		}
 		return nil
 	}
 	if f == "stack" || f == "stacktrace" {
 		if op != "contains" && op != "prefix" && op != "starts_with" {
-			return fmt.Errorf("operator %q is not supported for stack", operator)
+			return Problem{Member: "op", Kind: NotAllowed, Reason: fmt.Sprintf("%q is not allowed for stack", operator)}
 		}
 	}
 	if op == "matches" || f == "arg.matches" {
 		if len(value) > MaxRegexLen {
-			return fmt.Errorf("regex exceeds maximum length of %d", MaxRegexLen)
+			return Problem{Member: "value", Kind: TooLong, Reason: fmt.Sprintf("must be a regular expression of at most %d bytes", MaxRegexLen)}
 		}
 		if _, err := regexp.Compile(value); err != nil {
-			return fmt.Errorf("regex is invalid: %v", err)
+			return Problem{Member: "value", Kind: Unsupported, Reason: "is not a valid regular expression"}
 		}
 	}
 	return nil
@@ -133,6 +135,43 @@ func MatchAttributes(field, operator, value string, regex *regexp.Regexp, messag
 	}
 }
 
+// inputAttributes is the field catalog rules evaluate: each field with a fixed
+// source and the event attributes that carry its value, in the order a rule
+// reads them. Headers and parameters are read by the name the rule gives, so
+// they have no entry.
+var inputAttributes = map[string][]string{
+	"arg":                {"arg", "payload", "command", "query", "path", "url", "expression", "class", "input_value"},
+	"stack":              {"stack", "stack_trace", "stacktrace", "frames"},
+	"request.uri":        {"request.uri", "uri", "request_uri", "path"},
+	"request.method":     {"request.method", "method", "request_method"},
+	"request.query":      {"request.query", "query", "request_query"},
+	"request.correlated": {"request.correlated", "requestControlled", "request_correlated"},
+}
+
+var fieldAliases = map[string]string{
+	"argument": "arg", "payload": "arg", "stacktrace": "stack", "uri": "request.uri", "method": "request.method", "query": "request.query",
+}
+
+// DetailPrefix names a detection's details, the inputs its hook's detector
+// reported: the daemon flattens the agent's details map into detail.<key>
+// attributes, and agent rules read each one by that name.
+const DetailPrefix = "detail."
+
+// IsInputAttribute reports an event attribute that holds a detector input as
+// rules see it: a detail the hook's detector reported, or an attribute the
+// catalog reads for a field.
+func IsInputAttribute(key string) bool {
+	if strings.HasPrefix(key, DetailPrefix) && len(key) > len(DetailPrefix) {
+		return true
+	}
+	for _, keys := range inputAttributes {
+		if slices.Contains(keys, key) {
+			return true
+		}
+	}
+	return false
+}
+
 func extractValues(field, message string, attrs map[string]any) []string {
 	var out []string
 	addAttr := func(keys ...string) {
@@ -154,22 +193,17 @@ func extractValues(field, message string, attrs map[string]any) []string {
 			}
 		}
 	}
-	switch {
-	case field == "arg" || field == "argument" || field == "payload":
-		addAttr("arg", "payload", "command", "query", "path", "url", "expression", "class", "input_value")
-		if len(out) == 0 && message != "" {
+	if alias, ok := fieldAliases[field]; ok {
+		field = alias
+	}
+	if keys, ok := inputAttributes[field]; ok {
+		addAttr(keys...)
+		if field == "arg" && len(out) == 0 && message != "" {
 			out = append(out, message)
 		}
-	case field == "stack" || field == "stacktrace":
-		addAttr("stack", "stack_trace", "stacktrace", "frames")
-	case field == "request.uri" || field == "uri":
-		addAttr("request.uri", "uri", "request_uri", "path")
-	case field == "request.method" || field == "method":
-		addAttr("request.method", "method", "request_method")
-	case field == "request.query" || field == "query":
-		addAttr("request.query", "query", "request_query")
-	case field == "request.correlated":
-		addAttr("request.correlated", "requestControlled", "request_correlated")
+		return out
+	}
+	switch {
 	case strings.HasPrefix(field, "request.header."):
 		name := strings.TrimPrefix(field, "request.header.")
 		addAttr(field, "header."+name, name)

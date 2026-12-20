@@ -993,7 +993,7 @@ export const zEventSeverity = z.enum([
 ]);
 
 /**
- * From the agent's action: block→blocked, log→logged, anything else or missing→unknown.
+ * From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way.
  */
 export const zEventAction = z.enum([
     'blocked',

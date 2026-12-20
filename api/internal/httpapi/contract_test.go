@@ -1,0 +1,405 @@
+package httpapi
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/ohmyrasp/control-plane/internal/control"
+)
+
+// validateRequest checks request schemas with the schema engine of OpenAPI
+// 3.0 documents, which knows no keyword only JSON Schema 2020-12 adds and
+// reads no "null" in a list of types. A request schema that used one would
+// be checked as if it did not, so none may.
+func TestRequestSchemasNeedNoJSONSchema2020(t *testing.T) {
+	only2020 := []string{"const", "prefixItems", "contains", "minContains", "maxContains", "patternProperties", "dependentSchemas", "propertyNames",
+		"unevaluatedItems", "unevaluatedProperties", "if", "then", "else", "dependentRequired", "$defs", "$dynamicRef", "$dynamicAnchor", "contentSchema"}
+	seen := map[*openapi3.Schema]bool{}
+	var visit func(where string, schema *openapi3.Schema)
+	visit = func(where string, schema *openapi3.Schema) {
+		if schema == nil || seen[schema] {
+			return
+		}
+		seen[schema] = true
+		encoded, err := json.Marshal(schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keywords map[string]any
+		if err := json.Unmarshal(encoded, &keywords); err != nil {
+			t.Fatal(err)
+		}
+		for _, keyword := range only2020 {
+			if _, used := keywords[keyword]; used {
+				t.Errorf("%s uses %s", where, keyword)
+			}
+		}
+		if schema.Type.Includes(openapi3.TypeNull) {
+			t.Errorf("%s lists null among its types", where)
+		}
+		children := slices.Concat(schema.AllOf, schema.AnyOf, schema.OneOf, []*openapi3.SchemaRef{schema.Not, schema.Items, schema.AdditionalProperties.Schema})
+		for _, name := range slices.Sorted(maps.Keys(schema.Properties)) {
+			children = append(children, schema.Properties[name])
+		}
+		for _, child := range children {
+			if child != nil {
+				visit(where, child.Value)
+			}
+		}
+	}
+	for pattern, item := range spec.Paths.Map() {
+		for method := range item.Operations() {
+			contract, err := contractFor(method, pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, parameter := range contract.parameters {
+				visit(method+" "+pattern+" "+parameter.Value.Name, parameter.Value.Schema.Value)
+			}
+			visit(method+" "+pattern+" body", contract.body)
+		}
+	}
+}
+
+// Every console and public operation has a contract the edge reads, and the
+// smallest request that contract allows passes the edge, the generated
+// binder and authorization, and reaches the operation's handler once, so no
+// request the contract allows is refused.
+func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
+	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	token := client.login(t)
+	dispatched.take("Login")
+	// An environment's scope is found from the environment, so its
+	// operations name one that exists; every other id may name none.
+	existing := map[string]string{"appID": "app_default", "envID": "env_default"}
+	var routes []routeContract
+	for pattern, item := range spec.Paths.Map() {
+		for method := range item.Operations() {
+			contract, err := contractFor(method, pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if declared := item.GetOperation(method).RequestBody != nil; declared != (contract.body != nil) {
+				t.Errorf("%s: the spec declares a body (%v), the contract reads one (%v)", contract.operation, declared, contract.body != nil)
+			}
+			if op := operations[contract.operation]; op.principal != principalAgent && contract.operation != "GetMetrics" {
+				routes = append(routes, contract)
+			}
+		}
+	}
+	// A deletion removes what later requests name (env_default), so
+	// deletions go after every other request, and Logout, which ends the
+	// session the others use, goes last.
+	order := func(c routeContract) int {
+		switch {
+		case c.operation == "Logout":
+			return 2
+		case c.method == http.MethodDelete:
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(routes, func(a, b routeContract) int {
+		return cmp.Or(cmp.Compare(order(a), order(b)), strings.Compare(a.operation, b.operation))
+	})
+	for _, contract := range routes {
+		op := operations[contract.operation]
+		target := contract.pattern
+		query := []string{}
+		for _, parameter := range contract.parameters {
+			if !parameter.Value.Required {
+				continue
+			}
+			text := strings.Trim(string(mustJSON(t, minimalValue(t, parameter.Value.Schema.Value))), `"`)
+			if id, ok := existing[parameter.Value.Name]; ok && strings.Contains(contract.pattern, "{envID}") {
+				text = id
+			}
+			if parameter.Value.In == openapi3.ParameterInPath {
+				target = strings.Replace(target, "{"+parameter.Value.Name+"}", text, 1)
+			} else {
+				query = append(query, parameter.Value.Name+"="+text)
+			}
+		}
+		if len(query) > 0 {
+			target += "?" + strings.Join(query, "&")
+		}
+		var body []byte
+		if contract.body != nil {
+			body = mustJSON(t, minimalValue(t, contract.body))
+		}
+		request := httptest.NewRequest(contract.method, target, bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		if op.principal == principalUser {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		client.handler.ServeHTTP(rec, request)
+		if requests := dispatched.take(contract.operation); len(requests) != 1 {
+			t.Errorf("%s %s %s: expected its handler reached once, %d times, answering %d: %s", contract.operation, contract.method, target, len(requests), rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// minimalValue is the smallest value schema allows: the first value of an
+// enum; every required member, and members enough for minProperties; items
+// enough for minItems, each different; a string that matches the format or
+// pattern and has characters enough; a number at its lower bound.
+func minimalValue(t *testing.T, schema *openapi3.Schema) any {
+	t.Helper()
+	if len(schema.Enum) > 0 {
+		return schema.Enum[0]
+	}
+	switch {
+	case schema.Type.Is(openapi3.TypeObject) || len(schema.AllOf) > 0:
+		required := slices.Clone(schema.Required)
+		properties := openapi3.Schemas{}
+		maps.Copy(properties, schema.Properties)
+		for _, part := range schema.AllOf {
+			required = append(required, part.Value.Required...)
+			maps.Copy(properties, part.Value.Properties)
+		}
+		object := map[string]any{}
+		for _, name := range required {
+			object[name] = minimalValue(t, properties[name].Value)
+		}
+		for _, name := range slices.Sorted(maps.Keys(properties)) {
+			if uint64(len(object)) >= schema.MinProps {
+				break
+			}
+			if _, set := object[name]; !set {
+				object[name] = minimalValue(t, properties[name].Value)
+			}
+		}
+		return object
+	case schema.Type.Is(openapi3.TypeArray):
+		items := []any{}
+		for i := range schema.MinItems {
+			item := minimalValue(t, schema.Items.Value)
+			if text, ok := item.(string); ok && i > 0 {
+				item = text + strconv.FormatUint(i, 10)
+			}
+			if len(schema.Items.Value.Enum) > int(i) {
+				item = schema.Items.Value.Enum[i]
+			}
+			items = append(items, item)
+		}
+		return items
+	case schema.Type.Is(openapi3.TypeString):
+		return sampleText(t, schema)
+	case schema.Type.Is(openapi3.TypeInteger), schema.Type.Is(openapi3.TypeNumber):
+		low := 1.0
+		switch {
+		case schema.Min != nil:
+			low = *schema.Min
+		case schema.ExclusiveMin.Value != nil && schema.Max != nil:
+			low = (*schema.ExclusiveMin.Value + *schema.Max) / 2
+		case schema.ExclusiveMin.Value != nil:
+			low = *schema.ExclusiveMin.Value + 1
+		}
+		if schema.Type.Is(openapi3.TypeInteger) {
+			return int64(low)
+		}
+		return low
+	case schema.Type.Is(openapi3.TypeBoolean):
+		return false
+	}
+	t.Fatalf("no minimal value for a schema of type %v", schema.Type)
+	return nil
+}
+
+func sampleText(t *testing.T, schema *openapi3.Schema) string {
+	t.Helper()
+	switch schema.Format {
+	case "date-time":
+		return "2026-05-01T00:00:00Z"
+	case "email":
+		return "edge@example.test"
+	case "uri":
+		return "https://example.test/edge"
+	}
+	for _, sample := range []string{"edge", "https://example.test/edge", "1.0.0"} {
+		for uint64(len(sample)) < schema.MinLength {
+			sample += "-"
+		}
+		if schema.Pattern == "" || regexp.MustCompile(schema.Pattern).MatchString(sample) {
+			return sample
+		}
+	}
+	t.Fatalf("no sample text matches %q", schema.Pattern)
+	return ""
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+// Each operation's body budget holds the largest body its schema allows,
+// derived here from the schema's own bounds (largestBody), so no budget
+// refuses a body the contract accepts. A member the schema leaves unbounded
+// is bounded by the budget alone; agentReport also holds the daemon's
+// largest batch.
+func TestEveryBodyBudgetHoldsTheLargestBodyItsSchemaAllows(t *testing.T) {
+	bodies := 0
+	for pattern, item := range spec.Paths.Map() {
+		for method := range item.Operations() {
+			contract, err := contractFor(method, pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if contract.body == nil {
+				continue
+			}
+			bodies++
+			budget, largest := operations[contract.operation].body, largestBody(contract.body, 0)
+			t.Logf("%-26s %8d bytes %6d values depth %d, of %8d %6d %2d", contract.operation, largest.bytes, largest.values, largest.depth, budget.bytes, budget.values, budget.depth)
+			if largest.bytes > budget.bytes || largest.values > budget.values || largest.depth > budget.depth {
+				t.Errorf("%s: its schema allows a body of %d bytes, %d values and depth %d; its budget takes %d, %d and %d", contract.operation, largest.bytes, largest.values, largest.depth, budget.bytes, budget.values, budget.depth)
+			}
+		}
+	}
+	if bodies != 41 {
+		t.Errorf("expected the 41 bodies the contract declares, found %d", bodies)
+	}
+	const daemonBatchBytes = 2<<20 - 4096 // MAX_BATCH_PAYLOAD_BYTES, daemon/src/uploader/shipper.rs
+	if agentReport.bytes < daemonBatchBytes {
+		t.Errorf("agentReport takes %d bytes, the daemon sends batches of up to %d", agentReport.bytes, daemonBatchBytes)
+	}
+}
+
+// bodyBound is the size of a JSON body: its bytes, its values and how deeply
+// they nest, the document's own members at depth 1.
+type bodyBound struct {
+	bytes         int64
+	values, depth int
+}
+
+// largestBody is the largest body schema allows by its own bounds, at
+// depth, written by encoding/json: every string at its maxLength, each
+// character escaped as six bytes (encoding/json writes <, > and & so, the
+// longest any encoder writes a character), every array at its maxItems,
+// every optional member present. A string, array or map the schema leaves
+// unbounded counts at its least.
+func largestBody(schema *openapi3.Schema, depth int) bodyBound {
+	bound := bodyBound{values: 1, depth: depth}
+	switch {
+	case len(schema.Enum) > 0:
+		for _, value := range schema.Enum {
+			encoded, _ := json.Marshal(value)
+			bound.bytes = max(bound.bytes, int64(len(encoded)))
+		}
+	case len(schema.AllOf) > 0:
+		merged := *schema
+		merged.AllOf, merged.Properties = nil, openapi3.Schemas{}
+		for name, property := range schema.Properties {
+			merged.Properties[name] = property
+		}
+		for _, part := range schema.AllOf {
+			for name, property := range part.Value.Properties {
+				merged.Properties[name] = property
+			}
+		}
+		return largestBody(&merged, depth)
+	case schema.Type.Is(openapi3.TypeString):
+		bound.bytes = 2
+		if schema.MaxLength != nil {
+			bound.bytes += 6 * int64(*schema.MaxLength)
+		}
+	case schema.Type.Is(openapi3.TypeInteger):
+		bound.bytes = int64(len("-9223372036854775808"))
+	case schema.Type.Is(openapi3.TypeNumber):
+		bound.bytes = int64(len("-1.7976931348623157e+308"))
+	case schema.Type.Is(openapi3.TypeBoolean):
+		bound.bytes = int64(len("false"))
+	case schema.Type.Is(openapi3.TypeArray):
+		bound.bytes = 2
+		if schema.MaxItems != nil {
+			item := largestBody(schema.Items.Value, depth+1)
+			items := int64(*schema.MaxItems)
+			bound.bytes += items * (item.bytes + 1)
+			bound.values += int(items) * item.values
+			bound.depth = max(bound.depth, item.depth)
+		}
+	default:
+		bound.bytes = 2
+		for name, property := range schema.Properties {
+			member := largestBody(property.Value, depth+1)
+			bound.bytes += int64(len(name)) + 4 + member.bytes
+			bound.values += member.values
+			bound.depth = max(bound.depth, member.depth)
+		}
+	}
+	return bound
+}
+
+// The rules budget holds a policy version at the encoded-size limit: 500
+// rules, the most the contract allows, from the built-in catalogue, each
+// with its own id and name and a description long enough that their
+// encoding is just under 512 KiB. The rule validator accepts them, and the
+// edge passes them to the handlers, which validate and store them, written
+// compactly, as the console sends them, and indented with HTML escaped, as
+// another client may: the second stores the same rules, so it creates
+// nothing and answers with the first's version.
+func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
+	const encodedRulesLimit = 512 << 10
+	catalogue := control.DefaultPolicyRules()
+	ruleSchema := spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["rules"].Value
+	ruleSet := make([]control.Rule, *ruleSchema.MaxItems)
+	for i := range ruleSet {
+		ruleSet[i] = catalogue[i%len(catalogue)]
+		ruleSet[i].ID = fmt.Sprintf("rul_largest_%03d", i)
+		ruleSet[i].Name = fmt.Sprintf("%s (%03d)", ruleSet[i].Name, i)
+	}
+	pad := (encodedRulesLimit - len(mustJSON(t, ruleSet)) - 64) / len(ruleSet)
+	for i := range ruleSet {
+		ruleSet[i].Description += strings.Repeat(" Padding to the encoded-size limit.", pad/35+1)[:pad]
+	}
+	encoded := len(mustJSON(t, ruleSet))
+	if encoded > encodedRulesLimit || encoded < encodedRulesLimit-1024 {
+		t.Fatalf("expected rules just under %d bytes encoded, built %d", encodedRulesLimit, encoded)
+	}
+	if validation := control.ValidateRules(ruleSet); !validation.Valid {
+		t.Fatalf("expected the rule validator to accept the rules, got %v", validation.Problems[:min(3, len(validation.Problems))])
+	}
+	version := map[string]any{"rules": ruleSet, "note": strings.Repeat("n", int(*spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["note"].Value.MaxLength))}
+	var compact, indented bytes.Buffer
+	compactEncoder := json.NewEncoder(&compact)
+	compactEncoder.SetEscapeHTML(false)
+	indentedEncoder := json.NewEncoder(&indented)
+	indentedEncoder.SetIndent("", "\t")
+	if compactEncoder.Encode(version) != nil || indentedEncoder.Encode(version) != nil {
+		t.Fatal("encode the policy version")
+	}
+	client := newTestClient(t)
+	token := client.login(t)
+	policyID := client.createPolicy(t, "Largest", []control.Rule{{Name: "Log", Hook: "command", Action: "log", Expression: "x"}})
+	for i, body := range []*bytes.Buffer{&compact, &indented} {
+		t.Logf("a policy version of %d bytes with rules of %d, of a budget of %d", body.Len(), encoded, rules.bytes)
+		if rec := client.rawBody(t, http.MethodPost, "/api/v1/policies/validate", token, nil, body.String()); rec.Code != http.StatusOK {
+			t.Fatalf("validate: expected 200, got %d: %.300s", rec.Code, rec.Body.String())
+		}
+		rec := client.rawBody(t, http.MethodPost, "/api/v1/policies/"+policyID+"/versions", token, nil, body.String())
+		if want := []int{http.StatusCreated, http.StatusOK}[i]; rec.Code != want {
+			t.Fatalf("create version: expected %d, got %d: %.300s", want, rec.Code, rec.Body.String())
+		}
+		if version := decodeBody(t, rec)["version"]; version != float64(2) {
+			t.Fatalf("expected the rules stored as version 2, got %v", version)
+		}
+	}
+}

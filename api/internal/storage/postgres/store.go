@@ -6,15 +6,19 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"golang.org/x/crypto/bcrypt"
 )
+
+// ErrBootstrapPasswordRequired is returned by EnsureSeedData when the database
+// has not been initialized and no bootstrap admin password was configured.
+var ErrBootstrapPasswordRequired = errors.New("bootstrap admin password is required to initialize the database")
 
 const (
 	defaultOrganizationID = "org_default"
@@ -34,7 +38,7 @@ type Store struct {
 	agentOfflineTTL     time.Duration
 	analytics           EventAnalytics
 	sessionCache        SessionCache
-	agentPolicyCache    AgentPolicyCache
+	checkPassword       control.PasswordCheck
 }
 
 type queryer interface {
@@ -44,15 +48,16 @@ type queryer interface {
 }
 
 type EventAnalytics interface {
-	IngestEvent(ctx context.Context, event control.SecurityEvent) error
+	// ProjectEvents writes events into analytics keyed by generation, so
+	// writing one again leaves one copy.
+	ProjectEvents(ctx context.Context, events []control.ProjectedEvent) error
+	// RetractEvents withdraws generations of purged events from analytics,
+	// returning once that is acknowledged; repeating it changes nothing. A
+	// purge depends on it, so an analytics connection that cannot retract is
+	// not one the store can use.
+	RetractEvents(ctx context.Context, retractions []control.EventRetraction) error
 	IngestDependency(ctx context.Context, dep control.Dependency, environmentID string) error
-	ListEvents(ctx context.Context, query control.SecurityEventQuery) ([]control.SecurityEvent, error)
-	EventOverview(ctx context.Context) (control.EventOverview, error)
 	Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error)
-}
-
-type BatchEventAnalytics interface {
-	IngestEvents(ctx context.Context, events []control.SecurityEvent) error
 }
 
 type RuleOverheadAnalytics interface {
@@ -63,22 +68,10 @@ type MaintenanceAnalytics interface {
 	CleanupOperationalData(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error)
 }
 
-type EventDeletionAnalytics interface {
-	DeleteEvents(ctx context.Context, ids []string) error
-}
-
 type SessionCache interface {
 	GetSessionUser(ctx context.Context, tokenHash string) (control.User, bool, error)
 	SetSessionUser(ctx context.Context, tokenHash string, user control.User, ttl time.Duration) error
 	DeleteSession(ctx context.Context, tokenHash string) error
-}
-
-type AgentPolicyCache interface {
-	// GetAgentPolicy also returns the cache epoch it read; SetAgentPolicy must
-	// be given that epoch so a load that races an invalidation is discarded.
-	GetAgentPolicy(ctx context.Context, agentID string) (control.PolicyVersion, string, bool, error)
-	SetAgentPolicy(ctx context.Context, agentID string, epoch string, policy control.PolicyVersion, ttl time.Duration) error
-	InvalidateAgentPolicies(ctx context.Context) error
 }
 
 func NewStore(db *sql.DB, now func() time.Time) *Store {
@@ -91,7 +84,7 @@ func NewStore(db *sql.DB, now func() time.Time) *Store {
 		organizationID:      defaultOrganizationID,
 		bootstrapAdminEmail: "admin@ohmyrasp.local",
 		bootstrapAdminName:  "Default Admin",
-		sessionTTL:          12 * time.Hour,
+		sessionTTL:          control.SessionTTL,
 		agentOfflineTTL:     control.DefaultAgentOfflineTTL,
 	}
 }
@@ -120,14 +113,16 @@ func (s *Store) WithSessionCache(cache SessionCache) *Store {
 	return s
 }
 
-func (s *Store) WithAgentPolicyCache(cache AgentPolicyCache) *Store {
-	s.agentPolicyCache = cache
-	return s
-}
-
-func (s *Store) WithBootstrapAdmin(email string, password string, name string) *Store {
+// WithBootstrapAdmin sets the administrator EnsureSeedData creates in an
+// empty database. The email is held to the invariant of every account email
+// (control.NormalizeAccountEmail); a blank one keeps the default.
+func (s *Store) WithBootstrapAdmin(email string, password string, name string) (*Store, error) {
 	if strings.TrimSpace(email) != "" {
-		s.bootstrapAdminEmail = strings.TrimSpace(email)
+		normalized, err := control.NormalizeAccountEmail(email)
+		if err != nil {
+			return nil, fmt.Errorf("bootstrap administrator email: %w", err)
+		}
+		s.bootstrapAdminEmail = normalized
 	}
 	if password != "" {
 		s.bootstrapAdminPass = password
@@ -135,93 +130,84 @@ func (s *Store) WithBootstrapAdmin(email string, password string, name string) *
 	if strings.TrimSpace(name) != "" {
 		s.bootstrapAdminName = strings.TrimSpace(name)
 	}
-	return s
+	return s, nil
 }
 
+// EnsureSeedData creates the bootstrap organization, admin, default
+// application and environment the first time the database is initialized, and
+// Initialization is recorded in installation_state, so a bootstrap record deleted later is not
+// created again.
 func (s *Store) EnsureSeedData(ctx context.Context) error {
 	if s.db == nil {
 		return errors.New("database is required")
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	// Replicas starting together queue on this row; only the one whose insert
+	// lands seeds, and the others see the bootstrap records once it commits.
+	claim, err := tx.ExecContext(ctx, `INSERT INTO installation_state (id) VALUES (TRUE) ON CONFLICT (id) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	claimed, err := claim.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if claimed == 1 {
+		if err := s.seedInstallation(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.keyAgents(ctx)
+
+}
+
+func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 	if s.bootstrapAdminPass == "" {
-		return errors.New("bootstrap admin password is required")
+		return ErrBootstrapPasswordRequired
 	}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(s.bootstrapAdminPass), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO organizations (id, name)
 		VALUES ($1, $2)
 		ON CONFLICT (id) DO NOTHING
-	`, s.organizationID, "Default Organization")
-	if err != nil {
+	`, s.organizationID, "Default Organization"); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO users (id, organization_id, email, name, password_hash, roles)
 		VALUES ($1, $2, $3, $4, $5, ARRAY['admin', 'security_engineer'])
 		ON CONFLICT (email) DO NOTHING
-	`, defaultAdminID, s.organizationID, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash))
-	if err != nil {
+	`, defaultAdminID, s.organizationID, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash)); err != nil {
 		return err
 	}
 	defaultAppSecret, err := generatedBootstrapSecret()
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	defaultAppPreview, _ := control.SecretPreview(defaultAppSecret)
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO applications (id, organization_id, name, description, secret_hash, secret_preview)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (id) DO NOTHING
-	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), secretPreview(defaultAppSecret))
-	if err != nil {
+	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), defaultAppPreview); err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO environments (id, application_id, name, kind)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (id) DO NOTHING
-	`, defaultEnvironmentID, defaultAppID, "production", "production")
-	if err != nil {
+	`, defaultEnvironmentID, defaultAppID, "production", "production"); err != nil {
 		return err
-	}
-	for _, setting := range control.DefaultSystemSettings(s.now().UTC()) {
-		body, err := json.Marshal(setting.Value)
-		if err != nil {
-			return err
-		}
-		if _, err := s.db.ExecContext(ctx, `
-			INSERT INTO system_settings (key, value, updated_by, updated_at)
-			VALUES ($1, $2::jsonb, $3, $4)
-			ON CONFLICT (key) DO NOTHING
-		`, setting.Key, string(body), defaultAdminID, setting.UpdatedAt.UTC()); err != nil {
-			return err
-		}
-	}
-	for _, setting := range control.DefaultApplicationSettings(defaultAppID, "", s.now().UTC()) {
-		body, err := json.Marshal(setting.Value)
-		if err != nil {
-			return err
-		}
-		if _, err := s.db.ExecContext(ctx, `
-			INSERT INTO application_settings (application_id, environment_id, key, value, updated_by, updated_at)
-			VALUES ($1, NULLIF($2, ''), $3, $4::jsonb, $5, $6)
-			ON CONFLICT (application_id, key) WHERE environment_id IS NULL DO NOTHING
-		`, setting.ApplicationID, setting.EnvironmentID, setting.Key, string(body), defaultAdminID, setting.UpdatedAt.UTC()); err != nil {
-			return err
-		}
-	}
-	for _, alertRule := range control.DefaultAlertRules(s.now().UTC()) {
-		if _, err := s.db.ExecContext(ctx, `
-			INSERT INTO alert_rules (
-				id, organization_id, name, description, enabled, event_type, severity,
-				condition, target, created_by, created_at, updated_at
-			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
-			ON CONFLICT (id) DO NOTHING
-		`, alertRule.ID, s.organizationID, alertRule.Name, alertRule.Description, alertRule.Enabled, alertRule.EventType, alertRule.Severity, alertRule.Condition, alertRule.Target, defaultAdminID, alertRule.CreatedAt.UTC()); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -284,25 +270,6 @@ func (s *Store) CheckReadiness(ctx context.Context) error {
 	return nil
 }
 
-func (s *Store) audit(ctx context.Context, q queryer, actorID string, action string, resource string, details map[string]any) error {
-	body, err := json.Marshal(emptyMap(details))
-	if err != nil {
-		return err
-	}
-	_, err = q.ExecContext(ctx, `
-		INSERT INTO audit_logs (id, actor_id, action, resource, details, created_at)
-		VALUES ($1, NULLIF($2, ''), $3, $4, $5::jsonb, $6)
-	`, control.NewID("aud"), actorID, action, resource, string(body), s.now().UTC())
-	return err
-}
-
-func auditActorForAgent(agentID string) string {
-	if strings.TrimSpace(agentID) == "" {
-		return "collector"
-	}
-	return agentID
-}
-
 func whereClauseWith(where string, clause string) string {
 	if strings.TrimSpace(where) == "" {
 		return " WHERE " + clause
@@ -324,13 +291,6 @@ func hashSecret(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func secretPreview(value string) string {
-	if len(value) <= 8 {
-		return value
-	}
-	return value[len(value)-8:]
-}
-
 func emptyMap(value map[string]any) map[string]any {
 	if value == nil {
 		return map[string]any{}
@@ -345,17 +305,70 @@ func nullIfEmpty(value string) any {
 	return value
 }
 
+const (
+	uniqueViolation     = "23505"
+	foreignKeyViolation = "23503"
+	checkViolation      = "23514"
+)
+
+// uniqueConflicts names the conflict each unique constraint reports, matching
+// what the memory store says for the same duplicate.
+var uniqueConflicts = map[string]control.ConflictError{
+	"idx_applications_organization_name_active": control.ErrApplicationNameTaken,
+	"environments_application_id_name_key":      control.ErrEnvironmentNameTaken,
+	"policies_organization_id_name_key":         control.ErrPolicyNameTaken,
+	"users_email_key":                           control.ErrUserEmailTaken,
+}
+
+// checkRefusals are the field errors of check constraints that guard a
+// request member.
+var checkRefusals = map[string]control.ValidationError{
+	"agents_status_check": control.ErrReportedStatus,
+}
+
+// mapConstraintError turns an integrity violation into the domain error the
+// API reports. Driver text never leaves this function; other errors pass
+// through unchanged.
 func mapConstraintError(err error) error {
-	if err == nil {
-		return nil
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return err
 	}
-	message := err.Error()
-	if strings.Contains(message, "duplicate key") || strings.Contains(message, "violates foreign key") || strings.Contains(message, "violates check constraint") {
-		return fmt.Errorf("%w: %s", control.ErrInvalid, message)
+	switch pgErr.Code {
+	case uniqueViolation:
+		if conflict, ok := uniqueConflicts[pgErr.ConstraintName]; ok {
+			return conflict
+		}
+		return control.ConflictError{Resource: pgErr.TableName, Message: "This record already exists."}
+	case foreignKeyViolation:
+		return fmt.Errorf("%w: the request refers to a record that does not exist", control.ErrInvalid)
+	case checkViolation:
+		if refusal, ok := checkRefusals[pgErr.ConstraintName]; ok {
+			return refusal
+		}
+		return fmt.Errorf("%w: the request contains a value that is not allowed", control.ErrInvalid)
 	}
 	return err
 }
 
 func rollback(tx *sql.Tx) {
 	_ = tx.Rollback()
+}
+
+// queryStrings returns the single text column of every row query selects.
+func queryStrings(ctx context.Context, q queryer, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var values []string
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
 }

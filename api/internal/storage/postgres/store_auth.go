@@ -3,45 +3,98 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"slices"
 	"strings"
+	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/entitlements"
-	"golang.org/x/crypto/bcrypt"
 )
 
+func (s *Store) WithPasswordCheck(check control.PasswordCheck) *Store {
+	s.checkPassword = check
+	return s
+}
+
 func (s *Store) Login(ctx context.Context, email string, password string) (control.Session, control.User, error) {
-	user, err := s.userByEmail(ctx, email)
-	if err != nil {
+	verified, err := control.SignIn(email, password, s.checkPassword, func(key string) (control.User, bool, error) {
+		user, err := s.userByAccountKey(ctx, key)
 		if errors.Is(err, sql.ErrNoRows) {
-			return control.Session{}, control.User{}, control.ErrUnauthorized
+			return control.User{}, false, nil
 		}
+		return user, err == nil, err
+	})
+	if err != nil {
 		return control.Session{}, control.User{}, err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
-		return control.Session{}, control.User{}, control.ErrUnauthorized
-	}
+	return s.issueSession(ctx, verified)
+}
+
+// issueSession mints a session for a user whose password was checked against
+// verified.PasswordHash. The user's row is locked for writing first, with the
+// hash and the disabled state re-checked under the lock (the statement waits
+// for a writer that holds the row and then tests the new row), so a password
+// change or disable that commits after the check wins; one that commits after
+// the insert finds the session and revokes it. The lock is taken for writing
+// at once: two sign-ins that held the row shared and then updated it would
+// deadlock.
+//
+// The sign-in time is read only once the lock is held, and the stored time
+// never moves backwards: a sign-in that was stalled before its transaction,
+// or a replica whose clock runs behind, must not overwrite a later one. The
+// session expires a TTL after the time the account ends up recording.
+func (s *Store) issueSession(ctx context.Context, verified control.User) (control.Session, control.User, error) {
 	token := "ses_" + control.NewSecret() + control.NewSecret()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	defer rollback(tx)
+	unchanged, err := rowExists(ctx, tx, `
+		SELECT 1 FROM users WHERE id = $1 AND password_hash = $2 AND disabled_at IS NULL
+		FOR NO KEY UPDATE
+	`, verified.ID, verified.PasswordHash)
+	if err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	if !unchanged {
+		return control.Session{}, control.User{}, control.ErrInvalidCredentials
+	}
+	var signedInAt time.Time
+	if err := tx.QueryRowContext(ctx, `
+		UPDATE users SET last_login_at = GREATEST(COALESCE(last_login_at, '-infinity'), $2)
+		WHERE id = $1
+		RETURNING last_login_at
+	`, verified.ID, s.now().UTC()).Scan(&signedInAt); err != nil {
+		return control.Session{}, control.User{}, err
+	}
 	session := control.Session{
 		Token:     token,
-		UserID:    user.ID,
-		ExpiresAt: s.now().Add(s.sessionTTL).UTC(),
+		UserID:    verified.ID,
+		ExpiresAt: signedInAt.Add(s.sessionTTL).UTC(),
 	}
-	if _, err := s.db.ExecContext(ctx, `
-		INSERT INTO sessions (token_hash, user_id, expires_at)
-		VALUES ($1, $2, $3)
-	`, hashSecret(token), session.UserID, session.ExpiresAt); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`, hashSecret(token), verified.ID, session.ExpiresAt); err != nil {
 		return control.Session{}, control.User{}, err
 	}
-	if err := s.audit(ctx, s.db, user.ID, "auth.login", "session", map[string]any{"email": strings.ToLower(email)}); err != nil {
+	// Read the user again under the row lock: roles changed since the
+	// password check must not reach the session cache.
+	user, err := entitlements.ScanUser(tx.QueryRowContext(ctx, `
+		SELECT `+entitlements.UserColumns+`
+		FROM users u
+		WHERE u.id = $1
+	`, verified.ID))
+	if err != nil {
 		return control.Session{}, control.User{}, err
 	}
+	if err := s.audit(ctx, tx, user.ID, "auth.login", "session", map[string]any{"email": user.Email}); err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return control.Session{}, control.User{}, err
+	}
+	user = publicUser(user)
 	if s.sessionCache != nil {
-		_ = s.sessionCache.SetSessionUser(ctx, hashSecret(token), publicUser(user), session.ExpiresAt.Sub(s.now()))
+		_ = s.sessionCache.SetSessionUser(ctx, hashSecret(token), user, session.ExpiresAt.Sub(s.now()))
 	}
 	return session, user, nil
 }
@@ -57,18 +110,31 @@ func (s *Store) Logout(ctx context.Context, token string) error {
 		return err
 	}
 	defer rollback(tx)
+	// Like every other write to a user's sessions, the delete happens under
+	// that user's row lock, so it cannot land between another request's
+	// session check and its change. The row is found first without a lock; the
+	// delete names both, so a session that moved on meanwhile deletes nothing.
 	var userID string
-	err = tx.QueryRowContext(ctx, `
-		DELETE FROM sessions
-		WHERE token_hash = $1
-		RETURNING user_id
-	`, tokenHash).Scan(&userID)
+	err = tx.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE token_hash = $1`, tokenHash).Scan(&userID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if userID != "" {
-		if err := s.audit(ctx, tx, userID, "auth.logout", "session", nil); err != nil {
+		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
 			return err
+		}
+		result, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = $1 AND user_id = $2`, tokenHash, userID)
+		if err != nil {
+			return err
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if deleted > 0 {
+			if err := s.audit(ctx, tx, userID, "auth.logout", "session", nil); err != nil {
+				return err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -104,204 +170,25 @@ func (s *Store) UserForToken(ctx context.Context, token string) (control.User, e
 	return user, err
 }
 
-func (s *Store) ListUsers(ctx context.Context, queries ...control.UserQuery) ([]control.User, error) {
-	query := control.UserQuery{}
-	if len(queries) > 0 {
-		query = queries[0]
-	}
-	query, err := control.NormalizeUserQuery(query)
-	if err != nil {
-		return nil, err
-	}
-	sqlQuery := `
-		SELECT ` + entitlements.UserColumns + `
-		FROM users u
-	`
-	args := []any{s.organizationID}
-	where := []string{"organization_id = $1"}
-	if query.Search != "" {
-		args = append(args, "%"+query.Search+"%")
-		where = append(where, fmt.Sprintf("(LOWER(id) LIKE $%d OR LOWER(email) LIKE $%d OR LOWER(name) LIKE $%d)", len(args), len(args), len(args)))
-	}
-	if query.Role != "" {
-		args = append(args, query.Role)
-		where = append(where, fmt.Sprintf("$%d::text = ANY(roles)", len(args)))
-	}
-	if query.Status == "active" {
-		where = append(where, "disabled_at IS NULL")
-	}
-	if query.Status == "disabled" {
-		where = append(where, "disabled_at IS NOT NULL")
-	}
-	sqlQuery += ` WHERE ` + strings.Join(where, " AND ") + ` ORDER BY email`
-	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var users []control.User
-	for rows.Next() {
-		user, err := entitlements.ScanUser(rows)
-		if err != nil {
-			return nil, err
-		}
-		users = append(users, publicUser(user))
-	}
-	return users, rows.Err()
-}
-
-func (s *Store) CreateUser(ctx context.Context, actorID string, input control.User, password string) (control.User, error) {
-	user, password, err := control.PrepareUser(input, password, s.now().UTC())
-	if err != nil {
-		return control.User{}, err
-	}
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return control.User{}, err
-	}
-	user.ID = control.NewID("usr")
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.User{}, err
-	}
-	defer rollback(tx)
-	row := tx.QueryRowContext(ctx, `
-		INSERT INTO users AS u (id, organization_id, email, name, password_hash, roles, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8)
-		ON CONFLICT (email) DO NOTHING
-		RETURNING `+entitlements.UserColumns+`
-	`, user.ID, s.organizationID, user.Email, user.Name, string(passwordHash), rolesToPostgresArray(user.Roles), user.CreatedAt.UTC(), user.UpdatedAt.UTC())
-	created, err := entitlements.ScanUser(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.User{}, fmt.Errorf("%w: user email already exists", control.ErrInvalid)
-	}
-	if err != nil {
-		return control.User{}, err
-	}
-	if input.AllowedApplicationIDs != nil {
-		if err := entitlements.Replace(ctx, tx, s.organizationID, &created, input.AllowedApplicationIDs); err != nil {
-			return control.User{}, err
-		}
-	}
-	if err := s.audit(ctx, tx, actorID, "user.create", created.ID, map[string]any{"email": created.Email, "roles": control.RoleStrings(created.Roles)}); err != nil {
-		return control.User{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.User{}, err
-	}
-	return publicUser(created), nil
-}
-
-func (s *Store) UpdateUser(ctx context.Context, actorID string, userID string, input control.User) (control.User, error) {
-	user, err := control.PrepareUserUpdate(input, s.now().UTC())
-	if err != nil {
-		return control.User{}, err
-	}
-	if actorID == userID {
-		if user.DisabledAt != nil {
-			return control.User{}, fmt.Errorf("%w: cannot disable your own user", control.ErrInvalid)
-		}
-		if !slices.Contains(user.Roles, control.RoleAdmin) {
-			return control.User{}, fmt.Errorf("%w: cannot remove your own admin role", control.ErrInvalid)
-		}
-	}
-	var disabledAt any
-	if user.DisabledAt != nil {
-		disabledAt = user.DisabledAt.UTC()
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.User{}, err
-	}
-	defer rollback(tx)
-	var previousRolesJSON string
-	if err := tx.QueryRowContext(ctx, `
-		SELECT to_json(roles)::text
-		FROM users
-		WHERE id = $1 AND organization_id = $2
-		FOR UPDATE
-	`, userID, s.organizationID).Scan(&previousRolesJSON); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return control.User{}, control.ErrNotFound
-		}
-		return control.User{}, err
-	}
-	var previousRoles []control.Role
-	if err := json.Unmarshal([]byte(previousRolesJSON), &previousRoles); err != nil {
-		return control.User{}, err
-	}
-	row := tx.QueryRowContext(ctx, `
-		UPDATE users AS u
-		SET name = $3, roles = $4::text[], disabled_at = $5, updated_at = $6
-		WHERE id = $1 AND organization_id = $2
-		RETURNING `+entitlements.UserColumns+`
-	`, userID, s.organizationID, user.Name, rolesToPostgresArray(user.Roles), disabledAt, user.UpdatedAt.UTC())
-	updated, err := entitlements.ScanUser(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.User{}, control.ErrNotFound
-	}
-	if err != nil {
-		return control.User{}, err
-	}
-	if input.AllowedApplicationIDs != nil {
-		if err := entitlements.Replace(ctx, tx, s.organizationID, &updated, input.AllowedApplicationIDs); err != nil {
-			return control.User{}, err
-		}
-	}
-	rolesChanged := !control.RolesEqual(previousRoles, updated.Roles)
-	var revokedSessionHashes []string
-	if updated.DisabledAt != nil || rolesChanged {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT token_hash
-			FROM sessions
-			WHERE user_id = $1 AND revoked_at IS NULL
-		`, userID)
-		if err != nil {
-			return control.User{}, err
-		}
-		for rows.Next() {
-			var tokenHash string
-			if err := rows.Scan(&tokenHash); err != nil {
-				rows.Close()
-				return control.User{}, err
-			}
-			revokedSessionHashes = append(revokedSessionHashes, tokenHash)
-		}
-		if err := rows.Close(); err != nil {
-			return control.User{}, err
-		}
-		if err := rows.Err(); err != nil {
-			return control.User{}, err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE sessions
-			SET revoked_at = $2
-			WHERE user_id = $1 AND revoked_at IS NULL
-		`, userID, s.now().UTC()); err != nil {
-			return control.User{}, err
-		}
-	}
-	if err := s.audit(ctx, tx, actorID, "user.update", updated.ID, map[string]any{"email": updated.Email, "roles": control.RoleStrings(updated.Roles), "disabled": updated.DisabledAt != nil}); err != nil {
-		return control.User{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.User{}, err
-	}
-	if s.sessionCache != nil {
-		for _, tokenHash := range revokedSessionHashes {
-			_ = s.sessionCache.DeleteSession(ctx, tokenHash)
-		}
-	}
-	return publicUser(updated), nil
-}
-
-func (s *Store) userByEmail(ctx context.Context, email string) (control.User, error) {
-	row := s.db.QueryRowContext(ctx, `
+// userByAccountKey finds the enabled user whose email has account key key
+// (control.AccountKey). The email column is CITEXT, which finds the row by
+// its index; the key decides, so the identity is control's and not the
+// database's case folding. Every stored email is its own key, except a
+// bootstrap administrator's from before keys were stored, which only
+// trimmed its email: the key of that email is still the one it signs in by.
+func (s *Store) userByAccountKey(ctx context.Context, key string) (control.User, error) {
+	user, err := entitlements.ScanUser(s.db.QueryRowContext(ctx, `
 		SELECT `+entitlements.UserColumns+`
 		FROM users u
 		WHERE email = $1 AND disabled_at IS NULL
-	`, strings.TrimSpace(email))
-	return entitlements.ScanUser(row)
+	`, key))
+	if err != nil {
+		return control.User{}, err
+	}
+	if stored, _ := control.AccountKey(user.Email); stored != key {
+		return control.User{}, sql.ErrNoRows
+	}
+	return user, nil
 }
 
 func publicUser(user control.User) control.User {

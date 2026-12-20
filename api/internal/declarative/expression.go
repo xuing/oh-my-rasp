@@ -22,34 +22,69 @@ type Condition struct {
 
 var ConditionPattern = regexp.MustCompile(`^\s*([a-zA-Z0-9_.-]+)\s*(==|!=|not_contains|starts_with|ends_with|contains|matches|prefix)\s*(.+?)\s*$`)
 
+// Kind classifies a Problem, so callers can report a machine-readable reason.
+type Kind int
+
+const (
+	// Invalid is any other problem, such as an expression that does not parse.
+	Invalid Kind = iota
+	// Missing is a required member that is absent or blank.
+	Missing
+	// Unsupported is a value outside the supported set, or not in its format.
+	Unsupported
+	// NotAllowed is a value supported in general but refused in this rule.
+	NotAllowed
+	// TooLong is a value over its size limit.
+	TooLong
+)
+
+// Problem is why a rule does not compile. Member is a JSON pointer relative to
+// the rule ("expression", "when/2/value") and Reason reads after its name.
+type Problem struct {
+	Member string
+	Kind   Kind
+	Reason string
+}
+
+func (p Problem) Error() string { return strings.ReplaceAll(p.Member, "/", ".") + " " + p.Reason }
+
+// MaxPredicates is how many conditions a declarative rule may combine.
+const MaxPredicates = 16
+
+// CompileRule compiles a rule's expression and predicates. A failure is a Problem.
 func CompileRule(expression, kind, action string, when []Predicate) ([]Condition, error) {
 	trimmed := strings.TrimSpace(expression)
 	if trimmed == "" && len(when) == 0 {
-		return nil, errors.New("is required")
+		return nil, Problem{Member: "expression", Kind: Missing, Reason: "is required"}
 	}
 	if strings.Contains(strings.ToLower(strings.ReplaceAll(trimmed, " ", "")), "while(true)") {
-		return nil, errors.New("contains a forbidden endless loop")
+		return nil, Problem{Member: "expression", Kind: NotAllowed, Reason: "contains a forbidden endless loop"}
 	}
 	if kind != "" && kind != "builtin" && kind != "declarative" {
-		return nil, errors.New("unsupported rule type")
+		return nil, Problem{Member: "type", Kind: Unsupported, Reason: "must be builtin or declarative"}
 	}
 	if kind == "builtin" && len(when) > 0 {
-		return nil, errors.New("builtin rule cannot specify when")
+		return nil, Problem{Member: "when", Kind: NotAllowed, Reason: "is not allowed in a builtin rule"}
 	}
 	isCustom := kind == "declarative" || len(when) > 0
 	if isCustom && action == "ignore" {
-		return nil, errors.New("declarative rule action must be log or block")
+		return nil, Problem{Member: "action", Kind: NotAllowed, Reason: "must be log or block in a declarative rule"}
 	}
 	var parts []string
 	if trimmed != "" {
 		parts = splitConjunction(trimmed)
 	}
-	if isCustom && len(parts)+len(when) > 16 {
-		return nil, errors.New("too many declarative predicates")
+	if isCustom && len(parts)+len(when) > MaxPredicates {
+		return nil, Problem{Member: "when", Kind: TooLong, Reason: fmt.Sprintf("combines more than %d conditions with the expression", MaxPredicates)}
 	}
 	conditions := make([]Condition, 0, len(parts))
-	for _, predicate := range when {
+	for j, predicate := range when {
 		if err := ValidatePredicate(predicate.Field, predicate.Op, predicate.Value); err != nil {
+			var problem Problem
+			if errors.As(err, &problem) {
+				problem.Member = fmt.Sprintf("when/%d/%s", j, problem.Member)
+				return nil, problem
+			}
 			return nil, err
 		}
 		conditions = append(conditions, Condition{Field: predicate.Field, Operator: predicate.Op, Value: predicate.Value})
@@ -57,10 +92,10 @@ func CompileRule(expression, kind, action string, when []Predicate) ([]Condition
 	for _, part := range parts {
 		condition, err := compileCondition(part)
 		if err != nil {
-			return nil, err
+			return nil, Problem{Member: "expression", Kind: Invalid, Reason: "is invalid: " + err.Error()}
 		}
 		if isCustom && !IsField(condition.Field) {
-			return nil, fmt.Errorf("unsupported declarative field %q", condition.Field)
+			return nil, Problem{Member: "expression", Kind: Unsupported, Reason: fmt.Sprintf("uses %q, which is not a declarative field", condition.Field)}
 		}
 		conditions = append(conditions, condition)
 	}
@@ -123,7 +158,7 @@ func compileCondition(input string) (Condition, error) {
 	if condition.Operator == "matches" || condition.Field == "arg.matches" {
 		regex, err := regexp.Compile(value)
 		if err != nil {
-			return Condition{}, fmt.Errorf("regex is invalid: %v", err)
+			return Condition{}, errors.New("its value is not a valid regular expression")
 		}
 		condition.Regex = regex
 	}

@@ -331,7 +331,7 @@ fn the_daemon_reloads_its_own_golden_documents_unchanged() {
 }
 
 /// `control/limits.properties`: the values both sides of the control file share.
-fn limits() -> std::collections::BTreeMap<String, String> {
+pub(crate) fn limits() -> std::collections::BTreeMap<String, String> {
     let text = fs::read_to_string(contracts().join("control/limits.properties")).unwrap();
     text.lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
@@ -353,6 +353,132 @@ fn the_daemons_control_size_limit_is_the_contract_value() {
         crate::control::MAX_CONTROL_BYTES.to_string(),
         "MAX_CONTROL_BYTES in control.rs against control/limits.properties"
     );
+}
+
+/// The registered algorithms (`java-agent/rules/registry.json`): every one a host can switch.
+fn registered_algorithms() -> Vec<String> {
+    let text = fs::read_to_string(contracts().join("../../rules/registry.json")).unwrap();
+    let registry: Value = serde_json::from_str(&text).unwrap();
+    registry["rules"]
+        .as_array()
+        .expect("registry rules")
+        .iter()
+        .map(|rule| {
+            rule["canonical_id"]
+                .as_str()
+                .expect("canonical_id")
+                .to_string()
+        })
+        .collect()
+}
+
+/// The host the control plane budgets for, with its control file. It is a large host, not the
+/// largest one: what its file holds around the cloud policy (its size less the policy's cost as
+/// a JSON string, the policy's length plus one for each quote and backslash in it) is the room
+/// the contract reserves, and a host that keeps more there has less room for a policy. The host:
+///
+/// - `mode` and the host's `outside_request`, a revision of 20 digits, a timestamp with a
+///   9-digit fraction;
+/// - a switch for every registered algorithm;
+/// - [`MAX_CUSTOM_RULES`](crate::declarative::MAX_CUSTOM_RULES) custom rules, each as large as
+///   the hand-written ones the daemon's tests keep;
+/// - the decision-model projection with every semantic hook enabled and no URI lists.
+///
+/// Nothing bounds the members the daemon leaves to the host (longer custom rules, URI lists,
+/// other switch names), so no host is the largest. A policy that does not fit the file of the
+/// host it reaches is refused there, the previous document stays, and the refusal is reported.
+pub(crate) fn reference_host(dir: &Path) -> (PathBuf, Controller) {
+    let path = dir.join("control.json");
+    let algorithms: serde_json::Map<String, Value> = registered_algorithms()
+        .into_iter()
+        .map(|name| (name, false.into()))
+        .collect();
+    let custom_rules: Vec<Value> = (0..crate::declarative::MAX_CUSTOM_RULES)
+        .map(|n| {
+            serde_json::json!({
+                "id": format!("custom-{n:03}"),
+                "hook": "sql",
+                "pattern": "(?i)union\\s+select",
+                "action": "log",
+                "description": "a rule an operator wrote by hand and keeps on this host",
+            })
+        })
+        .collect();
+    let seed = serde_json::json!({
+        "mode": "block",
+        "outside_request": "log",
+        "algorithms": algorithms,
+        "custom_rules": custom_rules,
+        "decision_model": {
+            "enabled": true,
+            "block_threshold": 0.9,
+            "log_threshold": 0.5,
+            "timeout_ms": 800,
+            "fail_mode": "open",
+            "trigger_mode": "suspicious_miss",
+            "require_suspicious": true,
+            "enabled_hooks": crate::decision::SEMANTIC_HOOKS,
+        },
+        // The write below bumps it to u64::MAX.
+        "revision": u64::MAX - 1,
+        "updated_at": "2026-01-01T00:00:00Z",
+    });
+    crate::util::atomic_write_file(&path, &serde_json::to_vec_pretty(&seed).unwrap(), 0o600)
+        .unwrap();
+    let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
+    (path, ctrl)
+}
+
+/// The bytes of [`reference_host`]'s control file around a policy, measured on the real writer.
+fn reference_envelope_bytes() -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, ctrl) = reference_host(dir.path());
+    // A policy of quotes and backslashes only: the cost of each byte is known.
+    let policy = "\"\\".repeat(1000);
+    ctrl.set_policy(Some(policy.clone())).unwrap();
+    let state = ctrl.snapshot();
+    assert_eq!(state.revision, u64::MAX);
+    let cost = policy.len() + policy.bytes().filter(|b| matches!(b, b'"' | b'\\')).count();
+    // The timestamp is as long as `updated_at` ever is: 20 bytes and a fraction of up to 9
+    // digits, which the formatter writes without trailing zeros.
+    let timestamp_slack = "2026-01-01T00:00:00.123456789Z".len() - state.updated_at.len();
+    fs::read_to_string(&path).unwrap().len() - cost + timestamp_slack
+}
+
+/// The API keeps `control_envelope_bytes` clear of the control file's limit when it accepts a
+/// policy version (`api/internal/control` `ControlFileEnvelopeBytes` reads the same file). It is
+/// the envelope of the reference host rounded up to a KiB: the daemon growing what it writes
+/// around a policy fails here until the contract says so, and the contract cannot reserve more
+/// room than that host uses. It says nothing of hosts that keep more.
+#[test]
+fn the_contracts_control_envelope_is_what_the_daemon_writes_around_a_policy_on_the_reference_host()
+{
+    let envelope = reference_envelope_bytes();
+    assert_eq!(
+        limits()["control_envelope_bytes"],
+        envelope.div_ceil(1024).saturating_mul(1024).to_string(),
+        "control/limits.properties control_envelope_bytes against the {envelope} bytes the \
+         reference host's control file holds around a policy"
+    );
+}
+
+/// On the reference host, a policy that costs exactly what is left of the limit after
+/// `control_envelope_bytes` installs, and the file the daemon writes is within the limit the
+/// agents read.
+#[test]
+fn a_policy_costing_what_the_contract_leaves_installs_on_the_reference_host() {
+    let reserved: usize = limits()["control_envelope_bytes"].parse().unwrap();
+    // Plain text costs its length: no quote and no backslash.
+    let policy = "x".repeat(crate::control::MAX_CONTROL_BYTES - reserved);
+    let dir = tempfile::tempdir().unwrap();
+    let (path, ctrl) = reference_host(dir.path());
+    assert!(ctrl.set_policy(Some(policy.clone())).unwrap());
+    let written = fs::metadata(&path).unwrap().len() as usize;
+    assert!(
+        written <= crate::control::MAX_CONTROL_BYTES,
+        "the control file is {written} bytes"
+    );
+    assert_eq!(ctrl.snapshot().policy.as_deref(), Some(policy.as_str()));
 }
 
 /// `control/hand-edited/*.json`: documents an operator edited by hand to a spelling of the mode

@@ -1,0 +1,24 @@
+{
+  "body": {
+    "canary_percent": 0,
+    "config": {
+      "alert_delivery": {},
+      "allowlist": {
+        "enabled": false,
+        "entries": []
+      },
+      "dependency_vulnerability_policy": {},
+      "hardening": {
+        "block_process_execution": true,
+        "block_reflection_abuse": true,
+        "mode": "monitor",
+        "outside_request": "block"
+      }
+    },
+    "created_at": "<timestamp>",
+    "rules": [],
+    "status": "empty",
+    "version": 0
+  },
+  "status": 200
+}

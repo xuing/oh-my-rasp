@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -11,32 +10,21 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	vkstore "github.com/ohmyrasp/control-plane/internal/storage/valkey"
 )
 
+// The workflow runs on a schema of its own: it stamps its records with a
+// fixed past clock, and ListAuditLogs returns the newest 500, which other
+// tests' records on a shared database would push its own out of.
 func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open postgres: %v", err)
-	}
-	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("ping postgres: %v", err)
-	}
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
+	db := openScratchDB(t)
+	var err error
 
 	now := func() time.Time { return time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC) }
-	store := NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin")
+	store := must(NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin"))
 	var cache *vkstore.Cache
 	if addr := os.Getenv("OHMYRASP_VALKEY_TEST_ADDR"); addr != "" {
 		cache, err = vkstore.New(addr, os.Getenv("OHMYRASP_VALKEY_TEST_USERNAME"), os.Getenv("OHMYRASP_VALKEY_TEST_PASSWORD"))
@@ -47,37 +35,14 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		// Isolate from the valkey package's integration test, which runs
 		// concurrently under `go test ./...` against the same server.
 		cache.WithKeyNamespace(fmt.Sprintf("test:postgres:%d", time.Now().UnixNano()))
-		store.WithSessionCache(cache).WithAgentPolicyCache(cache)
+		store.WithSessionCache(cache)
 	}
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	defaultSettings, err := store.ListSystemSettings(ctx)
-	if err != nil {
-		t.Fatalf("list default settings: %v", err)
+	if settings, err := store.GetSystemSettings(ctx); err != nil || settings != (control.SystemSettings{}) {
+		t.Fatalf("expected a fresh installation to set no system setting, got %#v (%v)", settings, err)
 	}
-	for _, key := range []string{"server.public_url", "agent.minimum_version", "events.retention", "policy.canary"} {
-		if !containsSetting(defaultSettings, key) {
-			t.Fatalf("expected seeded setting %s in %#v", key, defaultSettings)
-		}
-	}
-	defaultApplicationSettings, err := store.ListApplicationSettings(ctx, defaultAppID, "")
-	if err != nil {
-		t.Fatalf("list default application settings: %v", err)
-	}
-	for _, key := range []string{"alerts.delivery", "protection.allowlist", "protection.hardening", "dependency.vulnerability_policy"} {
-		if !containsApplicationSetting(defaultApplicationSettings, key) {
-			t.Fatalf("expected seeded application setting %s in %#v", key, defaultApplicationSettings)
-		}
-	}
-	defaultAlertRules, err := store.ListAlertRules(ctx)
-	if err != nil {
-		t.Fatalf("list default alert rules: %v", err)
-	}
-	if !containsAlertRule(defaultAlertRules, "alr_critical_attack") {
-		t.Fatalf("expected seeded alert rules in %#v", defaultAlertRules)
-	}
-
 	session, admin, err := store.Login(ctx, "admin@ohmyrasp.local", "postgres-test-admin-password")
 	if err != nil {
 		t.Fatalf("login: %v", err)
@@ -95,18 +60,21 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}
 
 	suffix := time.Now().UnixNano()
-	users, err := store.ListUsers(ctx)
+	users, err := store.ListUsers(ctx, control.UserQuery{})
 	if err != nil {
 		t.Fatalf("list users: %v", err)
 	}
 	if !containsUser(users, admin.ID) {
 		t.Fatalf("expected seeded admin user in %#v", users)
 	}
-	analyst, err := store.CreateUser(ctx, admin.ID, control.User{
-		Email: fmt.Sprintf("analyst-%d@example.test", suffix),
-		Name:  "Security Analyst",
-		Roles: []control.Role{control.RoleSecurityEngineer},
-	}, "change-me-2")
+	adminActor := control.Actor{UserID: session.UserID, SessionToken: session.Token}
+	analyst, err := store.CreateUser(ctx, adminActor, control.NewUser{
+		Email:    fmt.Sprintf("analyst-%d@example.test", suffix),
+		Name:     "Security Analyst",
+		Password: "change-me-2",
+		Roles:    []control.Role{control.RoleSecurityEngineer},
+		Access:   control.UserAccess{Mode: control.AccessAll},
+	})
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
@@ -120,11 +88,8 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if _, err := store.UserForToken(ctx, analystSession.Token); err != nil {
 		t.Fatalf("analyst token before disable: %v", err)
 	}
-	disabledAnalyst, err := store.UpdateUser(ctx, admin.ID, analyst.ID, control.User{
-		Name:       analyst.Name,
-		Roles:      []control.Role{control.RoleViewer},
-		DisabledAt: &time.Time{},
-	})
+	viewerRoles, disable := []control.Role{control.RoleViewer}, true
+	disabledAnalyst, err := store.UpdateUser(ctx, adminActor, analyst.ID, control.UserPatch{Roles: &viewerRoles, Disabled: &disable})
 	if err != nil {
 		t.Fatalf("disable user: %v", err)
 	}
@@ -156,71 +121,60 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	policy, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: fmt.Sprintf("Default Web Protection %d", suffix)})
+	policy, err := store.CreatePolicy(ctx, admin.ID, control.PolicyDraft{
+		Name: fmt.Sprintf("Default Web Protection %d", suffix),
+		Rules: []control.Rule{{
+			Name:       "Block SQL user input",
+			Hook:       "sql",
+			Algorithm:  "sql_userinput",
+			Action:     "block",
+			Severity:   "high",
+			Expression: "' OR '1'='1",
+		}},
+	})
 	if err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
-	policy, err = store.AddPolicyVersion(ctx, admin.ID, policy.ID, []control.Rule{{
-		Name:       "Block SQL user input",
-		Hook:       "sql",
-		Algorithm:  "sql_userinput",
-		Action:     "block",
-		Severity:   "high",
-		Expression: "' OR '1'='1",
-	}})
-	if err != nil {
-		t.Fatalf("add policy v1: %v", err)
+	if policy.LatestVersion != 1 || len(policy.Versions) != 1 {
+		t.Fatalf("expected the policy to start at version 1, got %#v", policy)
 	}
-	policy, err = store.UpdatePolicyVersionRules(ctx, admin.ID, policy.ID, 1, []control.Rule{{
-		Name:        "Block SQL user input edited",
-		Hook:        "sql",
-		Algorithm:   "sql_userinput",
-		Action:      "block",
-		Severity:    "high",
-		Expression:  "' OR '1'='1",
-		Description: "Edited before rollout",
-	}})
-	if err != nil {
-		t.Fatalf("update policy v1 draft: %v", err)
+	v1, err := store.GetPolicyVersion(ctx, policy.ID, 1)
+	if err != nil || len(v1.Rules) != 1 || v1.Rules[0].ID == "" {
+		t.Fatalf("expected v1 with a minted rule id, got %#v err=%v", v1, err)
 	}
-	if len(policy.Versions) != 1 || len(policy.Versions[0].Rules) != 1 || policy.Versions[0].Rules[0].Name != "Block SQL user input edited" || policy.Versions[0].Rules[0].ID == "" {
-		t.Fatalf("expected updated draft rule with generated id, got %#v", policy.Versions)
-	}
-	policy, err = store.AddPolicyVersion(ctx, admin.ID, policy.ID, []control.Rule{{
+	v2, created, err := store.CreatePolicyVersion(ctx, admin.ID, policy.ID, []control.Rule{{
 		Name:       "Log command execution",
 		Hook:       "command",
 		Algorithm:  "command_userinput",
 		Action:     "log",
 		Severity:   "medium",
 		Expression: "sh",
-	}})
-	if err != nil {
-		t.Fatalf("add policy v2: %v", err)
+	}}, "")
+	if err != nil || !created || v2.Version != 2 {
+		t.Fatalf("add policy v2: version=%d created=%v err=%v", v2.Version, created, err)
 	}
-	if len(policy.Versions) != 2 {
-		t.Fatalf("expected two policy versions, got %#v", policy)
+	if again, created, err := store.CreatePolicyVersion(ctx, admin.ID, policy.ID, v1.Rules, ""); err != nil || created || again.Version != 1 {
+		t.Fatalf("resubmitting v1's rules must answer v1, got version=%d created=%v err=%v", again.Version, created, err)
 	}
-	policy, err = store.RolloutPolicy(ctx, admin.ID, policy.ID, control.PolicyRollout{Version: 1, CanaryPercent: 25})
-	if err != nil {
-		t.Fatalf("rollout: %v", err)
-	}
-	if policy.Active == nil || policy.Active.Version != 1 || policy.Active.CanaryPercent != 25 {
-		t.Fatalf("unexpected rollout active policy: %#v", policy.Active)
-	}
-	if _, err := store.UpdatePolicyVersionRules(ctx, admin.ID, policy.ID, 1, []control.Rule{{
-		Name:       "Mutate active policy",
-		Hook:       "sql",
-		Action:     "block",
-		Expression: "select",
-	}}); !errors.Is(err, control.ErrInvalid) {
-		t.Fatalf("expected active policy edit to be invalid, got %v", err)
-	}
-	policies, err := store.ListPolicies(ctx)
+	policies, err := store.ListPolicies(ctx, control.PolicyQuery{})
 	if err != nil {
 		t.Fatalf("list policies: %v", err)
 	}
 	if !containsPolicy(policies, policy.ID) {
 		t.Fatalf("expected persisted policy %s in %#v", policy.ID, policies)
+	}
+	appScope := control.PolicyScope{Kind: control.ScopeApplication, ApplicationID: app.ID}
+	assign := func(draft control.AssignmentDraft) (control.PolicyAssignment, error) {
+		draft.Scope = appScope
+		current, err := store.ListPolicyAssignments(ctx, control.AssignmentQuery{})
+		if err != nil {
+			t.Fatalf("list assignments: %v", err)
+		}
+		return store.ChangePolicyAssignment(ctx, admin.ID, draft, current.Revision)
+	}
+	first, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: new(policy.ID), Version: new(1)})
+	if err != nil {
+		t.Fatalf("assign v1: %v", err)
 	}
 
 	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{
@@ -239,64 +193,46 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if agent.Status != "online" {
 		t.Fatalf("expected online heartbeat, got %#v", agent)
 	}
-	pulled, err := store.GetAgentPolicy(ctx, agent.ID)
-	if err != nil {
-		t.Fatalf("pull policy: %v", err)
-	}
-	if pulled.Version != 1 {
-		t.Fatalf("expected policy v1, got %#v", pulled)
-	}
-	if cache != nil {
-		cached, _, found, err := cache.GetAgentPolicy(ctx, agent.ID)
-		if err != nil || !found || cached.Version != 1 {
-			t.Fatalf("expected valkey policy cache hit, found=%v policy=%#v err=%v", found, cached, err)
+	pull := func(want int) {
+		t.Helper()
+		pulled, err := store.GetAgentPolicy(ctx, agent.ID)
+		if err != nil {
+			t.Fatalf("pull policy: %v", err)
+		}
+		if pulled.PolicyID != policy.ID || pulled.Version != want {
+			t.Fatalf("expected %s v%d, got %s v%d", policy.ID, want, pulled.PolicyID, pulled.Version)
 		}
 	}
-	policy, err = store.RolloutPolicy(ctx, admin.ID, policy.ID, control.PolicyRollout{Version: 2, CanaryPercent: 100})
+	pull(1)
+	if _, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: new(policy.ID), Version: new(2)}); err != nil {
+		t.Fatalf("assign v2: %v", err)
+	}
+	pull(2)
+	restoredAssignment, err := assign(control.AssignmentDraft{Action: control.RestoreAssignment, AssignmentID: new(first.ID)})
 	if err != nil {
-		t.Fatalf("rollout v2: %v", err)
+		t.Fatalf("restore v1: %v", err)
 	}
-	pulled, err = store.GetAgentPolicy(ctx, agent.ID)
-	if err != nil {
-		t.Fatalf("pull policy v2: %v", err)
-	}
-	if pulled.Version != 2 {
-		t.Fatalf("expected policy v2 before rollback, got %#v", pulled)
-	}
-	if cache != nil {
-		cached, _, found, err := cache.GetAgentPolicy(ctx, agent.ID)
-		if err != nil || !found || cached.Version != 2 {
-			t.Fatalf("expected valkey policy cache hit for v2, found=%v policy=%#v err=%v", found, cached, err)
-		}
-	}
-	policy, err = store.RollbackPolicy(ctx, admin.ID, policy.ID)
-	if err != nil {
-		t.Fatalf("rollback policy: %v", err)
-	}
-	if policy.Active == nil || policy.Active.Version != 1 || policy.Active.CanaryPercent != 100 {
-		t.Fatalf("expected rollback active policy v1, got %#v", policy.Active)
-	}
-	pulled, err = store.GetAgentPolicy(ctx, agent.ID)
-	if err != nil {
-		t.Fatalf("pull policy after rollback: %v", err)
-	}
-	if pulled.Version != 1 {
-		t.Fatalf("expected policy v1 after rollback, got %#v", pulled)
-	}
-	if cache != nil {
-		cached, _, found, err := cache.GetAgentPolicy(ctx, agent.ID)
-		if err != nil || !found || cached.Version != 1 {
-			t.Fatalf("expected valkey policy cache refresh after rollback, found=%v policy=%#v err=%v", found, cached, err)
-		}
-	}
+	pull(1)
 
+	criticalAttackRule, err := store.CreateAlertRule(ctx, admin.ID, control.AlertRule{
+		ApplicationID: app.ID,
+		Name:          "Critical attack event",
+		Enabled:       true,
+		EventType:     "attack",
+		Severity:      "critical",
+		Condition:     "severity == critical",
+		Target:        "https://hooks.example.test/security-operations",
+	})
+	if err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
 	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: app.ID,
 		EnvironmentID: env.ID,
 		AgentID:       agent.ID,
 		PolicyID:      policy.ID,
-		PolicyVersion: pulled.Version,
+		PolicyVersion: 1,
 		Hook:          "sql",
 		Algorithm:     "sql_userinput",
 		Severity:      "critical",
@@ -305,54 +241,36 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ingest event: %v", err)
 	}
-	events, err := store.ListEvents(ctx, control.SecurityEventQuery{
-		Type:          "attack",
-		ApplicationID: app.ID,
-		AgentID:       agent.ID,
-		Severity:      "critical",
-		Hook:          "sql",
-		PolicyID:      policy.ID,
-		Limit:         1,
-	})
+	filter := control.EventFilter{Types: []string{"attack"}, ApplicationID: app.ID, AgentID: agent.ID, Severities: []string{"critical"}, Hook: "sql", PolicyID: policy.ID}
+	page, err := store.ListEvents(ctx, filter, nil, 1)
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
-	if len(events) != 1 || events[0].AgentID != agent.ID || events[0].Severity != "critical" {
-		t.Fatalf("expected filtered attack event for agent %s in %#v", agent.ID, events)
+	if len(page.Items) != 1 || page.Items[0].AgentID != agent.ID || page.Items[0].Severity != "critical" {
+		t.Fatalf("expected filtered attack event for agent %s in %#v", agent.ID, page.Items)
 	}
-	recycled, err := store.SoftDeleteEvents(ctx, admin.ID, control.EventRecycleBinRequest{IDs: []string{events[0].ID}})
-	if err != nil {
-		t.Fatalf("soft-delete event: %v", err)
+	eventID := page.Items[0].ID
+	if recycled, err := store.DeleteEvents(ctx, admin.ID, []string{eventID}); err != nil || len(recycled) != 1 {
+		t.Fatalf("expected one recycled event, got %v %v", recycled, err)
 	}
-	if recycled.Count != 1 {
-		t.Fatalf("expected one recycled event, got %#v", recycled)
+	if live, err := store.ListEvents(ctx, control.EventFilter{ApplicationID: app.ID}, nil, 10); err != nil || len(live.Items) != 0 {
+		t.Fatalf("expected recycled event to leave the live list, got %#v %v", live.Items, err)
 	}
-	activeAfterDelete, err := store.ListEvents(ctx, control.SecurityEventQuery{Type: "attack", ApplicationID: app.ID, Limit: 10})
-	if err != nil {
-		t.Fatalf("list events after recycle: %v", err)
-	}
-	if len(activeAfterDelete) != 0 {
-		t.Fatalf("expected recycled event to leave active list, got %#v", activeAfterDelete)
-	}
-	recycleBin, err := store.ListEvents(ctx, control.SecurityEventQuery{Type: "attack", ApplicationID: app.ID, DeletedOnly: true, Limit: 10})
+	bin, err := store.ListEvents(ctx, control.EventFilter{ApplicationID: app.ID, Deleted: true}, nil, 10)
 	if err != nil {
 		t.Fatalf("list recycled events: %v", err)
 	}
-	if len(recycleBin) != 1 || recycleBin[0].DeletedAt == nil || recycleBin[0].DeletedBy != admin.ID {
-		t.Fatalf("expected deleted event metadata, got %#v", recycleBin)
+	if len(bin.Items) != 1 || bin.Items[0].DeletedAt == nil || bin.Items[0].DeletedBy == nil || bin.Items[0].DeletedBy.UserID != admin.ID {
+		t.Fatalf("expected deleted event metadata, got %#v", bin.Items)
 	}
-	restored, err := store.RestoreDeletedEvents(ctx, admin.ID, control.EventRecycleBinRequest{IDs: []string{events[0].ID}})
-	if err != nil {
-		t.Fatalf("restore event: %v", err)
-	}
-	if restored.Count != 1 {
-		t.Fatalf("expected one restored event, got %#v", restored)
+	if restored, err := store.RestoreEvents(ctx, admin.ID, []string{eventID}); err != nil || len(restored) != 1 {
+		t.Fatalf("expected one restored event, got %v %v", restored, err)
 	}
 	deliveries, err := store.ListAlertDeliveries(ctx)
 	if err != nil {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
-	if !containsAlertDelivery(deliveries, "alr_critical_attack") {
+	if !containsAlertDelivery(deliveries, criticalAttackRule.ID) {
 		t.Fatalf("expected critical attack alert delivery in %#v", deliveries)
 	}
 	if _, err := store.IngestDependency(ctx, control.Dependency{
@@ -374,31 +292,18 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("ingest dependency: %v", err)
 	}
 	dependencies, err := store.ListDependencies(ctx, control.DependencyQuery{
-		ApplicationID:         app.ID,
-		AgentID:               agent.ID,
-		Name:                  "spring-web",
-		Ecosystem:             "maven",
-		VulnerabilitySeverity: "critical",
-		ObservedAfter:         now().Add(-time.Hour),
-		ObservedBefore:        now().Add(time.Hour),
-		Limit:                 1,
+		ApplicationID: app.ID,
+		EnvironmentID: env.ID,
+		Q:             "spring",
+		Ecosystem:     "maven",
+		MinSeverity:   "critical",
+		Limit:         1,
 	})
 	if err != nil {
 		t.Fatalf("list dependencies: %v", err)
 	}
-	if len(dependencies) != 1 || dependencies[0].Name != "spring-web" || dependencies[0].AgentID != agent.ID || dependencies[0].PackagePath == "" || len(dependencies[0].Vulnerabilities) != 1 {
+	if dependencies.Total != 1 || len(dependencies.Items) != 1 || dependencies.Items[0].Name != "spring-web" || dependencies.Items[0].AgentID != agent.ID || dependencies.Items[0].EnvironmentID != env.ID || dependencies.Items[0].PackagePath == "" || len(dependencies.Items[0].Vulnerabilities) != 1 {
 		t.Fatalf("expected filtered dependency inventory to include spring-web for agent %s, got %#v", agent.ID, dependencies)
-	}
-	dependencies, err = store.ListDependencies(ctx, control.DependencyQuery{
-		ApplicationID:         app.ID,
-		VulnerabilitySeverity: "low",
-		Limit:                 1,
-	})
-	if err != nil {
-		t.Fatalf("list dependencies by nonmatching vulnerability: %v", err)
-	}
-	if len(dependencies) != 0 {
-		t.Fatalf("expected low severity dependency query to be empty, got %#v", dependencies)
 	}
 	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
 		ApplicationID: app.ID,
@@ -416,20 +321,17 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("ingest baseline finding: %v", err)
 	}
 	findings, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{
-		ApplicationID:  app.ID,
-		EnvironmentID:  env.ID,
-		AgentID:        agent.ID,
-		Severity:       "medium",
-		Status:         "warning",
-		Category:       "runtime",
-		ObservedAfter:  now().Add(-time.Hour),
-		ObservedBefore: now().Add(time.Hour),
-		Limit:          1,
+		ApplicationID: app.ID,
+		EnvironmentID: env.ID,
+		Severity:      "medium",
+		Status:        "warning",
+		Q:             "SECURITY_MANAGER",
+		Limit:         1,
 	})
 	if err != nil {
 		t.Fatalf("list baseline findings: %v", err)
 	}
-	if len(findings) != 1 || findings[0].CheckID != "jvm.security_manager" || findings[0].Attributes["runtime"] != "java" {
+	if len(findings.Items) != 1 || findings.Items[0].CheckID != "jvm.security_manager" || findings.Items[0].Attributes["runtime"] != "java" || findings.Items[0].AgentHostname != agent.Hostname {
 		t.Fatalf("expected filtered baseline finding for agent %s, got %#v", agent.ID, findings)
 	}
 	findings, err = store.ListBaselineFindings(ctx, control.BaselineFindingQuery{
@@ -440,49 +342,27 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list nonmatching baseline findings: %v", err)
 	}
-	if len(findings) != 0 {
+	if findings.Total != 0 || len(findings.Items) != 0 {
 		t.Fatalf("expected failed baseline query to be empty, got %#v", findings)
 	}
-	overview, err := store.Overview(ctx)
+	totals, err := store.EventTotals(ctx, nil)
 	if err != nil {
-		t.Fatalf("overview: %v", err)
+		t.Fatalf("event totals: %v", err)
 	}
-	if overview.ApplicationCount < 1 || overview.AgentCount < 1 || overview.EventsByType["attack"] < 1 {
-		t.Fatalf("unexpected overview: %#v", overview)
+	if totals.ApplicationCount < 1 || totals.ByType["attack"] < 1 {
+		t.Fatalf("unexpected event totals: %#v", totals)
 	}
-	audit, err := store.ListAuditLogs(ctx)
-	if err != nil {
-		t.Fatalf("audit: %v", err)
-	}
-	if !containsAuditAction(audit, "policy.rollout") {
-		t.Fatalf("expected policy rollout audit in %#v", audit)
-	}
-	for _, action := range []string{"policy.version.update", "dependency.ingest", "baseline.ingest"} {
-		if !containsAuditAction(audit, action) {
-			t.Fatalf("expected %s audit in %#v", action, audit)
+	audit := storetest.AuditLogs(t, store, control.AuditFilter{})
+	requireAudit(t, audit, "policy.version.create", policy.ID, map[string]any{"version": float64(1), "rule_count": float64(1)})
+	requireAudit(t, audit, "policy.version.create", policy.ID, map[string]any{"version": float64(2), "rule_count": float64(1)})
+	requireAudit(t, audit, "policy.assignment.change", first.ID, map[string]any{"action": "assign", "revision": float64(first.Revision), "scope": appScope.Key(), "policy_id": policy.ID, "version": float64(1)})
+	requireAudit(t, audit, "policy.assignment.change", restoredAssignment.ID, map[string]any{"action": "restore", "revision": float64(restoredAssignment.Revision), "restored_from": first.ID})
+	// What agents report is not audited: neither their registration, which
+	// is how they authenticate, nor what they ingest.
+	for _, noisy := range []string{"agent.heartbeat", "event.ingest", "agent.register", "dependency.ingest", "baseline.ingest"} {
+		if hasAuditAction(t, store, noisy) {
+			t.Fatalf("expected %s to be excluded from audit logs", noisy)
 		}
-	}
-	for _, noisy := range []string{"agent.heartbeat", "event.ingest"} {
-		if containsAuditAction(audit, noisy) {
-			t.Fatalf("expected %s to be excluded from audit logs, got %#v", noisy, audit)
-		}
-	}
-	if _, err := store.UpsertApplicationSetting(ctx, admin.ID, control.ApplicationSetting{
-		ApplicationID: defaultAppID,
-		Key:           "alerts.delivery",
-		Value: map[string]any{
-			"email_enabled": true,
-			"severity":      "high",
-		},
-	}); err != nil {
-		t.Fatalf("upsert application setting: %v", err)
-	}
-	settings, err := store.ListApplicationSettings(ctx, defaultAppID, "")
-	if err != nil {
-		t.Fatalf("list application settings: %v", err)
-	}
-	if !containsApplicationSetting(settings, "alerts.delivery") {
-		t.Fatalf("expected persisted setting in %#v", settings)
 	}
 	alertRule, err := store.CreateAlertRule(ctx, admin.ID, control.AlertRule{
 		Name:        "Critical crash",
@@ -491,20 +371,13 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		EventType:   "crash",
 		Severity:    "critical",
 		Condition:   "severity == critical",
-		Target:      "platform-operations",
+		Target:      "https://hooks.example.test/platform-operations",
 	})
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	alertRule, err = store.UpdateAlertRule(ctx, admin.ID, alertRule.ID, control.AlertRule{
-		Name:        alertRule.Name,
-		Description: "Disabled for maintenance",
-		Enabled:     false,
-		EventType:   alertRule.EventType,
-		Severity:    alertRule.Severity,
-		Condition:   alertRule.Condition,
-		Target:      alertRule.Target,
-	})
+	disabled, description := false, "Disabled for maintenance"
+	alertRule, err = store.UpdateAlertRule(ctx, admin.ID, alertRule.ID, control.AlertRulePatch{Description: &description, Enabled: &disabled})
 	if err != nil {
 		t.Fatalf("update alert rule: %v", err)
 	}
@@ -562,23 +435,19 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if appliedCleanup.Counts["events"] != previewCleanup.Counts["events"] || appliedCleanup.Counts["dependencies"] != previewCleanup.Counts["dependencies"] {
 		t.Fatalf("expected cleanup counts to match preview=%#v applied=%#v", previewCleanup, appliedCleanup)
 	}
-	eventsAfterCleanup, err := store.ListEvents(ctx, control.SecurityEventQuery{ApplicationID: app.ID, Limit: 10})
+	eventsAfterCleanup, err := store.ListEvents(ctx, control.EventFilter{ApplicationID: app.ID}, nil, 10)
 	if err != nil {
 		t.Fatalf("list events after cleanup: %v", err)
 	}
-	if len(eventsAfterCleanup) != 0 {
-		t.Fatalf("expected cleanup to purge application events, got %#v", eventsAfterCleanup)
+	if len(eventsAfterCleanup.Items) != 0 {
+		t.Fatalf("expected cleanup to purge application events, got %#v", eventsAfterCleanup.Items)
 	}
-	audit, err = store.ListAuditLogs(ctx)
-	if err != nil {
-		t.Fatalf("audit after cleanup: %v", err)
-	}
-	if !containsAuditAction(audit, "maintenance.cleanup") {
-		t.Fatalf("expected maintenance cleanup audit in %#v", audit)
+	if !hasAuditAction(t, store, "maintenance.cleanup") {
+		t.Fatal("expected maintenance cleanup to be audited")
 	}
 
 	reloaded := NewStore(db, now)
-	apps, err := reloaded.ListApplications(ctx)
+	apps, err := reloaded.ListApplications(ctx, nil)
 	if err != nil {
 		t.Fatalf("reload applications: %v", err)
 	}
@@ -596,13 +465,32 @@ func containsEventForAgent(events []control.SecurityEvent, agentID string) bool 
 	return false
 }
 
-func containsAuditAction(logs []control.AuditLog, action string) bool {
+// requireAudit finds the audit entry of the action on the resource and checks
+// the details it must carry.
+func requireAudit(t *testing.T, logs []control.AuditLog, action string, resource string, details map[string]any) {
+	t.Helper()
 	for _, log := range logs {
-		if log.Action == action {
-			return true
+		if log.Action != action || log.Resource != resource {
+			continue
+		}
+		matches := true
+		for key, want := range details {
+			matches = matches && log.Details[key] == want
+		}
+		if matches {
+			return
 		}
 	}
-	return false
+	t.Fatalf("no %s audit of %s with %v in %#v", action, resource, details, logs)
+}
+
+func hasAuditAction(t *testing.T, store *Store, action string) bool {
+	t.Helper()
+	page, err := store.ListAuditLogs(t.Context(), control.AuditFilter{Action: action}, nil, 1)
+	if err != nil {
+		t.Fatalf("audit: %v", err)
+	}
+	return len(page.Items) > 0
 }
 
 func containsApplication(apps []control.Application, appID string) bool {
@@ -623,36 +511,9 @@ func containsUser(users []control.User, userID string) bool {
 	return false
 }
 
-func containsPolicy(policies []control.PolicySet, policyID string) bool {
+func containsPolicy(policies []control.PolicySummary, policyID string) bool {
 	for _, policy := range policies {
 		if policy.ID == policyID {
-			return true
-		}
-	}
-	return false
-}
-
-func containsDependency(dependencies []control.Dependency, name string) bool {
-	for _, dep := range dependencies {
-		if dep.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func containsSetting(settings []control.SystemSetting, key string) bool {
-	for _, setting := range settings {
-		if setting.Key == key {
-			return true
-		}
-	}
-	return false
-}
-
-func containsApplicationSetting(settings []control.ApplicationSetting, key string) bool {
-	for _, setting := range settings {
-		if setting.Key == key {
 			return true
 		}
 	}
@@ -675,126 +536,4 @@ func containsAlertDelivery(deliveries []control.AlertDelivery, ruleID string) bo
 		}
 	}
 	return false
-}
-
-func TestStoreRollbackPolicyScopedToTargetPolicy(t *testing.T) {
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open postgres: %v", err)
-	}
-	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		t.Fatalf("ping postgres: %v", err)
-	}
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
-
-	now := func() time.Time { return time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC) }
-	store := NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin")
-	if err := store.EnsureSeedData(ctx); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	_, admin, err := store.Login(ctx, "admin@ohmyrasp.local", "postgres-test-admin-password")
-	if err != nil {
-		t.Fatalf("login admin: %v", err)
-	}
-
-	appA, err := store.CreateApplication(ctx, admin.ID, control.Application{Name: fmt.Sprintf("Rollback Scope A %d", time.Now().UnixNano())})
-	if err != nil {
-		t.Fatalf("create app A: %v", err)
-	}
-	appB, err := store.CreateApplication(ctx, admin.ID, control.Application{Name: fmt.Sprintf("Rollback Scope B %d", time.Now().UnixNano())})
-	if err != nil {
-		t.Fatalf("create app B: %v", err)
-	}
-	envA, err := store.CreateEnvironment(ctx, admin.ID, appA.ID, control.Environment{Name: "prod-a", Kind: "production"})
-	if err != nil {
-		t.Fatalf("create env A: %v", err)
-	}
-	envB, err := store.CreateEnvironment(ctx, admin.ID, appB.ID, control.Environment{Name: "prod-b", Kind: "production"})
-	if err != nil {
-		t.Fatalf("create env B: %v", err)
-	}
-
-	sqlRule := []control.Rule{{
-		Name:       "SQL",
-		Hook:       "sql",
-		Algorithm:  "sql_userinput",
-		Action:     "block",
-		Severity:   "high",
-		Expression: `algorithm == "sql_userinput"`,
-	}}
-
-	policyA, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: "Rollback Scope Policy A"})
-	if err != nil {
-		t.Fatalf("create policy A: %v", err)
-	}
-	policyA, err = store.AddPolicyVersion(ctx, admin.ID, policyA.ID, sqlRule)
-	if err != nil {
-		t.Fatalf("add policy A v1: %v", err)
-	}
-	policyA, err = store.AddPolicyVersion(ctx, admin.ID, policyA.ID, sqlRule)
-	if err != nil {
-		t.Fatalf("add policy A v2: %v", err)
-	}
-	if _, err := store.RolloutPolicy(ctx, admin.ID, policyA.ID, control.PolicyRollout{Version: 2, CanaryPercent: 100, ApplicationID: appA.ID}); err != nil {
-		t.Fatalf("rollout policy A v2: %v", err)
-	}
-
-	policyB, err := store.CreatePolicy(ctx, admin.ID, control.PolicySet{Name: "Rollback Scope Policy B"})
-	if err != nil {
-		t.Fatalf("create policy B: %v", err)
-	}
-	policyB, err = store.AddPolicyVersion(ctx, admin.ID, policyB.ID, sqlRule)
-	if err != nil {
-		t.Fatalf("add policy B v1: %v", err)
-	}
-	if _, err := store.RolloutPolicy(ctx, admin.ID, policyB.ID, control.PolicyRollout{Version: 1, CanaryPercent: 100, ApplicationID: appB.ID}); err != nil {
-		t.Fatalf("rollout policy B v1: %v", err)
-	}
-
-	agentA, err := store.RegisterAgent(ctx, appA.ID, appA.Secret, control.Agent{EnvironmentID: envA.ID, Hostname: "rollback-a", Runtime: "java", Version: "1.0.0"})
-	if err != nil {
-		t.Fatalf("register agent A: %v", err)
-	}
-	agentB, err := store.RegisterAgent(ctx, appB.ID, appB.Secret, control.Agent{EnvironmentID: envB.ID, Hostname: "rollback-b", Runtime: "java", Version: "1.0.0"})
-	if err != nil {
-		t.Fatalf("register agent B: %v", err)
-	}
-
-	if _, err := store.RollbackPolicy(ctx, admin.ID, policyA.ID); err != nil {
-		t.Fatalf("rollback policy A: %v", err)
-	}
-
-	agents, err := store.ListAgents(ctx)
-	if err != nil {
-		t.Fatalf("list agents: %v", err)
-	}
-	byID := map[string]control.Agent{}
-	for _, agent := range agents {
-		byID[agent.ID] = agent
-	}
-	gotA, ok := byID[agentA.ID]
-	if !ok {
-		t.Fatalf("agent A not found in %#v", agents)
-	}
-	if gotA.PolicyID != policyA.ID || gotA.PolicyVersion != 1 {
-		t.Fatalf("expected agent A on policy A v1, got policy=%s v%d", gotA.PolicyID, gotA.PolicyVersion)
-	}
-
-	gotB, ok := byID[agentB.ID]
-	if !ok {
-		t.Fatalf("agent B not found in %#v", agents)
-	}
-	if gotB.PolicyID != policyB.ID || gotB.PolicyVersion != 1 {
-		t.Fatalf("expected agent B untouched on policy B v1, got policy=%s v%d", gotB.PolicyID, gotB.PolicyVersion)
-	}
 }

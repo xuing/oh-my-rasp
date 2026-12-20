@@ -226,10 +226,11 @@ mod tests {
 
     #[test]
     fn export_redaction_corpus() {
-        let samples: Vec<[String; 2]> = serde_json::from_str(include_str!(
-            "../../api/internal/httpapi/testdata/case_export_redaction.json"
-        ))
-        .unwrap();
+        // The API exports detector inputs as observed since events r3 and no
+        // longer shares this corpus; the daemon's scrubbing export keeps it
+        // until its export follows the API's (plan D6).
+        let samples: Vec<[String; 2]> =
+            serde_json::from_str(include_str!("../testdata/case_export_redaction.json")).unwrap();
         for [input, expected] in samples {
             let line = json!({"kind":"detection","hook":"request","algorithm":"request_scanner",
                 "message":input,"details":{"query":input}})

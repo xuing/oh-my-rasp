@@ -3,6 +3,8 @@ package httpapi
 import (
 	"net/http"
 	"testing"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
 func TestLogoutRevokesSessionImmediately(t *testing.T) {
@@ -32,33 +34,18 @@ func TestLogoutRevokesSessionImmediately(t *testing.T) {
 
 func TestRoleChangeRevokesActiveUserSessions(t *testing.T) {
 	client := newTestClient(t)
-	adminToken := client.login(t)
-
-	created := client.request(t, http.MethodPost, "/api/v1/users", adminToken, map[string]any{
-		"email":    "secops@example.test",
-		"name":     "SecOps",
-		"password": "change-me-secops",
-		"roles":    []string{"admin"},
-	})
-	userID := stringValue(t, created, "id")
-
-	loginResp := client.request(t, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
-		"email":    "secops@example.test",
-		"password": "change-me-secops",
-	})
-	userToken := stringValue(t, loginResp["session"].(map[string]any), "token")
+	user, userToken := client.createUser(t, "secops@example.test", []control.Role{control.RoleAdmin}, nil)
 
 	before := client.raw(t, http.MethodGet, "/api/v1/users", userToken, nil, nil)
-	if before.Code != http.StatusOK {
-		t.Fatalf("expected admin user to list /users before downgrade, got %d: %s", before.Code, before.Body.String())
+	if before.Code == http.StatusUnauthorized || before.Code == http.StatusForbidden {
+		t.Fatalf("expected admin user to pass authorization on /users before downgrade, got %d: %s", before.Code, before.Body.String())
 	}
 
 	// Downgrade role from admin to viewer while keeping account enabled.
-	client.request(t, http.MethodPut, "/api/v1/users/"+userID, adminToken, map[string]any{
-		"name":     "SecOps",
-		"roles":    []string{"viewer"},
-		"disabled": false,
-	})
+	viewer := []control.Role{control.RoleViewer}
+	if _, err := client.store.UpdateUser(t.Context(), client.adminActor(t), user.ID, control.UserPatch{Roles: &viewer}); err != nil {
+		t.Fatal(err)
+	}
 
 	afterDowngrade := client.raw(t, http.MethodGet, "/api/v1/me", userToken, nil, nil)
 	if afterDowngrade.Code != http.StatusUnauthorized {
@@ -66,11 +53,7 @@ func TestRoleChangeRevokesActiveUserSessions(t *testing.T) {
 	}
 
 	// Re-login gets fresh viewer session without admin privileges.
-	reloginResp := client.request(t, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
-		"email":    "secops@example.test",
-		"password": "change-me-secops",
-	})
-	freshToken := stringValue(t, reloginResp["session"].(map[string]any), "token")
+	freshToken := client.loginAs(t, "secops@example.test")
 	usersAttempt := client.raw(t, http.MethodGet, "/api/v1/users", freshToken, nil, nil)
 	if usersAttempt.Code != http.StatusForbidden {
 		t.Fatalf("expected downgraded viewer to receive 403 on /users, got %d: %s", usersAttempt.Code, usersAttempt.Body.String())

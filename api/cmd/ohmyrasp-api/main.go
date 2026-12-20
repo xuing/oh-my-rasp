@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	_ "github.com/ClickHouse/clickhouse-go/v2"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
 	chstore "github.com/ohmyrasp/control-plane/internal/storage/clickhouse"
@@ -61,14 +63,14 @@ func main() {
 		}
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	alerts, err := alertDeliveryWorker(store, logger)
+	if err != nil {
+		logger.Error("invalid alert delivery settings", "error", err)
+		os.Exit(1)
+	}
+	server.WithAlertWebhook(alerts.Webhook)
 	if envBool("OHMYRASP_ALERT_DELIVERY_ENABLED", true) {
-		worker := httpapi.NewAlertDeliveryWorker(store, logger, httpapi.AlertDeliveryWorkerOptions{
-			Interval:       envDuration("OHMYRASP_ALERT_DELIVERY_INTERVAL", 10*time.Second),
-			RequestTimeout: envDuration("OHMYRASP_ALERT_DELIVERY_TIMEOUT", 5*time.Second),
-			BatchSize:      envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50),
-			LeaseTTL:       envDuration("OHMYRASP_ALERT_DELIVERY_LEASE_TTL", 60*time.Second),
-		})
-		go worker.Run(workerCtx)
+		go alerts.Run(workerCtx)
 		logger.Info("alert delivery worker enabled")
 	}
 	if drainer, ok := store.(httpapi.EventOutboxDrainer); ok && envBool("OHMYRASP_EVENT_OUTBOX_DRAIN_ENABLED", true) {
@@ -125,6 +127,12 @@ func env(name string, fallback string) string {
 }
 
 func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpapi.RateLimiter, func(), error) {
+	// Either store creates the first administrator with this email, held to
+	// the invariant every account email holds.
+	adminEmail, err := control.NormalizeAccountEmail(env("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", "admin@ohmyrasp.local"))
+	if err != nil {
+		return nil, nil, func() {}, fmt.Errorf("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL must be an email address of at most %d characters without control characters or U+FFFD: %w", control.MaxAccountEmailLength, err)
+	}
 	mode := env("OHMYRASP_STORE", "")
 	postgresDSN := env("OHMYRASP_POSTGRES_DSN", "")
 	clickHouseDSN := env("OHMYRASP_CLICKHOUSE_DSN", "")
@@ -161,15 +169,20 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 			return nil, nil, func() {}, errors.New("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD is required for memory store bootstrap")
 		}
 		logger.Info("using in-memory store", "reason", memoryReason(mode, postgresDSN))
-		return control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
-			AdminEmail:        env("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", "admin@ohmyrasp.local"),
+		store, err := control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
+			AdminEmail:        adminEmail,
 			AdminPassword:     bootstrapPassword,
 			AdminName:         env("OHMYRASP_BOOTSTRAP_ADMIN_NAME", "Default Admin"),
 			ApplicationSecret: os.Getenv("OHMYRASP_BOOTSTRAP_APP_SECRET"),
 			ApplicationName:   env("OHMYRASP_BOOTSTRAP_APP_NAME", "Local Java Service"),
 			EnvironmentName:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_NAME", "production"),
 			EnvironmentKind:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_KIND", "production"),
-		}).WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)), limiter, cleanup, nil
+		})
+		if err != nil {
+			cleanup()
+			return nil, nil, func() {}, err
+		}
+		return store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)), limiter, cleanup, nil
 	}
 	if postgresDSN == "" {
 		cleanup()
@@ -202,19 +215,21 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		_ = db.Close()
 		previousCleanup()
 	}
-	bootstrapPassword := os.Getenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD")
-	if bootstrapPassword == "" {
-		cleanup()
-		return nil, nil, func() {}, errors.New("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD is required for postgres store bootstrap")
-	}
-	store := pgstore.NewStore(db, time.Now).WithBootstrapAdmin(
-		env("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", "admin@ohmyrasp.local"),
-		bootstrapPassword,
+	// The password is needed only to initialize an empty database; the store
+	// refuses to seed without it and starts an initialized one without.
+	store, err := pgstore.NewStore(db, time.Now).WithBootstrapAdmin(
+		adminEmail,
+		os.Getenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD"),
 		env("OHMYRASP_BOOTSTRAP_ADMIN_NAME", "Default Admin"),
-	).WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
+	)
+	if err != nil {
+		cleanup()
+		return nil, nil, func() {}, err
+	}
+	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
 	if valkeyCache != nil {
-		store.WithSessionCache(valkeyCache).WithAgentPolicyCache(valkeyCache)
-		logger.Info("postgres store valkey caches enabled")
+		store.WithSessionCache(valkeyCache)
+		logger.Info("postgres store valkey session cache enabled")
 	}
 	if clickHouseDSN != "" {
 		chDB, err := sql.Open("clickhouse", clickHouseDSN)
@@ -249,6 +264,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		logger.Info("clickhouse analytics enabled")
 	}
 	if err := store.EnsureSeedData(ctx); err != nil {
+		if errors.Is(err, pgstore.ErrBootstrapPasswordRequired) {
+			err = fmt.Errorf("set OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD to initialize an empty database: %w", err)
+		}
 		cleanup()
 		return nil, nil, func() {}, err
 	}
@@ -290,6 +308,37 @@ func envInt(name string, fallback int) int {
 		return fallback
 	}
 	return parsed
+}
+
+// alertDeliveryWorker builds the alert delivery worker from its settings,
+// which alert target tests share. A duration that is set must be a positive
+// one; the worker then refuses settings it cannot run with, as it would use
+// them.
+func alertDeliveryWorker(store control.Store, logger *slog.Logger) (*alerting.Worker, error) {
+	options := alerting.Options{BatchSize: envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50)}
+	for _, setting := range []struct {
+		name string
+		into *time.Duration
+	}{
+		{"OHMYRASP_ALERT_DELIVERY_INTERVAL", &options.Interval},
+		{"OHMYRASP_ALERT_DELIVERY_TIMEOUT", &options.RequestTimeout},
+		{"OHMYRASP_ALERT_DELIVERY_LEASE_TTL", &options.LeaseTTL},
+	} {
+		value := os.Getenv(setting.name)
+		if value == "" {
+			continue
+		}
+		parsed, err := time.ParseDuration(value)
+		if err != nil || parsed <= 0 {
+			return nil, fmt.Errorf("%s (%q) must be a positive duration such as 30s", setting.name, value)
+		}
+		*setting.into = parsed
+	}
+	worker, err := alerting.NewWorker(store, logger, options)
+	if err != nil {
+		return nil, fmt.Errorf("OHMYRASP_ALERT_DELIVERY_TIMEOUT and OHMYRASP_ALERT_DELIVERY_LEASE_TTL: %w", err)
+	}
+	return worker, nil
 }
 
 func envDuration(name string, fallback time.Duration) time.Duration {

@@ -316,11 +316,11 @@ export type EventCaseExportResponse = {
     event_id: string;
     kind: 'benign' | 'attack';
     /**
-     * The event's hook when it is an identifier
+     * The event's hook when it is an identifier, else empty and listed in redacted_fields
      */
     hook: string;
     /**
-     * The event's algorithm when it is an identifier
+     * The event's algorithm when it is an identifier, else empty and listed in redacted_fields
      */
     algorithm: string;
     rule_family: string;
@@ -933,6 +933,9 @@ export type EnvironmentKind = 'production' | 'staging' | 'test' | 'development' 
  */
 export type FleetCounts = {
     total: number;
+    /**
+     * Agents whose connectivity is online
+     */
     online: number;
 };
 
@@ -1276,7 +1279,7 @@ export type EventType = 'attack' | 'hook' | 'performance' | 'crash' | 'error';
 export type EventSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info' | 'unknown';
 
 /**
- * From the agent's action: block→blocked, log→logged, anything else or missing→unknown.
+ * From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way.
  */
 export type EventAction = 'blocked' | 'logged' | 'unknown';
 
@@ -1336,8 +1339,17 @@ export type SeverityCounts = {
  */
 export type FleetHealth = {
     total: number;
+    /**
+     * Agents whose connectivity is online
+     */
     online: number;
+    /**
+     * Agents whose connectivity is offline
+     */
     offline: number;
+    /**
+     * Agents whose version_status is outdated
+     */
     outdated: number;
     /**
      * Agents whose policy_status is drift or refused

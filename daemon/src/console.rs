@@ -38,7 +38,8 @@ use serde_json::{Value, json};
 
 use crate::config::ConsoleConfig;
 use crate::control::{
-    ControlState, ControlStatus, ControlTooLarge, Controller, Mode, OutsideRequest,
+    ControlNotDurable, ControlState, ControlStatus, ControlTooLarge, Controller, Mode,
+    OutsideRequest,
 };
 use crate::decision::{DecisionBroker, DecisionModelPatch};
 use crate::store::EventStore;
@@ -622,13 +623,22 @@ fn render_metrics(status: &CloudStatus, control: &ControlStatus) -> String {
     );
     gauge(
         "ohmyrasp_control_write_refused",
-        "Whether the last control file write was refused because the document was larger than the agents read (1) or not (0).",
-        control.write_refused.is_some() as i64,
+        "Whether a cloud policy or a console change is refused (1) or not (0): the control document would be larger than the agents read, or the daemon rejects a cloud policy's decision-model configuration.",
+        (control.policy_refused.is_some() || control.write_refused.is_some()) as i64,
     );
     gauge(
         "ohmyrasp_events_pending",
         "Detection events buffered awaiting upload.",
         status.pending as i64,
+    );
+    gauge(
+        "ohmyrasp_events_held",
+        "Events found at start-up waiting for another deployment (or for none known), which this daemon does not upload.",
+        status
+            .held_events
+            .iter()
+            .map(|held| held.pending as i64)
+            .sum(),
     );
 
     let mut counter = |name: &str, help: &str, value: u64| {
@@ -829,29 +839,38 @@ async fn decision_config_post(
                 }),
             )
         })?;
-    state
-        .controller
-        .set_decision_model(pending.agent_control())
-        .map_err(|err| {
-            let status = if err.downcast_ref::<ControlTooLarge>().is_some() {
+    let warning = match state.controller.set_decision_model(pending.agent_control()) {
+        Ok(_) => None,
+        // The file the agents read holds the new projection: the broker follows it.
+        Err(err) if err.is::<ControlNotDurable>() => {
+            tracing::warn!(%err, "decision-model update applied; a power loss can undo it");
+            Some(err.to_string())
+        }
+        Err(err) => {
+            let status = if err.is::<ControlTooLarge>() {
                 StatusCode::CONFLICT
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            (
+            return Err((
                 status,
                 Json(ApiError {
                     error: err.to_string(),
                 }),
-            )
-        })?;
+            ));
+        }
+    };
     let view = pending.commit();
-    Ok(Json(json!({
+    let mut body = json!({
         "config": view,
         "evaluate_endpoint": state.decision_broker.evaluate_endpoint(),
         "evaluate_unix_socket": state.decision_broker.evaluate_unix_socket(),
         "metrics": state.decision_broker.metrics_snapshot(),
-    })))
+    });
+    if let Some(warning) = warning {
+        body["warning"] = json!(warning);
+    }
+    Ok(Json(body))
 }
 
 #[cfg(test)]
@@ -879,14 +898,15 @@ mod tests {
         };
         let refused = ControlStatus {
             oversized_file_replaced: None,
-            write_refused: Some(crate::control::WriteRefused {
+            write_refused: None,
+            policy_refused: Some(crate::control::WriteRefused {
                 change: "policy",
                 size_bytes: 2_000_000,
                 limit_bytes: crate::control::MAX_CONTROL_BYTES,
                 at: "t".into(),
                 message: "m".into(),
                 agents_apply_state: true,
-                identity: None,
+                policy: None,
             }),
         };
         let text = render_metrics(&status, &refused);
@@ -894,6 +914,25 @@ mod tests {
         assert!(
             render_metrics(&status, &ControlStatus::default())
                 .contains("ohmyrasp_control_write_refused 0")
+        );
+        assert!(text.contains("ohmyrasp_events_held 0"));
+        let held = CloudStatus {
+            held_events: vec![
+                crate::deployment::HeldEvents {
+                    deployment: None,
+                    dir: "/b".into(),
+                    pending: 2,
+                },
+                crate::deployment::HeldEvents {
+                    deployment: None,
+                    dir: "/b/deployments/x".into(),
+                    pending: 5,
+                },
+            ],
+            ..status.clone()
+        };
+        assert!(
+            render_metrics(&held, &ControlStatus::default()).contains("ohmyrasp_events_held 7")
         );
         assert!(text.contains("# TYPE ohmyrasp_events_dropped_total counter"));
         assert!(text.contains("ohmyrasp_events_dropped_total 7"));
@@ -1512,6 +1551,54 @@ mod tests {
         assert_eq!(timings[0]["total_ns"], json!(12_500_000));
         assert_eq!(timings[0]["max_ns"], json!(300_000));
         assert!((timings[0]["avg_us"].as_f64().unwrap() - 50.0).abs() < 1e-6);
+    }
+
+    /// A decision-model update whose control file is renamed into place but whose directory
+    /// cannot be synced is applied: the agents read the new projection, so the broker follows
+    /// it, and the answer says a power loss can undo it.
+    #[tokio::test]
+    async fn a_decision_model_update_the_control_file_holds_is_applied_even_unsynced() {
+        use crate::util::crash::{self, Fate};
+        let (_dir, state) = test_state();
+        state
+            .decision_broker
+            .set_bound_addr("127.0.0.1:19801".parse().unwrap());
+        let app = router(state.clone());
+        crash::plan(|path, _| {
+            if path.ends_with("control.json") {
+                Fate::Unsynced
+            } else {
+                Fate::Made
+            }
+        });
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/decision/config")
+                    .header(HOST, "127.0.0.1:7070")
+                    .header(AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "enabled": true, "provider": "jev", "api_key": "tsai_key" })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        crash::allow_writes(None);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 65_536)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            body["warning"].as_str().is_some_and(|w| !w.is_empty()),
+            "{body}"
+        );
+        assert!(state.controller.snapshot().decision_model.unwrap().enabled);
+        assert!(state.decision_broker.config_snapshot().enabled);
     }
 
     #[tokio::test]

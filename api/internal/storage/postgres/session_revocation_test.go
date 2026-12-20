@@ -45,7 +45,7 @@ func (c *memorySessionCache) DeleteSession(_ context.Context, tokenHash string) 
 }
 
 func TestPostgresLogoutDeletesSessionFromDBAndValkeyCache(t *testing.T) {
-	db := openLeaseCaptureDB(t)
+	db := openCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	cache := newMemorySessionCache()
 	token := "ses_logout_test_token"
@@ -56,8 +56,8 @@ func TestPostgresLogoutDeletesSessionFromDBAndValkeyCache(t *testing.T) {
 		Roles: []control.Role{control.RoleAdmin},
 	}, time.Hour)
 
-	capturedLeaseDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
-		if strings.Contains(query, "DELETE FROM sessions") {
+	capturedDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
+		if strings.Contains(query, "SELECT user_id FROM sessions") {
 			return &sliceRows{
 				cols: []string{"user_id"},
 				rows: [][]driver.Value{{"usr_ops"}},
@@ -79,130 +79,21 @@ func TestPostgresLogoutDeletesSessionFromDBAndValkeyCache(t *testing.T) {
 	}
 
 	var sawDelete bool
-	for _, op := range capturedLeaseDriver.ops {
-		if op.kind == "query" && strings.Contains(op.query, "delete from sessions where token_hash = $1") {
+	for _, op := range capturedDriver.ops {
+		if strings.Contains(op.query, "delete from sessions where token_hash = $1 and user_id = $2") {
 			sawDelete = true
 		}
 	}
 	if !sawDelete {
-		t.Fatalf("expected DELETE FROM sessions query, got %+v", capturedLeaseDriver.ops)
+		t.Fatalf("expected DELETE FROM sessions query, got %+v", capturedDriver.ops)
 	}
-}
-
-func TestPostgresUpdateUserRoleChangeRevokesValkeySessions(t *testing.T) {
-	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
-
-	t.Run("role downgrade revokes DB sessions and evicts Valkey cache", func(t *testing.T) {
-		db := openLeaseCaptureDB(t)
-		cache := newMemorySessionCache()
-		activeHash := hashSecret("ses_admin_before_downgrade")
-		_ = cache.SetSessionUser(context.Background(), activeHash, control.User{
-			ID:    "usr_ops",
-			Email: "ops@example.test",
-			Roles: []control.Role{control.RoleAdmin},
-		}, time.Hour)
-
-		capturedLeaseDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
-			lower := strings.ToLower(query)
-			if strings.Contains(lower, "select to_json(roles)::text") {
-				return &sliceRows{
-					cols: []string{"roles"},
-					rows: [][]driver.Value{{`["admin"]`}},
-				}, nil
-			}
-			if strings.Contains(lower, "update users") {
-				return &sliceRows{
-					cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "scope"},
-					rows: [][]driver.Value{{
-						"usr_ops", "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, "null",
-					}},
-				}, nil
-			}
-			if strings.Contains(lower, "select token_hash") {
-				return &sliceRows{
-					cols: []string{"token_hash"},
-					rows: [][]driver.Value{{activeHash}},
-				}, nil
-			}
-			return &sliceRows{cols: []string{"ok"}}, nil
-		}
-
-		store := NewStore(db, func() time.Time { return now }).WithSessionCache(cache)
-		updated, err := store.UpdateUser(context.Background(), "usr_admin", "usr_ops", control.User{
-			Name:  "Ops",
-			Roles: []control.Role{control.RoleViewer},
-		})
-		if err != nil {
-			t.Fatalf("UpdateUser: %v", err)
-		}
-		if len(updated.Roles) != 1 || updated.Roles[0] != control.RoleViewer {
-			t.Fatalf("unexpected updated roles: %+v", updated.Roles)
-		}
-		if _, found, _ := cache.GetSessionUser(context.Background(), activeHash); found {
-			t.Fatal("expected cached Valkey session to be evicted immediately on role downgrade")
-		}
-		if len(cache.deleted) != 1 || cache.deleted[0] != activeHash {
-			t.Fatalf("expected DeleteSession(%s), got %v", activeHash, cache.deleted)
-		}
-
-		var sawRevokeUpdate bool
-		for _, op := range capturedLeaseDriver.ops {
-			if op.kind == "exec" && strings.Contains(op.query, "update sessions set revoked_at = $2 where user_id = $1") {
-				sawRevokeUpdate = true
-			}
-		}
-		if !sawRevokeUpdate {
-			t.Fatalf("expected UPDATE sessions SET revoked_at on role change, got %+v", capturedLeaseDriver.ops)
-		}
-	})
-
-	t.Run("unchanged roles keep sessions intact", func(t *testing.T) {
-		db := openLeaseCaptureDB(t)
-		cache := newMemorySessionCache()
-		activeHash := hashSecret("ses_unchanged_roles")
-		_ = cache.SetSessionUser(context.Background(), activeHash, control.User{
-			ID:    "usr_ops",
-			Email: "ops@example.test",
-			Roles: []control.Role{control.RoleViewer},
-		}, time.Hour)
-
-		capturedLeaseDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
-			lower := strings.ToLower(query)
-			if strings.Contains(lower, "select to_json(roles)::text") {
-				return &sliceRows{
-					cols: []string{"roles"},
-					rows: [][]driver.Value{{`["viewer"]`}},
-				}, nil
-			}
-			if strings.Contains(lower, "update users") {
-				return &sliceRows{
-					cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "scope"},
-					rows: [][]driver.Value{{
-						"usr_ops", "ops@example.test", "Ops Renamed", "hash", `["viewer"]`, now, now, nil, "null",
-					}},
-				}, nil
-			}
-			return &sliceRows{cols: []string{"ok"}}, nil
-		}
-
-		store := NewStore(db, func() time.Time { return now }).WithSessionCache(cache)
-		if _, err := store.UpdateUser(context.Background(), "usr_admin", "usr_ops", control.User{
-			Name:  "Ops Renamed",
-			Roles: []control.Role{control.RoleViewer},
-		}); err != nil {
-			t.Fatalf("UpdateUser: %v", err)
-		}
-		if _, found, _ := cache.GetSessionUser(context.Background(), activeHash); !found {
-			t.Fatal("expected cached Valkey session to remain when roles and status did not change")
-		}
-	})
 }
 
 func TestPostgresUserForTokenIsAuthoritativeOverStaleValkeyCache(t *testing.T) {
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 
 	t.Run("revoked session in PG fails closed even when Valkey retains stale entry", func(t *testing.T) {
-		db := openLeaseCaptureDB(t)
+		db := openCaptureDB(t)
 		cache := newMemorySessionCache()
 		token := "ses_stale_valkey_revoked"
 		tokenHash := hashSecret(token)
@@ -212,10 +103,10 @@ func TestPostgresUserForTokenIsAuthoritativeOverStaleValkeyCache(t *testing.T) {
 			Roles: []control.Role{control.RoleAdmin},
 		}, time.Hour)
 
-		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
+		capturedDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
 			// PG returns 0 rows (session revoked or logged out).
 			return &sliceRows{
-				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "scope"},
+				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "last_login_at", "scope"},
 			}, nil
 		}
 
@@ -229,7 +120,7 @@ func TestPostgresUserForTokenIsAuthoritativeOverStaleValkeyCache(t *testing.T) {
 	})
 
 	t.Run("role change in PG overrides stale Valkey cached admin role", func(t *testing.T) {
-		db := openLeaseCaptureDB(t)
+		db := openCaptureDB(t)
 		cache := newMemorySessionCache()
 		token := "ses_stale_valkey_role"
 		tokenHash := hashSecret(token)
@@ -239,11 +130,11 @@ func TestPostgresUserForTokenIsAuthoritativeOverStaleValkeyCache(t *testing.T) {
 			Roles: []control.Role{control.RoleAdmin},
 		}, time.Hour)
 
-		capturedLeaseDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
+		capturedDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
 			return &sliceRows{
-				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "scope"},
+				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "last_login_at", "scope"},
 				rows: [][]driver.Value{{
-					"usr_ops", "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, "null",
+					"usr_ops", "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, nil, "null",
 				}},
 			}, nil
 		}

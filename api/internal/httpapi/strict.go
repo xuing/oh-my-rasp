@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
@@ -10,23 +9,17 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
+// strictServer implements every operation of the contract. Each area's
+// operations live in their own strict_<area>.go file.
 type strictServer struct {
-	// The generated strict interface is embedded while route migration is
-	// incremental. Only methods explicitly wired in Server.Routes may be called.
-	generated.StrictServerInterface
 	server *Server
 }
 
+var _ generated.StrictServerInterface = (*strictServer)(nil)
+
 func (s *Server) openAPIStrictHandler() generated.ServerInterface {
-	return s.tenantHandler(generated.StrictHTTPServerOptions{
-		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
-				writeErrorResponse(w, http.StatusBadRequest, "batch_too_large", "request body exceeds maximum size")
-				return
-			}
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_json", "message": err.Error()})
-		},
+	return generated.NewStrictHandlerWithOptions(&strictServer{server: s}, []generated.StrictMiddlewareFunc{s.authorize}, generated.StrictHTTPServerOptions{
+		RequestErrorHandlerFunc: s.writeRequestError,
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			s.writeError(w, err)
 		},
@@ -62,21 +55,6 @@ func timeFromPointer(value *time.Time) time.Time {
 		return time.Time{}
 	}
 	return *value
-}
-
-func boolFromPointerDefault(value *bool, fallback bool) bool {
-	if value == nil {
-		return fallback
-	}
-	return *value
-}
-
-func copyStringIntMap(values map[string]int) map[string]int {
-	copied := make(map[string]int, len(values))
-	for key, value := range values {
-		copied[key] = value
-	}
-	return copied
 }
 
 func copyStringAnyMap(values map[string]any) map[string]interface{} {

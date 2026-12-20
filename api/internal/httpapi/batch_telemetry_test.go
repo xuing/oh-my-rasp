@@ -6,11 +6,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
 func TestEventsBatchIdempotencyPartialRejectAndLimits(t *testing.T) {
 	client := newTestClient(t)
-	token := client.login(t)
 
 	agent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
 		"environment_id": "env_default",
@@ -20,16 +21,15 @@ func TestEventsBatchIdempotencyPartialRejectAndLimits(t *testing.T) {
 	})
 	agentID := stringValue(t, agent, "id")
 
-	rule := client.request(t, http.MethodPost, "/api/v1/alert-rules", token, map[string]any{
-		"application_id": "app_default",
-		"name":           "Batch critical SQLi alert",
-		"enabled":        true,
-		"event_type":     "attack",
-		"severity":       "critical",
-		"condition":      "severity == critical",
-		"target":         "https://hooks.example.com/batch",
+	ruleID := client.createAlertRule(t, control.AlertRule{
+		ApplicationID: "app_default",
+		Name:          "Batch critical SQLi alert",
+		Enabled:       true,
+		EventType:     "attack",
+		Severity:      "critical",
+		Condition:     "severity == critical",
+		Target:        "https://hooks.example.com/batch",
 	})
-	ruleID := stringValue(t, rule, "id")
 
 	// Batch 1: 2 valid (1 critical attack with client_event_id, 1 medium without) + 2 malformed.
 	resp1 := client.raw(t, http.MethodPost, "/api/v1/events/batch", "", defaultAppHeaders(), map[string]any{
@@ -87,16 +87,7 @@ func TestEventsBatchIdempotencyPartialRejectAndLimits(t *testing.T) {
 		t.Fatalf("unexpected rejection[1]: %#v", r1)
 	}
 
-	countDeliveriesForRule := func() int {
-		deliveries := client.request(t, http.MethodGet, "/api/v1/alert-deliveries?application_id=app_default", token, nil)
-		count := 0
-		for _, raw := range arrayValue(t, deliveries, "items") {
-			if raw.(map[string]any)["alert_rule_id"] == ruleID {
-				count++
-			}
-		}
-		return count
-	}
+	countDeliveriesForRule := func() int { return client.countAlertDeliveries(t, ruleID) }
 	if got := countDeliveriesForRule(); got != 1 {
 		t.Fatalf("expected 1 alert delivery after batch 1, got %d", got)
 	}
@@ -166,15 +157,10 @@ func TestEventsBatchIdempotencyPartialRejectAndLimits(t *testing.T) {
 
 func TestUnknownAgentReturns404WhileBadSecretReturns401(t *testing.T) {
 	client := newTestClient(t)
-	token := client.login(t)
 
 	// Create a second app + agent to verify cross-app access stays 401 (no cross-tenant leakage).
-	otherApp := client.request(t, http.MethodPost, "/api/v1/applications", token, map[string]any{"name": "Other App"})
-	otherAppID := stringValue(t, otherApp, "id")
-	otherAppSecret := stringValue(t, otherApp, "secret")
-	otherEnv := client.request(t, http.MethodPost, "/api/v1/applications/"+otherAppID+"/environments", token, map[string]any{"name": "prod", "kind": "production"})
-	otherEnvID := stringValue(t, otherEnv, "id")
-	otherAgent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", appHeaders(otherAppID, otherAppSecret), map[string]any{
+	otherApp, otherEnvID := client.createApplication(t, "Other App")
+	otherAgent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", appHeaders(otherApp.ID, otherApp.Secret), map[string]any{
 		"environment_id": otherEnvID,
 		"hostname":       "other-host",
 		"runtime":        "java",
@@ -228,7 +214,6 @@ func TestUnknownAgentReturns404WhileBadSecretReturns401(t *testing.T) {
 
 func TestHeartbeatPersistsRuntimeState(t *testing.T) {
 	client := newTestClient(t)
-	token := client.login(t)
 
 	agent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
 		"environment_id": "env_default",
@@ -263,21 +248,18 @@ func TestHeartbeatPersistsRuntimeState(t *testing.T) {
 		"status": "online",
 	})
 
-	agentsResp := client.request(t, http.MethodGet, "/api/v1/agents?application_id=app_default", token, nil)
-	items := arrayValue(t, agentsResp, "items")
-	if len(items) != 1 {
-		t.Fatalf("expected 1 agent, got %#v", items)
+	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: "app_default"})
+	if err != nil || len(agents.Items) != 1 {
+		t.Fatalf("expected 1 agent, got %#v (%v)", agents, err)
 	}
-	listed := items[0].(map[string]any)
-	listedRS, ok := listed["runtime_state"].(map[string]any)
-	if !ok || listedRS["agent_line"] != "java21" || listedRS["installed_policy_version"] != float64(4) || listedRS["hook_misses_count"] != float64(3) {
-		t.Fatalf("expected persisted runtime_state in GET /agents, got %#v", listed)
+	listed := agents.Items[0].RuntimeState
+	if listed == nil || listed.AgentLine != "java21" || listed.InstalledPolicyVersion != 4 || listed.HookMissesCount == nil || *listed.HookMissesCount != 3 {
+		t.Fatalf("expected the runtime_state to persist, got %#v", listed)
 	}
 }
 
 func TestTelemetryRuleOverheadEndpoint(t *testing.T) {
 	client := newTestClient(t)
-	token := client.login(t)
 
 	agent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
 		"environment_id": "env_default",
@@ -323,15 +305,14 @@ func TestTelemetryRuleOverheadEndpoint(t *testing.T) {
 	}
 
 	// Telemetry bypasses security event outbox completely.
-	events := client.request(t, http.MethodGet, "/api/v1/events/performance", token, nil)
-	if len(arrayValue(t, events, "items")) != 0 {
-		t.Fatalf("expected rule-overhead telemetry to bypass events outbox, got %#v", events)
+	events, err := client.store.ListEvents(t.Context(), control.EventFilter{Types: []string{"performance"}}, nil, 10)
+	if err != nil || len(events.Items) != 0 {
+		t.Fatalf("expected rule-overhead telemetry to bypass events outbox, got %#v (%v)", events.Items, err)
 	}
 }
 
 func TestEventsBatchDeduplicationIsScopedPerAgent(t *testing.T) {
 	client := newTestClient(t)
-	token := client.login(t)
 
 	agentA := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", defaultAppHeaders(), map[string]any{
 		"environment_id": "env_default",
@@ -348,16 +329,15 @@ func TestEventsBatchDeduplicationIsScopedPerAgent(t *testing.T) {
 	agentAID := stringValue(t, agentA, "id")
 	agentBID := stringValue(t, agentB, "id")
 
-	rule := client.request(t, http.MethodPost, "/api/v1/alert-rules", token, map[string]any{
-		"application_id": "app_default",
-		"name":           "Agent-scoped dedup alert",
-		"enabled":        true,
-		"event_type":     "attack",
-		"severity":       "critical",
-		"condition":      "severity == critical",
-		"target":         "https://hooks.example.com/scoped",
+	ruleID := client.createAlertRule(t, control.AlertRule{
+		ApplicationID: "app_default",
+		Name:          "Agent-scoped dedup alert",
+		Enabled:       true,
+		EventType:     "attack",
+		Severity:      "critical",
+		Condition:     "severity == critical",
+		Target:        "https://hooks.example.com/scoped",
 	})
-	ruleID := stringValue(t, rule, "id")
 
 	send := func(agentID string) map[string]any {
 		t.Helper()
@@ -396,14 +376,7 @@ func TestEventsBatchDeduplicationIsScopedPerAgent(t *testing.T) {
 		t.Fatalf("expected agentA retry deduplicated=1, got %#v", resA2)
 	}
 
-	deliveries := client.request(t, http.MethodGet, "/api/v1/alert-deliveries?application_id=app_default", token, nil)
-	matched := 0
-	for _, raw := range arrayValue(t, deliveries, "items") {
-		if raw.(map[string]any)["alert_rule_id"] == ruleID {
-			matched++
-		}
-	}
-	if matched != 2 {
+	if matched := client.countAlertDeliveries(t, ruleID); matched != 2 {
 		t.Fatalf("expected 2 independent alert deliveries (1 per distinct agent), got %d", matched)
 	}
 }
