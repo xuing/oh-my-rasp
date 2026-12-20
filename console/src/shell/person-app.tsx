@@ -1,7 +1,8 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { hashKey, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { createQueryClient } from "@/api/client";
+import { applicationsQuery } from "@/api/me";
 import { subscribeSession, usePerson } from "@/lib/session";
 import { createAppRouter } from "@/router";
 
@@ -27,6 +28,18 @@ function App() {
       }),
     [queryClient],
   );
+  // Routes resolve their application from the list; when its content changes, they resolve again. An answer equal to
+  // the last one keeps its object, so a refetch that changes nothing does not.
+  useEffect(() => {
+    const hash = hashKey(applicationsQuery().queryKey);
+    let last = queryClient.getQueryData(applicationsQuery().queryKey);
+    return queryClient.getQueryCache().subscribe((event) => {
+      const data = event.query.state.data;
+      if (event.type !== "updated" || event.query.queryHash !== hash || data === undefined || data === last) return;
+      last = data;
+      void router.invalidate();
+    });
+  }, [queryClient, router]);
   return (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

@@ -1,21 +1,19 @@
-import { notFound, useLocation, useParams, useSearch } from "@tanstack/react-router";
+import { useLoaderData, useLocation, useParams, useSearch } from "@tanstack/react-router";
 import type { Application } from "@/api/gen/types.gen";
 import { useApplications } from "@/api/me";
 import { readLastApp } from "./last-app";
 import { appPages, type AppPagePath } from "./nav";
 
 /**
- * For application pages: the application in the URL and its environment filter. An `env` that names none of its
- * environments (mistyped, or deleted since) is not found, like an unknown application: read as no filter, it would
- * widen the page to the whole application.
+ * For application pages: the application in the URL and its environment filter, as the route resolved them. The route
+ * owns whether they exist: an `env` that names none of the application's environments (mistyped, or deleted since) is
+ * not found there, like an unknown application, since read as no filter it would widen the page to the whole
+ * application.
  */
 export function useAppScope() {
-  const { appId } = useParams({ from: "/_app/apps/$appId" });
+  const { app } = useLoaderData({ from: "/_app/apps/$appId" });
   const { env } = useSearch({ from: "/_app/apps/$appId" });
-  const app = useApplications().find((candidate) => candidate.id === appId);
-  if (!app) throw notFound();
   const environment = app.environments.find((candidate) => candidate.id === env);
-  if (env !== undefined && !environment) throw notFound();
   return { app, environment, environmentId: environment?.id };
 }
 
