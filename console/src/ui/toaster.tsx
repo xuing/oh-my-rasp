@@ -9,6 +9,8 @@ export function Toaster() {
     <Sonner
       theme={resolved}
       position="bottom-right"
+      // A modal surface turns off pointer events outside itself; notifications sit above every surface and stay usable.
+      style={{ pointerEvents: "auto" }}
       closeButton
       toastOptions={{
         classNames: {

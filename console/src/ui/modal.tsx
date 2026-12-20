@@ -7,9 +7,32 @@ import { overlayContent } from "./overlay";
  * layout only; here they share being announced as modal, taking focus in on open and giving it back on close, and a
  * form inside submitting only itself.
  */
-function Content(props: ComponentProps<typeof D.Content>) {
+function Content({ onPointerDownOutside, onInteractOutside, onFocusOutside, ...props }: ComponentProps<typeof D.Content>) {
   const opener = useRef<HTMLElement | null>(null);
-  return <D.Content {...props} {...overlayContent(opener)} aria-modal />;
+  return (
+    <D.Content
+      {...props}
+      {...overlayContent(opener)}
+      onPointerDownOutside={notToasts(onPointerDownOutside)}
+      onInteractOutside={notToasts(onInteractOutside)}
+      onFocusOutside={notToasts(onFocusOutside)}
+      aria-modal
+    />
+  );
+}
+
+/**
+ * A notification answers for what the person just did, often inside this surface (Undo after moving an event to the bin
+ * from its sheet), so using it is not leaving the surface: it neither dismisses it nor counts as outside.
+ */
+function notToasts<E extends CustomEvent<{ originalEvent: Event }>>(handler: ((event: E) => void) | undefined) {
+  return (event: E) => {
+    if (event.detail.originalEvent.target instanceof Element && event.detail.originalEvent.target.closest("[data-sonner-toaster]")) {
+      event.preventDefault();
+      return;
+    }
+    handler?.(event);
+  };
 }
 
 /** Radix's dialog parts with the content that keeps the modal contract. Nothing else in the app imports them from Radix. */
