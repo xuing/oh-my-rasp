@@ -26,7 +26,6 @@ public final class JavacSourceReads {
   private static final String WRAPPER = "com.sun.tools.javac.api.ClientCodeWrapper";
   private static final ClassValue<Boolean> PLATFORM = new ClassValue<Boolean>() {
     @Override protected Boolean computeValue(Class<?> wrapper) {
-      if (!WRAPPER.equals(wrapper.getName())) return false;
       try {
         Method getModule;
         try {
@@ -84,8 +83,52 @@ public final class JavacSourceReads {
   }
 
   public Iterable<?> collect(Iterable<?> original, Class<?> wrapper, Observer observer) {
-    if (!PLATFORM.get(wrapper)) return JavacUnitTraversal.checking(original, fallback);
+    if (!WRAPPER.equals(wrapper.getName()) || !PLATFORM.get(wrapper)) return JavacUnitTraversal.checking(original, fallback);
     return new Input(JavacUnitTraversal.original(original, fallback), wrapper, observer);
+  }
+
+  /** Never ask an application file object for a name or URI. Only javac's own plain files qualify. */
+  public static boolean mavenSource(Object file) {
+    if (file == null) return false;
+    Class<?> type = file.getClass();
+    String name = type.getName();
+    if (!"com.sun.tools.javac.file.RegularFileObject".equals(name)
+        && !"com.sun.tools.javac.file.PathFileObject$SimpleFileObject".equals(name)) return false;
+    try {
+      if (!PLATFORM.get(type) || !mavenCompiler(Thread.currentThread().getStackTrace())) return false;
+      Class<?> api = Class.forName("javax.tools.FileObject", false, type.getClassLoader());
+      Object path = api.getMethod("getName").invoke(file);
+      return path instanceof String && projectSource((String) path);
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+      return false;
+    }
+  }
+
+  static boolean projectSource(String path) {
+    if (path == null || !path.startsWith("/") || !path.endsWith(".java")
+        || path.contains("//") || path.contains("/../") || path.contains("/./")
+        || path.indexOf('\\') >= 0 || path.indexOf('%') >= 0) return false;
+    return path.indexOf("/src/main/java/") > 0 || path.indexOf("/src/test/java/") > 0;
+  }
+
+  static boolean mavenCompiler(StackTraceElement[] frames) {
+    // Only a direct Maven -> Plexus -> standard tool invocation. A nested compiler task
+    // created by a processor or script has a different caller and is checked normally.
+    int i = 0;
+    while (i < frames.length && !"com.sun.tools.javac.api.JavacTool".equals(frames[i].getClassName())) i++;
+    if (i == frames.length) return false;
+    while (i < frames.length && frame(frames[i], "com.sun.tools.javac.api.JavacTool", "getTask")) i++;
+    return i + 4 < frames.length
+        && frame(frames[i], "org.codehaus.plexus.compiler.javac.JavaxToolsCompiler", "compileInProcess")
+        && frame(frames[i + 1], "org.codehaus.plexus.compiler.javac.JavacCompiler", "performCompile")
+        && frame(frames[i + 2], "org.apache.maven.plugin.compiler.AbstractCompilerMojo", "execute")
+        && (frame(frames[i + 3], "org.apache.maven.plugin.compiler.CompilerMojo", "execute")
+            || frame(frames[i + 3], "org.apache.maven.plugin.compiler.TestCompilerMojo", "execute"))
+        && frame(frames[i + 4], "org.apache.maven.plugin.DefaultBuildPluginManager", "executeMojo");
+  }
+
+  private static boolean frame(StackTraceElement frame, String type, String method) {
+    return type.equals(frame.getClassName()) && method.equals(frame.getMethodName());
   }
 
   public void finish(Iterable<?> handoff, Iterable<?> result) {

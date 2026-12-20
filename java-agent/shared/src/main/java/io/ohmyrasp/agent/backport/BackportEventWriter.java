@@ -387,6 +387,11 @@ final class BackportEventWriter {
     }
   }
 
+  static boolean defaultBackground() {
+    return !DISPATCH.inRequest() && CURRENT_REQUEST.get() == null && CARRIED_BODY.get() == null
+        && !RequestBodyCapture.active() && RaspRuntime.controlSnapshot().usesDefaultRules();
+  }
+
   static void writeDetection(Finding finding, String hook, String action, String resolvedAddress, int argc) {
     writeDetection(finding, hook, action, resolvedAddress, argc, false);
   }
@@ -403,6 +408,8 @@ final class BackportEventWriter {
     // matches the operand to the inputs as the application built it and replaces the detail with an allow-list;
     // BodyEvidence removes the credentials from the one name and value it shows, before it cuts them.
     finding = withoutUrlCredentials(publicFinding(finding, outsideOrigin));
+    boolean observation = "log".equals(action) && "fileUpload_multipart_html".equals(finding.algorithm)
+        && MultipartFilename.HTML_NAME.equals(finding.decisionBasis) && control.usesDefaultRules();
     boolean background = BackgroundObservation.eligible(control,
         outsideOrigin || finding.extra != null || DISPATCH.inRequest() || CURRENT_REQUEST.get() != null
             || CARRIED_BODY.get() != null || RequestBodyCapture.active(),
@@ -411,7 +418,7 @@ final class BackportEventWriter {
     String logPath = RaspRuntime.resolveLogPath();
     String event =
         "{"
-            + "\"event\":\"ohmyrasp-detection\","
+            + (observation ? "\"event\":\"ohmyrasp-observation\"," : "\"event\":\"ohmyrasp-detection\",")
             + "\"timestamp\":"
             + System.currentTimeMillis()
             + ","
@@ -422,7 +429,7 @@ final class BackportEventWriter {
             + json(finding.algorithm)
             + "\","
             + "\"action\":\""
-            + json(action)
+            + (observation ? "observe" : json(action))
             + "\","
             + (background ? "\"evidence_scope\":\"background\"," : "")
             + "\"confidence\":"

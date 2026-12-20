@@ -1,9 +1,18 @@
 package io.ohmyrasp.agent.http;
 
+import io.ohmyrasp.agent.asm.ScopedMethodAdvice;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.commons.Method;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.InsnList;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.IntInsnNode;
+import org.objectweb.asm.tree.LdcInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
 
 /** Propagate a multipart collection through the element accesses the application itself performs. */
 public final class MultipartCollectionVisitor extends ClassVisitor {
@@ -20,7 +29,7 @@ public final class MultipartCollectionVisitor extends ClassVisitor {
   @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] exceptions) {
     MethodVisitor next = super.visitMethod(access, name, desc, sig, exceptions);
     if (next == null) return null;
-    return new MethodVisitor(Opcodes.ASM9, next) {
+    final MethodVisitor accesses = new MethodVisitor(Opcodes.ASM9, next) {
       @Override public void visitMethodInsn(int op, String owner, String method, String descriptor, boolean itf) {
         boolean iterator = ("iterator".equals(method) && "()Ljava/util/Iterator;".equals(descriptor))
             || ("listIterator".equals(method) && "()Ljava/util/ListIterator;".equals(descriptor));
@@ -38,6 +47,93 @@ public final class MultipartCollectionVisitor extends ClassVisitor {
         mv.visitInsn(Opcodes.DUP_X1);
         mv.visitInsn(iterator ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
         mv.visitMethodInsn(Opcodes.INVOKESTATIC, hooks, "afterMultipartAccess", "(Ljava/lang/Object;Ljava/lang/Object;Z)V", false);
+      }
+    };
+    if ((!desc.endsWith(")Z") && !desc.endsWith(")Ljava/lang/String;"))
+        || (access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) return accesses;
+    return new MethodNode(Opcodes.ASM9, access, name, desc, sig, exceptions) {
+      @Override public void visitEnd() {
+        accept(projection(this, accesses));
+      }
+    };
+  }
+
+  private static AbstractInsnNode code(AbstractInsnNode n) {
+    while (n != null && n.getOpcode() < 0) n = n.getNext();
+    return n;
+  }
+
+  private static AbstractInsnNode after(AbstractInsnNode n, int opcode) {
+    return n != null && n.getOpcode() == opcode ? code(n.getNext()) : null;
+  }
+
+  private static boolean calls(AbstractInsnNode n, String owner, String name, String descriptor) {
+    if (!(n instanceof MethodInsnNode)) return false;
+    MethodInsnNode invoke = (MethodInsnNode) n;
+    return invoke.owner.equals(owner) && invoke.name.equals(name) && invoke.desc.equals(descriptor);
+  }
+
+  /** A literal separator and the default fallback (the same string), with no store or other consumer. */
+  private static AbstractInsnNode lastSegment(AbstractInsnNode n, char separator) {
+    if (!(n instanceof IntInsnNode) || n.getOpcode() != Opcodes.BIPUSH || ((IntInsnNode) n).operand != separator) return null;
+    n = after(after(after(code(n.getNext()), Opcodes.ACONST_NULL), Opcodes.ICONST_2), Opcodes.ACONST_NULL);
+    return calls(n, "kotlin/text/StringsKt", "substringAfterLast$default",
+        "(Ljava/lang/String;CLjava/lang/String;ILjava/lang/Object;)Ljava/lang/String;")
+        && n.getOpcode() == Opcodes.INVOKESTATIC ? n : null;
+  }
+
+  /** Match the operand flow, not the name of the application method or its implementing class. */
+  private MethodVisitor projection(MethodNode method, MethodVisitor next) {
+    if (!method.tryCatchBlocks.isEmpty()) return next;
+    AbstractInsnNode call = after(code(method.instructions.getFirst()), Opcodes.ALOAD);
+    if (call != null && call.getOpcode() == Opcodes.GETFIELD) call = code(call.getNext());
+    String desc = "()Ljava/lang/String;";
+    if ((!calls(call, "jakarta/servlet/http/Part", "getSubmittedFileName", desc)
+        && !calls(call, "javax/servlet/http/Part", "getSubmittedFileName", desc))
+        || call.getOpcode() != Opcodes.INVOKEINTERFACE) return next;
+    AbstractInsnNode use = code(call.getNext());
+    if (use == null) return next;
+    final boolean presence = use.getOpcode() == Opcodes.IFNULL || use.getOpcode() == Opcodes.IFNONNULL;
+    final Type scope = Type.getType(MultipartFilename.class);
+    if (!presence) {
+      if (use.getOpcode() == Opcodes.DUP) {
+        AbstractInsnNode literal = code(use.getNext());
+        if (!(literal instanceof LdcInsnNode) || !(((LdcInsnNode) literal).cst instanceof String)) return next;
+        AbstractInsnNode guard = code(literal.getNext());
+        if (!calls(guard, "kotlin/jvm/internal/Intrinsics", "checkNotNullExpressionValue",
+            "(Ljava/lang/Object;Ljava/lang/String;)V") || guard.getOpcode() != Opcodes.INVOKESTATIC) return next;
+        use = code(guard.getNext());
+      }
+      AbstractInsnNode first = lastSegment(use, '/');
+      if (first == null) return next;
+      AbstractInsnNode second = lastSegment(code(first.getNext()), '\\');
+      if (second == null) return next;
+      // Inspect a duplicate of the actual projection before it can be stored, returned or forwarded.
+      InsnList verify = new InsnList();
+      verify.add(new InsnNode(Opcodes.DUP));
+      verify.add(new MethodInsnNode(Opcodes.INVOKESTATIC, scope.getInternalName(), "unresolvedProjection",
+          "(Ljava/lang/String;)Ljava/lang/String;", false));
+      verify.add(new MethodInsnNode(Opcodes.INVOKESTATIC, hooks, "beforeFileUpload", "(Ljava/lang/String;)V", false));
+      method.instructions.insert(second, verify);
+    }
+    InsnList bind = new InsnList();
+    bind.add(new InsnNode(Opcodes.DUP));
+    bind.add(new MethodInsnNode(Opcodes.INVOKESTATIC, scope.getInternalName(), "expectPart", "(Ljava/lang/Object;)V", false));
+    method.instructions.insertBefore(call, bind);
+    // An implementation not instrumented at the getter must not authorize a later read.
+    InsnList clear = new InsnList();
+    clear.add(new InsnNode(Opcodes.ACONST_NULL));
+    clear.add(new MethodInsnNode(Opcodes.INVOKESTATIC, scope.getInternalName(), "expectPart", "(Ljava/lang/Object;)V", false));
+    method.instructions.insert(call, clear);
+    changed = true;
+    return new ScopedMethodAdvice(Opcodes.ASM9, next, method.access, method.name, method.desc, true) {
+      @Override protected void enterDispatch() {
+        push(presence);
+        invokeStatic(scope, Method.getMethod("Object enterUse(boolean)"));
+      }
+      @Override protected void exitDispatch() {
+        loadToken();
+        invokeStatic(scope, Method.getMethod("void exit(Object)"));
       }
     };
   }

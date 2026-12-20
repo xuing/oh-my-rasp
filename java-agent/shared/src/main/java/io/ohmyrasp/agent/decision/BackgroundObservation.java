@@ -8,8 +8,7 @@ public final class BackgroundObservation {
 
   public static boolean eligible(ControlSnapshot control, boolean request, String action,
       String algorithm, String basis, String operand, int argc) {
-    if (request || !"log".equals(action) || control == null || !control.detectionEnabled() || control.rawPolicyJson != null
-        || !control.algorithms.isEmpty() || control.decisionModel.enabled || control.declarativeRules.isActive()) {
+    if (request || !"log".equals(action) || control == null || !control.usesDefaultRules()) {
       return false;
     }
     String family = OutsideRequest.family(algorithm);

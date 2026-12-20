@@ -38,10 +38,10 @@ final class XmlCatalogResolutionTest {
     HookActivation.activate();
     ThreadLocal<Object> mapping = parserState("REMAPPED");
     Constructor<?> constructor = Class.forName(XmlCatalogResolution.class.getName() + "$Remap")
-        .getDeclaredConstructor(Object.class, boolean.class, String.class);
+        .getDeclaredConstructor(Object.class, boolean.class, String.class, String.class);
     constructor.setAccessible(true);
     Object original = new Object();
-    Object remap = constructor.newInstance(original, true, "https://example.invalid/schema.dtd");
+    Object remap = constructor.newInstance(original, true, "https://example.invalid/schema.dtd", null);
     try {
       for (String boundary : new String[] {"[xml]", null}) {
         mapping.set(remap);
@@ -142,6 +142,50 @@ final class XmlCatalogResolutionTest {
         StartupSettings.Mode.BLOCK, false, true, true, Collections.singletonMap("xxe_protocol", true), 1, null, null)));
     assertFalse(XmlCatalogResolution.defaultCatalogPolicy(new ControlSnapshot(
         StartupSettings.Mode.BLOCK, false, true, true, Collections.<String, Boolean>emptyMap(), 1, "{}", null)));
+  }
+
+  @Test
+  void resolverExpansionMustPreserveTheExactSchemaAndSibling() throws Exception {
+    String base = "file:/opt/classes/spec/page.xsd";
+    String id = "file:/opt/classes/spec/page.dtd";
+    XmlCatalogResolution.LocalFileEntry schema = XmlCatalogResolution.localFile(new URL(base));
+    XmlCatalogResolution.LocalFileEntry target = XmlCatalogResolution.localFile(new URL(id));
+    assertTrue(schema.sameSchemaReference(base, "page.dtd", id, target));
+    assertFalse(schema.sameSchemaReference(null, "page.dtd", id, target));
+    assertFalse(schema.sameSchemaReference(base + "?rev=1", "page.dtd", id, target));
+    assertFalse(schema.sameSchemaReference("file:/opt/classes/spec/other.xsd", "page.dtd", id, target));
+    assertFalse(schema.sameSchemaReference(base, "page.dtd", id + "#other", target));
+    for (String request : new String[] {null, id, "other.dtd", "sub/page.dtd", "./page.dtd", "%70age.dtd"}) {
+      assertFalse(schema.sameSchemaReference(base, request, id, target));
+    }
+    String child = "file:/opt/classes/spec/other/page.dtd";
+    assertFalse(schema.sameSchemaReference(base, "page.dtd", child,
+        XmlCatalogResolution.localFile(new URL(child))));
+    String encoded = "file:/opt/classes/spec/%70age.dtd";
+    assertFalse(schema.sameSchemaReference(base, "page.dtd", encoded,
+        XmlCatalogResolution.localFile(new URL(encoded))));
+  }
+
+  @Test
+  void matchingLocalNamesWithoutAParserOpenedSchemaStillRequireInspection() throws Exception {
+    HookActivation.activate();
+    String base = "file:/opt/classes/spec/page.xsd";
+    URL target = new URL("file:/opt/classes/spec/page.dtd");
+    Object input = new Object();
+    Constructor<?> constructor = Class.forName(XmlCatalogResolution.class.getName() + "$Remap")
+        .getDeclaredConstructor(Object.class, boolean.class, String.class, String.class);
+    constructor.setAccessible(true);
+    ThreadLocal<Object> mapping = parserState("REMAPPED");
+    try {
+      for (Object parent : new Object[] {null, XmlCatalogResolution.origin(new URL(base))}) {
+        mapping.set(constructor.newInstance(input, false, "page.dtd", base));
+        assertFalse(XmlCatalogResolution.consumesPackagedDtd(
+            "[dtd]", target, input, parent, target.toString(), ControlSnapshot.startup(StartupSettings.Mode.BLOCK)));
+        assertNull(mapping.get());
+      }
+    } finally {
+      mapping.remove();
+    }
   }
 
   @Test

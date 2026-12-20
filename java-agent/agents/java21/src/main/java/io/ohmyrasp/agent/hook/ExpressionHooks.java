@@ -79,9 +79,14 @@ final class ExpressionHooks {
     }
     long started = System.nanoTime();
     try {
-      HookEmission.emitTimed(CodeExecutionDetector.detectJavaCompilation(
-          compiler, HookSupport.javaSourceText(source), OhMyRaspHooks.currentRequest()),
-          ORD_JAVA_COMPILE_RUNTIME, started);
+      RequestContext request = OhMyRaspHooks.currentRequest();
+      var finding = CodeExecutionDetector.detectJavaCompilation(compiler, HookSupport.javaSourceText(source), request);
+      if (finding.isPresent() && "javac".equals(compiler) && HookEmission.defaultBackground(request)
+          && JavacSourceReads.mavenSource(source)) {
+        HookEmission.recordRuleTiming(ORD_JAVA_COMPILE_RUNTIME, false, started);
+        return;
+      }
+      HookEmission.emitTimed(finding, ORD_JAVA_COMPILE_RUNTIME, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {

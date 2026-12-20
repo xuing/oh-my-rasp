@@ -487,18 +487,20 @@ struct Expect {
     /// epoch milliseconds converted. Empty for a line with none, such as a start line.
     timestamp: &'static str,
     severity: &'static str,
-    /// What the daemon does with the line: only a detection is counted, logged and uploaded.
+    /// How the daemon distinguishes attacks, audit observations and operational records.
     class: EventClass,
 }
 
 #[rustfmt::skip]
 fn expectations() -> Vec<Expect> {
-    use EventClass::{Detection, Diagnostic, Lifecycle, Telemetry};
+    use EventClass::{Detection, Diagnostic, Lifecycle, Observation, Telemetry};
     let e = |file, kind, hook, algorithm, action, confidence, latency_us, timestamp, severity, class| Expect {
         file, kind, hook, algorithm, action, confidence, latency_us, timestamp, severity, class,
     };
     let at = "2026-01-01T00:00:00Z";
     vec![
+        e("primary/observation-html.json", "observation", "fileUpload", "fileUpload_multipart_html", "observe", 90, Some(1234), at, "low", Observation),
+        e("backport/observation-html.json", "observation", "MultipartUpload.filename", "fileUpload_multipart_html", "observe", 82, None, at, "low", Observation),
         e("primary/detection-background.json", "detection", "writeFile", "writeFile_script", "log", 90, Some(1234), at, "high", Detection),
         e("primary/detection-block-request.json", "detection", "writeFile", "writeFile_script", "block", 90, Some(1234), at, "critical", Detection),
         e("primary/detection-monitor-no-request.json", "detection", "ssrf", "ssrf_aws", "log", 100, Some(1234), at, "critical", Detection),
@@ -662,19 +664,27 @@ fn reserved_strings_inside_escaped_detection_data_do_not_make_a_diagnostic() {
     }
 }
 
-/// What the daemon uploads for each detection: the fields it forwards, and nothing the agent
+/// What the daemon uploads for detections and observations, and nothing the agent
 /// redacted. Telemetry is never uploaded (`main.rs` routes it to the latency panel only).
 #[test]
-fn every_golden_detection_uploads_the_body_the_daemon_builds() {
+fn golden_detection_and_observation_uploads_match_the_schema() {
     let (properties, required) = security_event_input_schema();
     let expectations = expectations();
     for (name, line) in golden_events() {
         let event = AgentEvent::parse_line(7, RECEIVED_AT.into(), &line).unwrap();
-        if !event.is_detection() {
-            continue;
-        }
         let want = expectations.iter().find(|e| e.file == name).unwrap();
-        let body = event.to_cloud_attack(&identity());
+        let expected_type = match want.class {
+            EventClass::Detection => "attack",
+            EventClass::Observation => "hook",
+            _ => continue,
+        };
+        let item = event.to_cloud_batch_item(&identity(), "").unwrap();
+        assert_eq!(item.event_type, expected_type, "{name}");
+        assert_eq!(item.severity, want.severity, "{name}");
+        let body = item.to_single_event_body(&identity());
+        if event.is_detection() {
+            assert_eq!(body, event.to_cloud_attack(&identity()), "{name}");
+        }
         let raw: Value = serde_json::from_str(&line).unwrap();
 
         // The body is a SecurityEventInput of api/api/openapi.yaml.
@@ -757,12 +767,10 @@ fn every_golden_detection_uploads_the_body_the_daemon_builds() {
     }
 }
 
-/// What the pipeline does with each golden line: a detection is recorded and offered to the
-/// uploader once; telemetry feeds the latency panel; a start line only describes the agent; a
-/// diagnostic is kept in the local status view. A start line or a diagnostic is never a
-/// detection, so it is not counted and not uploaded.
+/// Only detections reach the attack log and its callback. The WAL path for
+/// observations and diagnostics runs separately, before local routing.
 #[test]
-fn only_golden_detections_are_recorded_and_offered_to_the_uploader() {
+fn only_golden_detections_are_recorded_as_attacks() {
     let expectations = expectations();
     for (name, line) in golden_events() {
         let want = expectations.iter().find(|e| e.file == name).unwrap();
@@ -780,6 +788,11 @@ fn only_golden_detections_are_recorded_and_offered_to_the_uploader() {
             "{name} detections"
         );
         assert_eq!(stats.total, u64::from(is_detection), "{name} total");
+        assert_eq!(
+            stats.observations,
+            u64::from(want.class == EventClass::Observation),
+            "{name} observations"
+        );
         assert_eq!(
             stats.retained,
             usize::from(is_detection),

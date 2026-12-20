@@ -74,6 +74,14 @@ final class Java8EventContractTest {
   }
 
   @Test
+  void aPlainHtmlNameIsRecordedSeparately() throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    Java8RaspHooks.beforeFileUpload("report.html");
+    Java8ContractFiles.assertGolden("events/backport/observation-html.json", only(log, true));
+  }
+
+  @Test
   void aBackgroundDeploymentKeepsItsDetection() throws Exception {
     Java8RaspHooks.beforeHttpRequest(new ContractRequest("folder", "reports"));
     Java8RaspHooks.afterHttpRequest();

@@ -573,6 +573,7 @@ public final class RaspRuntime {
       new Event("", "");
       BackportLine.initialise(Mode.class, Settings.class, OutsideRequest.class, RuleIds.class, RuleTimer.class);
       BackportLine.initialise(io.ohmyrasp.agent.decision.BackgroundObservation.class);
+      BackportLine.initialise(io.ohmyrasp.agent.rules.general.BuildActivity.class);
       // The hook-miss writer, which the entry class turns on next; its worker writes through this runtime.
       BackportLine.initialise(BackportHookMisses.class);
       if (state.controlPath != null) {

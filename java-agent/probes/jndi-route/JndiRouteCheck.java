@@ -57,7 +57,7 @@ public final class JndiRouteCheck {
     }
     // A JMX client connecting to service:jmx:rmi:///jndi/rmi://host:port/jmxrmi: the JDK's RMI connector
     // resolves the registry through InitialContext.lookup as the protocol's own plumbing. Outside a request
-    // that lookup must be recorded with basis jmx_connector_lookup and never blocked, so the client connects.
+    // the local management lookup stays quiet unless the operator explicitly selects the rule.
     int jmxPort;
     java.net.ServerSocket portProbe = new java.net.ServerSocket(0);
     jmxPort = portProbe.getLocalPort();

@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.file.HostDelete;
 import io.ohmyrasp.agent.file.HostDirectory;
 import io.ohmyrasp.agent.file.HostFileSystem;
 import io.ohmyrasp.agent.file.HostReadPath;
+import io.ohmyrasp.agent.file.JavacClassOutput;
 import io.ohmyrasp.agent.file.UnixDeleteVisitor;
 import io.ohmyrasp.agent.file.WindowsDataStream;
 import io.ohmyrasp.agent.http.ArchiveUploadPolicy;
@@ -201,6 +202,10 @@ final class FileHooks {
   }
 
   static void beforeFileWrite(String path, List<String> stackClassNames) {
+    beforeFileWrite(path, stackClassNames, null);
+  }
+
+  private static void beforeFileWrite(String path, List<String> stackClassNames, Object operand) {
     if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
     if (HookEmission.detectionDisabled()) {
       return;
@@ -214,8 +219,14 @@ final class FileHooks {
       }
       if (File.separatorChar != '\\' || WindowsDataStream.parse(path) == null) {
         long started = System.nanoTime();
-        var writeFinding = HostFileMutationDetector.detectFileWrite(
-            path, OhMyRaspHooks.currentRequest(), stackClassNames);
+        var request = OhMyRaspHooks.currentRequest();
+        var writeFinding = HostFileMutationDetector.detectFileWrite(path, request, stackClassNames);
+        if (archiveEntry == null && writeFinding.isPresent()
+            && "writeFile_script".equals(writeFinding.get().algorithm())
+            && "deployment_artifact".equals(writeFinding.get().details().get("decision_basis"))
+            && HookEmission.defaultBackground(request) && JavacClassOutput.matches(operand)) {
+          writeFinding = Optional.empty();
+        }
         HookEmission.emitTimed(writeFinding, ORD_WRITEFILE_SCRIPT, started);
         if (writeFinding.isEmpty() && SemanticHooks.isActive()) {
           SemanticHooks.probeWriteFile("File.write", path, OhMyRaspHooks.currentRequest());
@@ -469,6 +480,7 @@ final class FileHooks {
   }
 
   static void beforeFileUpload(String filename) {
+    if (filename == null) return;
     inspectFileUpload(filename, false);
   }
 
@@ -488,6 +500,21 @@ final class FileHooks {
               filename, OhMyRaspHooks.currentRequest(), decision, HookEmission.policy().loaded());
       if (finding.isPresent()) {
         Detection event = finding.get();
+        if ("fileUpload_path_traversal".equals(event.algorithm())) {
+          var state = AgentRuntime.get().state();
+          String leaf = MultipartFilename.projectedLeaf(filename, state.snapshot(), state.policy().loaded());
+          if (leaf != null && FileUploadDetector.detectFileUpload(leaf, event.request()).isEmpty()) {
+            MultipartFilename.deferProjection(filename);
+            HookEmission.recordRuleTiming(fallbackOrdinal, false, started);
+            return;
+          }
+        }
+        if ("fileUpload_multipart_html".equals(event.algorithm()) && MultipartFilename.plainHtmlName(filename)) {
+          var details = new LinkedHashMap<>(event.details());
+          details.put("decision_basis", MultipartFilename.HTML_NAME);
+          event = new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
+              event.message(), event.request(), details);
+        }
         String basis = event.details().getOrDefault("decision_basis", "");
         if (evaluation.policyDigest != null && "fileUpload_java_archive".equals(event.algorithm())
             && basis.equals(decision.denialBasis())) {
@@ -628,7 +655,9 @@ final class FileHooks {
     if (HookEmission.detectionDisabled()) {
       return;
     }
-    if (HookSupport.ARCHIVE_ENTRY.hostDestination(path)) beforeFileWrite(HookSupport.pathFrom(path));
+    if (HookSupport.ARCHIVE_ENTRY.hostDestination(path)) {
+      beforeFileWrite(HookSupport.pathFrom(path), HookSupport.stackTraceClassNames(), path);
+    }
   }
 
   static void beforePathWrite(Object path, List<String> stackClassNames) {
@@ -637,7 +666,7 @@ final class FileHooks {
       return;
     }
     if (HookSupport.ARCHIVE_ENTRY.hostDestination(path)) {
-      beforeFileWrite(HookSupport.pathFrom(path), stackClassNames);
+      beforeFileWrite(HookSupport.pathFrom(path), stackClassNames, path);
     }
   }
 

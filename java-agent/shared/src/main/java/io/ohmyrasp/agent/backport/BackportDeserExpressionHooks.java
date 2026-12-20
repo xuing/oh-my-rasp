@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.file.ArchiveEntryContext;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
+import io.ohmyrasp.agent.hook.JavacSourceReads;
 import io.ohmyrasp.agent.jmx.JmxDispatch;
 import io.ohmyrasp.agent.loading.CodebaseUrls;
 import io.ohmyrasp.agent.loading.ClassDefinitionOrigin;
@@ -285,7 +286,12 @@ final class BackportDeserExpressionHooks {
     if (inactive()) return;
     if (RaspRuntime.detectionOff() || !RaspRuntime.isAlgorithmEnabled("java_compile_runtime")) return;
     long started = System.nanoTime();
-    emitJavaCompilationFinding(classifyJavaCompilation(compiler, javaSourceText(source)), started);
+    Finding finding = classifyJavaCompilation(compiler, javaSourceText(source));
+    if (finding != null && "javac".equals(compiler) && defaultBackground() && JavacSourceReads.mavenSource(source)) {
+      recordRuleTiming(ORD_JAVA_COMPILE_RUNTIME, false, started);
+      return;
+    }
+    emitJavaCompilationFinding(finding, started);
   }
 
   static void observeJavac(CharSequence text, boolean requestOrigin, boolean currentOwner) {

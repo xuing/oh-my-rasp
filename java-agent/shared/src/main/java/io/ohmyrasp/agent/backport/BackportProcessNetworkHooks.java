@@ -12,6 +12,7 @@ import io.ohmyrasp.agent.process.WindowsShellCommand;
 import io.ohmyrasp.agent.process.ProcessLaunchIndicators;
 import io.ohmyrasp.agent.process.ShellControlSource;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.rules.general.BuildActivity;
 import io.ohmyrasp.agent.rules.general.CallbackDomain;
 import io.ohmyrasp.agent.rules.general.CommandDestination;
 import io.ohmyrasp.agent.rules.product.solr.SolrExecutableListener;
@@ -601,6 +602,11 @@ final class BackportProcessNetworkHooks {
           joined, "command_arguments");
     }
     if (held != null) {
+      if ("script_evaluation".equals(held.decisionBasis) && defaultBackground()) {
+        List<String> frames = new ArrayList<String>(stack.length);
+        for (StackTraceElement frame : stack) frames.add(frame.getClassName());
+        if (BuildActivity.gitMetadata(argv, frames)) return null;
+      }
       return held;
     }
     if (posix != null) {
@@ -752,6 +758,7 @@ final class BackportProcessNetworkHooks {
     }
     String basis = LookupRoute.basis(operation);
     if ("rmi".equals(scheme) && io.ohmyrasp.agent.naming.JmxConnectorLookup.onStack()) {
+      if (LookupRoute.isLocalJmxRegistry(lookup) && defaultBackground()) return null;
       basis = "jmx_connector_lookup";
     }
     return new Finding(

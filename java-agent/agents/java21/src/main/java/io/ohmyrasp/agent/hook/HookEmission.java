@@ -5,6 +5,7 @@ import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.http.BodyEvidence;
+import io.ohmyrasp.agent.http.MultipartFilename;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
 import io.ohmyrasp.agent.http.ServletContracts;
@@ -316,6 +317,13 @@ final class HookEmission {
             : (willBlock ? "block" : (decision.blocks() ? "log" : decision.action));
     Detection recorded = finalAction.equals(event.action()) ? event : event.withAction(finalAction);
     if (!willBlock) {
+      if ("fileUpload_multipart_html".equals(event.algorithm()) && "log".equals(finalAction)
+          && MultipartFilename.HTML_NAME.equals(event.details().get("decision_basis"))
+          && !forceLogOnly && !policyEvaluation.controlled() && !runtime.policy().loaded()
+          && adjudicated == null && control.usesDefaultRules()) {
+        recorded = new Detection(event.timestamp(), event.hook(), event.algorithm(), "observe", event.confidence(),
+            "HTML document name submitted", event.request(), event.details());
+      }
       List<Object> admission = null;
       if ("request".equals(recorded.hook()) && RequestHooks.dispatch().inspectingRequest()) {
         RequestContext r = recorded.request();
@@ -358,13 +366,22 @@ final class HookEmission {
     return record(reportable(event), started, ruleEvaluationUs);
   }
 
+  private static boolean outsideRequest(RequestContext request) {
+    return request != null && !request.active() && !request.bodyDerived()
+        && request.query().isEmpty() && request.headers().isEmpty() && request.parameters().isEmpty()
+        && !RequestHooks.dispatch().inRequest() && !RequestBodyCapture.active();
+  }
+
+  static boolean defaultBackground(RequestContext request) {
+    var state = AgentRuntime.get().state();
+    return outsideRequest(request) && !state.policy().loaded() && state.snapshot().usesDefaultRules();
+  }
+
   /** Capture context on the originating thread before any redaction or transfer to the writer. */
   private static boolean backgroundObservation(Detection event, ControlSnapshot control) {
     RequestContext request = event.request();
     Map<String, String> details = event.details();
-    if (request == null || details == null || request.active() || request.bodyDerived()
-        || !request.query().isEmpty() || !request.headers().isEmpty() || !request.parameters().isEmpty()
-        || RequestHooks.dispatch().inRequest() || RequestBodyCapture.active()
+    if (details == null || !outsideRequest(request)
         || details.containsKey("policy_basis") || "true".equals(details.get("requestControlled"))) return false;
     String basis = details.get("decision_basis");
     String value = switch (basis == null ? "" : basis) {

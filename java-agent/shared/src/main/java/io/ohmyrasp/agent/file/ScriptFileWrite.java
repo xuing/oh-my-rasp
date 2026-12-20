@@ -79,6 +79,17 @@ public final class ScriptFileWrite {
     return lower.endsWith(".war") || lower.endsWith(".jar") || lower.endsWith(".class");
   }
 
+  // Keep this separate from protectedWriteBasis. Only the hook can check the actual
+  // compiler invocation, request context and policy before it retires a finding.
+  static boolean packageOnly(String path) {
+    return path.endsWith(".class") && path.indexOf('\\') < 0 && hasOnlySingularWebappSegment(path);
+  }
+
+  static boolean buildRoot(String root) {
+    return (root.endsWith("/target/classes") || root.endsWith("/target/test-classes"))
+        && !WEBROOT_PATH.matcher(root).find() && !root.toLowerCase(Locale.ROOT).contains("/web-inf/");
+  }
+
   private static boolean hasOnlySingularWebappSegment(String normalized) {
     boolean singular = false;
     String[] segments = normalized.split("/");

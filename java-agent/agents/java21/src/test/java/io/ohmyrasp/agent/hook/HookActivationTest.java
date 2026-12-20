@@ -71,7 +71,7 @@ final class HookActivationTest {
   private static final Set<String> TOKEN_EXITS = Set.of(
       "AttachmentFileRead.endRead", "AttachmentFileRead.endReference", "HostDirectory.visited", "HostReadPath.endFacade",
       "OhMyRaspHooks.afterParameterAccess", "OhMyRaspHooks.afterParameterAccessExceptionally",
-      "HttpTransportObservation.exitAcquisition", "JmxWriteScope.exit", "LookupRoute.exit", "MultipartFilename.exit",
+      "HttpTransportObservation.exitAcquisition", "JavacClassOutput.exit", "JmxWriteScope.exit", "LookupRoute.exit", "MultipartFilename.exit",
       "MyBatisSqlTrace.exitStatement", "PlotWrite.finished", "ProcessLaunch.exit", "SpringProcessInit.exitInit", "SpringProcessInit.exitParse",
       "JettyMappedDispatch.leave", "TomcatDispatchUri.leave", "WebFluxRequestScope.exit", "XmlRpcReadScope.exit");
 

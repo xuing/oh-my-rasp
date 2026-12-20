@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.backport;
 import io.ohmyrasp.agent.file.EscapingPath;
 import io.ohmyrasp.agent.file.GeneratedScriptRules;
 import io.ohmyrasp.agent.file.HostReadPath;
+import io.ohmyrasp.agent.file.JavacClassOutput;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
 import io.ohmyrasp.agent.file.HostDirectory;
 import io.ohmyrasp.agent.rules.RuleIds;
@@ -77,6 +78,7 @@ final class BackportFileHooks {
 
   static void beforeFileUpload(String filename) {
     if (inactive()) return;
+    if (filename == null) return;
     inspectFileUpload(filename, false);
   }
 
@@ -88,6 +90,15 @@ final class BackportFileHooks {
       recordRuleTiming(archiveOnly ? ORD_FILEUPLOAD_ARCHIVE : ORD_FILEUPLOAD_SCRIPT, false, started);
       BackportSemanticHooks.probeFileUpload("MultipartUpload.filename", filename);
       return;
+    }
+    if ("fileUpload_path_traversal".equals(finding.algorithm)
+        && !MULTIPART_EXPRESSION_UPLOAD_FILE.matcher(filename).find()) {
+      String leaf = MultipartFilename.projectedLeaf(filename, RaspRuntime.controlSnapshot(), false);
+      if (leaf != null && classifyFileUpload(leaf) == null) {
+        MultipartFilename.deferProjection(filename);
+        recordRuleTiming(finding.algorithm, false, started);
+        return;
+      }
     }
     boolean block = shouldBlock(finding);
     recordRuleTiming(finding.algorithm, block, started);
@@ -101,6 +112,11 @@ final class BackportFileHooks {
       if (!block && repeats(finding.detailValue, previous)) return;
       if (request == null) LAST_LOGGED_FILE_UPLOAD.set(finding.detailValue);
       else request.lastUpload = finding.detailValue;
+    }
+    if (!block && "fileUpload_multipart_html".equals(finding.algorithm)
+        && MultipartFilename.plainHtmlName(filename) && RaspRuntime.controlSnapshot().usesDefaultRules()) {
+      finding = new Finding(finding.algorithm, finding.confidence, "HTML document name submitted",
+          finding.detailKey, finding.detailValue, MultipartFilename.HTML_NAME);
     }
     appendEvent(finding, "MultipartUpload.filename", action);
     if (block) throw line().block("OhMyRASP " + line().displayName + " blocked suspicious file upload");
@@ -240,6 +256,10 @@ final class BackportFileHooks {
     }
     long started = System.nanoTime();
     Finding finding = classifyFileWrite(normalizedPath);
+    if (entry == null && finding != null && "deployment_artifact".equals(finding.decisionBasis)
+        && defaultBackground() && JavacClassOutput.matches(path)) {
+      finding = null;
+    }
     emitFileFinding(finding, LAST_LOGGED_FILE_WRITE, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
     if (finding == null) {
       BackportSemanticHooks.probeWriteFile("FileOutputStream.open", normalizedPath);

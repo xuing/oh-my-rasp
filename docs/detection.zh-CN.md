@@ -130,7 +130,7 @@ ASM hook at sink
 | `sql_policy` | `sql_statement_injection`、`sql_identifier_injection`（`mapper_substitution_at_jdbc`） | 注入 SQL 结构（截断字面量、恒真析取等）或引入 SQL 控制的 MyBatis 原始替换 | 按设置 | 报表和迁移脚本可能有意执行。 |
 | `writeFile_reflect`、`writeFile_config_path` | （无） | 反射栈写 JSP 或运行时配置持久化写入不安全路径 | 按设置 | 仅主线存在，代码生成器和配置存储会合法写盘。 |
 | `directory_unwanted`、`directory_reflect`、`command_reflect` | （无） | 需策略显式选中的目录列举与反射进程调用规则 | 按设置 | 仅主线存在，默认不开启。 |
-| `fileUpload_multipart_html` | `fileUpload_multipart_html` | multipart 上传文件名是 HTML 文档 | 仅告警 | 应用正常业务会上传 HTML；发现只记录，仅主线显式 `block` 策略可阻断。 |
+| `fileUpload_multipart_html` | `fileUpload_multipart_html` | 表单上传的 HTML 文件名 | 审计或告警 | 仅凭普通 HTML 文件名记录为 hook 事件。显式规则保留原检测，主线策略仍可拦截。 |
 | `request_default_credential` | `request_default_credential` | 管理路径上的已知默认凭据 | 仅告警 | 应用自身测试与运维登录会使用默认凭据；发现只记录，仅主线显式 `block` 策略可阻断。 |
 | 其他请求规则（`request_*`、`*_userinput`、`fileUpload_*` 等） | 请求规则家族 | 请求输入 | 无命中 | 没有请求输入时无从判定（除非 hook 携带了请求）。 |
 
@@ -143,7 +143,16 @@ ASM hook at sink
 
 任一方设为 `log` 即只记录不阻断，但不会关停固有利用阻断，也不会覆盖请求内阻断；设为 `log` 后，即便是动作标为 `block` 的策略规则或旧版 `ohmyrasp.block` / `ohmyrasp.force_block` 开关也不会在请求之外阻断上下文相关命中。仅告警发现同样不响应这些开关；唯一例外是主线策略显式选择该发现并以 `block` 动作阻断。规则用例覆盖了请求内外与 `log` 设置（[RULE-CASES.md](../java-agent/docs/RULE-CASES.md)）。
 
-### 后台操作和告警级别
+### 上传文件名和后台操作
+
+默认规则将只有一个 `.html` 或 `.htm` 扩展名的简单文件名记为审计事件。探针直接检查原始文件名。
+有多重扩展名、路径分隔符或含义不明确的字符时，仍按原规则检查。仅凭名称无法判断文件内容。
+如果调用方只判断有无文件名，或立即按两种路径分隔符取出最后一段，探针会核实实际用途，保留应用原来的返回值。
+取出的文件名和另一次读取原始路径的操作仍会接受检查。
+
+在请求之外，默认规则能识别 JDK 自身查询本机 JMX 注册表、JGit 和 Gradle 查询特定 Git 元数据，以及 Maven 标准插件编译项目源码。
+编译后的代码实际启动进程时仍会接受独立检查。写入类文件时，探针要核对 javac 的输出目录、类名和文件对象。
+手工复制到同一位置仍会告警。解析本地 XML 时，只有解析器的文档、映射基址和实际目标能共同证明引用来自类路径内同一目录时，才认可这种目录映射。
 
 默认规则下，如果操作只记录日志，且没有关联到请求，探针可以给特定事件加上 `background` 标记。
 这包括写入部署文件或源码目录 `webapp`、编译 Java、引用本地 XML 定义文件、查询本机 JMX 注册表，以及部分读取 Git 元数据的命令。

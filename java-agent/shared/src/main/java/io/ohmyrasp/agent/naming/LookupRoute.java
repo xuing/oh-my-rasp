@@ -191,19 +191,24 @@ public final class LookupRoute {
         || "java:comp".equals(value);
   }
 
-  /** Identifies the conventional management lookup for reporting only. */
+  /** Check the endpoint only. The caller must independently establish the JDK connector frame. */
   public static boolean isLocalJmxRegistry(String url) {
     if (url == null || !url.endsWith("/jmxrmi")) return false;
     String registry = url.substring(0, url.length() - "/jmxrmi".length());
-    return !registry.endsWith("/") && isBareLoopbackRmiUrl(registry);
+    return !registry.endsWith("/") && !registry.endsWith(":") && isBareLoopbackRmiUrl(registry, true);
   }
 
   static boolean isBareLoopbackRmiUrl(String url) {
+    return isBareLoopbackRmiUrl(url, false);
+  }
+
+  private static boolean isBareLoopbackRmiUrl(String url, boolean checkPort) {
     if (url == null || url.length() < 7 || !url.regionMatches(true, 0, "rmi://", 0, 6)) {
       return false;
     }
     try {
       java.net.URI uri = new java.net.URI(url);
+      if (checkPort && (uri.getPort() == 0 || uri.getPort() > 65535)) return false;
       if (uri.isOpaque()
           || uri.getRawUserInfo() != null
           || uri.getRawQuery() != null

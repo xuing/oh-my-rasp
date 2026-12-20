@@ -37,20 +37,22 @@
 //! and say it with `event` (`ohmyrasp-hook-miss`, `ohmyrasp-hook-miss-suppressed`).
 //! [`AgentEvent::hook_miss`] reads the first as a bounded, typed [`HookMiss`]. A diagnostic is
 //! not a detection: it stays in the local status view and the daemon log. A record that has the
-//! shape of a detection (an `algorithm` with an `action`, or `"kind":"detection"`) is a detection
+//! shape of a detection and a diagnostic marker is treated as a detection
 //! whatever else it says: a diagnostic is only a line the agent wrote as one, with no detection
 //! members, and a conflicting record is never allowed to take a detection out of the attack log and
-//! the upload.
+//! the upload. Only the two explicit HTML filename audit shapes become hook observations.
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 /// What a line is, as far as the daemon is concerned. Only a [`Detection`](Self::Detection) is
-/// recorded as an attack and offered to the uploader.
+/// recorded as an attack. Observations and new hook misses have separate upload types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventClass {
     /// A security detection: the attack log, the detection counters and the upload.
     Detection,
+    /// A filename-only multipart observation, forwarded as a hook and counted separately.
+    Observation,
     /// A latency sample: the latency panel only.
     Telemetry,
     /// An agent lifecycle line (the start line): the agent entry of the local status view only.
@@ -137,7 +139,7 @@ pub struct AgentEvent {
     /// RFC3339 timestamp of when the daemon ingested the line.
     pub received_at: String,
     /// The line's `kind`; when it has none, the kind inferred from its `event` member and fields:
-    /// `"detection"`, `"lifecycle"`, `"diagnostic"`, or `"unknown"`. Any value is kept as written.
+    /// Includes `"observation"` only for a verified filename-only audit shape.
     pub kind: String,
     pub timestamp: String,
     pub hook: String,
@@ -166,7 +168,7 @@ impl AgentEvent {
         Some(Self {
             seq,
             received_at,
-            kind: kind_field(&raw),
+            kind: kind_field(&raw, trimmed),
             timestamp: timestamp_field(&raw),
             hook: str_field(&raw, "hook").unwrap_or_default(),
             algorithm: str_field(&raw, "algorithm").unwrap_or_default(),
@@ -182,11 +184,22 @@ impl AgentEvent {
     pub fn class(&self) -> EventClass {
         match self.kind.as_str() {
             "detection" => EventClass::Detection,
+            "observation" => EventClass::Observation,
             "telemetry" => EventClass::Telemetry,
             "lifecycle" => EventClass::Lifecycle,
             "diagnostic" => EventClass::Diagnostic,
             _ => EventClass::Ignored,
         }
+    }
+
+    /// WAL replay parses the stored JSON again. A conflicting observation (including
+    /// duplicate JSON keys) must remain an attack after serialization removes duplicates.
+    pub fn wal_payload(&self) -> Value {
+        let mut raw = self.raw.clone();
+        if self.is_detection() && observation_marker(&raw) {
+            raw["kind"] = json!("detection");
+        }
+        raw
     }
 
     /// Which diagnostic this line is, when it is one: the writer and the name (`hook_miss` or
@@ -432,6 +445,9 @@ impl AgentEvent {
     /// Keep confidence and detection routing intact. Only explicitly scoped,
     /// eligible observations move from critical to high.
     pub fn severity(&self) -> &'static str {
+        if self.class() == EventClass::Observation {
+            return "low";
+        }
         match self.confidence {
             90..=95 if self.background_observation() => "high",
             c if c >= 90 => "critical",
@@ -534,7 +550,7 @@ impl AgentEvent {
 
     /// Build a `SecurityEventBatchItem` for `POST /api/v1/events/batch`.
     ///
-    /// - Security detections become `type: "attack"`.
+    /// - Security detections become `type: "attack"`. Filename observations become `type: "hook"`.
     /// - Deduplicated `HookMiss` diagnostics become `type: "error"`, `hook: "diagnostic"`,
     ///   `algorithm: "hook_miss"` (never `type: "attack"`).
     /// - All other event classes (`Telemetry`, `Lifecycle`, `Ignored`, and
@@ -561,9 +577,14 @@ impl AgentEvent {
         };
 
         match self.class() {
-            EventClass::Detection => Some(BatchEventItem {
+            kind @ (EventClass::Detection | EventClass::Observation) => Some(BatchEventItem {
                 client_event_id,
-                event_type: "attack".into(),
+                event_type: if kind == EventClass::Observation {
+                    "hook"
+                } else {
+                    "attack"
+                }
+                .into(),
                 policy_id,
                 policy_version,
                 hook: self.hook.clone(),
@@ -801,12 +822,69 @@ fn infer_kind(raw: &Value) -> &'static str {
 /// The label an ignored line is counted under when its `kind` is present but not a string.
 pub const NON_STRING_KIND: &str = "(non-string)";
 
+fn observation_marker(raw: &Value) -> bool {
+    raw.get("kind").is_some_and(|v| v == "observation")
+        || raw
+            .get("event")
+            .is_some_and(|v| v == "ohmyrasp-observation")
+}
+
+/// Parse only prospective audits twice. A typed decode rejects duplicate routing
+/// keys that a JSON map would collapse, e.g. conflicting block and observe actions.
+fn html_observation(raw: &Value, line: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Audit {
+        kind: Option<String>,
+        event: Option<String>,
+        hook: String,
+        algorithm: String,
+        action: String,
+        confidence: i64,
+        details: Details,
+    }
+    #[derive(serde::Deserialize)]
+    struct Details {
+        decision_basis: String,
+    }
+    let Ok(audit) = serde_json::from_str::<Audit>(line) else {
+        return false;
+    };
+    if audit.action != "observe"
+        || audit.algorithm != "fileUpload_multipart_html"
+        || audit.details.decision_basis != "html_filename_only"
+        || ["diagnostic", "telemetry", "evidence_scope"]
+            .iter()
+            .any(|k| raw.get(*k).is_some())
+    {
+        return false;
+    }
+    match (audit.kind.as_deref(), audit.event.as_deref()) {
+        (Some("observation"), None) => {
+            raw.get("event").is_none() && audit.hook == "fileUpload" && audit.confidence == 90
+        }
+        (None, Some("ohmyrasp-observation")) => {
+            raw.get("kind").is_none()
+                && audit.hook == "MultipartUpload.filename"
+                && audit.confidence == 82
+        }
+        _ => false,
+    }
+}
+
 /// The `kind` as written, or inferred when the line has none. A `kind` that is present and not a
 /// string is a writer saying something the daemon cannot read: it is never inferred from the other
 /// members, which would let a malformed line pass as a detection. A `"kind":"diagnostic"` on a
 /// record that has the shape of a detection is read as the detection it is shaped like: the agents'
 /// diagnostics carry no `algorithm` or `action`.
-fn kind_field(raw: &Value) -> String {
+fn kind_field(raw: &Value, line: &str) -> String {
+    if observation_marker(raw) {
+        return if html_observation(raw, line) {
+            "observation"
+        } else {
+            "detection"
+        }
+        .into();
+    }
     match raw.get("kind") {
         Some(Value::String(kind)) if kind == "diagnostic" && detection_shaped(raw) => {
             "detection".to_string()
@@ -887,6 +965,66 @@ mod tests {
         assert!(ev.is_block());
         assert!(ev.is_detection());
         assert_eq!(ev.severity(), "critical");
+    }
+
+    #[test]
+    fn only_exact_html_observations_can_leave_the_attack_route() {
+        let primary = json!({
+            "kind":"observation", "hook":"fileUpload", "algorithm":"fileUpload_multipart_html",
+            "action":"observe", "confidence":90, "details":{"decision_basis":"html_filename_only"}
+        });
+        let backport = json!({
+            "event":"ohmyrasp-observation", "hook":"MultipartUpload.filename",
+            "algorithm":"fileUpload_multipart_html", "action":"observe", "confidence":82,
+            "details":{"decision_basis":"html_filename_only", "operand":"[redacted]"}
+        });
+        for valid in [&primary, &backport] {
+            let event = parse(&valid.to_string());
+            assert_eq!(event.class(), EventClass::Observation);
+            assert_eq!(event.wal_payload(), *valid);
+            assert!(!event.is_detection() && !event.is_block());
+            for conflict in [
+                json!({"action":"block"}),
+                json!({"action":"log"}),
+                json!({"algorithm":"other"}),
+                json!({"hook":"other"}),
+                json!({"confidence":99}),
+                json!({"details":{}}),
+                json!({"details":{"decision_basis":"other"}}),
+                json!({"diagnostic":"hook_miss"}),
+                json!({"evidence_scope":"background"}),
+                json!({"kind":"detection"}),
+                json!({"event":"ohmyrasp-detection"}),
+                json!({"kind":"observation","event":"ohmyrasp-observation"}),
+            ] {
+                let mut raw = valid.clone();
+                raw.as_object_mut()
+                    .unwrap()
+                    .extend(conflict.as_object().unwrap().clone());
+                let event = parse(&raw.to_string());
+                assert_eq!(event.class(), EventClass::Detection, "{raw}");
+                assert_eq!(
+                    parse(&event.wal_payload().to_string()).class(),
+                    EventClass::Detection
+                );
+                assert_eq!(
+                    event
+                        .to_cloud_batch_item(&CloudIdentity::default(), "id")
+                        .unwrap()
+                        .event_type,
+                    "attack"
+                );
+            }
+        }
+        for line in [
+            r#"{"kind":"detection","kind":"observation","hook":"fileUpload","algorithm":"fileUpload_multipart_html","action":"observe","confidence":90,"details":{"decision_basis":"html_filename_only"}}"#,
+            r#"{"event":"ohmyrasp-observation","hook":"MultipartUpload.filename","algorithm":"fileUpload_multipart_html","action":"block","action":"observe","confidence":82,"details":{"decision_basis":"html_filename_only"}}"#,
+            r#"{"kind":"observation","hook":"fileUpload","algorithm":"fileUpload_multipart_html","action":"observe","confidence":90,"details":{"decision_basis":"other","decision_basis":"html_filename_only"}}"#,
+        ] {
+            let event = parse(line);
+            assert!(event.is_detection());
+            assert!(parse(&event.wal_payload().to_string()).is_detection());
+        }
     }
 
     fn background_event(algorithm: &str, basis: Option<&str>) -> Value {

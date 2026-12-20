@@ -43,10 +43,14 @@ public final class XmlCatalogResolution {
     final Object lifetime = HookActivation.lifetime();
     final boolean remote;
     final String requestedId;
-    Remap(Object input, boolean remote, String requestedId) {
+    final String schemaBase;
+    Remap(Object input, boolean remote, String requestedId, String baseId) {
       this.input = new WeakReference<Object>(input);
       this.remote = remote;
       this.requestedId = requestedId;
+      this.schemaBase = !remote && baseId != null && baseId.startsWith("file:/")
+          && !baseId.startsWith("file://") && baseId.endsWith(".xsd")
+          && baseId.indexOf('?') < 0 && baseId.indexOf('#') < 0 ? baseId : null;
     }
   }
 
@@ -105,6 +109,11 @@ public final class XmlCatalogResolution {
     if ("[xml]".equals(name)) {
       DocumentOrigin root = origin(target);
       if (root != null && parserCaller("setupCurrentEntity")) {
+        if (root instanceof LocalFileEntry && ((LocalFileEntry) root).path.endsWith(".xsd")) {
+          LocalFileEntry schema = (LocalFileEntry) root;
+          schema.lifetime = HookActivation.lifetime();
+          schema.parserThread = new WeakReference<Thread>(Thread.currentThread());
+        }
         DOCUMENTS.put(new ManagerKey(manager, COLLECTED), root);
       }
       return;
@@ -136,7 +145,7 @@ public final class XmlCatalogResolution {
     if (parserInput != null && parserCaller("resolveEntity")) {
       boolean remote = remoteIdentifier(requestedId, baseId);
       if (remote || relativeOrPackagedIdentifier(requestedId, baseId)) {
-        REMAPPED.set(new Remap(parserInput, remote, requestedId));
+        REMAPPED.set(new Remap(parserInput, remote, requestedId, baseId));
         return;
       }
     }
@@ -248,12 +257,24 @@ public final class XmlCatalogResolution {
       }
       return localFileOnClasspath(localDest.path);
     }
-    return root instanceof LocalFileEntry && ((LocalFileEntry) root).containsReference(literal, localDest);
+    if (!(root instanceof LocalFileEntry)) return false;
+    LocalFileEntry parent = (LocalFileEntry) root;
+    if (parent.containsReference(literal, localDest)) return true;
+    // A public-ID resolver can turn a schema's sibling reference into an absolute file URL.
+    // Require the parser's own document origin, the resolver base and the actual transport to agree.
+    if (!hasRemap || selected.schemaBase == null || !defaultCatalogPolicy(control)
+        || parent.lifetime != selected.lifetime || parent.parserThread == null
+        || parent.parserThread.get() != Thread.currentThread()
+        || !parent.sameSchemaReference(selected.schemaBase, selected.requestedId, literal, localDest)) return false;
+    try {
+      return SystemArchiveOrigins.containsDirectoryPrefix(ClassLoader.getSystemClassLoader(), parent.path);
+    } catch (SecurityException unavailable) {
+      return false;
+    }
   }
 
   static boolean defaultCatalogPolicy(ControlSnapshot control) {
-    return control != null && control.detectionEnabled() && control.rawPolicyJson == null && control.algorithms.isEmpty()
-        && !control.decisionModel.enabled && !control.declarativeRules.isActive();
+    return control != null && control.usesDefaultRules();
   }
 
   private static boolean systemArchive(URI archive) {
@@ -561,6 +582,8 @@ public final class XmlCatalogResolution {
     final URI uri;
     final String path;
     final String parentDir;
+    private Object lifetime;
+    private WeakReference<Thread> parserThread;
     LocalFileEntry(URI uri, String path, String parentDir) {
       this.uri = uri;
       this.path = path;
@@ -569,6 +592,12 @@ public final class XmlCatalogResolution {
     boolean isUnderDir(String dir) {
       return dir != null && dir.length() > 1 && dir.endsWith("/")
           && path.startsWith(dir) && path.length() > dir.length();
+    }
+    boolean sameSchemaReference(String base, String requested, String literal, LocalFileEntry dest) {
+      return path.endsWith(".xsd") && dest.path.endsWith(".dtd") && parentDir.equals(dest.parentDir)
+          && uri.toString().equals(base) && dest.uri.toString().equals(literal)
+          && path.equals(uri.getRawPath()) && dest.path.equals(dest.uri.getRawPath())
+          && dest.path.substring(parentDir.length()).equals(requested) && containsReference(requested, dest);
     }
     boolean containsReference(String literal, LocalFileEntry dest) {
       if (literal == null || !dest.isUnderDir(parentDir)) return false;

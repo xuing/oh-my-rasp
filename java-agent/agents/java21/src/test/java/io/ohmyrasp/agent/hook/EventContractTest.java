@@ -45,6 +45,14 @@ final class EventContractTest {
   }
 
   @Test
+  void aPlainHtmlNameIsRecordedSeparately(@TempDir Path dir) throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    OhMyRaspHooks.reportTo(logger(log));
+    OhMyRaspHooks.beforeFileUpload("report.html");
+    ContractFiles.assertGolden("events/primary/observation-html.json", only(log));
+  }
+
+  @Test
   void aBackgroundDeploymentKeepsItsDetection(@TempDir Path dir) throws Exception {
     OhMyRaspHooks.enterHttpRequest(new ContractRequest(), new Object());
     OhMyRaspHooks.exitHttpRequest();

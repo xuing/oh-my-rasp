@@ -987,7 +987,8 @@ public final class JsonEventLogger {
     var builder = new StringBuilder(512);
     builder.append('{');
     field(builder, "timestamp", detection.timestamp().toString()).append(',');
-    field(builder, "kind", "detection").append(',');
+    boolean observation = "observe".equals(detection.action()) && "fileUpload_multipart_html".equals(detection.algorithm());
+    field(builder, "kind", observation ? "observation" : "detection").append(',');
     field(builder, "hook", detection.hook()).append(',');
     field(builder, "algorithm", detection.algorithm()).append(',');
     field(builder, "action", detection.action()).append(',');

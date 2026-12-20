@@ -130,7 +130,7 @@ Every agent line decides with one definition of "inside a request" and one class
 | `sql_policy` | `sql_statement_injection`, `sql_identifier_injection` (`mapper_substitution_at_jdbc`) | SQL structure of an injection (a truncated literal, a constant disjunction, the sink policy's features); a raw MyBatis substitution that introduced SQL control | setting | Reports and migrations run such statements on purpose; who wrote the statement decides. |
 | `writeFile_reflect`, `writeFile_config_path` | (none) | A JSP written from a reflective stack; runtime configuration persistence writing an unsafe path | setting | Primary-only. Code generators and configuration stores write files on purpose. |
 | `directory_unwanted`, `directory_reflect`, `command_reflect` | (none) | Rules a policy selects explicitly: a directory listed by location or through dynamic dispatch, the process API reached by reflection | setting | Primary-only, and only when the policy selects them. |
-| `fileUpload_multipart_html` | `fileUpload_multipart_html` | A multipart upload names an HTML document | alert-only | Applications upload HTML documents in normal use; the finding is recorded and only an explicit primary policy block stops it. |
+| `fileUpload_multipart_html` | `fileUpload_multipart_html` | A multipart upload names an HTML document | audit or alert | A simple HTML name alone produces a hook event. Explicit rules retain the detection and a primary policy can still block. |
 | `request_default_credential` | `request_default_credential` | A known default credential on a management path | alert-only | Applications' own tests and operators log in with default credentials; the finding is recorded and only an explicit primary policy block stops it. |
 | Other request rules (`request_*`, `*_userinput`, `fileUpload_*`, ...) | Request families | Request input | no finding | Nothing to decide without a request, unless a hook carried one. |
 
@@ -149,9 +149,23 @@ Either one set to `log` makes the agents log; the daemon's console shows what th
 
 The rule cases record both settings: each affected family has an attack outside a request and one inside, and the intrinsic families a case under `log` ([rule cases](../java-agent/docs/RULE-CASES.md)). The `http-transport` and `file-read` probes run the carried paths (an exchange submitted inside a request and run on a worker, a walk created inside a request and consumed on another thread) with `outside_request=log`, where they still block.
 
-### Background activity and alert severity
+### Upload names and background activity
 
-For a logged finding with no request evidence, the agent can mark specific operations as
+Under default rules a single `.html` or `.htm` extension on a plain name is an observation.
+The agent checks the raw name before normalization. Extra extensions, path separators and
+ambiguous characters keep the usual checks. This observation says nothing about the contents.
+When the caller only tests whether a name is present or immediately extracts the final component
+using both separators, the agent can verify that use without changing the application's return
+value. It still checks the final component and any independent read of the original name.
+
+Outside a request, default rules recognize the JDK's own local JMX registry lookup, specific
+Git metadata queries by JGit and Gradle, and standard Maven compilation of project sources.
+An actual process launch by the compiled code is checked independently. For class writes,
+javac must confirm the output root, binary name and file object. A manual copy to the same
+path still raises a finding. The agent also recognizes local schema catalog references when
+the resolver's base and the parser's document and destination prove the same classpath sibling.
+
+For other logged findings with no request evidence, the agent can mark specific operations as
 `background` under default rules. These include deployment artifacts, writes under a source
 `webapp` directory, Java compilation, local schema references, loopback JMX registry lookups
 and a few Git metadata queries. The [agent checks](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/BackgroundObservation.java)

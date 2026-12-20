@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::BufferConfig;
-use crate::model::AgentEvent;
+use crate::model::{AgentEvent, EventClass};
 use crate::util::{self, now_rfc3339};
 
 /// Maximum bytes per WAL segment (`4 MiB`).
@@ -590,12 +590,15 @@ impl Outbox {
         let mut migrated = Vec::new();
         for (idx, line) in text.lines().enumerate() {
             if let Some(event) = AgentEvent::parse_line(0, now_rfc3339(), line)
-                && event.is_detection()
+                && matches!(
+                    event.class(),
+                    EventClass::Detection | EventClass::Observation
+                )
             {
                 migrated.push(WalRecord {
                     client_event_id: client_event_id("legacy", 0, 0, idx as u64),
+                    raw: event.wal_payload(),
                     received_at: event.received_at,
-                    raw: event.raw,
                 });
             }
         }
@@ -603,7 +606,7 @@ impl Outbox {
             self.append_batch(&migrated)?;
             tracing::info!(
                 count = migrated.len(),
-                "migrated detections from legacy outbox.ndjson into segmented WAL"
+                "migrated detections and observations from legacy outbox.ndjson into segmented WAL"
             );
         }
         let _ = std::fs::remove_file(&legacy);
@@ -1188,7 +1191,7 @@ mod tests {
     }
 
     #[test]
-    fn migrates_legacy_outbox_ndjson_skipping_non_detections() {
+    fn migrates_legacy_outbox_detections_and_observations() {
         let dir = tempfile::tempdir().unwrap();
         let legacy = dir.path().join("outbox.ndjson");
         std::fs::write(
@@ -1197,6 +1200,8 @@ mod tests {
                 "{\"event\":\"ohmyrasp-java8-agent-start\",\"java_version\":\"1.8.0_402\"}\n",
                 "{\"event\":\"ohmyrasp-detection\",\"timestamp\":1767225600000,\"hook\":\"h\",\"algorithm\":\"a\",\"action\":\"log\"}\n",
                 "{\"kind\":\"diagnostic\",\"hook\":\"h\"}\n",
+                r#"{"event":"ohmyrasp-observation","hook":"MultipartUpload.filename","algorithm":"fileUpload_multipart_html","action":"observe","confidence":82,"details":{"decision_basis":"html_filename_only"}}"#,
+                "\n",
             ),
         )
         .unwrap();
@@ -1208,10 +1213,11 @@ mod tests {
         };
         let ob = Outbox::open(&cfg).unwrap();
         assert!(!legacy.exists(), "legacy file removed after WAL migration");
-        assert_eq!(ob.stats().pending, 1);
+        assert_eq!(ob.stats().pending, 2);
         let items = ob.peek_batch(10).unwrap();
-        assert_eq!(items.len(), 1);
+        assert_eq!(items.len(), 2);
         assert_eq!(items[0].record.raw["hook"], "h");
+        assert_eq!(items[1].record.raw["event"], "ohmyrasp-observation");
     }
 
     #[test]

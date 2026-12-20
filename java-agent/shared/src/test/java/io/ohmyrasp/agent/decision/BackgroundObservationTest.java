@@ -52,7 +52,8 @@ final class BackgroundObservationTest {
     assertTrue(eligible("java11_jndi_remote_lookup", basis, "rmi://127.0.0.1:1234/jmxrmi", -1));
     assertTrue(eligible("jndi_disable_all", basis, "rmi://[::1]/jmxrmi", -1));
     for (String url : new String[] {"rmi://example.org/jmxrmi", "rmi://localhost/other",
-        "rmi://localhost//jmxrmi", "rmi://user@localhost/jmxrmi", "rmi://localhost/a/jmxrmi"}) {
+        "rmi://localhost//jmxrmi", "rmi://user@localhost/jmxrmi", "rmi://localhost/a/jmxrmi",
+        "rmi://localhost:0/jmxrmi", "rmi://localhost:65536/jmxrmi", "rmi://localhost:/jmxrmi"}) {
       assertFalse(eligible("jndi_disable_all", basis, url, -1));
     }
   }

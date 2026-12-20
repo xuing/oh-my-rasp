@@ -65,7 +65,7 @@ final class Java8InjectedCallsTest {
   private static final Set<String> TOKEN_EXITS = new HashSet<String>(Arrays.asList(
       "JettyMappedDispatch.leave", "TomcatDispatchUri.leave",
       "AttachmentFileRead.endRead", "AttachmentFileRead.endReference", "HostDirectory.visited", "HostReadPath.endFacade",
-      "HttpTransportObservation.exitAcquisition", "JdbcObservation.exit", "JmxWriteScope.exit", "LookupRoute.exit",
+      "HttpTransportObservation.exitAcquisition", "JdbcObservation.exit", "JavacClassOutput.exit", "JmxWriteScope.exit", "LookupRoute.exit",
       "MultipartFilename.exit", "MyBatisSqlTrace.exitStatement", "PlotWrite.finished", "ProcessLaunch.exit",
       "SpringProcessInit.exitInit", "SpringProcessInit.exitParse"));
 
