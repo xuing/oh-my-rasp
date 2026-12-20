@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 
-/** Local text that reports to `onCommit` after typing pauses, and follows `value` when it changes from outside. */
+/**
+ * Local text that reports to `onCommit` after typing pauses, and follows `value` when it changes from outside. `flush`
+ * reports pending text at once, for when the person is done typing before the pause ends.
+ */
 export function useDebouncedText(value: string, onCommit: (next: string) => void, delay = 300) {
   const [text, setText] = useState(value);
   const [seen, setSeen] = useState(value);
@@ -15,7 +18,10 @@ export function useDebouncedText(value: string, onCommit: (next: string) => void
     const timer = window.setTimeout(() => commit.current(text), delay);
     return () => window.clearTimeout(timer);
   }, [text, value, delay]);
-  return [text, setText] as const;
+  const flush = () => {
+    if (text !== value) commit.current(text);
+  };
+  return [text, setText, flush] as const;
 }
 
 /**
