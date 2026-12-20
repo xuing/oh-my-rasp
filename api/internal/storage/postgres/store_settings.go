@@ -18,12 +18,19 @@ func (s *Store) ScopeSettings(ctx context.Context, scope control.SettingsScope) 
 }
 
 func (s *Store) ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (control.ApplicationConfig, error) {
+	return s.applicationConfig(ctx, s.db, appID, environmentID)
+}
+
+// applicationConfig is what the agents of a scope download, read through q:
+// the agent policy pull resolves it inside the transaction that validated
+// the agent's placement, so the document is one snapshot.
+func (s *Store) applicationConfig(ctx context.Context, q queryer, appID string, environmentID string) (control.ApplicationConfig, error) {
 	scope := control.SettingsScope{ApplicationID: appID, EnvironmentID: environmentID}
-	settings, err := s.ScopeSettings(ctx, scope)
+	application, environment, err := s.storedSettings(ctx, q, scope)
 	if err != nil {
 		return control.ApplicationConfig{}, err
 	}
-	return settings.AgentConfig(), nil
+	return control.ResolveSettings(scope, application, environment).AgentConfig(), nil
 }
 
 // UpdateScopeSettings writes one scope's settings under the application row
@@ -86,9 +93,6 @@ func (s *Store) UpdateScopeSettings(ctx context.Context, actorID string, scope c
 	}
 	if err := tx.Commit(); err != nil {
 		return control.ScopeSettings{}, err
-	}
-	if s.agentPolicyCache != nil {
-		_ = s.agentPolicyCache.InvalidateAgentPolicies(ctx)
 	}
 	return control.ResolveSettings(scope, application, environment), nil
 }
