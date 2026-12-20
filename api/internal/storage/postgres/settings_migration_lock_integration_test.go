@@ -68,7 +68,7 @@ func TestSettingsConversionDoesNotDeadlockWithAnApplicationBeingCreated(t *testi
 	migratorDB, migratorPID := legacy.migrator()
 	converted := make(chan error, 1)
 	go func() { converted <- migrations.ApplyPostgresUpTo(ctx, migratorDB, settingsConversionVersion(t)) }()
-	waitUntilBlocked(t, legacy.db, migratorPID, replicaPID)
+	waitUntilBlocked(t, legacy.db, migratorPID, replicaPID, nil)
 
 	if _, err := replica.ExecContext(ctx, `
 		INSERT INTO application_settings (application_id, key, value)

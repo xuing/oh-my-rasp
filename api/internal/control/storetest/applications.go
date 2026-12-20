@@ -370,7 +370,7 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
-	if _, err := store.ListApplicationSettings(ctx, app.ID, env.ID); err != nil {
+	if _, err := store.ScopeSettings(ctx, control.SettingsScope{ApplicationID: app.ID, EnvironmentID: env.ID}); err != nil {
 		t.Fatalf("settings of a live application: %v", err)
 	}
 	if _, err := store.GetAgentPolicy(ctx, agent.ID); err != nil {
@@ -402,9 +402,9 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	_, err = store.UpdateEnvironment(ctx, actorID, app.ID, env.ID, control.EnvironmentPatch{Name: &label})
 	notFound("update environment", err)
 	notFound("delete environment", store.DeleteEnvironment(ctx, actorID, app.ID, env.ID))
-	_, err = store.ListApplicationSettings(ctx, app.ID, "")
+	_, err = store.ScopeSettings(ctx, control.SettingsScope{ApplicationID: app.ID})
 	notFound("application settings", err)
-	_, err = store.ListApplicationSettings(ctx, app.ID, env.ID)
+	_, err = store.ScopeSettings(ctx, control.SettingsScope{ApplicationID: app.ID, EnvironmentID: env.ID})
 	notFound("environment settings", err)
 	_, err = store.ResolveApplicationConfig(ctx, app.ID, env.ID)
 	notFound("resolved config", err)

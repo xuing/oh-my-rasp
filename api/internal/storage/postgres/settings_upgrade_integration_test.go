@@ -31,7 +31,8 @@ type legacySettings struct {
 // included).
 func newLegacySettings(t *testing.T, session string) *legacySettings {
 	t.Helper()
-	dsn := emptyScratchSchema(t) + session
+	_, dsn := openScratchSchema(t, false)
+	dsn += session
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)

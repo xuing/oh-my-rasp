@@ -618,8 +618,9 @@ func UserLegacyShortCurrentPasswordStillWorks(t *testing.T, store control.Store,
 }
 
 // UserDeletionKeepsAuthoredRecords checks that records a deleted user
-// authored stay: settings lose the author, as their foreign keys do in
-// PostgreSQL, and a recycled event keeps the deleter it recorded.
+// authored stay: a system setting loses the author, as its foreign key does
+// in PostgreSQL, while protection settings keep the editor and a recycled
+// event the deleter they recorded.
 func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin control.Actor, applicationID string) {
 	t.Helper()
 	ctx := t.Context()
@@ -628,11 +629,16 @@ func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin c
 	if err != nil || setting.UpdatedBy != author.ID {
 		t.Fatalf("the setting must name its author: %#v, %v", setting, err)
 	}
-	saved, err := store.UpsertApplicationSetting(ctx, author.ID, control.ApplicationSetting{
-		ApplicationID: applicationID, Key: "protection.allowlist", Value: map[string]any{"enabled": true, "mode": "enforce", "entries": []string{"/a/*"}},
-	})
-	if err != nil || saved.UpdatedBy != author.ID {
-		t.Fatalf("the application setting must name its author: %#v, %v", saved, err)
+	scope := control.SettingsScope{ApplicationID: applicationID}
+	current, err := store.ScopeSettings(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor := control.SettingsEditor{ID: author.ID, Email: author.Email}
+	enabled := true
+	saved, err := store.UpdateScopeSettings(ctx, author.ID, scope, control.SettingsPatch{ExpectedRevision: current.Revision, Allowlist: &control.AllowlistFields{Enabled: &enabled, Entries: &[]string{"/a/*"}}})
+	if err != nil || saved.UpdatedBy == nil || *saved.UpdatedBy != editor {
+		t.Fatalf("the protection settings must name their editor: %#v, %v", saved.UpdatedBy, err)
 	}
 	event, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: applicationID, Severity: "high", Message: "authored"})
 	if err != nil {
@@ -654,12 +660,8 @@ func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin c
 	if i := slices.IndexFunc(settings, func(s control.SystemSetting) bool { return s.Key == "policy.canary" }); i < 0 || settings[i].UpdatedBy != "" {
 		t.Fatalf("the system setting must stay with its author cleared: %#v", settings)
 	}
-	applicationSettings, err := store.ListApplicationSettings(ctx, applicationID, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if i := slices.IndexFunc(applicationSettings, func(s control.ApplicationSetting) bool { return s.Key == "protection.allowlist" }); i < 0 || applicationSettings[i].UpdatedBy != "" {
-		t.Fatalf("the application setting must stay with its author cleared: %#v", applicationSettings)
+	if kept, err := store.ScopeSettings(ctx, scope); err != nil || kept.UpdatedBy == nil || *kept.UpdatedBy != editor {
+		t.Fatalf("the protection settings must keep the editor they recorded: %#v, %v", kept.UpdatedBy, err)
 	}
 	recycled, err := store.GetEvent(ctx, event.ID)
 	if err != nil || recycled.DeletedAt == nil || recycled.DeletedBy == nil || *recycled.DeletedBy != deleter {

@@ -93,13 +93,11 @@ func escapedCost(document []byte) int {
 // the document fails here until the budget says so.
 func TestPolicyDocumentEnvelopeIsWhatTheServedDocumentHoldsAroundItsRules(t *testing.T) {
 	stamp := time.Date(2026, 12, 19, 18, 26, 43, 123456789, time.UTC)
-	settings := map[string]control.ApplicationSetting{
-		control.SettingKeyDecisionModel: {Value: control.DefaultDecisionModelSettingValue()},
-	}
+	scope := control.SettingsScope{ApplicationID: control.NewID("app")}
 	document := control.AgentPolicy{
 		PolicyID: control.NewID("pol"), Version: math.MaxInt32,
 		CreatedAt: stamp, AssignedAt: stamp,
-		Config: control.ApplicationConfigFromSettings(settings),
+		Config: control.ResolveSettings(scope, control.StoredSettings{}, control.StoredSettings{}).AgentConfig(),
 		Rules:  []control.Rule{},
 	}
 	body := servedPolicyDocument(t, document)

@@ -554,7 +554,7 @@ func AgentsResolveTheirAssignments(t *testing.T, store control.Store, actorID st
 		agents = append(agents, f.agent(app, env, hostname))
 	}
 	empty, err := store.GetAgentPolicy(ctx, agents[0].ID)
-	if err != nil || empty.PolicyID != "" || empty.Version != 0 || len(empty.Rules) != 0 || empty.Config.Hardening == nil {
+	if err != nil || empty.PolicyID != "" || empty.Version != 0 || len(empty.Rules) != 0 || empty.Config.Hardening != control.DefaultHardening() {
 		t.Fatalf("nothing assigned: %#v, %v", empty, err)
 	}
 	page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID, PolicyStatuses: []string{control.PolicyUnassigned}})

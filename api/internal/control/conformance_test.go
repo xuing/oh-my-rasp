@@ -385,7 +385,8 @@ func TestMemoryStoreSerializesConcurrentSettingsWrites(t *testing.T) {
 }
 
 func TestMemoryStoreRecordsTheEditorOfSettings(t *testing.T) {
-	storetest.SettingsEditorIsRecorded(t, control.NewMemoryStore(time.Now), "usr_admin")
+	store, admin := memoryAdmin(t)
+	storetest.SettingsEditorIsRecorded(t, store, admin)
 }
 
 func TestMemoryStoreKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {

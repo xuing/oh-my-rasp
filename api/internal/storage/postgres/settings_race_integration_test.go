@@ -65,8 +65,9 @@ func (w raceWrite) run(ctx context.Context, store control.Store, actorID string,
 	return err
 }
 
-// openScratchStore is a Store on a handle of its own on the scratch schema.
-func openScratchStore(t *testing.T, dsn string) *Store {
+// openStoreOn is a Store on a handle of its own on the scratch schema dsn
+// reaches.
+func openStoreOn(t *testing.T, dsn string) *Store {
 	t.Helper()
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -180,7 +181,9 @@ func openRaceGate(t *testing.T, dsn string) raceGate {
 // run first and second; nothing here depends on timing.
 func raceGated(t *testing.T, dsn, adminID string, scopes raceScopes, writes [2]raceWrite) [2]error {
 	t.Helper()
-	first, second := openPinnedStore(t, dsn), openPinnedStore(t, dsn)
+	base := openStoreOn(t, dsn)
+	first, firstPID := pinnedStore(t, base, time.Now)
+	second, secondPID := pinnedStore(t, base, time.Now)
 	watch, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -190,19 +193,19 @@ func raceGated(t *testing.T, dsn, adminID string, scopes raceScopes, writes [2]r
 
 	var errs [2]error
 	var done sync.WaitGroup
-	start := func(i int, store pinnedStore) {
+	start := func(i int, store *Store) {
 		done.Add(1)
 		go func() {
 			defer done.Done()
-			errs[i] = writes[i].run(t.Context(), store.Store, adminID, scopes)
+			errs[i] = writes[i].run(t.Context(), store, adminID, scopes)
 		}()
 	}
 	start(0, first)
-	waitUntilBlocked(t, watch, first.pid, gate.pid)
+	waitUntilBlocked(t, watch, firstPID, gate.pid, nil)
 	start(1, second)
-	waitUntilBlocked(t, watch, second.pid, first.pid)
-	if blocked := blockers(t, watch, second.pid); !slices.Equal(blocked, []int{first.pid}) {
-		t.Fatalf("the second writer waits for %v, expected only the first (%d)", blocked, first.pid)
+	waitUntilBlocked(t, watch, secondPID, firstPID, nil)
+	if blocked := blockers(t, watch, secondPID); !slices.Equal(blocked, []int{firstPID}) {
+		t.Fatalf("the second writer waits for %v, expected only the first (%d)", blocked, firstPID)
 	}
 	if err := gate.tx.Rollback(); err != nil {
 		t.Fatal(err)
@@ -252,7 +255,7 @@ func TestPostgresSettingsWritesOfOneApplicationRunOneAfterTheOther(t *testing.T)
 	for _, race := range settingsRaces {
 		t.Run(race.name, func(t *testing.T) {
 			dsn, adminID := seededScratchSchema(t)
-			setup := openScratchStore(t, dsn)
+			setup := openStoreOn(t, dsn)
 			scopes := newRaceScopes(t, setup, adminID)
 			pair := [2]raceWrite{writes[race.first], writes[race.next]}
 
@@ -283,26 +286,27 @@ func TestPostgresSettingsWritesOfOneApplicationRunOneAfterTheOther(t *testing.T)
 func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *testing.T) {
 	writes := settingsRaceWrites()
 	dsn, adminID := seededScratchSchema(t)
-	setup := openScratchStore(t, dsn)
+	setup := openStoreOn(t, dsn)
 	for _, race := range settingsRaces {
 		t.Run(race.name, func(t *testing.T) {
 			pair := [2]raceWrite{writes[race.first], writes[race.next]}
 			allowed := serialOutcomes(t, pair)
-			first, second := openPinnedStore(t, dsn), openPinnedStore(t, dsn)
+			first, _ := pinnedStore(t, setup, time.Now)
+			second, _ := pinnedStore(t, setup, time.Now)
 			seen := map[string]int{}
 			for range 25 {
 				scopes := newRaceScopes(t, setup, adminID)
 				var errs [2]error
 				var ready, done sync.WaitGroup
 				release := make(chan struct{})
-				for i, store := range []pinnedStore{first, second} {
+				for i, store := range []*Store{first, second} {
 					ready.Add(1)
 					done.Add(1)
 					go func() {
 						defer done.Done()
 						ready.Done()
 						<-release
-						errs[i] = pair[i].run(t.Context(), store.Store, adminID, scopes)
+						errs[i] = pair[i].run(t.Context(), store, adminID, scopes)
 					}()
 				}
 				ready.Wait()

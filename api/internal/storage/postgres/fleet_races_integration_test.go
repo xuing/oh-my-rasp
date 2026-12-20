@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -250,9 +251,9 @@ func TestPulledDocumentIsOneSnapshotAcrossAssignmentsAndSettings(t *testing.T) {
 
 	// The pull reads settings last. The holder keeps them locked, changes
 	// them, and commits when the assignment change has.
-	holder := beginLocked(t, f.store, `LOCK TABLE application_settings IN ACCESS EXCLUSIVE MODE`)
-	holder.exec(t, `INSERT INTO application_settings (application_id, environment_id, key, value) VALUES ($1, NULL, 'protection.allowlist', '{"enabled": true, "mode": "block", "entries": []}')
-		ON CONFLICT (application_id, key) WHERE environment_id IS NULL DO UPDATE SET value = EXCLUDED.value`, f.app.ID)
+	holder := beginLocked(t, f.store, `LOCK TABLE protection_settings IN ACCESS EXCLUSIVE MODE`)
+	holder.exec(t, `INSERT INTO protection_settings (application_id, environment_id, allowlist_enabled, revision) VALUES ($1, NULL, true, 1)
+		ON CONFLICT (application_id) WHERE environment_id IS NULL DO UPDATE SET allowlist_enabled = true, revision = protection_settings.revision + 1`, f.app.ID)
 	puller := newWorker(t, f.store)
 	done := pendingValue(func() (control.AgentPolicy, error) { return puller.GetAgentPolicy(t.Context(), agent.ID) })
 	requireBlocked(t, f.store, "the pull", holder, puller, done)
@@ -267,7 +268,7 @@ func TestPulledDocumentIsOneSnapshotAcrossAssignmentsAndSettings(t *testing.T) {
 		t.Fatalf("the pull must be the document from before both changes:\n%#v\nwant\n%#v", got.value, before)
 	}
 	after, err := f.store.GetAgentPolicy(t.Context(), agent.ID)
-	if err != nil || after.PolicyID != second.ID || after.Config.Allowlist["enabled"] != true {
+	if err != nil || after.PolicyID != second.ID || !after.Config.Allowlist.Enabled {
 		t.Fatalf("the next pull must be the document after both: %#v, %v", after, err)
 	}
 }
@@ -282,18 +283,25 @@ func TestPulledSettingsAreOneSnapshotWithInheritance(t *testing.T) {
 	ctx := t.Context()
 	f.assign(f.applicationScope(), f.policy.ID, 1)
 	agent := f.agent("settings")
-	put := func(environmentID, key string, value map[string]any) {
+	put := func(environmentID string, patch control.SettingsPatch) {
 		t.Helper()
-		if _, err := f.store.UpsertApplicationSetting(ctx, f.actor, control.ApplicationSetting{ApplicationID: f.app.ID, EnvironmentID: environmentID, Key: key, Value: value}); err != nil {
-			t.Fatalf("%s %q: %v", key, environmentID, err)
+		scope := control.SettingsScope{ApplicationID: f.app.ID, EnvironmentID: environmentID}
+		current, err := f.store.ScopeSettings(ctx, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		patch.ExpectedRevision = current.Revision
+		if _, err := f.store.UpdateScopeSettings(ctx, f.actor, scope, patch); err != nil {
+			t.Fatalf("settings of %q: %v", environmentID, err)
 		}
 	}
-	const hardening, allowlist = "protection.hardening", "protection.allowlist"
-	put("", hardening, map[string]any{"mode": "monitor", "outside_request": "log"})
-	put(f.env.ID, hardening, map[string]any{"mode": "enforce"})
-	put("", allowlist, map[string]any{"enabled": true, "mode": "block", "entries": []any{"/health"}})
+	monitor, enforce, log, block := "monitor", "enforce", "log", "block"
+	enabled, disabled := true, false
+	put("", control.SettingsPatch{Hardening: &control.HardeningFields{Mode: &monitor, OutsideRequest: &log}})
+	put(f.env.ID, control.SettingsPatch{Hardening: &control.HardeningFields{Mode: &enforce}})
+	put("", control.SettingsPatch{Allowlist: &control.AllowlistFields{Enabled: &enabled, Entries: &[]string{"/health"}}})
 	before, err := f.store.GetAgentPolicy(ctx, agent.ID)
-	if err != nil || before.Config.Hardening["outside_request"] != "log" || before.Config.Hardening["mode"] != "enforce" || before.Config.DecisionModel != nil {
+	if err != nil || before.Config.Hardening.OutsideRequest != "log" || before.Config.Hardening.Mode != "enforce" || before.Config.DecisionModel != nil {
 		t.Fatalf("the environment inherits outside_request and keeps its mode: %#v, %v", before.Config, err)
 	}
 
@@ -301,12 +309,14 @@ func TestPulledSettingsAreOneSnapshotWithInheritance(t *testing.T) {
 	puller := newWorker(t, f.store)
 	done := pendingValue(func() (control.AgentPolicy, error) { return puller.GetAgentPolicy(ctx, agent.ID) })
 	requireBlocked(t, f.store, "the pull", holder, puller, done)
-	put("", hardening, map[string]any{"mode": "monitor", "outside_request": "block"})
-	if err := f.store.DeleteApplicationSetting(ctx, f.actor, f.app.ID, f.env.ID, hardening); err != nil {
+	put("", control.SettingsPatch{Hardening: &control.HardeningFields{Mode: &monitor, OutsideRequest: &block}})
+	put(f.env.ID, control.SettingsPatch{Clear: []string{"hardening.mode"}})
+	model, err := json.Marshal(control.DefaultDecisionModel())
+	if err != nil {
 		t.Fatal(err)
 	}
-	put(f.env.ID, control.SettingKeyDecisionModel, map[string]any{"enabled": true, "provider": "jev", "endpoint": "https://scorer.example/v1", "block_threshold": 0.9, "log_threshold": 0.5})
-	put("", allowlist, map[string]any{"enabled": false, "mode": "block", "entries": []any{}})
+	put(f.env.ID, control.SettingsPatch{DecisionModel: model})
+	put("", control.SettingsPatch{Allowlist: &control.AllowlistFields{Enabled: &disabled, Entries: &[]string{}}})
 	holder.release(t)
 
 	got := requireFinished(t, "the pull", done)
@@ -317,8 +327,8 @@ func TestPulledSettingsAreOneSnapshotWithInheritance(t *testing.T) {
 		t.Fatalf("the pull must be the whole document from before the settings writes:\n%#v\nwant\n%#v", got.value.Config, before.Config)
 	}
 	after, err := f.store.GetAgentPolicy(ctx, agent.ID)
-	if err != nil || after.Config.Hardening["outside_request"] != "block" || after.Config.Hardening["mode"] != "monitor" ||
-		after.Config.DecisionModel == nil || after.Config.Allowlist["enabled"] != false {
+	if err != nil || after.Config.Hardening.OutsideRequest != "block" || after.Config.Hardening.Mode != "monitor" ||
+		after.Config.DecisionModel == nil || after.Config.Allowlist.Enabled {
 		t.Fatalf("the next pull must be the document after the writes: %#v, %v", after.Config, err)
 	}
 }

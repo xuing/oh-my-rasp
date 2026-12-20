@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
@@ -251,11 +250,12 @@ func ConcurrentSettingsWrites(t *testing.T, store control.Store, actorID string)
 // disables that user: the scope keeps showing the id and email the write
 // recorded. It returns the editor's id and email for tests that go further
 // than the store interface (deleting the user).
-func SettingsEditorIsRecorded(t *testing.T, store control.Store, actorID string) (scope control.SettingsScope, editor control.User) {
+func SettingsEditorIsRecorded(t *testing.T, store control.Store, admin control.Actor) (scope control.SettingsScope, editor control.User) {
 	t.Helper()
 	ctx := t.Context()
+	actorID := admin.UserID
 	suffix := control.NewID("ed")
-	editor, err := store.CreateUser(ctx, actorID, control.User{Email: suffix + "@example.com", Name: "Editor", Roles: []control.Role{control.RoleAdmin}}, "editor-password")
+	editor, err := store.CreateUser(ctx, admin, control.NewUser{Email: suffix + "@example.com", Name: "Editor", Password: "editor-password", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
 	if err != nil {
 		t.Fatalf("create the editor: %v", err)
 	}
@@ -279,12 +279,13 @@ func SettingsEditorIsRecorded(t *testing.T, store control.Store, actorID string)
 		}
 	}
 	requireEditor("after the write")
-	if _, err := store.UpdateUser(ctx, actorID, editor.ID, control.User{Name: "Renamed Editor", Roles: []control.Role{control.RoleViewer}}); err != nil {
+	renamed, viewer := "Renamed Editor", []control.Role{control.RoleViewer}
+	if _, err := store.UpdateUser(ctx, admin, editor.ID, control.UserPatch{Name: &renamed, Roles: &viewer}); err != nil {
 		t.Fatalf("rename the editor: %v", err)
 	}
 	requireEditor("after the user was renamed")
-	disabled := time.Now()
-	if _, err := store.UpdateUser(ctx, actorID, editor.ID, control.User{Name: "Renamed Editor", Roles: []control.Role{control.RoleViewer}, DisabledAt: &disabled}); err != nil {
+	disabled := true
+	if _, err := store.UpdateUser(ctx, admin, editor.ID, control.UserPatch{Disabled: &disabled}); err != nil {
 		t.Fatalf("disable the editor: %v", err)
 	}
 	requireEditor("after the user was disabled")
