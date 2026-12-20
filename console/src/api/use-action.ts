@@ -1,6 +1,7 @@
 import { useMutation, type UseMutationOptions } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
 import { useI18n } from "@/i18n";
+import { forGeneration, settleForGeneration, usePerson } from "@/lib/session";
 import { toast } from "@/ui/toaster";
 import { errorMessage } from "./errors";
 
@@ -13,31 +14,37 @@ export type ErrorPresentation = "inline" | "toast";
  * ref, so a second Enter or click in the same tick cannot slip past the re-render that disables the button, and it is
  * released when the request settles, even if the dialog that started it closed and reset the mutation meanwhile.
  * useMutation's own mutate and mutateAsync are not returned, so nothing goes around the guard.
+ *
+ * A write belongs to the person who started it. If someone else is signed in by the time it settles, neither its
+ * callbacks nor the promise `runAsync` returned act on it.
  */
 export function useAction<TData, TError, TVariables, TContext = unknown>(
   options: UseMutationOptions<TData, TError, TVariables, TContext>,
   errors: ErrorPresentation,
 ) {
   const { t } = useI18n();
+  const { generation } = usePerson();
   const mutation = useMutation<TData, TError, TVariables, TContext>({
     ...options,
-    onError: (...args) => {
+    onSuccess: forGeneration(generation, options.onSuccess),
+    onError: forGeneration(generation, (...args: Parameters<NonNullable<typeof options.onError>>) => {
       if (errors === "toast") toast.error(errorMessage(args[0], t));
       return options.onError?.(...args);
-    },
+    }),
+    onSettled: forGeneration(generation, options.onSettled),
   });
   const inFlight = useRef<Promise<TData> | null>(null);
   const { mutate: _mutate, mutateAsync, ...state } = mutation;
   const runAsync = useCallback(
     (variables: TVariables): Promise<TData> => {
-      if (inFlight.current) return inFlight.current;
+      if (inFlight.current) return settleForGeneration(generation, inFlight.current);
       const write = mutateAsync(variables).finally(() => {
         inFlight.current = null;
       });
       inFlight.current = write;
-      return write;
+      return settleForGeneration(generation, write);
     },
-    [mutateAsync],
+    [mutateAsync, generation],
   );
   const run = useCallback((variables: TVariables) => void runAsync(variables).catch(() => undefined), [runAsync]);
   return { ...state, run, runAsync };

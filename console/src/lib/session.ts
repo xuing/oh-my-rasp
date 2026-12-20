@@ -19,6 +19,13 @@ export type SessionState = { kind: "anonymous" } | { kind: "active"; session: Se
 
 type Listener = (next: SessionState, previous: SessionState) => void;
 
+/**
+ * Who the console is working for. `generation` changes whenever the person does (signing in as someone else, here or
+ * in another tab, or signing out), and only then: the same person signing in again after their session expired keeps
+ * it. The app is mounted once per generation, so nothing one person's screens hold survives into another's.
+ */
+export type Person = { readonly userId: string | undefined; readonly generation: number };
+
 const storageKey = "ohmyrasp.session";
 const listeners = new Set<Listener>();
 
@@ -45,10 +52,12 @@ function load(): SessionState {
 // The previous console kept its bearer token under this key; signing out of this one must not leave it behind.
 writeStored("ohmyrasp.console.session", null);
 let state: SessionState = load();
+let person: Person = { userId: sessionUserId(state), generation: 0 };
 
 function set(next: SessionState, persist: boolean) {
   const previous = state;
   state = next;
+  if (sessionUserId(next) !== person.userId) person = { userId: sessionUserId(next), generation: person.generation + 1 };
   if (persist) writeStored(storageKey, next.kind === "active" ? JSON.stringify(next.session) : null);
   for (const listener of listeners) listener(next, previous);
 }
@@ -102,4 +111,28 @@ export function subscribeSession(listener: Listener): () => void {
 
 export function useSession(): SessionState {
   return useSyncExternalStore(subscribeSession, sessionState);
+}
+
+export function currentPerson(): Person {
+  return person;
+}
+
+export function usePerson(): Person {
+  return useSyncExternalStore(subscribeSession, currentPerson);
+}
+
+/**
+ * `callback`, run only while the person of `generation` is still the one signed in. Work one person started (a write
+ * still on its way when they signed out) finishes without acting for whoever comes next: no toast, cache change or
+ * navigation of theirs reaches the next person's screens.
+ */
+export function forGeneration<A extends unknown[], R>(generation: number, callback: ((...args: A) => R) | undefined) {
+  return callback && ((...args: A): R | undefined => (person.generation === generation ? callback(...args) : undefined));
+}
+
+/** `work`'s outcome, delivered only while the person of `generation` is still signed in; otherwise it never settles. */
+export function settleForGeneration<T>(generation: number, work: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    work.then(forGeneration(generation, resolve), forGeneration(generation, reject));
+  });
 }

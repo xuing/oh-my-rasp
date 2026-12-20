@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { type ErrorOption, type FieldError, useForm } from "react-hook-form";
 import { z } from "zod";
 import { ApiError, errorMessage } from "@/api/errors";
@@ -33,14 +33,14 @@ const rejected = (error: unknown) => error instanceof ApiError && error.code ===
  * Signs in from a password form. Credentials the server rejects are the password field's error, announced and focused
  * there and gone once the password changes; any other failure (a locked account, an unreachable server) is `formError`.
  */
-export function useSignIn(setError: (name: "password", error: ErrorOption, options: { shouldFocus: boolean }) => void, onSignedIn?: () => void) {
+/** Signing in starts the new person's console; the sign-in page it mounts on sends them where they were going. */
+export function useSignIn(setError: (name: "password", error: ErrorOption, options: { shouldFocus: boolean }) => void) {
   const { t } = useI18n();
   const signIn = useAction(
     {
       ...loginMutation(),
       onSuccess: ({ session }) => {
         beginSession({ token: session.token, userId: session.user_id, expiresAt: session.expires_at });
-        onSignedIn?.();
       },
       onError: (error) => {
         if (rejected(error)) setError("password", { type: "server", message: errorMessage(error, t) }, { shouldFocus: true });
@@ -63,10 +63,8 @@ export function passwordError(t: Catalog, error: FieldError | undefined) {
 
 function LoginPage() {
   const { t } = useI18n();
-  const navigate = useNavigate();
-  const { redirect: target } = Route.useSearch();
   const form = useForm<Credentials>({ resolver: zodResolver(zLoginRequest), defaultValues: { email: "", password: "" } });
-  const signIn = useSignIn(form.setError, () => void navigate({ href: target ?? "/", replace: true }));
+  const signIn = useSignIn(form.setError);
   const submit = form.handleSubmit((body) => signIn.run({ body }));
 
   return (

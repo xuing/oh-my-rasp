@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useMe } from "@/api/me";
 import { isLocale, localeNames, locales, useI18n } from "@/i18n";
+import { sessionUserId } from "@/lib/session";
 import { useTheme } from "@/lib/theme";
 import {
   Menu,
@@ -34,7 +35,7 @@ export function initials(name: string): string {
 /** Signing out is leaving the signed-in pages, through /sign-out: unsaved edits are asked about first. */
 export function useSignOut() {
   const navigate = useNavigate();
-  return () => void navigate({ to: "/sign-out" });
+  return () => void navigate({ to: "/sign-out", search: { user: sessionUserId() } });
 }
 
 export function UserMenu() {

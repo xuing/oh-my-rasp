@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { expireSession, sessionToken, sessionUserId, subscribeSession } from "@/lib/session";
+import { expireSession, sessionToken } from "@/lib/session";
 import { z } from "zod";
 import { ApiError, refusedBeforeSending, toApiError } from "./errors";
 import { client } from "./gen/client.gen";
@@ -32,25 +32,22 @@ function isClientError(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
-export const queryClient: QueryClient = new QueryClient({
-  mutationCache: invalidatingMutationCache(() => queryClient),
-  defaultOptions: {
-    queries: {
-      staleTime: 15_000,
-      retry: (failures, error) => !isClientError(error) && failures < 2,
-      refetchOnWindowFocus: true,
+/**
+ * The cache of one person. `PersonApp` makes a new one each time the person changes, so answers fetched for one person
+ * are never readable by the next, and requests still on their way land in a cache nothing renders.
+ */
+export function createQueryClient(): QueryClient {
+  const queryClient: QueryClient = new QueryClient({
+    mutationCache: invalidatingMutationCache(() => queryClient),
+    defaultOptions: {
+      queries: {
+        staleTime: 15_000,
+        retry: (failures, error) => !isClientError(error) && failures < 2,
+        refetchOnWindowFocus: true,
+      },
+      // A write's answer can hold a secret or a session token: once the screen that showed it lets go, nothing keeps it.
+      mutations: { retry: false, gcTime: 0 },
     },
-    // A write's answer can hold a secret or a session token: once the screen that showed it lets go, nothing keeps it.
-    mutations: { retry: false, gcTime: 0 },
-  },
-});
-
-// Answers belong to the person they were fetched for. A change of person (signed in as someone else here or in another
-// tab, or signed out) removes them all before anything renders again, so a shell mounting after the change cannot read
-// them, and a request still on its way for the previous person is cancelled with its query. The signed-in shell
-// then loads the page afresh. The same person signing in again after their session expired keeps what is on screen,
-// which refreshes.
-subscribeSession((next, previous) => {
-  if (sessionUserId(next) !== sessionUserId(previous)) queryClient.removeQueries();
-  else if (previous.kind === "expired" && next.kind === "active") void queryClient.invalidateQueries();
-});
+  });
+  return queryClient;
+}

@@ -1,39 +1,16 @@
 import { CancelledError, useQueryClient } from "@tanstack/react-query";
-import { Outlet, useLocation, useRouter } from "@tanstack/react-router";
+import { Outlet, useLocation } from "@tanstack/react-router";
 import { Modal as D } from "@/ui/modal";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { ApiError, errorMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";
 import { useModKey } from "@/lib/use-hotkey";
-import { sessionUserId, useSession } from "@/lib/session";
 import { toast } from "@/ui/toaster";
 import { CommandMenu } from "./command-menu";
 import { NotFound } from "./route-states";
 import { SessionExpiredDialog } from "./session-expired-dialog";
 import { Sidebar } from "./sidebar";
 import { TopBar } from "./top-bar";
-
-/**
- * The signed-in console belongs to the person it opened for. Once the session is anyone else's (another tab signed in
- * as someone else) or nobody's (signed out in another tab), none of it renders, which takes its discard guards and
- * their unload prompts with it, and only then does the page load afresh: as the new person, or at sign-in. A full load,
- * so no cache, request or callback of the previous person outlives the change. Signing out here goes through /sign-out
- * instead, where unsaved edits are asked about first.
- */
-function SignedIn({ children }: { children: ReactNode }) {
-  const session = useSession();
-  const [owner] = useState(() => sessionUserId(session));
-  const current = sessionUserId(session);
-  const router = useRouter();
-  const href = useLocation({ select: (location) => location.href });
-  const switched = current !== owner;
-  useEffect(() => {
-    if (!switched) return;
-    if (current === undefined) void router.navigate({ to: "/login", search: { redirect: href }, replace: true, reloadDocument: true });
-    else window.location.reload();
-  }, [switched, current, router, href]);
-  return switched ? null : children;
-}
 
 /**
  * A view keeps what it loaded when a refetch or the next page fails, so the failure is said here, once for however
@@ -60,11 +37,7 @@ function useReportRefreshFailures() {
 }
 
 export function AppShell() {
-  return (
-    <SignedIn>
-      <Shell content={<Outlet />} />
-    </SignedIn>
-  );
+  return <Shell content={<Outlet />} />;
 }
 
 /**
@@ -73,11 +46,7 @@ export function AppShell() {
  * the whole shell, navigation included.
  */
 export function AppShellNotFound() {
-  return (
-    <SignedIn>
-      <Shell content={<NotFound />} />
-    </SignedIn>
-  );
+  return <Shell content={<NotFound />} />;
 }
 
 function Shell({ content }: { content: ReactNode }) {
