@@ -1,23 +1,25 @@
-package storetest
+package postgres
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
-// ScopeSettingsLayering walks one application and environment through the
-// settings lifecycle: defaults, values set at each scope and inherited, a
-// stale revision refused, fields cleared back to the parent or the default,
-// the decision model replaced whole and withdrawn, and the agent config that
-// follows each step. Results must be copies, scopes outside the application
-// are not found, writes are audited, and deleting the application leaves
-// nothing readable.
-func ScopeSettingsLayering(t *testing.T, store control.Store, admin Actor) {
-	t.Helper()
+// TestPostgresStoreLayersScopeSettings walks one application and environment
+// through the settings lifecycle: defaults, values set at each scope and
+// inherited, a stale revision refused, fields cleared back to the parent or the
+// default, the decision model replaced whole and withdrawn, and the agent
+// config that follows each step. Results must be copies, scopes outside the
+// application are not found, writes are audited, and deleting the application
+// leaves nothing readable.
+func TestPostgresStoreLayersScopeSettings(t *testing.T) {
+	store, admin := openSeededStore(t)
 	ctx := t.Context()
 	suffix := control.NewID("set")
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Settings " + suffix})
@@ -171,7 +173,7 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, admin Actor) {
 		}
 	}
 
-	logs := AuditLogs(t, store, control.AuditFilter{})
+	logs := storetest.AuditLogs(t, store, control.AuditFilter{})
 	if !slices.ContainsFunc(logs, func(log control.AuditLog) bool {
 		return log.Action == "settings.update" && log.Resource == app.ID && log.Details["environment_id"] == env.ID
 	}) {
@@ -188,11 +190,11 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, admin Actor) {
 	}
 }
 
-// ConcurrentSettingsWrites starts writers that all loaded the same revision:
-// exactly one succeeds, the others are refused as stale, and the stored
-// settings are the winner's.
-func ConcurrentSettingsWrites(t *testing.T, store control.Store, admin Actor) {
-	t.Helper()
+// TestPostgresStoreSerializesConcurrentSettingsWrites starts writers that all
+// loaded the same revision: exactly one succeeds, the others are refused as
+// stale, and the stored settings are the winner's.
+func TestPostgresStoreSerializesConcurrentSettingsWrites(t *testing.T) {
+	store, admin := openSeededStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Concurrent settings " + control.NewID("set")})
 	if err != nil {
@@ -241,47 +243,222 @@ func ConcurrentSettingsWrites(t *testing.T, store control.Store, admin Actor) {
 	}
 }
 
-// SettingsEditorIsRecorded writes settings as a second user and renames and
-// disables that user: the scope keeps showing the id, email and name the
-// write recorded. It returns the editor for tests that go further than the
-// store interface (deleting the user).
-func SettingsEditorIsRecorded(t *testing.T, store control.Store, admin Actor) (scope control.SettingsScope, editor control.User) {
+// settingsAuditRows is the settings.update rows of one application, by id.
+func settingsAuditRows(t *testing.T, store control.Store, appID string) map[string]control.AuditLog {
 	t.Helper()
-	ctx := t.Context()
-	suffix := control.NewID("ed")
-	editor, err := store.CreateUser(admin.In(ctx), control.NewUser{Email: suffix + "@example.com", Name: "Editor", Password: "editor-password", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
-	if err != nil {
-		t.Fatalf("create the editor: %v", err)
+	logs := storetest.AuditLogs(t, store, control.AuditFilter{})
+	rows := map[string]control.AuditLog{}
+	for _, log := range logs {
+		if log.Action == "settings.update" && log.Resource == appID {
+			rows[log.ID] = log
+		}
 	}
-	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Edited " + suffix})
+	return rows
+}
+
+// TestPostgresStoreAuditsSettingsWrites checks the audit trail of settings
+// writes: each successful write adds exactly one row that names who wrote, the
+// application, the environment (empty at the application), and the settings set
+// and cleared; a write that is stale, invalid or changes nothing adds none. A
+// row read back cannot be used to change the one the store keeps. Details are
+// compared as JSON, which is how an audit log is shown and the one form the
+// stores share (one holds lists as []string, the other as []any).
+func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
+	store, admin := openSeededStore(t)
+	ctx := t.Context()
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Audited " + control.NewID("aud")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	scope = control.SettingsScope{ApplicationID: app.ID}
-	mode := "enforce"
-	if _, err := store.UpdateScopeSettings(SignIn(t, store, suffix+"@example.com", "editor-password").In(ctx), scope, control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: &mode}}); err != nil {
-		t.Fatalf("write settings as the editor: %v", err)
+	env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	if err != nil {
+		t.Fatalf("create environment: %v", err)
 	}
-	requireEditor := func(when string) {
+	appScope := control.SettingsScope{ApplicationID: app.ID}
+	envScope := control.SettingsScope{ApplicationID: app.ID, EnvironmentID: env.ID}
+	text := func(value string) *string { return &value }
+	flag := func(value bool) *bool { return &value }
+	asJSON := func(value any) string {
 		t.Helper()
-		settings, err := store.ScopeSettings(ctx, scope)
+		encoded, err := json.Marshal(value)
 		if err != nil {
-			t.Fatalf("read settings %s: %v", when, err)
+			t.Fatal(err)
 		}
-		if want := control.UserActor(editor.ID, editor.Email, "Editor"); settings.UpdatedBy == nil || *settings.UpdatedBy != want {
-			t.Fatalf("expected the recorded editor %+v %s, got %+v", want, when, settings.UpdatedBy)
+		return string(encoded)
+	}
+
+	if known := settingsAuditRows(t, store, app.ID); len(known) != 0 {
+		t.Fatalf("a new application has settings audit rows: %v", known)
+	}
+	// known is the details of every row seen, as JSON at the time it was read.
+	known := map[string]string{}
+	// newRows returns what has been logged since the last call.
+	newRows := func() []control.AuditLog {
+		t.Helper()
+		var added []control.AuditLog
+		for id, log := range settingsAuditRows(t, store, app.ID) {
+			if _, seen := known[id]; !seen {
+				known[id] = asJSON(log.Details)
+				added = append(added, log)
+			}
+		}
+		return added
+	}
+	requireRow := func(step string, wantEnvironment string, wantSet, wantClear []string) {
+		t.Helper()
+		rows := newRows()
+		if len(rows) != 1 {
+			t.Fatalf("%s: expected exactly one audit row, got %d: %+v", step, len(rows), rows)
+		}
+		row := rows[0]
+		want := map[string]any{"environment_id": wantEnvironment, "set": wantSet, "clear": wantClear}
+		if row.Actor.ID != admin.User.ID || row.Resource != app.ID || asJSON(row.Details) != asJSON(want) {
+			t.Fatalf("%s: expected the row {actor %s, resource %s, details %s}, got {actor %s, resource %s, details %s}",
+				step, admin.User.ID, app.ID, asJSON(want), row.Actor.ID, row.Resource, asJSON(row.Details))
 		}
 	}
-	requireEditor("after the write")
-	renamed, viewer := "Renamed Editor", []control.Role{control.RoleViewer}
-	if _, err := EditUser(admin.In(ctx), store, editor.ID, control.UserPatch{Name: &renamed, Roles: &viewer}); err != nil {
-		t.Fatalf("rename the editor: %v", err)
+	requireNoRow := func(step string) {
+		t.Helper()
+		if rows := newRows(); len(rows) != 0 {
+			t.Fatalf("%s: expected no audit row, got %+v", step, rows)
+		}
 	}
-	requireEditor("after the user was renamed")
-	disabled := true
-	if _, err := EditUser(admin.In(ctx), store, editor.ID, control.UserPatch{Disabled: &disabled}); err != nil {
-		t.Fatalf("disable the editor: %v", err)
+
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), appScope, control.SettingsPatch{
+		ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: text("enforce"), OutsideRequest: text("log")},
+		Allowlist: &control.AllowlistFields{Entries: &[]string{"/a"}},
+	}); err != nil {
+		t.Fatalf("write the application: %v", err)
 	}
-	requireEditor("after the user was disabled")
-	return scope, editor
+	requireRow("application write", "", []string{"hardening.mode", "hardening.outside_request", "allowlist.entries"}, []string{})
+
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), envScope, control.SettingsPatch{
+		ExpectedRevision: "1.0", Allowlist: &control.AllowlistFields{Enabled: flag(true)}, Clear: []string{"hardening.outside_request"},
+	}); err != nil {
+		t.Fatalf("write the environment: %v", err)
+	}
+	requireRow("environment write", env.ID, []string{"allowlist.enabled"}, []string{"hardening.outside_request"})
+
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), envScope, control.SettingsPatch{
+		ExpectedRevision: "1.1", Clear: []string{"allowlist.enabled", "decision_model"},
+	}); err != nil {
+		t.Fatalf("clear at the environment: %v", err)
+	}
+	requireRow("environment clear", env.ID, []string{}, []string{"allowlist.enabled", "decision_model"})
+
+	// Writes that do not take effect leave no trace.
+	var conflict control.ConflictError
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), envScope, control.SettingsPatch{ExpectedRevision: "1.1", Hardening: &control.HardeningFields{Mode: text("monitor")}}); !errors.As(err, &conflict) {
+		t.Fatalf("expected a stale revision, got %v", err)
+	}
+	requireNoRow("stale write")
+	var invalid control.ValidationError
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), envScope, control.SettingsPatch{ExpectedRevision: "1.2", Hardening: &control.HardeningFields{Mode: text("paranoid")}}); !errors.As(err, &invalid) {
+		t.Fatalf("expected an invalid write, got %v", err)
+	}
+	requireNoRow("invalid write")
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), appScope, control.SettingsPatch{ExpectedRevision: "1", Hardening: &control.HardeningFields{Mode: text("enforce")}}); !errors.As(err, &invalid) {
+		t.Fatalf("expected a write that changes nothing to be invalid, got %v", err)
+	}
+	requireNoRow("write that changes nothing")
+
+	// What a caller gets back is its own.
+	logs := storetest.AuditLogs(t, store, control.AuditFilter{})
+	for _, log := range logs {
+		if log.Resource != app.ID || log.Action != "settings.update" {
+			continue
+		}
+		log.Details["environment_id"] = "tampered"
+		if set, ok := log.Details["set"].([]string); ok && len(set) > 0 {
+			set[0] = "tampered"
+		}
+		if set, ok := log.Details["set"].([]any); ok && len(set) > 0 {
+			set[0] = "tampered"
+		}
+		log.Details["added"] = true
+	}
+	after := settingsAuditRows(t, store, app.ID)
+	for id, before := range known {
+		if got := asJSON(after[id].Details); got != before {
+			t.Fatalf("changing a row that was read changed the audit log: %s became %s", before, got)
+		}
+	}
+}
+
+// TestPostgresStoreKeepsOneSpellingOfTheDecisionEndpoint checks that a decision
+// model's endpoint is kept in one spelling whatever the client sent: trimmed,
+// with the scheme in lower case and the host as sent. Sending the same model
+// again in a different spelling is then a write that changes nothing, refused
+// as one and not audited, and a different spelling of another host is a change.
+func TestPostgresStoreKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {
+	store, admin := openSeededStore(t)
+	ctx := t.Context()
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Canonical " + control.NewID("can")})
+	if err != nil {
+		t.Fatalf("create application: %v", err)
+	}
+	scope := control.SettingsScope{ApplicationID: app.ID}
+	model := func(endpoint string) *control.DecisionModelInput {
+		return &control.DecisionModelInput{DecisionModel: control.DecisionModel{
+			Enabled: true, Provider: "generic_http", Endpoint: endpoint, Model: "small", BlockThreshold: 0.9,
+			LogThreshold: 0.5, TimeoutMs: 1500, FailMode: "open", TriggerMode: "suspicious_miss",
+			RequireSuspicious: true, EnabledHooks: []string{"sql"}, URIAllowlist: []string{}, URIExcludelist: []string{},
+		}}
+	}
+	write := func(revision, endpoint string) (control.ScopeSettings, error) {
+		return store.UpdateScopeSettings(admin.In(ctx), scope, control.SettingsPatch{ExpectedRevision: revision, DecisionModel: model(endpoint)})
+	}
+	first, err := write("0", "  HTTPS://Scorer.Example.com/v1/Score ")
+	if err != nil {
+		t.Fatalf("write the model: %v", err)
+	}
+	const canonical = "https://Scorer.Example.com/v1/Score"
+	stored := func(settings control.ScopeSettings) string {
+		t.Helper()
+		if settings.Own.DecisionModel == nil {
+			t.Fatalf("no decision model stored: %+v", settings.Own)
+		}
+		return settings.Own.DecisionModel.Endpoint
+	}
+	if got := stored(first); got != canonical {
+		t.Fatalf("expected the stored endpoint %q, got %q", canonical, got)
+	}
+	read, err := store.ScopeSettings(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(read); got != canonical {
+		t.Fatalf("expected the endpoint read back as %q, got %q", canonical, got)
+	}
+	config, err := store.ResolveApplicationConfig(ctx, app.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.DecisionModel == nil || config.DecisionModel.Endpoint != canonical {
+		t.Fatalf("expected agents to receive %q, got %+v", canonical, config.DecisionModel)
+	}
+
+	rows := len(settingsAuditRows(t, store, app.ID))
+	for _, again := range []string{"HTTPS://Scorer.Example.com/v1/Score", canonical, "  https://Scorer.Example.com/v1/Score  ", "Https://Scorer.Example.com/v1/Score"} {
+		_, err := write(first.Revision, again)
+		var invalid control.ValidationError
+		if !errors.As(err, &invalid) || !slices.ContainsFunc(invalid.Fields, func(f control.FieldError) bool { return f.Path == "" && f.Code == control.FieldInvalid }) {
+			t.Fatalf("expected sending %q again to change nothing, got %v", again, err)
+		}
+	}
+	if got := len(settingsAuditRows(t, store, app.ID)); got != rows {
+		t.Fatalf("writes that change nothing were audited: %d rows became %d", rows, got)
+	}
+	if read, err = store.ScopeSettings(ctx, scope); err != nil || read.Revision != first.Revision {
+		t.Fatalf("expected the revision %q to stay, got %q (%v)", first.Revision, read.Revision, err)
+	}
+
+	// Another host is another endpoint, whatever its case.
+	changed, err := write(first.Revision, "https://scorer.example.com/v1/Score")
+	if err != nil {
+		t.Fatalf("write another host: %v", err)
+	}
+	if got := stored(changed); got != "https://scorer.example.com/v1/Score" {
+		t.Fatalf("expected the host's case kept as sent, got %q", got)
+	}
 }

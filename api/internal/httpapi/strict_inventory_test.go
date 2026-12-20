@@ -336,7 +336,7 @@ func TestExportDependenciesFailureIsNeverPassedOffAsACompleteFile(t *testing.T) 
 
 func TestBaselineFindingsListNamesTheReportingAgent(t *testing.T) {
 	c := newInventoryClient(t)
-	if _, err := storetest.EditAgent(c.adminActor(t).In(t.Context()), c.store, c.agentID, control.AgentPatch{Alias: new("checkout canary")}); err != nil {
+	if _, err := editAgent(c.adminActor(t).In(t.Context()), c.store, c.agentID, control.AgentPatch{Alias: new("checkout canary")}); err != nil {
 		t.Fatal(err)
 	}
 	report := func(check, severity, status string) string {

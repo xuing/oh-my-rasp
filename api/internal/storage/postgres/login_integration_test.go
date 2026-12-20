@@ -217,7 +217,7 @@ func TestPostgresStalledSignInDoesNotMoveTheLastSignInBackwards(t *testing.T) {
 // expires a TTL after that.
 func TestPostgresSignInRecordsTheTimeItGotTheLock(t *testing.T) {
 	waitStarted := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
-	clock := storetest.NewClock(waitStarted)
+	clock := newClock(waitStarted)
 	store, admin := openScratchStoreWith(t, clock.Now, integrationAdminPassword)
 	ctx := t.Context()
 	person := createLoginTestUser(t, store, admin)
@@ -415,5 +415,174 @@ func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	}
 	if _, _, err := store.Login(ctx, "unit-b@example.test", integrationAdminPassword); !errors.Is(err, control.ErrInvalidCredentials) {
 		t.Errorf("sign-in with the email an account no longer has: expected %v, got %v", control.ErrInvalidCredentials, err)
+	}
+}
+
+// viewer is a viewer of every application to create.
+func viewer(name string, email string, password string) control.NewUser {
+	return control.NewUser{Name: name, Email: email, Password: password, Roles: []control.Role{control.RoleViewer}, Access: control.UserAccess{Mode: control.AccessAll}}
+}
+
+// TestPostgresStoreComparesAPasswordForMalformedSignInEmails checks that an
+// email holding a control character or U+FFFD, even around a real account's
+// email and with its password, answers ErrInvalidCredentials after exactly one
+// password comparison, against DummyPasswordHash, as an unknown email does, so
+// neither the answer nor the work tells them apart. Surrounding whitespace is
+// trimmed, so a pasted trailing newline still signs in.
+func TestPostgresStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
+	store, admin := openSeededActor(t)
+	checks := &storetest.PasswordChecks{}
+	store = store.WithPasswordCheck(checks.Check)
+	ctx := t.Context()
+	password := "malformed-password"
+	user, err := store.CreateUser(admin.In(ctx), viewer("Malformed", control.NewID("malformed")+"@example.test", password))
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	for _, email := range []string{user.Email + "\n", " \t" + user.Email + "\r\n"} {
+		_, _, err := store.Login(ctx, email, password)
+		if hashes := checks.Take(); err != nil || len(hashes) != 1 || hashes[0] == control.DummyPasswordHash {
+			t.Errorf("sign-in with %q must trim the whitespace and compare the account's password once, got %v after comparing %d hashes", email, err, len(hashes))
+		}
+	}
+	for _, email := range []string{
+		"unknown-" + user.Email,
+		"\x00" + user.Email,
+		user.Email + "\x00",
+		user.Email + "\x1b",
+		"\x7f" + user.Email,
+		user.Email[:3] + "\n" + user.Email[3:],
+		user.Email + "\ufffd",
+		user.Email + "\xff",
+		"",
+	} {
+		_, _, err := store.Login(ctx, email, password)
+		if hashes := checks.Take(); !errors.Is(err, control.ErrInvalidCredentials) || !slices.Equal(hashes, []string{control.DummyPasswordHash}) {
+			t.Errorf("sign-in with %q: expected ErrInvalidCredentials after one comparison against the dummy hash, got %v after comparing %q", email, err, hashes)
+		}
+	}
+}
+
+// TestPostgresStoreRefusesAccountEmailsWithControlCharacters checks that a
+// user's email is refused at /email when it holds a control character or
+// U+FFFD, or bytes that are not UTF-8, which read as U+FFFD, wherever it holds
+// one: a line break at either end is refused, not trimmed away.
+func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
+	store, admin := openSeededActor(t)
+	for _, email := range []string{"a\x00b@example.test", "a\x1bb@example.test", "a\nb@example.test", "a\ufffdb@example.test", "a\xffb@example.test", "ab@example.test\n", "\tab@example.test", "ab@example.test\r\n"} {
+		_, err := store.CreateUser(admin.In(t.Context()), viewer("Refused", email, "refused-password"))
+		var validation control.ValidationError
+		if !errors.As(err, &validation) || !slices.ContainsFunc(validation.Fields, func(f control.FieldError) bool {
+			return f.Path == "/email" && f.Code == control.FieldInvalidFormat
+		}) {
+			t.Errorf("create user with email %q: expected an invalid_format error at /email, got %v", email, err)
+		}
+	}
+}
+
+// TestPostgresStoreNamesAnAccountByItsKey checks that an account is named by
+// one identity, its account key (control.AccountKey), in both directions. Every
+// spelling with the account's key (another case, surrounding white space, a
+// capital letter whose lowercase is the account's) signs in to it, comparing
+// its password once, and cannot create a second account. An email with another
+// key, such as a display-name address around the account's, names no account:
+// one comparison, against the dummy hash. The longest email an account can have
+// signs in however it is padded; one character more cannot be created and names
+// no account.
+func TestPostgresStoreNamesAnAccountByItsKey(t *testing.T) {
+	store, admin := openSeededActor(t)
+	checks := &storetest.PasswordChecks{}
+	store = store.WithPasswordCheck(checks.Check)
+	ctx := t.Context()
+	password := "identity-password"
+	local := control.NewID("identity")
+	key := local + "@example.test"
+	user, err := store.CreateUser(admin.In(ctx), viewer("Identity", " "+strings.ToUpper(local[:1])+local[1:]+"@Example.TEST ", password))
+	if err != nil || user.Email != key {
+		t.Fatalf("create user: expected the account stored as %q, got %q, %v", key, user.Email, err)
+	}
+	checks.Take()
+	for _, email := range []string{key, strings.ToUpper(key), "\t" + key + "\r\n", "\u0130" + key[1:]} {
+		_, signedIn, err := store.Login(ctx, email, password)
+		if hashes := checks.Take(); err != nil || signedIn.ID != user.ID || len(hashes) != 1 || hashes[0] == control.DummyPasswordHash {
+			t.Errorf("sign-in with %q: expected %s after one comparison against its hash, got %q, %v after comparing %d hashes", email, user.ID, signedIn.ID, err, len(hashes))
+		}
+		_, err = store.CreateUser(admin.In(ctx), viewer("Twin", email, password))
+		if email != "\t"+key+"\r\n" {
+			requireConflict(t, "an account with the key of "+email, err, control.ErrUserEmailTaken)
+		}
+	}
+	checks.Take()
+	for _, email := range []string{"Identity <" + key + ">", key + ".", "x" + key} {
+		_, _, err := store.Login(ctx, email, password)
+		if hashes := checks.Take(); !errors.Is(err, control.ErrInvalidCredentials) || !slices.Equal(hashes, []string{control.DummyPasswordHash}) {
+			t.Errorf("sign-in with %q: expected ErrInvalidCredentials after one comparison against the dummy hash, got %v after comparing %q", email, err, hashes)
+		}
+	}
+
+	longest := strings.Repeat("l", control.MaxAccountEmailLength-len("@"+local+".test")) + "@" + local + ".test"
+	if _, err := store.CreateUser(admin.In(ctx), viewer("Longest", longest, password)); err != nil {
+		t.Fatalf("create an account with a %d-character email: %v", len(longest), err)
+	}
+	for _, email := range []string{longest, "  " + longest + "\n"} {
+		if _, _, err := store.Login(ctx, email, password); err != nil {
+			t.Errorf("sign-in with the %d-character email padded to %d: %v", len(longest), len(email), err)
+		}
+	}
+	checks.Take()
+	_, err = store.CreateUser(admin.In(ctx), viewer("Longer", "l"+longest, password))
+	var validation control.ValidationError
+	if !errors.As(err, &validation) || len(validation.Fields) != 1 || validation.Fields[0].Path != "/email" || validation.Fields[0].Code != control.FieldTooLong {
+		t.Errorf("create an account with a %d-character email: expected too_long at /email, got %v", len(longest)+1, err)
+	}
+	_, _, err = store.Login(ctx, "l"+longest, password)
+	if hashes := checks.Take(); !errors.Is(err, control.ErrInvalidCredentials) || !slices.Equal(hashes, []string{control.DummyPasswordHash}) {
+		t.Errorf("sign-in with a %d-character email: expected ErrInvalidCredentials after one comparison against the dummy hash, got %v after comparing %q", len(longest)+1, err, hashes)
+	}
+}
+
+// The bootstrap administrator's password and every created user's are stored
+// as bcrypt hashes: the stored value is not the password, and presenting it as
+// the password does not sign in.
+func TestPostgresStoresPasswordsAsHashes(t *testing.T) {
+	store, admin := openScratchStore(t)
+	ctx := t.Context()
+	analyst, err := store.CreateUser(admin.In(ctx), control.NewUser{
+		Email: "analyst@example.test", Name: "Analyst", Password: "change-me-analyst",
+		Roles: []control.Role{control.RoleViewer}, Access: control.UserAccess{Mode: control.AccessAll},
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if analyst.PasswordHash != "" {
+		t.Fatalf("a created user is returned without its hash: %#v", analyst)
+	}
+	for email, password := range map[string]string{"admin@ohmyrasp.local": integrationAdminPassword, analyst.Email: "change-me-analyst"} {
+		var stored string
+		if err := store.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE email = $1`, email).Scan(&stored); err != nil {
+			t.Fatalf("read the stored hash of %s: %v", email, err)
+		}
+		if stored == password || !strings.HasPrefix(stored, "$2") {
+			t.Fatalf("%s: expected a bcrypt hash, got %q", email, stored)
+		}
+		if _, _, err := store.Login(ctx, email, password); err != nil {
+			t.Fatalf("%s signs in with the password: %v", email, err)
+		}
+		if _, _, err := store.Login(ctx, email, stored); !errors.Is(err, control.ErrInvalidCredentials) {
+			t.Fatalf("%s: the stored hash must not sign in as the password, got %v", email, err)
+		}
+	}
+}
+
+// The bootstrap administrator's email is stored as its account key, trimmed
+// and lower-cased, even at the longest length an account email may have.
+func TestPostgresBootstrapAdministratorIsStoredByItsAccountKey(t *testing.T) {
+	longest := strings.Repeat("a", control.MaxAccountEmailLength-len("@example.test")) + "@example.test"
+	store := must(NewStore(openScratchDB(t), time.Now).WithBootstrapAdmin(" "+strings.ToUpper(longest)+" ", integrationAdminPassword, "Admin"))
+	if err := store.EnsureSeedData(t.Context()); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, admin, err := store.Login(t.Context(), longest, integrationAdminPassword); err != nil || admin.Email != longest {
+		t.Fatalf("expected the administrator stored as %q, got %q, %v", longest, admin.Email, err)
 	}
 }

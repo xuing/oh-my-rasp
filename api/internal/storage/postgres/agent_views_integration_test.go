@@ -1,4 +1,4 @@
-package storetest
+package postgres
 
 import (
 	"slices"
@@ -7,14 +7,15 @@ import (
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-// AgentSearchAndOrderFollowGo checks that searching and ordering agents fold
+// agentSearchAndOrderFollowGo checks that searching and ordering agents fold
 // case by Go's Unicode rules and compare bytes, whatever the database's
 // locale: dotted and dotless capitals, Greek, LIKE's own metacharacters and
 // padding search as Go says, and non-ASCII display names page in byte order.
-func AgentSearchAndOrderFollowGo(t *testing.T, store control.Store, admin Actor) {
+func agentSearchAndOrderFollowGo(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Search")
@@ -102,9 +103,9 @@ var versionCases = map[string]string{
 	"2.0.0-beta.2+build.9.SNAP": control.VersionCurrent,
 }
 
-// VersionStatusesFollowPrecedence checks each version case on the store's
+// versionStatusesFollowPrecedence checks each version case on the store's
 // views and its version status filter, and on control.AgentVersionStatus.
-func VersionStatusesFollowPrecedence(t *testing.T, store control.Store, admin Actor) {
+func versionStatusesFollowPrecedence(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	const minimum = "2.0.0-beta.2"
@@ -115,7 +116,7 @@ func VersionStatusesFollowPrecedence(t *testing.T, store control.Store, admin Ac
 		if got := control.AgentVersionStatus(version, minimum); got != want {
 			t.Fatalf("Go: %s against %s is %s, want %s", version, minimum, got, want)
 		}
-		agent, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "v-" + version, Version: version})
+		agent, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "v-" + version, Version: version})
 		if err != nil {
 			t.Fatalf("register %s: %v", version, err)
 		}
@@ -133,17 +134,17 @@ func VersionStatusesFollowPrecedence(t *testing.T, store control.Store, admin Ac
 	}
 }
 
-// AgentStatusGroupsCountTheViews checks that the groups a metrics scrape
+// agentStatusGroupsCountTheViews checks that the groups a metrics scrape
 // reads count the agents as the store's own views classify them, ignored
 // agents included, and only those of applications the scope allows.
-func AgentStatusGroupsCountTheViews(t *testing.T, store control.Store, admin Actor) {
+func agentStatusGroupsCountTheViews(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Grouped")
 	staging := f.environment(app, "staging")
 	other, otherEnv := f.application("Other")
 	reports := []string{"", " ONLINE ", "Degraded", "\vOFFLINE\v", "\tdisabled\f", "degraded"}
-	reporting := AsAgentOf(t, store, app)
+	reporting := storetest.AsAgentOf(t, store, app)
 	for i, report := range reports {
 		agent := f.agent(app, []control.Environment{env, staging}[i%2], "grouped-"+strconv.Itoa(i))
 		if _, err := store.HeartbeatAgent(reporting, agent.ID, report); err != nil {

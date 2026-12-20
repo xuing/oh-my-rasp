@@ -1,18 +1,19 @@
-package storetest
+package postgres
 
 import (
 	"reflect"
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
-// ResourceOwnersByPrimaryKey checks that ResourceOwners maps each existing
-// resource to the application that owns it, "" for an installation-owned
-// policy or alert rule, and leaves out ids that do not exist or are of
-// another kind.
-func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, admin Actor) {
-	t.Helper()
+// TestPostgresStoreResourceOwnersByPrimaryKey checks that ResourceOwners maps
+// each existing resource to the application that owns it, "" for an
+// installation-owned policy or alert rule, and leaves out ids that do not exist
+// or are of another kind.
+func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
+	store, admin := openSeededStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Owners " + control.NewID("app")})
 	if err != nil {
@@ -22,11 +23,11 @@ func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, admin Actor) 
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
-	agent, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "owner-1", Version: "1.0.0"})
+	agent, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "owner-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
-	event, err := store.IngestEvent(AsAgentOf(t, store, app), control.SecurityEvent{
+	event, err := store.IngestEvent(storetest.AsAgentOf(t, store, app), control.SecurityEvent{
 		Type: "attack", ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, Severity: "high", Message: "owned",
 	})
 	if err != nil {

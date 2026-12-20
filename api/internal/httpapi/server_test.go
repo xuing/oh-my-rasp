@@ -878,3 +878,11 @@ func newRecordingClient(t *testing.T, server *Server) (*testClient, *dispatchRec
 	generated.HandlerWithOptions(strict, generated.ChiServerOptions{BaseRouter: source, ErrorHandlerFunc: server.writeParameterError})
 	return &testClient{handler: server.serve(source), store: server.store}, recorder
 }
+
+// editAgent updates the agent as the caller of ctx.
+func editAgent(ctx context.Context, store control.Store, agentID string, patch control.AgentPatch) (control.AgentView, error) {
+	if agent, err := store.GetAgent(ctx, agentID); err == nil {
+		patch.ExpectedRevision = agent.Revision
+	}
+	return store.UpdateAgent(ctx, agentID, patch)
+}

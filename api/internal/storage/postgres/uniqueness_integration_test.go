@@ -1,8 +1,4 @@
-// Package storetest holds behaviour a control.Store must have, written once
-// against the interface, and the helpers every test uses to call the store
-// the way the edge does (SignIn, AsAgent). The Postgres store runs the checks
-// in its integration tests.
-package storetest
+package postgres
 
 import (
 	"errors"
@@ -11,12 +7,12 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// UniqueNames checks that duplicate names are rejected with the
-// shared conflicts, that names are compared after trimming, and that a
-// deleted application's name can be used again. Names carry a fresh suffix
-// so the check can rerun against a persistent database.
-func UniqueNames(t *testing.T, store control.Store, admin Actor) {
-	t.Helper()
+// TestPostgresStoreRejectsDuplicateNames checks that duplicate names are
+// rejected with the shared conflicts, that names are compared after trimming,
+// and that a deleted application's name can be used again. Names carry a fresh
+// suffix so the check can rerun against a persistent database.
+func TestPostgresStoreRejectsDuplicateNames(t *testing.T) {
+	store, admin := openSeededStore(t)
 	ctx := t.Context()
 	suffix := control.NewID("uniq")
 

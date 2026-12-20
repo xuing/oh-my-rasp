@@ -704,7 +704,7 @@ func waitForPostgres(t *testing.T, db interface {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-// alertHarness is a store under test, the administrator who acts on it, and a
+// alertHarness is the store under test, the administrator who acts on it, and a
 // way to move the store's clock, so leases and retry delays run out without
 // the test waiting for them.
 type alertHarness struct {
@@ -755,7 +755,7 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
-			store.now = storetest.NewTickingClock().Now
+			store.now = newTickingClock().Now
 			check(t, alertHarness{Store: store, Admin: admin, Elapse: func(t *testing.T, d time.Duration) {
 				t.Helper()
 				if _, err := store.db.ExecContext(t.Context(), `

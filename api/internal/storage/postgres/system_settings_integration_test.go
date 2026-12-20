@@ -1,4 +1,4 @@
-package storetest
+package postgres
 
 import (
 	"errors"
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 func set(value string) control.SettingChange { return control.SettingChange{Set: &value} }
@@ -25,14 +26,14 @@ func systemSettingsNow(t *testing.T, store control.Store) control.SystemSettings
 	return settings
 }
 
-// SystemSettingsChangeOnlyWhatTheyName checks that a change touches the
-// members it names and no other, that clearing is explicit, that a change
-// which alters nothing is not recorded and advances no revision, that every
-// change which does is audited with what it changed and advances the revision
-// by one, and that a change prepared against an earlier revision is refused
-// with the settings as they are. store must hold no system setting yet.
-func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, admin Actor) {
-	t.Helper()
+// TestPostgresStoreSystemSettingsChangeOnlyWhatTheyName checks that a change
+// touches the members it names and no other, that clearing is explicit, that a
+// change which alters nothing is not recorded and advances no revision, that
+// every change which does is audited with what it changed and advances the
+// revision by one, and that a change prepared against an earlier revision is
+// refused with the settings as they are. store must hold no system setting yet.
+func TestPostgresStoreSystemSettingsChangeOnlyWhatTheyName(t *testing.T) {
+	store, admin := openScratchStore(t)
 	ctx := t.Context()
 	read := func() control.SystemSettings {
 		t.Helper()
@@ -125,11 +126,11 @@ func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adm
 	}
 }
 
-// SystemSettingsRefuseInvalidValues checks that a change with any invalid
-// member is refused as a whole, naming each invalid member's pointer and
-// reason, and that settings which pass are stored exactly as given.
-func SystemSettingsRefuseInvalidValues(t *testing.T, store control.Store, admin Actor) {
-	t.Helper()
+// TestPostgresStoreSystemSettingsRefuseInvalidValues checks that a change with
+// any invalid member is refused as a whole, naming each invalid member's
+// pointer and reason, and that settings which pass are stored exactly as given.
+func TestPostgresStoreSystemSettingsRefuseInvalidValues(t *testing.T) {
+	store, admin := openScratchStore(t)
 	ctx := t.Context()
 	type problem struct{ path, code string }
 	long := strings.Repeat("a", 2049)
@@ -197,22 +198,23 @@ func SystemSettingsRefuseInvalidValues(t *testing.T, store control.Store, admin 
 
 func ptr[T any](value T) *T { return &value }
 
-// SystemSettingsRecordWhoChangedThem checks that the settings name the user
-// who last changed them as they were then, which neither a rename nor the
-// user's deletion changes. deleteUser removes the user from the store.
-func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin Actor, deleteUser func(t *testing.T, userID string)) {
-	t.Helper()
+// TestPostgresStoreSystemSettingsRecordWhoChangedThem checks that the settings
+// name the user who last changed them as they were then, which neither a rename
+// nor the user's deletion changes. deleteUser removes the user from the store.
+func TestPostgresStoreSystemSettingsRecordWhoChangedThem(t *testing.T) {
+	store, admin := openScratchStore(t)
+	deleteUser := deleteUserRow(store)
 	ctx := t.Context()
-	engineer, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
+	engineer, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: allApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
 	change := control.SystemSettingsChange{ExpectedRevision: systemSettingsNow(t, store).Revision, PublicURL: set("https://ada.example.test")}
-	if _, err := store.UpdateSystemSettings(SignIn(t, store, engineer.Email, "settings-password-1").In(ctx), change); err != nil {
+	if _, err := store.UpdateSystemSettings(storetest.SignIn(t, store, engineer.Email, "settings-password-1").In(ctx), change); err != nil {
 		t.Fatal(err)
 	}
 	want := control.RecordedActor{Kind: control.ActorUser, ID: engineer.ID, Email: engineer.Email, Name: "Ada"}
-	if _, err := EditUser(admin.In(ctx), store, engineer.ID, control.UserPatch{Name: new("Grace")}); err != nil {
+	if _, err := storetest.EditUser(admin.In(ctx), store, engineer.ID, control.UserPatch{Name: new("Grace")}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	deleteUser(t, engineer.ID)
@@ -222,17 +224,18 @@ func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin
 	}
 }
 
-// SystemSettingsNameOneActorPerChange checks that a change names its actor
-// once: the answer, a later read and the audit entry say the same.
-func SystemSettingsNameOneActorPerChange(t *testing.T, store control.Store, admin Actor) {
-	t.Helper()
+// TestPostgresStoreSystemSettingsNameOneActorPerChange checks that a change
+// names its actor once: the answer, a later read and the audit entry say the
+// same.
+func TestPostgresStoreSystemSettingsNameOneActorPerChange(t *testing.T) {
+	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	ada, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
+	ada, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: allApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
 	change := control.SystemSettingsChange{ExpectedRevision: systemSettingsNow(t, store).Revision, PublicURL: set("https://ada.example.test")}
-	answered, err := store.UpdateSystemSettings(SignIn(t, store, ada.Email, "settings-password-1").In(ctx), change)
+	answered, err := store.UpdateSystemSettings(storetest.SignIn(t, store, ada.Email, "settings-password-1").In(ctx), change)
 	if err != nil {
 		t.Fatal(err)
 	}
