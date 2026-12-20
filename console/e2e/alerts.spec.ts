@@ -46,7 +46,7 @@ test("a rule for one application is created, tested, paused and deleted", async 
   await opened.getByRole("button", { name: t.alerts.conditionControl.remove(1) }).click();
   const patch = page.waitForRequest((request) => request.method() === "PATCH" && request.url().includes("/alert-rules/"));
   await opened.getByRole("button", { name: t.common.saveChanges }).click();
-  expect((await patch).postDataJSON()).toEqual({ conditions: [] });
+  expect((await patch).postDataJSON()).toEqual({ conditions: [], expected_revision: expect.any(Number) });
   await expect(page.getByText(t.alerts.saved(name))).toBeVisible();
   await expect(row).not.toContainText(t.alerts.operators.at_least);
 
@@ -87,7 +87,7 @@ test("an open rule keeps its edits through another administrator's change, and a
   await expect(sheet.getByText(t.common.changedElsewhere)).toHaveCount(0);
   const patch = page.waitForRequest((request) => request.method() === "PATCH" && request.url().endsWith(`/alert-rules/${rule.id}`));
   await sheet.getByRole("button", { name: t.common.saveChanges }).click();
-  expect((await patch).postDataJSON()).toEqual({ conditions: [] });
+  expect((await patch).postDataJSON()).toEqual({ conditions: [], expected_revision: expect.any(Number) });
   await expect(sheet).toBeHidden();
 
   // A delete the operator confirmed is what they asked for, even with an edit unsaved.
@@ -206,7 +206,7 @@ test("an unreadable stored condition survives an edit elsewhere, and is replaced
 
   await sheet.getByLabel(t.alerts.descriptionLabel).fill("Only the description changed");
   await sheet.getByRole("button", { name: t.common.saveChanges }).click();
-  await expect.poll(() => patches).toEqual([{ description: "Only the description changed" }]);
+  await expect.poll(() => patches).toEqual([{ description: "Only the description changed", expected_revision: expect.any(Number) }]);
 
   await page.goto(`/alerts?rule=${rule.id}`);
   await sheet.getByRole("button", { name: t.alerts.replaceConditions }).click();
@@ -216,5 +216,5 @@ test("an unreadable stored condition survives an edit elsewhere, and is replaced
   await sheet.getByRole("button", { name: t.alerts.conditionControl.remove(1) }).click();
   await expect(sheet.getByText(t.alerts.everyEvent)).toBeVisible();
   await sheet.getByRole("button", { name: t.common.saveChanges }).click();
-  await expect.poll(() => patches.at(-1)).toEqual({ conditions: [] });
+  await expect.poll(() => patches.at(-1)).toEqual({ conditions: [], expected_revision: expect.any(Number) });
 });

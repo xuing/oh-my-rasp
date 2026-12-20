@@ -1,5 +1,5 @@
 import type { Response } from "@playwright/test";
-import { createApplication, rotateApplicationSecret } from "../src/api/gen/sdk.gen";
+import { createApplication, getApplication, rotateApplicationSecret } from "../src/api/gen/sdk.gen";
 import { expect, expectServerError, refetchInBackground, t, test } from "./fixtures";
 import { changeApplication } from "./elsewhere";
 
@@ -95,7 +95,7 @@ test("a saved name follows a later rename elsewhere, and the next save carries o
   await page.getByRole("button", { name: t.common.saveChanges }).click();
   await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
 
-  await changeApplication(client, appID, { name: `${name} C` });
+  const { data: renamed } = await changeApplication(client, appID, { name: `${name} C` });
   await refetchInBackground(page);
   await expect(nameField).toHaveValue(`${name} C`);
   await expect(page.getByText(t.common.changedElsewhere)).toHaveCount(0);
@@ -103,7 +103,35 @@ test("a saved name follows a later rename elsewhere, and the next save carries o
   await page.getByLabel(t.applications.descriptionLabel).fill("Edited after");
   const patch = page.waitForRequest((request) => request.method() === "PATCH" && new URL(request.url()).pathname.endsWith(`/applications/${appID}`));
   await page.getByRole("button", { name: t.common.saveChanges }).click();
-  expect((await patch).postDataJSON()).toEqual({ description: "Edited after" });
+  // Made against the revision the rename elsewhere produced, which the page took in with the new name.
+  expect((await patch).postDataJSON()).toEqual({ description: "Edited after", expected_revision: renamed.revision });
+});
+
+test("a save made against what someone else has since changed is refused, shows their change, and goes through once seen", async ({
+  page,
+  seed,
+  api: client,
+}) => {
+  const name = `${seed.tag} stale`;
+  const { data: created } = await createApplication({ client, throwOnError: true, body: { name, environments: [{ name: "production", kind: "production" }] } });
+  const appID = created.application.id;
+  await page.clock.install();
+  await page.goto(`/apps/${appID}/settings`);
+  const nameField = page.getByLabel(t.applications.name, { exact: true });
+  await expect(nameField).toHaveValue(name);
+
+  // Changed elsewhere while this page shows the old description; no refetch reaches it before the save.
+  await changeApplication(client, appID, { description: "Theirs" });
+  await nameField.fill(`${name} mine`);
+  await page.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect(page.getByText(t.errors.stale)).toBeVisible();
+  await expect(page.getByLabel(t.applications.descriptionLabel)).toHaveValue("Theirs");
+  await expect(nameField).toHaveValue(`${name} mine`);
+
+  await page.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
+  const { data: saved } = await getApplication({ client, throwOnError: true, path: { appID } });
+  expect({ name: saved.name, description: saved.description }).toEqual({ name: `${name} mine`, description: "Theirs" });
 });
 
 test("a rotation confirmation held open while someone else rotates says so and replaces nothing", async ({ page, seed, api: client }) => {

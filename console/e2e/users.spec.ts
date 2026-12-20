@@ -60,7 +60,7 @@ test("a user is added, reset, disabled, enabled and deleted", async ({ page, see
   const patch = page.waitForRequest((request) => request.method() === "PATCH" && request.url().includes("/users/"));
   await sheet.getByRole("radio", { name: t.users.roles.viewer }).check();
   await sheet.getByRole("button", { name: t.common.saveChanges }).click();
-  expect((await patch).postDataJSON()).toEqual({ roles: ["viewer"] });
+  expect((await patch).postDataJSON()).toEqual({ roles: ["viewer"], expected_revision: expect.any(Number) });
   await expect(row).toContainText(t.users.roles.viewer);
   sheet = await open();
   await expect(sheet.getByRole("checkbox", { name: seed.application.name, exact: true })).toBeChecked();

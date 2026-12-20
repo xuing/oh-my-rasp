@@ -18,7 +18,9 @@ test("the console opens on the application used last", async ({ page, seed }) =>
 });
 
 test("links of the previous console redirect to their new place", async ({ page, seed }) => {
+  // An application is the one used last once its page is shown.
   await page.goto(`/apps/${seed.application.id}/overview`);
+  await expect(heading(page, t.nav.overview)).toBeVisible();
 
   await page.goto("/threats");
   await expect(page).toHaveURL(new RegExp(`/apps/${seed.application.id}/threats$`));
