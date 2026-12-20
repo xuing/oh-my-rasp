@@ -13,7 +13,6 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
@@ -303,44 +302,6 @@ func assertDependencyObservationMetadata(t *testing.T, ctx context.Context, db *
 	if packagePath == "" || !strings.Contains(vulnerabilitiesJSON, "critical") {
 		t.Fatalf("expected dependency metadata in ClickHouse, got package_path=%q vulnerabilities=%q", packagePath, vulnerabilitiesJSON)
 	}
-}
-
-// clickHouseTelemetry runs the shared observability scenarios against a real
-// ClickHouse.
-func clickHouseTelemetry(t *testing.T) storetest.Telemetry {
-	t.Helper()
-	_, db := openAnalyticsDB(t)
-	analytics := NewAnalytics(db, time.Now)
-	months := newProjectedMonths(analytics)
-	return storetest.Telemetry{
-		Ingest: func(event control.SecurityEvent) error { return months.add(context.Background(), event) },
-		Record: func(samples []control.RuleOverheadSample) error {
-			return analytics.RecordRuleOverheads(context.Background(), samples)
-		},
-		Report: func(query control.ObservabilityQuery) (control.ObservabilityReport, error) {
-			return analytics.Observability(context.Background(), query)
-		},
-	}
-}
-
-func TestClickHouseObservabilityDatasets(t *testing.T) {
-	storetest.ObservabilityDatasets(t, clickHouseTelemetry(t))
-}
-
-func TestClickHouseObservabilityWindowsAreHalfOpen(t *testing.T) {
-	storetest.ObservabilityWindowsAreHalfOpen(t, clickHouseTelemetry(t))
-}
-
-func TestClickHouseObservabilityWindowsBeforeTheEpoch(t *testing.T) {
-	storetest.ObservabilityWindowsBeforeTheEpoch(t, clickHouseTelemetry(t))
-}
-
-func TestClickHouseDetectionLatencyQuantiles(t *testing.T) {
-	storetest.DetectionLatencyQuantiles(t, clickHouseTelemetry(t))
-}
-
-func TestClickHouseRuleOverheadRowsAreOrderedCompletely(t *testing.T) {
-	storetest.RuleOverheadRowsAreOrderedCompletely(t, clickHouseTelemetry(t))
 }
 
 // openScratchDatabase creates a database of its own, named at random, and opens

@@ -323,8 +323,9 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 // telemetry answers observability from the rows it holds, filtered the way the
 // analytics store filters them: by the query's scope, application and
 // environment, and by its window, unbounded on a side left zero. Computing the
-// numbers is the analytics store's work (storetest.ObservabilityDatasets holds
-// ClickHouse to it); these tests check what the API asks for and how it answers.
+// numbers is the analytics store's work (the clickhouse package's observability
+// tests hold it to that); these tests check what the API asks for and how it
+// answers.
 type telemetry struct {
 	control.Store
 	rows []telemetryRow

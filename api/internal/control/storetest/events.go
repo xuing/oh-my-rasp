@@ -95,7 +95,7 @@ func EventsBrowseNewestFirst(t *testing.T, store control.Store, admin Actor) {
 	// Three events share one millisecond, two of them one microsecond; the
 	// nanoseconds below a microsecond are not kept.
 	for _, offset := range []time.Duration{1_500, 2_000, 2_000, 3 * time.Millisecond, -time.Second} {
-		source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "probe", OccurredAt: eventTime(base.Add(offset))})
+		source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "probe", OccurredAt: EventTime(base.Add(offset))})
 	}
 	filter := control.EventFilter{ApplicationID: source.app.ID}
 	whole, err := store.ListEvents(admin.In(t.Context()), filter, nil, control.MaxEventPageSize)
@@ -107,7 +107,7 @@ func EventsBrowseNewestFirst(t *testing.T, store control.Store, admin Actor) {
 	}
 	want := []time.Time{base.Add(3 * time.Millisecond), base.Add(2 * time.Microsecond), base.Add(2 * time.Microsecond), base.Add(time.Microsecond), base.Add(-time.Second)}
 	for i, event := range whole.Items {
-		if !event.OccurredAt.Equal(eventTime(want[i])) {
+		if !event.OccurredAt.Equal(EventTime(want[i])) {
 			t.Fatalf("event %d: expected occurred_at %s, got %s", i, want[i].Format(time.RFC3339Nano), event.OccurredAt.Time().Format(time.RFC3339Nano))
 		}
 		if i > 0 && control.CompareEventsNewestFirst(whole.Items[i-1], event) >= 0 {
@@ -121,11 +121,11 @@ func EventsBrowseNewestFirst(t *testing.T, store control.Store, admin Actor) {
 		t.Fatalf("paging one by one visited %v, want %v", paged, eventIDs(whole.Items))
 	}
 	got, err := store.GetEvent(admin.In(t.Context()), whole.Items[1].ID)
-	if err != nil || !got.OccurredAt.Equal(eventTime(want[1])) {
+	if err != nil || !got.OccurredAt.Equal(EventTime(want[1])) {
 		t.Fatalf("expected the event with its microseconds, got %#v (%v)", got, err)
 	}
 	bounded := filter
-	bounded.From, bounded.To = eventTime(base), eventTime(base.Add(3*time.Millisecond))
+	bounded.From, bounded.To = EventTime(base), EventTime(base.Add(3*time.Millisecond))
 	if inWindow := listAll(t, store, admin.In(t.Context()), bounded, 10); len(inWindow) != 3 {
 		t.Fatalf("expected [from, to) to hold three events, got %v", eventIDs(inWindow))
 	}
@@ -355,7 +355,7 @@ func PurgedEventsStayPurgedOnReplay(t *testing.T, store control.Store, admin Act
 	source := newEventSource(t, store, admin)
 	batch := []control.SecurityEvent{{
 		ID: "client-1", Type: "hook", ApplicationID: source.app.ID, EnvironmentID: source.env.ID, AgentID: source.agent.ID,
-		Hook: "sql", Severity: "low", Message: "replayed", OccurredAt: eventTime(time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)),
+		Hook: "sql", Severity: "low", Message: "replayed", OccurredAt: EventTime(time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)),
 	}}
 	if result, err := store.IngestEventsBatch(AsAgentOf(t, store, source.app), batch); err != nil || result.Accepted != 1 {
 		t.Fatalf("ingest batch: %+v %v", result, err)
@@ -864,9 +864,9 @@ func EventFiltersSelectByOwnerAndDimension(t *testing.T, store control.Store, ad
 	}
 }
 
-// eventTime is a time a scenario states, as the event time a report of it
+// EventTime is a time a scenario states, as the event time a report of it
 // becomes: truncated to the microsecond.
-func eventTime(at time.Time) control.EventTime {
+func EventTime(at time.Time) control.EventTime {
 	reported, err := control.ReportedEventTime(&at)
 	if err != nil {
 		panic(err)
