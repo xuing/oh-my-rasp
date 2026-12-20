@@ -595,8 +595,14 @@ export type ApplicationConfig = {
 export type SystemVersion = {
     component: string;
     version: string;
-    commit: string;
-    build_time: string;
+    /**
+     * The source commit the server was built from; absent when the build did not record one
+     */
+    commit?: string;
+    /**
+     * When the server was built; absent when the build did not record a valid time
+     */
+    build_time?: string;
     go_version: string;
 };
 

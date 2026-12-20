@@ -312,8 +312,8 @@ export const zApplicationConfig = z.object({
 export const zSystemVersion = z.object({
     component: z.string(),
     version: z.string(),
-    commit: z.string(),
-    build_time: z.string(),
+    commit: z.string().optional(),
+    build_time: z.iso.datetime({ offset: true }).optional(),
     go_version: z.string()
 });
 

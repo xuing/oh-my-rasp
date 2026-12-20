@@ -7,16 +7,11 @@ import {
   deleteApplication,
   deleteEvents,
   deleteUser,
-  heartbeatAgent,
-  ingestAttackEvent,
-  ingestBaselineFinding,
-  ingestDependency,
-  ingestHookEvent,
   previewPolicyAssignment,
   purgeEvents,
-  registerAgent,
   updatePolicy,
 } from "../src/api/gen/sdk.gen";
+import { agentClient } from "./agent";
 import type { Client } from "./api";
 import { keepOwned, type Owned, type OwnedKind, owned } from "./owned";
 import { randomBytes } from "node:crypto";
@@ -40,14 +35,10 @@ export async function seed(client: Client): Promise<Seed> {
   const { data: created } = await createApplication({ ...options, body: { name: `${tag} shop`, description: "Created by the live suite" } });
   const application = created.application;
   const { data: environment } = await createEnvironment({ ...options, path: { appID: application.id }, body: { name: "staging", kind: "staging" } });
-  const agentHeaders = { "X-OhMyRasp-App-ID": application.id, "X-OhMyRasp-App-Secret": created.secret };
+  const asAgent = agentClient(application.id, created.secret);
   const hostname = `${tag}-host-1`;
-  const { data: agent } = await registerAgent({
-    ...options,
-    headers: agentHeaders,
-    body: { environment_id: environment.id, hostname, runtime: "java", version: "1.0.0" },
-  });
-  await heartbeatAgent({ ...options, headers: agentHeaders, path: { agentID: agent.id }, body: { status: "online" } });
+  const agent = await asAgent.register({ environment_id: environment.id, hostname, runtime: "java", version: "1.0.0" });
+  await asAgent.heartbeat(agent.id, { status: "online" });
 
   const { data: policy } = await createPolicy({
     ...options,
@@ -65,54 +56,45 @@ export async function seed(client: Client): Promise<Seed> {
 
   const event = { application_id: application.id, environment_id: environment.id, agent_id: agent.id, policy_id: policy.id, policy_version: 1 };
   const attack = { message: `${tag} SQL tautology blocked` };
-  await ingestAttackEvent({
-    ...options,
-    headers: agentHeaders,
-    body: {
-      ...event,
-      hook: "sql",
-      algorithm: "sql_userinput",
-      severity: "critical",
-      message: attack.message,
-      attributes: { path: "/checkout", latency_us: 900 },
-    },
+  await asAgent.attack({
+    ...event,
+    hook: "sql",
+    algorithm: "sql_userinput",
+    severity: "critical",
+    message: attack.message,
+    attributes: { path: "/checkout", latency_us: 900 },
   });
-  await ingestHookEvent({
-    ...options,
-    headers: agentHeaders,
-    body: { ...event, hook: "servlet", algorithm: "request_trace", severity: "low", message: `${tag} hook sample`, attributes: { latency_us: 1200 } },
+  await asAgent.hook({
+    ...event,
+    hook: "servlet",
+    algorithm: "request_trace",
+    severity: "low",
+    message: `${tag} hook sample`,
+    attributes: { latency_us: 1200 },
   });
 
   const dependency = { name: `${tag}-commons-text`, vulnerability: "CVE-2022-42889", fixedVersion: "1.10.0" };
-  await ingestDependency({
-    ...options,
-    headers: agentHeaders,
-    body: {
-      application_id: application.id,
-      agent_id: agent.id,
-      name: dependency.name,
-      version: "1.9",
-      ecosystem: "maven",
-      package_path: `org/apache/commons/${dependency.name}/1.9/${dependency.name}-1.9.jar`,
-      licenses: ["Apache-2.0"],
-      vulnerabilities: [{ id: dependency.vulnerability, severity: "critical", cvss: 9.8, known_exploited: true, fixed_version: dependency.fixedVersion }],
-    },
+  await asAgent.dependency({
+    application_id: application.id,
+    agent_id: agent.id,
+    name: dependency.name,
+    version: "1.9",
+    ecosystem: "maven",
+    package_path: `org/apache/commons/${dependency.name}/1.9/${dependency.name}-1.9.jar`,
+    licenses: ["Apache-2.0"],
+    vulnerabilities: [{ id: dependency.vulnerability, severity: "critical", cvss: 9.8, known_exploited: true, fixed_version: dependency.fixedVersion }],
   });
   const finding = { title: `${tag} security manager disabled` };
-  await ingestBaselineFinding({
-    ...options,
-    headers: agentHeaders,
-    body: {
-      application_id: application.id,
-      environment_id: environment.id,
-      agent_id: agent.id,
-      check_id: "jvm.security_manager",
-      title: finding.title,
-      category: "runtime",
-      severity: "medium",
-      status: "failed",
-      remediation: "Enable explicit policy controls before production rollout.",
-    },
+  await asAgent.finding({
+    application_id: application.id,
+    environment_id: environment.id,
+    agent_id: agent.id,
+    check_id: "jvm.security_manager",
+    title: finding.title,
+    category: "runtime",
+    severity: "medium",
+    status: "failed",
+    remediation: "Enable explicit policy controls before production rollout.",
   });
 
   return {

@@ -31,8 +31,11 @@ export function SystemPage() {
               items={[
                 { label: t.system.component, value: version.data.component },
                 { label: t.system.version, value: <span className="font-mono text-[13px]">{version.data.version}</span> },
-                { label: t.system.commit, value: <Identifier value={version.data.commit} name={t.system.commit} /> },
-                { label: t.system.buildTime, value: <DateTime value={version.data.build_time} /> },
+                {
+                  label: t.system.commit,
+                  value: version.data.commit ? <Identifier value={version.data.commit} name={t.system.commit} /> : <Unrecorded />,
+                },
+                { label: t.system.buildTime, value: version.data.build_time ? <DateTime value={version.data.build_time} /> : <Unrecorded /> },
                 { label: t.system.goVersion, value: <span className="font-mono text-[13px]">{version.data.go_version}</span> },
               ]}
             />
@@ -44,4 +47,10 @@ export function SystemPage() {
       <CleanupPanel />
     </Page>
   );
+}
+
+/** What the build did not record. */
+function Unrecorded() {
+  const { t } = useI18n();
+  return <span className="text-fg-muted">{t.common.unknown}</span>;
 }

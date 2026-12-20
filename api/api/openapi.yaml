@@ -3467,12 +3467,12 @@ components:
         dependency_vulnerability_policy: {type: object, additionalProperties: true}
     SystemVersion:
       type: object
-      required: [component, version, commit, build_time, go_version]
+      required: [component, version, go_version]
       properties:
         component: {type: string}
         version: {type: string}
-        commit: {type: string}
-        build_time: {type: string}
+        commit: {type: string, description: The source commit the server was built from; absent when the build did not record one}
+        build_time: {type: string, format: date-time, description: When the server was built; absent when the build did not record a valid time}
         go_version: {type: string}
     AlertRuleList:
       type: object
