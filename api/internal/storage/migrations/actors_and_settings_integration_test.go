@@ -121,7 +121,7 @@ func upsertAudit(id, who, key, ago string) string {
 }
 
 // Settings that were free-form key/value rows become the typed row of the
-// organization. An operator's choice is kept when the grammar allows it and
+// installation. An operator's choice is kept when the grammar allows it and
 // otherwise set aside where an operator can read it; a seeded default is not a
 // choice; and who changed the settings is whoever made the change that is in
 // the row.
@@ -203,7 +203,7 @@ func TestUpgradeConvertsSystemSettingsToTypedColumns(t *testing.T) {
 			var got settings
 			err := conn.QueryRowContext(ctx, `
 				SELECT COALESCE(public_url, ''), COALESCE(agent_minimum_version, ''), COALESCE(updated_by, ''), COALESCE(updated_by_email, ''), COALESCE(updated_by_name, '')
-				FROM organization_settings WHERE organization_id = 'org_default'`).Scan(&got.url, &got.version, &got.by, &got.email, &got.name)
+				FROM installation_settings`).Scan(&got.url, &got.version, &got.by, &got.email, &got.name)
 			switch {
 			case tc.want == nil && err != sql.ErrNoRows:
 				t.Fatalf("expected no row, got %+v (%v)", got, err)
@@ -252,7 +252,7 @@ func TestSettingColumnChecksAreTheGrammarsTheAPIEnforces(t *testing.T) {
 	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.ExecContext(ctx, `INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization'); INSERT INTO organization_settings (organization_id) VALUES ('org_default')`); err != nil {
+	if _, err := conn.ExecContext(ctx, `INSERT INTO installation_settings DEFAULT VALUES`); err != nil {
 		t.Fatal(err)
 	}
 	held := func(column string, value string) bool {
@@ -262,7 +262,7 @@ func TestSettingColumnChecksAreTheGrammarsTheAPIEnforces(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		_, err = tx.ExecContext(ctx, `UPDATE organization_settings SET `+column+` = $1`, value)
+		_, err = tx.ExecContext(ctx, `UPDATE installation_settings SET `+column+` = $1`, value)
 		switch {
 		case err == nil:
 			return true

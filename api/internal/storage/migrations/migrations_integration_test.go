@@ -272,8 +272,8 @@ func TestDependencyInventoryMigrationConvertsRowsAndRetiresTheOldTable(t *testin
 		last  = "2026-06-07T08:09:10Z"
 	)
 	for _, statement := range []string{
-		`INSERT INTO organizations (id, name) VALUES ('org_1', 'Org')`,
-		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_1', 'App', 'h', 'p')`,
+		`INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization')`,
+		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_default', 'App', 'h', 'p')`,
 		`INSERT INTO environments (id, application_id, name, kind) VALUES ('env_1', 'app_1', 'production', 'production')`,
 		`INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at) VALUES ('agt_1', 'app_1', 'env_1', 'host', 'java', '1', 'online', now())`,
 		`INSERT INTO dependency_inventory (id, application_id, agent_id, name, version, ecosystem, package_path, licenses, vulnerabilities, first_observed_at, last_observed_at)
@@ -360,8 +360,8 @@ func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
 		t.Fatalf("apply migrations before the move: %v", err)
 	}
 	for _, statement := range []string{
-		`INSERT INTO organizations (id, name) VALUES ('org_1', 'Org')`,
-		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_1', 'App', 'h', 'p')`,
+		`INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization')`,
+		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_default', 'App', 'h', 'p')`,
 		`INSERT INTO dependency_inventory (id, application_id, name, version, ecosystem, vulnerabilities)
 			VALUES ('dep_1', 'app_1', 'lib', '1', 'maven', '[]'), ('dep_2', 'app_1', 'other', '1', 'maven', '[]')`,
 	} {
@@ -464,8 +464,8 @@ func TestDependencyInventoryMigrationDoesNotDeadlockWithAnAgentDeletion(t *testi
 	}
 	gateKey := time.Now().UnixNano() % 1_000_000_000
 	for _, statement := range []string{
-		`INSERT INTO organizations (id, name) VALUES ('org_1', 'Org')`,
-		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_1', 'App', 'h', 'p')`,
+		`INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization')`,
+		`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_1', 'org_default', 'App', 'h', 'p')`,
 		`INSERT INTO environments (id, application_id, name, kind) VALUES ('env_1', 'app_1', 'production', 'production')`,
 		`INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at) VALUES ('agt_1', 'app_1', 'env_1', 'host', 'java', '1', 'online', now())`,
 		`INSERT INTO dependency_inventory (id, application_id, agent_id, name, version, ecosystem) VALUES ('dep_1', 'app_1', 'agt_1', 'lib', '1', 'maven')`,
@@ -608,7 +608,9 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("create pointers: %v", err)
 	}
-	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+	// The upgrade ran while an installation could hold several organizations,
+	// which the later move to one tenant refuses; it is checked as it left them.
+	if err := applyPostgresMigrations(ctx, conn, all[:upgrade+1]); err != nil {
 		t.Fatalf("apply the upgrade: %v", err)
 	}
 
