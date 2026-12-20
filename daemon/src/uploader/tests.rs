@@ -2919,6 +2919,40 @@ async fn truncated_or_mismatched_202_batch_response_retries_without_advancing_wa
     assert_eq!(mock.lock().unwrap().batch_requests.len(), 6);
 }
 
+/// The API refuses a batch of more than 65,536 JSON values (`max_upload_values` of
+/// `control/limits.properties`) whatever its bytes, so the shipper starts a new batch before
+/// one would hold more, as it does before one would hold too many bytes.
+#[tokio::test]
+async fn a_batch_never_holds_more_values_than_the_api_takes() {
+    let mock = Arc::new(Mutex::new(BatchMock::default()));
+    let addr = mock_batch_control_plane(mock.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut control, mut shipper, outbox, status) = make_harness(dir.path(), addr, None);
+    control.ensure_registered().await;
+    let ident = control.identity.clone();
+
+    let records: Vec<WalRecord> = (1..=3u64)
+        .map(|seq| {
+            let mut record = wal_event(seq, &format!("many-{seq}"));
+            record.raw["details"] = json!({ "values": vec![0; 30_000] });
+            record
+        })
+        .collect();
+    outbox.append_batch(&records).unwrap();
+    while matches!(shipper.flush_once(&ident).await, FlushOutcome::More) {}
+    assert_eq!(outbox.stats().pending, 0);
+    assert_eq!(status.snapshot().uploaded_total, 3);
+    let requests = mock.lock().unwrap().batch_requests.clone();
+    let sizes: Vec<usize> = requests
+        .iter()
+        .map(|request| request["events"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(sizes, [2, 1], "two events fit in a batch, three do not");
+    for request in &requests {
+        assert!(crate::model::json_values(request) <= 65_536);
+    }
+}
+
 #[tokio::test]
 async fn oversized_single_event_is_dead_lettered_without_posting() {
     let mock = Arc::new(Mutex::new(BatchMock::default()));

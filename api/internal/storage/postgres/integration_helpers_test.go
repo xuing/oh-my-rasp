@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
@@ -23,12 +25,20 @@ var connectionStrings sync.Map // *sql.DB -> string
 // seeds it, and returns the store with the bootstrap administrator signed in.
 // The database persists across runs, so tests must use fresh names.
 func openSeededStore(t *testing.T) (*Store, storetest.Actor) {
+	return openTracedStore(t, nil)
+}
+
+// openTracedStore is openSeededStore with tracer shown every query the store
+// sends, its arguments as the store gives them, before Postgres sees it.
+func openTracedStore(t *testing.T, tracer pgx.QueryTracer) (*Store, storetest.Actor) {
 	t.Helper()
 	dsn := testenv.Require(t, testenv.PostgresDSN)
-	db, err := sql.Open("pgx", dsn)
+	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
-		t.Fatalf("open postgres: %v", err)
+		t.Fatalf("parse the postgres DSN: %v", err)
 	}
+	config.Tracer = tracer
+	db := stdlib.OpenDB(*config)
 	t.Cleanup(func() { _ = db.Close() })
 	connectionStrings.Store(db, dsn)
 	ctx := t.Context()

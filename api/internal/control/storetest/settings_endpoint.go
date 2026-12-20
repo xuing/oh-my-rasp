@@ -1,7 +1,6 @@
 package storetest
 
 import (
-	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -22,16 +21,12 @@ func SettingsEndpointIsCanonical(t *testing.T, store control.Store, admin Actor)
 		t.Fatalf("create application: %v", err)
 	}
 	scope := control.SettingsScope{ApplicationID: app.ID}
-	model := func(endpoint string) json.RawMessage {
-		raw, err := json.Marshal(map[string]any{
-			"enabled": true, "provider": "generic_http", "endpoint": endpoint, "model": "small", "block_threshold": 0.9,
-			"log_threshold": 0.5, "timeout_ms": 1500, "fail_mode": "open", "trigger_mode": "suspicious_miss",
-			"require_suspicious": true, "enabled_hooks": []string{"sql"}, "uri_allowlist": []string{}, "uri_excludelist": []string{},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
+	model := func(endpoint string) *control.DecisionModelInput {
+		return &control.DecisionModelInput{DecisionModel: control.DecisionModel{
+			Enabled: true, Provider: "generic_http", Endpoint: endpoint, Model: "small", BlockThreshold: 0.9,
+			LogThreshold: 0.5, TimeoutMs: 1500, FailMode: "open", TriggerMode: "suspicious_miss",
+			RequireSuspicious: true, EnabledHooks: []string{"sql"}, URIAllowlist: []string{}, URIExcludelist: []string{},
+		}}
 	}
 	write := func(revision, endpoint string) (control.ScopeSettings, error) {
 		return store.UpdateScopeSettings(admin.In(ctx), scope, control.SettingsPatch{ExpectedRevision: revision, DecisionModel: model(endpoint)})

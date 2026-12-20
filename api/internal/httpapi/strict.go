@@ -19,7 +19,6 @@ var _ generated.StrictServerInterface = (*strictServer)(nil)
 
 func (s *Server) openAPIStrictHandler() generated.ServerInterface {
 	return generated.NewStrictHandlerWithOptions(&strictServer{server: s}, []generated.StrictMiddlewareFunc{s.authorize}, generated.StrictHTTPServerOptions{
-		RequestErrorHandlerFunc: s.writeRequestError,
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			s.writeError(w, err)
 		},

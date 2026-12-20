@@ -1,7 +1,6 @@
 package storetest
 
 import (
-	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -121,13 +120,12 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, admin Actor) {
 		t.Fatalf("expected a field cleared at both scopes to take the default, got %+v", back)
 	}
 
-	model := func(endpoint string) json.RawMessage {
-		raw, _ := json.Marshal(map[string]any{
-			"enabled": true, "provider": "generic_http", "endpoint": endpoint, "model": "small", "block_threshold": 0.9,
-			"log_threshold": 0.5, "timeout_ms": 900, "fail_mode": "closed", "trigger_mode": "both", "require_suspicious": false,
-			"enabled_hooks": []string{"sql"}, "uri_allowlist": []string{}, "uri_excludelist": []string{"/static/*"},
-		})
-		return raw
+	model := func(endpoint string) *control.DecisionModelInput {
+		return &control.DecisionModelInput{DecisionModel: control.DecisionModel{
+			Enabled: true, Provider: "generic_http", Endpoint: endpoint, Model: "small", BlockThreshold: 0.9,
+			LogThreshold: 0.5, TimeoutMs: 900, FailMode: "closed", TriggerMode: "both", RequireSuspicious: false,
+			EnabledHooks: []string{"sql"}, URIAllowlist: []string{}, URIExcludelist: []string{"/static/*"},
+		}}
 	}
 	update(appScope, control.SettingsPatch{ExpectedRevision: "3", DecisionModel: model("https://app.example.com/score")})
 	if got := config(envScope).DecisionModel; got == nil || got.Endpoint != "https://app.example.com/score" || got.TimeoutMs != 900 {

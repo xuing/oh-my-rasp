@@ -59,8 +59,25 @@ func settingsPatchFromOpenAPI(body *generated.ScopeSettingsPatch) control.Settin
 	if a := body.Allowlist; a != nil {
 		patch.Allowlist = &control.AllowlistFields{Enabled: a.Enabled, Entries: a.Entries}
 	}
-	if body.DecisionModel != nil {
-		patch.DecisionModel = *body.DecisionModel
+	if m := body.DecisionModel; m != nil {
+		patch.DecisionModel = &control.DecisionModelInput{DecisionModel: control.DecisionModel{
+			Enabled:           m.Enabled,
+			Provider:          string(m.Provider),
+			Endpoint:          m.Endpoint,
+			Model:             m.Model,
+			BlockThreshold:    m.BlockThreshold,
+			LogThreshold:      m.LogThreshold,
+			TimeoutMs:         m.TimeoutMs,
+			FailMode:          string(m.FailMode),
+			TriggerMode:       string(m.TriggerMode),
+			RequireSuspicious: m.RequireSuspicious,
+			EnabledHooks:      m.EnabledHooks,
+			URIAllowlist:      m.UriAllowlist,
+			URIExcludelist:    m.UriExcludelist,
+		}}
+		if m.ApiKey != nil {
+			patch.DecisionModel.APIKey = *m.ApiKey
+		}
 	}
 	if body.Clear != nil {
 		for _, field := range *body.Clear {

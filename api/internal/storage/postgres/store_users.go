@@ -81,10 +81,12 @@ func (s *Store) CreateUser(ctx context.Context, input control.NewUser) (control.
 		}
 		now := s.now().UTC()
 		id := control.NewID("usr")
+		// A new account's email is its key (control.NormalizeAccountEmail),
+		// and the key's index refuses a second account with it.
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO users (id, email, name, password_hash, roles, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5::text[], $6, $6)
-		`, id, input.Email, input.Name, string(passwordHash), rolesToPostgresArray(input.Roles), now); err != nil {
+			INSERT INTO users (id, email, account_key, name, password_hash, roles, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $7)
+		`, id, input.Email, input.Email, input.Name, string(passwordHash), rolesToPostgresArray(input.Roles), now); err != nil {
 			return control.User{}, mapConstraintError(err)
 		}
 		if err := entitlements.Replace(ctx, tx, id, input.Access); err != nil {

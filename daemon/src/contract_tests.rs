@@ -7,6 +7,11 @@
 //! * `control/*.json` are produced here, by the real [`Controller`], and compared byte for byte.
 //! * `events/**` are produced by the agent's writers; every line goes through the daemon's real
 //!   parsing path ([`AgentEvent::parse_line`]) and the body it would upload.
+//!
+//! What the daemon uploads is checked against the API here too: the bodies against
+//! `api/api/openapi.yaml`, and the bodies at the structural limits the two share
+//! (`control/limits.properties`) are written to `api/internal/httpapi/testdata/daemon_uploads/`,
+//! which the API's edge test sends.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -14,8 +19,17 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::cloud::{
+    AgentRuntimeState, BatchEventRequest, RuleOverheadSamplePayload, RuleOverheadTelemetryRequest,
+    clamp_nonneg_i64, heartbeat_body, registration_body,
+};
+use crate::config::CloudConfig;
 use crate::control::{ControlState, Controller, Mode, OutsideRequest};
-use crate::model::{AgentEvent, CloudIdentity, DiagnosticFormat, EventClass};
+use crate::model::MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST;
+use crate::model::{
+    AgentEvent, CloudIdentity, DiagnosticFormat, EventClass, MAX_DIAGNOSTIC_CHARS,
+    MAX_RULE_TIMING_LABEL_CHARS, MAX_UPLOAD_DEPTH, MAX_UPLOAD_VALUES, json_values,
+};
 use crate::store::EventStore;
 
 /// What `updated_at` is replaced with in a golden control document.
@@ -479,6 +493,196 @@ fn a_policy_costing_what_the_contract_leaves_installs_on_the_reference_host() {
         "the control file is {written} bytes"
     );
     assert_eq!(ctrl.snapshot().policy.as_deref(), Some(policy.as_str()));
+}
+
+/// The API refuses an event upload past its value count or depth, so the daemon keeps each one
+/// within them: its constants are the contract values.
+#[test]
+fn the_daemons_upload_limits_are_the_contract_values() {
+    let limits = limits();
+    assert_eq!(
+        limits["max_upload_values"],
+        MAX_UPLOAD_VALUES.to_string(),
+        "MAX_UPLOAD_VALUES in model.rs against control/limits.properties"
+    );
+    assert_eq!(
+        limits["max_upload_depth"],
+        MAX_UPLOAD_DEPTH.to_string(),
+        "MAX_UPLOAD_DEPTH in model.rs against control/limits.properties"
+    );
+}
+
+/// How deeply `value` nests: the depth of its deepest value, its own members at depth 1.
+fn nesting(value: &Value) -> usize {
+    match value {
+        Value::Array(items) => items.iter().map(|v| 1 + nesting(v)).max().unwrap_or(0),
+        Value::Object(members) => members.values().map(|v| 1 + nesting(v)).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// `levels` arrays around 0: a value that nests `levels` deep.
+fn nested(levels: usize) -> Value {
+    (0..levels).fold(serde_json::json!(0), |value, _| serde_json::json!([value]))
+}
+
+/// The bodies the daemon uploads at the structural limits it shares with the API, written to
+/// `api/internal/httpapi/testdata/daemon_uploads/`, which the API's edge test sends
+/// (TestTheDaemonsUploadsAtTheSharedLimitsPassTheEdge): one detection whose batch holds exactly
+/// the values and depth the API takes, having left out what would not fit, its single-event
+/// fallback, a registration, a heartbeat whose agent texts are as long as the daemon keeps them,
+/// and a rule-overhead upload of as many samples as the daemon sends at once.
+#[test]
+fn the_daemons_uploads_at_the_shared_limits() {
+    let ident = CloudIdentity {
+        app_id: "app_default".into(),
+        environment_id: "env_default".into(),
+        agent_id: "agt_fixture".into(),
+        policy_id: Some("pol_fixture".into()),
+        policy_version: 1,
+    };
+
+    // A detection whose details fill what an event may hold: a member as deep as an attribute
+    // may nest (12 below it, depth 16 in a batch), a list filling the values left, and a
+    // member too deep, another too large and a request query too deep, which are left out.
+    let deepest = nested(MAX_UPLOAD_DEPTH - 4);
+    let fill = MAX_UPLOAD_VALUES - 5 - 11 - 1 - 4 - json_values(&deepest) - 1;
+    let line = serde_json::json!({
+        "kind": "detection", "timestamp": "2026-06-06T12:00:00Z", "hook": "sql",
+        "algorithm": "sql_userinput", "action": "block", "confidence": 95, "message": "m",
+        "request": {"method": "POST", "uri": "/orders", "query": nested(MAX_UPLOAD_DEPTH - 3)},
+        "details": {
+            "deepest": deepest,
+            "fill": vec![0; fill],
+            "too_deep": nested(MAX_UPLOAD_DEPTH - 3),
+            "too_many": [0],
+        },
+    })
+    .to_string();
+    let event = AgentEvent::parse_line(1, RECEIVED_AT.into(), &line).unwrap();
+    let policy = crate::identity_store::PolicyRef {
+        id: ident.policy_id.clone(),
+        version: ident.policy_version,
+    };
+    let item = event
+        .to_cloud_batch_item(Some(&policy), "evt_fixture")
+        .unwrap();
+    let kept: BTreeSet<&str> = item.attributes.keys().map(String::as_str).collect();
+    assert_eq!(
+        kept,
+        BTreeSet::from([
+            "action",
+            "attributes_omitted",
+            "confidence",
+            "detail.deepest",
+            "detail.fill",
+            "request.method",
+            "request.uri",
+        ]),
+        "what fits is kept whole, the rest left out"
+    );
+    assert_eq!(item.attributes["attributes_omitted"], 3);
+    let batch = serde_json::to_value(BatchEventRequest {
+        application_id: &ident.app_id,
+        environment_id: &ident.environment_id,
+        agent_id: &ident.agent_id,
+        events: std::slice::from_ref(&item),
+    })
+    .unwrap();
+    assert_eq!(
+        json_values(&batch),
+        MAX_UPLOAD_VALUES,
+        "the batch holds as many values as the API takes"
+    );
+    assert_eq!(
+        nesting(&batch),
+        MAX_UPLOAD_DEPTH,
+        "the batch nests as deep as the API takes"
+    );
+    let fallback = item.to_single_event_body(&ident);
+    assert!(json_values(&fallback) <= MAX_UPLOAD_VALUES && nesting(&fallback) <= MAX_UPLOAD_DEPTH);
+
+    // An agent's start line with texts longer than the daemon keeps, each character one
+    // encoders escape to six bytes.
+    let long = r"\u0001".repeat(MAX_DIAGNOSTIC_CHARS + 1);
+    let start = format!(
+        r#"{{"event":"ohmyrasp-java17-agent-start","agent_line":"{long}","java_version":"{long}"}}"#
+    );
+    let info = AgentEvent::parse_line(2, RECEIVED_AT.into(), &start)
+        .unwrap()
+        .agent_info();
+    assert_eq!(info.java_version.chars().count(), MAX_DIAGNOSTIC_CHARS);
+    let heartbeat = heartbeat_body(Some(&AgentRuntimeState {
+        mode: Some("block".into()),
+        outside_request: Some("log".into()),
+        installed_policy_id: Some("pol_fixture".into()),
+        installed_policy_version: Some(1),
+        control_write_refused: Some(true),
+        hook_misses_count: Some(clamp_nonneg_i64(u64::MAX)),
+        hook_misses_suppressed: Some(clamp_nonneg_i64(u64::MAX)),
+        agent_line: Some(info.line),
+        java_version: Some(info.java_version),
+        daemon_version: Some("0.0.0".into()),
+    }));
+
+    let registration = registration_body(&CloudConfig {
+        environment_id: "env_default".into(),
+        hostname: "fixture-host".into(),
+        runtime: "java".into(),
+        version: "0.0.0".into(),
+        ..CloudConfig::default()
+    });
+
+    let label = "a".repeat(MAX_RULE_TIMING_LABEL_CHARS);
+    let samples = vec![
+        RuleOverheadSamplePayload {
+            bucket_start: Some("2026-06-06T12:00:00Z".into()),
+            policy_id: None,
+            policy_version: None,
+            rule_id: label.clone(),
+            hook: label,
+            executions: i64::MAX,
+            blocked: i64::MAX,
+            total_ns: i64::MAX,
+            max_ns: i64::MAX,
+        };
+        MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST
+    ];
+    let telemetry = serde_json::to_value(RuleOverheadTelemetryRequest {
+        application_id: &ident.app_id,
+        environment_id: &ident.environment_id,
+        agent_id: &ident.agent_id,
+        samples: &samples,
+    })
+    .unwrap();
+
+    for (name, body) in [
+        ("batch", batch),
+        ("fallback", fallback),
+        ("heartbeat", heartbeat),
+        ("registration", registration),
+        ("telemetry", telemetry),
+    ] {
+        assert_upload_golden(name, &body.to_string());
+    }
+}
+
+fn assert_upload_golden(name: &str, actual: &str) {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../api/internal/httpapi/testdata/daemon_uploads")
+        .join(format!("{name}.json"));
+    if updating() {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, format!("{actual}\n")).unwrap();
+        return;
+    }
+    let golden = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert!(
+        golden.trim_end_matches('\n') == actual,
+        "daemon_uploads/{name}.json no longer matches what the daemon uploads. If the change is \
+         intended, regenerate with OHMYRASP_CONTRACTS_UPDATE=1 cargo test, review the diff, and \
+         run the API's edge test (go test ./internal/httpapi/)."
+    );
 }
 
 /// `control/hand-edited/*.json`: documents an operator edited by hand to a spelling of the mode

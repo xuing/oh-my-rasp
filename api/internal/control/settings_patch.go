@@ -1,7 +1,6 @@
 package control
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -53,15 +52,14 @@ func (f SettingsFields) Names() []string {
 }
 
 // SettingsPatch changes one scope's settings. Hardening and Allowlist set the
-// members they carry, DecisionModel (the raw JSON object, validated member by
-// member) replaces the scope's model, and Clear names fields (SettingField)
-// that stop being set at this scope. ExpectedRevision is the revision the
-// change was made against.
+// members they carry, DecisionModel replaces the scope's model, and Clear
+// names fields (SettingField) that stop being set at this scope.
+// ExpectedRevision is the revision the change was made against.
 type SettingsPatch struct {
 	ExpectedRevision string
 	Hardening        *HardeningFields
 	Allowlist        *AllowlistFields
-	DecisionModel    json.RawMessage
+	DecisionModel    *DecisionModelInput
 	Clear            []string
 }
 
@@ -94,8 +92,8 @@ func PrepareSettingsPatch(patch SettingsPatch) (SettingsChange, error) {
 		change.set.Allowlist = *a
 	}
 	problems = append(problems, validateSettingsFields(change.set)...)
-	if patch.DecisionModel != nil {
-		model, modelProblems := parseDecisionModelInput(patch.DecisionModel)
+	if input := patch.DecisionModel; input != nil {
+		model, modelProblems := input.parse()
 		problems = append(problems, modelProblems...)
 		change.set.DecisionModel = &model
 	}

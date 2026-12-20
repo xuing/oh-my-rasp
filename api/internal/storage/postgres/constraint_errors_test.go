@@ -26,7 +26,7 @@ func TestMapConstraintErrorReportsDomainErrorsWithoutDriverText(t *testing.T) {
 		{"application name", violation("23505", "idx_applications_name_active", "applications"), control.ErrApplicationNameTaken, control.ErrApplicationNameTaken.Message},
 		{"environment name", violation("23505", "environments_application_id_name_key", "environments"), control.ErrEnvironmentNameTaken, control.ErrEnvironmentNameTaken.Message},
 		{"policy name", violation("23505", "policies_name_key", "policies"), control.ErrPolicyNameTaken, control.ErrPolicyNameTaken.Message},
-		{"user email", violation("23505", "users_email_key", "users"), control.ErrUserEmailTaken, control.ErrUserEmailTaken.Message},
+		{"user email", violation("23505", "idx_users_account_key", "users"), control.ErrUserEmailTaken, control.ErrUserEmailTaken.Message},
 		{"other unique constraint", violation("23505", "dependency_inventory_pkey", "dependency_inventory"), control.ConflictError{Resource: "dependency_inventory", Message: "This record already exists."}, "This record already exists."},
 		{"foreign key", violation("23503", "agents_environment_id_fkey", "agents"), control.ErrInvalid, "invalid: the request refers to a record that does not exist"},
 		{"check constraint", violation("23514", "events_severity_check", "events"), control.ErrInvalid, "invalid: the request contains a value that is not allowed"},

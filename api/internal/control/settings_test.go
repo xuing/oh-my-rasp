@@ -3,6 +3,7 @@ package control_test
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -12,26 +13,25 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// decisionModelInput is a valid DecisionModelInput with the given members
-// replaced (a nil value removes the member).
-func decisionModelInput(changes map[string]any) json.RawMessage {
-	input := map[string]any{
+// decisionModelInput is a valid DecisionModelInput with the given members,
+// named as in the contract, replaced.
+func decisionModelInput(changes map[string]any) *control.DecisionModelInput {
+	members := map[string]any{
 		"enabled": true, "provider": "generic_http", "endpoint": "https://scorer.example.com/v1/score", "model": "small",
 		"block_threshold": 0.9, "log_threshold": 0.5, "timeout_ms": 1500, "fail_mode": "open", "trigger_mode": "suspicious_miss",
 		"require_suspicious": true, "enabled_hooks": []string{"sql"}, "uri_allowlist": []string{}, "uri_excludelist": []string{},
 	}
-	for member, value := range changes {
-		if value == nil {
-			delete(input, member)
-		} else {
-			input[member] = value
-		}
-	}
-	raw, err := json.Marshal(input)
+	maps.Copy(members, changes)
+	raw, err := json.Marshal(members)
 	if err != nil {
 		panic(err)
 	}
-	return raw
+	input := &control.DecisionModelInput{}
+	if err := json.Unmarshal(raw, &input.DecisionModel); err != nil {
+		panic(err)
+	}
+	input.APIKey, _ = members["api_key"].(string)
+	return input
 }
 
 func ptr[T any](value T) *T { return &value }
@@ -77,10 +77,6 @@ func TestSettingsPatchErrorsPointAtTheFieldsTheConsoleShows(t *testing.T) {
 		{"clear an unknown field", control.SettingsPatch{ExpectedRevision: "0", Clear: []string{"alerts.delivery"}}, []string{"/clear/0 invalid_format"}},
 		{"clear twice", control.SettingsPatch{ExpectedRevision: "0", Clear: []string{"decision_model", "decision_model"}}, []string{"/decision_model invalid"}},
 		{"set and clear", control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: ptr("enforce")}, Clear: []string{"hardening.mode"}}, []string{"/hardening/mode conflict"}},
-		{"decision model not an object", control.SettingsPatch{ExpectedRevision: "0", DecisionModel: json.RawMessage(`[]`)}, []string{"/decision_model invalid_type"}},
-		{"omitted members", model(map[string]any{"enabled": nil, "log_threshold": nil}), []string{"/decision_model/enabled required", "/decision_model/log_threshold required"}},
-		{"wrong member types", model(map[string]any{"timeout_ms": 1500.5, "enabled": "yes", "enabled_hooks": "sql"}),
-			[]string{"/decision_model/enabled invalid_type", "/decision_model/timeout_ms invalid_type", "/decision_model/enabled_hooks invalid_type"}},
 		{"api key", model(map[string]any{"api_key": "sk-live"}), []string{"/decision_model/api_key not_allowed"}},
 		{"provider is case-sensitive", model(map[string]any{"provider": "JEV"}), []string{"/decision_model/provider invalid_format"}},
 		{"plain http endpoint", model(map[string]any{"endpoint": "http://scorer.example.com/v1"}), []string{"/decision_model/endpoint invalid_format"}},
@@ -139,7 +135,7 @@ func TestDecisionModelInputIsNormalized(t *testing.T) {
 	}
 	got := apply(map[string]any{
 		"endpoint": " https://scorer.example.com/v1 ", "model": " small ", "enabled_hooks": []string{"sql", "command"},
-		"uri_allowlist": []string{" /a ", "/a", "", "  ", "/b"}, "cache_ttl_secs": 60, "api_key": "",
+		"uri_allowlist": []string{" /a ", "/a", "", "  ", "/b"}, "api_key": "",
 	})
 	want := control.DecisionModel{
 		Enabled: true, Provider: "generic_http", Endpoint: "https://scorer.example.com/v1", Model: "small", BlockThreshold: 0.9,
@@ -190,25 +186,19 @@ func TestDecisionModelsOfEveryProviderNameTheirEndpointWhenEnabled(t *testing.T)
 	}
 }
 
-// Everything wrong with a request is in the one response, whichever way it is
-// wrong: members left out, members of the wrong type, values that are invalid.
-// Rules that need two members are not judged on a member that did not decode.
+// Everything wrong with a decision model is in the one response: an API key
+// next to every value that is invalid.
 func TestDecisionModelProblemsAreReportedTogether(t *testing.T) {
 	input := decisionModelInput(map[string]any{
-		"provider": nil, "model": nil, // missing
-		"enabled": "yes", "timeout_ms": 1500.5, "log_threshold": "high", // wrong type
-		"endpoint": "http://scorer.example.com/v1", "block_threshold": 1.5, "fail_mode": "panic", // invalid value
+		"api_key": "sk-live", "endpoint": "http://scorer.example.com/v1", "block_threshold": 1.5, "timeout_ms": 50, "fail_mode": "panic",
 		"enabled_hooks": []string{"sql", "base64"}, "uri_allowlist": []string{"/ok", "/a\x01"},
 	})
 	_, err := control.PrepareSettingsPatch(control.SettingsPatch{ExpectedRevision: "0", DecisionModel: input})
 	want := []string{
-		"/decision_model/provider required",
-		"/decision_model/model required",
-		"/decision_model/enabled invalid_type",
-		"/decision_model/log_threshold invalid_type",
-		"/decision_model/timeout_ms invalid_type",
+		"/decision_model/api_key not_allowed",
 		"/decision_model/endpoint invalid_format",
 		"/decision_model/block_threshold out_of_range",
+		"/decision_model/timeout_ms out_of_range",
 		"/decision_model/fail_mode invalid_format",
 		"/decision_model/enabled_hooks/1 not_allowed",
 		"/decision_model/uri_allowlist/1 invalid_format",
@@ -217,15 +207,6 @@ func TestDecisionModelProblemsAreReportedTogether(t *testing.T) {
 	slices.Sort(got)
 	slices.Sort(want)
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expected %q, got %q", want, got)
-	}
-
-	// With both thresholds decoded and in range, their order is judged too, next
-	// to the problem of a member that did not decode.
-	_, err = control.PrepareSettingsPatch(control.SettingsPatch{ExpectedRevision: "0", DecisionModel: decisionModelInput(map[string]any{
-		"block_threshold": 0.4, "log_threshold": 0.6, "timeout_ms": "slow",
-	})})
-	if got, want := problems(t, err), []string{"/decision_model/timeout_ms invalid_type", "/decision_model/log_threshold out_of_range"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected %q, got %q", want, got)
 	}
 }

@@ -17,15 +17,105 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/plan"
 )
 
-// validateRequest checks request schemas with the schema engine of OpenAPI
-// 3.0 documents, which knows no keyword only JSON Schema 2020-12 adds and
-// reads no "null" in a list of types. A request schema that used one would
-// be checked as if it did not, so none may.
-func TestRequestSchemasNeedNoJSONSchema2020(t *testing.T) {
-	only2020 := []string{"const", "prefixItems", "contains", "minContains", "maxContains", "patternProperties", "dependentSchemas", "propertyNames",
-		"unevaluatedItems", "unevaluatedProperties", "if", "then", "else", "dependentRequired", "$defs", "$dynamicRef", "$dynamicAnchor", "contentSchema"}
+// routeContract is what the spec declares for one route, as these tests
+// read it: the operation it serves, its parameters, and the schema and
+// limits of its JSON body, nil and none when it declares no body.
+type routeContract struct {
+	method, pattern string
+	operation       string
+	parameters      openapi3.Parameters
+	body            *openapi3.Schema
+	limits          plan.Limits
+}
+
+func contractFor(method string, pattern string) (routeContract, error) {
+	var op *openapi3.Operation
+	item := spec.Paths.Value(pattern)
+	if item != nil {
+		op = item.GetOperation(method)
+	}
+	if op == nil {
+		return routeContract{}, fmt.Errorf("the spec declares no operation %s %s", method, pattern)
+	}
+	contract := routeContract{method: method, pattern: pattern, operation: strictName(op.OperationID)}
+	for _, parameter := range item.Parameters {
+		if op.Parameters.GetByInAndName(parameter.Value.In, parameter.Value.Name) == nil {
+			contract.parameters = append(contract.parameters, parameter)
+		}
+	}
+	contract.parameters = append(contract.parameters, op.Parameters...)
+	if body := op.RequestBody; body != nil {
+		contract.body = body.Value.Content.Get("application/json").Schema.Value
+		encoded, err := json.Marshal(body.Value.Extensions[plan.LimitsExtension])
+		if err == nil {
+			err = json.Unmarshal(encoded, &contract.limits)
+		}
+		if err != nil {
+			return routeContract{}, err
+		}
+	}
+	return contract, nil
+}
+
+// bodyPlan is how the server reads the body of the operation named name.
+func bodyPlan(t testing.TB, name string) *plan.Body {
+	t.Helper()
+	for pattern, item := range spec.Paths.Map() {
+		for method, op := range item.Operations() {
+			if strictName(op.OperationID) != name {
+				continue
+			}
+			body, err := bodyType(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			read, err := plan.Compile(spec, method, pattern, body, operations[name].principal != principalAgent)
+			if err != nil || read.Body == nil {
+				t.Fatalf("%s: no body is read: %v", name, err)
+			}
+			return read.Body
+		}
+	}
+	t.Fatalf("the contract declares no operation %s", name)
+	return nil
+}
+
+// What reading a console body can cost is what its schema allows, not only
+// what its limits do, when every collection it can carry declares its size:
+// every array its maxItems, every object that takes members it does not
+// name its maxProperties. A collection past its size is one failure, and
+// nothing of it is kept.
+func TestEveryConsoleRequestCollectionDeclaresItsSize(t *testing.T) {
+	consoleRequestSchemas(t, func(where string, schema *openapi3.Schema) {
+		if len(schema.OneOf) > 0 || len(schema.AnyOf) > 0 || schema.Not != nil {
+			t.Errorf("%s uses oneOf, anyOf or not, whose sizes the edge does not hold a body to", where)
+		}
+		if schema.Type.Is(openapi3.TypeArray) && schema.MaxItems == nil {
+			t.Errorf("%s is an array without maxItems", where)
+		}
+		// A list of distinct values of an enum holds them all at most.
+		if items := schema.Items; schema.UniqueItems && items != nil && len(items.Value.Enum) > 0 && schema.MaxItems != nil && *schema.MaxItems != uint64(len(items.Value.Enum)) {
+			t.Errorf("%s lists distinct values of an enum of %d with maxItems %d", where, len(items.Value.Enum), *schema.MaxItems)
+		}
+		if takesAnyMember(schema) && schema.MaxProps == nil {
+			t.Errorf("%s takes members it does not name without maxProperties", where)
+		}
+	})
+	// The decision model takes each semantic hook once.
+	if hooks := spec.Components.Schemas["DecisionModelInput"].Value.Properties["enabled_hooks"].Value; *hooks.MaxItems != uint64(len(control.SemanticDecisionHooks)) {
+		t.Errorf("DecisionModelInput.enabled_hooks takes %d hooks, the domain knows %d", *hooks.MaxItems, len(control.SemanticDecisionHooks))
+	}
+}
+
+// consoleRequestSchemas calls check with every schema a console request can
+// carry, once, and where it is first found. Agent requests are read by
+// their shape alone (their contract is frozen); their limits bound them.
+func consoleRequestSchemas(t *testing.T, check func(where string, schema *openapi3.Schema)) {
+	t.Helper()
 	seen := map[*openapi3.Schema]bool{}
 	var visit func(where string, schema *openapi3.Schema)
 	visit = func(where string, schema *openapi3.Schema) {
@@ -33,44 +123,43 @@ func TestRequestSchemasNeedNoJSONSchema2020(t *testing.T) {
 			return
 		}
 		seen[schema] = true
-		encoded, err := json.Marshal(schema)
-		if err != nil {
-			t.Fatal(err)
+		check(where, schema)
+		for _, part := range schema.AllOf {
+			visit(where, part.Value)
 		}
-		var keywords map[string]any
-		if err := json.Unmarshal(encoded, &keywords); err != nil {
-			t.Fatal(err)
+		if schema.Items != nil {
+			visit(where+"[]", schema.Items.Value)
 		}
-		for _, keyword := range only2020 {
-			if _, used := keywords[keyword]; used {
-				t.Errorf("%s uses %s", where, keyword)
-			}
+		if schema.AdditionalProperties.Schema != nil {
+			visit(where+".*", schema.AdditionalProperties.Schema.Value)
 		}
-		if schema.Type.Includes(openapi3.TypeNull) {
-			t.Errorf("%s lists null among its types", where)
-		}
-		children := slices.Concat(schema.AllOf, schema.AnyOf, schema.OneOf, []*openapi3.SchemaRef{schema.Not, schema.Items, schema.AdditionalProperties.Schema})
 		for _, name := range slices.Sorted(maps.Keys(schema.Properties)) {
-			children = append(children, schema.Properties[name])
-		}
-		for _, child := range children {
-			if child != nil {
-				visit(where, child.Value)
-			}
+			visit(where+"."+name, schema.Properties[name].Value)
 		}
 	}
-	for pattern, item := range spec.Paths.Map() {
-		for method := range item.Operations() {
+	for _, pattern := range slices.Sorted(maps.Keys(spec.Paths.Map())) {
+		item := spec.Paths.Value(pattern)
+		for _, method := range slices.Sorted(maps.Keys(item.Operations())) {
 			contract, err := contractFor(method, pattern)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, parameter := range contract.parameters {
-				visit(method+" "+pattern+" "+parameter.Value.Name, parameter.Value.Schema.Value)
+			if operations[contract.operation].principal == principalAgent {
+				continue
 			}
-			visit(method+" "+pattern+" body", contract.body)
+			for _, parameter := range contract.parameters {
+				visit(contract.operation+" "+parameter.Value.Name, parameter.Value.Schema.Value)
+			}
+			visit(contract.operation+" body", contract.body)
 		}
 	}
+}
+
+// takesAnyMember reports whether schema is an object that takes members it
+// does not name and binds them: additionalProperties true or a schema.
+func takesAnyMember(schema *openapi3.Schema) bool {
+	additional := schema.AdditionalProperties
+	return additional.Schema != nil || additional.Has != nil && *additional.Has
 }
 
 // Every console and public operation has a contract the edge reads, and the
@@ -94,7 +183,7 @@ func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
 			if declared := item.GetOperation(method).RequestBody != nil; declared != (contract.body != nil) {
 				t.Errorf("%s: the spec declares a body (%v), the contract reads one (%v)", contract.operation, declared, contract.body != nil)
 			}
-			if op := operations[contract.operation]; op.principal != principalAgent && contract.operation != "GetMetrics" {
+			if op := operations[contract.operation]; op.principal != principalAgent {
 				routes = append(routes, contract)
 			}
 		}
@@ -250,113 +339,16 @@ func mustJSON(t *testing.T, value any) []byte {
 	return encoded
 }
 
-// Each operation's body budget holds the largest body its schema allows,
-// derived here from the schema's own bounds (largestBody), so no budget
-// refuses a body the contract accepts. A member the schema leaves unbounded
-// is bounded by the budget alone; agentReport also holds the daemon's
-// largest batch.
-func TestEveryBodyBudgetHoldsTheLargestBodyItsSchemaAllows(t *testing.T) {
-	bodies := 0
-	for pattern, item := range spec.Paths.Map() {
-		for method := range item.Operations() {
-			contract, err := contractFor(method, pattern)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if contract.body == nil {
-				continue
-			}
-			bodies++
-			budget, largest := operations[contract.operation].body, largestBody(contract.body, 0)
-			t.Logf("%-26s %8d bytes %6d values depth %d, of %8d %6d %2d", contract.operation, largest.bytes, largest.values, largest.depth, budget.bytes, budget.values, budget.depth)
-			if largest.bytes > budget.bytes || largest.values > budget.values || largest.depth > budget.depth {
-				t.Errorf("%s: its schema allows a body of %d bytes, %d values and depth %d; its budget takes %d, %d and %d", contract.operation, largest.bytes, largest.values, largest.depth, budget.bytes, budget.values, budget.depth)
-			}
-		}
-	}
-	if bodies != 42 {
-		t.Errorf("expected the 42 bodies the contract declares, found %d", bodies)
-	}
-	const daemonBatchBytes = 2<<20 - 4096 // MAX_BATCH_PAYLOAD_BYTES, daemon/src/uploader/shipper.rs
-	if agentReport.bytes < daemonBatchBytes {
-		t.Errorf("agentReport takes %d bytes, the daemon sends batches of up to %d", agentReport.bytes, daemonBatchBytes)
-	}
-}
-
-// bodyBound is the size of a JSON body: its bytes, its values and how deeply
-// they nest, the document's own members at depth 1.
-type bodyBound struct {
-	bytes         int64
-	values, depth int
-}
-
-// largestBody is the largest body schema allows by its own bounds, at
-// depth, written by encoding/json: every string at its maxLength, each
-// character escaped as six bytes (encoding/json writes <, > and & so, the
-// longest any encoder writes a character), every array at its maxItems,
-// every optional member present. A string, array or map the schema leaves
-// unbounded counts at its least.
-func largestBody(schema *openapi3.Schema, depth int) bodyBound {
-	bound := bodyBound{values: 1, depth: depth}
-	switch {
-	case len(schema.Enum) > 0:
-		for _, value := range schema.Enum {
-			encoded, _ := json.Marshal(value)
-			bound.bytes = max(bound.bytes, int64(len(encoded)))
-		}
-	case len(schema.AllOf) > 0:
-		merged := *schema
-		merged.AllOf, merged.Properties = nil, openapi3.Schemas{}
-		for name, property := range schema.Properties {
-			merged.Properties[name] = property
-		}
-		for _, part := range schema.AllOf {
-			for name, property := range part.Value.Properties {
-				merged.Properties[name] = property
-			}
-		}
-		return largestBody(&merged, depth)
-	case schema.Type.Is(openapi3.TypeString):
-		bound.bytes = 2
-		if schema.MaxLength != nil {
-			bound.bytes += 6 * int64(*schema.MaxLength)
-		}
-	case schema.Type.Is(openapi3.TypeInteger):
-		bound.bytes = int64(len("-9223372036854775808"))
-	case schema.Type.Is(openapi3.TypeNumber):
-		bound.bytes = int64(len("-1.7976931348623157e+308"))
-	case schema.Type.Is(openapi3.TypeBoolean):
-		bound.bytes = int64(len("false"))
-	case schema.Type.Is(openapi3.TypeArray):
-		bound.bytes = 2
-		if schema.MaxItems != nil {
-			item := largestBody(schema.Items.Value, depth+1)
-			items := int64(*schema.MaxItems)
-			bound.bytes += items * (item.bytes + 1)
-			bound.values += int(items) * item.values
-			bound.depth = max(bound.depth, item.depth)
-		}
-	default:
-		bound.bytes = 2
-		for name, property := range schema.Properties {
-			member := largestBody(property.Value, depth+1)
-			bound.bytes += int64(len(name)) + 4 + member.bytes
-			bound.values += member.values
-			bound.depth = max(bound.depth, member.depth)
-		}
-	}
-	return bound
-}
-
-// The rules budget holds a policy version at the encoded-size limit: 500
+// The limits of a policy hold a version at the encoded-size limit: 500
 // rules, the most the contract allows, from the built-in catalogue, each
 // with its own id and name and a description long enough that their
 // encoding is just under 512 KiB. The rule validator accepts them, and the
-// edge passes them to the handlers, which validate and store them, written
-// compactly, as the console sends them, and indented with HTML escaped, as
-// another client may: the second stores the same rules, so it creates
-// nothing and answers with the first's version.
-func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
+// edge passes them to the handlers written compactly, as the console sends
+// them, and indented with HTML escaped, as another client may: each handler
+// receives every rule, in order, with its id, name and description, and
+// the note, and they validate and store them. The second stores the same
+// rules, so it creates nothing and answers with the first's version.
+func TestAPolicysLimitsHoldOneAtTheEncodedSizeLimit(t *testing.T) {
 	const encodedRulesLimit = 512 << 10
 	catalogue := control.DefaultPolicyRules()
 	ruleSchema := spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["rules"].Value
@@ -377,7 +369,8 @@ func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 	if validation := control.ValidateRules(ruleSet); !validation.Valid {
 		t.Fatalf("expected the rule validator to accept the rules, got %v", validation.Problems[:min(3, len(validation.Problems))])
 	}
-	version := map[string]any{"based_on_latest": 1, "rules": ruleSet, "note": strings.Repeat("n", int(*spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["note"].Value.MaxLength))}
+	versionNote := strings.Repeat("n", int(*spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["note"].Value.MaxLength))
+	version := map[string]any{"based_on_latest": 1, "rules": ruleSet, "note": versionNote}
 	var compact, indented bytes.Buffer
 	compactEncoder := json.NewEncoder(&compact)
 	compactEncoder.SetEscapeHTML(false)
@@ -391,11 +384,22 @@ func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 	if indentedEncoder.Encode(version) != nil {
 		t.Fatal("encode the policy version")
 	}
-	client := newTestClient(t)
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
 	token := client.login(t)
 	policyID := client.createPolicy(t, "Largest", []control.Rule{{Name: "Log", Hook: "command", Action: "log", Expression: "x"}})
+	sameRules := func(operation string, bound []generated.RuleInput) {
+		t.Helper()
+		if len(bound) != len(ruleSet) {
+			t.Fatalf("%s: expected the handler to receive %d rules, got %d", operation, len(ruleSet), len(bound))
+		}
+		for i, rule := range bound {
+			if rule.Id == nil || *rule.Id != ruleSet[i].ID || rule.Name != ruleSet[i].Name || rule.Description == nil || *rule.Description != ruleSet[i].Description {
+				t.Fatalf("%s: rule %d reached the handler as %s, expected %s %q", operation, i, mustJSON(t, rule), ruleSet[i].ID, ruleSet[i].Name)
+			}
+		}
+	}
 	for i, body := range []*bytes.Buffer{&compact, &indented} {
-		t.Logf("a policy version of %d bytes with rules of %d, of a budget of %d", body.Len(), encoded, rules.bytes)
+		t.Logf("a policy version of %d bytes with rules of %d, of a limit of %d", body.Len(), encoded, bodyPlan(t, "CreatePolicyVersion").Limits.Bytes)
 		if rec := client.rawBody(t, http.MethodPost, "/api/v1/policies/validate", token, nil, body.String()); rec.Code != http.StatusOK {
 			t.Fatalf("validate: expected 200, got %d: %.300s", rec.Code, rec.Body.String())
 		}
@@ -406,5 +410,62 @@ func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 		if version := decodeBody(t, rec)["version"]; version != float64(2) {
 			t.Fatalf("expected the rules stored as version 2, got %v", version)
 		}
+		created := dispatched.take("CreatePolicyVersion")
+		validated := dispatched.take("ValidatePolicyRules")
+		if len(created) != 1 || len(validated) != 1 {
+			t.Fatalf("expected each policy version to reach both handlers once, reached %d and %d times", len(created), len(validated))
+		}
+		version := created[0].(generated.CreatePolicyVersionRequestObject)
+		if note := version.Body.Note; version.PolicyID != policyID || note == nil || *note != versionNote {
+			t.Fatalf("expected the handler to receive policy %s with its note, got %q", policyID, version.PolicyID)
+		}
+		sameRules("CreatePolicyVersion", version.Body.Rules)
+		sameRules("ValidatePolicyRules", validated[0].(generated.ValidatePolicyRulesRequestObject).Body.Rules)
+	}
+}
+
+// The uri format is checked as an http(s) URL (control.ValidateHTTPURL), so
+// every schema the contract formats as uri must be one: its pattern says so.
+func TestEveryURIIsAnHTTPURL(t *testing.T) {
+	seen := map[*openapi3.Schema]bool{}
+	uris := 0
+	var visit func(where string, schema *openapi3.Schema)
+	visit = func(where string, schema *openapi3.Schema) {
+		if schema == nil || seen[schema] {
+			return
+		}
+		seen[schema] = true
+		if schema.Format == "uri" {
+			uris++
+			if schema.Pattern != "^https?://" {
+				t.Errorf("%s is a uri without the pattern ^https?://", where)
+			}
+		}
+		for _, child := range slices.Concat(schema.AllOf, schema.AnyOf, schema.OneOf, []*openapi3.SchemaRef{schema.Not, schema.Items, schema.AdditionalProperties.Schema}) {
+			if child != nil {
+				visit(where, child.Value)
+			}
+		}
+		for name, property := range schema.Properties {
+			visit(where+"."+name, property.Value)
+		}
+	}
+	for name, schema := range spec.Components.Schemas {
+		visit(name, schema.Value)
+	}
+	for path, item := range spec.Paths.Map() {
+		for method, operation := range item.Operations() {
+			for _, parameter := range slices.Concat(item.Parameters, operation.Parameters) {
+				visit(method+" "+path+" "+parameter.Value.Name, parameter.Value.Schema.Value)
+			}
+			if operation.RequestBody != nil {
+				for _, media := range operation.RequestBody.Value.Content {
+					visit(method+" "+path+" body", media.Schema.Value)
+				}
+			}
+		}
+	}
+	if uris == 0 {
+		t.Fatal("expected the contract to format some URL as uri")
 	}
 }

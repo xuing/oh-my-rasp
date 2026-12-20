@@ -1,12 +1,22 @@
 package postgres
 
 import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -255,24 +265,155 @@ func TestPostgresBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
 	}
 }
 
-// An administrator bootstrapped before account keys were stored kept the
-// case of its configured email; it still signs in by its account key, as a
-// CITEXT match alone would have let it, and the key, not the database's
-// case folding, decides.
-func TestPostgresSignsInABootstrapAdministratorStoredBeforeKeys(t *testing.T) {
-	db := openScratchDB(t)
+// The accounts stored before account keys are keyed when the store starts,
+// by control.AccountKey, whatever the database's case folding. Here it is
+// that of a database under the C locale, which folds only ASCII letters:
+// "Ünit@…" and "ünit@…" could be two accounts, and "ädmin@…" did not find
+// "Ädmin@…". Accounts that share a key stop the start, named, with no account
+// keyed; once one of them has another email, the next start keys them all,
+// and an account an older release inserted since. From then on the key alone
+// names an account, in sign-in and creation. An email that names no account
+// keeps no key.
+//
+// The key follows the email on every start, not only the first: an account
+// inserted without a key that shares the key of one already keyed stops the
+// start too, and the administrator may give either of them another email.
+// Given to the keyed one, its key becomes the one its new email names, and
+// the other takes the key it gave up.
+func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	ctx := t.Context()
-	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
-	if err := store.EnsureSeedData(ctx); err != nil {
-		t.Fatalf("seed: %v", err)
+	dsn := testenv.Require(t, testenv.PostgresDSN)
+	owner := must(sql.Open("pgx", dsn))
+	t.Cleanup(func() { _ = owner.Close() })
+	var name string
+	if err := owner.QueryRowContext(ctx, `SELECT current_database()`).Scan(&name); err != nil {
+		t.Fatal(err)
 	}
-	const adminID = "usr_admin"
-	if _, err := db.ExecContext(ctx, `UPDATE users SET email = 'Admin@OhMyRasp.Local' WHERE id = $1`, adminID); err != nil {
-		t.Fatalf("store the email as an older release did: %v", err)
+	name = fmt.Sprintf("%s_c_locale_%d", name, time.Now().UnixNano())
+	if _, err := owner.ExecContext(ctx, `CREATE DATABASE `+name+` TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'`); err != nil {
+		t.Fatalf("create a database under the C locale: %v", err)
 	}
-	for _, email := range []string{"admin@ohmyrasp.local", "ADMIN@ohmyrasp.local", " Admin@OhMyRasp.Local\n"} {
-		if _, admin, err := store.Login(ctx, email, integrationAdminPassword); err != nil || admin.ID != adminID {
-			t.Errorf("sign-in with %q: expected %s, got %q, %v", email, adminID, admin.ID, err)
+	t.Cleanup(func() { _, _ = owner.ExecContext(context.Background(), `DROP DATABASE `+name+` WITH (FORCE)`) })
+	target := must(url.Parse(dsn))
+	target.Path = "/" + name
+	db := must(sql.Open("pgx", target.String()))
+	t.Cleanup(func() { _ = db.Close() })
+	if err := pgtest.EnsureCitext(ctx, db, migrations.PostgresMigrationLockID); err != nil {
+		t.Fatalf("install citext: %v", err)
+	}
+	all, err := migrations.List(migrations.Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(all, func(m migrations.Migration) bool { return strings.HasSuffix(m.Name, "_store_account_keys.sql") })
+	if i < 0 {
+		t.Fatal("account key migration not found")
+	}
+	hash := string(must(bcrypt.GenerateFromPassword([]byte(integrationAdminPassword), bcrypt.MinCost)))
+	insert := func(id string, email string) {
+		if _, err := db.ExecContext(ctx, `
+			INSERT INTO users (id, email, name, password_hash, roles)
+			VALUES ($1, $2, $1, $3, ARRAY['admin'])
+		`, id, email, hash); err != nil {
+			t.Fatalf("store %s as an older release did: %v", email, err)
 		}
+	}
+	if err := migrations.ApplyPostgresUpTo(ctx, db, all[i].Version-1); err != nil {
+		t.Fatalf("migrate to the release before account keys: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO installation_state (id) VALUES (TRUE) ON CONFLICT (id) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	insert("usr_admin", "Ädmin@Example.Test")
+	insert("usr_twin_a", "Ünit@example.test")
+	insert("usr_twin_b", "ünit@example.test")
+	insert("usr_unnamed", "unnamed.example.test")
+	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	keys := func() map[string]string {
+		rows, err := db.QueryContext(ctx, `SELECT id, coalesce(account_key, '(none)') FROM users`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		keys := map[string]string{}
+		for rows.Next() {
+			var id, key string
+			if err := rows.Scan(&id, &key); err != nil {
+				t.Fatal(err)
+			}
+			keys[id] = key
+		}
+		return keys
+	}
+
+	start := func() error {
+		return must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")).EnsureSeedData(ctx)
+	}
+	err = start()
+	if want := `"ünit@example.test" is the key of usr_twin_a <Ünit@example.test>, usr_twin_b <ünit@example.test>;`; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "usr_admin") {
+		t.Fatalf("start with two accounts of one key: expected an error naming them, %s, and no other, got %v", want, err)
+	}
+	unkeyed := map[string]string{"usr_admin": "(none)", "usr_twin_a": "(none)", "usr_twin_b": "(none)", "usr_unnamed": "(none)"}
+	if got := keys(); !maps.Equal(got, unkeyed) {
+		t.Fatalf("a refused start must key no account, got %v", got)
+	}
+
+	if _, err := db.ExecContext(ctx, `UPDATE users SET email = 'unit-b@example.test' WHERE id = 'usr_twin_b'`); err != nil {
+		t.Fatal(err)
+	}
+	insert("usr_late", "Late@Example.Test")
+	if err := start(); err != nil {
+		t.Fatalf("start once every key is one account's: %v", err)
+	}
+	want := map[string]string{"usr_admin": "ädmin@example.test", "usr_twin_a": "ünit@example.test", "usr_twin_b": "unit-b@example.test", "usr_late": "late@example.test", "usr_unnamed": "(none)"}
+	if got := keys(); !maps.Equal(got, want) {
+		t.Fatalf("expected the accounts keyed %v, got %v", want, got)
+	}
+
+	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
+	for email, id := range map[string]string{"ädmin@example.test": "usr_admin", " ÄDMIN@EXAMPLE.TEST\n": "usr_admin", "ÜNIT@example.test": "usr_twin_a", "late@example.test": "usr_late"} {
+		if _, user, err := store.Login(ctx, email, integrationAdminPassword); err != nil || user.ID != id {
+			t.Errorf("sign-in with %q: expected %s, got %q, %v", email, id, user.ID, err)
+		}
+	}
+	admin := storetest.SignIn(t, store, "ädmin@example.test", integrationAdminPassword)
+	for _, email := range []string{"ädmin@example.test", "Ünit@Example.Test", "Unit-B@example.test"} {
+		_, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Twin", Email: email, Password: integrationAdminPassword, Roles: []control.Role{control.RoleViewer}, Access: control.UserAccess{Mode: control.AccessAll}})
+		if !errors.Is(err, control.ErrUserEmailTaken) {
+			t.Errorf("create %q: expected %v, got %v", email, control.ErrUserEmailTaken, err)
+		}
+	}
+
+	insert("usr_newcomer", "ÄDMIN@example.test")
+	err = start()
+	if want := `"ädmin@example.test" is the key of usr_admin <Ädmin@Example.Test>, usr_newcomer <ÄDMIN@example.test>;`; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "usr_twin") {
+		t.Fatalf("start with an unkeyed account of a keyed account's key: expected an error naming them, %s, and no other, got %v", want, err)
+	}
+	want["usr_newcomer"] = "(none)"
+	if got := keys(); !maps.Equal(got, want) {
+		t.Fatalf("a refused start must change no key: expected %v, got %v", want, got)
+	}
+	if _, err := db.ExecContext(ctx, `
+		UPDATE users SET email = 'Root@Example.Test' WHERE id = 'usr_admin';
+		UPDATE users SET email = 'unit-b.example.test' WHERE id = 'usr_twin_b';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := start(); err != nil {
+		t.Fatalf("start once the keyed account has another email: %v", err)
+	}
+	want["usr_admin"], want["usr_newcomer"], want["usr_twin_b"] = "root@example.test", "ädmin@example.test", "(none)"
+	if got := keys(); !maps.Equal(got, want) {
+		t.Fatalf("expected every key to follow its account's email, %v, got %v", want, got)
+	}
+	for email, id := range map[string]string{"ROOT@example.test": "usr_admin", "Ädmin@example.test": "usr_newcomer"} {
+		if _, user, err := store.Login(ctx, email, integrationAdminPassword); err != nil || user.ID != id {
+			t.Errorf("sign-in with %q: expected %s, got %q, %v", email, id, user.ID, err)
+		}
+	}
+	if _, _, err := store.Login(ctx, "unit-b@example.test", integrationAdminPassword); !errors.Is(err, control.ErrInvalidCredentials) {
+		t.Errorf("sign-in with the email an account no longer has: expected %v, got %v", control.ErrInvalidCredentials, err)
 	}
 }

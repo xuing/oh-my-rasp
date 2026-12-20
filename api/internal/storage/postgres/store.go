@@ -143,8 +143,9 @@ func (s *Store) WithBootstrapApplicationSecret(secret string) *Store {
 
 // EnsureSeedData creates the bootstrap administrator, the default
 // application and its environment the first time the database is
-// initialized. Initialization is recorded in installation_state, so a
-// bootstrap record deleted later is not created again.
+// initialized, and on every start gives each account the key its email
+// names (keyAccounts). Initialization is recorded in installation_state, so
+// a bootstrap record deleted later is not created again.
 func (s *Store) EnsureSeedData(ctx context.Context) error {
 	// Replicas starting together queue on the installation lock; the first
 	// records the initialization and seeds, the others find it recorded.
@@ -153,10 +154,16 @@ func (s *Store) EnsureSeedData(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if claimed, err := claim.RowsAffected(); err != nil || claimed == 0 {
+		claimed, err := claim.RowsAffected()
+		if err != nil {
 			return err
 		}
-		return s.seedInstallation(ctx, tx)
+		if claimed == 1 {
+			if err := s.seedInstallation(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return keyAccounts(ctx, tx)
 	})
 	if err != nil {
 		return err
@@ -173,10 +180,10 @@ func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO users (id, email, name, password_hash, roles)
-		VALUES ($1, $2, $3, $4, ARRAY['admin', 'security_engineer'])
-		ON CONFLICT (email) DO NOTHING
-	`, defaultAdminID, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash)); err != nil {
+		INSERT INTO users (id, email, account_key, name, password_hash, roles)
+		VALUES ($1, $2, $3, $4, $5, ARRAY['admin', 'security_engineer'])
+		ON CONFLICT (account_key) DO NOTHING
+	`, defaultAdminID, s.bootstrapAdminEmail, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash)); err != nil {
 		return err
 	}
 	defaultAppSecret := s.bootstrapAppSecret
@@ -305,7 +312,7 @@ var uniqueConflicts = map[string]control.ConflictError{
 	"idx_applications_name_active":         control.ErrApplicationNameTaken,
 	"environments_application_id_name_key": control.ErrEnvironmentNameTaken,
 	"policies_name_key":                    control.ErrPolicyNameTaken,
-	"users_email_key":                      control.ErrUserEmailTaken,
+	"idx_users_account_key":                control.ErrUserEmailTaken,
 }
 
 // checkRefusals are the field errors of check constraints that guard a

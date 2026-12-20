@@ -111,6 +111,12 @@ func TestSettingsPatchesAreRefusedWithPointersTheConsoleMaps(t *testing.T) {
 	field := func(path, code, message string) map[string]any {
 		return map[string]any{"path": path, "code": code, "message": message}
 	}
+	// decisionModel is a patch that sets a valid decision model changed by edit.
+	decisionModel := func(edit func(model map[string]any)) map[string]any {
+		model := settingsDecisionModel("https://scorer.example.com/v1")
+		edit(model)
+		return map[string]any{"expected_revision": "0", "decision_model": model}
+	}
 	for _, tc := range []struct {
 		name   string
 		path   string
@@ -123,19 +129,15 @@ func TestSettingsPatchesAreRefusedWithPointersTheConsoleMaps(t *testing.T) {
 		{"clear the same setting twice", appSettingsPath,
 			map[string]any{"expected_revision": "0", "clear": []string{"allowlist.entries", "allowlist.entries"}},
 			[]any{field("/clear", "invalid", "must not repeat an item")}},
-		{"decision model with a missing member, a wrong type and an invalid value", appSettingsPath,
-			map[string]any{"expected_revision": "0", "decision_model": func() map[string]any {
-				model := settingsDecisionModel("http://scorer.example.com/v1")
-				delete(model, "provider")
-				model["enabled"] = "yes"
-				model["timeout_ms"] = 50
-				return model
-			}()},
-			[]any{
-				field("/decision_model/enabled", "invalid_type", "must be true or false"),
-				field("/decision_model/provider", "required", "is required"),
-				field("/decision_model/timeout_ms", "out_of_range", "must be at least 100"),
-			}},
+		{"decision model without a member", appSettingsPath,
+			decisionModel(func(model map[string]any) { delete(model, "provider") }),
+			[]any{field("/decision_model/provider", "required", "is required")}},
+		{"decision model member of the wrong type", appSettingsPath,
+			decisionModel(func(model map[string]any) { model["enabled"] = "yes" }),
+			[]any{field("/decision_model/enabled", "invalid_type", "must be true or false")}},
+		{"decision model provider that is not offered", appSettingsPath,
+			decisionModel(func(model map[string]any) { model["provider"] = "JEV" }),
+			[]any{field("/decision_model/provider", "invalid", `must be one of "jev", "openai_decisions", "generic_http", "openai_compatible"`)}},
 		{"empty nested object", envSettingsPath,
 			map[string]any{"expected_revision": "0.0", "allowlist": map[string]any{}},
 			[]any{field("/allowlist", "invalid", "must set at least one field")}},
@@ -143,21 +145,16 @@ func TestSettingsPatchesAreRefusedWithPointersTheConsoleMaps(t *testing.T) {
 			map[string]any{"expected_revision": "0", "allowlist": map[string]any{"entries": []string{"/ok", "/a\nb"}}},
 			[]any{field("/allowlist/entries/1", "invalid_format", "is not in the expected format")}},
 		{"decision model endpoint on a private address", appSettingsPath,
-			map[string]any{"expected_revision": "0", "decision_model": func() map[string]any {
-				model := settingsDecisionModel("https://10.0.0.8/score")
+			decisionModel(func(model map[string]any) {
+				model["endpoint"] = "https://10.0.0.8/score"
 				model["enabled_hooks"] = []string{"sql", "base64"}
-				return model
-			}()},
+			}),
 			[]any{
 				field("/decision_model/endpoint", "invalid_format", "must be a public host, not a loopback, private or link-local one"),
 				field("/decision_model/enabled_hooks/1", "not_allowed", "is not a hook the decision model can adjudicate"),
 			}},
 		{"decision model with an API key", appSettingsPath,
-			map[string]any{"expected_revision": "0", "decision_model": func() map[string]any {
-				model := settingsDecisionModel("https://scorer.example.com/v1")
-				model["api_key"] = "sk-live"
-				return model
-			}()},
+			decisionModel(func(model map[string]any) { model["api_key"] = "sk-live" }),
 			[]any{field("/decision_model/api_key", "not_allowed", "must be configured on each host daemon (OHMYRASP_DECISION_MODEL_API_KEY), never here")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
