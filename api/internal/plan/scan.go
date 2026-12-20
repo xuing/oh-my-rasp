@@ -164,7 +164,7 @@ func (s *scanner) name() (text []byte, storable bool, err error) {
 		for i >= s.w {
 			moved, err := s.more(start)
 			if err != nil {
-				return nil, false, syntax(err)
+				return nil, false, notJSON(err)
 			}
 			start, end, i = start-moved, end-moved, i-moved
 		}
@@ -188,7 +188,7 @@ func (s *scanner) quoted() (start int, end int, escaped bool, err error) {
 		if end >= s.w || s.buf[end] == '\\' && end+1 >= s.w {
 			moved, err := s.more(start)
 			if err != nil {
-				return 0, 0, false, syntax(err)
+				return 0, 0, false, notJSON(err)
 			}
 			start, end = start-moved, end-moved
 			continue
@@ -331,7 +331,7 @@ func (s *scanner) number() ([]byte, error) {
 		i++
 	default:
 		if n, err := digits(); err != nil || n == 0 {
-			return nil, syntax(err)
+			return nil, notJSON(err)
 		}
 	}
 	if c, err = at(); err != nil {
@@ -340,7 +340,7 @@ func (s *scanner) number() ([]byte, error) {
 	if c == '.' {
 		i++
 		if n, err := digits(); err != nil || n == 0 {
-			return nil, syntax(err)
+			return nil, notJSON(err)
 		}
 		if c, err = at(); err != nil {
 			return nil, err
@@ -355,7 +355,7 @@ func (s *scanner) number() ([]byte, error) {
 			i++
 		}
 		if n, err := digits(); err != nil || n == 0 {
-			return nil, syntax(err)
+			return nil, notJSON(err)
 		}
 	}
 	s.r = i
@@ -367,7 +367,7 @@ func (s *scanner) number() ([]byte, error) {
 func (s *scanner) literal(word string) error {
 	for s.w-s.r < len(word) {
 		if _, err := s.more(s.r); err != nil {
-			return syntax(err)
+			return notJSON(err)
 		}
 	}
 	if string(s.buf[s.r:s.r+len(word)]) != word {
@@ -377,10 +377,10 @@ func (s *scanner) literal(word string) error {
 	return nil
 }
 
-// syntax is err as the refusal of a body that breaks off or is not JSON:
+// notJSON is err as the refusal of a body that breaks off or is not JSON:
 // one that ends inside its document is not valid JSON, and a body over its
 // limit or unreadable stays what it is.
-func syntax(err error) error {
+func notJSON(err error) error {
 	if err == nil || err == errEnd {
 		return ErrNotJSON
 	}

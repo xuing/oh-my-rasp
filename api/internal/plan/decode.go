@@ -75,7 +75,7 @@ func (d *decoder) value(n *node, dst reflect.Value, depth int) error {
 	}
 	c, err := d.scan.next()
 	if err != nil {
-		return syntax(err)
+		return notJSON(err)
 	}
 	if c == 'n' {
 		if !n.nullable {
@@ -163,7 +163,7 @@ func (d *decoder) items(read func(i int) error) error {
 func (d *decoder) members(read func(name []byte, storable bool) error) error {
 	return d.each('}', func(int) error {
 		if c, err := d.scan.next(); err != nil {
-			return syntax(err)
+			return notJSON(err)
 		} else if c != '"' {
 			return ErrNotJSON
 		}
@@ -182,7 +182,7 @@ func (d *decoder) each(closer byte, read func(i int) error) error {
 	for i := 0; ; i++ {
 		c, err := d.scan.next()
 		if err != nil {
-			return syntax(err)
+			return notJSON(err)
 		}
 		if c == closer && i == 0 {
 			d.scan.take()
@@ -192,7 +192,7 @@ func (d *decoder) each(closer byte, read func(i int) error) error {
 			return err
 		}
 		if c, err = d.scan.next(); err != nil {
-			return syntax(err)
+			return notJSON(err)
 		}
 		d.scan.take()
 		if c == closer {
@@ -352,7 +352,7 @@ func (d *decoder) any(depth int) (any, error) {
 	}
 	c, err := d.scan.next()
 	if err != nil {
-		return nil, syntax(err)
+		return nil, notJSON(err)
 	}
 	switch {
 	case c == '"':
@@ -408,7 +408,7 @@ func (d *decoder) skip(depth int) error {
 	}
 	c, err := d.scan.next()
 	if err != nil {
-		return syntax(err)
+		return notJSON(err)
 	}
 	return d.pass(c, depth)
 }

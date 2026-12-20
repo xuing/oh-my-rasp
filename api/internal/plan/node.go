@@ -6,7 +6,6 @@ import (
 	"maps"
 	"math"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,7 +51,7 @@ type node struct {
 	// pattern and the values it may take.
 	minLength, maxLength int
 	format               *format
-	pattern              *regexp.Regexp
+	pattern              *pattern
 	enum                 map[string]struct{}
 	notListed            string
 
@@ -237,12 +236,12 @@ func compile(schema *openapi3.Schema, typ reflect.Type, strict bool, where strin
 			n.tooLong = "must be at most " + count(n.maxLength, "character")
 		}
 		if schema.Pattern != "" {
-			if n.pattern, err = regexp.Compile(schema.Pattern); err != nil {
+			if n.pattern, err = compilePattern(schema.Pattern); err != nil {
 				return fail("the pattern %q does not compile: %v", schema.Pattern, err)
 			}
 		}
-		if (n.pattern != nil || n.format != nil && n.format.parsed) && n.maxLength < 0 {
-			return fail("a string held to a pattern, or to a format that is parsed, must bound its length: checking it costs memory in proportion to it")
+		if n.format != nil && n.format.parsed && n.maxLength < 0 {
+			return fail("a string of a format that is parsed must bound its length: checking it costs memory in proportion to it")
 		}
 		if len(schema.Enum) > 0 {
 			n.enum = map[string]struct{}{}
@@ -480,7 +479,7 @@ func (n *node) bindText(text []byte, dst reflect.Value) (code string, message st
 	if n.format != nil && !n.format.bind(text, dst) {
 		return control.FieldInvalidFormat, n.format.message
 	}
-	if n.pattern != nil && !n.pattern.Match(text) {
+	if n.pattern != nil && !n.pattern.match(text) {
 		return control.FieldInvalidFormat, patternMessage
 	}
 	if n.enum != nil {

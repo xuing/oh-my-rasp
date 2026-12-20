@@ -533,7 +533,7 @@ func TestASchemaARequestCannotBeReadByDoesNotCompile(t *testing.T) {
 		`{"type":"object","properties":{"a":{"type":["string","null"]}}}`,
 		`{"type":"object","properties":{"a":{"type":"string","nullable":true}}}`,
 		`{"type":"object","properties":{"a":{"type":"string","pattern":"(","maxLength":9}}}`,
-		`{"type":"object","properties":{"a":{"type":"string","pattern":"^a+$"}}}`,
+		`{"type":"object","properties":{"a":{"type":"string","pattern":"^a{64}$","maxLength":64}}}`,
 		`{"type":"object","properties":{"a":{"type":"string","format":"uri"}}}`,
 		`{"type":"object","properties":{"a":{"type":"string","format":"uuid"}}}`,
 		`{"type":"object","properties":{"a":{"type":"string","enum":["a",1]}}}`,

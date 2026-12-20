@@ -17,11 +17,12 @@ const (
 	// each JSON string or the text of a number while it is parsed, each
 	// rounded up to an allocation's size, at most twice its token.
 	//
-	// Not computed here: what the libraries that check a string against a
-	// pattern, or parse it as an email or a URL, allocate while they do,
-	// a few times the string. A schema must bound the length of a string
-	// it checks so (compile), the contract's longest is a URL of 2,048
-	// characters, and the test reads the longest of each.
+	// Not computed here: what the libraries that parse a string as an
+	// email or a URL allocate while they do, a few times the string and
+	// by the string alone. A schema must bound the length of a string it
+	// has parsed (compile), the contract's longest is a URL of 2,048
+	// characters, and the test reads the longest of each. A pattern is
+	// matched without allocating (pattern).
 	textCost = 4
 	// freeValueCost is what one JSON value under an object of unnamed
 	// members can cost beyond its text: its place in what holds it and
