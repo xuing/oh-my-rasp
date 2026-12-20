@@ -167,8 +167,11 @@ test("leaving while a new secret is on its way or on screen asks first, and stay
   await page.goto(`/apps/${appID}/overview`);
   await page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true }).getByRole("link", { name: t.nav.appSettings, exact: true }).click();
   await page.getByRole("button", { name: t.appSettings.rotate }).click();
-  await page.getByRole("dialog", { name: t.appSettings.rotateTitle }).getByRole("button", { name: t.appSettings.rotate }).click();
+  const confirm = page.getByRole("dialog", { name: t.appSettings.rotateTitle }).getByRole("button", { name: t.appSettings.rotate });
+  await confirm.click();
   await expect.poll(() => held !== undefined).toBe(true);
+  // What the person sees before they could leave: the rotation under way.
+  await expect(confirm).toHaveAttribute("aria-busy", "true");
 
   const asked = page.getByRole("dialog", { name: t.applications.secretLeaveTitle });
   await page.goBack();
