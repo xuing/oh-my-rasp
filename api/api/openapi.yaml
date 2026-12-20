@@ -3425,7 +3425,7 @@ components:
         toml_preview: {type: string}
         redacted_fields:
           type: array
-          description: JSON Pointers into sanitized_case of what the case leaves out of the event, each attribute that is not a detector input and a hook or algorithm that is not an identifier. A pointer names the event's own key; this list and verbatim_fields are a receipt for the reviewer and not part of the case.
+          description: JSON Pointers to the members of sanitized_case that leave out what the event held, /hook and /algorithm when the event's is not an identifier and /attributes when the event had attributes that are not detector inputs. It never names the event's own keys; this list and verbatim_fields are a receipt for the reviewer and not part of the case.
           items: {type: string}
         verbatim_fields:
           type: array

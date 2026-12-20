@@ -1,6 +1,7 @@
-// Package storetest holds behaviour every control.Store must share. Each
-// check runs against the memory store in unit tests and against Postgres in
-// integration tests, so the two cannot drift apart.
+// Package storetest holds behaviour a control.Store must have, written once
+// against the interface, and the helpers every test uses to call the store
+// the way the edge does (SignIn, AsAgent). The Postgres store runs the checks
+// in its integration tests.
 package storetest
 
 import (

@@ -159,7 +159,7 @@ func ValidateDependency(dep Dependency) error {
 
 // ObservationTime is the instant a report is stored under: the reporter's, or
 // now when it sent none, cut to the microsecond because that is all PostgreSQL
-// keeps. Both stores apply it before they compare, persist or answer, so two
+// keeps. The store applies it before it compares, persists or answers, so two
 // instants closer than that are equal everywhere, the later arrival wins, and
 // an answer equals what a later read returns.
 func ObservationTime(observed time.Time, now func() time.Time) time.Time {
@@ -199,7 +199,7 @@ func NormalizeBaselineFinding(finding BaselineFinding) BaselineFinding {
 }
 
 // ValidateBaselineFinding checks what the database would otherwise refuse
-// with a constraint error, so both stores answer a bad report alike.
+// with a constraint error, so a bad report is answered as invalid input.
 func ValidateBaselineFinding(finding BaselineFinding) error {
 	if finding.CheckID == "" || finding.Title == "" || finding.ApplicationID == "" || finding.EnvironmentID == "" || finding.AgentID == "" {
 		return fmt.Errorf("%w: baseline finding scope, check, and title are required", ErrInvalid)
@@ -216,7 +216,7 @@ func ValidateBaselineFinding(finding BaselineFinding) error {
 // NormalizeDependencyQuery validates the filters as the caller sent them, then
 // trims them and applies the default page. The contract's enums are case
 // sensitive and its length limits count what was sent, so checking after
-// normalizing would accept values the contract forbids. Both stores call it,
+// normalizing would accept values the contract forbids. The store calls it,
 // so every caller gets the same answer.
 func NormalizeDependencyQuery(query DependencyQuery) (DependencyQuery, error) {
 	var fields []FieldError

@@ -166,7 +166,7 @@ OHMYRASP_AUTO_MIGRATE=true OHMYRASP_API_ADDR=127.0.0.1:8080 \
 go run ./cmd/ohmyrasp-api
 ```
 
-- `OHMYRASP_POSTGRES_DSN`: required; holds control-plane state, RBAC, policies, settings, audit logs, and the event outbox.
+- `OHMYRASP_POSTGRES_DSN`: required; holds control-plane state, RBAC, policies, settings, audit logs, and security events (the record ClickHouse analytics is rebuilt from).
 - `OHMYRASP_CLICKHOUSE_DSN`: optional; enables ClickHouse event queries, detail tables, and overhead/latency analytics.
 - `OHMYRASP_VALKEY_ADDR`: optional for local experiments, recommended in production for session caching, agent policy caching, and API rate limiting.
 - `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`: required only on the first start, which initializes an empty database (admin and default application); a database that is already initialized starts without it.

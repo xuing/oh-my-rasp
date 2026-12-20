@@ -45,7 +45,7 @@ The Go backend (`cmd/ohmyrasp-api`) uses `net/http`, `chi`, structured `slog` JS
 - Policy set lifecycle (draft rules, validation, simulation, immutable version promotion, canary rollout, rollback) and agent registration, heartbeats, and policy pulls.
 - Ingestion and filtered queries for security events (plus soft-delete/restore/purge recycle bin), dependency inventory, baseline findings, and runtime overhead reports.
 - System and application-scoped settings, maintenance cleanup, and alert rule evaluation.
-- Background workers (`AlertDeliveryWorker` and `EventOutboxWorker`) and Prometheus exposition at `/metrics` (optionally protected by `OHMYRASP_METRICS_TOKEN`).
+- Background workers (`AlertDeliveryWorker` and `EventProjectionWorker`) and Prometheus exposition at `/metrics` (optionally protected by `OHMYRASP_METRICS_TOKEN`).
 
 See [API Reference](api-reference.md) for endpoints and runtime configuration.
 
@@ -88,7 +88,7 @@ The control plane splits durable state, analytics, and volatile cache across thr
 | Store | Image | Owns | Durability & Failure Behavior |
 |---|---|---|---|
 | **PostgreSQL** | `postgres` | Users, hashed sessions, applications and hashed secrets, environments, agents, policy sets and immutable promoted versions, dependency inventory, baseline findings, settings, alert rules/deliveries, audit logs, and `event_ingest_outbox`. | Authoritative system of record (`api/internal/storage/migrations/postgres/`). |
-| **ClickHouse** | `clickhouse/clickhouse-server` | Append-optimized security events, hook/performance/crash detail tables, dependency observations, and rule-overhead rollups (`api/internal/storage/migrations/clickhouse/`). | If ClickHouse is temporarily unreachable, the API writes incoming events to PostgreSQL `event_ingest_outbox` and `EventOutboxWorker` drains them when ClickHouse recovers. |
+| **ClickHouse** | `clickhouse/clickhouse-server` | A projection of security and performance events without their content, rebuilt from PostgreSQL a month at a time; dependency observations and rule-overhead rollups (`api/internal/storage/migrations/clickhouse/`). | Events are stored in PostgreSQL `event_ingest_outbox` only. While ClickHouse is unreachable the months they changed stay due, and `EventProjectionWorker` rebuilds them when it recovers (`ohmyrasp_event_projection_unprojected_months`). |
 | **Valkey** | `valkey/valkey` | Cached user sessions (`ohmyrasp:session:*`), atomic fixed-window rate-limit counters (`ohmyrasp:ratelimit:*`, default `600` req/`1m`), and distributed login throttle state (`ohmyrasp:login-throttle:*`). | Volatile cache only (`api/internal/storage/valkey/cache.go`). Rebuildable from PostgreSQL and live traffic. Agent policy documents are never cached: every pull is built from PostgreSQL in one snapshot, so a policy, assignment or setting change shows in the next pull. |
 
 ## RBAC and Audit Boundaries

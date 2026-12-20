@@ -45,7 +45,7 @@ Go 后端（`cmd/ohmyrasp-api`）基于 `net/http`、`chi`、结构化 `slog` JS
 - 策略集全生命周期（草稿规则、校验、模拟、不可变版本发布、灰度放量、回滚），以及 Agent 注册、心跳与策略拉取。
 - 安全事件（含软删除/恢复/彻底清理回收站）、依赖清单、基线风险项与运行时开销报告的摄入与筛选查询。
 - 系统级与应用级设置、维护清理与告警规则评估。
-- 后台工作协程（`AlertDeliveryWorker` 与 `EventOutboxWorker`）以及 `/metrics` 上的 Prometheus 指标暴露（可选用 `OHMYRASP_METRICS_TOKEN` 保护）。
+- 后台工作协程（`AlertDeliveryWorker` 与 `EventProjectionWorker`）以及 `/metrics` 上的 Prometheus 指标暴露（可选用 `OHMYRASP_METRICS_TOKEN` 保护）。
 
 接口详情与运行时配置见 [API Reference](api-reference.md)（英文）。
 
@@ -88,7 +88,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 | 存储 | 镜像 | 归属数据 | 持久性与故障行为 |
 |---|---|---|---|
 | **PostgreSQL** | `postgres` | 用户、哈希会话、应用与哈希密钥、环境、Agent、策略集与不可变发布版本、依赖清单、基线风险项、系统设置、告警规则/投递记录、审计日志与 `event_ingest_outbox`。 | 权威主库（`api/internal/storage/migrations/postgres/`）。 |
-| **ClickHouse** | `clickhouse/clickhouse-server` | 追加优化的安全事件、hook/性能/崩溃明细表、依赖观测记录以及规则开销汇总表（`api/internal/storage/migrations/clickhouse/`）。 | ClickHouse 暂时不可达时，API 会把传入事件写入 PostgreSQL 的 `event_ingest_outbox`，待 ClickHouse 恢复后由 `EventOutboxWorker` 异步排空补录。 |
+| **ClickHouse** | `clickhouse/clickhouse-server` | 安全事件与性能事件的投影（不含事件内容），按月从 PostgreSQL 重建；依赖观测记录以及规则开销汇总表（`api/internal/storage/migrations/clickhouse/`）。 | 事件只写入 PostgreSQL 的 `event_ingest_outbox`。ClickHouse 不可达期间，发生变化的月份保持待重建，恢复后由 `EventProjectionWorker` 重建（`ohmyrasp_event_projection_unprojected_months`）。 |
 | **Valkey** | `valkey/valkey` | 用户会话缓存（`ohmyrasp:session:*`）、原子固定窗口限流计数器（`ohmyrasp:ratelimit:*`，默认每 `1m` `600` 次请求）以及分布式登录节流状态（`ohmyrasp:login-throttle:*`）。 | 仅作易失缓存（`api/internal/storage/valkey/cache.go`）。可由 PostgreSQL 和实时流量重建。Agent 策略文档从不缓存：每次拉取都在同一个快照内由 PostgreSQL 构建，因此策略、分配或设置的变更会体现在下一次拉取中。 |
 
 ## RBAC 与审计边界

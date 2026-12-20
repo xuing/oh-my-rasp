@@ -2,470 +2,346 @@ package postgres
 
 import (
 	"context"
-	"errors"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	chstore "github.com/ohmyrasp/control-plane/internal/storage/clickhouse"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
-// However a purge and a delivery of the same event interleave, reads of
-// analytics never show the event once the purge has committed and its
-// retraction has run: a data row that lands later stays behind its tombstone.
-// No interleaving needs the delivery to finish in time.
-func TestPostgresPurgeHidesTheEventInAnalyticsInEveryInterleaving(t *testing.T) {
-	ctx := t.Context()
-	for _, scenario := range []struct {
+// openProjectionClickHouse creates a ClickHouse database of the test's own and
+// migrates it: a rebuild replaces whole months, which would reach the rows of
+// other tests in the database the DSN names.
+func openProjectionClickHouse(t *testing.T) *sql.DB {
+	t.Helper()
+	dsn := testenv.Require(t, testenv.ClickHouseDSN)
+	parsed, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("parse clickhouse dsn: %v", err)
+	}
+	admin, err := sql.Open("clickhouse", dsn)
+	if err != nil {
+		t.Fatalf("open clickhouse: %v", err)
+	}
+	t.Cleanup(func() { _ = admin.Close() })
+	name := fmt.Sprintf("projection_%d", time.Now().UnixNano())
+	if _, err := admin.ExecContext(t.Context(), `CREATE DATABASE `+name); err != nil {
+		t.Fatalf("create clickhouse database: %v", err)
+	}
+	t.Cleanup(func() { _, _ = admin.ExecContext(context.Background(), `DROP DATABASE IF EXISTS `+name) })
+	query := parsed.Query()
+	query.Set("database", name)
+	parsed.RawQuery = query.Encode()
+	db, err := sql.Open("clickhouse", parsed.String())
+	if err != nil {
+		t.Fatalf("open clickhouse database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := migrations.Apply(t.Context(), db, migrations.ClickHouse); err != nil {
+		t.Fatalf("apply clickhouse migrations: %v", err)
+	}
+	return db
+}
+
+// projectionEnv is a store whose analytics is a real ClickHouse database.
+type projectionEnv struct {
+	*eventReplicas
+	store *Store
+	ch    *sql.DB
+}
+
+func openProjectionEnv(t *testing.T) *projectionEnv {
+	t.Helper()
+	ch := openProjectionClickHouse(t)
+	r := openEventReplicas(t)
+	return &projectionEnv{eventReplicas: r, store: NewStore(r.plain.db, time.Now).WithEventAnalytics(chstore.NewAnalytics(ch, time.Now)), ch: ch}
+}
+
+// attack stores an attack that reported a detection latency.
+func (e *projectionEnv) attack(t *testing.T, latency int) string {
+	t.Helper()
+	event := e.fixture.event("attack")
+	event.Type, event.Attributes = "attack", map[string]any{"latency_us": latency}
+	stored, err := e.store.IngestEvent(e.fixture.asAgent(t, e.store), event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored.ID
+}
+
+func (e *projectionEnv) reconcile(t *testing.T) int {
+	t.Helper()
+	rebuilt, err := e.store.ReconcileEventProjection(t.Context())
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	return rebuilt
+}
+
+// samples is how many detection latency samples analytics counts for the
+// fixture's application.
+func (e *projectionEnv) samples(t *testing.T) int {
+	t.Helper()
+	report, err := e.store.Observability(t.Context(), control.ObservabilityQuery{Scope: tenancy.Only(e.fixture.app.ID), ApplicationID: e.fixture.app.ID})
+	if err != nil || !report.DetectionLatency.Available {
+		t.Fatalf("observability: %+v (%v)", report.DetectionLatency, err)
+	}
+	total := 0
+	for _, item := range report.DetectionLatency.Items {
+		total += item.Samples
+	}
+	return total
+}
+
+func unprojected(t *testing.T, store *Store) int {
+	t.Helper()
+	months, err := store.UnprojectedEventMonths(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return months
+}
+
+// A purge commits in Postgres alone; the purged event's counts leave
+// ClickHouse with the next reconcile, which rebuilds its month.
+func TestPostgresPurgedEventsCountsLeaveAnalyticsAfterAReconcile(t *testing.T) {
+	e := openProjectionEnv(t)
+	kept, purged := e.attack(t, 100), e.attack(t, 300)
+	if rebuilt := e.reconcile(t); rebuilt != 1 || e.samples(t) != 2 {
+		t.Fatalf("expected one month rebuilt with both samples, got %d months, %d samples", rebuilt, e.samples(t))
+	}
+	if _, err := e.store.DeleteEvents(e.admin.In(t.Context()), []string{purged}); err != nil {
+		t.Fatal(err)
+	}
+	if unprojected(t, e.store) != 0 {
+		t.Fatal("expected the recycle bin to change nothing analytics holds")
+	}
+	if ids, err := e.store.PurgeEvents(e.admin.In(t.Context()), []string{purged}); err != nil || len(ids) != 1 {
+		t.Fatalf("purge: %v (%v)", ids, err)
+	}
+	if unprojected(t, e.store) != 1 {
+		t.Fatal("expected the purge to leave its month unprojected")
+	}
+	if rebuilt := e.reconcile(t); rebuilt != 1 || e.samples(t) != 1 || unprojected(t, e.store) != 0 {
+		t.Fatalf("expected the purged event's sample gone after the reconcile, got %d samples", e.samples(t))
+	}
+	if _, err := e.store.GetEvent(e.admin.In(t.Context()), kept); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every write that changes what analytics reads leaves its month unprojected:
+// an ingest, a batch, a purge and a cleanup.
+func TestPostgresEveryEventWriteLeavesItsMonthUnprojected(t *testing.T) {
+	r := openEventReplicas(t)
+	store := r.withAnalytics()
+	settle := func() {
+		t.Helper()
+		if _, err := store.ReconcileEventProjection(t.Context()); err != nil || unprojected(t, store) != 0 {
+			t.Fatalf("reconcile: %v", err)
+		}
+	}
+	old := control.MustEventTime(time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC))
+	batch := r.fixture.event("batched")
+	batch.ID, batch.OccurredAt = "client-1", old
+	for _, write := range []struct {
 		name string
-		run  func(t *testing.T, r *eventReplicas, id string)
+		run  func() error
 	}{
-		{"the purge and its retraction finish before a claimed delivery sends", func(t *testing.T, r *eventReplicas, id string) {
-			worker := r.withAnalytics()
-			claimed, err := worker.claimEventOutbox(ctx, "worker-a:claim", 10, time.Minute)
-			if err != nil || len(claimed) != 1 {
-				t.Fatalf("claim: %v (%v)", claimed, err)
-			}
-			r.purge(t, id)
-			if len(r.retractions(t)) != 0 {
-				t.Fatalf("expected the purge's retraction to have run, left %+v", r.retractions(t))
-			}
-			if sent, err := worker.deliverClaimed(ctx, "worker-a:claim", claimed); err != nil || sent != 1 {
-				t.Fatalf("expected the late delivery to land, sent %d (%v)", sent, err)
-			}
-			if r.analytics.dataRows(id) != 1 {
-				t.Fatalf("expected the late data row stored behind its tombstone, got %d rows", r.analytics.dataRows(id))
-			}
+		{"ingest", func() error {
+			_, err := store.IngestEvent(r.fixture.asAgent(t, store), r.fixture.event("single"))
+			return err
 		}},
-		{"the purge finishes while the insert is in flight", func(t *testing.T, r *eventReplicas, id string) {
-			inserting, release := make(chan struct{}), make(chan struct{})
-			r.analytics.set(func(a *analyticsStore) { a.beforeProject = func(context.Context) { close(inserting); <-release } })
-			drained := inBackground(func() error {
-				_, err := r.withAnalytics().DrainEventOutboxWithLease(ctx, "worker-a", 10, time.Minute)
-				return err
-			})
-			<-inserting
-			r.analytics.set(func(a *analyticsStore) { a.beforeProject = nil })
-			r.purge(t, id)
-			if len(r.retractions(t)) != 0 {
-				t.Fatalf("expected the retraction to end while the insert is held, left %+v", r.retractions(t))
-			}
-			close(release)
-			if err := drained.wait(t); err != nil {
-				t.Fatal(err)
-			}
+		{"batch", func() error {
+			_, err := store.IngestEventsBatch(r.fixture.asAgent(t, store), []control.SecurityEvent{batch})
+			return err
 		}},
-		{"the purge lands after the insert, before its settlement", func(t *testing.T, r *eventReplicas, id string) {
-			landed, release := make(chan struct{}), make(chan struct{})
-			r.analytics.set(func(a *analyticsStore) { a.afterProject = func() { close(landed); <-release } })
-			drained := inBackground(func() error {
-				_, err := r.withAnalytics().DrainEventOutboxWithLease(ctx, "worker-a", 10, time.Minute)
-				return err
-			})
-			<-landed
-			r.analytics.set(func(a *analyticsStore) { a.afterProject = nil })
-			r.purge(t, id)
-			close(release)
-			if err := drained.wait(t); err != nil {
-				t.Fatal(err)
-			}
+		{"purge", func() error {
+			ids := r.recycled(t, 1)
+			_, err := store.PurgeEvents(r.admin.In(t.Context()), ids)
+			return err
 		}},
-		{"the purge lands after a settled delivery", func(t *testing.T, r *eventReplicas, id string) {
-			if drained, err := r.withAnalytics().DrainEventOutboxWithLease(ctx, "worker-a", 10, time.Minute); err != nil || drained != 1 {
-				t.Fatalf("drain: %d (%v)", drained, err)
-			}
-			r.purge(t, id)
-			if r.analytics.dataRows(id) != 0 {
-				t.Fatal("expected the retraction to remove the delivered row at once")
-			}
-		}},
-		{"the delivering worker is lost after its insert and the purge runs on a replica without analytics", func(t *testing.T, r *eventReplicas, id string) {
-			r.analytics.set(func(a *analyticsStore) { a.loseAcknowledgement = true })
-			if _, err := r.withAnalytics().DrainEventOutboxWithLease(ctx, "worker-a", 10, time.Minute); !errors.Is(err, errAcknowledgementLost) {
-				t.Fatalf("expected the delivery to miss its acknowledgement, got %v", err)
-			}
-			r.analytics.set(func(a *analyticsStore) { a.loseAcknowledgement = false })
-			if changed, err := r.withoutAnalytics().PurgeEvents(r.admin.In(ctx), []string{id}); err != nil || len(changed) != 1 {
-				t.Fatalf("purge: %v (%v)", changed, err)
-			}
-			if !r.analytics.has(id) || len(r.retractions(t)) != 1 {
-				t.Fatal("expected the retraction to wait for a replica with analytics")
-			}
+		{"cleanup", func() error {
+			_, err := store.MaintenanceCleanup(r.admin.In(t.Context()), control.MaintenanceCleanupRequest{
+				Before: old.Time().Add(time.Hour), ApplicationID: r.fixture.app.ID, IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"})
+			return err
 		}},
 	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			r := openEventReplicas(t)
-			id := r.recycled(t, 1)[0]
-			scenario.run(t, r, id)
-			r.finishRetractions(t)
-			if r.analytics.has(id) {
-				t.Fatalf("expected reads of analytics to show nothing of the purged event, got generations %v", r.analytics.liveGenerations(id))
-			}
-			assertTombstones(t, r.plain.db, []string{id})
-			if backlog, err := r.plain.EventAnalyticsBacklog(ctx); err != nil || backlog.Unprojected != 0 {
-				t.Fatalf("expected nothing left to project, got %d (%v)", backlog.Unprojected, err)
-			}
-		})
-	}
-}
-
-// A worker whose insert landed but whose acknowledgement was lost keeps its
-// claim; once the lease runs out another replica projects the event again and
-// settles it. Analytics then holds two physical rows of the generation, which
-// reads count once.
-func TestPostgresRedeliveryAfterALostAcknowledgementCountsOnce(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	id := r.fixture.ingest(t, r.plain, "delivered twice")
-	r.analytics.set(func(a *analyticsStore) { a.loseAcknowledgement = true })
-	if _, err := r.withAnalytics().DrainEventOutboxWithLease(ctx, "replica-a", 10, time.Minute); !errors.Is(err, errAcknowledgementLost) {
-		t.Fatalf("expected the first delivery to lose its acknowledgement, got %v", err)
-	}
-	r.analytics.set(func(a *analyticsStore) { a.loseAcknowledgement = false })
-	if drained, err := r.withAnalytics().DrainEventOutboxWithLease(ctx, "replica-b", 10, time.Minute); err != nil || drained != 0 {
-		t.Fatalf("expected the claim to keep the event from another replica until its lease ends, drained %d (%v)", drained, err)
-	}
-	r.advance(t, time.Hour)
-	if drained, err := r.withAnalytics().DrainEventOutboxWithLease(ctx, "replica-b", 10, time.Minute); err != nil || drained != 1 {
-		t.Fatalf("expected replica b to redeliver, drained %d (%v)", drained, err)
-	}
-	if rows := r.analytics.dataRows(id); rows != 2 {
-		t.Fatalf("expected two physical rows of the redelivered generation, got %d", rows)
-	}
-	if live := r.analytics.liveGenerations(id); !slices.Equal(live, []int64{r.generation(t, id)}) {
-		t.Fatalf("expected reads to see the event once, got generations %v", live)
-	}
-	if backlog, err := r.plain.EventAnalyticsBacklog(ctx); err != nil || backlog.Unprojected != 0 {
-		t.Fatalf("expected the event settled, %d pending (%v)", backlog.Unprojected, err)
-	}
-}
-
-// A retraction names a generation. A worker that claimed a retraction and
-// stalled before running it, while another replica took it over and ended it,
-// maintenance removed the tombstone and the agent replayed the event's id,
-// retracts only the old generation when it resumes: the replayed event stays
-// in analytics.
-func TestPostgresStaleRetractionCannotReachAReplayedEvent(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	event := r.fixture.event("replayed")
-	event.ID = "client-" + control.NewID("t")
-	ingest := func() {
-		if result, err := r.withAnalytics().IngestEventsBatch(r.fixture.asAgent(t, r.plain), []control.SecurityEvent{event}); err != nil || result.Accepted != 1 {
-			t.Fatalf("ingest: %+v (%v)", result, err)
+		settle()
+		if err := write.run(); err != nil {
+			t.Fatalf("%s: %v", write.name, err)
+		}
+		if unprojected(t, store) != 1 {
+			t.Fatalf("%s: expected its month unprojected", write.name)
 		}
 	}
-	ingest()
-	id := control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
-	first := r.generation(t, id)
-	if _, err := r.plain.DeleteEvents(r.admin.In(ctx), []string{id}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.withoutAnalytics().PurgeEvents(r.admin.In(ctx), []string{id}); err != nil {
-		t.Fatal(err)
-	}
-
-	staleWorker := r.withAnalytics()
-	stale, err := staleWorker.claimEventRetractions(ctx, "worker:"+control.NewID("claim"), 10, time.Minute)
-	if err != nil || len(stale.retractions) != 1 || stale.retractions[0].Generation != first {
-		t.Fatalf("expected the stale worker to claim generation %d, got %+v (%v)", first, stale.retractions, err)
-	}
-	r.advance(t, time.Hour)
-	if finished, err := r.withAnalytics().ProcessEventRetractions(ctx, "worker", 10, time.Minute); err != nil || finished != 1 {
-		t.Fatalf("expected the takeover to end the retraction, ended %d (%v)", finished, err)
-	}
-	request := control.MaintenanceCleanupRequest{Before: time.Now().Add(time.Hour), IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"}
-	if _, err := r.plain.MaintenanceCleanup(r.admin.In(ctx), request); err != nil {
-		t.Fatal(err)
-	}
-	if r.eventExists(t, id) {
-		t.Fatal("expected maintenance to remove the tombstone once nothing is owed")
-	}
-	ingest()
-	replayed := r.generation(t, id)
-	if replayed == first {
-		t.Fatal("expected the replay to be a new generation")
-	}
-	if finished, err := staleWorker.runEventRetractions(ctx, stale); err != nil || finished != 0 {
-		t.Fatalf("expected the resumed stale worker to end nothing, ended %d (%v)", finished, err)
-	}
-	if live := r.analytics.liveGenerations(id); !slices.Equal(live, []int64{replayed}) {
-		t.Fatalf("expected the replayed generation %d alone in analytics, got %v", replayed, live)
+	settle()
+	// The batch's March event was cleaned up and the recycled one purged:
+	// the single ingest is all that is left.
+	if held := r.analytics.count(r.fixture.app.ID); held != 1 {
+		t.Fatalf("expected analytics to hold the one event left, got %d", held)
 	}
 }
 
-// A run whose lease ran out cannot end, release or reschedule retractions a
-// newer attempt holds, even one by the same worker id: the newer attempt's
-// claim stays until it settles them itself.
-func TestPostgresRetractionTakeoverKeepsTheNewerAttemptsClaim(t *testing.T) {
-	ctx := t.Context()
-	for _, outcome := range []struct {
-		name     string
-		oldFails bool
-	}{{"the old attempt succeeds late", false}, {"the old attempt fails late", true}} {
-		t.Run(outcome.name, func(t *testing.T) {
-			r := openEventReplicas(t)
-			id := r.deliveredRecycled(t, 1)[0]
-			if _, err := r.withoutAnalytics().PurgeEvents(r.admin.In(ctx), []string{id}); err != nil {
-				t.Fatal(err)
-			}
-			oldReached, oldRelease := r.analytics.holdNextRetraction()
-			old := inBackground(func() error {
-				finished, err := r.withAnalytics().ProcessEventRetractions(ctx, "worker", 10, time.Minute)
-				if finished != 0 {
-					t.Errorf("expected the old attempt to end nothing, ended %d", finished)
-				}
-				return err
-			})
-			<-oldReached
-			r.advance(t, time.Hour)
-			newReached, newRelease := r.analytics.holdNextRetraction()
-			newer := inBackground(func() error {
-				finished, err := r.withAnalytics().ProcessEventRetractions(ctx, "worker", 10, time.Minute)
-				if finished != 1 {
-					t.Errorf("expected the newer attempt to end the retraction, ended %d", finished)
-				}
-				return err
-			})
-			<-newReached
-			held := r.retractions(t)
-			if len(held) != 1 || !held[0].claimedBy.Valid {
-				t.Fatalf("expected the newer attempt to hold the retraction, got %+v", held)
-			}
-			if outcome.oldFails {
-				r.analytics.set(func(a *analyticsStore) { a.retractErr = errAnalyticsDown })
-			}
-			close(oldRelease)
-			err := old.wait(t)
-			if outcome.oldFails != (err != nil) {
-				t.Fatalf("expected the old attempt to report only its own failure, got %v", err)
-			}
-			if after := r.retractions(t); len(after) != 1 || after[0] != held[0] {
-				t.Fatalf("expected the newer attempt's claim untouched, had %+v, now %+v", held, after)
-			}
-			r.analytics.set(func(a *analyticsStore) { a.retractErr = nil })
-			close(newRelease)
-			if err := newer.wait(t); err != nil {
-				t.Fatal(err)
-			}
-			if pending := r.retractions(t); len(pending) != 0 || r.analytics.has(id) {
-				t.Fatalf("expected the newer attempt to finish, left %+v", pending)
-			}
-		})
-	}
-}
-
-// An event whose delivery reached analytics without leaving a marker (its
-// acknowledgement was lost and its claim cleared, as replicas before the
-// projection did) is retracted all the same: a purge retracts every purged
-// generation, whatever the delivery markers say.
-func TestPostgresPurgeRetractsAnEventWithoutDeliveryMarkers(t *testing.T) {
-	ctx := t.Context()
+// A write committed while a month is rebuilt is not in the snapshot the
+// rebuild read, so the month stays unprojected, and the next reconcile
+// brings it in.
+func TestPostgresAWriteDuringARebuildLeavesTheMonthUnprojected(t *testing.T) {
 	r := openEventReplicas(t)
-	id := r.recycled(t, 1)[0]
-	if err := r.analytics.ProjectEvents(ctx, []control.ProjectedEvent{{Generation: r.generation(t, id), SecurityEvent: control.SecurityEvent{ID: id, Message: "landed unseen"}}}); err != nil {
-		t.Fatal(err)
+	store := r.withAnalytics()
+	r.fixture.ingest(t, store, "before")
+	var once sync.Once
+	r.analytics.during = func(control.EventMonth) {
+		once.Do(func() { r.fixture.ingest(t, r.plain, "during") })
 	}
-	var markers bool
-	if err := r.plain.db.QueryRowContext(ctx, `SELECT claimed_by IS NOT NULL OR projected_at IS NOT NULL OR delivered_to_clickhouse_at IS NOT NULL FROM event_ingest_outbox WHERE id = $1`, id).Scan(&markers); err != nil || markers {
-		t.Fatalf("expected an event without delivery markers, got markers=%v (%v)", markers, err)
+	if rebuilt, err := store.ReconcileEventProjection(t.Context()); err != nil || rebuilt != 1 {
+		t.Fatalf("reconcile: %d (%v)", rebuilt, err)
 	}
-	r.purge(t, id)
-	if r.analytics.has(id) {
-		t.Fatal("expected the purge to retract the unmarked delivery")
+	if held := r.analytics.count(r.fixture.app.ID); held != 1 || unprojected(t, store) != 1 {
+		t.Fatalf("expected the rebuild to hold the event before it and leave the month unprojected, got %d events", held)
 	}
-	assertTombstones(t, r.plain.db, []string{id})
+	if rebuilt, err := store.ReconcileEventProjection(t.Context()); err != nil || rebuilt != 1 {
+		t.Fatalf("reconcile: %d (%v)", rebuilt, err)
+	}
+	if held := r.analytics.count(r.fixture.app.ID); held != 2 || unprojected(t, store) != 0 {
+		t.Fatalf("expected both events once the month is rebuilt again, got %d", held)
+	}
 }
 
-// Only a replica with analytics claims or ends retractions; one without leaves
-// them pending, also across a restart, while the purge's other effects (the
-// event hidden, its payload cleared) apply at once.
-func TestPostgresReplicaWithoutAnalyticsLeavesRetractionsPending(t *testing.T) {
-	ctx := t.Context()
+// One replica reconciles at a time: while another holds the projection's
+// lock, a reconcile rebuilds nothing and leaves the months to it.
+func TestPostgresOneReplicaReconcilesAtATime(t *testing.T) {
 	r := openEventReplicas(t)
-	ids := r.deliveredRecycled(t, 2)
-	plain := r.withoutAnalytics()
-	if changed, err := plain.PurgeEvents(r.admin.In(ctx), ids); err != nil || len(changed) != 2 {
-		t.Fatalf("purge: %v (%v)", changed, err)
+	store := r.withAnalytics()
+	r.fixture.ingest(t, store, "waiting")
+	holder := beginEventLockHolder(t, store.db)
+	if _, err := holder.tx.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock($1, hashtext(current_schema()))`, eventProjectionLockClass); err != nil {
+		t.Fatal(err)
 	}
-	assertTombstones(t, r.plain.db, ids)
-	pending := r.retractions(t)
-	if len(pending) != 2 || pending[0].claimedBy.Valid || pending[1].claimedBy.Valid {
-		t.Fatalf("expected two unclaimed retractions, got %+v", pending)
+	if rebuilt, err := store.ReconcileEventProjection(t.Context()); err != nil || rebuilt != 0 || len(r.analytics.replaced) != 0 {
+		t.Fatalf("expected nothing rebuilt while another replica reconciles, got %d (%v)", rebuilt, err)
 	}
-	r.advance(t, time.Hour)
-	if finished, err := r.withoutAnalytics().ProcessEventRetractions(ctx, "restarted-without-analytics", 10, time.Minute); err != nil || finished != 0 {
-		t.Fatalf("expected a replica without analytics to leave them, finished %d (%v)", finished, err)
+	if err := holder.tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
-	if r.analytics.retractionCount() != 0 || len(r.retractions(t)) != 2 {
-		t.Fatal("expected the retractions untouched")
+	if rebuilt, err := store.ReconcileEventProjection(t.Context()); err != nil || rebuilt != 1 {
+		t.Fatalf("expected the month rebuilt once the lock is free, got %d (%v)", rebuilt, err)
 	}
-	r.finishRetractions(t)
-	for _, id := range ids {
-		if r.analytics.has(id) {
-			t.Fatalf("expected %s retracted by a replica with analytics", id)
+}
+
+// The runbook's procedure after an inconsistent restore is two SQL files;
+// this runs exactly those against real PostgreSQL and ClickHouse. Whatever
+// ClickHouse held (here a month PostgreSQL never had, and a month it holds
+// differently), the procedure and one reconcile leave analytics holding
+// exactly the unpurged events.
+const restoreProcedureDir = "../../../../deploy/restore/"
+
+func TestPostgresRestoreProcedureRebuildsTheProjection(t *testing.T) {
+	e := openProjectionEnv(t)
+	e.attack(t, 100)
+	purged := e.attack(t, 200)
+	e.reconcile(t)
+	if _, err := e.store.DeleteEvents(e.admin.In(t.Context()), []string{purged}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.PurgeEvents(e.admin.In(t.Context()), []string{purged}); err != nil {
+		t.Fatal(err)
+	}
+	e.reconcile(t)
+	// A ClickHouse snapshot from before the purge, and from a month
+	// PostgreSQL does not have.
+	stale := chstore.NewAnalytics(e.ch, time.Now)
+	now := control.MustEventTime(time.Now().UTC().Truncate(time.Microsecond))
+	ghost := control.ProjectedEvent{Type: "attack", ApplicationID: e.fixture.app.ID, OccurredAt: now}
+	latency := uint64(200)
+	ghost.LatencyMicros = &latency
+	twin := ghost
+	twin.OccurredAt = control.MustEventTime(now.Time().AddDate(-2, 0, 0))
+	for _, event := range []control.ProjectedEvent{ghost, twin} {
+		if err := stale.ReplaceEventMonth(t.Context(), event.OccurredAt.Month(), func(yield func(control.ProjectedEvent, error) bool) { yield(event, nil) }); err != nil {
+			t.Fatal(err)
 		}
 	}
-}
-
-// A failed retraction is retried with a delay that grows with each attempt and
-// counts from the failure, across restarts and replicas that share only the
-// database's clock, until analytics acknowledges it.
-func TestPostgresRetractionRetriesUntilAcknowledged(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	id := r.deliveredRecycled(t, 1)[0]
-	r.analytics.set(func(a *analyticsStore) { a.retractErr = errAnalyticsDown })
-	reached, release := r.analytics.holdNextRetraction()
-	purging := inBackground(func() error {
-		_, err := r.withAnalytics().PurgeEvents(r.admin.In(ctx), []string{id})
-		return err
-	})
-	<-reached
-	failedAt := r.databaseNow(t)
-	close(release)
-	if err := purging.wait(t); err != nil {
-		t.Fatalf("expected the purge to commit while analytics is down: %v", err)
+	if e.samples(t) != 2 {
+		t.Fatalf("expected the restored ClickHouse to disagree with PostgreSQL, got %d samples", e.samples(t))
 	}
-	pending := r.retractions(t)
-	if len(pending) != 1 || pending[0].attempts != 1 || pending[0].claimedBy.Valid || pending[0].dueAt.Before(failedAt.Add(analyticsRetryStep)) {
-		t.Fatalf("expected a released retraction due %s after the failure at %s, got %+v", analyticsRetryStep, failedAt, pending)
-	}
-	if finished, err := r.withAnalytics().ProcessEventRetractions(ctx, "second", 10, time.Minute); err != nil || finished != 0 {
-		t.Fatalf("expected the retry to wait, finished %d (%v)", finished, err)
-	}
-	r.advance(t, analyticsRetryStep)
-	if _, err := r.withAnalytics().ProcessEventRetractions(ctx, "second", 10, time.Minute); !errors.Is(err, errAnalyticsDown) {
-		t.Fatalf("expected the second attempt to fail, got %v", err)
-	}
-	if pending := r.retractions(t); len(pending) != 1 || pending[0].attempts != 2 || !pending[0].dueAt.After(r.databaseNow(t).Add(analyticsRetryStep)) {
-		t.Fatalf("expected the delay to grow to two steps, got %+v", pending)
-	}
-	r.analytics.set(func(a *analyticsStore) { a.retractErr = nil })
-	r.advance(t, time.Hour)
-	if finished, err := r.withAnalytics().ProcessEventRetractions(ctx, "third", 10, time.Minute); err != nil || finished != 1 {
-		t.Fatalf("expected a third replica to end it, finished %d (%v)", finished, err)
-	}
-	if r.analytics.has(id) {
-		t.Fatal("expected the event retracted")
-	}
-}
-
-// A drain holds no Postgres transaction open while analytics answers, so a
-// slow analytics server never holds Postgres locks.
-func TestPostgresDrainHoldsNoTransactionDuringTheAnalyticsWrite(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	r.fixture.ingest(t, r.plain, "to drain")
-	worker := r.named(t, "drainer", true)
-	var openTransactions = -1
-	r.analytics.set(func(a *analyticsStore) {
-		a.beforeProject = func(context.Context) {
-			if err := r.plain.db.QueryRowContext(ctx, `
-				SELECT count(*) FROM pg_stat_activity WHERE application_name = 'drainer' AND state LIKE 'idle in transaction%'
-			`).Scan(&openTransactions); err != nil {
-				t.Error(err)
+	for _, file := range []struct {
+		name string
+		db   *sql.DB
+	}{{"rebuild-event-projection.clickhouse.sql", e.ch}, {"rebuild-event-projection.postgres.sql", e.plain.db}} {
+		for _, statement := range procedureStatements(t, file.name) {
+			if _, err := file.db.ExecContext(t.Context(), statement); err != nil {
+				t.Fatalf("%s: %v", file.name, err)
 			}
 		}
-	})
-	if drained, err := worker.DrainEventOutboxWithLease(ctx, "drainer", 10, time.Minute); err != nil || drained != 1 {
-		t.Fatalf("drain: %d (%v)", drained, err)
 	}
-	if openTransactions != 0 {
-		t.Fatalf("expected no open transaction of the drainer during the analytics write, saw %d", openTransactions)
+	if rebuilt := e.reconcile(t); rebuilt != 1 || e.samples(t) != 1 || unprojected(t, e.store) != 0 {
+		t.Fatalf("expected analytics to hold exactly the one unpurged sample, got %d samples", e.samples(t))
 	}
 }
 
-// An ingest delivers what it stored under a claim of its own. When analytics
-// fails, the send was attempted and the event keeps that claim and its lease
-// in Postgres, so neither the outbox worker nor another replica retries it
-// before the lease ends; once it has, the worker delivers it.
-func TestPostgresFailedInlineDeliveryKeepsItsClaimUntilTheLeaseEnds(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	r.analytics.set(func(a *analyticsStore) { a.projectErr = errAnalyticsDown })
-	id := r.fixture.ingest(t, r.withAnalytics(), "inline failure")
-	if r.analytics.projectionCount() != 1 {
-		t.Fatalf("expected the ingest to attempt the delivery once, attempted %d", r.analytics.projectionCount())
-	}
-	var claimed bool
-	var leaseLeft float64
-	if err := r.plain.db.QueryRowContext(ctx, `
-		SELECT claimed_by LIKE 'inline_%', EXTRACT(EPOCH FROM lease_until - clock_timestamp()) FROM event_ingest_outbox WHERE id = $1 AND projected_at IS NULL
-	`, id).Scan(&claimed, &leaseLeft); err != nil {
-		t.Fatal(err)
-	}
-	if !claimed || leaseLeft <= 0 || leaseLeft > inlineDeliveryLease.Seconds() {
-		t.Fatalf("expected the inline claim kept with up to %s left, claimed=%v left=%.1fs", inlineDeliveryLease, claimed, leaseLeft)
-	}
-	r.analytics.set(func(a *analyticsStore) { a.projectErr = nil })
-	if drained, err := r.withAnalytics().DrainEventOutboxWithLease(ctx, "worker", 10, time.Minute); err != nil || drained != 0 {
-		t.Fatalf("expected the claimed event left alone, drained %d (%v)", drained, err)
-	}
-	r.advance(t, inlineDeliveryLease)
-	if drained, err := r.withAnalytics().DrainEventOutboxWithLease(ctx, "worker", 10, time.Minute); err != nil || drained != 1 || !r.analytics.has(id) {
-		t.Fatalf("expected the worker to deliver it once the lease ended, drained %d (%v)", drained, err)
-	}
-}
-
-// Completing a delivery settles only the events the claim still owns and says
-// when another attempt holds some of them.
-func TestPostgresDeliveryCompletionSettlesOnlyWhatTheClaimOwns(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	mine, theirs := r.fixture.ingest(t, r.plain, "mine"), r.fixture.ingest(t, r.plain, "theirs")
-	if _, err := r.plain.db.ExecContext(ctx, `
-		UPDATE event_ingest_outbox SET claimed_by = CASE WHEN id = $1 THEN 'mine' ELSE 'theirs' END, lease_until = clock_timestamp() + interval '1 minute'
-		WHERE id = ANY($2::text[])`, mine, []string{mine, theirs}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.plain.CompleteEventOutboxDelivery(ctx, "mine", []string{mine, theirs}); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("expected ErrLeaseLost, got %v", err)
-	}
-	var settled []string
-	rows, err := r.plain.db.QueryContext(ctx, `SELECT id FROM event_ingest_outbox WHERE id = ANY($1::text[]) AND projected_at IS NOT NULL`, []string{mine, theirs})
+// The ClickHouse file empties exactly the tables of the projection: a table
+// added to the projection without being added to it would keep rows from
+// before a restore.
+func TestPostgresRestoreProcedureNamesEveryProjectedTable(t *testing.T) {
+	ch := openProjectionClickHouse(t)
+	rows, err := ch.QueryContext(t.Context(), `SELECT table FROM system.columns WHERE database = currentDatabase() AND name = 'month' ORDER BY table`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
+	var projected []string
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var table string
+		if err := rows.Scan(&table); err != nil {
 			t.Fatal(err)
 		}
-		settled = append(settled, id)
+		projected = append(projected, table)
 	}
-	if !slices.Equal(settled, []string{mine}) {
-		t.Fatalf("expected only the owned event settled, got %v", settled)
+	var truncated []string
+	for _, statement := range procedureStatements(t, "rebuild-event-projection.clickhouse.sql") {
+		fields := strings.Fields(statement)
+		if len(fields) != 3 || !strings.EqualFold(fields[0]+" "+fields[1], "TRUNCATE TABLE") {
+			t.Fatalf("expected the file to hold only TRUNCATE TABLE statements, found %q", statement)
+		}
+		truncated = append(truncated, fields[2])
+	}
+	slices.Sort(truncated)
+	if !slices.Equal(projected, truncated) {
+		t.Fatalf("projected tables %v, tables the procedure empties %v", projected, truncated)
 	}
 }
 
-// Maintenance cleanup keeps a tombstone whose retraction is still owed, so the
-// event's id cannot be accepted again while the retraction may still run; it
-// removes the tombstone once the retraction has ended.
-func TestPostgresCleanupKeepsTombstonesWithARetractionOwed(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	ids := r.recycled(t, 2)
-	owed, free := ids[0], ids[1]
-	if _, err := r.withoutAnalytics().PurgeEvents(r.admin.In(ctx), []string{owed}); err != nil {
-		t.Fatal(err)
+// procedureStatements splits a procedure file into its statements: the
+// clients the runbook uses read the same file, with -- comments, as a script.
+func procedureStatements(t *testing.T, name string) []string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(restoreProcedureDir, name))
+	if err != nil {
+		t.Fatalf("read the runbook's %s: %v", name, err)
 	}
-	if _, err := r.withAnalytics().PurgeEvents(r.admin.In(ctx), []string{free}); err != nil {
-		t.Fatal(err)
+	var kept []string
+	for _, line := range strings.Split(string(body), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "--") {
+			kept = append(kept, line)
+		}
 	}
-	request := control.MaintenanceCleanupRequest{Before: time.Now().Add(time.Hour), IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"}
-	if _, err := r.plain.MaintenanceCleanup(r.admin.In(ctx), request); err != nil {
-		t.Fatalf("cleanup: %v", err)
+	var out []string
+	for _, statement := range strings.Split(strings.Join(kept, "\n"), ";") {
+		if strings.TrimSpace(statement) != "" {
+			out = append(out, statement)
+		}
 	}
-	if !r.eventExists(t, owed) || r.eventExists(t, free) {
-		t.Fatalf("expected only the tombstone with a retraction owed to stay: owed kept=%v free kept=%v", r.eventExists(t, owed), r.eventExists(t, free))
-	}
-	r.finishRetractions(t)
-	if _, err := r.plain.MaintenanceCleanup(r.admin.In(ctx), request); err != nil {
-		t.Fatal(err)
-	}
-	if r.eventExists(t, owed) {
-		t.Fatal("expected the tombstone to go once its retraction ended")
-	}
+	return out
 }

@@ -205,7 +205,7 @@ helm -n ohmyrasp rollback ohmyrasp-control <revision> --wait
 Watch these signals for 30 minutes after an upgrade or downgrade:
 
 - API error rate and `/metrics` (`ohmyrasp_api_up`, `ohmyrasp_metrics_scrape_error`).
-- PostgreSQL and ClickHouse connection errors and `ohmyrasp_event_outbox_undelivered`.
+- PostgreSQL and ClickHouse connection errors and `ohmyrasp_event_projection_unprojected_months`.
 - Migration initContainer logs (`kubectl -n ohmyrasp logs deploy/ohmyrasp-api -c migrate`).
 - Login success and audit-log entries.
 - Agent heartbeat freshness and policy-pull latency (`ohmyrasp_policy_pull_latency_seconds`).

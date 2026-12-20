@@ -105,32 +105,6 @@ func TestPostgresBatchIngestsSharingNewEventsDoNotDeadlock(t *testing.T) {
 	}
 }
 
-// A batch reports and delivers the events it stored in the order the agent
-// sent them, whatever order it inserted them in.
-func TestPostgresBatchIngestDeliversInRequestOrder(t *testing.T) {
-	r := openEventReplicas(t)
-	var batch []control.SecurityEvent
-	for i := range 6 {
-		e := r.fixture.event("ordered")
-		e.ID = "client-" + control.NewID("t") + "-" + string(rune('a'+i))
-		batch = append(batch, e)
-	}
-	batch = append(batch, batch[2])
-	if result, err := r.withAnalytics().IngestEventsBatch(r.fixture.asAgent(t, r.plain), batch); err != nil || result.Accepted != 6 || result.Deduplicated != 1 {
-		t.Fatalf("ingest: %+v (%v)", result, err)
-	}
-	var want, got []string
-	for _, e := range batch[:6] {
-		want = append(want, control.ScopedBatchEventID(e.ApplicationID, e.EnvironmentID, e.AgentID, e.ID))
-	}
-	for _, row := range r.analytics.visible() {
-		got = append(got, row.id)
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("expected delivery in request order %v, got %v", want, got)
-	}
-}
-
 // A batch stores each event once, under an id scoped to the agent that
 // reported it: an id repeated within the batch is a duplicate, the same client
 // id from another agent is not. Each event stored fires the rules it matches
@@ -153,7 +127,7 @@ func TestPostgresBatchStoresEachAgentsEventOnceAndFiresOnce(t *testing.T) {
 		return e
 	}
 	audited := countRows(t, store, `SELECT count(*) FROM audit_logs`)
-	result, err := r.withAnalytics().IngestEventsBatch(r.fixture.asAgent(t, store), []control.SecurityEvent{
+	result, err := store.IngestEventsBatch(r.fixture.asAgent(t, store), []control.SecurityEvent{
 		event(r.fixture.agent.ID, "first"), event(r.fixture.agent.ID, "repeated"), event(other.ID, "other agent"),
 	})
 	if err != nil || result.Accepted != 2 || result.Deduplicated != 1 {
@@ -169,12 +143,11 @@ func TestPostgresBatchStoresEachAgentsEventOnceAndFiresOnce(t *testing.T) {
 			t.Fatalf("expected %s to hold %q, got %q", id, want, message)
 		}
 	}
-	var delivered []string
-	for _, row := range r.analytics.visible() {
-		delivered = append(delivered, row.id)
+	if _, err := r.withAnalytics().ReconcileEventProjection(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if slices.Sort(delivered); !slices.Equal(delivered, slices.Sorted(slices.Values([]string{first, second}))) {
-		t.Fatalf("expected both stored events delivered to analytics, got %v", delivered)
+	if reporters := r.analytics.agents(r.fixture.app.ID); !slices.Equal(reporters, slices.Sorted(slices.Values([]string{r.fixture.agent.ID, other.ID}))) {
+		t.Fatalf("expected analytics to hold one event of each agent, got %v", reporters)
 	}
 	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 2 {
 		t.Fatalf("expected one alert per stored event, got %d", len(got))

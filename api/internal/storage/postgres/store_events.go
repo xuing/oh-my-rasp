@@ -15,6 +15,55 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
+// insertEventsSQL inserts the events eventColumns holds ($1 to $14), in id
+// order, ingested at $15, and returns the id of each row it stored.
+const insertEventsSQL = `
+	INSERT INTO event_ingest_outbox (
+		id, type, application_id, environment_id, agent_id, policy_id, policy_version,
+		hook, algorithm, severity, reported_severity, message, attributes, occurred_at, ingested_at
+	)
+	SELECT r.id, r.type, r.application_id, r.environment_id, r.agent_id, NULLIF(r.policy_id, ''), r.policy_version,
+		r.hook, r.algorithm, r.severity, r.reported_severity, r.message, r.attributes::jsonb, r.occurred_at, $15
+	FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::integer[],
+		$8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::timestamptz[])
+		AS r(id, type, application_id, environment_id, agent_id, policy_id, policy_version,
+			hook, algorithm, severity, reported_severity, message, attributes, occurred_at)
+	ORDER BY r.id COLLATE "C"
+	ON CONFLICT (id) DO NOTHING
+	RETURNING id`
+
+// eventColumns holds events as the columns of insertEventsSQL, one array per
+// column.
+type eventColumns struct {
+	ids, types, applications, environments, agents, policies []string
+	policyVersions                                           []int64
+	hooks, algorithms, severities, reportedSeverities        []string
+	messages, attributes                                     []string
+	occurredAt                                               []time.Time
+}
+
+func (c *eventColumns) add(event control.SecurityEvent) error {
+	attributes, err := json.Marshal(event.Attributes)
+	if err != nil {
+		return err
+	}
+	c.ids, c.types = append(c.ids, event.ID), append(c.types, event.Type)
+	c.applications, c.environments = append(c.applications, event.ApplicationID), append(c.environments, event.EnvironmentID)
+	c.agents, c.policies = append(c.agents, event.AgentID), append(c.policies, event.PolicyID)
+	c.policyVersions = append(c.policyVersions, int64(event.PolicyVersion))
+	c.hooks, c.algorithms = append(c.hooks, event.Hook), append(c.algorithms, event.Algorithm)
+	c.severities, c.reportedSeverities = append(c.severities, event.Severity), append(c.reportedSeverities, event.ReportedSeverity)
+	c.messages, c.attributes = append(c.messages, event.Message), append(c.attributes, string(attributes))
+	c.occurredAt = append(c.occurredAt, event.OccurredAt.Time())
+	return nil
+}
+
+// args are $1 to $14 of insertEventsSQL.
+func (c *eventColumns) args() []any {
+	return []any{c.ids, c.types, c.applications, c.environments, c.agents, c.policies, c.policyVersions,
+		c.hooks, c.algorithms, c.severities, c.reportedSeverities, c.messages, c.attributes, c.occurredAt}
+}
+
 func (s *Store) IngestEvent(ctx context.Context, reported control.SecurityEvent) (control.SecurityEvent, error) {
 	if reported.Type == "" {
 		return control.SecurityEvent{}, fmt.Errorf("%w: event type is required", control.ErrInvalid)
@@ -56,47 +105,42 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 	return control.EventBatchIngestResult{Accepted: stored, Deduplicated: len(events) - stored}, nil
 }
 
-// ingest stores the events an agent reported and queues the alert deliveries
-// the new ones fire, in one transaction, then hands the new ones to analytics.
-// It returns how many it stored.
+// ingest stores the events an agent reported, queues the alert deliveries the
+// new ones fire and bumps the months they occurred in, in one transaction:
+// analytics takes them when it next rebuilds those months (see
+// event_projection.go). It returns how many it stored.
 func (s *Store) ingest(ctx context.Context, events []control.SecurityEvent) (int, error) {
 	now := s.now().UTC()
-	claim := s.inlineDeliveryClaim()
-	stored, err := within(ctx, s, agent, func(ctx context.Context, tx *sql.Tx) ([]control.ProjectedEvent, error) {
-		stored, err := insertEvents(ctx, tx, events, now, claim)
+	return within(ctx, s, agent, func(ctx context.Context, tx *sql.Tx) (int, error) {
+		stored, err := insertEvents(ctx, tx, events, now)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		type ruleKey struct{ eventType, applicationID string }
 		rules := map[ruleKey][]control.AlertRule{}
-		for _, projected := range stored {
-			event := projected.SecurityEvent
+		times := make([]control.EventTime, 0, len(stored))
+		for _, event := range stored {
+			times = append(times, event.OccurredAt)
 			key := ruleKey{event.Type, event.ApplicationID}
 			if _, ok := rules[key]; !ok {
 				if rules[key], err = enabledAlertRulesForEvent(ctx, tx, event.Type, event.ApplicationID); err != nil {
-					return nil, err
+					return 0, err
 				}
 			}
 			if err := queueAlertDeliveries(ctx, tx, rules[key], event, now); err != nil {
-				return nil, err
+				return 0, err
 			}
 		}
-		return stored, nil
+		return len(stored), touchEventMonths(ctx, tx, times)
 	})
-	if err != nil {
-		return 0, err
-	}
-	s.deliverInline(ctx, claim, stored)
-	return len(stored), nil
 }
 
 // insertEvents inserts the events in one statement, in id order, the order
 // every ingest takes them in, so two batches that share ids wait for each
 // other instead of deadlocking on each other's uncommitted rows. An id
 // already stored, or repeated in events, is skipped; the first of a repeated
-// id is the one stored. It returns the events it stored, in the order given,
-// with their generations.
-func insertEvents(ctx context.Context, tx *sql.Tx, events []control.SecurityEvent, ingestedAt time.Time, claim string) ([]control.ProjectedEvent, error) {
+// id is the one stored. It returns the events it stored, in the order given.
+func insertEvents(ctx context.Context, tx *sql.Tx, events []control.SecurityEvent, ingestedAt time.Time) ([]control.SecurityEvent, error) {
 	order := make([]int, len(events))
 	for i := range order {
 		order[i] = i
@@ -109,32 +153,27 @@ func insertEvents(ctx context.Context, tx *sql.Tx, events []control.SecurityEven
 			return nil, err
 		}
 	}
-	var claimedBy any
-	if claim != "" {
-		claimedBy = claim
-	}
-	rows, err := tx.QueryContext(ctx, insertEventsSQL, append(columns.args(), ingestedAt, claimedBy, inlineDeliveryLease.Seconds())...)
+	rows, err := tx.QueryContext(ctx, insertEventsSQL, append(columns.args(), ingestedAt)...)
 	if err != nil {
 		return nil, mapConstraintError(err)
 	}
 	defer rows.Close()
-	generations := map[string]int64{}
+	inserted := map[string]bool{}
 	for rows.Next() {
 		var id string
-		var generation int64
-		if err := rows.Scan(&id, &generation); err != nil {
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		generations[id] = generation
+		inserted[id] = true
 	}
 	if err := rows.Err(); err != nil {
 		return nil, mapConstraintError(err)
 	}
-	stored := make([]control.ProjectedEvent, 0, len(generations))
+	stored := make([]control.SecurityEvent, 0, len(inserted))
 	for _, event := range events {
-		if generation, ok := generations[event.ID]; ok {
-			stored = append(stored, control.ProjectedEvent{SecurityEvent: event, Generation: generation})
-			delete(generations, event.ID)
+		if inserted[event.ID] {
+			stored = append(stored, event)
+			delete(inserted, event.ID)
 		}
 	}
 	return stored, nil
@@ -371,7 +410,6 @@ func scanBrowsedEvent(row interface{ Scan(...any) error }) (control.SecurityEven
 	if err := json.Unmarshal([]byte(attributes), &event.Attributes); err != nil {
 		return control.SecurityEvent{}, err
 	}
-	event.OccurredAt = event.OccurredAt.UTC()
 	if deletedAt.Valid {
 		at := deletedAt.Time.UTC()
 		deleter := storedActor(deletedBy, deletedByEmail, deletedByName)

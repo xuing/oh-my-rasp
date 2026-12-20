@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"iter"
 	"strings"
 	"time"
 
@@ -42,14 +43,10 @@ type Store struct {
 }
 
 type EventAnalytics interface {
-	// ProjectEvents writes events into analytics keyed by generation, so
-	// writing one again leaves one copy.
-	ProjectEvents(ctx context.Context, events []control.ProjectedEvent) error
-	// RetractEvents withdraws generations of purged events from analytics,
-	// returning once that is acknowledged; repeating it changes nothing. A
-	// purge depends on it, so an analytics connection that cannot retract is
-	// not one the store can use.
-	RetractEvents(ctx context.Context, retractions []control.EventRetraction) error
+	// ReplaceEventMonth makes analytics hold exactly events for month, which
+	// are every unpurged event of the month in one snapshot (see
+	// event_projection.go).
+	ReplaceEventMonth(ctx context.Context, month control.EventMonth, events iter.Seq2[control.ProjectedEvent, error]) error
 	IngestDependency(ctx context.Context, dep control.Dependency, environmentID string) error
 	Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error)
 }

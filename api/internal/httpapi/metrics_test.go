@@ -85,7 +85,7 @@ func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 		AgentID:       "agt_1",
 		Severity:      "high",
 		Message:       "blocked",
-		OccurredAt:    now.Add(-30 * time.Second),
+		OccurredAt:    control.MustEventTime(now.Add(-30 * time.Second)),
 	}); err != nil {
 		t.Fatalf("ingest attack event: %v", err)
 	}
@@ -284,30 +284,25 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	}
 }
 
-type backlogMetricsStore struct {
+type projectionLagStore struct {
 	control.Store
-	backlog control.EventAnalyticsBacklog
-	err     error
+	months int
+	err    error
 }
 
-func (s backlogMetricsStore) EventAnalyticsBacklog(context.Context) (control.EventAnalyticsBacklog, error) {
-	return s.backlog, s.err
+func (s projectionLagStore) UnprojectedEventMonths(context.Context) (int, error) {
+	return s.months, s.err
 }
 
-// /metrics shows the analytics work a store owes, each count under its own
-// name, and none of it when the store cannot count it.
-func TestMetricsShowTheEventAnalyticsBacklog(t *testing.T) {
+// /metrics shows how many months the analytics projection has not caught up
+// with, and no count when the store cannot read it.
+func TestMetricsShowTheEventProjectionLag(t *testing.T) {
 	clock := func() time.Time { return time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC) }
-	store := backlogMetricsStore{Store: testStore(t, clock), backlog: control.EventAnalyticsBacklog{
-		Unprojected: 7, QuarantinedProjections: 2, OutstandingRetractions: 5, QuarantinedRetractions: 1,
-	}}
+	store := projectionLagStore{Store: testStore(t, clock), months: 3}
 	body := newMetricsRecorder().render(scraperContext(), store, clock)
 	for _, want := range []string{
-		"ohmyrasp_event_outbox_undelivered 7\n",
-		"ohmyrasp_event_retractions_outstanding 5\n",
-		`ohmyrasp_event_analytics_quarantined{work="projection"} 2` + "\n",
-		`ohmyrasp_event_analytics_quarantined{work="retraction"} 1` + "\n",
-		`ohmyrasp_metrics_scrape_error{source="event_outbox"} 0` + "\n",
+		"ohmyrasp_event_projection_unprojected_months 3\n",
+		`ohmyrasp_metrics_scrape_error{source="event_projection"} 0` + "\n",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected /metrics to contain %q, got:\n%s", want, body)
@@ -315,7 +310,7 @@ func TestMetricsShowTheEventAnalyticsBacklog(t *testing.T) {
 	}
 	store.err = context.DeadlineExceeded
 	body = newMetricsRecorder().render(scraperContext(), store, clock)
-	if !strings.Contains(body, `ohmyrasp_metrics_scrape_error{source="event_outbox"} 1`) || strings.Contains(body, "ohmyrasp_event_retractions_outstanding") {
-		t.Fatalf("expected a failed count to show as a scrape error and no backlog, got:\n%s", body)
+	if !strings.Contains(body, `ohmyrasp_metrics_scrape_error{source="event_projection"} 1`) || strings.Contains(body, "ohmyrasp_event_projection_unprojected_months") {
+		t.Fatalf("expected a failed count to show as a scrape error and no count, got:\n%s", body)
 	}
 }

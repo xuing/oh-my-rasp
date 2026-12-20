@@ -120,8 +120,8 @@ func (e ConflictError) Error() string { return e.Message }
 
 func (e ConflictError) Is(target error) bool { return target == ErrConflict }
 
-// Uniqueness conflicts both stores report, so a duplicate reads the same
-// whichever store served it.
+// Uniqueness conflicts the store reports, so a duplicate reads the same
+// whether a check or a constraint caught it.
 var (
 	ErrApplicationNameTaken = ConflictError{Resource: "application", Field: "/name", Message: "An application with this name already exists."}
 	ErrEnvironmentNameTaken = ConflictError{Resource: "environment", Field: "/name", Message: "This application already has an environment with this name."}

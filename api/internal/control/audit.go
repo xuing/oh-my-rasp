@@ -77,7 +77,7 @@ type AuditFilter struct {
 var (
 	// auditBoundEarliest and auditBoundLatest bound a list's time bounds, once
 	// in UTC and ceiled: wide enough for any RFC 3339 time in any offset, and
-	// within the range both stores keep.
+	// within the range PostgreSQL keeps.
 	auditBoundEarliest = time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)
 	auditBoundLatest   = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
 )
@@ -122,13 +122,17 @@ func (f AuditFilter) Normalize() (AuditFilter, error) {
 	return f, nil
 }
 
-// ceilBound is ceilToMicrosecond for an optional bound: an absent bound stays
-// absent. It returns a new value and leaves the caller's alone.
+// ceilBound is an optional bound in UTC at the next whole microsecond, the
+// precision audit times keep: an absent bound stays absent. It returns a new
+// value and leaves the caller's alone.
 func ceilBound(bound *time.Time) *time.Time {
 	if bound == nil {
 		return nil
 	}
-	at := ceilToMicrosecond(*bound)
+	at := bound.UTC()
+	if floor := at.Truncate(time.Microsecond); !floor.Equal(at) {
+		at = floor.Add(time.Microsecond)
+	}
 	return &at
 }
 
@@ -178,7 +182,7 @@ func CursorOf(entry AuditLog) AuditCursor {
 }
 
 // auditCursorToken is what an opaque cursor carries: its format version, the
-// position (created_at in Unix microseconds, the precision both stores keep)
+// position (created_at in Unix microseconds, the precision PostgreSQL keeps)
 // and a digest of the filter it continues. Pointers tell a missing member
 // from a zero one.
 type auditCursorToken struct {

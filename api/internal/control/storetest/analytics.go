@@ -42,7 +42,7 @@ func OverviewCounts(t *testing.T, store control.Store, admin Actor) {
 		}
 		event, err := store.IngestEvent(reporting, control.SecurityEvent{
 			Type: eventType, ApplicationID: app.ID, EnvironmentID: environmentID, Severity: severity,
-			Hook: hook, Algorithm: algorithm, Message: "m", Attributes: attributes, OccurredAt: at,
+			Hook: hook, Algorithm: algorithm, Message: "m", Attributes: attributes, OccurredAt: eventTime(at),
 		})
 		if err != nil {
 			t.Fatalf("ingest %s: %v", eventType, err)
@@ -153,7 +153,7 @@ func OverviewFoldsSpellings(t *testing.T, store control.Store, admin Actor) (app
 		t.Helper()
 		if _, err := store.IngestEvent(reporting, control.SecurityEvent{
 			Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: severity, Hook: hook,
-			Algorithm: algorithm, Message: "m", Attributes: map[string]any{"action": action}, OccurredAt: window.From.Add(time.Minute),
+			Algorithm: algorithm, Message: "m", Attributes: map[string]any{"action": action}, OccurredAt: eventTime(window.From.Add(time.Minute)),
 		}); err != nil {
 			t.Fatalf("ingest: %v", err)
 		}
@@ -212,7 +212,7 @@ func OverviewCountsEventsUntilTheyArePurged(t *testing.T, store control.Store, a
 		{Type: "attack", Severity: "high", Hook: "sql", Algorithm: "sql_userinput", Attributes: map[string]any{"action": "block", "latency_us": 640}},
 		{Type: "performance", Severity: "low", AgentID: "agt_lifecycle", Attributes: map[string]any{"cpu_overhead_pct": 2.5}},
 	} {
-		event.ApplicationID, event.EnvironmentID, event.Message, event.OccurredAt = app.ID, prod.ID, "m", window.From.Add(time.Minute)
+		event.ApplicationID, event.EnvironmentID, event.Message, event.OccurredAt = app.ID, prod.ID, "m", eventTime(window.From.Add(time.Minute))
 		ingested, err := store.IngestEvent(reporting, event)
 		if err != nil {
 			t.Fatalf("ingest %s: %v", event.Type, err)
@@ -299,7 +299,7 @@ func OverviewFoldsActionPadding(t *testing.T, store control.Store, admin Actor) 
 		t.Helper()
 		if _, err := store.IngestEvent(reporting, control.SecurityEvent{
 			Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: "low", Message: "m",
-			Attributes: map[string]any{"action": action}, OccurredAt: at,
+			Attributes: map[string]any{"action": action}, OccurredAt: eventTime(at),
 		}); err != nil {
 			t.Fatalf("ingest %q: %v", action, err)
 		}
@@ -346,7 +346,7 @@ func OverviewFoldsAlgorithmAliases(t *testing.T, store control.Store, admin Acto
 		t.Helper()
 		for range count {
 			if _, err := store.IngestEvent(reporting, control.SecurityEvent{
-				Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: "low", Algorithm: algorithm, Message: "m", OccurredAt: window.From.Add(time.Minute),
+				Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: "low", Algorithm: algorithm, Message: "m", OccurredAt: eventTime(window.From.Add(time.Minute)),
 			}); err != nil {
 				t.Fatalf("ingest %s: %v", algorithm, err)
 			}

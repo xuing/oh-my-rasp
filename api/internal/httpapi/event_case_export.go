@@ -17,13 +17,24 @@ import (
 )
 
 // A case export turns an event into a regression case that
-// scripts/import_feedback.py files into the corpus. A case reproduces its
-// decision only with the detector's inputs as observed, so the export keeps
-// exactly those, unchanged, and names them for review. It takes no other text
-// from the event: other attributes are left out, the message is written from
-// the case's identifiers and the name is the operator's or the event id's.
-// Nothing is scrubbed, since no rewriting of free text finds every credential
-// and a rewritten input no longer reproduces its decision.
+// scripts/import_feedback.py files into the corpus. The case is constructed,
+// not sanitized: every member comes from a constructor that admits one kind
+// of source, and nothing else of the event reaches the response.
+//
+//   - Catalog members: the severity, and the rule family, the catalog's name
+//     for the algorithm.
+//   - Identifiers: the event id, and the hook and algorithm when they have the
+//     shape the importer requires of a rule id.
+//   - The operator's own text: the kind and the case name.
+//   - Detector inputs, the values the operator discloses by exporting: a case
+//     reproduces its decision only with them as observed, so they are kept
+//     unchanged under keys caseInputKey admits, and listed for review.
+//
+// The message is written from the kind, hook and rule family. A key the event
+// chose never appears: what the case leaves out is named by the case's own
+// members (/hook, /algorithm, /attributes), not by the event's keys. Nothing
+// is scrubbed, since no rewriting of free text finds every credential and a
+// rewritten input no longer reproduces its decision.
 
 var (
 	// caseNamePattern is the importer's slug alphabet in the form its
@@ -31,85 +42,107 @@ var (
 	caseNamePattern  = regexp.MustCompile(`^[a-z0-9_](?:[a-z0-9_-]{0,78}[a-z0-9_])?$`)
 	slugBreakPattern = regexp.MustCompile(`[^a-z0-9_-]+`)
 	// caseIdentifierPattern is the importer's shape of a custom rule id, which
-	// a hook or algorithm must have to be kept.
+	// a hook, an algorithm or a detail's name must have to be kept.
 	caseIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 	tomlBareKeyPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
 
-func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseExportRequest) (generated.EventCaseExportResponse, error) {
-	kind := string(req.Kind)
-	if kind != "benign" && kind != "attack" {
-		return generated.EventCaseExportResponse{}, control.InvalidField("/kind", control.FieldInvalidFormat, "must be benign or attack")
+// eventCase is a case as the export constructs it; document is the only way
+// it becomes text.
+type eventCase struct {
+	kind, name, eventID         string
+	hook, algorithm, ruleFamily string
+	severity                    string
+	inputs                      map[string]any
+	// verbatim are JSON Pointers to the detector inputs, omitted to the case
+	// members whose event value the case leaves out.
+	verbatim, omitted []string
+}
+
+func newEventCase(event control.SecurityEvent, req generated.EventCaseExportRequest) (eventCase, error) {
+	c := eventCase{kind: string(req.Kind), eventID: event.ID, severity: control.NormalizeEventSeverity(event.Severity)}
+	if c.kind != "benign" && c.kind != "attack" {
+		return eventCase{}, control.InvalidField("/kind", control.FieldInvalidFormat, "must be benign or attack")
 	}
-	caseName := importerSlug("feedback-" + kind + "-" + event.ID)
+	c.name = importerSlug("feedback-" + c.kind + "-" + event.ID)
 	if req.CaseName != nil {
 		if !caseNamePattern.MatchString(*req.CaseName) {
-			return generated.EventCaseExportResponse{}, control.InvalidField("/case_name", control.FieldInvalidFormat,
+			return eventCase{}, control.InvalidField("/case_name", control.FieldInvalidFormat,
 				"must be 1 to 80 lowercase letters, digits, hyphens and underscores, neither starting nor ending with a hyphen")
 		}
-		caseName = *req.CaseName
+		c.name = *req.CaseName
 	}
-	attributes, verbatim, redacted := detectorInputs(reportedAttributes(event))
-	hook, keptHook := caseIdentifier(event.Hook)
-	algorithm, keptAlgorithm := caseIdentifier(event.Algorithm)
+	var keptHook, keptAlgorithm bool
+	c.hook, keptHook = caseIdentifier(event.Hook)
+	c.algorithm, keptAlgorithm = caseIdentifier(event.Algorithm)
 	if !keptHook {
-		redacted = append(redacted, "/hook")
+		c.omitted = append(c.omitted, "/hook")
 	}
 	if !keptAlgorithm {
-		redacted = append(redacted, "/algorithm")
+		c.omitted = append(c.omitted, "/algorithm")
 	}
-	slices.Sort(redacted)
-	ruleFamily := control.CanonicalAlgorithm(algorithm)
-	if ruleFamily == "" {
-		ruleFamily = algorithm
+	c.ruleFamily = control.CanonicalAlgorithm(c.algorithm)
+	c.verbatim = []string{}
+	var leftOut bool
+	c.inputs, leftOut = caseInputs(reportedAttributes(event), "", "/attributes", &c.verbatim)
+	if leftOut {
+		c.omitted = append(c.omitted, "/attributes")
 	}
-	sanitizedCase := map[string]any{
+	slices.Sort(c.verbatim)
+	slices.Sort(c.omitted)
+	if c.omitted == nil {
+		c.omitted = []string{}
+	}
+	return c, nil
+}
+
+func (c eventCase) document() map[string]any {
+	return map[string]any{
 		"schema_version": 1,
 		"source":         "control_plane",
-		"kind":           kind,
-		"event_id":       event.ID,
-		"case_name":      caseName,
-		"hook":           hook,
-		"algorithm":      algorithm,
-		"rule_family":    ruleFamily,
-		"severity":       event.Severity,
-		"message":        caseMessage(kind, hook, ruleFamily),
-		"attributes":     attributes,
+		"kind":           c.kind,
+		"event_id":       c.eventID,
+		"case_name":      c.name,
+		"hook":           c.hook,
+		"algorithm":      c.algorithm,
+		"rule_family":    c.ruleFamily,
+		"severity":       c.severity,
+		"message":        caseMessage(c.kind, c.hook, c.ruleFamily),
+		"attributes":     c.inputs,
 		"exported_at":    time.Now().UTC().Format(time.RFC3339),
 	}
+}
+
+func buildEventCaseExport(event control.SecurityEvent, req generated.EventCaseExportRequest) (generated.EventCaseExportResponse, error) {
+	c, err := newEventCase(event, req)
+	if err != nil {
+		return generated.EventCaseExportResponse{}, err
+	}
+	document := c.document()
 	response := generated.EventCaseExportResponse{
-		EventId:          event.ID,
-		Kind:             generated.EventCaseExportResponseKind(kind),
-		Hook:             hook,
-		Algorithm:        algorithm,
-		RuleFamily:       ruleFamily,
-		CaseName:         caseName,
-		SanitizedCase:    sanitizedCase,
-		RedactedFields:   redacted,
-		VerbatimFields:   verbatim,
+		EventId:          c.eventID,
+		Kind:             generated.EventCaseExportResponseKind(c.kind),
+		Hook:             c.hook,
+		Algorithm:        c.algorithm,
+		RuleFamily:       c.ruleFamily,
+		CaseName:         c.name,
+		SanitizedCase:    document,
+		RedactedFields:   c.omitted,
+		VerbatimFields:   c.verbatim,
 		VerbatimFindings: []generated.EventCaseFinding{},
 	}
 	if req.IncludeToml == nil || *req.IncludeToml {
-		preview := buildTomlPreview(sanitizedCase)
+		preview := buildTomlPreview(document)
 		response.TomlPreview = &preview
 	}
 	// The importer scans every string of the record it is given, the case
-	// alone or this whole response; the other members repeat the case's.
-	importerFindings(sanitizedCase, "/sanitized_case", &response.VerbatimFindings)
+	// alone or this whole response; the other members repeat the case's or
+	// are pointers built from admitted keys.
+	importerFindings(document, "/sanitized_case", &response.VerbatimFindings)
 	if response.TomlPreview != nil {
 		importerFindings(*response.TomlPreview, "/toml_preview", &response.VerbatimFindings)
 	}
-	importerFindings(stringsAsAny(redacted), "/redacted_fields", &response.VerbatimFindings)
-	importerFindings(stringsAsAny(verbatim), "/verbatim_fields", &response.VerbatimFindings)
 	return response, nil
-}
-
-func stringsAsAny(items []string) []any {
-	out := make([]any, len(items))
-	for i, item := range items {
-		out[i] = item
-	}
-	return out
 }
 
 // importerSlug is the importer's normalization of a case name.
@@ -142,38 +175,40 @@ func caseMessage(kind, hook, ruleFamily string) string {
 	return message
 }
 
-// detectorInputs keeps the attributes that hold detector inputs, as they are,
-// and leaves out the rest. A member is an input when its dotted path is one
-// the rule catalog reads; a member of an object has its parent's path, a dot
-// and its key, so an attribute reads the same nested or flattened. It returns
-// the JSON Pointers into the case of what it kept and of what it left out.
-func detectorInputs(attributes map[string]any) (kept map[string]any, verbatim []string, redacted []string) {
-	verbatim, redacted = []string{}, []string{}
-	kept = selectInputs(attributes, "", "/attributes", &verbatim, &redacted)
-	slices.Sort(verbatim)
-	return kept, verbatim, redacted
+// caseInputKey admits the dotted path of a detector input: a field the rule
+// catalog reads, whose path is the catalog's own text, or a detail the hook's
+// detector reported under a name with the shape of an identifier.
+func caseInputKey(path string) bool {
+	if name, ok := strings.CutPrefix(path, declarative.DetailPrefix); ok {
+		return caseIdentifierPattern.MatchString(name)
+	}
+	return declarative.IsInputAttribute(path)
 }
 
-func selectInputs(members map[string]any, path string, pointer string, verbatim *[]string, redacted *[]string) map[string]any {
-	kept := map[string]any{}
+// caseInputs keeps the members whose dotted path caseInputKey admits, as they
+// are, and reports whether it left any out. A member of an object has its
+// parent's path, a dot and its key, so an attribute reads the same nested or
+// flattened. It appends the JSON Pointer of each input it keeps.
+func caseInputs(members map[string]any, path string, pointer string, verbatim *[]string) (kept map[string]any, leftOut bool) {
+	kept = map[string]any{}
 	for _, key := range slices.Sorted(maps.Keys(members)) {
 		memberPath, memberPointer := path+key, pointer+"/"+pointerToken(key)
-		if declarative.IsInputAttribute(memberPath) {
+		if caseInputKey(memberPath) {
 			kept[key] = members[key]
 			*verbatim = append(*verbatim, memberPointer)
 			continue
 		}
 		if object, ok := members[key].(map[string]any); ok {
-			var left []string
-			if inputs := selectInputs(object, memberPath+".", memberPointer, verbatim, &left); len(inputs) > 0 {
+			inputs, left := caseInputs(object, memberPath+".", memberPointer, verbatim)
+			if len(inputs) > 0 {
 				kept[key] = inputs
-				*redacted = append(*redacted, left...)
+				leftOut = leftOut || left
 				continue
 			}
 		}
-		*redacted = append(*redacted, memberPointer)
+		leftOut = true
 	}
-	return kept
+	return kept, leftOut
 }
 
 // pointerToken escapes a key as a JSON Pointer reference token (RFC 6901).

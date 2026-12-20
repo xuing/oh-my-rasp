@@ -384,10 +384,10 @@ func decodeFields(body []byte) (string, [][2]string) {
 }
 
 // A policy version an agent reports is stored as a PostgreSQL INTEGER, so
-// one outside its 32 bits is refused before any store sees it, alike on
-// both stores, in the agent contract's own shapes: a single report answers
-// a field error, a batch rejects the item and keeps the others, and a rule
-// overhead report refuses the sample. The largest INTEGER is stored.
+// one outside its 32 bits is refused before the store sees it, in the agent
+// contract's own shapes: a single report answers a field error, a batch
+// rejects the item and keeps the others, and a rule overhead report refuses
+// the sample. The largest INTEGER is stored.
 func TestAgentPolicyVersionsFitTheirStorage(t *testing.T) {
 	onStore(t, func(t *testing.T, f edgeFixture) {
 		ids := `"application_id":"` + f.app.ID + `","environment_id":"` + f.environmentID + `","agent_id":"` + f.agentID + `"`
