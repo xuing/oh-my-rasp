@@ -89,15 +89,26 @@ func escapedCost(document []byte) int {
 
 // PolicyDocumentEnvelopeBytes is what the document an agent pulls holds around
 // its rules, measured on the largest such document the server builds from the
-// defaults: it is that measure rounded up to a KiB, so that a member added to
-// the document fails here until the budget says so.
+// defaults, so that a member added to the document fails here until the budget
+// says so.
+//
+// Settings' typed decision model made that document smaller (under 1 KiB)
+// than the shape fleet measured, while the reservation stays 2 KiB, the value
+// the daemon's budget replay mirrors (SERVED_DOCUMENT_ENVELOPE_BYTES). Until
+// plan D7 recalculates the control envelope on both sides, the reservation
+// must hold the document, not equal its rounded measure.
 func TestPolicyDocumentEnvelopeIsWhatTheServedDocumentHoldsAroundItsRules(t *testing.T) {
 	stamp := time.Date(2026, 12, 19, 18, 26, 43, 123456789, time.UTC)
+	// The largest document from the defaults: an operator configured the
+	// default decision model, enabled on every hook it can adjudicate.
+	model := control.DefaultDecisionModel()
+	model.Enabled = true
+	configured := control.StoredSettings{Fields: control.SettingsFields{DecisionModel: &model}, Revision: 1}
 	scope := control.SettingsScope{ApplicationID: control.NewID("app")}
 	document := control.AgentPolicy{
 		PolicyID: control.NewID("pol"), Version: math.MaxInt32,
 		CreatedAt: stamp, AssignedAt: stamp,
-		Config: control.ResolveSettings(scope, control.StoredSettings{}, control.StoredSettings{}).AgentConfig(),
+		Config: control.ResolveSettings(scope, configured, control.StoredSettings{}).AgentConfig(),
 		Rules:  []control.Rule{},
 	}
 	body := servedPolicyDocument(t, document)
@@ -105,10 +116,9 @@ func TestPolicyDocumentEnvelopeIsWhatTheServedDocumentHoldsAroundItsRules(t *tes
 		t.Fatalf("the document does not show its empty rules where expected: %s", body)
 	}
 	around := escapedCost(body) - len("[]")
-	rounded := (around + 1023) / 1024 * 1024
-	if control.PolicyDocumentEnvelopeBytes != rounded {
-		t.Fatalf("PolicyDocumentEnvelopeBytes is %d; the served document holds %d bytes around its rules, %d rounded up to a KiB:\n%s",
-			control.PolicyDocumentEnvelopeBytes, around, rounded, body)
+	if around > control.PolicyDocumentEnvelopeBytes {
+		t.Fatalf("PolicyDocumentEnvelopeBytes is %d; the served document holds %d bytes around its rules:\n%s",
+			control.PolicyDocumentEnvelopeBytes, around, body)
 	}
 }
 

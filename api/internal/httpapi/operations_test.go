@@ -545,7 +545,7 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"own environment filter", "ListEvents", http.MethodGet, "/api/v1/events?application_id=app_default&environment_id=env_default", nil, http.StatusOK},
 		{"environment path read", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/" + f.app + "/environments/" + f.env + "/settings", nil, hiddenRead},
 		{"environment path write", "UpdateEnvironmentSettings", http.MethodPatch, "/api/v1/applications/" + f.app + "/environments/" + f.env + "/settings", map[string]any{"expected_revision": "0"}, refusedWrite},
-		{"own environment path", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/app_default/environments/env_default/settings", nil, notOnThisBranch},
+		{"own environment path", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/app_default/environments/env_default/settings", nil, http.StatusOK},
 		{"agent read", "GetAgent", http.MethodGet, "/api/v1/agents/" + f.agent, nil, hiddenRead},
 		{"agent write", "DeleteAgent", http.MethodDelete, "/api/v1/agents/" + f.agent, nil, refusedWrite},
 		{"own agent", "UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, map[string]any{"alias": "Mine"}, http.StatusOK},

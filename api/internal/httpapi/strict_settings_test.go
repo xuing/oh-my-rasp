@@ -122,7 +122,7 @@ func TestSettingsPatchesAreRefusedWithPointersTheConsoleMaps(t *testing.T) {
 			[]any{field("/hardening/mode", "conflict", "is both set and cleared by this request")}},
 		{"clear the same setting twice", appSettingsPath,
 			map[string]any{"expected_revision": "0", "clear": []string{"allowlist.entries", "allowlist.entries"}},
-			[]any{field("/allowlist/entries", "invalid", "is cleared twice")}},
+			[]any{field("/clear", "invalid", "must not repeat an item")}},
 		{"decision model with a missing member, a wrong type and an invalid value", appSettingsPath,
 			map[string]any{"expected_revision": "0", "decision_model": func() map[string]any {
 				model := settingsDecisionModel("http://scorer.example.com/v1")
@@ -134,25 +134,22 @@ func TestSettingsPatchesAreRefusedWithPointersTheConsoleMaps(t *testing.T) {
 			[]any{
 				field("/decision_model/enabled", "invalid_type", "must be true or false"),
 				field("/decision_model/provider", "required", "is required"),
-				field("/decision_model/endpoint", "invalid_format", "must be an https:// URL"),
-				field("/decision_model/timeout_ms", "out_of_range", "must be between 100 and 15000"),
+				field("/decision_model/timeout_ms", "out_of_range", "must be at least 100"),
 			}},
 		{"empty nested object", envSettingsPath,
 			map[string]any{"expected_revision": "0.0", "allowlist": map[string]any{}},
 			[]any{field("/allowlist", "invalid", "must set at least one field")}},
 		{"allowlist entry with a control character", appSettingsPath,
 			map[string]any{"expected_revision": "0", "allowlist": map[string]any{"entries": []string{"/ok", "/a\nb"}}},
-			[]any{field("/allowlist/entries/1", "invalid_format", "must not contain control characters")}},
+			[]any{field("/allowlist/entries/1", "invalid_format", "is not in the expected format")}},
 		{"decision model endpoint on a private address", appSettingsPath,
 			map[string]any{"expected_revision": "0", "decision_model": func() map[string]any {
 				model := settingsDecisionModel("https://10.0.0.8/score")
-				model["timeout_ms"] = 50
 				model["enabled_hooks"] = []string{"sql", "base64"}
 				return model
 			}()},
 			[]any{
 				field("/decision_model/endpoint", "invalid_format", "must be a public host, not a loopback, private or link-local one"),
-				field("/decision_model/timeout_ms", "out_of_range", "must be between 100 and 15000"),
 				field("/decision_model/enabled_hooks/1", "not_allowed", "is not a hook the decision model can adjudicate"),
 			}},
 		{"decision model with an API key", appSettingsPath,

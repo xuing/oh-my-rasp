@@ -213,17 +213,16 @@ func TestPostgresStoredEnvironmentKindsOutsideTheEnumReadAsOther(t *testing.T) {
 }
 
 // A write that violates an integrity constraint answers a domain error, never
-// the driver's.
+// the driver's. (Creating an application as a deleted user no longer
+// violates one: the default settings row whose author key refused it is
+// gone, and whether a deleted user's session may still write is the
+// in-transaction revalidation of plan D2.)
 func TestPostgresApplicationWritesMapConstraintViolations(t *testing.T) {
 	store, adminID := openSeededStore(t)
 	ctx := t.Context()
-	name := "Orphan " + control.NewID("app")
-	_, err := store.CreateApplication(ctx, "usr_deleted", control.Application{Name: name, Environments: []control.Environment{{Name: "production", Kind: "production"}}})
-	if !errors.Is(err, control.ErrInvalid) {
-		t.Fatalf("an actor that no longer exists: expected ErrInvalid, got %v", err)
-	}
+	name := "Named " + control.NewID("app")
 	if _, err := store.CreateApplication(ctx, adminID, control.Application{Name: name}); err != nil {
-		t.Fatalf("the refused creation must leave nothing behind: %v", err)
+		t.Fatal(err)
 	}
 	app, env := newApplicationWithEnvironment(t, store, adminID)
 	if _, err := store.CreateEnvironment(ctx, adminID, app.ID, control.Environment{Name: env.Name, Kind: "test"}); !errors.Is(err, control.ErrConflict) {
