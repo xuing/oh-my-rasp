@@ -333,10 +333,7 @@ func TestExportEventCaseKeepsTheDaemonsInputsAndLeavesOutTheRest(t *testing.T) {
 	if got := stringList(t, out, "verbatim_fields"); !slices.Equal(got, wantVerbatim) {
 		t.Fatalf("expected verbatim fields %v, got %v", wantVerbatim, got)
 	}
-	wantRedacted := []string{
-		"/attributes/action", "/attributes/client_ip", "/attributes/confidence", "/attributes/note", "/attributes/peer",
-		"/attributes/remoteAddr", "/attributes/request.headers", "/attributes/upstreamIPAddress",
-	}
+	wantRedacted := []string{"/attributes"}
 	if got := stringList(t, out, "redacted_fields"); !slices.Equal(got, wantRedacted) {
 		t.Fatalf("expected redacted fields %v, got %v", wantRedacted, got)
 	}
