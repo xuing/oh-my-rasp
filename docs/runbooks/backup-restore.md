@@ -1,6 +1,6 @@
 # Backup and Restore Runbook
 
-This runbook covers backup and restore for the self-hosted OhMyRASP control plane. PostgreSQL is the authoritative control-plane store, ClickHouse stores analytics and event detail tables, and Valkey caches sessions, agent policies, and rate-limit state (rebuilt automatically from PostgreSQL and live traffic).
+This runbook covers backup and restore for the self-hosted OhMyRASP control plane. PostgreSQL is the authoritative control-plane store, ClickHouse holds analytics (a projection of events without their content, which the API rebuilds from PostgreSQL, plus dependency observations and rule-overhead rollups), and Valkey caches sessions, agent policies, and rate-limit state (rebuilt automatically from PostgreSQL and live traffic).
 
 ## Backup Scope
 
