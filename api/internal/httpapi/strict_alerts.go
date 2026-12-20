@@ -61,7 +61,7 @@ func (s *strictServer) CreateAlertRule(ctx context.Context, request generated.Cr
 	if err != nil {
 		return nil, err
 	}
-	return generated.CreateAlertRule201JSONResponse(openAPIAlertRule(created, alertTargetAccessOf(ctx))), nil
+	return generated.CreateAlertRule201JSONResponse(alertRuleBody(ctx, created)), nil
 }
 
 func (s *strictServer) GetAlertRule(ctx context.Context, request generated.GetAlertRuleRequestObject) (generated.GetAlertRuleResponseObject, error) {
@@ -69,7 +69,7 @@ func (s *strictServer) GetAlertRule(ctx context.Context, request generated.GetAl
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetAlertRule200JSONResponse(openAPIAlertRule(rule, alertTargetAccessOf(ctx))), nil
+	return generated.GetAlertRule200JSONResponse(alertRuleBody(ctx, rule)), nil
 }
 
 func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.UpdateAlertRuleRequestObject) (generated.UpdateAlertRuleResponseObject, error) {
@@ -96,16 +96,12 @@ func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.Up
 	if err := mergeFieldProblems(nil, append(patch.Check(), conditionProblems...)); err != nil {
 		return nil, err
 	}
-	current, err := s.server.store.GetAlertRule(ctx, request.AlertRuleID)
-	if err != nil {
-		return nil, err
-	}
-	patch.ExpectedRevision = current.Revision
+	patch.ExpectedRevision = body.ExpectedRevision
 	updated, err := s.server.store.UpdateAlertRule(ctx, request.AlertRuleID, patch)
 	if err != nil {
 		return nil, err
 	}
-	return generated.UpdateAlertRule200JSONResponse(openAPIAlertRule(updated, alertTargetAccessOf(ctx))), nil
+	return generated.UpdateAlertRule200JSONResponse(alertRuleBody(ctx, updated)), nil
 }
 
 func (s *strictServer) DeleteAlertRule(ctx context.Context, request generated.DeleteAlertRuleRequestObject) (generated.DeleteAlertRuleResponseObject, error) {
@@ -247,8 +243,14 @@ func mergeFieldProblems(err error, extra []control.FieldError) error {
 	return control.ValidationError{Fields: fields}
 }
 
+// alertRuleBody is the rule as the caller of ctx sees it.
+func alertRuleBody(ctx context.Context, rule control.AlertRule) generated.AlertRule {
+	return openAPIAlertRule(rule, alertTargetAccessOf(ctx))
+}
+
 func openAPIAlertRule(rule control.AlertRule, access alertTargetAccess) generated.AlertRule {
 	result := generated.AlertRule{
+		Revision:    rule.Revision,
 		Id:          rule.ID,
 		Name:        rule.Name,
 		Description: rule.Description,

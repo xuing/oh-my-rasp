@@ -55,7 +55,7 @@ func (s *strictServer) UpdateApplication(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, control.InvalidField("", control.FieldRequired, "is required")
 	}
-	patch := control.ApplicationPatch{Name: request.Body.Name, Description: request.Body.Description}
+	patch := control.ApplicationPatch{ExpectedRevision: request.Body.ExpectedRevision, Name: request.Body.Name, Description: request.Body.Description}
 	if err := control.ValidateApplicationPatch(patch); err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func (s *strictServer) UpdateEnvironment(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, control.InvalidField("", control.FieldRequired, "is required")
 	}
-	patch := control.EnvironmentPatch{Name: request.Body.Name}
+	patch := control.EnvironmentPatch{ExpectedRevision: request.Body.ExpectedRevision, Name: request.Body.Name}
 	if request.Body.Kind != nil {
 		kind := string(*request.Body.Kind)
 		patch.Kind = &kind
@@ -134,6 +134,7 @@ func openAPIApplication(app control.Application) generated.Application {
 		environments = append(environments, openAPIEnvironment(env))
 	}
 	view := generated.Application{
+		Revision:      app.Revision,
 		Id:            app.ID,
 		Name:          app.Name,
 		Description:   app.Description,
@@ -150,6 +151,7 @@ func openAPIApplication(app control.Application) generated.Application {
 
 func openAPIEnvironment(env control.Environment) generated.Environment {
 	return generated.Environment{
+		Revision:      env.Revision,
 		Id:            env.ID,
 		ApplicationId: env.ApplicationID,
 		Name:          env.Name,
@@ -190,11 +192,6 @@ func (s *strictServer) UpdateAgent(ctx context.Context, request generated.Update
 	if err != nil {
 		return nil, err
 	}
-	current, err := s.server.store.GetAgent(ctx, request.AgentID)
-	if err != nil {
-		return nil, err
-	}
-	patch.ExpectedRevision = current.Revision
 	view, err := s.server.store.UpdateAgent(ctx, request.AgentID, patch)
 	if err != nil {
 		return nil, err

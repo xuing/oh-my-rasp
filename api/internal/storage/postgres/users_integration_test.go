@@ -55,10 +55,8 @@ func TestPostgresUsers(t *testing.T) {
 		"administrators are checked": func(t *testing.T, s control.Store, a storetest.Actor) {
 			storetest.UserAdministratorsAreChecked(t, s, a, newApplication(t, s, a))
 		},
-		"passwords are compared whole": storetest.UserPasswordsAreComparedWhole,
-		"deletion keeps authored records": func(t *testing.T, s control.Store, a storetest.Actor) {
-			storetest.UserDeletionKeepsAuthoredRecords(t, s, a, newApplication(t, s, a))
-		},
+		"passwords are compared whole":    storetest.UserPasswordsAreComparedWhole,
+		"deletion keeps authored records": storetest.UserDeletionKeepsAuthoredRecords,
 		"search matches name or email":    storetest.UserSearchMatchesNameOrEmail,
 		"results cannot change the store": storetest.UserResultsCannotChangeTheStore,
 	} {
@@ -117,7 +115,7 @@ func TestPostgresRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.
 		t.Fatalf("a restricted account without applications must list as none: %#v, %v", list, err)
 	}
 	name := "Still restricted"
-	renamed, err := store.UpdateUser(admin.In(ctx), person.ID, control.UserPatch{Name: &name})
+	renamed, err := storetest.EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Name: &name})
 	if err != nil || renamed.Applications.IsAll() {
 		t.Fatalf("an edit that does not name access must keep it: %#v, %v", renamed.Applications, err)
 	}
@@ -150,11 +148,11 @@ func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
 	yes := true
 	removals := map[string]func(store *Store, actor storetest.Actor, target string) error{
 		"demote": func(store *Store, actor storetest.Actor, target string) error {
-			_, err := store.UpdateUser(actor.In(ctx), target, control.UserPatch{Roles: &viewer})
+			_, err := storetest.EditUser(actor.In(ctx), store, target, control.UserPatch{Roles: &viewer})
 			return err
 		},
 		"disable": func(store *Store, actor storetest.Actor, target string) error {
-			_, err := store.UpdateUser(actor.In(ctx), target, control.UserPatch{Disabled: &yes})
+			_, err := storetest.EditUser(actor.In(ctx), store, target, control.UserPatch{Disabled: &yes})
 			return err
 		},
 		"delete": func(store *Store, actor storetest.Actor, target string) error {
@@ -217,13 +215,13 @@ func TestPostgresUserChangesEvictCachedSessions(t *testing.T) {
 		t.Fatal("expected the sign-in to cache the session")
 	}
 	name := "Renamed"
-	if _, err := store.UpdateUser(admin.In(ctx), person.ID, control.UserPatch{Name: &name}); err != nil {
+	if _, err := storetest.EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Name: &name}); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, _ := cache.GetSessionUser(ctx, hash); !found {
 		t.Fatal("a rename must keep the cached session")
 	}
-	if err := store.ResetUserPassword(admin.In(ctx), person.ID, "another-password"); err != nil {
+	if err := storetest.ResetPassword(admin.In(ctx), store, person.ID, "another-password"); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, _ := cache.GetSessionUser(ctx, hash); found {

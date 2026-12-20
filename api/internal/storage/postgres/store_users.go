@@ -54,6 +54,18 @@ func (s *Store) ListUsers(ctx context.Context, query control.UserQuery) ([]contr
 	return users, rows.Err()
 }
 
+// GetUser is the user as ListUsers lists them.
+func (s *Store) GetUser(ctx context.Context, userID string) (control.User, error) {
+	user, err := entitlements.ScanUser(s.one().QueryRowContext(ctx, `SELECT `+entitlements.UserColumns+` FROM users u WHERE u.id = $1`, userID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return control.User{}, control.ErrNotFound
+	}
+	if err != nil {
+		return control.User{}, err
+	}
+	return publicUser(user), nil
+}
+
 func (s *Store) CreateUser(ctx context.Context, input control.NewUser) (control.User, error) {
 	input, err := input.Normalize()
 	if err != nil {
@@ -93,17 +105,20 @@ func (s *Store) UpdateUser(ctx context.Context, userID string, patch control.Use
 	}
 	var revoked []string
 	user, err := within(ctx, s, console, func(ctx context.Context, tx *sql.Tx) (control.User, error) {
-		if patch.Access != nil {
-			if err := requireLiveApplications(ctx, tx, patch.Access.ApplicationIDs); err != nil {
-				return control.User{}, err
-			}
-		}
 		current, err := userByID(ctx, tx, userID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.User{}, control.ErrNotFound
 		}
 		if err != nil {
 			return control.User{}, err
+		}
+		if err := revise("user", publicUser(current), current.Revision, patch.ExpectedRevision); err != nil {
+			return control.User{}, err
+		}
+		if patch.Access != nil {
+			if err := requireLiveApplications(ctx, tx, patch.Access.ApplicationIDs); err != nil {
+				return control.User{}, err
+			}
 		}
 		updated, err := control.ApplyUserPatch(current, patch, control.Caller(ctx).ID, s.now().UTC())
 		if err != nil {
@@ -119,7 +134,7 @@ func (s *Store) UpdateUser(ctx context.Context, userID string, patch control.Use
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE users SET name = $2, roles = $3::text[], disabled_at = $4, updated_at = $5 WHERE id = $1
+			UPDATE users SET name = $2, roles = $3::text[], disabled_at = $4, updated_at = $5, revision = revision + 1 WHERE id = $1
 		`, userID, updated.Name, rolesToPostgresArray(updated.Roles), updated.DisabledAt, updated.UpdatedAt); err != nil {
 			return control.User{}, err
 		}
@@ -187,39 +202,49 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 	return nil
 }
 
-func (s *Store) ResetUserPassword(ctx context.Context, userID string, password string) error {
+// ResetUserPassword sets another user's password, prepared against the
+// user's revision like any edit of them, and ends their sessions.
+func (s *Store) ResetUserPassword(ctx context.Context, userID string, password string, expectedRevision int64) (control.User, error) {
 	if fields := control.ValidatePassword("/password", password); len(fields) > 0 {
-		return control.ValidationError{Fields: fields}
+		return control.User{}, control.ValidationError{Fields: fields}
 	}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return err
+		return control.User{}, err
 	}
 	var revoked []string
-	err = s.transact(ctx, console, func(ctx context.Context, tx *sql.Tx) error {
+	user, err := within(ctx, s, console, func(ctx context.Context, tx *sql.Tx) (control.User, error) {
 		if userID == control.Caller(ctx).ID {
-			return control.ErrResetSelf
+			return control.User{}, control.ErrResetSelf
 		}
-		var email string
-		err := tx.QueryRowContext(ctx, `
-			UPDATE users SET password_hash = $2, updated_at = $3 WHERE id = $1 RETURNING email
-		`, userID, string(passwordHash), s.now().UTC()).Scan(&email)
+		current, err := userByID(ctx, tx, userID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return control.ErrNotFound
+			return control.User{}, control.ErrNotFound
 		}
 		if err != nil {
-			return err
+			return control.User{}, err
+		}
+		if err := revise("user", publicUser(current), current.Revision, expectedRevision); err != nil {
+			return control.User{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE users SET password_hash = $2, updated_at = $3, revision = revision + 1 WHERE id = $1
+		`, userID, string(passwordHash), s.now().UTC()); err != nil {
+			return control.User{}, err
 		}
 		if revoked, err = s.revokeSessions(ctx, tx, userID, ""); err != nil {
-			return err
+			return control.User{}, err
 		}
-		return s.audit(ctx, tx, "user.password_reset", userID, map[string]any{"email": email})
+		if err := s.audit(ctx, tx, "user.password_reset", userID, map[string]any{"email": current.Email}); err != nil {
+			return control.User{}, err
+		}
+		return userByID(ctx, tx, userID)
 	})
 	if err != nil {
-		return err
+		return control.User{}, err
 	}
 	s.dropCachedSessions(ctx, revoked)
-	return nil
+	return publicUser(user), nil
 }
 
 // ChangeOwnPassword compares the current password before the lock, where the
@@ -230,11 +255,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, currentPassword string, n
 	if fields := control.ValidatePassword("/new_password", newPassword); len(fields) > 0 {
 		return control.ValidationError{Fields: fields}
 	}
-	var verified string
-	err := s.one().QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1 AND disabled_at IS NULL`, control.Caller(ctx).ID).Scan(&verified)
-	if errors.Is(err, sql.ErrNoRows) {
-		return control.ErrUnauthorized
-	}
+	verified, err := s.signInHash(ctx, control.Caller(ctx).ID)
 	if err != nil {
 		return err
 	}
@@ -250,7 +271,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, currentPassword string, n
 		caller := control.Caller(ctx)
 		var email string
 		err := tx.QueryRowContext(ctx, `
-			UPDATE users SET password_hash = $3, updated_at = $4 WHERE id = $1 AND password_hash = $2 RETURNING email
+			UPDATE users SET password_hash = $3, updated_at = $4, revision = revision + 1 WHERE id = $1 AND password_hash = $2 RETURNING email
 		`, caller.ID, verified, string(passwordHash), s.now().UTC()).Scan(&email)
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.WrongCurrentPassword()
@@ -269,6 +290,17 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, currentPassword string, n
 	}
 	s.dropCachedSessions(ctx, revoked)
 	return nil
+}
+
+// signInHash is the password hash of the enabled account userID, the one a
+// password change compares before it takes the lock.
+func (s *Store) signInHash(ctx context.Context, userID string) (string, error) {
+	var hash string
+	err := s.one().QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1 AND disabled_at IS NULL`, userID).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", control.ErrUnauthorized
+	}
+	return hash, err
 }
 
 // requireLiveApplications refuses ids that do not all name a live

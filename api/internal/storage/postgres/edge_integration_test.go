@@ -199,7 +199,7 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"minLength", http.MethodPost, "/api/v1/agents/batch-delete", `{"ids":[""]}`, [][2]string{{"/ids/0", "too_short"}}},
 			{"maxItems", http.MethodPost, "/api/v1/agents/batch-delete", `{"ids":[` + strings.Join(ids, ",") + `]}`, [][2]string{{"/ids", "too_long"}}},
 			{"minItems", http.MethodPost, "/api/v1/agents/batch-delete", `{"ids":[]}`, [][2]string{{"/ids", "too_short"}}},
-			{"minProperties", http.MethodPatch, "/api/v1/agents/" + f.agentID, `{}`, [][2]string{{"", "too_short"}}},
+			{"minProperties", http.MethodPatch, "/api/v1/agents/" + f.agentID, `{"expected_revision":1}`, [][2]string{{"", "too_short"}}},
 			{"minimum, of a body member", http.MethodPost, "/api/v1/applications/" + f.app.ID + "/secret/rotate", `{"expected_secret_version":0}`, [][2]string{{"/expected_secret_version", "out_of_range"}}},
 			{"minimum, of a path parameter", http.MethodGet, "/api/v1/policies/pol_edge/versions/0", "", [][2]string{{"/version", "out_of_range"}}},
 			{"maximum, of a query parameter", http.MethodGet, "/api/v1/agents?limit=501", "", [][2]string{{"/limit", "out_of_range"}}},
@@ -212,10 +212,10 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"enum, a value of another type is of the wrong type", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, `"attack"`, `5`, 1) + `}`, [][2]string{{"/event_type", "invalid_type"}}},
 			{"format, a URL with a user name and password", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, "https://example.test/hook", "https://user:password@example.test/hook", 1) + `}`, [][2]string{{"/target", "invalid_format"}}},
 			{"format, a URL without a host", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, "https://example.test/hook", "https:///hook", 1) + `}`, [][2]string{{"/target", "invalid_format"}}},
-			{"format, a public URL with a user name", http.MethodPatch, "/api/v1/system-settings", `{"public_url":"https://operator@console.example.test"}`, [][2]string{{"/public_url", "invalid_format"}}},
+			{"format, a public URL with a user name", http.MethodPatch, "/api/v1/system-settings", `{"expected_revision":1,"public_url":"https://operator@console.example.test"}`, [][2]string{{"/public_url", "invalid_format"}}},
 			{"uniqueItems", http.MethodPost, "/api/v1/agents/batch-delete", `{"ids":["agt_a","agt_a"]}`, [][2]string{{"/ids", "invalid"}}},
 
-			{"apps: an explicit null name is not an omitted one", http.MethodPatch, "/api/v1/applications/" + f.app.ID, `{"name":null}`, [][2]string{{"/name", "invalid_type"}}},
+			{"apps: an explicit null name is not an omitted one", http.MethodPatch, "/api/v1/applications/" + f.app.ID, `{"expected_revision":1,"name":null}`, [][2]string{{"/name", "invalid_type"}}},
 			{"apps: explicit null environments are not omitted ones", http.MethodPost, "/api/v1/applications", `{"name":"nulls","environments":null}`, [][2]string{{"/environments", "invalid_type"}}},
 			{"alerts: enabled left out", http.MethodPost, "/api/v1/alert-rules", `{` + alertRule + `}`, [][2]string{{"/enabled", "required"}}},
 			{"alerts: an event type in the wrong case", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, `"attack"`, `"ATTACK"`, 1) + `}`, [][2]string{{"/event_type", "invalid"}}},
@@ -223,7 +223,7 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"inventory: a severity in the wrong case", http.MethodGet, "/api/v1/dependencies?min_severity=HIGH", "", [][2]string{{"/min_severity", "invalid"}}},
 			{"inventory: a search over its limit before trimming", http.MethodGet, "/api/v1/dependencies?q=" + strings.Repeat("a", 200) + "%20", "", [][2]string{{"/q", "too_long"}}},
 			{"users: selected access without application ids", http.MethodPost, "/api/v1/users", `{` + user + `,"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
-			{"users: selected access without application ids, on update", http.MethodPatch, "/api/v1/users/" + f.admin.User.ID, `{"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
+			{"users: selected access without application ids, on update", http.MethodPatch, "/api/v1/users/" + f.admin.User.ID, `{"expected_revision":1,"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
 		} {
 			rec := f.serve(tc.method, tc.target, session(f.admin), tc.body)
 			if code, fields := decodeFields(rec.Body.Bytes()); rec.Code != http.StatusBadRequest || code != "invalid_request" || !reflect.DeepEqual(fields, tc.want) {

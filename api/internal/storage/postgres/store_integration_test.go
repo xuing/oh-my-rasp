@@ -90,7 +90,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("analyst token before disable: %v", err)
 	}
 	viewerRoles, disable := []control.Role{control.RoleViewer}, true
-	disabledAnalyst, err := store.UpdateUser(adminActor.In(ctx), analyst.ID, control.UserPatch{Roles: &viewerRoles, Disabled: &disable})
+	disabledAnalyst, err := storetest.EditUser(adminActor.In(ctx), store, analyst.ID, control.UserPatch{Roles: &viewerRoles, Disabled: &disable})
 	if err != nil {
 		t.Fatalf("disable user: %v", err)
 	}

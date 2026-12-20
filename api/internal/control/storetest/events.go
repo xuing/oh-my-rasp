@@ -540,7 +540,7 @@ func EventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T, store control.S
 
 	disabled := scopedOperator(t, store, admin, "disabled", own.app.ID)
 	off := true
-	if _, err := store.UpdateUser(admin.In(ctx), disabled.User.ID, control.UserPatch{Disabled: &off}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, disabled.User.ID, control.UserPatch{Disabled: &off}); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	for name, actor := range map[string]Actor{"disabled": disabled, "unknown": {User: control.User{ID: "usr_gone"}, SessionToken: "ses_gone"}} {
@@ -777,7 +777,7 @@ func EventDeletersAreRecordedAsTheyWere(t *testing.T, store control.Store, admin
 		t.Fatalf("recycle: %v (%v)", changed, err)
 	}
 	renamed := "Renamed"
-	if _, err := store.UpdateUser(admin.In(ctx), operator.User.ID, control.UserPatch{Name: &renamed}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, operator.User.ID, control.UserPatch{Name: &renamed}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	got, err := store.GetEvent(ctx, event.ID)

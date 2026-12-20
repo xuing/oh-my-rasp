@@ -25,7 +25,7 @@ func createLoginTestUser(t *testing.T, store *Store, admin storetest.Actor) cont
 func disableUser(t *testing.T, store *Store, admin storetest.Actor, user control.User) {
 	t.Helper()
 	disabled := true
-	if _, err := store.UpdateUser(admin.In(t.Context()), user.ID, control.UserPatch{Disabled: &disabled}); err != nil {
+	if _, err := storetest.EditUser(admin.In(t.Context()), store, user.ID, control.UserPatch{Disabled: &disabled}); err != nil {
 		t.Fatalf("disable user: %v", err)
 	}
 }

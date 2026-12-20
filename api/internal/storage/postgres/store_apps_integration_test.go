@@ -158,12 +158,12 @@ func TestPostgresStoredEnvironmentKindsOutsideTheEnumReadAsOther(t *testing.T) {
 			t.Fatalf("stored kind %q must read as other, got %#v (%v)", stored, read.Environments, err)
 		}
 		rename := "renamed"
-		updated, err := store.UpdateEnvironment(admin.In(ctx), app.ID, env.ID, control.EnvironmentPatch{Name: &rename})
+		updated, err := storetest.EditEnvironment(admin.In(ctx), store, app.ID, env.ID, control.EnvironmentPatch{Name: &rename})
 		if err != nil || updated.Kind != "other" {
 			t.Fatalf("stored kind %q must read as other after an update, got %#v (%v)", stored, updated, err)
 		}
 		rename = "production"
-		if _, err := store.UpdateEnvironment(admin.In(ctx), app.ID, env.ID, control.EnvironmentPatch{Name: &rename}); err != nil {
+		if _, err := storetest.EditEnvironment(admin.In(ctx), store, app.ID, env.ID, control.EnvironmentPatch{Name: &rename}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -183,7 +183,7 @@ func TestPostgresApplicationWritesMapConstraintViolations(t *testing.T) {
 		t.Fatalf("duplicate environment: expected ErrConflict, got %v", err)
 	}
 	taken := name
-	if _, err := store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Name: &taken}); !errors.Is(err, control.ErrConflict) {
+	if _, err := storetest.EditApplication(admin.In(ctx), store, app.ID, control.ApplicationPatch{Name: &taken}); !errors.Is(err, control.ErrConflict) {
 		t.Fatalf("duplicate application name: expected ErrConflict, got %v", err)
 	}
 }

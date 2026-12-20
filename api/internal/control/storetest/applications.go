@@ -186,7 +186,7 @@ func ApplicationUpdates(t *testing.T, store control.Store, admin Actor) {
 	}
 
 	name, description := "Renamed "+suffix, "Now described"
-	updated, err := store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Name: &name, Description: &description})
+	updated, err := EditApplication(admin.In(ctx), store, app.ID, control.ApplicationPatch{Name: &name, Description: &description})
 	if err != nil {
 		t.Fatalf("update application: %v", err)
 	}
@@ -194,17 +194,17 @@ func ApplicationUpdates(t *testing.T, store control.Store, admin Actor) {
 		t.Fatalf("unexpected updated application %#v", updated)
 	}
 	onlyDescription := "Only this"
-	updated, err = store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Description: &onlyDescription})
+	updated, err = EditApplication(admin.In(ctx), store, app.ID, control.ApplicationPatch{Description: &onlyDescription})
 	if err != nil || updated.Name != name || updated.Description != onlyDescription {
 		t.Fatalf("a patch changes only the members it names, got %#v (%v)", updated, err)
 	}
-	if updated, err = store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Name: &name}); err != nil || updated.Name != name {
+	if updated, err = EditApplication(admin.In(ctx), store, app.ID, control.ApplicationPatch{Name: &name}); err != nil || updated.Name != name {
 		t.Fatalf("renaming to the same name is not a conflict, got %#v (%v)", updated, err)
 	}
 	taken := other.Name
-	_, err = store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Name: &taken})
+	_, err = EditApplication(admin.In(ctx), store, app.ID, control.ApplicationPatch{Name: &taken})
 	requireConflict(t, "rename to a taken application name", err, control.ErrApplicationNameTaken)
-	if _, err := store.UpdateApplication(admin.In(ctx), "app_missing", control.ApplicationPatch{Name: &name}); !errors.Is(err, control.ErrNotFound) {
+	if _, err := EditApplication(admin.In(ctx), store, "app_missing", control.ApplicationPatch{Name: &name}); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("unknown application: expected ErrNotFound, got %v", err)
 	}
 
@@ -213,17 +213,17 @@ func ApplicationUpdates(t *testing.T, store control.Store, admin Actor) {
 		production, qa = qa, production
 	}
 	rename := "production"
-	_, err = store.UpdateEnvironment(admin.In(ctx), app.ID, qa.ID, control.EnvironmentPatch{Name: &rename})
+	_, err = EditEnvironment(admin.In(ctx), store, app.ID, qa.ID, control.EnvironmentPatch{Name: &rename})
 	requireConflict(t, "rename to a taken environment name", err, control.ErrEnvironmentNameTaken)
 	staging, kind, custom := "staging", "staging", "custom"
-	env, err := store.UpdateEnvironment(admin.In(ctx), app.ID, qa.ID, control.EnvironmentPatch{Name: &staging, Kind: &kind})
+	env, err := EditEnvironment(admin.In(ctx), store, app.ID, qa.ID, control.EnvironmentPatch{Name: &staging, Kind: &kind})
 	if err != nil || env.Name != "staging" || env.Kind != "staging" || env.ID != qa.ID || env.ApplicationID != app.ID {
 		t.Fatalf("update environment: %#v (%v)", env, err)
 	}
-	if env, err = store.UpdateEnvironment(admin.In(ctx), app.ID, qa.ID, control.EnvironmentPatch{Kind: &custom}); err != nil || env.Kind != "other" {
+	if env, err = EditEnvironment(admin.In(ctx), store, app.ID, qa.ID, control.EnvironmentPatch{Kind: &custom}); err != nil || env.Kind != "other" {
 		t.Fatalf("a kind outside the enum reads as other, got %#v (%v)", env, err)
 	}
-	if _, err := store.UpdateEnvironment(admin.In(ctx), other.ID, qa.ID, control.EnvironmentPatch{Name: &staging}); !errors.Is(err, control.ErrNotFound) {
+	if _, err := EditEnvironment(admin.In(ctx), store, other.ID, qa.ID, control.EnvironmentPatch{Name: &staging}); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("an environment of another application: expected ErrNotFound, got %v", err)
 	}
 	if _, err := store.CreateEnvironment(admin.In(ctx), other.ID, control.Environment{Name: "production", Kind: "production"}); err != nil {
@@ -394,14 +394,14 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, admin Actor) {
 	_, err = store.GetApplication(ctx, app.ID)
 	notFound("get application", err)
 	label := "x"
-	_, err = store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Description: &label})
+	_, err = EditApplication(admin.In(ctx), store, app.ID, control.ApplicationPatch{Description: &label})
 	notFound("update application", err)
 	_, err = store.RotateApplicationSecret(admin.In(ctx), app.ID, 1)
 	notFound("rotate secret", err)
 	notFound("delete application again", store.DeleteApplication(admin.In(ctx), app.ID))
 	_, err = store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "late", Kind: "test"})
 	notFound("create environment", err)
-	_, err = store.UpdateEnvironment(admin.In(ctx), app.ID, env.ID, control.EnvironmentPatch{Name: &label})
+	_, err = EditEnvironment(admin.In(ctx), store, app.ID, env.ID, control.EnvironmentPatch{Name: &label})
 	notFound("update environment", err)
 	notFound("delete environment", store.DeleteEnvironment(admin.In(ctx), app.ID, env.ID))
 	_, err = store.ScopeSettings(ctx, control.SettingsScope{ApplicationID: app.ID})

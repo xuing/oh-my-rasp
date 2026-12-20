@@ -135,6 +135,7 @@ var operations = map[string]operation{
 	"GetMe":             userOp(permissionReadProfile, unscoped),
 	"ChangeOwnPassword": userOp(permissionReadProfile, unscoped).takes(smallForm),
 	"ListUsers":         userOp(permissionReadUsers, wholeInstallation),
+	"GetUser":           userOp(permissionReadUsers, wholeInstallation),
 	"CreateUser":        userOp(permissionManageUsers, wholeInstallation).takes(form),
 	"UpdateUser":        userOp(permissionManageUsers, administrators).takes(form),
 	"DeleteUser":        userOp(permissionManageUsers, administrators),
@@ -179,7 +180,7 @@ var operations = map[string]operation{
 	"GetPolicyVersion":      userOp(permissionReadPolicies, policy(func(r generated.GetPolicyVersionRequestObject) string { return r.PolicyID })),
 	"UpdatePolicy":          userOp(permissionManagePolicies, policy(func(r generated.UpdatePolicyRequestObject) string { return r.PolicyID })).takes(smallForm),
 	"CreatePolicyVersion":   userOp(permissionManagePolicies, policy(func(r generated.CreatePolicyVersionRequestObject) string { return r.PolicyID })).takes(rules),
-	"RestorePolicyDefaults": userOp(permissionManagePolicies, policy(func(r generated.RestorePolicyDefaultsRequestObject) string { return r.PolicyID })),
+	"RestorePolicyDefaults": userOp(permissionManagePolicies, policy(func(r generated.RestorePolicyDefaultsRequestObject) string { return r.PolicyID })).takes(smallForm),
 	"CreatePolicy": userOp(permissionManagePolicies, application(func(r generated.CreatePolicyRequestObject) string {
 		return stringFromPointer(r.Body.ApplicationId)
 	})).takes(rules),
@@ -326,7 +327,7 @@ func (s *Server) authorize(next generated.StrictHandlerFunc, name string) genera
 		if !read && errors.Is(err, control.ErrForbidden) {
 			return nil, s.denyWrite(control.WithAuthorization(ctx, session), name)
 		}
-		return response, err
+		return response, answerCurrent(ctx, err)
 	}
 }
 

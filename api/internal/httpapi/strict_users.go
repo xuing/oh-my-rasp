@@ -62,6 +62,14 @@ func (s *strictServer) ListUsers(ctx context.Context, request generated.ListUser
 	return generated.ListUsers200JSONResponse{Items: items}, nil
 }
 
+func (s *strictServer) GetUser(ctx context.Context, request generated.GetUserRequestObject) (generated.GetUserResponseObject, error) {
+	user, err := s.server.store.GetUser(ctx, request.UserID)
+	if err != nil {
+		return nil, err
+	}
+	return generated.GetUser200JSONResponse(openAPIUser(user)), nil
+}
+
 func (s *strictServer) CreateUser(ctx context.Context, request generated.CreateUserRequestObject) (generated.CreateUserResponseObject, error) {
 	if request.Body == nil {
 		return nil, bodyRequired()
@@ -85,7 +93,7 @@ func (s *strictServer) UpdateUser(ctx context.Context, request generated.UpdateU
 		return nil, bodyRequired()
 	}
 	body := request.Body
-	patch := control.UserPatch{Name: body.Name, Disabled: body.Disabled}
+	patch := control.UserPatch{ExpectedRevision: body.ExpectedRevision, Name: body.Name, Disabled: body.Disabled}
 	if body.Roles != nil {
 		roles := controlRoles(*body.Roles)
 		patch.Roles = &roles
@@ -112,10 +120,11 @@ func (s *strictServer) ResetUserPassword(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, bodyRequired()
 	}
-	if err := s.server.store.ResetUserPassword(ctx, request.UserID, request.Body.Password); err != nil {
+	user, err := s.server.store.ResetUserPassword(ctx, request.UserID, request.Body.Password, request.Body.ExpectedRevision)
+	if err != nil {
 		return nil, err
 	}
-	return generated.ResetUserPassword204Response{}, nil
+	return generated.ResetUserPassword200JSONResponse(openAPIUser(user)), nil
 }
 
 func bodyRequired() error {
@@ -150,6 +159,7 @@ func openAPIUser(user control.User) generated.User {
 		access = generated.UserAccess{Mode: generated.Selected, ApplicationIds: append([]string{}, scope.IDs()...)}
 	}
 	return generated.User{
+		Revision:    user.Revision,
 		Id:          user.ID,
 		Access:      access,
 		Email:       user.Email,

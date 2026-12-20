@@ -276,12 +276,12 @@ func SettingsEditorIsRecorded(t *testing.T, store control.Store, admin Actor) (s
 	}
 	requireEditor("after the write")
 	renamed, viewer := "Renamed Editor", []control.Role{control.RoleViewer}
-	if _, err := store.UpdateUser(admin.In(ctx), editor.ID, control.UserPatch{Name: &renamed, Roles: &viewer}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, editor.ID, control.UserPatch{Name: &renamed, Roles: &viewer}); err != nil {
 		t.Fatalf("rename the editor: %v", err)
 	}
 	requireEditor("after the user was renamed")
 	disabled := true
-	if _, err := store.UpdateUser(admin.In(ctx), editor.ID, control.UserPatch{Disabled: &disabled}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, editor.ID, control.UserPatch{Disabled: &disabled}); err != nil {
 		t.Fatalf("disable the editor: %v", err)
 	}
 	requireEditor("after the user was disabled")

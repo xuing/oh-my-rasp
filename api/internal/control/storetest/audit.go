@@ -335,7 +335,7 @@ func AuditActorsAreRecordedAsTheyWere(t *testing.T, store control.Store, admin A
 	if entry.Actor != want {
 		t.Fatalf("expected %+v, got %+v", want, entry.Actor)
 	}
-	if _, err := store.UpdateUser(admin.In(ctx), ada.User.ID, control.UserPatch{Name: new("Grace")}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, ada.User.ID, control.UserPatch{Name: new("Grace")}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	later := source.record(t, ada, "by-grace")

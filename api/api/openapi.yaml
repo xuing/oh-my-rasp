@@ -298,7 +298,7 @@ paths:
         '404':
           $ref: "#/components/responses/NotFound"
         '409':
-          $ref: "#/components/responses/Conflict"
+          $ref: "#/components/responses/ApplicationConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -642,6 +642,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         '404':
           $ref: "#/components/responses/NotFound"
+        '409':
+          $ref: "#/components/responses/AgentConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -838,6 +840,12 @@ paths:
       operationId: restorePolicyDefaults
       tags: [policies]
       description: "Creates a version holding the default rules, or returns the newest existing version whose stored rules are the defaults, whichever version that is, with 200."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolicyRestore"
       responses:
         '200':
           description: An existing version already holds the defaults
@@ -851,6 +859,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PolicyVersion"
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '415':
+          $ref: "#/components/responses/UnsupportedMediaType"
         '401':
           $ref: "#/components/responses/Unauthorized"
         '403':
@@ -858,7 +870,7 @@ paths:
         '404':
           $ref: "#/components/responses/NotFound"
         '409':
-          $ref: "#/components/responses/Conflict"
+          $ref: "#/components/responses/PolicyConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -907,7 +919,7 @@ paths:
         '404':
           $ref: "#/components/responses/NotFound"
         '409':
-          $ref: "#/components/responses/Conflict"
+          $ref: "#/components/responses/PolicyConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -1688,6 +1700,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         '403':
           $ref: "#/components/responses/Forbidden"
+        '409':
+          $ref: "#/components/responses/SystemSettingsConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -1915,6 +1929,27 @@ paths:
   "/api/v1/users/{userID}":
     parameters:
     - $ref: "#/components/parameters/UserID"
+    get:
+      operationId: getUser
+      tags: [users]
+      description: The user as the list shows them.
+      responses:
+        '200':
+          description: User
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '403':
+          $ref: "#/components/responses/Forbidden"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/TooManyRequests"
+        '500':
+          $ref: "#/components/responses/InternalError"
     patch:
       operationId: updateUser
       tags: [users]
@@ -1944,7 +1979,7 @@ paths:
         '404':
           $ref: "#/components/responses/NotFound"
         '409':
-          $ref: "#/components/responses/Conflict"
+          $ref: "#/components/responses/UserConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -1982,7 +2017,12 @@ paths:
             schema:
               $ref: "#/components/schemas/PasswordReset"
       responses:
-        '204': {description: Password set}
+        '200':
+          description: Password set; the user with its new revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
         '400':
           $ref: "#/components/responses/BadRequest"
         '415':
@@ -1994,7 +2034,7 @@ paths:
         '404':
           $ref: "#/components/responses/NotFound"
         '409':
-          $ref: "#/components/responses/Conflict"
+          $ref: "#/components/responses/UserConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -2030,7 +2070,7 @@ paths:
         '404':
           $ref: "#/components/responses/NotFound"
         '409':
-          $ref: "#/components/responses/Conflict"
+          $ref: "#/components/responses/EnvironmentConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -2104,7 +2144,7 @@ paths:
         '404':
           $ref: "#/components/responses/NotFound"
         '409':
-          $ref: "#/components/responses/Conflict"
+          $ref: "#/components/responses/PolicyConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -2479,6 +2519,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         '404':
           $ref: "#/components/responses/NotFound"
+        '409':
+          $ref: "#/components/responses/AlertRuleConflict"
         '429':
           $ref: "#/components/responses/TooManyRequests"
         '500':
@@ -2573,6 +2615,55 @@ components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
   responses:
+    UserConflict:
+      description: "The request conflicts with stored state (`conflict`). An edit prepared against a revision the user has left also carries\
+        \ `current`: the user as a GET answers it now."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/UserConflict"
+    ApplicationConflict:
+      description: "The request conflicts with stored state (`conflict`). An edit prepared against a revision the application has left also carries\
+        \ `current`: the application as a GET answers it now."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApplicationConflict"
+    EnvironmentConflict:
+      description: "The request conflicts with stored state (`conflict`). An edit prepared against a revision the environment has left also carries\
+        \ `current`: the environment as a GET answers it now."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EnvironmentConflict"
+    AgentConflict:
+      description: "The request conflicts with stored state (`conflict`). An edit prepared against a revision the agent has left also carries\
+        \ `current`: the agent as a GET answers it now."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AgentConflict"
+    PolicyConflict:
+      description: "The request conflicts with stored state (`conflict`). An edit prepared against a revision the policy has left also carries\
+        \ `current`: the policy as a GET answers it now."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PolicyConflict"
+    AlertRuleConflict:
+      description: "The request conflicts with stored state (`conflict`). An edit prepared against a revision the alert rule has left also carries\
+        \ `current`: the alert rule as a GET answers it now."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AlertRuleConflict"
+    SystemSettingsConflict:
+      description: "The request conflicts with stored state (`conflict`). An edit prepared against a revision the system settings has left also carries\
+        \ `current`: the system settings as a GET answers it now."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SystemSettingsConflict"
     BadRequest:
       description: "The request body or a parameter is invalid (`invalid_request`, `invalid_json`, `batch_too_large`)."
       content:
@@ -2760,6 +2851,72 @@ components:
         items:
           $ref: "#/components/schemas/EventAction"
   schemas:
+    UserConflict:
+      allOf:
+      - $ref: "#/components/schemas/Error"
+      - type: object
+        properties:
+          current:
+            $ref: "#/components/schemas/User"
+    ApplicationConflict:
+      allOf:
+      - $ref: "#/components/schemas/Error"
+      - type: object
+        properties:
+          current:
+            $ref: "#/components/schemas/Application"
+    EnvironmentConflict:
+      allOf:
+      - $ref: "#/components/schemas/Error"
+      - type: object
+        properties:
+          current:
+            $ref: "#/components/schemas/Environment"
+    AgentConflict:
+      allOf:
+      - $ref: "#/components/schemas/Error"
+      - type: object
+        properties:
+          current:
+            $ref: "#/components/schemas/Agent"
+    PolicyConflict:
+      allOf:
+      - $ref: "#/components/schemas/Error"
+      - type: object
+        properties:
+          current:
+            $ref: "#/components/schemas/Policy"
+    AlertRuleConflict:
+      allOf:
+      - $ref: "#/components/schemas/Error"
+      - type: object
+        properties:
+          current:
+            $ref: "#/components/schemas/AlertRule"
+    SystemSettingsConflict:
+      allOf:
+      - $ref: "#/components/schemas/Error"
+      - type: object
+        properties:
+          current:
+            $ref: "#/components/schemas/SystemSettings"
+    Revision:
+      type: integer
+      format: int64
+      minimum: 1
+      description: "Advances with every edit of this resource; send it back as `expected_revision`"
+    ExpectedRevision:
+      type: integer
+      format: int64
+      minimum: 1
+      description: "The `revision` of the resource this edit was prepared against. When the resource has moved on since, the edit is refused\
+        \ with 409 (`conflict`, field `/expected_revision`) and the answer's `current` is the resource as it is now."
+    BasedOnLatest:
+      type: integer
+      minimum: 0
+      description: "The policy's `latest_version` when the draft was started, 0 for a policy with no version. The console captures it when\
+        \ editing begins and never refreshes it: once another version has been created, the draft is refused with 409 (`conflict`, field\
+        \ `/based_on_latest`) and the answer's `current` is the policy as it is now."
     Error:
       type: object
       description: Body of every error response.
@@ -2845,8 +3002,10 @@ components:
             $ref: "#/components/schemas/User"
     User:
       type: object
-      required: [id, email, name, roles, access, created_at, updated_at]
+      required: [revision, id, email, name, roles, access, created_at, updated_at]
       properties:
+        revision:
+          $ref: "#/components/schemas/Revision"
         id: {type: string}
         email: {type: string}
         name: {type: string}
@@ -2889,8 +3048,10 @@ components:
             $ref: "#/components/schemas/Application"
     Application:
       type: object
-      required: [id, name, description, created_at, environments, fleet, secret_version]
+      required: [revision, id, name, description, created_at, environments, fleet, secret_version]
       properties:
+        revision:
+          $ref: "#/components/schemas/Revision"
         id: {type: string}
         name: {type: string}
         description: {type: string}
@@ -2907,8 +3068,10 @@ components:
         secret_version: {type: integer, format: int64, minimum: 1, description: Increases with every rotation}
     Environment:
       type: object
-      required: [id, application_id, name, kind, created_at]
+      required: [revision, id, application_id, name, kind, created_at]
       properties:
+        revision:
+          $ref: "#/components/schemas/Revision"
         id: {type: string}
         application_id: {type: string}
         name: {type: string}
@@ -2926,9 +3089,11 @@ components:
         total: {type: integer}
     Agent:
       type: object
-      required: [id, application_id, environment_id, hostname, display_name, runtime, version, status, version_status, policy_status, last_seen_at,
+      required: [revision, id, application_id, environment_id, hostname, display_name, runtime, version, status, version_status, policy_status, last_seen_at,
         registered_at]
       properties:
+        revision:
+          $ref: "#/components/schemas/Revision"
         id: {type: string}
         application_id: {type: string}
         environment_id: {type: string}
@@ -3484,8 +3649,10 @@ components:
             $ref: "#/components/schemas/AlertRule"
     AlertRule:
       type: object
-      required: [id, name, description, enabled, event_type, severity, conditions, target, created_at, updated_at]
+      required: [revision, id, name, description, enabled, event_type, severity, conditions, target, created_at, updated_at]
       properties:
+        revision:
+          $ref: "#/components/schemas/Revision"
         id: {type: string}
         application_id: {type: string, description: Absent for installation-wide rules}
         name: {type: string}
@@ -3827,8 +3994,11 @@ components:
       description: "At least 8 characters and at most 72 bytes in UTF-8, used exactly as typed (never trimmed)."
     UserPatch:
       type: object
-      minProperties: 1
+      minProperties: 2
+      required: [expected_revision]
       properties:
+        expected_revision:
+          $ref: "#/components/schemas/ExpectedRevision"
         name: {type: string, minLength: 1, maxLength: 120}
         roles:
           type: array
@@ -3839,11 +4009,13 @@ components:
         disabled: {type: boolean}
         access:
           $ref: "#/components/schemas/UserAccess"
-      description: Only the fields sent change.
+      description: "`expected_revision` and at least one member to change. Only the members sent change."
     PasswordReset:
       type: object
-      required: [password]
+      required: [expected_revision, password]
       properties:
+        expected_revision:
+          $ref: "#/components/schemas/ExpectedRevision"
         password:
           $ref: "#/components/schemas/Password"
     OwnPasswordChange:
@@ -3893,8 +4065,11 @@ components:
           $ref: "#/components/schemas/EnvironmentKind"
     EnvironmentPatch:
       type: object
-      minProperties: 1
+      minProperties: 2
+      required: [expected_revision]
       properties:
+        expected_revision:
+          $ref: "#/components/schemas/ExpectedRevision"
         name:
           $ref: "#/components/schemas/EnvironmentName"
         kind:
@@ -3914,8 +4089,11 @@ components:
             $ref: "#/components/schemas/EnvironmentCreate"
     ApplicationPatch:
       type: object
-      minProperties: 1
+      minProperties: 2
+      required: [expected_revision]
       properties:
+        expected_revision:
+          $ref: "#/components/schemas/ExpectedRevision"
         name:
           $ref: "#/components/schemas/ApplicationName"
         description: {type: string, maxLength: 500}
@@ -4130,8 +4308,11 @@ components:
           enum: [full, canary, baseline]
     AgentPatch:
       type: object
-      minProperties: 1
+      minProperties: 2
+      required: [expected_revision]
       properties:
+        expected_revision:
+          $ref: "#/components/schemas/ExpectedRevision"
         alias: {type: string, maxLength: 80, description: Empty string removes the alias}
         ignored: {type: boolean, description: Ignored agents are hidden from lists and fleet counts}
     ScopeKind:
@@ -4206,8 +4387,10 @@ components:
           expected_revision: {type: integer, minimum: 0, description: The revision the change was prepared against}
     PolicySummary:
       type: object
-      required: [id, name, description, assignment_count, created_at, updated_at]
+      required: [revision, id, name, description, assignment_count, created_at, updated_at]
       properties:
+        revision:
+          $ref: "#/components/schemas/Revision"
         id: {type: string}
         name: {type: string}
         description: {type: string}
@@ -4275,16 +4458,21 @@ components:
         note: {type: string, maxLength: 200}
     PolicyPatch:
       type: object
-      minProperties: 1
+      minProperties: 2
+      required: [expected_revision]
       properties:
+        expected_revision:
+          $ref: "#/components/schemas/ExpectedRevision"
         name:
           $ref: "#/components/schemas/PolicyName"
         description: {type: string, maxLength: 500}
         archived: {type: boolean}
     PolicyVersionCreate:
       type: object
-      required: [rules]
+      required: [based_on_latest, rules]
       properties:
+        based_on_latest:
+          $ref: "#/components/schemas/BasedOnLatest"
         rules:
           type: array
           minItems: 1
@@ -4293,6 +4481,12 @@ components:
           items:
             $ref: "#/components/schemas/RuleInput"
         note: {type: string, maxLength: 200}
+    PolicyRestore:
+      type: object
+      required: [based_on_latest]
+      properties:
+        based_on_latest:
+          $ref: "#/components/schemas/BasedOnLatest"
     EventType:
       type: string
       enum: [attack, hook, performance, crash, error]
@@ -4443,9 +4637,12 @@ components:
           $ref: "#/components/schemas/AlertTarget"
     AlertRulePatch:
       type: object
-      minProperties: 1
+      minProperties: 2
+      required: [expected_revision]
       description: "application_id cannot change. Omitting conditions keeps the stored condition, even one that cannot be parsed."
       properties:
+        expected_revision:
+          $ref: "#/components/schemas/ExpectedRevision"
         name: {type: string, minLength: 1, maxLength: 120}
         description: {type: string, maxLength: 500}
         enabled: {type: boolean}
@@ -4502,7 +4699,10 @@ components:
     SystemSettings:
       type: object
       description: "A member is absent while it is not set. `updated_at` and `updated_by` say who last changed any of them, and are absent until someone has."
+      required: [revision]
       properties:
+        revision:
+          $ref: "#/components/schemas/Revision"
         public_url:
           type: string
           description: "Address agents use to reach the API; the console's agent setup shows it"
@@ -4512,8 +4712,11 @@ components:
           $ref: "#/components/schemas/Actor"
     SystemSettingsPatch:
       type: object
-      minProperties: 1
+      minProperties: 2
+      required: [expected_revision]
       properties:
+        expected_revision:
+          $ref: "#/components/schemas/ExpectedRevision"
         public_url:
           type: string
           format: uri

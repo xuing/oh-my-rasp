@@ -80,7 +80,7 @@ func (s *Store) readApplications(ctx context.Context, q reader, scope tenancy.Sc
 	args = append(args, s.now().UTC().Add(-s.offlineTTL()))
 	online := connectivitySQL("g.status", "g.last_seen_at", fmt.Sprintf("$%d", len(args))) + " = 'online'"
 	rows, err := q.QueryContext(ctx, `
-		SELECT a.id, a.name, a.description, a.secret_preview, a.secret_version, a.created_at, f.total, f.online
+		SELECT a.id, a.revision, a.name, a.description, a.secret_preview, a.secret_version, a.created_at, f.total, f.online
 		FROM applications a
 		CROSS JOIN LATERAL (
 			SELECT count(*) AS total, count(*) FILTER (WHERE `+online+`) AS online
@@ -97,7 +97,7 @@ func (s *Store) readApplications(ctx context.Context, q reader, scope tenancy.Sc
 	ids := []string{}
 	for rows.Next() {
 		var app control.Application
-		if err := rows.Scan(&app.ID, &app.Name, &app.Description, &app.SecretPreview, &app.SecretVersion, &app.CreatedAt, &app.Fleet.Total, &app.Fleet.Online); err != nil {
+		if err := rows.Scan(&app.ID, &app.Revision, &app.Name, &app.Description, &app.SecretPreview, &app.SecretVersion, &app.CreatedAt, &app.Fleet.Total, &app.Fleet.Online); err != nil {
 			return nil, err
 		}
 		app.Environments = []control.Environment{}
@@ -112,7 +112,7 @@ func (s *Store) readApplications(ctx context.Context, q reader, scope tenancy.Sc
 		return apps, nil
 	}
 	envRows, err := q.QueryContext(ctx, `
-		SELECT id, application_id, name, kind, created_at
+		SELECT `+environmentColumns+`
 		FROM environments
 		WHERE application_id = ANY($1::text[])
 		ORDER BY name COLLATE "C", id
@@ -126,11 +126,10 @@ func (s *Store) readApplications(ctx context.Context, q reader, scope tenancy.Sc
 		byID[apps[i].ID] = &apps[i]
 	}
 	for envRows.Next() {
-		var env control.Environment
-		if err := envRows.Scan(&env.ID, &env.ApplicationID, &env.Name, &env.Kind, &env.CreatedAt); err != nil {
+		env, err := scanEnvironment(envRows)
+		if err != nil {
 			return nil, err
 		}
-		env.Kind = control.NormalizeEnvironmentKind(env.Kind)
 		byID[env.ApplicationID].Environments = append(byID[env.ApplicationID].Environments, env)
 	}
 	return apps, envRows.Err()
@@ -144,6 +143,7 @@ func (s *Store) CreateApplication(ctx context.Context, input control.Application
 	secret := control.NewSecret()
 	preview, _ := control.SecretPreview(secret)
 	app := control.Application{
+		Revision:      1,
 		ID:            control.NewID("app"),
 		Name:          input.Name,
 		Description:   input.Description,
@@ -188,9 +188,16 @@ func (s *Store) UpdateApplication(ctx context.Context, appID string, patch contr
 		if err := liveApplication(ctx, tx, appID); err != nil {
 			return control.Application{}, err
 		}
+		current, err := s.readApplication(ctx, tx, appID)
+		if err != nil {
+			return control.Application{}, err
+		}
+		if err := revise("application", current, current.Revision, patch.ExpectedRevision); err != nil {
+			return control.Application{}, err
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE applications
-			SET name = COALESCE($1, name), description = COALESCE($2, description), updated_at = $3
+			SET name = COALESCE($1, name), description = COALESCE($2, description), updated_at = $3, revision = revision + 1
 			WHERE id = $4
 		`, patch.Name, patch.Description, s.now().UTC(), appID); err != nil {
 			return control.Application{}, mapConstraintError(err)
@@ -255,6 +262,7 @@ func (s *Store) DeleteApplication(ctx context.Context, appID string) error {
 
 func (s *Store) insertEnvironment(ctx context.Context, tx *sql.Tx, appID string, input control.Environment, now time.Time) (control.Environment, error) {
 	env := control.Environment{
+		Revision:      1,
 		ID:            control.NewID("env"),
 		ApplicationID: appID,
 		Name:          input.Name,
@@ -298,22 +306,39 @@ func (s *Store) UpdateEnvironment(ctx context.Context, appID string, envID strin
 		if err := liveApplication(ctx, tx, appID); err != nil {
 			return control.Environment{}, err
 		}
-		var env control.Environment
-		err := tx.QueryRowContext(ctx, `
-			UPDATE environments
-			SET name = COALESCE($1, name), kind = COALESCE($2, kind), updated_at = $3
-			WHERE id = $4 AND application_id = $5
-			RETURNING id, application_id, name, kind, created_at
-		`, patch.Name, kind, s.now().UTC(), envID, appID).Scan(&env.ID, &env.ApplicationID, &env.Name, &env.Kind, &env.CreatedAt)
+		current, err := scanEnvironment(tx.QueryRowContext(ctx, `
+			SELECT `+environmentColumns+` FROM environments WHERE id = $1 AND application_id = $2
+		`, envID, appID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return control.Environment{}, control.ErrNotFound
 		}
 		if err != nil {
+			return control.Environment{}, err
+		}
+		if err := revise("environment", current, current.Revision, patch.ExpectedRevision); err != nil {
+			return control.Environment{}, err
+		}
+		env, err := scanEnvironment(tx.QueryRowContext(ctx, `
+			UPDATE environments
+			SET name = COALESCE($1, name), kind = COALESCE($2, kind), updated_at = $3, revision = revision + 1
+			WHERE id = $4
+			RETURNING `+environmentColumns, patch.Name, kind, s.now().UTC(), envID))
+		if err != nil {
 			return control.Environment{}, mapConstraintError(err)
 		}
-		env.Kind = control.NormalizeEnvironmentKind(env.Kind)
 		return env, s.audit(ctx, tx, "environment.update", envID, changed)
 	})
+}
+
+const environmentColumns = `id, revision, application_id, name, kind, created_at`
+
+func scanEnvironment(row interface{ Scan(...any) error }) (control.Environment, error) {
+	var env control.Environment
+	if err := row.Scan(&env.ID, &env.Revision, &env.ApplicationID, &env.Name, &env.Kind, &env.CreatedAt); err != nil {
+		return control.Environment{}, err
+	}
+	env.Kind = control.NormalizeEnvironmentKind(env.Kind)
+	return env, nil
 }
 
 // DeleteEnvironment refuses while agents are registered in the environment.

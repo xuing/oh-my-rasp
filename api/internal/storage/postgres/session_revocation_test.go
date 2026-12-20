@@ -132,9 +132,9 @@ func TestPostgresUserForTokenIsAuthoritativeOverStaleValkeyCache(t *testing.T) {
 
 		capturedDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
 			return &sliceRows{
-				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "last_login_at", "scope"},
+				cols: []string{"id", "revision", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "last_login_at", "scope"},
 				rows: [][]driver.Value{{
-					"usr_ops", "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, nil, `"all"`,
+					"usr_ops", int64(1), "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, nil, `"all"`,
 				}},
 			}, nil
 		}

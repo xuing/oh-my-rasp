@@ -45,7 +45,7 @@ func (s *strictServer) CreatePolicy(ctx context.Context, request generated.Creat
 	if err != nil {
 		return nil, err
 	}
-	return generated.CreatePolicy201JSONResponse(openAPIPolicy(policy.VisibleTo(tenancy.FromContext(ctx)))), nil
+	return generated.CreatePolicy201JSONResponse(policyBody(ctx, policy)), nil
 }
 
 func (s *strictServer) GetPolicy(ctx context.Context, request generated.GetPolicyRequestObject) (generated.GetPolicyResponseObject, error) {
@@ -53,23 +53,19 @@ func (s *strictServer) GetPolicy(ctx context.Context, request generated.GetPolic
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetPolicy200JSONResponse(openAPIPolicy(policy.VisibleTo(tenancy.FromContext(ctx)))), nil
+	return generated.GetPolicy200JSONResponse(policyBody(ctx, policy)), nil
 }
 
 func (s *strictServer) UpdatePolicy(ctx context.Context, request generated.UpdatePolicyRequestObject) (generated.UpdatePolicyResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
-	current, err := s.server.store.GetPolicy(ctx, request.PolicyID)
-	if err != nil {
-		return nil, err
-	}
-	patch := control.PolicyPatch{ExpectedRevision: current.Revision, Name: request.Body.Name, Description: request.Body.Description, Archived: request.Body.Archived}
+	patch := control.PolicyPatch{ExpectedRevision: request.Body.ExpectedRevision, Name: request.Body.Name, Description: request.Body.Description, Archived: request.Body.Archived}
 	policy, err := s.server.store.UpdatePolicy(ctx, request.PolicyID, patch)
 	if err != nil {
 		return nil, err
 	}
-	return generated.UpdatePolicy200JSONResponse(openAPIPolicy(policy.VisibleTo(tenancy.FromContext(ctx)))), nil
+	return generated.UpdatePolicy200JSONResponse(policyBody(ctx, policy)), nil
 }
 
 // CreatePolicyVersion answers 201 with a new version, or 200 with the
@@ -78,11 +74,7 @@ func (s *strictServer) CreatePolicyVersion(ctx context.Context, request generate
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
-	current, err := s.server.store.GetPolicy(ctx, request.PolicyID)
-	if err != nil {
-		return nil, err
-	}
-	version, created, err := s.server.store.CreatePolicyVersion(ctx, request.PolicyID, controlRules(request.Body.Rules), stringFromPointer(request.Body.Note), current.LatestVersion)
+	version, created, err := s.server.store.CreatePolicyVersion(ctx, request.PolicyID, controlRules(request.Body.Rules), stringFromPointer(request.Body.Note), request.Body.BasedOnLatest)
 	switch {
 	case err != nil:
 		return nil, err
@@ -104,11 +96,10 @@ func (s *strictServer) GetPolicyVersion(ctx context.Context, request generated.G
 }
 
 func (s *strictServer) RestorePolicyDefaults(ctx context.Context, request generated.RestorePolicyDefaultsRequestObject) (generated.RestorePolicyDefaultsResponseObject, error) {
-	current, err := s.server.store.GetPolicy(ctx, request.PolicyID)
-	if err != nil {
-		return nil, err
+	if request.Body == nil {
+		return nil, control.ErrInvalid
 	}
-	version, created, err := s.server.store.RestorePolicyDefaults(ctx, request.PolicyID, current.LatestVersion)
+	version, created, err := s.server.store.RestorePolicyDefaults(ctx, request.PolicyID, request.Body.BasedOnLatest)
 	switch {
 	case err != nil:
 		return nil, err
