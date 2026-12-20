@@ -24,6 +24,8 @@ export type Seed = {
   agent: { id: string; hostname: string };
   policy: { id: string; name: string };
   attack: { message: string };
+  /** What the seeded instance reports as: its application's credentials and where its events come from. */
+  reporter: { applicationId: string; secret: string; event: EventSource };
   dependency: { name: string; vulnerability: string; fixedVersion: string };
   finding: { title: string };
 };
@@ -54,7 +56,7 @@ export async function seed(client: Client): Promise<Seed> {
   const { data: preview } = await previewPolicyAssignment({ ...options, body: draft });
   await createPolicyAssignment({ ...options, body: { ...draft, expected_revision: preview.revision } });
 
-  const event = { application_id: application.id, environment_id: environment.id, agent_id: agent.id, policy_id: policy.id, policy_version: 1 };
+  const event: EventSource = { application_id: application.id, environment_id: environment.id, agent_id: agent.id, policy_id: policy.id, policy_version: 1 };
   const attack = { message: `${tag} SQL tautology blocked` };
   await asAgent.attack({
     ...event,
@@ -104,9 +106,24 @@ export async function seed(client: Client): Promise<Seed> {
     agent: { id: agent.id, hostname },
     policy: { id: policy.id, name: policy.name },
     attack,
+    reporter: { applicationId: application.id, secret: created.secret, event },
     dependency,
     finding,
   };
+}
+
+type EventSource = { application_id: string; environment_id: string; agent_id: string; policy_id: string; policy_version: number };
+
+/** Reports an attack of its own from the seeded instance, for a test that changes it, so no other test sees the change. */
+export async function reportAttack({ reporter }: Seed, message: string) {
+  await agentClient(reporter.applicationId, reporter.secret).attack({
+    ...reporter.event,
+    hook: "sql",
+    algorithm: "sql_userinput",
+    severity: "critical",
+    message,
+  });
+  return { message };
 }
 
 /**

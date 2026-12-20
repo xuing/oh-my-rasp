@@ -35,10 +35,10 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
   await expect(page).not.toHaveURL(/[?&]event=/);
 });
 
-test("an event moved to the recycle bin can be restored", async ({ page, seed, api: client }) => {
+test("an event moved to the recycle bin can be restored", async ({ page, seed, attack, api: client }) => {
   await page.goto(`/apps/${seed.application.id}/threats`);
-  const row = page.getByRole("row").filter({ hasText: seed.attack.message });
-  await row.getByRole("checkbox", { name: t.common.selectRow(seed.attack.message) }).check();
+  const row = page.getByRole("row").filter({ hasText: attack.message });
+  await row.getByRole("checkbox", { name: t.common.selectRow(attack.message) }).check();
   await page.getByRole("button", { name: t.threats.moveToBin }).click();
   await expect(page.getByText(t.threats.moved(1))).toBeVisible();
   await expect(row).toBeHidden();
@@ -47,25 +47,25 @@ test("an event moved to the recycle bin can be restored", async ({ page, seed, a
   await page.getByRole("button", { name: t.threats.undo }).click();
   await expect(page.getByText(t.threats.restored(1))).toBeVisible();
   await expect(row).toBeVisible();
-  await row.getByRole("checkbox", { name: t.common.selectRow(seed.attack.message) }).check();
+  await row.getByRole("checkbox", { name: t.common.selectRow(attack.message) }).check();
   await page.getByRole("button", { name: t.threats.moveToBin }).click();
   await expect(row).toBeHidden();
 
   await page.getByRole("button", { name: t.threats.recycleBin }).click();
   await expect(page.getByRole("heading", { name: t.threats.recycleBin })).toBeVisible();
-  const binned = page.getByRole("row").filter({ hasText: seed.attack.message });
+  const binned = page.getByRole("row").filter({ hasText: attack.message });
   await expect(page.getByRole("columnheader", { name: t.threats.movedBy })).toBeVisible();
   // Moved by whoever is signed in, just now.
   const { data: me } = await getMe({ client, throwOnError: true });
   await expect(binned).toContainText(me.user.name || me.user.email);
   const movedAt = await binned.locator("time").first().getAttribute("datetime");
   expect(Date.now() - Date.parse(movedAt ?? "")).toBeLessThan(5 * 60_000);
-  await binned.getByRole("checkbox", { name: t.common.selectRow(seed.attack.message) }).check();
+  await binned.getByRole("checkbox", { name: t.common.selectRow(attack.message) }).check();
   await page.getByRole("button", { name: t.threats.restore }).click();
   await expect(page.getByText(t.threats.restored(1))).toBeVisible();
 
   await page.getByRole("button", { name: t.threats.backToEvents }).click();
-  await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: attack.message })).toBeVisible();
 });
 
 test("a selection belongs to its filter: clearing the filter does not bring a hidden row back selected", async ({ page, seed }) => {
@@ -242,9 +242,9 @@ test("a list that could not load does not claim to be checking for new events", 
   await expect(page.getByText(t.threats.checking)).toHaveCount(0);
 });
 
-test("an event moved to the bin from its sheet offers the same Undo as from the list", async ({ page, seed }) => {
+test("an event moved to the bin from its sheet offers the same Undo as from the list", async ({ page, seed, attack }) => {
   await page.goto(`/apps/${seed.application.id}/threats`);
-  await page.getByRole("row").filter({ hasText: seed.attack.message }).getByRole("link").click();
+  await page.getByRole("row").filter({ hasText: attack.message }).getByRole("link").click();
   const sheet = page.getByRole("dialog");
   await sheet.getByRole("button", { name: t.threats.moveToBin }).click();
   await expect(page.getByText(t.threats.moved(1))).toBeVisible();
