@@ -53,6 +53,7 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   const discard = page.getByRole("dialog", { name: t.common.discardTitle });
   await expect(discard).toBeVisible();
   await discard.getByRole("button", { name: t.common.cancel }).click();
+  await expect(discard).toBeHidden();
   await expect(editing.getByLabel(t.policies.name, { exact: true })).toHaveValue(`${rule} renamed`);
   await page.keyboard.press("Escape");
   await discard.getByRole("button", { name: t.common.discard }).click();

@@ -149,7 +149,7 @@ test("a case export shows what the importer will refuse and which inputs were ke
 test("a case name the importer cannot file is refused beside the field, before anything is sent", async ({ page, seed }) => {
   const sent: string[] = [];
   page.on("request", (request) => {
-    if (request.url().includes("/export-case")) sent.push(request.url());
+    if (new URL(request.url()).pathname.endsWith("/export-case")) sent.push(request.url());
   });
   await page.goto(`/apps/${seed.application.id}/threats`);
   await page.getByRole("row").filter({ hasText: seed.attack.message }).getByRole("link").click();
