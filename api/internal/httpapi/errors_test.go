@@ -18,6 +18,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func TestWriteErrorMapsDomainErrorsToTheErrorContract(t *testing.T) {
@@ -164,8 +165,8 @@ func TestRequestBodyDecodeErrorsNameTheMember(t *testing.T) {
 	}{
 		{"string", http.MethodPost, "/api/v1/applications", `{"name":5}`, typeError("/name", "must be a string")},
 		{"nested array member", http.MethodPost, "/api/v1/policies/validate", `{"rules":[{"name":"a","hook":"sql","expression":"true"},{"name":"b","hook":5,"expression":"true"}]}`, typeError("/rules/1/hook", "must be a string")},
-		{"integer", http.MethodPost, "/api/v1/policy-assignments", `{"action":"assign","scope":{"kind":"organization"},"expected_revision":0,"version":"two"}`, typeError("/version", "must be an integer")},
-		{"boolean", http.MethodPatch, "/api/v1/alert-rules/alr_missing", `{"enabled":"yes"}`, typeError("/enabled", "must be true or false")},
+		{"integer", http.MethodPost, "/api/v1/policy-assignments", `{"action":"assign","scope":{"kind":"installation"},"expected_revision":0,"version":"two"}`, typeError("/version", "must be an integer")},
+		{"boolean", http.MethodPatch, "/api/v1/alert-rules/alr_missing", `{"expected_revision":1,"enabled":"yes"}`, typeError("/enabled", "must be true or false")},
 		{"array", http.MethodPost, "/api/v1/users", `{"email":"a@example.test","name":"N","password":"long-enough","roles":"admin","access":{"mode":"all","application_ids":[]}}`, typeError("/roles", "must be an array")},
 		{"whole body", http.MethodPost, "/api/v1/applications", `[1]`, typeError("", "must be an object")},
 		{"a format the binder parses", http.MethodPost, "/api/v1/users", `{"email":"not-an-email","name":"N","password":"long-enough","roles":["viewer"],"access":{"mode":"all","application_ids":[]}}`,
@@ -217,9 +218,9 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 	checks := &storetest.PasswordChecks{}
 	store := testStore(t, time.Now).WithPasswordCheck(checks.Check)
 	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
-	leaver, _ := client.createUser(t, "leaver@example.test", []control.Role{control.RoleViewer}, nil)
+	leaver, _ := client.createUser(t, "leaver@example.test", []control.Role{control.RoleViewer}, tenancy.All())
 	disabled := true
-	if _, err := store.UpdateUser(t.Context(), client.adminActor(t), leaver.ID, control.UserPatch{Disabled: &disabled}); err != nil {
+	if _, err := storetest.EditUser(client.adminActor(t).In(t.Context()), store, leaver.ID, control.UserPatch{Disabled: &disabled}); err != nil {
 		t.Fatal(err)
 	}
 	checks.Take()
@@ -267,7 +268,7 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 func TestTheLongestAccountEmailSignsInHoweverItIsPadded(t *testing.T) {
 	client := newTestClient(t)
 	email := strings.Repeat("l", control.MaxAccountEmailLength-len("@example.test")) + "@example.test"
-	client.createUser(t, email, []control.Role{control.RoleViewer}, nil)
+	client.createUser(t, email, []control.Role{control.RoleViewer}, tenancy.All())
 	for _, padded := range []string{email, "\n" + strings.Repeat(" ", 64) + email + "\t"} {
 		rec := client.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, map[string]any{"email": padded, "password": testUserPassword})
 		if rec.Code != http.StatusOK {

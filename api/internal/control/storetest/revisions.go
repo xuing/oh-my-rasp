@@ -32,6 +32,22 @@ func EditApplication(ctx context.Context, store control.Store, appID string, pat
 	return store.UpdateApplication(ctx, appID, patch)
 }
 
+// EditAgent updates the agent as the caller of ctx.
+func EditAgent(ctx context.Context, store control.Store, agentID string, patch control.AgentPatch) (control.AgentView, error) {
+	if agent, err := store.GetAgent(ctx, agentID); err == nil {
+		patch.ExpectedRevision = agent.Revision
+	}
+	return store.UpdateAgent(ctx, agentID, patch)
+}
+
+// EditSystemSettings changes the installation's settings as the caller of ctx.
+func EditSystemSettings(ctx context.Context, store control.Store, change control.SystemSettingsChange) (control.SystemSettings, error) {
+	if settings, err := store.GetSystemSettings(ctx); err == nil {
+		change.ExpectedRevision = settings.Revision
+	}
+	return store.UpdateSystemSettings(ctx, change)
+}
+
 // EditEnvironment updates the environment as the caller of ctx.
 func EditEnvironment(ctx context.Context, store control.Store, appID string, envID string, patch control.EnvironmentPatch) (control.Environment, error) {
 	if app, err := store.GetApplication(ctx, appID); err == nil {

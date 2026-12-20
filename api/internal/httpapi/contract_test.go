@@ -274,8 +274,8 @@ func TestEveryBodyBudgetHoldsTheLargestBodyItsSchemaAllows(t *testing.T) {
 			}
 		}
 	}
-	if bodies != 41 {
-		t.Errorf("expected the 41 bodies the contract declares, found %d", bodies)
+	if bodies != 42 {
+		t.Errorf("expected the 42 bodies the contract declares, found %d", bodies)
 	}
 	const daemonBatchBytes = 2<<20 - 4096 // MAX_BATCH_PAYLOAD_BYTES, daemon/src/uploader/shipper.rs
 	if agentReport.bytes < daemonBatchBytes {
@@ -377,13 +377,18 @@ func TestTheRulesBudgetHoldsAPolicyAtTheEncodedSizeLimit(t *testing.T) {
 	if validation := control.ValidateRules(ruleSet); !validation.Valid {
 		t.Fatalf("expected the rule validator to accept the rules, got %v", validation.Problems[:min(3, len(validation.Problems))])
 	}
-	version := map[string]any{"rules": ruleSet, "note": strings.Repeat("n", int(*spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["note"].Value.MaxLength))}
+	version := map[string]any{"based_on_latest": 1, "rules": ruleSet, "note": strings.Repeat("n", int(*spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["note"].Value.MaxLength))}
 	var compact, indented bytes.Buffer
 	compactEncoder := json.NewEncoder(&compact)
 	compactEncoder.SetEscapeHTML(false)
 	indentedEncoder := json.NewEncoder(&indented)
 	indentedEncoder.SetIndent("", "\t")
-	if compactEncoder.Encode(version) != nil || indentedEncoder.Encode(version) != nil {
+	if compactEncoder.Encode(version) != nil {
+		t.Fatal("encode the policy version")
+	}
+	// The second is drafted on the version the first makes.
+	version["based_on_latest"] = 2
+	if indentedEncoder.Encode(version) != nil {
 		t.Fatal("encode the policy version")
 	}
 	client := newTestClient(t)

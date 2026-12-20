@@ -17,6 +17,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // call sends a request as token and decodes the JSON answer, if any.
@@ -43,7 +44,7 @@ func fieldProblems(t *testing.T, answer map[string]any) map[string]string {
 	return problems
 }
 
-func alertRuleBody(overrides map[string]any) map[string]any {
+func alertRuleRequest(overrides map[string]any) map[string]any {
 	body := map[string]any{
 		"name": "Critical SQL", "enabled": true, "event_type": "attack", "severity": "high",
 		"conditions": []any{map[string]any{"field": "hook", "operator": "equals", "value": "sql"}},
@@ -61,7 +62,7 @@ func alertRuleBody(overrides map[string]any) map[string]any {
 
 func (c *testClient) ingestAttack(t *testing.T, hook string, severity string) {
 	t.Helper()
-	if _, err := c.store.IngestEvent(t.Context(), control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", AgentID: "agt_a", Hook: hook, Severity: severity, Message: "probe"}); err != nil {
+	if _, err := c.store.IngestEvent(c.agentOf(t, "app_default"), control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", AgentID: "agt_a", Hook: hook, Severity: severity, Message: "probe"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -70,7 +71,7 @@ func TestAlertRuleLifecycleThroughTheAPI(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
 
-	status, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{
+	status, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(map[string]any{
 		"application_id": "app_default", "description": "SQL probes",
 		"conditions": []any{
 			map[string]any{"field": "hook", "operator": "equals", "value": "sql"},
@@ -91,7 +92,7 @@ func TestAlertRuleLifecycleThroughTheAPI(t *testing.T) {
 	if fmt.Sprint(created["conditions"]) != fmt.Sprint(wantConditions) || created["condition_error"] != nil || created["target_error"] != nil || created["last_delivery"] != nil {
 		t.Fatalf("conditions must read back as submitted, with no error members: %v", created)
 	}
-	stored, err := client.store.GetAlertRule(t.Context(), id)
+	stored, err := client.store.GetAlertRule(tenancy.WithScope(t.Context(), tenancy.All()), id)
 	if err != nil || stored.Condition != `v2:hook equals "sql" && severity at_least "high"` {
 		t.Fatalf("the stored format stays the condition text: %q %v", stored.Condition, err)
 	}
@@ -104,7 +105,7 @@ func TestAlertRuleLifecycleThroughTheAPI(t *testing.T) {
 		t.Fatalf("get: %d %v", status, fetched)
 	}
 
-	status, patched := client.call(t, http.MethodPatch, "/api/v1/alert-rules/"+id, token, map[string]any{"name": "Renamed", "conditions": []any{}})
+	status, patched := client.call(t, http.MethodPatch, "/api/v1/alert-rules/"+id, token, map[string]any{"expected_revision": 1, "name": "Renamed", "conditions": []any{}})
 	if status != http.StatusOK || patched["name"] != "Renamed" || fmt.Sprint(patched["conditions"]) != "[]" || patched["target"] != created["target"] || patched["severity"] != "high" {
 		t.Fatalf("patch: %d %v", status, patched)
 	}
@@ -123,7 +124,7 @@ func TestAlertRuleLifecycleThroughTheAPI(t *testing.T) {
 			t.Fatalf("%s after delete: %d", method, status)
 		}
 	}
-	if status, _ := client.call(t, http.MethodPatch, "/api/v1/alert-rules/"+id, token, map[string]any{"name": "again"}); status != http.StatusNotFound {
+	if status, _ := client.call(t, http.MethodPatch, "/api/v1/alert-rules/"+id, token, map[string]any{"expected_revision": 2, "name": "again"}); status != http.StatusNotFound {
 		t.Fatalf("patch after delete: %d", status)
 	}
 	_, listed = client.call(t, http.MethodGet, "/api/v1/alert-rules", token, nil)
@@ -145,7 +146,7 @@ func TestEveryEventTypeTheContractAllowsIsAccepted(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
 	for _, eventType := range []string{"attack", "hook", "performance", "crash", "error", "dependency"} {
-		status, answer := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"name": "On " + eventType, "event_type": eventType, "severity": "low", "conditions": []any{}}))
+		status, answer := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(map[string]any{"name": "On " + eventType, "event_type": eventType, "severity": "low", "conditions": []any{}}))
 		if status != http.StatusCreated || answer["event_type"] != eventType || answer["severity"] != "low" {
 			t.Errorf("%s: %d %v", eventType, status, answer)
 		}
@@ -180,7 +181,7 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 		"at_least on a hook":      {map[string]any{"conditions": condition("hook", "at_least", "high")}, map[string]string{"/conditions/0/operator": "not_allowed"}},
 		"several at once":         {map[string]any{"name": "", "target": "ops", "conditions": condition("colour", "equals", "red")}, map[string]string{"/name": "too_short", "/target": "invalid_format", "/conditions/0/field": "invalid"}},
 	} {
-		status, answer := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(tc.overrides))
+		status, answer := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(tc.overrides))
 		got := fieldProblems(t, answer)
 		if status != http.StatusBadRequest || answer["error"] != "invalid_request" || fmt.Sprint(got) != fmt.Sprint(tc.want) {
 			t.Errorf("%s: expected 400 %v, got %d %v", name, tc.want, status, answer)
@@ -190,7 +191,7 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 		t.Fatalf("a refused request must store nothing: %v", rules)
 	}
 
-	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(nil))
+	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(nil))
 	path := "/api/v1/alert-rules/" + stringValue(t, created, "id")
 	for name, tc := range map[string]struct {
 		body map[string]any
@@ -201,6 +202,7 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 		"bad condition":  {map[string]any{"conditions": condition("hook", "matches", "(")}, map[string]string{"/conditions/0/value": "invalid_format"}},
 		"bad event type": {map[string]any{"event_type": "audit"}, map[string]string{"/event_type": "invalid"}},
 	} {
+		tc.body["expected_revision"] = 1
 		status, answer := client.call(t, http.MethodPatch, path, token, tc.body)
 		if status != http.StatusBadRequest || fmt.Sprint(fieldProblems(t, answer)) != fmt.Sprint(tc.want) {
 			t.Errorf("patch %s: expected 400 %v, got %d %v", name, tc.want, status, answer)
@@ -214,16 +216,16 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 // same text stored by this version reads as its clause.
 func TestLegacyAlertRulesCarryTheirErrors(t *testing.T) {
 	const looksCurrent = `v2:hook equals "sql"`
-	earlier := openAPIAlertRule(control.AlertRule{Condition: looksCurrent, LegacyCondition: true, Target: "https://hooks.example.test/a"}, alertTargetAccess{canManage: true})
+	earlier := openAPIAlertRule(control.AlertRule{Condition: looksCurrent, LegacyCondition: true, Target: "https://hooks.example.test/a"}, alertTargetAccess{canManage: true, scope: tenancy.All()})
 	if earlier.ConditionError == nil || *earlier.ConditionError != "Condition 1 is not written as field, operator and value." ||
 		earlier.RawCondition == nil || *earlier.RawCondition != looksCurrent || len(earlier.Conditions) != 0 {
 		t.Fatalf("an earlier %s: %+v", looksCurrent, earlier)
 	}
-	current := openAPIAlertRule(control.AlertRule{Condition: looksCurrent, Target: "https://hooks.example.test/a"}, alertTargetAccess{canManage: true})
+	current := openAPIAlertRule(control.AlertRule{Condition: looksCurrent, Target: "https://hooks.example.test/a"}, alertTargetAccess{canManage: true, scope: tenancy.All()})
 	if current.ConditionError != nil || len(current.Conditions) != 1 || current.Conditions[0] != (generated.AlertCondition{Field: "hook", Operator: "equals", Value: "sql"}) {
 		t.Fatalf("this version's %s: %+v", looksCurrent, current)
 	}
-	legacy := openAPIAlertRule(control.AlertRule{ID: "alr_old", Name: "Old", EventType: "attack", Severity: "high", Condition: "colour == red", Target: "security-operations"}, alertTargetAccess{canManage: true})
+	legacy := openAPIAlertRule(control.AlertRule{ID: "alr_old", Name: "Old", EventType: "attack", Severity: "high", Condition: "colour == red", Target: "security-operations"}, alertTargetAccess{canManage: true, scope: tenancy.All()})
 	if legacy.ConditionError == nil || *legacy.ConditionError != `Condition 1 names the unknown field "colour".` ||
 		legacy.RawCondition == nil || *legacy.RawCondition != "colour == red" || legacy.Conditions == nil || len(legacy.Conditions) != 0 {
 		t.Fatalf("condition: %+v", legacy)
@@ -231,7 +233,7 @@ func TestLegacyAlertRulesCarryTheirErrors(t *testing.T) {
 	if legacy.TargetError == nil || *legacy.TargetError != "The target must be an http or https URL." || legacy.Target != "security-operations" {
 		t.Fatalf("target: %+v", legacy)
 	}
-	readable := openAPIAlertRule(control.AlertRule{Condition: "hook prefix sq && event_type == attack", Target: "https://hooks.example.test/a"}, alertTargetAccess{canManage: true})
+	readable := openAPIAlertRule(control.AlertRule{Condition: "hook prefix sq && event_type == attack", Target: "https://hooks.example.test/a"}, alertTargetAccess{canManage: true, scope: tenancy.All()})
 	if readable.ConditionError != nil || readable.RawCondition != nil || readable.TargetError != nil || len(readable.Conditions) != 2 ||
 		readable.Conditions[0] != (generated.AlertCondition{Field: "hook", Operator: "starts_with", Value: "sq"}) ||
 		readable.Conditions[1] != (generated.AlertCondition{Field: "type", Operator: "equals", Value: "attack"}) {
@@ -242,11 +244,11 @@ func TestLegacyAlertRulesCarryTheirErrors(t *testing.T) {
 func TestWebhookTargetsAreRedactedWithoutManageAlertRules(t *testing.T) {
 	client := newTestClient(t)
 	admin := client.login(t)
-	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"conditions": []any{}}))
+	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleRequest(map[string]any{"conditions": []any{}}))
 	id := stringValue(t, created, "id")
 	client.ingestAttack(t, "sql", "high")
-	_, viewerToken := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
-	_, engineerToken := client.createUser(t, "engineer@example.test", []control.Role{control.RoleSecurityEngineer}, nil)
+	_, viewerToken := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, tenancy.All())
+	_, engineerToken := client.createUser(t, "engineer@example.test", []control.Role{control.RoleSecurityEngineer}, tenancy.All())
 	const full, redacted = "https://hooks.example.test/services/T0/B0/secret", "https://hooks.example.test/…"
 
 	for name, tc := range map[string]struct{ token, want string }{"admin": {admin, full}, "engineer": {engineerToken, full}, "viewer": {viewerToken, redacted}} {
@@ -261,7 +263,7 @@ func TestWebhookTargetsAreRedactedWithoutManageAlertRules(t *testing.T) {
 			}
 		}
 	}
-	if status, _ := client.call(t, http.MethodPost, "/api/v1/alert-rules", viewerToken, alertRuleBody(nil)); status != http.StatusForbidden {
+	if status, _ := client.call(t, http.MethodPost, "/api/v1/alert-rules", viewerToken, alertRuleRequest(nil)); status != http.StatusForbidden {
 		t.Fatalf("a viewer cannot create rules: %d", status)
 	}
 }
@@ -323,7 +325,7 @@ func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNoDelivery(t *testing.T
 	if _, answer = client.call(t, http.MethodPost, "/api/v1/alert-rules/test", token, map[string]any{"target": webhook.URL}); answer["status_code"] != float64(404) || answer["delivered"] != false {
 		t.Fatalf("a client error is reported with its status: %v", answer)
 	}
-	if deliveries, err := client.store.ListAlertDeliveries(t.Context()); err != nil || len(deliveries) != 0 {
+	if deliveries, err := client.store.ListAlertDeliveries(t.Context(), control.AlertDeliveryQuery{Scope: tenancy.All()}); err != nil || len(deliveries) != 0 {
 		t.Fatalf("a test is not a delivery: %v %v", deliveries, err)
 	}
 	// The test is audited, with the scheme and host of the target only.
@@ -356,13 +358,13 @@ func TestAlertDeliveriesFilterAndPageThroughTheAPI(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
 	other, _ := client.createApplication(t, "Other app")
-	_, critical := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"name": "Critical", "conditions": []any{map[string]any{"field": "severity", "operator": "equals", "value": "critical"}}}))
-	_, everything := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"name": "Everything", "conditions": []any{}}))
+	_, critical := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(map[string]any{"name": "Critical", "conditions": []any{map[string]any{"field": "severity", "operator": "equals", "value": "critical"}}}))
+	_, everything := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(map[string]any{"name": "Everything", "conditions": []any{}}))
 	for i := 0; i < 3; i++ {
 		client.ingestAttack(t, "sql", "critical")
 	}
 	client.ingestAttack(t, "sql", "low")
-	if _, err := client.store.IngestEvent(t.Context(), control.SecurityEvent{Type: "attack", ApplicationID: other.ID, EnvironmentID: "env_x", AgentID: "agt_x", Severity: "low", Message: "elsewhere"}); err != nil {
+	if _, err := client.store.IngestEvent(client.agentOf(t, other.ID), control.SecurityEvent{Type: "attack", ApplicationID: other.ID, EnvironmentID: "env_x", AgentID: "agt_x", Severity: "low", Message: "elsewhere"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -433,12 +435,12 @@ func TestDisablingOrDeletingARuleThroughTheAPICancelsQueuedDeliveries(t *testing
 	client := newTestClient(t)
 	token := client.login(t)
 	newRule := func(name string) string {
-		_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"name": name, "conditions": []any{}}))
+		_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(map[string]any{"name": name, "conditions": []any{}}))
 		return created["id"].(string)
 	}
 	paused, removed := newRule("Paused"), newRule("Removed")
 	client.ingestAttack(t, "sql", "high")
-	if status, _ := client.call(t, http.MethodPatch, "/api/v1/alert-rules/"+paused, token, map[string]any{"enabled": false}); status != http.StatusOK {
+	if status, _ := client.call(t, http.MethodPatch, "/api/v1/alert-rules/"+paused, token, map[string]any{"expected_revision": 1, "enabled": false}); status != http.StatusOK {
 		t.Fatal("disable")
 	}
 	if status, _ := client.call(t, http.MethodDelete, "/api/v1/alert-rules/"+removed, token, nil); status != http.StatusNoContent {
@@ -461,9 +463,9 @@ func TestDisablingOrDeletingARuleThroughTheAPICancelsQueuedDeliveries(t *testing
 	}
 }
 
-// Organization-wide rules reach every user read-only; an application-scoped
+// Installation-wide rules reach every user read-only; an application-scoped
 // user changes only the rules of the applications it may manage.
-func TestScopedUsersSeeOrganizationAlertRulesButChangeOnlyTheirOwn(t *testing.T) {
+func TestScopedUsersSeeInstallationAlertRulesButChangeOnlyTheirOwn(t *testing.T) {
 	f := newScopeFixture(t)
 	ownRule := f.client.createAlertRule(t, control.AlertRule{ApplicationID: "app_default", Name: "Own alert", EventType: "attack", Severity: "high", Target: "https://hooks.example.test/c"})
 	rule := func(id string) string { return "/api/v1/alert-rules/" + id }
@@ -474,22 +476,22 @@ func TestScopedUsersSeeOrganizationAlertRulesButChangeOnlyTheirOwn(t *testing.T)
 		denied             int
 	}
 	for _, tc := range []result{
-		{"read an organization rule", http.MethodGet, rule(f.orgRule), nil, http.StatusOK, 0},
+		{"read an installation-wide rule", http.MethodGet, rule(f.orgRule), nil, http.StatusOK, 0},
 		{"read an own rule", http.MethodGet, rule(ownRule), nil, http.StatusOK, 0},
 		{"read another application's rule", http.MethodGet, rule(f.rule), nil, http.StatusNotFound, 0},
 		{"read a missing rule", http.MethodGet, rule("alr_missing"), nil, http.StatusNotFound, 0},
 		{"list", http.MethodGet, "/api/v1/alert-rules", nil, http.StatusOK, 0},
 		{"list another application", http.MethodGet, "/api/v1/alert-rules?application_id=" + f.app, nil, http.StatusNotFound, 0},
-		{"patch an organization rule", http.MethodPatch, rule(f.orgRule), map[string]any{"name": "x"}, http.StatusForbidden, 1},
-		{"delete an organization rule", http.MethodDelete, rule(f.orgRule), nil, http.StatusForbidden, 1},
-		{"patch another application's rule", http.MethodPatch, rule(f.rule), map[string]any{"name": "x"}, http.StatusForbidden, 1},
+		{"patch an installation-wide rule", http.MethodPatch, rule(f.orgRule), map[string]any{"expected_revision": 1, "name": "x"}, http.StatusForbidden, 1},
+		{"delete an installation-wide rule", http.MethodDelete, rule(f.orgRule), nil, http.StatusForbidden, 1},
+		{"patch another application's rule", http.MethodPatch, rule(f.rule), map[string]any{"expected_revision": 1, "name": "x"}, http.StatusForbidden, 1},
 		{"delete another application's rule", http.MethodDelete, rule(f.rule), nil, http.StatusForbidden, 1},
-		{"create an organization rule", http.MethodPost, "/api/v1/alert-rules", alertRuleBody(nil), http.StatusForbidden, 1},
-		{"create in another application", http.MethodPost, "/api/v1/alert-rules", alertRuleBody(map[string]any{"application_id": f.app}), http.StatusForbidden, 1},
-		{"create in an own application", http.MethodPost, "/api/v1/alert-rules", alertRuleBody(map[string]any{"application_id": "app_default"}), http.StatusCreated, 0},
-		{"patch an own rule", http.MethodPatch, rule(ownRule), map[string]any{"name": "Renamed"}, http.StatusOK, 0},
+		{"create an installation-wide rule", http.MethodPost, "/api/v1/alert-rules", alertRuleRequest(nil), http.StatusForbidden, 1},
+		{"create in another application", http.MethodPost, "/api/v1/alert-rules", alertRuleRequest(map[string]any{"application_id": f.app}), http.StatusForbidden, 1},
+		{"create in an own application", http.MethodPost, "/api/v1/alert-rules", alertRuleRequest(map[string]any{"application_id": "app_default"}), http.StatusCreated, 0},
+		{"patch an own rule", http.MethodPatch, rule(ownRule), map[string]any{"expected_revision": 1, "name": "Renamed"}, http.StatusOK, 0},
 		{"delete an own rule", http.MethodDelete, rule(ownRule), nil, http.StatusNoContent, 0},
-		{"deliveries of an organization rule", http.MethodGet, "/api/v1/alert-deliveries?rule_id=" + f.orgRule, nil, http.StatusOK, 0},
+		{"deliveries of an installation-wide rule", http.MethodGet, "/api/v1/alert-deliveries?rule_id=" + f.orgRule, nil, http.StatusOK, 0},
 		{"deliveries of another application's rule", http.MethodGet, "/api/v1/alert-deliveries?rule_id=" + f.rule, nil, http.StatusNotFound, 0},
 		{"deliveries of another application", http.MethodGet, "/api/v1/alert-deliveries?application_id=" + f.app, nil, http.StatusNotFound, 0},
 		{"deliveries of an own application", http.MethodGet, "/api/v1/alert-deliveries?application_id=app_default", nil, http.StatusOK, 0},
@@ -512,33 +514,33 @@ func TestScopedUsersSeeOrganizationAlertRulesButChangeOnlyTheirOwn(t *testing.T)
 			}
 		})
 	}
-	// What a scoped user lists: its own and the organization's, not other applications'.
+	// What a scoped user lists: its own and the installation's, not other applications'.
 	_, list := f.client.call(t, http.MethodGet, "/api/v1/alert-rules", f.token, nil)
 	var names []string
 	for _, item := range arrayValue(t, list, "items") {
 		names = append(names, item.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "Critical SQL,Organization alert" {
-		t.Fatalf("expected the new own rule and the organization rule, got %v", names)
+	if strings.Join(names, ",") != "Critical SQL,Installation alert" {
+		t.Fatalf("expected the new own rule and the installation-wide rule, got %v", names)
 	}
-	if rec := f.client.raw(t, http.MethodGet, "/api/v1/alert-rules/"+f.orgRule, f.token, nil, nil); !bytes.Contains(rec.Body.Bytes(), []byte(`"Organization alert"`)) {
-		t.Fatalf("the organization rule is readable: %s", rec.Body.String())
+	if rec := f.client.raw(t, http.MethodGet, "/api/v1/alert-rules/"+f.orgRule, f.token, nil, nil); !bytes.Contains(rec.Body.Bytes(), []byte(`"Installation alert"`)) {
+		t.Fatalf("the installation-wide rule is readable: %s", rec.Body.String())
 	}
 }
 
 // A webhook URL is shown in full only to a caller who may manage alert rules
 // and whose scope allows the rule's application, so a security engineer limited
-// to one application never reads an organization-wide rule's secret, not from
+// to one application never reads an installation-wide rule's secret, not from
 // the rule, not from its deliveries, not after the rule was deleted.
-func TestScopedSecurityEngineersDoNotReadOrganizationWebhookSecrets(t *testing.T) {
+func TestScopedSecurityEngineersDoNotReadInstallationWebhookSecrets(t *testing.T) {
 	client := newTestClient(t)
 	admin := client.login(t)
-	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, []string{"app_default"})
-	_, unrestricted := client.createUser(t, "engineer@example.test", []control.Role{control.RoleSecurityEngineer}, nil)
-	_, viewer := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
+	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, tenancy.Only("app_default"))
+	_, unrestricted := client.createUser(t, "engineer@example.test", []control.Role{control.RoleSecurityEngineer}, tenancy.All())
+	_, viewer := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, tenancy.All())
 	const orgSecret, ownSecret = "https://hooks.example.test/services/ORG-SECRET", "https://hooks.example.test/services/OWN-SECRET"
-	_, org := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"name": "Organization", "conditions": []any{}, "target": orgSecret}))
-	_, own := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"name": "Own", "application_id": "app_default", "conditions": []any{}, "target": ownSecret}))
+	_, org := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleRequest(map[string]any{"name": "Installation", "conditions": []any{}, "target": orgSecret}))
+	_, own := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleRequest(map[string]any{"name": "Own", "application_id": "app_default", "conditions": []any{}, "target": ownSecret}))
 	orgID, ownID := org["id"].(string), own["id"].(string)
 	client.ingestAttack(t, "sql", "high")
 
@@ -561,9 +563,9 @@ func TestScopedSecurityEngineersDoNotReadOrganizationWebhookSecrets(t *testing.T
 		}
 		return got
 	}
-	full := map[string]string{"get Organization": orgSecret, "list Organization": orgSecret, "delivery of Organization": orgSecret, "get Own": ownSecret, "list Own": ownSecret, "delivery of Own": ownSecret}
-	hidden := map[string]string{"get Organization": redacted, "list Organization": redacted, "delivery of Organization": redacted, "get Own": redacted, "list Own": redacted, "delivery of Own": redacted}
-	scopedWants := map[string]string{"get Organization": redacted, "list Organization": redacted, "delivery of Organization": redacted, "get Own": ownSecret, "list Own": ownSecret, "delivery of Own": ownSecret}
+	full := map[string]string{"get Installation": orgSecret, "list Installation": orgSecret, "delivery of Installation": orgSecret, "get Own": ownSecret, "list Own": ownSecret, "delivery of Own": ownSecret}
+	hidden := map[string]string{"get Installation": redacted, "list Installation": redacted, "delivery of Installation": redacted, "get Own": redacted, "list Own": redacted, "delivery of Own": redacted}
+	scopedWants := map[string]string{"get Installation": redacted, "list Installation": redacted, "delivery of Installation": redacted, "get Own": ownSecret, "list Own": ownSecret, "delivery of Own": ownSecret}
 	for name, tc := range map[string]struct {
 		token string
 		want  map[string]string
@@ -583,9 +585,9 @@ func TestScopedSecurityEngineersDoNotReadOrganizationWebhookSecrets(t *testing.T
 		token string
 		want  map[string]string
 	}{
-		"admin":           {admin, map[string]string{"delivery of Organization": orgSecret, "delivery of Own": ownSecret}},
-		"scoped engineer": {scoped, map[string]string{"delivery of Organization": redacted, "delivery of Own": ownSecret}},
-		"viewer":          {viewer, map[string]string{"delivery of Organization": redacted, "delivery of Own": redacted}},
+		"admin":           {admin, map[string]string{"delivery of Installation": orgSecret, "delivery of Own": ownSecret}},
+		"scoped engineer": {scoped, map[string]string{"delivery of Installation": redacted, "delivery of Own": ownSecret}},
+		"viewer":          {viewer, map[string]string{"delivery of Installation": redacted, "delivery of Own": redacted}},
 	} {
 		if got := targets(tc.token); fmt.Sprint(got) != fmt.Sprint(tc.want) {
 			t.Errorf("%s after the rules were deleted:\n got %v\nwant %v", name, got, tc.want)
@@ -624,7 +626,7 @@ func TestDeliveryErrorsRecordedEarlierAreWithheldFromWhoMayNotSeeTheTarget(t *te
 	store := &recordedEarlier{Store: testStore(t, func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }), ids: map[string]bool{}}
 	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 	admin := client.login(t)
-	client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"conditions": []any{}}))
+	client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleRequest(map[string]any{"conditions": []any{}}))
 	recorded := append(append(slices.Clone(earlier), earlierPlain...), sanitized)
 	for range recorded {
 		client.ingestAttack(t, "sql", "high")
@@ -642,9 +644,9 @@ func TestDeliveryErrorsRecordedEarlierAreWithheldFromWhoMayNotSeeTheTarget(t *te
 		}
 		store.ids[delivery.ID] = recorded[i] != sanitized
 	}
-	_, viewer := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
-	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, []string{"app_default"})
-	_, unrestricted := client.createUser(t, "engineer@example.test", []control.Role{control.RoleSecurityEngineer}, nil)
+	_, viewer := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, tenancy.All())
+	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, tenancy.Only("app_default"))
+	_, unrestricted := client.createUser(t, "engineer@example.test", []control.Role{control.RoleSecurityEngineer}, tenancy.All())
 
 	read := func(name, token string) (shown []string, withheld int) {
 		response := client.raw(t, http.MethodGet, "/api/v1/alert-deliveries?status=failed&limit=200", token, nil, nil)
@@ -667,7 +669,7 @@ func TestDeliveryErrorsRecordedEarlierAreWithheldFromWhoMayNotSeeTheTarget(t *te
 		slices.Sort(shown)
 		return shown, withheld
 	}
-	// The scoped engineer manages rules, but not this organization-wide one.
+	// The scoped engineer manages rules, but not this installation-wide one.
 	wantShown := append(slices.Clone(earlierPlain), sanitized)
 	slices.Sort(wantShown)
 	for name, token := range map[string]string{"viewer": viewer, "scoped engineer": scoped} {
@@ -703,9 +705,9 @@ func (s *recordedEarlier) ListAlertDeliveries(ctx context.Context, queries ...co
 func TestDeliveryStatusFilterKnowsCancelledAndRefusesOtherValues(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
-	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"conditions": []any{}}))
+	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(map[string]any{"conditions": []any{}}))
 	client.ingestAttack(t, "sql", "high")
-	client.call(t, http.MethodPatch, "/api/v1/alert-rules/"+created["id"].(string), token, map[string]any{"enabled": false})
+	client.call(t, http.MethodPatch, "/api/v1/alert-rules/"+created["id"].(string), token, map[string]any{"expected_revision": 1, "enabled": false})
 	for status, want := range map[string]int{"cancelled": 1, "queued": 0, "failed": 0, "delivered": 0} {
 		code, answer := client.call(t, http.MethodGet, "/api/v1/alert-deliveries?status="+status, token, nil)
 		if got := len(arrayValue(t, answer, "items")); code != http.StatusOK || got != want {
@@ -728,12 +730,12 @@ func TestDeliveryStatusFilterKnowsCancelledAndRefusesOtherValues(t *testing.T) {
 func TestPaddedIdFiltersAreRefusedNotTrimmed(t *testing.T) {
 	client := newTestClient(t)
 	admin := client.login(t)
-	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"application_id": "app_default", "conditions": []any{}}))
+	_, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleRequest(map[string]any{"application_id": "app_default", "conditions": []any{}}))
 	id := created["id"].(string)
 	for range 3 {
 		client.ingestAttack(t, "sql", "high")
 	}
-	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, []string{"app_default"})
+	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, tenancy.Only("app_default"))
 	for _, token := range []string{scoped, admin} {
 		for query, member := range map[string]string{
 			"/api/v1/alert-deliveries?rule_id=%20" + id:                      "/rule_id",
@@ -771,7 +773,7 @@ func TestConditionValuesWithQuotesAndSpacesSurviveTheAPI(t *testing.T) {
 	token := client.login(t)
 	for _, value := range []string{" sql", "sql ", `"sql"`, `'sql'`, `ends with a quote"`, `back\slash\`} {
 		condition := []any{map[string]any{"field": "hook", "operator": "contains", "value": value}}
-		status, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleBody(map[string]any{"name": "Value " + value, "conditions": condition}))
+		status, created := client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(map[string]any{"name": "Value " + value, "conditions": condition}))
 		if status != http.StatusCreated {
 			t.Fatalf("%q: %d %v", value, status, created)
 		}

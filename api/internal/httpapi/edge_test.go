@@ -69,7 +69,7 @@ func TestOperationsWithoutABodyNeverReadOne(t *testing.T) {
 }
 
 // Every body an operation declares is bounded by its operation's budget,
-// all 41 of them: a body over its bytes is refused before it is read,
+// all 42 of them: a body over its bytes is refused before it is read,
 // whether its length is declared or it is chunked, and one at its bytes is
 // read; a document with one value too many, or nested one level too deep,
 // is refused once, without the rest of it parsed.
@@ -138,8 +138,8 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 			}
 		}
 	}
-	if bodies != 41 {
-		t.Errorf("expected the 41 bodies the contract declares, found %d", bodies)
+	if bodies != 42 {
+		t.Errorf("expected the 42 bodies the contract declares, found %d", bodies)
 	}
 }
 
@@ -208,13 +208,13 @@ func TestJSONBodiesAreOneCanonicalDocument(t *testing.T) {
 		{"an escaped NUL beside an unrepresentable number", "/api/v1/agents/batch-delete", authHeaders(token), `{"ids":["agt\u0000"],"extra":1e999}`,
 			fields("invalid_format", "invalid_request", "/ids/0", unstorable)},
 		{"a member given twice", "/api/v1/policy-assignments/preview", authHeaders(token),
-			`{"action":"unassign","scope":{"kind":"environment","environment_id":"env\u0000"},"scope":{"kind":"organization"}}`,
+			`{"action":"unassign","scope":{"kind":"environment","environment_id":"env\u0000"},"scope":{"kind":"installation"}}`,
 			map[string]any{"error": "invalid_request", "message": "scope is given more than once; scope.environment_id " + unstorable + ".", "fields": []any{
 				map[string]any{"path": "/scope", "code": "invalid", "message": "is given more than once"},
 				map[string]any{"path": "/scope/environment_id", "code": "invalid_format", "message": unstorable},
 			}}},
 		{"a nested member given twice", "/api/v1/policy-assignments/preview", authHeaders(token),
-			`{"action":"unassign","scope":{"kind":"organization","kind":"application"}}`,
+			`{"action":"unassign","scope":{"kind":"installation","kind":"application"}}`,
 			fields("invalid", "invalid_request", "/scope/kind", "is given more than once")},
 		{"raw bytes that are not UTF-8", "/api/v1/applications", authHeaders(token), "{\"name\":\"bad\xff\"}", fields("invalid_format", "invalid_request", "/name", unstorable)},
 		{"a high surrogate alone", "/api/v1/applications", authHeaders(token), `{"name":"bad\ud800"}`, fields("invalid_format", "invalid_request", "/name", unstorable)},
@@ -258,11 +258,11 @@ type idRecorder struct {
 	ids []string
 }
 
-func (s *idRecorder) DeleteApplication(ctx context.Context, actorID string, appID string) error {
+func (s *idRecorder) DeleteApplication(ctx context.Context, appID string) error {
 	s.mu.Lock()
 	s.ids = append(s.ids, appID)
 	s.mu.Unlock()
-	return s.Store.DeleteApplication(ctx, actorID, appID)
+	return s.Store.DeleteApplication(ctx, appID)
 }
 
 // A path parameter is checked as the generated binder binds it: unescaped
@@ -499,12 +499,12 @@ func TestEveryBrokenMemberIsReportedOnce(t *testing.T) {
 		want                       []any
 	}{
 		{"stored text and the contract, in one body", http.MethodPatch, "/api/v1/applications/app_default",
-			`{"name":"\u0000` + strings.Repeat("a", 80) + ` ","description":5}`, []any{
+			`{"expected_revision":1,"name":"\u0000` + strings.Repeat("a", 80) + ` ","description":5}`, []any{
 				map[string]any{"path": "/description", "code": "invalid_type", "message": "must be a string"},
 				map[string]any{"path": "/name", "code": "invalid_format", "message": "must be UTF-8 text without NUL characters"},
 			}},
 		{"too long before the wrong format", http.MethodPatch, "/api/v1/applications/app_default",
-			`{"name":"` + strings.Repeat("a", 80) + ` "}`, []any{
+			`{"expected_revision":1,"name":"` + strings.Repeat("a", 80) + ` "}`, []any{
 				map[string]any{"path": "/name", "code": "too_long", "message": "must be at most 80 characters"},
 			}},
 		{"stored text and the contract, in a query", http.MethodGet, "/api/v1/events?q=%00&limit=0&from=yesterday", "", []any{
@@ -522,7 +522,7 @@ func TestEveryBrokenMemberIsReportedOnce(t *testing.T) {
 }
 
 // A body is read only as the JSON it is declared to be, on every operation
-// that declares one, all 41: one declared otherwise, or not at all, is
+// that declares one, all 42: one declared otherwise, or not at all, is
 // refused 415 before a byte of it is read, after the caller is
 // authenticated; application/json with no charset or charset utf-8, in
 // any case, is read, and a request without a body is answered as missing
@@ -585,8 +585,8 @@ func TestEveryBodyMustBeDeclaredJSON(t *testing.T) {
 			}
 		}
 	}
-	if bodies != 41 {
-		t.Errorf("expected the 41 bodies the contract declares, found %d", bodies)
+	if bodies != 42 {
+		t.Errorf("expected the 42 bodies the contract declares, found %d", bodies)
 	}
 	rec := httptest.NewRecorder()
 	client.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))

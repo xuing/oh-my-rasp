@@ -27,7 +27,7 @@ func (c *testClient) seedEvent(t *testing.T, event control.SecurityEvent) string
 	if event.Type == "" {
 		event.Type = "attack"
 	}
-	seeded, err := c.store.IngestEvent(t.Context(), event)
+	seeded, err := c.store.IngestEvent(c.agentOf(t, event.ApplicationID), event)
 	if err != nil {
 		t.Fatal(err)
 	}

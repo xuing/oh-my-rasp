@@ -22,6 +22,12 @@ type spyMetricsStore struct {
 	delay               time.Duration
 }
 
+// scraperContext is a request of the configured scraper, which reads every
+// application.
+func scraperContext() context.Context {
+	return tenancy.WithScope(context.Background(), tenancy.All())
+}
+
 func (s *spyMetricsStore) AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]control.AgentStatusGroup, error) {
 	s.statusGroupCalls.Add(1)
 	if s.delay > 0 {
@@ -53,7 +59,7 @@ func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 	spy := &spyMetricsStore{Store: telemetry{Store: base, rows: []telemetryRow{
 		{applicationID: "app_default", environmentID: "env_default", agent: &control.AgentOverhead{AgentID: "agt_1", Samples: 1, CPUOverheadPCT: 2.5}},
 	}}}
-	ctx := context.Background()
+	ctx := scraperContext()
 
 	// Register two agents in the same app/env with different hostnames and versions.
 	if _, err := storetest.RegisterAgent(ctx, base, "app_default", "dev-app-secret", control.Agent{
@@ -72,7 +78,7 @@ func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("register agent 2: %v", err)
 	}
-	if _, err := base.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := base.IngestEvent(storetest.AsAgentOf(t, base, seededApp), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -128,7 +134,7 @@ func TestMetricsSingleflightCoalescesConcurrentRefreshes(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			results[idx] = recorder.renderCached(context.Background(), spy, clock, 10*time.Second)
+			results[idx] = recorder.renderCached(scraperContext(), spy, clock, 10*time.Second)
 		}(i)
 	}
 	wg.Wait()
@@ -158,7 +164,7 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 	}
 
 	store := testStore(t, clock).WithAgentOfflineTTL(90 * time.Second)
-	ctx := context.Background()
+	ctx := scraperContext()
 	agentA, err := storetest.RegisterAgent(ctx, store, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
 		Hostname:      "agent-stale",
@@ -184,7 +190,7 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 	// Advance another 31s: agentA is 91s old (> 90s TTL -> offline), agentB is 31s old (online).
 	advance(31 * time.Second)
 
-	agents, err := store.ListAgents(ctx, control.AgentQuery{})
+	agents, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -230,7 +236,7 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	base := testStore(t, clock)
-	ctx := context.Background()
+	ctx := scraperContext()
 
 	a1, err := storetest.RegisterAgent(ctx, base, "app_default", "dev-app-secret", control.Agent{
 		EnvironmentID: "env_default",
@@ -250,13 +256,14 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register a2: %v", err)
 	}
-	if updated, err := base.HeartbeatAgent(ctx, a1.ID, "  ONLINE  "); err != nil || updated.Status != "  ONLINE  " {
+	agent := storetest.AsAgentOf(t, base, seededApp)
+	if updated, err := base.HeartbeatAgent(agent, a1.ID, "  ONLINE  "); err != nil || updated.Status != "  ONLINE  " {
 		t.Fatalf("expected the heartbeat status as sent, got %q err=%v", updated.Status, err)
 	}
-	if _, err := base.HeartbeatAgent(ctx, a2.ID, "custom_unbounded_label_999"); !errors.Is(err, control.ErrInvalid) {
+	if _, err := base.HeartbeatAgent(agent, a2.ID, "custom_unbounded_label_999"); !errors.Is(err, control.ErrInvalid) {
 		t.Fatalf("a heartbeat must refuse a status outside the known set, got %v", err)
 	}
-	if _, err := base.HeartbeatAgent(ctx, a2.ID, "disabled"); err != nil {
+	if _, err := base.HeartbeatAgent(agent, a2.ID, "disabled"); err != nil {
 		t.Fatalf("heartbeat a2: %v", err)
 	}
 
@@ -294,7 +301,7 @@ func TestMetricsShowTheEventAnalyticsBacklog(t *testing.T) {
 	store := backlogMetricsStore{Store: testStore(t, clock), backlog: control.EventAnalyticsBacklog{
 		Unprojected: 7, QuarantinedProjections: 2, OutstandingRetractions: 5, QuarantinedRetractions: 1,
 	}}
-	body := newMetricsRecorder().render(t.Context(), store, clock)
+	body := newMetricsRecorder().render(scraperContext(), store, clock)
 	for _, want := range []string{
 		"ohmyrasp_event_outbox_undelivered 7\n",
 		"ohmyrasp_event_retractions_outstanding 5\n",
@@ -307,7 +314,7 @@ func TestMetricsShowTheEventAnalyticsBacklog(t *testing.T) {
 		}
 	}
 	store.err = context.DeadlineExceeded
-	body = newMetricsRecorder().render(t.Context(), store, clock)
+	body = newMetricsRecorder().render(scraperContext(), store, clock)
 	if !strings.Contains(body, `ohmyrasp_metrics_scrape_error{source="event_outbox"} 1`) || strings.Contains(body, "ohmyrasp_event_retractions_outstanding") {
 		t.Fatalf("expected a failed count to show as a scrape error and no backlog, got:\n%s", body)
 	}

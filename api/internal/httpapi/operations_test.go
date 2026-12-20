@@ -21,6 +21,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func TestEveryStrictOperationHasARegistryEntry(t *testing.T) {
@@ -127,7 +128,7 @@ func TestEveryAdvertisedPermissionIsUsedByARegisteredOperation(t *testing.T) {
 func TestMeReportsTheCallersAccessAndCapabilities(t *testing.T) {
 	client := newTestClient(t)
 	admin := client.request(t, http.MethodGet, "/api/v1/me", client.login(t), nil)
-	_, viewerToken := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, []string{"app_default"})
+	_, viewerToken := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, tenancy.Only("app_default"))
 	viewer := client.request(t, http.MethodGet, "/api/v1/me", viewerToken, nil)
 
 	adminCapabilities := arrayValue(t, admin, "capabilities")
@@ -462,7 +463,7 @@ func TestParameterBindingErrorsNameTheParameter(t *testing.T) {
 func TestDeclaredOperationsWithoutAHandlerAnswerNotImplemented(t *testing.T) {
 	client := newTestClient(t)
 	rec := client.raw(t, http.MethodPost, "/api/v1/maintenance/cleanup", client.login(t), nil, map[string]any{
-		"before": "2026-01-01T00:00:00Z", "scope": "organization", "classes": []string{"events"}, "dry_run": true,
+		"before": "2026-01-01T00:00:00Z", "scope": "installation", "classes": []string{"events"}, "dry_run": true,
 	})
 	assertErrorBody(t, rec, http.StatusNotImplemented, map[string]any{"error": "not_implemented", "message": "This operation is not available on this server yet."})
 }
@@ -488,7 +489,7 @@ func newScopeFixture(t *testing.T) scopeFixture {
 	f := scopeFixture{client: client}
 	app, envID := client.createApplication(t, "Private reports")
 	f.app, f.env = app.ID, envID
-	f.user, f.token = client.createUser(t, "scoped@example.test", []control.Role{control.RoleSecurityEngineer}, []string{"app_default"})
+	f.user, f.token = client.createUser(t, "scoped@example.test", []control.Role{control.RoleSecurityEngineer}, tenancy.Only("app_default"))
 
 	for _, target := range []struct {
 		appID, secret, envID string
@@ -501,7 +502,7 @@ func newScopeFixture(t *testing.T) scopeFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		event, err := store.IngestEvent(ctx, control.SecurityEvent{ApplicationID: target.appID, EnvironmentID: target.envID, AgentID: agent.ID, Type: "attack", Hook: "sql", Severity: "high", Message: "probe"})
+		event, err := store.IngestEvent(client.agentOf(t, target.appID), control.SecurityEvent{ApplicationID: target.appID, EnvironmentID: target.envID, AgentID: agent.ID, Type: "attack", Hook: "sql", Severity: "high", Message: "probe"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -511,14 +512,14 @@ func newScopeFixture(t *testing.T) scopeFixture {
 		appID string
 		id    *string
 	}{{app.ID, &f.policy}, {"app_default", &f.ownPolicy}, {"", &f.orgPolicy}} {
-		policy, err := store.CreatePolicy(ctx, testAdminID, control.PolicyDraft{ApplicationID: target.appID, Name: "Policy of " + cmp.Or(target.appID, "the organization")})
+		policy, err := store.CreatePolicy(client.adminActor(t).In(ctx), control.PolicyDraft{ApplicationID: target.appID, Name: "Policy of " + cmp.Or(target.appID, "the installation")})
 		if err != nil {
 			t.Fatal(err)
 		}
 		*target.id = policy.ID
 	}
 	f.rule = client.createAlertRule(t, control.AlertRule{ApplicationID: app.ID, Name: "Private alert", EventType: "attack", Severity: "high", Target: "https://hooks.example.test/a"})
-	f.orgRule = client.createAlertRule(t, control.AlertRule{Name: "Organization alert", EventType: "attack", Severity: "high", Target: "https://hooks.example.test/b"})
+	f.orgRule = client.createAlertRule(t, control.AlertRule{Name: "Installation alert", EventType: "attack", Severity: "high", Target: "https://hooks.example.test/b"})
 	return f
 }
 
@@ -555,9 +556,9 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		want      int
 	}{
 		{"application path read", "GetApplication", http.MethodGet, "/api/v1/applications/" + f.app, nil, hiddenRead},
-		{"application path write", "UpdateApplication", http.MethodPatch, "/api/v1/applications/" + f.app, map[string]any{"description": "d"}, refusedWrite},
+		{"application path write", "UpdateApplication", http.MethodPatch, "/api/v1/applications/" + f.app, map[string]any{"expected_revision": 1, "description": "d"}, refusedWrite},
 		{"own application", "GetApplication", http.MethodGet, "/api/v1/applications/app_default", nil, http.StatusOK},
-		{"organization policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Global"}, refusedWrite},
+		{"installation-wide policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Global"}, refusedWrite},
 		{"own application policy create", "CreatePolicy", http.MethodPost, "/api/v1/policies", map[string]any{"name": "Mine", "application_id": "app_default"}, http.StatusCreated},
 		{"environment filter read", "ListEvents", http.MethodGet, "/api/v1/events?application_id=" + f.app + "&environment_id=" + f.env, nil, hiddenRead},
 		{"own environment filter", "ListEvents", http.MethodGet, "/api/v1/events?application_id=app_default&environment_id=env_default", nil, http.StatusOK},
@@ -566,38 +567,38 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"own environment path", "GetEnvironmentSettings", http.MethodGet, "/api/v1/applications/app_default/environments/env_default/settings", nil, http.StatusOK},
 		{"agent read", "GetAgent", http.MethodGet, "/api/v1/agents/" + f.agent, nil, hiddenRead},
 		{"agent write", "DeleteAgent", http.MethodDelete, "/api/v1/agents/" + f.agent, nil, refusedWrite},
-		{"own agent", "UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, map[string]any{"alias": "Mine"}, http.StatusOK},
+		{"own agent", "UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, map[string]any{"expected_revision": 1, "alias": "Mine"}, http.StatusOK},
 		{"event read", "GetEvent", http.MethodGet, "/api/v1/events/" + f.event, nil, hiddenRead},
 		{"event export reads", "ExportEventCase", http.MethodPost, "/api/v1/events/" + f.event + "/export-case", map[string]any{"kind": "benign"}, hiddenRead},
 		{"rule test against an event reads", "TestPolicyRule", http.MethodPost, "/api/v1/policies/test", map[string]any{"event_id": f.event, "rule": map[string]any{"name": "r", "hook": "sql", "expression": "true"}}, hiddenRead},
 		{"own event", "GetEvent", http.MethodGet, "/api/v1/events/" + f.ownEvent, nil, http.StatusOK},
 		{"policy read", "GetPolicy", http.MethodGet, "/api/v1/policies/" + f.policy, nil, hiddenRead},
-		{"policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.policy, map[string]any{"description": "d"}, refusedWrite},
-		{"organization policy read", "GetPolicy", http.MethodGet, "/api/v1/policies/" + f.orgPolicy, nil, http.StatusOK},
-		{"organization policy write", "CreatePolicyVersion", http.MethodPost, "/api/v1/policies/" + f.orgPolicy + "/versions", map[string]any{"rules": []any{map[string]any{"name": "r", "hook": "sql", "expression": "true"}}}, refusedWrite},
-		{"own policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.ownPolicy, map[string]any{"description": "Mine"}, http.StatusOK},
-		{"organization write", "CreateApplication", http.MethodPost, "/api/v1/applications", map[string]any{"name": "Another"}, refusedWrite},
+		{"policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.policy, map[string]any{"expected_revision": 1, "description": "d"}, refusedWrite},
+		{"installation-wide policy read", "GetPolicy", http.MethodGet, "/api/v1/policies/" + f.orgPolicy, nil, http.StatusOK},
+		{"installation-wide policy write", "CreatePolicyVersion", http.MethodPost, "/api/v1/policies/" + f.orgPolicy + "/versions", map[string]any{"based_on_latest": 0, "rules": []any{map[string]any{"name": "r", "hook": "sql", "expression": "true"}}}, refusedWrite},
+		{"own policy write", "UpdatePolicy", http.MethodPatch, "/api/v1/policies/" + f.ownPolicy, map[string]any{"expected_revision": 1, "description": "Mine"}, http.StatusOK},
+		{"installation-wide write", "CreateApplication", http.MethodPost, "/api/v1/applications", map[string]any{"name": "Another"}, refusedWrite},
 		{"environment create in another application", "CreateEnvironment", http.MethodPost, "/api/v1/applications/" + f.app + "/environments", map[string]any{"name": "qa", "kind": "test"}, refusedWrite},
-		{"environment update in another application", "UpdateEnvironment", http.MethodPatch, "/api/v1/applications/" + f.app + "/environments/" + f.env, map[string]any{"name": "qa"}, refusedWrite},
+		{"environment update in another application", "UpdateEnvironment", http.MethodPatch, "/api/v1/applications/" + f.app + "/environments/" + f.env, map[string]any{"expected_revision": 1, "name": "qa"}, refusedWrite},
 		{"environment delete in another application", "DeleteEnvironment", http.MethodDelete, "/api/v1/applications/" + f.app + "/environments/" + f.env, nil, refusedWrite},
 		{"environment of another application under an own path", "DeleteEnvironment", http.MethodDelete, "/api/v1/applications/app_default/environments/" + f.env, nil, hiddenRead},
 		{"secret rotation of another application", "RotateApplicationSecret", http.MethodPost, "/api/v1/applications/" + f.app + "/secret/rotate", map[string]any{"expected_secret_version": 1}, refusedWrite},
-		{"own environment update", "UpdateEnvironment", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"kind": "staging"}, http.StatusOK},
+		{"own environment update", "UpdateEnvironment", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"expected_revision": 1, "kind": "staging"}, http.StatusOK},
 		{"own secret rotation", "RotateApplicationSecret", http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{"expected_secret_version": 1}, http.StatusOK},
 		{"assignment to another application", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "application", "application_id": f.app}}, refusedWrite},
-		{"assignment to the organization", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "organization"}}, refusedWrite},
+		{"assignment to the installation", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "scope": map[string]any{"kind": "installation"}}, refusedWrite},
 		{"assignment preview reads", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"action": "unassign", "scope": map[string]any{"kind": "environment", "application_id": f.app, "environment_id": f.env}}, hiddenRead},
 		{"own assignment", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.ownPolicy, "version": 1, "scope": map[string]any{"kind": "environment", "application_id": "app_default", "environment_id": "env_default"}}, http.StatusCreated},
 		{"assignment of another application's policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": f.policy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, refusedWrite},
 		{"assignment of a missing policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 0, "policy_id": "pol_missing", "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, refusedWrite},
 		{"assignment preview of another application's policy", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"action": "assign", "policy_id": f.policy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, hiddenRead},
-		{"assignment of an organization policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 1, "policy_id": f.orgPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, http.StatusCreated},
+		{"assignment of an installation-wide policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 1, "policy_id": f.orgPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, http.StatusCreated},
 		{"assignment of an own policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 2, "policy_id": f.ownPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, http.StatusCreated},
 		{"agent filter read", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=" + f.agent, nil, hiddenRead},
 		{"missing agent filter", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=agt_missing", nil, hiddenRead},
 		{"own agent filter", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=" + f.ownAgent, nil, http.StatusOK},
 		{"policy filter read", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?policy_id=" + f.policy, nil, hiddenRead},
-		{"organization policy filter", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?policy_id=" + f.orgPolicy, nil, http.StatusOK},
+		{"installation-wide policy filter", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?policy_id=" + f.orgPolicy, nil, http.StatusOK},
 		{"agent and policy filters of facets", "GetEventFacets", http.MethodGet, "/api/v1/events/facets?agent_id=" + f.agent + "&policy_id=" + f.ownPolicy, nil, hiddenRead},
 		{"policy filter of events", "ListEvents", http.MethodGet, "/api/v1/events?policy_id=" + f.policy, nil, hiddenRead},
 	} {
@@ -631,7 +632,7 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 // never says more than the revision would.
 func TestRestoreSourceIsCheckedBeforeTheRevision(t *testing.T) {
 	f := newScopeFixture(t)
-	foreign := f.client.assign(t, organizationScope, f.orgPolicy, 1)
+	foreign := f.client.assign(t, installationScope, f.orgPolicy, 1)
 	list, err := f.client.store.ListPolicyAssignments(t.Context(), control.AssignmentQuery{})
 	if err != nil {
 		t.Fatal(err)
@@ -667,7 +668,7 @@ func TestBatchesAreAuthorizedAsAWhole(t *testing.T) {
 	// state reads where an event is: live, in the recycle bin, or gone.
 	state := func(id string) string {
 		t.Helper()
-		event, err := store.GetEvent(t.Context(), id)
+		event, err := store.GetEvent(tenancy.WithScope(t.Context(), tenancy.All()), id)
 		switch {
 		case errors.Is(err, control.ErrNotFound):
 			return "purged"
@@ -717,12 +718,12 @@ func TestBatchesAreAuthorizedAsAWhole(t *testing.T) {
 		// Put both events where the operation applies to them.
 		for id, want := range map[string]string{f.ownEvent: tc.startOwn, f.event: tc.startOf} {
 			if state(id) == "live" && want == "recycled" {
-				if _, err := store.DeleteEvents(t.Context(), testAdminID, []string{id}); err != nil {
+				if _, err := store.DeleteEvents(f.client.adminActor(t).In(t.Context()), []string{id}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if state(id) == "recycled" && want == "live" {
-				if _, err := store.RestoreEvents(t.Context(), testAdminID, []string{id}); err != nil {
+				if _, err := store.RestoreEvents(f.client.adminActor(t).In(t.Context()), []string{id}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -762,7 +763,7 @@ func TestBatchesAreAuthorizedAsAWhole(t *testing.T) {
 // them; a refused read is not.
 func TestWritesRefusedForACapabilityAreAudited(t *testing.T) {
 	f := newScopeFixture(t)
-	viewer, token := f.client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, []string{"app_default"})
+	viewer, token := f.client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, tenancy.Only("app_default"))
 	f.user, f.token = viewer, token
 	forbidden := map[string]any{"error": "forbidden", "message": "You do not have permission to do this."}
 	for _, tc := range []struct {
@@ -771,7 +772,7 @@ func TestWritesRefusedForACapabilityAreAudited(t *testing.T) {
 		denied                  int
 	}{
 		{"DeleteApplication", http.MethodDelete, "/api/v1/applications/" + f.app, nil, 1},
-		{"UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, map[string]any{"alias": "a"}, 1},
+		{"UpdateAgent", http.MethodPatch, "/api/v1/agents/" + f.ownAgent, map[string]any{"expected_revision": 1, "alias": "a"}, 1},
 		{"ListAuditLogs", http.MethodGet, "/api/v1/audit-logs", nil, 0},
 	} {
 		before := f.deniedWrites(t, tc.operation)
@@ -787,7 +788,7 @@ func TestWritesRefusedForACapabilityAreAudited(t *testing.T) {
 func TestMixedTenantRestoreIsRefusedAsAWhole(t *testing.T) {
 	f := newScopeFixture(t)
 	ids := []string{f.ownEvent, f.event}
-	if _, err := f.client.store.DeleteEvents(t.Context(), testAdminID, ids); err != nil {
+	if _, err := f.client.store.DeleteEvents(f.client.adminActor(t).In(t.Context()), ids); err != nil {
 		t.Fatal(err)
 	}
 	rec := f.client.raw(t, http.MethodPost, "/api/v1/events/recycle-bin/restore", f.token, nil, map[string]any{"ids": ids})
@@ -795,7 +796,7 @@ func TestMixedTenantRestoreIsRefusedAsAWhole(t *testing.T) {
 	if denied := f.deniedWrites(t, "RestoreEvents"); denied != 1 {
 		t.Fatalf("expected the refused restore to be audited once, got %d", denied)
 	}
-	deleted, err := f.client.store.ListEvents(t.Context(), control.EventFilter{Deleted: true}, nil, 10)
+	deleted, err := f.client.store.ListEvents(tenancy.WithScope(t.Context(), tenancy.All()), control.EventFilter{Deleted: true}, nil, 10)
 	if err != nil || len(deleted.Items) != 2 {
 		t.Fatalf("expected both events to stay in the recycle bin, got %v (%v)", deleted.Items, err)
 	}
@@ -845,9 +846,9 @@ func TestEnvironmentReferencesNeedTheirApplication(t *testing.T) {
 
 func TestOnlyAdministratorsChangeOtherUsers(t *testing.T) {
 	f := newScopeFixture(t)
-	refused := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+testAdminID, f.token, nil, map[string]any{"name": "Renamed"})
+	refused := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+testAdminID, f.token, nil, map[string]any{"expected_revision": 1, "name": "Renamed"})
 	assertErrorBody(t, refused, http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
-	if allowed := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+f.user.ID, f.client.login(t), nil, map[string]any{"name": "Renamed"}); allowed.Code != http.StatusOK {
+	if allowed := f.client.raw(t, http.MethodPatch, "/api/v1/users/"+f.user.ID, f.client.login(t), nil, map[string]any{"expected_revision": 1, "name": "Renamed"}); allowed.Code != http.StatusOK {
 		t.Fatalf("expected an administrator to pass authorization, got %d: %s", allowed.Code, allowed.Body.String())
 	}
 }
@@ -860,7 +861,7 @@ func TestChangedGrantsApplyToTheNextRequest(t *testing.T) {
 	if rec := f.client.raw(t, http.MethodGet, path, f.token, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("expected the second application to be hidden, got %d", rec.Code)
 	}
-	if _, err := f.client.store.UpdateUser(t.Context(), f.client.adminActor(t), f.user.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{f.app}}}); err != nil {
+	if _, err := storetest.EditUser(f.client.adminActor(t).In(t.Context()), f.client.store, f.user.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{f.app}}}); err != nil {
 		t.Fatal(err)
 	}
 	if rec := f.client.raw(t, http.MethodGet, path, f.token, nil, nil); rec.Code != http.StatusOK {

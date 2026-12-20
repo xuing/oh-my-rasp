@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func TestLogoutRevokesSessionImmediately(t *testing.T) {
@@ -34,7 +36,7 @@ func TestLogoutRevokesSessionImmediately(t *testing.T) {
 
 func TestRoleChangeRevokesActiveUserSessions(t *testing.T) {
 	client := newTestClient(t)
-	user, userToken := client.createUser(t, "secops@example.test", []control.Role{control.RoleAdmin}, nil)
+	user, userToken := client.createUser(t, "secops@example.test", []control.Role{control.RoleAdmin}, tenancy.All())
 
 	before := client.raw(t, http.MethodGet, "/api/v1/users", userToken, nil, nil)
 	if before.Code == http.StatusUnauthorized || before.Code == http.StatusForbidden {
@@ -43,7 +45,7 @@ func TestRoleChangeRevokesActiveUserSessions(t *testing.T) {
 
 	// Downgrade role from admin to viewer while keeping account enabled.
 	viewer := []control.Role{control.RoleViewer}
-	if _, err := client.store.UpdateUser(t.Context(), client.adminActor(t), user.ID, control.UserPatch{Roles: &viewer}); err != nil {
+	if _, err := storetest.EditUser(client.adminActor(t).In(t.Context()), client.store, user.ID, control.UserPatch{Roles: &viewer}); err != nil {
 		t.Fatal(err)
 	}
 

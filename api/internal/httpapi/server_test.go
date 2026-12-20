@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
@@ -32,7 +33,7 @@ func TestAgentRegistrationHeartbeatAndPolicyPull(t *testing.T) {
 		Severity:   "high",
 		Expression: "' OR '1'='1",
 	}})
-	client.assign(t, organizationScope, policyID, 1)
+	client.assign(t, installationScope, policyID, 1)
 
 	agentID := client.registerAgent(t, appAuth, envID, "payments-1")
 	heartbeat := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/"+agentID+"/heartbeat", appAuth, map[string]any{
@@ -46,7 +47,7 @@ func TestAgentRegistrationHeartbeatAndPolicyPull(t *testing.T) {
 	if pulled["version"].(float64) != 1 {
 		t.Fatalf("expected policy version 1, got %#v", pulled)
 	}
-	rotated, err := client.store.RotateApplicationSecret(t.Context(), testAdminID, app.ID, 1)
+	rotated, err := client.store.RotateApplicationSecret(client.adminActor(t).In(t.Context()), app.ID, 1)
 	if err != nil || rotated.Secret == app.Secret {
 		t.Fatalf("expected rotated secret to change, got %#v (%v)", rotated, err)
 	}
@@ -107,7 +108,7 @@ func TestApplicationDeleteAnswersNoContentThenNotFound(t *testing.T) {
 	if deleted.Code != http.StatusNoContent {
 		t.Fatalf("expected application delete to return 204, got %d: %s", deleted.Code, deleted.Body.String())
 	}
-	applications, err := client.store.ListApplications(t.Context(), nil)
+	applications, err := client.store.ListApplications(t.Context(), tenancy.All())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,16 +146,16 @@ func TestRestoringAnAssignmentChangesWhatAgentsPull(t *testing.T) {
 		[]control.Rule{{Name: "Block SQL", Hook: "sql", Action: "block", Expression: "' OR '1'='1"}},
 		[]control.Rule{{Name: "Log command", Hook: "command", Action: "log", Expression: "Runtime.exec"}},
 	)
-	first := client.assign(t, organizationScope, policyID, 1)
+	first := client.assign(t, installationScope, policyID, 1)
 	agentID := client.registerAgent(t, appAuth, envID, "restore-1")
-	client.assign(t, organizationScope, policyID, 2)
+	client.assign(t, installationScope, policyID, 2)
 	if pulled := client.requestWithHeaders(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", appAuth, nil); pulled["version"].(float64) != 2 {
 		t.Fatalf("expected policy version 2 before the restore, got %#v", pulled)
 	}
 
 	revision := client.request(t, http.MethodGet, "/api/v1/policy-assignments", token, nil)["revision"]
 	restored := client.request(t, http.MethodPost, "/api/v1/policy-assignments", token, map[string]any{
-		"scope": map[string]any{"kind": "organization"}, "action": "restore", "assignment_id": first.ID, "expected_revision": revision,
+		"scope": map[string]any{"kind": "installation"}, "action": "restore", "assignment_id": first.ID, "expected_revision": revision,
 	})
 	if restored["restored_from"] != first.ID || restored["target"].(map[string]any)["version"].(float64) != 1 {
 		t.Fatalf("expected the restore to assign version 1 again, got %#v", restored)
@@ -164,7 +165,7 @@ func TestRestoringAnAssignmentChangesWhatAgentsPull(t *testing.T) {
 	}
 	agent := client.request(t, http.MethodGet, "/api/v1/agents/"+agentID, token, nil)
 	effective := agent["effective_policy"].(map[string]any)
-	if effective["version"].(float64) != 1 || effective["assignment_id"] != restored["id"] || effective["rollout"] != "full" || effective["scope_kind"] != "organization" {
+	if effective["version"].(float64) != 1 || effective["assignment_id"] != restored["id"] || effective["rollout"] != "full" || effective["scope_kind"] != "installation" {
 		t.Fatalf("expected the agent view to carry the restored assignment, got %#v", effective)
 	}
 }
@@ -205,7 +206,7 @@ func TestMetricsExposeOperationalSignals(t *testing.T) {
 	tel.rows = []telemetryRow{{applicationID: app.ID, environmentID: envID, latency: &control.HookLatency{Hook: "sql", Samples: 1, AverageLatencyUS: 1800, P50LatencyUS: 1800, P95LatencyUS: 1800, MaxLatencyUS: 1800}}}
 	appAuth := appHeaders(app.ID, app.Secret)
 	policyID := client.createPolicy(t, "Metrics Policy", []control.Rule{{Name: "Block SQL", Hook: "sql", Action: "block", Expression: "' OR '1'='1"}})
-	client.assign(t, organizationScope, policyID, 1)
+	client.assign(t, installationScope, policyID, 1)
 	agent := client.requestWithHeaders(t, http.MethodPost, "/api/v1/agents/register", appAuth, map[string]any{
 		"environment_id": envID,
 		"hostname":       "metrics-1",
@@ -332,7 +333,7 @@ func TestAgentReportRoutesDecodeAuthenticateAndStore(t *testing.T) {
 	if len(arrayValue(t, dependency, "licenses")) != 1 || len(arrayValue(t, dependency, "vulnerabilities")) != 1 {
 		t.Fatalf("expected dependency metadata in response: %#v", dependency)
 	}
-	summary, err := client.store.DependencySummary(ctx, control.DependencyQuery{})
+	summary, err := client.store.DependencySummary(tenancy.WithScope(ctx, tenancy.All()), control.DependencyQuery{})
 	if err != nil || summary.DependencyCount != 1 || summary.VulnerableCount != 1 || summary.KnownExploitedCount != 1 || len(summary.ByEcosystem) != 1 || summary.ByEcosystem[0].Ecosystem != "maven" || summary.BySeverity["critical"] != 1 {
 		t.Fatalf("expected the reported dependency to be stored, got %#v (%v)", summary, err)
 	}
@@ -369,7 +370,7 @@ func TestAgentReportRoutesDecodeAuthenticateAndStore(t *testing.T) {
 	if baseline["check_id"] != "jvm.security_manager" || baseline["status"] != "warning" {
 		t.Fatalf("unexpected baseline finding response: %#v", baseline)
 	}
-	findings, err := client.store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: "app_default"})
+	findings, err := client.store.ListBaselineFindings(tenancy.WithScope(ctx, tenancy.All()), control.BaselineFindingQuery{ApplicationID: "app_default"})
 	if err != nil || len(findings.Items) != 1 || findings.Items[0].Category != "runtime" || findings.Items[0].AgentID != agentID {
 		t.Fatalf("expected the reported baseline finding to be stored, got %#v (%v)", findings, err)
 	}
@@ -382,7 +383,7 @@ func TestAgentReportRoutesDecodeAuthenticateAndStore(t *testing.T) {
 			"message":        eventType + " event",
 			"hook":           "servlet",
 		})
-		events, err := client.store.ListEvents(ctx, control.EventFilter{Types: []string{eventType}}, nil, 10)
+		events, err := client.store.ListEvents(tenancy.WithScope(ctx, tenancy.All()), control.EventFilter{Types: []string{eventType}}, nil, 10)
 		if err != nil || len(events.Items) != 1 || events.Items[0].Type != eventType {
 			t.Fatalf("expected one stored %s event, got %#v (%v)", eventType, events.Items, err)
 		}
@@ -405,8 +406,8 @@ func TestRBACRequiresAuthenticatedUser(t *testing.T) {
 // landed).
 func TestPermissionMatrixEnforcesHumanRoles(t *testing.T) {
 	client := newTestClient(t)
-	_, viewerToken := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
-	_, securityToken := client.createUser(t, "security@example.test", []control.Role{control.RoleSecurityEngineer}, nil)
+	_, viewerToken := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, tenancy.All())
+	_, securityToken := client.createUser(t, "security@example.test", []control.Role{control.RoleSecurityEngineer}, tenancy.All())
 
 	for _, tc := range []struct {
 		name    string
@@ -424,8 +425,8 @@ func TestPermissionMatrixEnforcesHumanRoles(t *testing.T) {
 		{"security engineer rotates a secret", securityToken, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{"expected_secret_version": 1}, true},
 		{"security engineer reads users", securityToken, http.MethodGet, "/api/v1/users", nil, false},
 		{"security engineer reads audit logs", securityToken, http.MethodGet, "/api/v1/audit-logs", nil, false},
-		{"security engineer changes system settings", securityToken, http.MethodPatch, "/api/v1/system-settings", map[string]any{"agent_minimum_version": "1.0.0"}, false},
-		{"security engineer cleans up data", securityToken, http.MethodPost, "/api/v1/maintenance/cleanup", map[string]any{"before": "2026-05-01T00:00:00Z", "scope": "organization", "classes": []string{"events"}, "dry_run": true}, false},
+		{"security engineer changes system settings", securityToken, http.MethodPatch, "/api/v1/system-settings", map[string]any{"expected_revision": 1, "agent_minimum_version": "1.0.0"}, false},
+		{"security engineer cleans up data", securityToken, http.MethodPost, "/api/v1/maintenance/cleanup", map[string]any{"before": "2026-05-01T00:00:00Z", "scope": "installation", "classes": []string{"events"}, "dry_run": true}, false},
 	} {
 		response := client.raw(t, tc.method, tc.path, tc.token, nil, tc.body)
 		if tc.allowed && (response.Code == http.StatusUnauthorized || response.Code == http.StatusForbidden) {
@@ -476,11 +477,11 @@ func TestSingleEventIngestQueuesAlertDeliveriesWithoutAuditing(t *testing.T) {
 		"attributes":     map[string]any{"exception_class": "java.lang.IllegalStateException"},
 	})
 
-	errorEvents, err := client.store.ListEvents(t.Context(), control.EventFilter{Types: []string{"error"}}, nil, 10)
+	errorEvents, err := client.store.ListEvents(tenancy.WithScope(t.Context(), tenancy.All()), control.EventFilter{Types: []string{"error"}}, nil, 10)
 	if err != nil || len(errorEvents.Items) != 1 || errorEvents.Items[0].Hook != "servlet" || errorEvents.Items[0].Attributes["exception_class"] != "java.lang.IllegalStateException" {
 		t.Fatalf("expected the error event with its attributes, got %#v (%v)", errorEvents.Items, err)
 	}
-	deliveries, err := client.store.ListAlertDeliveries(t.Context())
+	deliveries, err := client.store.ListAlertDeliveries(t.Context(), control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil || len(deliveries) != 2 {
 		t.Fatalf("expected attack and crash alert deliveries, got %#v (%v)", deliveries, err)
 	}
@@ -501,6 +502,9 @@ type testClient struct {
 	// store sets up and reads back state for operations the contract serves
 	// through other slices.
 	store control.Store
+	admin *storetest.Actor
+	// apps are the applications createApplication made, with their secrets.
+	apps map[string]control.Application
 }
 
 func newTestClient(t *testing.T) *testClient {
@@ -613,18 +617,47 @@ func defaultAppHeaders() map[string]string {
 // testAdminID is the seeded administrator; store fixtures act as them.
 const testAdminID = "usr_admin"
 
+// seededApp is the application every test installation starts with, and the
+// secret its agents authenticate with.
+var seededApp = control.Application{ID: "app_default", Secret: "dev-app-secret"}
+
+// agentOf is a context for a write an agent of the application makes: the
+// seeded one or one createApplication made.
+func (c *testClient) agentOf(t *testing.T, appID string) context.Context {
+	t.Helper()
+	app, known := c.apps[appID]
+	if appID == seededApp.ID {
+		app, known = seededApp, true
+	}
+	if !known {
+		t.Fatalf("no secret is known for application %s", appID)
+	}
+	return storetest.AsAgentOf(t, c.store, app)
+}
+
+// seededAdmin signs the seeded administrator in, for store calls a test makes
+// as them.
+func seededAdmin(t *testing.T, store control.Store) storetest.Actor {
+	t.Helper()
+	return storetest.SignIn(t, store, "admin@ohmyrasp.local", "change-me")
+}
+
 // createApplication stores an application with one production environment
 // and returns it, secret included, with the environment's id.
 func (c *testClient) createApplication(t *testing.T, name string) (control.Application, string) {
 	t.Helper()
-	app, err := c.store.CreateApplication(t.Context(), testAdminID, control.Application{Name: name})
+	app, err := c.store.CreateApplication(c.adminActor(t).In(t.Context()), control.Application{Name: name})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := c.store.CreateEnvironment(t.Context(), testAdminID, app.ID, control.Environment{Name: "production", Kind: "production"})
+	env, err := c.store.CreateEnvironment(c.adminActor(t).In(t.Context()), app.ID, control.Environment{Name: "production", Kind: "production"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if c.apps == nil {
+		c.apps = map[string]control.Application{}
+	}
+	c.apps[app.ID] = app
 	return app, env.ID
 }
 
@@ -639,23 +672,23 @@ func (c *testClient) registerAgent(t *testing.T, headers map[string]string, envI
 	return stringValue(t, agent, "id")
 }
 
-// createPolicy stores an organization policy with one version per rule set
+// createPolicy stores an installation-wide policy with one version per rule set
 // and returns its id.
 func (c *testClient) createPolicy(t *testing.T, name string, versions ...[]control.Rule) string {
 	t.Helper()
-	policy, err := c.store.CreatePolicy(t.Context(), testAdminID, control.PolicyDraft{Name: name, Rules: versions[0]})
+	policy, err := c.store.CreatePolicy(c.adminActor(t).In(t.Context()), control.PolicyDraft{Name: name, Rules: versions[0]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rules := range versions[1:] {
-		if _, _, err := c.store.CreatePolicyVersion(t.Context(), testAdminID, policy.ID, rules, ""); err != nil {
+	for latest, rules := range versions[1:] {
+		if _, _, err := c.store.CreatePolicyVersion(c.adminActor(t).In(t.Context()), policy.ID, rules, "", latest+1); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return policy.ID
 }
 
-var organizationScope = control.PolicyScope{Kind: control.ScopeOrganization}
+var installationScope = control.PolicyScope{Kind: control.ScopeInstallation}
 
 func applicationScope(appID string) control.PolicyScope {
 	return control.PolicyScope{Kind: control.ScopeApplication, ApplicationID: appID}
@@ -668,7 +701,7 @@ func (c *testClient) assign(t *testing.T, scope control.PolicyScope, policyID st
 	if err != nil {
 		t.Fatal(err)
 	}
-	row, err := c.store.ChangePolicyAssignment(t.Context(), testAdminID, control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: new(policyID), Version: &version}, list.Revision)
+	row, err := c.store.ChangePolicyAssignment(c.adminActor(t).In(t.Context()), control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: new(policyID), Version: &version}, list.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -677,7 +710,7 @@ func (c *testClient) assign(t *testing.T, scope control.PolicyScope, policyID st
 
 func (c *testClient) createAlertRule(t *testing.T, rule control.AlertRule) string {
 	t.Helper()
-	created, err := c.store.CreateAlertRule(t.Context(), testAdminID, rule)
+	created, err := c.store.CreateAlertRule(c.adminActor(t).In(t.Context()), rule)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -686,7 +719,7 @@ func (c *testClient) createAlertRule(t *testing.T, rule control.AlertRule) strin
 
 func (c *testClient) countAlertDeliveries(t *testing.T, ruleID string) int {
 	t.Helper()
-	deliveries, err := c.store.ListAlertDeliveries(t.Context())
+	deliveries, err := c.store.ListAlertDeliveries(t.Context(), control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -707,25 +740,36 @@ const testUserPassword = "change-me-2"
 func (c *testClient) createUser(t *testing.T, email string, roles []control.Role, applications tenancy.Scope) (control.User, string) {
 	t.Helper()
 	access := control.UserAccess{Mode: control.AccessAll}
-	if applications != nil {
-		access = control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: applications}
+	if !applications.IsAll() {
+		access = control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: applications.IDs()}
 	}
-	user, err := c.store.CreateUser(t.Context(), c.adminActor(t), control.NewUser{Email: email, Name: "Test user", Password: testUserPassword, Roles: roles, Access: access})
+	user, err := c.store.CreateUser(c.adminActor(t).In(t.Context()), control.NewUser{Email: email, Name: "Test user", Password: testUserPassword, Roles: roles, Access: access})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return user, c.loginAs(t, email)
 }
 
-// adminActor is the bootstrap administrator with a session of their own, for
-// tests that change users through the store.
-func (c *testClient) adminActor(t *testing.T) control.Actor {
+// adminActor is the seeded administrator with a session of their own, for
+// store calls a test makes as them; one sign-in serves the whole test.
+func (c *testClient) adminActor(t *testing.T) storetest.Actor {
 	t.Helper()
-	session, _, err := c.store.Login(t.Context(), "admin@ohmyrasp.local", "change-me")
-	if err != nil {
-		t.Fatal(err)
+	if c.admin == nil {
+		admin := seededAdmin(t, c.store)
+		c.admin = &admin
 	}
-	return control.Actor{UserID: session.UserID, SessionToken: session.Token}
+	return *c.admin
+}
+
+// revisionAt is the revision a GET of path answers: what the console sends
+// back as expected_revision when it edits what it loaded.
+func (c *testClient) revisionAt(t *testing.T, path string, token string) float64 {
+	t.Helper()
+	revision, ok := c.request(t, http.MethodGet, path, token, nil)["revision"].(float64)
+	if !ok {
+		t.Fatalf("%s answers no revision", path)
+	}
+	return revision
 }
 
 func (c *testClient) loginAs(t *testing.T, email string) string {

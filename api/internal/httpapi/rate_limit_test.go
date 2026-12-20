@@ -132,11 +132,12 @@ func TestTrustedProxyHonorsForwardedHeadersRightToLeft(t *testing.T) {
 
 func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 	store := testStore(t, time.Now)
-	app, err := store.CreateApplication(context.Background(), "usr_admin", control.Application{Name: "Rate Limit App"})
+	admin := seededAdmin(t, store)
+	app, err := store.CreateApplication(admin.In(context.Background()), control.Application{Name: "Rate Limit App"})
 	if err != nil {
 		t.Fatalf("create app: %v", err)
 	}
-	env, err := store.CreateEnvironment(context.Background(), "usr_admin", app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(context.Background()), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
@@ -223,11 +224,12 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 
 func TestUnauthenticatedAgentRequestsCannotExhaustAgentQuota(t *testing.T) {
 	store := testStore(t, time.Now)
-	app, err := store.CreateApplication(context.Background(), "usr_admin", control.Application{Name: "Auth Scope App"})
+	admin := seededAdmin(t, store)
+	app, err := store.CreateApplication(admin.In(context.Background()), control.Application{Name: "Auth Scope App"})
 	if err != nil {
 		t.Fatalf("create app: %v", err)
 	}
-	env, err := store.CreateEnvironment(context.Background(), "usr_admin", app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(context.Background()), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
