@@ -484,12 +484,6 @@ func (s *MemoryStore) clearAuthor(userID string) {
 			s.settings[key] = setting
 		}
 	}
-	for key, setting := range s.applicationSettings {
-		if setting.UpdatedBy == userID {
-			setting.UpdatedBy = ""
-			s.applicationSettings[key] = setting
-		}
-	}
 }
 
 func (s *MemoryStore) ResetUserPassword(_ context.Context, actor Actor, userID string, password string) error {

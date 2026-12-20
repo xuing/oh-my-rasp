@@ -70,6 +70,9 @@ func cloneJSONValue(value any) any {
 			cloned[i] = cloneJSONValue(item)
 		}
 		return cloned
+	case []string:
+		// The string lists the store writes into audit details.
+		return slices.Clone(typed)
 	default:
 		return value
 	}

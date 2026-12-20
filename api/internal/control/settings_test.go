@@ -85,6 +85,8 @@ func TestSettingsPatchErrorsPointAtTheFieldsTheConsoleShows(t *testing.T) {
 		{"provider is case-sensitive", model(map[string]any{"provider": "JEV"}), []string{"/decision_model/provider invalid_format"}},
 		{"plain http endpoint", model(map[string]any{"endpoint": "http://scorer.example.com/v1"}), []string{"/decision_model/endpoint invalid_format"}},
 		{"endpoint credentials", model(map[string]any{"endpoint": "https://user:pass@scorer.example.com/v1"}), []string{"/decision_model/endpoint invalid_format"}},
+		{"endpoint with empty user information", model(map[string]any{"endpoint": "https://@scorer.example.com/v1"}), []string{"/decision_model/endpoint invalid_format"}},
+		{"hostless endpoint", model(map[string]any{"endpoint": "https://:443/v1"}), []string{"/decision_model/endpoint invalid_format"}},
 		{"endpoint query", model(map[string]any{"endpoint": "https://scorer.example.com/v1?api_key=x"}), []string{"/decision_model/endpoint invalid_format"}},
 		{"endpoint empty fragment", model(map[string]any{"endpoint": "https://scorer.example.com/v1#"}), []string{"/decision_model/endpoint invalid_format"}},
 		{"loopback endpoint", model(map[string]any{"endpoint": "https://127.0.0.1/v1"}), []string{"/decision_model/endpoint invalid_format"}},

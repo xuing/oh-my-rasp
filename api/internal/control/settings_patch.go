@@ -169,9 +169,10 @@ func ApplySettingsChange(change SettingsChange, current ScopeSettings) (Settings
 // ErrSettingsChanged answers a settings change made against a revision that
 // is no longer current.
 var ErrSettingsChanged = ConflictError{
-	Resource: "settings",
-	Field:    "/expected_revision",
-	Message:  "These settings changed since they were loaded. Review the current settings and try again.",
+	Resource:     "settings",
+	Field:        "/expected_revision",
+	FieldMessage: "no longer matches the current state",
+	Message:      "These settings changed since they were loaded. Review the current settings and try again.",
 }
 
 // validateSettingsFields checks every field that is set against the rules a
