@@ -112,7 +112,7 @@ func TestAgentConnectivityAtTheThreshold(t *testing.T) {
 // versions, the breaking input of a filter decided in Go, page one row.
 func TestVersionStatusPagesReadOnePage(t *testing.T) {
 	f := newFleetFixture(t)
-	if _, err := f.store.UpsertSystemSetting(t.Context(), f.actor, control.SystemSetting{Key: control.AgentMinimumVersionKey, Value: map[string]any{"version": "1.0.0"}}); err != nil {
+	if _, err := f.store.UpdateSystemSettings(t.Context(), f.actor, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new("1.0.0")}}); err != nil {
 		t.Fatal(err)
 	}
 	const current = 300

@@ -235,7 +235,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 	}
 
 	// Versions against the minimum: each alternative binds, outdated does not.
-	if _, err := client.store.UpsertSystemSetting(t.Context(), testAdminID, control.SystemSetting{Key: control.AgentMinimumVersionKey, Value: map[string]any{"version": "1.0.0"}}); err != nil {
+	if _, err := client.store.UpdateSystemSettings(t.Context(), testAdminID, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new("1.0.0")}}); err != nil {
 		t.Fatal(err)
 	}
 	for name, version := range map[string]string{"nightly": "nightly", "old": "0.9.0"} {

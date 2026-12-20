@@ -44,15 +44,6 @@ type AgentFleet struct {
 	MinimumVersion string
 }
 
-// AgentMinimumVersionKey is the system setting agent versions are compared with.
-const AgentMinimumVersionKey = "agent.minimum_version"
-
-// MinimumAgentVersion reads the version out of the minimum version setting.
-func MinimumAgentVersion(setting SystemSetting) string {
-	version, _ := setting.Value["version"].(string)
-	return version
-}
-
 // View derives an agent's view. The agent's effective policy is resolved.
 func (f AgentFleet) View(agent Agent) AgentView {
 	return AgentView{

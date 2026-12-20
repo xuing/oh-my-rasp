@@ -108,7 +108,7 @@ func VersionStatusesFollowPrecedence(t *testing.T, store control.Store, actorID 
 	f := newFleet(t, store, actorID)
 	ctx := t.Context()
 	const minimum = "2.0.0-beta.2"
-	if _, err := store.UpsertSystemSetting(ctx, actorID, control.SystemSetting{Key: control.AgentMinimumVersionKey, Value: map[string]any{"version": minimum}}); err != nil {
+	if _, err := store.UpdateSystemSettings(ctx, actorID, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new(minimum)}}); err != nil {
 		t.Fatalf("minimum version: %v", err)
 	}
 	app, env := f.application("Versions")
