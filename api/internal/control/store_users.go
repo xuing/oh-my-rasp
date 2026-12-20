@@ -469,21 +469,8 @@ func (s *MemoryStore) DeleteUser(_ context.Context, actor Actor, userID string) 
 	}
 	s.audit(actor.UserID, "user.delete", userID, map[string]any{"email": user.Email, "name": user.Name, "roles": RoleStrings(user.Roles)})
 	s.revokeSessions(userID, "")
-	s.clearAuthor(userID)
 	delete(s.users, userID)
 	return nil
-}
-
-// clearAuthor removes a deleted user from the settings they last changed, as
-// the foreign keys do in PostgreSQL. Audit entries and recycled events keep
-// the identity they recorded.
-func (s *MemoryStore) clearAuthor(userID string) {
-	for key, setting := range s.settings {
-		if setting.UpdatedBy == userID {
-			setting.UpdatedBy = ""
-			s.settings[key] = setting
-		}
-	}
 }
 
 func (s *MemoryStore) ResetUserPassword(_ context.Context, actor Actor, userID string, password string) error {

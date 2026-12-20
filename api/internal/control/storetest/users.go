@@ -130,7 +130,7 @@ func signInsOf(t *testing.T, store control.Store, userID string) int {
 	t.Helper()
 	count := 0
 	for _, entry := range auditEntries(t, store, "auth.login", "session") {
-		if entry.ActorID == userID {
+		if entry.Actor.ID == userID {
 			count++
 		}
 	}
@@ -153,10 +153,7 @@ func userByID(t *testing.T, store control.Store, id string) (control.User, bool)
 
 func auditEntries(t *testing.T, store control.Store, action string, resource string) []control.AuditLog {
 	t.Helper()
-	logs, err := store.ListAuditLogs(t.Context())
-	if err != nil {
-		t.Fatalf("list audit logs: %v", err)
-	}
+	logs := AuditLogs(t, store, control.AuditFilter{})
 	var matching []control.AuditLog
 	for _, entry := range logs {
 		if entry.Action == action && entry.Resource == resource {
@@ -440,7 +437,7 @@ func UserDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, ad
 		t.Fatalf("the audit entries the deleted user authored must stay, found %d sign-ins", got)
 	}
 	entries := auditEntries(t, store, "user.delete", person.ID)
-	if len(entries) != 1 || entries[0].ActorID != admin.UserID || entries[0].Details["email"] != person.Email {
+	if len(entries) != 1 || entries[0].Actor.ID != admin.UserID || entries[0].Details["email"] != person.Email {
 		t.Fatalf("expected one delete entry carrying the email, got %#v", entries)
 	}
 	if created := auditEntries(t, store, "user.create", person.ID); len(created) != 1 || created[0].Details["email"] != person.Email {
@@ -618,16 +615,17 @@ func UserLegacyShortCurrentPasswordStillWorks(t *testing.T, store control.Store,
 }
 
 // UserDeletionKeepsAuthoredRecords checks that records a deleted user
-// authored stay: a system setting loses the author, as its foreign key does
-// in PostgreSQL, while protection settings keep the editor and a recycled
-// event the deleter they recorded.
+// authored stay as they were recorded: the system settings and protection
+// settings keep their editor, and a recycled event its deleter.
 func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin control.Actor, applicationID string) {
 	t.Helper()
 	ctx := t.Context()
 	author := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
-	setting, err := store.UpsertSystemSetting(ctx, author.ID, control.SystemSetting{Key: "policy.canary", Value: map[string]any{"default_percent": 10, "auto_promote": false}})
-	if err != nil || setting.UpdatedBy != author.ID {
-		t.Fatalf("the setting must name its author: %#v, %v", setting, err)
+	minimum := "1.2.3"
+	recorded := control.UserActor(author.ID, author.Email, author.Name)
+	system, err := store.UpdateSystemSettings(ctx, author.ID, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: &minimum}})
+	if err != nil || system.UpdatedBy == nil || *system.UpdatedBy != recorded {
+		t.Fatalf("the system settings must name their editor: %#v, %v", system.UpdatedBy, err)
 	}
 	scope := control.SettingsScope{ApplicationID: applicationID}
 	current, err := store.ScopeSettings(ctx, scope)
@@ -653,12 +651,8 @@ func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin c
 		t.Fatal(err)
 	}
 
-	settings, err := store.ListSystemSettings(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if i := slices.IndexFunc(settings, func(s control.SystemSetting) bool { return s.Key == "policy.canary" }); i < 0 || settings[i].UpdatedBy != "" {
-		t.Fatalf("the system setting must stay with its author cleared: %#v", settings)
+	if kept, err := store.GetSystemSettings(ctx); err != nil || kept.UpdatedBy == nil || *kept.UpdatedBy != recorded {
+		t.Fatalf("the system settings must keep the editor they recorded: %#v, %v", kept.UpdatedBy, err)
 	}
 	if kept, err := store.ScopeSettings(ctx, scope); err != nil || kept.UpdatedBy == nil || *kept.UpdatedBy != editor {
 		t.Fatalf("the protection settings must keep the editor they recorded: %#v, %v", kept.UpdatedBy, err)
