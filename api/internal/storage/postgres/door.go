@@ -231,8 +231,8 @@ type reader interface {
 }
 
 // one is for an answer that is a single statement, which is its own snapshot
-// and needs no transaction. The statement must read only; the lint checks
-// what is passed to it.
+// and needs no transaction. It reads only: the lint refuses a statement that
+// modifies data anywhere no transaction is in reach.
 func (s *Store) one() reader { return s.db }
 
 // ping reports whether the database answers.

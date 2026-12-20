@@ -16,6 +16,7 @@ import (
 	clickhousego "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
@@ -132,7 +133,7 @@ func TestAnalyticsIntegrationTombstoneHidesADataRowThatArrivesAfterIt(t *testing
 			t.Fatalf("expected both late data rows stored behind their tombstones in %s, got %d", table, data)
 		}
 	}
-	if report, err := analytics.Observability(ctx, control.ObservabilityQuery{ApplicationID: appID}); err != nil {
+	if report, err := analytics.Observability(ctx, control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: appID}); err != nil {
 		t.Fatal(err)
 	} else if len(report.DetectionLatency.Items) != 0 {
 		t.Fatalf("expected analytics to read the late rows as FINAL shows them, hidden, got %+v", report.DetectionLatency.Items)
@@ -186,7 +187,7 @@ func TestAnalyticsIntegrationProjectingAGenerationTwiceLeavesOneEvent(t *testing
 	if live := liveRows(t, ctx, db, "security_events", appID); live != 2 {
 		t.Fatalf("expected reads to see two events in security_events, got %d", live)
 	}
-	report, err := first.Observability(ctx, control.ObservabilityQuery{ApplicationID: appID})
+	report, err := first.Observability(ctx, control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: appID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +228,7 @@ func TestAnalyticsIntegrationObservabilityReadsWhatFinalShows(t *testing.T) {
 	if data := dataRows(t, ctx, db, "performance_events", appID); data != 3 {
 		t.Fatalf("expected two deliveries and a late row stored unmerged, got %d rows", data)
 	}
-	report, err := analytics.Observability(ctx, control.ObservabilityQuery{ApplicationID: appID})
+	report, err := analytics.Observability(ctx, control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: appID})
 	if err != nil {
 		t.Fatal(err)
 	}

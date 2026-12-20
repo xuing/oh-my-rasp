@@ -16,19 +16,19 @@ import (
 // audit records what the caller did (control.Caller), naming them as the
 // door read the account: the entry keeps that email and name whatever happens
 // to the account later, and links to nothing.
-func (s *Store) audit(ctx context.Context, q queryer, action string, resource string, details map[string]any) error {
-	return s.auditAs(ctx, q, callerActor(ctx), action, resource, details)
+func (s *Store) audit(ctx context.Context, tx *sql.Tx, action string, resource string, details map[string]any) error {
+	return s.auditAs(ctx, tx, callerActor(ctx), action, resource, details)
 }
 
 // auditAs records what actor did: a user who is not the caller (one signing
 // in or out), the system for a maintenance job, or the caller named once for
 // a change that also records them elsewhere.
-func (s *Store) auditAs(ctx context.Context, q queryer, actor control.RecordedActor, action string, resource string, details map[string]any) error {
+func (s *Store) auditAs(ctx context.Context, tx *sql.Tx, actor control.RecordedActor, action string, resource string, details map[string]any) error {
 	body, err := json.Marshal(emptyMap(details))
 	if err != nil {
 		return err
 	}
-	_, err = q.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO audit_logs (id, actor_kind, actor_id, actor_email, actor_name, action, resource, details, created_at)
 		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6, $7, $8::jsonb, $9)
 	`, control.NewID("aud"), string(actor.Kind), actor.ID, actor.Email, actor.Name, action, resource, string(body), s.auditTime())

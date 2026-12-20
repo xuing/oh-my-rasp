@@ -178,7 +178,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	assertTableHasID(t, ctx, db, "dependency_observations", fmt.Sprintf("dep_ch_%d", suffix))
 	assertDependencyObservationMetadata(t, ctx, db, fmt.Sprintf("dep_ch_%d", suffix))
 
-	window := control.ObservabilityQuery{ApplicationID: appID, EnvironmentID: envID, From: now().Add(-time.Hour), To: now().Add(time.Hour)}
+	window := control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: appID, EnvironmentID: envID, From: now().Add(-time.Hour), To: now().Add(time.Hour)}
 	report, err := analytics.Observability(ctx, window)
 	if err != nil {
 		t.Fatalf("observability: %v", err)
@@ -209,10 +209,10 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 
 	// The window is [from, to) and the environment filter reaches every dataset.
 	for name, narrowed := range map[string]control.ObservabilityQuery{
-		"window ends before the samples": {ApplicationID: appID, From: now().Add(-2 * time.Hour), To: now()},
-		"window starts after the events": {ApplicationID: appID, From: now().Add(10 * time.Second), To: now().Add(time.Hour)},
-		"another environment":            {ApplicationID: appID, EnvironmentID: "env_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
-		"another application":            {ApplicationID: appID + "_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
+		"window ends before the samples": {Scope: tenancy.All(), ApplicationID: appID, From: now().Add(-2 * time.Hour), To: now()},
+		"window starts after the events": {Scope: tenancy.All(), ApplicationID: appID, From: now().Add(10 * time.Second), To: now().Add(time.Hour)},
+		"another environment":            {Scope: tenancy.All(), ApplicationID: appID, EnvironmentID: "env_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
+		"another application":            {Scope: tenancy.All(), ApplicationID: appID + "_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
 	} {
 		empty, err := analytics.Observability(ctx, narrowed)
 		if err != nil {
@@ -226,7 +226,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		}
 	}
 	// Samples that start exactly at "to" are outside the window.
-	if exclusive, err := analytics.Observability(ctx, control.ObservabilityQuery{ApplicationID: appID, From: now().Add(-time.Hour), To: now()}); err != nil || len(exclusive.RuleOverhead.Items) != 0 {
+	if exclusive, err := analytics.Observability(ctx, control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: appID, From: now().Add(-time.Hour), To: now()}); err != nil || len(exclusive.RuleOverhead.Items) != 0 {
 		t.Fatalf("a sample at the exclusive end counted: %#v %v", exclusive.RuleOverhead.Items, err)
 	}
 	// Scope applies without an application filter, to every dataset and to the
@@ -486,7 +486,7 @@ func TestClickHouseObservabilityDatasetsFailIndependently(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			report, err := analytics.Observability(t.Context(), control.ObservabilityQuery{From: at.Add(-time.Hour), To: at.Add(time.Hour)})
+			report, err := analytics.Observability(t.Context(), control.ObservabilityQuery{Scope: tenancy.All(), From: at.Add(-time.Hour), To: at.Add(time.Hour)})
 			if err != nil {
 				t.Fatalf("one unreadable table must not fail the report: %v", err)
 			}

@@ -21,16 +21,14 @@ import (
 var ErrBootstrapPasswordRequired = errors.New("bootstrap admin password is required to initialize the database")
 
 const (
-	defaultOrganizationID = "org_default"
-	defaultAdminID        = "usr_admin"
-	defaultAppID          = "app_default"
-	defaultEnvironmentID  = "env_default"
+	defaultAdminID       = "usr_admin"
+	defaultAppID         = "app_default"
+	defaultEnvironmentID = "env_default"
 )
 
 type Store struct {
 	db                  *sql.DB
 	now                 func() time.Time
-	organizationID      string
 	bootstrapAdminEmail string
 	bootstrapAdminPass  string
 	bootstrapAdminName  string
@@ -41,12 +39,6 @@ type Store struct {
 	analytics           EventAnalytics
 	sessionCache        SessionCache
 	checkPassword       control.PasswordCheck
-}
-
-type queryer interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 type EventAnalytics interface {
@@ -83,7 +75,6 @@ func NewStore(db *sql.DB, now func() time.Time) *Store {
 	return &Store{
 		db:                  db,
 		now:                 now,
-		organizationID:      defaultOrganizationID,
 		bootstrapAdminEmail: "admin@ohmyrasp.local",
 		bootstrapAdminName:  "Default Admin",
 		sessionTTL:          control.SessionTTL,
@@ -346,10 +337,6 @@ func mapConstraintError(err error) error {
 		return fmt.Errorf("%w: the request contains a value that is not allowed", control.ErrInvalid)
 	}
 	return err
-}
-
-func rollback(tx *sql.Tx) {
-	_ = tx.Rollback()
 }
 
 // queryStrings returns the single text column of every row query selects.

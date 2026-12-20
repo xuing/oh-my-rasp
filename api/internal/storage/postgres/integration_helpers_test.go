@@ -74,14 +74,6 @@ func must[T any](value T, err error) T {
 	return value
 }
 
-// inOrganization returns a store of a second organization in store's
-// database, the state a multi-organization installation is in.
-func inOrganization(t *testing.T, store *Store, organizationID string) *Store {
-	t.Helper()
-	if _, err := store.db.ExecContext(t.Context(), `INSERT INTO organizations (id, name) VALUES ($1, $1)`, organizationID); err != nil {
-		t.Fatalf("create organization: %v", err)
-	}
-	other := *store
-	other.organizationID = organizationID
-	return &other
+func rollback(tx *sql.Tx) {
+	_ = tx.Rollback()
 }
