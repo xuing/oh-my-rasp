@@ -191,6 +191,13 @@ public final class LookupRoute {
         || "java:comp".equals(value);
   }
 
+  /** Identifies the conventional management lookup for reporting only. */
+  public static boolean isLocalJmxRegistry(String url) {
+    if (url == null || !url.endsWith("/jmxrmi")) return false;
+    String registry = url.substring(0, url.length() - "/jmxrmi".length());
+    return !registry.endsWith("/") && isBareLoopbackRmiUrl(registry);
+  }
+
   static boolean isBareLoopbackRmiUrl(String url) {
     if (url == null || url.length() < 7 || !url.regionMatches(true, 0, "rmi://", 0, 6)) {
       return false;

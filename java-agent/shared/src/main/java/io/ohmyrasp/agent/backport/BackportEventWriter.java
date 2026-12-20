@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.decision.BackgroundObservation;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
@@ -392,9 +393,9 @@ final class BackportEventWriter {
 
   static void writeDetection(Finding finding, String hook, String action, String resolvedAddress, int argc,
       boolean outsideOrigin) {
-    if (RaspRuntime.detectionOff()
-        || !DecisionCore.isAlgorithmEnabled(
-            RaspRuntime.controlSnapshot(), finding.algorithm, finding.decisionBasis)) {
+    if (RaspRuntime.detectionOff()) return;
+    ControlSnapshot control = RaspRuntime.controlSnapshot();
+    if (!DecisionCore.isAlgorithmEnabled(control, finding.algorithm, finding.decisionBasis)) {
       return;
     }
     // The public finding first, then the URL credentials in its detail (a JDBC URL a pool configured). Without a
@@ -402,6 +403,10 @@ final class BackportEventWriter {
     // matches the operand to the inputs as the application built it and replaces the detail with an allow-list;
     // BodyEvidence removes the credentials from the one name and value it shows, before it cuts them.
     finding = withoutUrlCredentials(publicFinding(finding, outsideOrigin));
+    boolean background = BackgroundObservation.eligible(control,
+        outsideOrigin || finding.extra != null || DISPATCH.inRequest() || CURRENT_REQUEST.get() != null
+            || CARRIED_BODY.get() != null || RequestBodyCapture.active(),
+        action, finding.algorithm, finding.decisionBasis, finding.detailValue, argc);
     if (finding.extra != null) resolvedAddress = null; // derived from an operand a body may have supplied
     String logPath = RaspRuntime.resolveLogPath();
     String event =
@@ -419,6 +424,7 @@ final class BackportEventWriter {
             + "\"action\":\""
             + json(action)
             + "\","
+            + (background ? "\"evidence_scope\":\"background\"," : "")
             + "\"confidence\":"
             + finding.confidence
             + ","

@@ -149,6 +149,21 @@ Either one set to `log` makes the agents log; the daemon's console shows what th
 
 The rule cases record both settings: each affected family has an attack outside a request and one inside, and the intrinsic families a case under `log` ([rule cases](../java-agent/docs/RULE-CASES.md)). The `http-transport` and `file-read` probes run the carried paths (an exchange submitted inside a request and run on a worker, a walk created inside a request and consumed on another thread) with `outside_request=log`, where they still block.
 
+### Background activity and alert severity
+
+For a logged finding with no request evidence, the agent can mark specific operations as
+`background` under default rules. These include deployment artifacts, writes under a source
+`webapp` directory, Java compilation, local schema references, loopback JMX registry lookups
+and a few Git metadata queries. The [agent checks](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/BackgroundObservation.java)
+run before the event leaves the originating thread. A worker can still process untrusted data.
+The daemon keeps the event and confidence, and reports eligible scores from 90 through 95 as
+`high`. This changes which events trigger critical-only notifications. It never changes a block.
+
+The XML parser can also identify a catalog module bundled with the application. Outside a
+request under default rules, a resolver-mapped `.mod` or `.ent` parameter entity in the same
+directory as its verified catalog DTD in the same system classpath JAR raises no finding.
+An extension alone is insufficient. A network resource or loose file cannot qualify for this exception.
+
 ## Coverage numbers
 
 Hook-family, detector-capability, asserted-signature, and acceptance-scenario counts, the per-JDK scenario distribution, and the tested vulnerability matrix are generated from the agent source and acceptance suite by [`gen-detection-coverage.py`](../java-agent/scripts/gen-detection-coverage.py) into [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md). Vulhub component roots and CVE tracking live in [`vulhub-coverage.md`](development/vulhub-coverage.md). This page does not restate those numbers.

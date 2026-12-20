@@ -66,7 +66,8 @@ public final class JsonEventLogger {
    * feeds the daemon's business-impact panel without being a detection. An agent
    * diagnostic never uses this queue: see {@link #recordDiagnostic}.
    */
-  private record Sample(Detection detection, String telemetryHook, long latencyUs, long ruleEvaluationUs) {}
+  private record Sample(Detection detection, String telemetryHook, long latencyUs, long ruleEvaluationUs,
+                        boolean background) {}
 
   private enum LogTarget {
     FILE,
@@ -381,7 +382,11 @@ public final class JsonEventLogger {
 
   /** True if the configured output accepted the event, including admission to its asynchronous queue. */
   public boolean tryRecord(Detection detection, long latencyUs, long ruleEvaluationUs) {
-    return detection != null && submit(new Sample(detection, null, latencyUs, ruleEvaluationUs));
+    return tryRecord(detection, latencyUs, ruleEvaluationUs, false);
+  }
+
+  public boolean tryRecord(Detection detection, long latencyUs, long ruleEvaluationUs, boolean background) {
+    return detection != null && submit(new Sample(detection, null, latencyUs, ruleEvaluationUs, background));
   }
 
   /**
@@ -398,7 +403,7 @@ public final class JsonEventLogger {
     if (latencySampleRate > 1 && sampleCounter.incrementAndGet() % latencySampleRate != 0) {
       return;
     }
-    submit(new Sample(null, hook == null ? "" : hook, latencyUs, -1));
+    submit(new Sample(null, hook == null ? "" : hook, latencyUs, -1, false));
   }
 
   /**
@@ -701,7 +706,7 @@ public final class JsonEventLogger {
       String json =
           sample.detection() == null
               ? telemetryJson(sample.telemetryHook(), sample.latencyUs())
-              : toJson(sample.detection(), sample.latencyUs());
+              : toJson(sample.detection(), sample.latencyUs(), sample.background());
       if (fileBuffer != null) {
         fileBuffer.append(json).append(separator);
       }
@@ -978,7 +983,7 @@ public final class JsonEventLogger {
     return builder.toString();
   }
 
-  private static String toJson(Detection detection, long latencyUs) {
+  private static String toJson(Detection detection, long latencyUs, boolean background) {
     var builder = new StringBuilder(512);
     builder.append('{');
     field(builder, "timestamp", detection.timestamp().toString()).append(',');
@@ -986,6 +991,7 @@ public final class JsonEventLogger {
     field(builder, "hook", detection.hook()).append(',');
     field(builder, "algorithm", detection.algorithm()).append(',');
     field(builder, "action", detection.action()).append(',');
+    if (background) field(builder, "evidence_scope", "background").append(',');
     numberField(builder, "confidence", detection.confidence()).append(',');
     if (latencyUs >= 0) {
       longField(builder, "latency_us", latencyUs).append(',');

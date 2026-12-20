@@ -530,7 +530,8 @@ final class BackportDeserExpressionHooks {
   static void beforeXmlEntityOpen(URL target, String name, Object parserInput, Object document, String literal) {
     if (inactive()) return;
     if (target != null && !"[xml]".equals(name) && !RaspRuntime.detectionOff()
-        && !XmlCatalogResolution.consumesPackagedDtd(name, target, parserInput, document, literal)) {
+        && !XmlCatalogResolution.consumesPackagedDtd(name, target, parserInput, document, literal,
+            DISPATCH.inRequest() ? null : RaspRuntime.controlSnapshot())) {
       inspectXmlEntity(name, XmlCatalogResolution.transportId(target), "parser_url_open");
     }
   }

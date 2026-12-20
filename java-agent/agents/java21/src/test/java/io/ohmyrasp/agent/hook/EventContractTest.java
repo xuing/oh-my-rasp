@@ -45,6 +45,17 @@ final class EventContractTest {
   }
 
   @Test
+  void aBackgroundDeploymentKeepsItsDetection(@TempDir Path dir) throws Exception {
+    OhMyRaspHooks.enterHttpRequest(new ContractRequest(), new Object());
+    OhMyRaspHooks.exitHttpRequest();
+    Path log = dir.resolve("events.jsonl");
+    OhMyRaspHooks.reportTo(logger(log));
+    System.setProperty("ohmyrasp.block", "true");
+    OhMyRaspHooks.beforeFileWrite("/srv/webapps/reports/Report.class");
+    ContractFiles.assertGolden("events/primary/detection-background.json", only(log));
+  }
+
+  @Test
   void aMonitoredDetectionOutsideARequestHasAnEmptyRequest(@TempDir Path dir) throws Exception {
     Path log = dir.resolve("events.jsonl");
     OhMyRaspHooks.reportTo(logger(log));

@@ -499,6 +499,7 @@ fn expectations() -> Vec<Expect> {
     };
     let at = "2026-01-01T00:00:00Z";
     vec![
+        e("primary/detection-background.json", "detection", "writeFile", "writeFile_script", "log", 90, Some(1234), at, "high", Detection),
         e("primary/detection-block-request.json", "detection", "writeFile", "writeFile_script", "block", 90, Some(1234), at, "critical", Detection),
         e("primary/detection-monitor-no-request.json", "detection", "ssrf", "ssrf_aws", "log", 100, Some(1234), at, "critical", Detection),
         // The strings that mark a diagnostic, inside the escaped data of a detection: still a detection.
@@ -508,6 +509,8 @@ fn expectations() -> Vec<Expect> {
         e("primary/lifecycle-start.json", "lifecycle", "", "", "", 0, None, at, "low", Lifecycle),
         // The backports write `"event":"ohmyrasp-detection"` and no `kind`, and the time as epoch
         // milliseconds.
+        // javaN is a fixture placeholder. Only real agent identifiers qualify below.
+        e("backport/detection-background.json", "detection", "FileOutputStream.open", "javaN_file_script_write", "log", 90, None, at, "critical", Detection),
         e("backport/detection-block-request.json", "detection", "ProcessBuilder.start", "javaN_command_execution_shell_meta", "block", 85, None, at, "high", Detection),
         e("backport/detection-monitor-no-request.json", "detection", "ProcessBuilder.start", "javaN_command_execution_exploit_primitive", "log", 95, None, at, "critical", Detection),
         e("backport/detection-reserved-strings.json", "detection", "ProcessBuilder.start", "javaN_command_execution_exploit_primitive", "log", 95, None, at, "critical", Detection),
@@ -592,6 +595,21 @@ fn every_golden_event_line_parses_to_what_the_daemon_reads() {
             serde_json::from_str::<Value>(line).unwrap(),
             "{name} raw line kept verbatim"
         );
+    }
+}
+
+#[test]
+fn deployment_severity_on_each_backport_line() {
+    let (_, template) = golden_events()
+        .into_iter()
+        .find(|(name, _)| name == "backport/detection-background.json")
+        .unwrap();
+    for line in ["java8", "java11", "java17"] {
+        let raw = template.replace("javaN_", &format!("{line}_"));
+        let event = AgentEvent::parse_line(7, RECEIVED_AT.into(), &raw).unwrap();
+        assert_eq!(event.severity(), "high", "{line}");
+        assert_eq!(event.confidence, 90);
+        assert!(!event.is_block());
     }
 }
 

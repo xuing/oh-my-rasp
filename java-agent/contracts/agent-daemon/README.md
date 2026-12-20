@@ -4,6 +4,12 @@ The Java agent and the Rust daemon share two local files and no code: the agent 
 
 The directory is under `java-agent/` because the Gradle container the project uses mounts only `java-agent/` (see `scripts/check-agent.sh` and `.github/workflows/agent.yml`). The daemon tests read it as `../java-agent/contracts/agent-daemon`. There is one copy.
 
+The optional top-level detection field `"evidence_scope":"background"` records a decision by
+the agent on the originating thread. The daemon checks the event format, action, rule and
+evidence before adjusting severity. Absence of request fields alone has no effect. The marker
+is preserved in upload attributes for both single events and batches. See
+[background activity](../../../docs/detection.md#background-activity-and-alert-severity).
+
 ## Files
 
 | Path | Produced by | Compared or read by |

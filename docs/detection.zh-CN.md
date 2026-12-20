@@ -143,6 +143,18 @@ ASM hook at sink
 
 任一方设为 `log` 即只记录不阻断，但不会关停固有利用阻断，也不会覆盖请求内阻断；设为 `log` 后，即便是动作标为 `block` 的策略规则或旧版 `ohmyrasp.block` / `ohmyrasp.force_block` 开关也不会在请求之外阻断上下文相关命中。仅告警发现同样不响应这些开关；唯一例外是主线策略显式选择该发现并以 `block` 动作阻断。规则用例覆盖了请求内外与 `log` 设置（[RULE-CASES.md](../java-agent/docs/RULE-CASES.md)）。
 
+### 后台操作和告警级别
+
+默认规则下，如果操作只记录日志，且没有关联到请求，探针可以给特定事件加上 `background` 标记。
+这包括写入部署文件或源码目录 `webapp`、编译 Java、引用本地 XML 定义文件、查询本机 JMX 注册表，以及部分读取 Git 元数据的命令。
+[探针在执行操作的线程上判断](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/BackgroundObservation.java)。
+后台任务也可能处理不可信数据。守护进程保留事件和原始置信度，把符合条件且置信度为 90 至 95 的事件按 `high` 上报。
+这些事件不再触发仅针对 `critical` 的通知，拦截决定保持不变。
+
+在请求之外使用默认规则时，XML 解析器可以识别应用自带的资源。
+如果解析器将参数实体映射到系统类路径的 JAR，且目标是已验证的目录映射 DTD 在同一个 JAR、同一目录下的 `.mod` 或 `.ent` 模块，探针不会产生告警。
+仅凭扩展名无法确认来源。网络资源和 JAR 外的文件不适用此例外。
+
 ## 覆盖率数据
 
 Hook 家族、检测能力、算法签名、验收场景数量与按 JDK 分布的矩阵均由 [`gen-detection-coverage.py`](../java-agent/scripts/gen-detection-coverage.py) 从源码与验收套件自动生成到 [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md)。Vulhub 组件根与 CVE 追踪位于 [`vulhub-coverage.md`](development/vulhub-coverage.md)。本页不重复抄写这些数字。

@@ -145,6 +145,12 @@ public final class RequestBodyCapture {
     return CURRENT.get();
   }
 
+  /** The recorder itself is retained between requests on a worker thread. */
+  public static boolean active() {
+    RequestBody body = CURRENT.get();
+    return body != null && body.active();
+  }
+
   private static RequestBody root(RequestBody body) {
     RequestBody outermost = body;
     while (outermost.parent != null) {

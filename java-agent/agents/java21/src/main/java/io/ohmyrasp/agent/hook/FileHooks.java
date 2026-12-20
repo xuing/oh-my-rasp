@@ -18,6 +18,7 @@ import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.xml.AttachmentFileRead;
 import io.ohmyrasp.agent.xml.XmlCatalogResolution;
 import java.io.File;
@@ -817,7 +818,10 @@ final class FileHooks {
     }
     long started = System.nanoTime();
     try {
-      if (!XmlCatalogResolution.consumesPackagedDtd(name, target, parserInput, document, literal)) {
+      var runtime = AgentRuntime.get().state();
+      if (!XmlCatalogResolution.consumesPackagedDtd(name, target, parserInput, document, literal,
+          RequestHooks.dispatch().inRequest() || OhMyRaspHooks.currentRequest().active()
+              || runtime.policy().loaded() ? null : runtime.snapshot())) {
         String systemId = XmlCatalogResolution.transportId(target);
         var xxeFinding = NetworkDestinationDetector.detectXxeEntity(
             name, systemId, OhMyRaspHooks.currentRequest(), true);

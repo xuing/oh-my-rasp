@@ -357,10 +357,83 @@ impl AgentEvent {
         self.action.eq_ignore_ascii_case("block")
     }
 
-    /// Map confidence to the control-plane severity bucket (mirrors the Java
-    /// `ControlPlaneClient.severity`).
+    /// A scope is asserted by the agent. A missing request alone says nothing about
+    /// where the operation came from. Conflicting or malformed evidence never qualifies.
+    fn background_observation(&self) -> bool {
+        if !self.is_detection()
+            || self.action != "log"
+            || self.raw.get("evidence_scope").and_then(Value::as_str) != Some("background")
+            || self.raw.get("confidence").and_then(Value::as_i64) != Some(self.confidence)
+        {
+            return false;
+        }
+        // Only the two explicit agent formats qualify, even if a conflicting
+        // diagnostic would still be routed and retained as a detection.
+        let primary_format = match (self.raw.get("kind"), self.raw.get("event")) {
+            (Some(kind), None) if kind == "detection" => true,
+            (None, Some(event)) if event == "ohmyrasp-detection" => false,
+            _ => return false,
+        };
+        if primary_format != self.raw.get("request").is_some() {
+            return false;
+        }
+        if let Some(request) = self.raw.get("request") {
+            let Some(fields) = request.as_object() else {
+                return false;
+            };
+            if fields.len() != 5
+                || !fields.iter().all(|(key, value)| match key.as_str() {
+                    "method" | "uri" | "query" => value == "",
+                    "parameters" | "headers" => value.as_object().is_some_and(Map::is_empty),
+                    _ => false,
+                })
+            {
+                return false;
+            }
+        }
+        let Some(details) = self.raw.get("details").and_then(Value::as_object) else {
+            return false;
+        };
+        if ["policy_basis", "input_field", "input_value", "operand"]
+            .iter()
+            .any(|key| details.contains_key(*key))
+            || ["requestControlled", "request_controlled"]
+                .iter()
+                .any(|key| {
+                    details
+                        .get(*key)
+                        .is_some_and(|v| v != "false" && v != false)
+                })
+        {
+            return false;
+        }
+
+        let allowed = |primary: &str, backport: &str| match self.algorithm.split_once('_') {
+            Some(("java8" | "java11" | "java17", rule)) => !primary_format && rule == backport,
+            _ => primary_format && self.algorithm == primary,
+        };
+        match details.get("decision_basis") {
+            Some(Value::String(basis)) => match basis.as_str() {
+                "deployment_artifact" | "source_webroot" => {
+                    allowed("writeFile_script", "file_script_write")
+                }
+                "local_entity" => allowed("xxe_protocol", "xxe_external_entity_protocol"),
+                "jmx_connector_lookup" => allowed("jndi_disable_all", "jndi_remote_lookup"),
+                "script_evaluation" => {
+                    allowed("script_runtime", "command_execution_exploit_primitive")
+                }
+                _ => false,
+            },
+            None => allowed("java_compile_runtime", "java_compile_runtime_execution"),
+            _ => false,
+        }
+    }
+
+    /// Keep confidence and detection routing intact. Only explicitly scoped,
+    /// eligible observations move from critical to high.
     pub fn severity(&self) -> &'static str {
         match self.confidence {
+            90..=95 if self.background_observation() => "high",
             c if c >= 90 => "critical",
             c if c >= 75 => "high",
             c if c >= 50 => "medium",
@@ -368,12 +441,17 @@ impl AgentEvent {
         }
     }
 
-    /// Build the `/events/attack` request body, enriching the agent event with
-    /// the cloud identity owned by the daemon.
-    pub fn to_cloud_attack(&self, ident: &CloudIdentity) -> Value {
+    fn detection_attributes(&self) -> Map<String, Value> {
         let mut attributes = Map::new();
         attributes.insert("action".into(), Value::String(self.action.clone()));
         attributes.insert("confidence".into(), json!(self.confidence));
+        if let Some(scope) = self
+            .raw
+            .get("evidence_scope")
+            .filter(|v| *v == "background")
+        {
+            attributes.insert("evidence_scope".into(), scope.clone());
+        }
         if let Some(latency) = self.latency_us {
             attributes.insert("latency_us".into(), json!(latency));
         }
@@ -392,6 +470,12 @@ impl AgentEvent {
             }
         }
 
+        attributes
+    }
+
+    /// Build the `/events/attack` request body, enriching the agent event with
+    /// the cloud identity owned by the daemon.
+    pub fn to_cloud_attack(&self, ident: &CloudIdentity) -> Value {
         let mut body = Map::new();
         body.insert("application_id".into(), Value::String(ident.app_id.clone()));
         body.insert(
@@ -424,7 +508,10 @@ impl AgentEvent {
                 self.timestamp.clone()
             }),
         );
-        body.insert("attributes".into(), Value::Object(attributes));
+        body.insert(
+            "attributes".into(),
+            Value::Object(self.detection_attributes()),
+        );
         Value::Object(body)
     }
 
@@ -474,42 +561,22 @@ impl AgentEvent {
         };
 
         match self.class() {
-            EventClass::Detection => {
-                let mut attributes = Map::new();
-                attributes.insert("action".into(), Value::String(self.action.clone()));
-                attributes.insert("confidence".into(), json!(self.confidence));
-                if let Some(latency) = self.latency_us {
-                    attributes.insert("latency_us".into(), json!(latency));
-                }
-                if let Some(details) = self.raw.get("details").and_then(Value::as_object) {
-                    for (k, v) in details {
-                        attributes.insert(format!("detail.{k}"), v.clone());
-                    }
-                }
-                if let Some(request) = self.raw.get("request").and_then(Value::as_object) {
-                    for key in ["method", "uri", "query"] {
-                        if let Some(v) = request.get(key) {
-                            attributes.insert(format!("request.{key}"), v.clone());
-                        }
-                    }
-                }
-                Some(BatchEventItem {
-                    client_event_id,
-                    event_type: "attack".into(),
-                    policy_id,
-                    policy_version,
-                    hook: self.hook.clone(),
-                    algorithm: self.algorithm.clone(),
-                    severity: self.severity().into(),
-                    message: if self.message.is_empty() {
-                        "agent event".into()
-                    } else {
-                        self.message.clone()
-                    },
-                    occurred_at,
-                    attributes,
-                })
-            }
+            EventClass::Detection => Some(BatchEventItem {
+                client_event_id,
+                event_type: "attack".into(),
+                policy_id,
+                policy_version,
+                hook: self.hook.clone(),
+                algorithm: self.algorithm.clone(),
+                severity: self.severity().into(),
+                message: if self.message.is_empty() {
+                    "agent event".into()
+                } else {
+                    self.message.clone()
+                },
+                occurred_at,
+                attributes: self.detection_attributes(),
+            }),
             EventClass::Diagnostic => {
                 let miss = self.hook_miss()?;
                 let mut attributes = Map::new();
@@ -820,6 +887,195 @@ mod tests {
         assert!(ev.is_block());
         assert!(ev.is_detection());
         assert_eq!(ev.severity(), "critical");
+    }
+
+    fn background_event(algorithm: &str, basis: Option<&str>) -> Value {
+        let mut raw = json!({
+            "hook": "sample", "algorithm": algorithm, "action": "log",
+            "confidence": 95, "evidence_scope": "background", "details": {}
+        });
+        if algorithm.starts_with("java8_")
+            || algorithm.starts_with("java11_")
+            || algorithm.starts_with("java17_")
+        {
+            raw["event"] = json!("ohmyrasp-detection");
+        } else {
+            raw["kind"] = json!("detection");
+            raw["request"] = json!({"method":"","uri":"","query":"","parameters":{},"headers":{}});
+        }
+        if let Some(basis) = basis {
+            raw["details"]["decision_basis"] = json!(basis);
+        }
+        raw
+    }
+
+    #[test]
+    fn background_scope_applies_only_to_explicit_rule_and_basis_pairs() {
+        let pairs = [
+            (
+                "writeFile_script",
+                "file_script_write",
+                Some("deployment_artifact"),
+            ),
+            (
+                "writeFile_script",
+                "file_script_write",
+                Some("source_webroot"),
+            ),
+            (
+                "xxe_protocol",
+                "xxe_external_entity_protocol",
+                Some("local_entity"),
+            ),
+            (
+                "jndi_disable_all",
+                "jndi_remote_lookup",
+                Some("jmx_connector_lookup"),
+            ),
+            (
+                "script_runtime",
+                "command_execution_exploit_primitive",
+                Some("script_evaluation"),
+            ),
+            (
+                "java_compile_runtime",
+                "java_compile_runtime_execution",
+                None,
+            ),
+        ];
+        for (primary, backport, basis) in pairs {
+            for rule in [
+                primary.to_owned(),
+                format!("java8_{backport}"),
+                format!("java11_{backport}"),
+                format!("java17_{backport}"),
+            ] {
+                for (_, _, candidate) in pairs {
+                    let raw = background_event(&rule, candidate);
+                    let eligible = candidate == basis
+                        || (primary == "writeFile_script"
+                            && matches!(candidate, Some("deployment_artifact" | "source_webroot")));
+                    assert_eq!(
+                        parse(&raw.to_string()).severity(),
+                        if eligible { "high" } else { "critical" },
+                        "{rule} {candidate:?}"
+                    );
+                }
+            }
+            for invalid in [
+                backport.to_owned(),
+                format!("java21_{backport}"),
+                format!("java17_{primary}"),
+                format!("java8_java8_{backport}"),
+            ] {
+                assert_eq!(
+                    parse(&background_event(&invalid, basis).to_string()).severity(),
+                    "critical"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_evidence_keeps_the_original_bucket() {
+        let original = background_event("java11_jndi_remote_lookup", Some("jmx_connector_lookup"));
+        for key in ["event", "details", "evidence_scope"] {
+            let mut raw = original.clone();
+            raw.as_object_mut().unwrap().remove(key);
+            assert_eq!(parse(&raw.to_string()).severity(), "critical");
+        }
+        for conflicting in [
+            json!({"action":"block"}),
+            json!({"action":"LOG"}),
+            json!({"kind":"diagnostic"}),
+            json!({"kind":"telemetry"}),
+            json!({"event":"ohmyrasp-hook-miss"}),
+            json!({"evidence_scope":true}),
+            json!({"evidence_scope":"other"}),
+            json!({"confidence":95.5}),
+            json!({"confidence":101}),
+            json!({"confidence":100}),
+            json!({"details":{"decision_basis":"jmx_connector_lookup", "input_field":"name"}}),
+            json!({"details":{"decision_basis":"protected_host_entity"}}),
+            json!({"details":{"decision_basis":"jmx_connector_lookup", "requestControlled":"true"}}),
+            json!({"details":{"decision_basis":"jmx_connector_lookup", "request_controlled":true}}),
+            json!({"details":{"decision_basis":"jmx_connector_lookup", "policy_basis":"explicit"}}),
+        ] {
+            let mut raw = original.clone();
+            raw.as_object_mut()
+                .unwrap()
+                .extend(conflicting.as_object().unwrap().clone());
+            assert_eq!(
+                parse(&raw.to_string()).severity(),
+                "critical",
+                "{conflicting}"
+            );
+        }
+        let original = background_event("jndi_disable_all", Some("jmx_connector_lookup"));
+        for request in [
+            json!(null),
+            json!(""),
+            json!([]),
+            json!({"method":"HEAD"}),
+            json!({"uri":"/"}),
+            json!({"query":"x"}),
+            json!({"parameters":{"key":[]}}),
+            json!({"headers":{"X":"a"}}),
+            json!({"method":null}),
+            json!({"headers":[]}),
+            json!({"unrecognized":""}),
+        ] {
+            let mut raw = original.clone();
+            if request.is_object() {
+                raw["request"]
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(request.as_object().unwrap().clone());
+            } else {
+                raw["request"] = request;
+            }
+            assert_eq!(parse(&raw.to_string()).severity(), "critical");
+        }
+        let mut compiler = background_event("java_compile_runtime", None);
+        for details in [
+            json!(null),
+            json!([]),
+            json!({"decision_basis":null}),
+            json!({"decision_basis":""}),
+        ] {
+            compiler["details"] = details;
+            assert_eq!(parse(&compiler.to_string()).severity(), "critical");
+        }
+    }
+
+    #[test]
+    fn background_scope_preserves_upload_routing_confidence_and_lower_buckets() {
+        let ident = CloudIdentity::default();
+        let mut raw = background_event("writeFile_script", Some("deployment_artifact"));
+        for (confidence, expected) in [
+            (49, "low"),
+            (50, "medium"),
+            (75, "high"),
+            (90, "high"),
+            (95, "high"),
+        ] {
+            raw["confidence"] = json!(confidence);
+            let event = parse(&raw.to_string());
+            let body = event.to_cloud_attack_with_id(&ident, "evt");
+            let item = event.to_cloud_batch_item(&ident, "evt").unwrap();
+            assert_eq!(event.raw, raw);
+            assert_eq!(item.event_type, "attack");
+            assert_eq!(item.severity, expected);
+            assert_eq!(item.to_single_event_body(&ident), body);
+            assert_eq!(body["attributes"]["confidence"], confidence);
+            assert_eq!(body["attributes"]["evidence_scope"], "background");
+            assert_eq!(body["attributes"]["action"], "log");
+            assert_eq!(
+                body["attributes"]["detail.decision_basis"],
+                "deployment_artifact"
+            );
+            assert!(body.get("evidence_scope").is_none());
+        }
     }
 
     #[test]

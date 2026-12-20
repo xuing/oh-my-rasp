@@ -74,6 +74,17 @@ final class Java8EventContractTest {
   }
 
   @Test
+  void aBackgroundDeploymentKeepsItsDetection() throws Exception {
+    Java8RaspHooks.beforeHttpRequest(new ContractRequest("folder", "reports"));
+    Java8RaspHooks.afterHttpRequest();
+    Path log = dir.resolve("events.jsonl");
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    Java8RaspHooks.beforeFileWrite("/srv/webapps/reports/Report.class");
+    Java8ContractFiles.assertGolden("events/backport/detection-background.json", only(log, true));
+  }
+
+  @Test
   void aMonitoredDetectionOutsideARequest() throws Exception {
     Path log = dir.resolve("events.jsonl");
     System.setProperty("ohmyrasp.java8.log", log.toString());

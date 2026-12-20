@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.decision.BackgroundObservation;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
@@ -324,7 +325,11 @@ final class HookEmission {
         // receipt into the typed frame so later form adoption also knows it was reported.
         if (RequestHooks.dispatch().consumeRepeatedAdmission(admission)) return true;
       }
-      boolean accepted = report(recorded, started, ruleEvaluationUs);
+      boolean background = decision.scope == OutsideRequest.REQUEST_ONLY
+          && !forceLogOnly && !policyEvaluation.controlled() && !runtime.policy().loaded() && adjudicated == null
+          && backgroundObservation(recorded, control);
+      boolean accepted = events().tryRecord(redactHttpObservation(reportable(recorded)),
+          elapsedMicros(started), ruleEvaluationUs, background);
       if (accepted && admission != null) RequestHooks.dispatch().recordAdmission(admission);
       return accepted;
     }
@@ -351,6 +356,26 @@ final class HookEmission {
 
   private static boolean report(Detection event, long started, long ruleEvaluationUs) {
     return record(reportable(event), started, ruleEvaluationUs);
+  }
+
+  /** Capture context on the originating thread before any redaction or transfer to the writer. */
+  private static boolean backgroundObservation(Detection event, ControlSnapshot control) {
+    RequestContext request = event.request();
+    Map<String, String> details = event.details();
+    if (request == null || details == null || request.active() || request.bodyDerived()
+        || !request.query().isEmpty() || !request.headers().isEmpty() || !request.parameters().isEmpty()
+        || RequestHooks.dispatch().inRequest() || RequestBodyCapture.active()
+        || details.containsKey("policy_basis") || "true".equals(details.get("requestControlled"))) return false;
+    String basis = details.get("decision_basis");
+    String value = switch (basis == null ? "" : basis) {
+      case "local_entity" -> details.get("systemId");
+      case "jmx_connector_lookup" -> details.get("name");
+      case "script_evaluation" -> details.get("command");
+      default -> null;
+    };
+    String count = details.get("argument_count");
+    int argc = count != null && count.length() == 1 ? count.charAt(0) - '0' : -1;
+    return BackgroundObservation.eligible(control, false, event.action(), event.algorithm(), basis, value, argc);
   }
 
   private static boolean record(Detection reportable, long started, long ruleEvaluationUs) {
