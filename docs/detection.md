@@ -178,6 +178,13 @@ request under default rules, a resolver-mapped `.mod` or `.ent` parameter entity
 directory as its verified catalog DTD in the same system classpath JAR raises no finding.
 An extension alone is insufficient. A network resource or loose file cannot qualify for this exception.
 
+For relative project DTDs the agent checks a separate case outside requests under default rules.
+The JDK parser must select the exact working-directory resource. The system loader must have loaded
+code from the same module's Maven output directory. The agent compares the source and output copies
+byte for byte, up to 64 KiB each. It skips links and keeps the original detection on missing evidence.
+For stable files it can reuse one comparison for up to 30 seconds while both identities, sizes, modification times and
+high-resolution Unix change times remain unchanged. It retains no file contents.
+
 ## Coverage numbers
 
 Hook-family, detector-capability, asserted-signature, and acceptance-scenario counts, the per-JDK scenario distribution, and the tested vulnerability matrix are generated from the agent source and acceptance suite by [`gen-detection-coverage.py`](../java-agent/scripts/gen-detection-coverage.py) into [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md). Vulhub component roots and CVE tracking live in [`vulhub-coverage.md`](development/vulhub-coverage.md). This page does not restate those numbers.

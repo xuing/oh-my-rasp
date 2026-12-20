@@ -164,6 +164,10 @@ ASM hook at sink
 如果解析器将参数实体映射到系统类路径的 JAR，且目标是已验证的目录映射 DTD 在同一个 JAR、同一目录下的 `.mod` 或 `.ent` 模块，探针不会产生告警。
 仅凭扩展名无法确认来源。网络资源和 JAR 外的文件不适用此例外。
 
+对于项目内的相对 DTD 引用，探针在请求之外、默认规则下另行核实来源。JDK 解析器实际选择的文件必须与工作目录下的相对路径一致，
+系统类加载器也必须从同一个 Maven 模块的输出目录加载过代码。探针逐字节比较源码和输出目录下的两份文件，每份最多读取 64 KiB。
+有链接或证据不足时保留原检测。探针对稳定文件只缓存最近一次成功比较的信息，最多保留 30 秒，两个文件的标识、大小、修改时间和高精度 Unix 状态变更时间均未改变时才复用结果，不保留文件内容。
+
 ## 覆盖率数据
 
 Hook 家族、检测能力、算法签名、验收场景数量与按 JDK 分布的矩阵均由 [`gen-detection-coverage.py`](../java-agent/scripts/gen-detection-coverage.py) 从源码与验收套件自动生成到 [`DETECTION-COVERAGE.md`](../java-agent/docs/DETECTION-COVERAGE.md)。Vulhub 组件根与 CVE 追踪位于 [`vulhub-coverage.md`](development/vulhub-coverage.md)。本页不重复抄写这些数字。

@@ -194,7 +194,7 @@ public final class XmlCatalogResolution {
     return consumesPackagedDtd(name, target, input, root, literal, null);
   }
 
-  /** Callers pass null during requests or explicit policy evaluation. Only the new module case uses this guard. */
+  /** Callers pass null during requests or explicit policy evaluation. */
   public static boolean consumesPackagedDtd(String name, URL target, Object input, Object root, String literal,
       ControlSnapshot control) {
     Remap selected = REMAPPED.get();
@@ -256,6 +256,9 @@ public final class XmlCatalogResolution {
         return true;
       }
       return localFileOnClasspath(localDest.path);
+    }
+    if (root == null && !hasRemap && defaultCatalogPolicy(control)) {
+      return ProjectDtd.matches(literal, localDest.uri, input);
     }
     if (!(root instanceof LocalFileEntry)) return false;
     LocalFileEntry parent = (LocalFileEntry) root;
