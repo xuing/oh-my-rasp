@@ -10,73 +10,66 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
+// MaintenanceCleanup takes operational data older than the request's cutoff
+// out of the store and then out of analytics, and records what it took.
 func (s *Store) MaintenanceCleanup(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
 	request, err := control.NormalizeMaintenanceCleanupRequest(request)
 	if err != nil {
 		return control.MaintenanceCleanupReport{}, err
 	}
-	if request.ApplicationID != "" {
-		exists, err := rowExists(ctx, s.db, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, request.ApplicationID, s.organizationID)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		if !exists {
-			return control.MaintenanceCleanupReport{}, control.ErrNotFound
-		}
-	}
 	report := emptyMaintenanceCleanupReport(request)
-	tx, err := s.db.BeginTx(ctx, nil)
+	err = s.transact(ctx, console, func(ctx context.Context, tx *sql.Tx) error {
+		if request.ApplicationID != "" {
+			if err := liveApplication(ctx, tx, request.ApplicationID); err != nil {
+				return err
+			}
+		}
+		// Events go before deliveries, the order a purge takes them in (see
+		// markEventsPurged); the deliveries are counted first, so one selected
+		// here counts whether its event's purge or the delete below removed it.
+		if request.IncludeAlertDeliveries {
+			count, err := countCleanupRows(ctx, tx, "alert_deliveries", "created_at", request)
+			if err != nil {
+				return err
+			}
+			report.Counts["alert_deliveries"] = count
+		}
+		if request.IncludeEvents {
+			count, err := s.cleanupEvents(ctx, tx, request)
+			if err != nil {
+				return err
+			}
+			report.Counts["events"] = count
+		}
+		if request.IncludeAlertDeliveries && !request.DryRun {
+			if err := deleteCleanupRows(ctx, tx, "alert_deliveries", "created_at", request); err != nil {
+				return err
+			}
+		}
+		for _, table := range []struct {
+			include                 bool
+			name, timeColumn, count string
+		}{
+			{request.IncludeDependencies, "application_dependencies", "last_observed_at", "dependencies"},
+			{request.IncludeBaselineFindings, "baseline_findings", "observed_at", "baseline_findings"},
+		} {
+			if !table.include {
+				continue
+			}
+			count, err := countCleanupRows(ctx, tx, table.name, table.timeColumn, request)
+			if err != nil {
+				return err
+			}
+			report.Counts[table.count] = count
+			if !request.DryRun {
+				if err := deleteCleanupRows(ctx, tx, table.name, table.timeColumn, request); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return control.MaintenanceCleanupReport{}, err
-	}
-	defer rollback(tx)
-	// Events go before deliveries, the order a purge takes them in (see
-	// markEventsPurged); the deliveries are counted first, so one selected
-	// here counts whether its event's purge or the delete below removed it.
-	if request.IncludeAlertDeliveries {
-		count, err := s.countCleanupRows(ctx, tx, "alert_deliveries", "created_at", request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		report.Counts["alert_deliveries"] = count
-	}
-	if request.IncludeEvents {
-		count, err := s.cleanupEvents(ctx, tx, request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		report.Counts["events"] = count
-	}
-	if request.IncludeAlertDeliveries && !request.DryRun {
-		if err := s.deleteCleanupRows(ctx, tx, "alert_deliveries", "created_at", request); err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-	}
-	if request.IncludeDependencies {
-		count, err := s.countCleanupRows(ctx, tx, "application_dependencies", "last_observed_at", request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		report.Counts["dependencies"] = count
-		if !request.DryRun {
-			if err := s.deleteCleanupRows(ctx, tx, "application_dependencies", "last_observed_at", request); err != nil {
-				return control.MaintenanceCleanupReport{}, err
-			}
-		}
-	}
-	if request.IncludeBaselineFindings {
-		count, err := s.countCleanupRows(ctx, tx, "baseline_findings", "observed_at", request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		report.Counts["baseline_findings"] = count
-		if !request.DryRun {
-			if err := s.deleteCleanupRows(ctx, tx, "baseline_findings", "observed_at", request); err != nil {
-				return control.MaintenanceCleanupReport{}, err
-			}
-		}
-	}
-	if err := tx.Commit(); err != nil {
 		return control.MaintenanceCleanupReport{}, err
 	}
 	if analytics, ok := s.analytics.(MaintenanceAnalytics); ok {
@@ -88,16 +81,16 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, request control.Maintena
 			report.Counts[key] = count
 		}
 	}
-	if !request.DryRun {
-		if err := s.audit(ctx, s.db, "maintenance.cleanup", "operational-data", map[string]any{
+	if request.DryRun {
+		return report, nil
+	}
+	return report, s.transact(ctx, console, func(ctx context.Context, tx *sql.Tx) error {
+		return s.audit(ctx, tx, "maintenance.cleanup", "operational-data", map[string]any{
 			"application_id": request.ApplicationID,
 			"before":         request.Before.Format(time.RFC3339),
 			"counts":         report.Counts,
-		}); err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-	}
-	return report, nil
+		})
+	})
 }
 
 func emptyMaintenanceCleanupReport(request control.MaintenanceCleanupRequest) control.MaintenanceCleanupReport {
@@ -118,7 +111,7 @@ func emptyMaintenanceCleanupReport(request control.MaintenanceCleanupRequest) co
 	}
 }
 
-func (s *Store) countCleanupRows(ctx context.Context, q queryer, table string, timeColumn string, request control.MaintenanceCleanupRequest) (int, error) {
+func countCleanupRows(ctx context.Context, q reader, table string, timeColumn string, request control.MaintenanceCleanupRequest) (int, error) {
 	where, args := cleanupWhere(table, timeColumn, request)
 	var count int
 	if err := q.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s AS t %s`, table, where), args...).Scan(&count); err != nil {
@@ -127,9 +120,9 @@ func (s *Store) countCleanupRows(ctx context.Context, q queryer, table string, t
 	return count, nil
 }
 
-func (s *Store) deleteCleanupRows(ctx context.Context, q queryer, table string, timeColumn string, request control.MaintenanceCleanupRequest) error {
+func deleteCleanupRows(ctx context.Context, tx *sql.Tx, table string, timeColumn string, request control.MaintenanceCleanupRequest) error {
 	where, args := cleanupWhere(table, timeColumn, request)
-	_, err := q.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS t %s`, table, where), args...)
+	_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS t %s`, table, where), args...)
 	return err
 }
 
@@ -146,12 +139,8 @@ const cleanupEventChunk = 1000
 // once it owes nothing, which for an event purged here is a later run after
 // the outbox worker retracted it. Analytics loses rows only through those
 // retractions, never by date, so a newer generation of the same event or a
-// tombstone that still guards a late delivery is never reached.
-//
-// It locks the candidates in id order, as event batches do, and decides in
-// later statements. Under READ COMMITTED a single statement that waited for a
-// purge's row lock would judge the retraction the purge just committed by its
-// own earlier snapshot.
+// tombstone that still guards a late delivery is never reached. It takes the
+// candidates a chunk at a time in id order.
 func (s *Store) cleanupEvents(ctx context.Context, tx *sql.Tx, request control.MaintenanceCleanupRequest) (int, error) {
 	where, args := cleanupWhere("event_ingest_outbox", "occurred_at", request)
 	if request.DryRun {
@@ -159,11 +148,11 @@ func (s *Store) cleanupEvents(ctx context.Context, tx *sql.Tx, request control.M
 		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox AS t `+where+` AND t.purged_at IS NULL`, args...).Scan(&count)
 		return count, err
 	}
-	lock := fmt.Sprintf(`SELECT t.id FROM event_ingest_outbox AS t %s AND t.id COLLATE "C" > $%d ORDER BY t.id COLLATE "C" LIMIT %d FOR UPDATE`, where, len(args)+1, cleanupEventChunk)
+	chunk := fmt.Sprintf(`SELECT t.id FROM event_ingest_outbox AS t %s AND t.id COLLATE "C" > $%d ORDER BY t.id COLLATE "C" LIMIT %d`, where, len(args)+1, cleanupEventChunk)
 	now := s.now().UTC()
 	taken, after := 0, ""
 	for {
-		ids, err := queryStrings(ctx, tx, lock, append(args, after)...)
+		ids, err := queryStrings(ctx, tx, chunk, append(args, after)...)
 		if err != nil || len(ids) == 0 {
 			return taken, err
 		}
