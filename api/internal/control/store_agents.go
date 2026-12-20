@@ -172,7 +172,7 @@ func (s *MemoryStore) checkPlacement(agent Agent) error {
 }
 
 func (s *MemoryStore) agentFleet() AgentFleet {
-	return AgentFleet{Now: s.now().UTC(), OfflineTTL: s.agentOfflineTTL, MinimumVersion: MinimumAgentVersion(s.settings[AgentMinimumVersionKey])}
+	return AgentFleet{Now: s.now().UTC(), OfflineTTL: s.agentOfflineTTL, MinimumVersion: s.systemSettings.AgentMinimumVersion}
 }
 
 func (s *MemoryStore) agentView(fleet AgentFleet, current Assignments, agent Agent) (AgentView, error) {
@@ -227,7 +227,6 @@ func (s *MemoryStore) RegisterAgent(_ context.Context, appID string, appSecret s
 	}
 	s.agents[agent.ID] = agent
 	agent.Effective = effective
-	s.audit("agent", "agent.register", agent.ID, map[string]any{"application_id": appID, "version": agent.Version})
 	return agent, nil
 }
 

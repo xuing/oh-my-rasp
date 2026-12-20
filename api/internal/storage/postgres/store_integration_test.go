@@ -10,6 +10,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	vkstore "github.com/ohmyrasp/control-plane/internal/storage/valkey"
 )
 
@@ -39,14 +40,8 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	defaultSettings, err := store.ListSystemSettings(ctx)
-	if err != nil {
-		t.Fatalf("list default settings: %v", err)
-	}
-	for _, key := range []string{"server.public_url", "agent.minimum_version", "events.retention", "policy.canary"} {
-		if !containsSetting(defaultSettings, key) {
-			t.Fatalf("expected seeded setting %s in %#v", key, defaultSettings)
-		}
+	if settings, err := store.GetSystemSettings(ctx); err != nil || settings != (control.SystemSettings{}) {
+		t.Fatalf("expected a fresh installation to set no system setting, got %#v (%v)", settings, err)
 	}
 	session, admin, err := store.Login(ctx, "admin@ohmyrasp.local", "postgres-test-admin-password")
 	if err != nil {
@@ -357,22 +352,16 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if totals.ApplicationCount < 1 || totals.ByType["attack"] < 1 {
 		t.Fatalf("unexpected event totals: %#v", totals)
 	}
-	audit, err := store.ListAuditLogs(ctx)
-	if err != nil {
-		t.Fatalf("audit: %v", err)
-	}
+	audit := storetest.AuditLogs(t, store, control.AuditFilter{})
 	requireAudit(t, audit, "policy.version.create", policy.ID, map[string]any{"version": float64(1), "rule_count": float64(1)})
 	requireAudit(t, audit, "policy.version.create", policy.ID, map[string]any{"version": float64(2), "rule_count": float64(1)})
 	requireAudit(t, audit, "policy.assignment.change", first.ID, map[string]any{"action": "assign", "revision": float64(first.Revision), "scope": appScope.Key(), "policy_id": policy.ID, "version": float64(1)})
 	requireAudit(t, audit, "policy.assignment.change", restoredAssignment.ID, map[string]any{"action": "restore", "revision": float64(restoredAssignment.Revision), "restored_from": first.ID})
-	for _, action := range []string{"dependency.ingest", "baseline.ingest"} {
-		if !containsAuditAction(audit, action) {
-			t.Fatalf("expected %s audit in %#v", action, audit)
-		}
-	}
-	for _, noisy := range []string{"agent.heartbeat", "event.ingest"} {
-		if containsAuditAction(audit, noisy) {
-			t.Fatalf("expected %s to be excluded from audit logs, got %#v", noisy, audit)
+	// What agents report is not audited: neither their registration, which
+	// is how they authenticate, nor what they ingest.
+	for _, noisy := range []string{"agent.heartbeat", "event.ingest", "agent.register", "dependency.ingest", "baseline.ingest"} {
+		if hasAuditAction(t, store, noisy) {
+			t.Fatalf("expected %s to be excluded from audit logs", noisy)
 		}
 	}
 	alertRule, err := store.CreateAlertRule(ctx, admin.ID, control.AlertRule{
@@ -453,12 +442,8 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if len(eventsAfterCleanup.Items) != 0 {
 		t.Fatalf("expected cleanup to purge application events, got %#v", eventsAfterCleanup.Items)
 	}
-	audit, err = store.ListAuditLogs(ctx)
-	if err != nil {
-		t.Fatalf("audit after cleanup: %v", err)
-	}
-	if !containsAuditAction(audit, "maintenance.cleanup") {
-		t.Fatalf("expected maintenance cleanup audit in %#v", audit)
+	if !hasAuditAction(t, store, "maintenance.cleanup") {
+		t.Fatal("expected maintenance cleanup to be audited")
 	}
 
 	reloaded := NewStore(db, now)
@@ -499,13 +484,13 @@ func requireAudit(t *testing.T, logs []control.AuditLog, action string, resource
 	t.Fatalf("no %s audit of %s with %v in %#v", action, resource, details, logs)
 }
 
-func containsAuditAction(logs []control.AuditLog, action string) bool {
-	for _, log := range logs {
-		if log.Action == action {
-			return true
-		}
+func hasAuditAction(t *testing.T, store *Store, action string) bool {
+	t.Helper()
+	page, err := store.ListAuditLogs(t.Context(), control.AuditFilter{Action: action}, nil, 1)
+	if err != nil {
+		t.Fatalf("audit: %v", err)
 	}
-	return false
+	return len(page.Items) > 0
 }
 
 func containsApplication(apps []control.Application, appID string) bool {
@@ -529,15 +514,6 @@ func containsUser(users []control.User, userID string) bool {
 func containsPolicy(policies []control.PolicySummary, policyID string) bool {
 	for _, policy := range policies {
 		if policy.ID == policyID {
-			return true
-		}
-	}
-	return false
-}
-
-func containsSetting(settings []control.SystemSetting, key string) bool {
-	for _, setting := range settings {
-		if setting.Key == key {
 			return true
 		}
 	}

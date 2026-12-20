@@ -3,39 +3,9 @@ package control
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 )
-
-func (s *MemoryStore) ListSystemSettings(_ context.Context) ([]SystemSetting, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	settings := make([]SystemSetting, 0, len(s.settings))
-	for _, setting := range s.settings {
-		settings = append(settings, setting)
-	}
-	sort.Slice(settings, func(i, j int) bool { return settings[i].Key < settings[j].Key })
-	return FilterSystemSettings(settings), nil
-}
-
-func (s *MemoryStore) UpsertSystemSetting(_ context.Context, actorID string, setting SystemSetting) (SystemSetting, error) {
-	key := normalizeSettingKey(setting.Key)
-	if err := ValidateSystemSettingKey(key); err != nil {
-		return SystemSetting{}, err
-	}
-	if setting.Value == nil {
-		return SystemSetting{}, fmt.Errorf("%w: setting value is required", ErrInvalid)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	setting.Key = key
-	setting.UpdatedBy = actorID
-	setting.UpdatedAt = s.now()
-	s.settings[key] = setting
-	s.audit(actorID, "system_settings.upsert", key, map[string]any{"key": key})
-	return setting, nil
-}
 
 func (s *MemoryStore) MaintenanceCleanup(_ context.Context, actorID string, request MaintenanceCleanupRequest) (MaintenanceCleanupReport, error) {
 	request, err := NormalizeMaintenanceCleanupRequest(request)
@@ -111,15 +81,6 @@ func (s *MemoryStore) MaintenanceCleanup(_ context.Context, actorID string, requ
 		})
 	}
 	return report, nil
-}
-
-func DefaultSystemSettings(now time.Time) []SystemSetting {
-	return []SystemSetting{
-		{Key: "server.public_url", Value: map[string]any{"url": ""}, UpdatedBy: "system", UpdatedAt: now},
-		{Key: "agent.minimum_version", Value: map[string]any{"version": "1.0.0", "enforcement": "warn"}, UpdatedBy: "system", UpdatedAt: now},
-		{Key: "events.retention", Value: map[string]any{"attack_days": 180, "performance_days": 30, "dependency_days": 365, "audit_days": 365}, UpdatedBy: "system", UpdatedAt: now},
-		{Key: "policy.canary", Value: map[string]any{"default_percent": 25, "auto_promote": false}, UpdatedBy: "system", UpdatedAt: now},
-	}
 }
 
 func isApplicationScopedSetting(key string) bool {

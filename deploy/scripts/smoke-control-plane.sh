@@ -127,9 +127,20 @@ auth=(-H "Authorization: Bearer $token")
 
 request_json GET /api/v1/me "$tmp_dir/me.json" "" "${auth[@]}"
 require_non_empty "current user" "$(json_get "$tmp_dir/me.json" user.email)"
-request_json GET /api/v1/system/edition "$tmp_dir/edition.json" "" "${auth[@]}"
-if [[ "$(json_get "$tmp_dir/edition.json" edition)" != "oss_self_hosted" || "$(json_get "$tmp_dir/edition.json" license_required)" != "False" ]]; then
-  echo "unexpected edition status" >&2
+# The settings and the audit log are the installation's own: read them, never
+# change them, so the script is safe against an installation in use. Signing in
+# above wrote an auth.login entry, so the log is never empty.
+request_json GET /api/v1/system-settings "$tmp_dir/system-settings.json" "" "${auth[@]}"
+if ! python3 -c 'import json, sys; sys.exit(0 if isinstance(json.load(open(sys.argv[1])), dict) else 1)' "$tmp_dir/system-settings.json"; then
+  echo "system settings are not a JSON object" >&2
+  exit 1
+fi
+request_json GET "/api/v1/audit-logs?action=auth.login&limit=1" "$tmp_dir/audit-logins.json" "" "${auth[@]}"
+audit_entry_id="$(json_get "$tmp_dir/audit-logins.json" items.0.id)"
+require_non_empty "sign-in audit entry" "$audit_entry_id"
+request_json GET "/api/v1/audit-logs/$audit_entry_id" "$tmp_dir/audit-entry.json" "" "${auth[@]}"
+if [[ "$(json_get "$tmp_dir/audit-entry.json" id)" != "$audit_entry_id" ]]; then
+  echo "audit entry $audit_entry_id did not open by its id" >&2
   exit 1
 fi
 

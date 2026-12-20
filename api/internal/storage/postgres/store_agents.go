@@ -230,12 +230,11 @@ func (s *Store) agentView(ctx context.Context, q queryer, agentID string) (contr
 
 // agentFleet is what agent views are derived from, as q sees it now.
 func (s *Store) agentFleet(ctx context.Context, q queryer) (control.AgentFleet, error) {
-	fleet := control.AgentFleet{Now: s.now().UTC(), OfflineTTL: s.offlineTTL()}
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(value->>'version', '') FROM system_settings WHERE key = $1`, control.AgentMinimumVersionKey).Scan(&fleet.MinimumVersion)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	settings, err := s.systemSettings(ctx, q, "")
+	if err != nil {
 		return control.AgentFleet{}, err
 	}
-	return fleet, nil
+	return control.AgentFleet{Now: s.now().UTC(), OfflineTTL: s.offlineTTL(), MinimumVersion: settings.AgentMinimumVersion}, nil
 }
 
 // agentViews runs the agent views statement against q. A paged read counts
@@ -456,9 +455,6 @@ func (s *Store) RegisterAgent(ctx context.Context, appID string, appSecret strin
 	}
 	if agent.Effective, err = chain.Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID); err != nil {
 		return control.Agent{}, err
-	}
-	if err := s.audit(ctx, tx, "agent", "agent.register", agent.ID, map[string]any{"application_id": appID, "version": agent.Version}); err != nil {
-		return control.Agent{}, mapConstraintError(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return control.Agent{}, err

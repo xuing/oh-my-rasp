@@ -262,6 +262,7 @@ var operations = map[string]operation{
 	"CleanupOperationalData": userOp(permissionManageSystem, wholeOrganization).takes(smallForm),
 	"ListAuditLogs":          userOp(permissionReadAuditLogs, wholeOrganization),
 	"ExportAuditLogs":        userOp(permissionReadAuditLogs, wholeOrganization),
+	"GetAuditLog":            userOp(permissionReadAuditLogs, wholeOrganization),
 }
 
 // authorize enforces the registry entry of each strict operation before its

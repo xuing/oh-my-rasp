@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -74,8 +73,10 @@ type Store interface {
 	Overview(ctx context.Context, query OverviewQuery) (Overview, error)
 	EventTotals(ctx context.Context, scope tenancy.Scope) (EventTotals, error)
 	Observability(ctx context.Context, query ObservabilityQuery) (ObservabilityReport, error)
-	ListSystemSettings(ctx context.Context) ([]SystemSetting, error)
-	UpsertSystemSetting(ctx context.Context, actorID string, setting SystemSetting) (SystemSetting, error)
+	// GetSystemSettings is the one reader of the organization-wide settings:
+	// the fleet's version status and the connect snippet read them here.
+	GetSystemSettings(ctx context.Context) (SystemSettings, error)
+	UpdateSystemSettings(ctx context.Context, actorID string, change SystemSettingsChange) (SystemSettings, error)
 	ScopeSettings(ctx context.Context, scope SettingsScope) (ScopeSettings, error)
 	UpdateScopeSettings(ctx context.Context, actorID string, scope SettingsScope, patch SettingsPatch) (ScopeSettings, error)
 	ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (ApplicationConfig, error)
@@ -107,7 +108,9 @@ type Store interface {
 	// may not see the target, and is recorded as sanitized.
 	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
-	ListAuditLogs(ctx context.Context) ([]AuditLog, error)
+	ListAuditLogs(ctx context.Context, filter AuditFilter, after *AuditCursor, limit int) (AuditPage, error)
+	GetAuditLog(ctx context.Context, auditLogID string) (AuditLog, error)
+	ExportAuditLogs(ctx context.Context, filter AuditFilter, limit int) (AuditExport, error)
 	ResourceOwners(ctx context.Context, kind ResourceKind, ids []string) (map[string]string, error)
 }
 
@@ -124,15 +127,15 @@ type MemoryStore struct {
 	events           map[string]SecurityEvent
 	dependencies     map[string]Dependency
 	baselineFindings map[string]BaselineFinding
-	settings         map[string]SystemSetting
 	alertRules       map[string]AlertRule
 	alertDeliveries  map[string]AlertDelivery
-	auditLogs        []AuditLog
 	checkPassword    PasswordCheck
 
 	analyticsState
 	policyState
 	settingsState
+	auditStore
+	systemSettingsStore
 }
 
 type MemorySeed struct {
@@ -180,7 +183,6 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) (*MemoryStore
 		events:           make(map[string]SecurityEvent),
 		dependencies:     make(map[string]Dependency),
 		baselineFindings: make(map[string]BaselineFinding),
-		settings:         make(map[string]SystemSetting),
 		alertRules:       make(map[string]AlertRule),
 		alertDeliveries:  make(map[string]AlertDelivery),
 	}
@@ -211,9 +213,6 @@ func NewMemoryStoreWithSeed(now func() time.Time, seed MemorySeed) (*MemoryStore
 	}
 	store.applications[app.ID] = app
 	store.environments[env.ID] = env
-	for _, setting := range DefaultSystemSettings(now()) {
-		store.settings[setting.Key] = setting
-	}
 	return store, nil
 }
 
@@ -273,54 +272,10 @@ func normalizeStringList(values []string) []string {
 	return result
 }
 
-func (s *MemoryStore) ListAuditLogs(_ context.Context) ([]AuditLog, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	logs := make([]AuditLog, len(s.auditLogs))
-	for i, log := range s.auditLogs {
-		log.Details = cloneEventAttributes(log.Details)
-		logs[i] = log
-	}
-	sort.Slice(logs, func(i, j int) bool { return logs[i].CreatedAt.After(logs[j].CreatedAt) })
-	return logs, nil
-}
-
-func (s *MemoryStore) RecordAuditLog(_ context.Context, actorID string, action string, resource string, details map[string]any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.audit(actorID, action, resource, details)
-	return nil
-}
-
-// audit records an entry with its details as Postgres keeps them, through
-// JSON, so the record shares nothing with the caller and reads back alike in
-// both stores.
-func (s *MemoryStore) audit(actorID string, action string, resource string, details map[string]any) {
-	recorded, err := canonicalEventAttributes(details)
-	if err != nil {
-		recorded = map[string]any{}
-	}
-	s.auditLogs = append(s.auditLogs, AuditLog{
-		ID:        newID("aud"),
-		ActorID:   actorID,
-		Action:    action,
-		Resource:  resource,
-		Details:   recorded,
-		CreatedAt: s.now(),
-	})
-}
-
 func copyStringAnyMap(values map[string]any) map[string]any {
 	copied := make(map[string]any, len(values))
 	maps.Copy(copied, values)
 	return copied
-}
-
-func actorIDForAgent(agentID string) string {
-	if strings.TrimSpace(agentID) == "" {
-		return "collector"
-	}
-	return agentID
 }
 
 func newID(prefix string) string {

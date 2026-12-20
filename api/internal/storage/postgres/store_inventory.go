@@ -130,17 +130,6 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 			return control.Dependency{}, mapConstraintError(err)
 		}
 	}
-	if err := s.audit(ctx, tx, auditActorForAgent(dep.AgentID), "dependency.ingest", dep.ID, map[string]any{
-		"application_id":  dep.ApplicationID,
-		"environment_id":  dep.EnvironmentID,
-		"ecosystem":       dep.Ecosystem,
-		"package_path":    dep.PackagePath,
-		"name":            dep.Name,
-		"version":         dep.Version,
-		"vulnerabilities": len(dep.Vulnerabilities),
-	}); err != nil {
-		return control.Dependency{}, err
-	}
 	if err := tx.Commit(); err != nil {
 		return control.Dependency{}, err
 	}
@@ -177,7 +166,7 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 	// Re-reporting a finding updates its row and keeps its id, unless a newer
 	// observation is already stored; at the same instant the later arrival
 	// wins. The stored row is what the caller gets back.
-	written, err := tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO baseline_findings (
 			id, application_id, environment_id, agent_id, check_id, title, category,
 			severity, status, resource, remediation, attributes, observed_at, ingested_at
@@ -205,24 +194,6 @@ func (s *Store) IngestBaselineFinding(ctx context.Context, finding control.Basel
 		return control.BaselineFinding{}, err
 	}
 	finding = stored
-	if changed, err := written.RowsAffected(); err != nil {
-		return control.BaselineFinding{}, err
-	} else if changed == 0 {
-		// Overtaken by a newer observation: nothing was written, so nothing is
-		// audited.
-		return finding, nil
-	}
-	if err := s.audit(ctx, tx, auditActorForAgent(finding.AgentID), "baseline.ingest", finding.ID, map[string]any{
-		"application_id": finding.ApplicationID,
-		"environment_id": finding.EnvironmentID,
-		"agent_id":       finding.AgentID,
-		"check_id":       finding.CheckID,
-		"severity":       finding.Severity,
-		"status":         finding.Status,
-		"resource":       finding.Resource,
-	}); err != nil {
-		return control.BaselineFinding{}, err
-	}
 	if err := tx.Commit(); err != nil {
 		return control.BaselineFinding{}, err
 	}

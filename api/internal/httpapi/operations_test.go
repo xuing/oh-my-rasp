@@ -101,6 +101,28 @@ func TestPermissionsAreTheContractCapabilities(t *testing.T) {
 	}
 }
 
+// A capability the console is told about must gate something: GET /me lists
+// permissions from their own list, so one that no registered operation needs
+// any more would stay advertised until somebody noticed.
+func TestEveryAdvertisedPermissionIsUsedByARegisteredOperation(t *testing.T) {
+	used := map[permission][]string{}
+	for name, op := range operations {
+		if op.principal == principalUser {
+			used[op.permission] = append(used[op.permission], name)
+		}
+	}
+	for _, p := range permissions {
+		if len(used[p]) == 0 {
+			t.Errorf("%s is advertised by GET /me and no registered operation requires it", p)
+		}
+	}
+	for p, names := range used {
+		if !slices.Contains(permissions, p) {
+			t.Errorf("%s is required by %v and never advertised by GET /me", p, names)
+		}
+	}
+}
+
 func TestMeReportsTheCallersAccessAndCapabilities(t *testing.T) {
 	client := newTestClient(t)
 	admin := client.request(t, http.MethodGet, "/api/v1/me", client.login(t), nil)
@@ -499,16 +521,11 @@ func newScopeFixture(t *testing.T) scopeFixture {
 
 func (f scopeFixture) deniedWrites(t *testing.T, operation string) int {
 	t.Helper()
-	logs, err := f.client.store.ListAuditLogs(t.Context())
+	denied, err := f.client.store.ListAuditLogs(t.Context(), control.AuditFilter{ActorID: f.user.ID, Action: "access.denied", Resource: operation}, nil, control.MaxAuditPageSize)
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := 0
-	for _, entry := range logs {
-		if entry.ActorID == f.user.ID && entry.Action == "access.denied" && entry.Resource == operation {
-			count++
-		}
-	}
+	count := len(denied.Items)
 	return count
 }
 

@@ -17,8 +17,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 48 {
-		t.Fatalf("expected 48 postgres migrations, got %d", len(got))
+	if len(got) != 50 {
+		t.Fatalf("expected 50 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
