@@ -181,9 +181,9 @@ func TestPostgresStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
 	storetest.PurgedEventsStayPurgedOnReplay(t, store, adminID)
 }
 
-func TestPostgresStoreCleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T) {
+func TestPostgresStoreCleanupDeletesTheEventsItSelects(t *testing.T) {
 	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.CleanupWithoutAnalyticsKeepsWhatItPurges(t, store, adminID)
+	storetest.CleanupDeletesTheEventsItSelects(t, store, adminID)
 }
 
 func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
@@ -240,7 +240,6 @@ func withOutboxCleanup(t *testing.T, store *Store, scenario func() (applicationI
 	t.Cleanup(func() {
 		for _, statement := range []string{
 			`DELETE FROM alert_deliveries WHERE application_id = $1`,
-			`DELETE FROM event_retractions WHERE application_id = $1`,
 			`DELETE FROM event_ingest_outbox WHERE application_id = $1`,
 		} {
 			if _, err := store.db.ExecContext(context.Background(), statement, applicationID); err != nil {

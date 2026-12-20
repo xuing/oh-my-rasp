@@ -129,6 +129,14 @@ func (s *strictServer) changeEvents(ctx context.Context, body *generated.IdList,
 
 // eventFilter reads the filter listEvents and getEventFacets share.
 func eventFilter(p generated.ListEventsParams) (control.EventFilter, error) {
+	from, err := control.EventBoundOf(timeFromPointer(p.From), "/from", false)
+	if err != nil {
+		return control.EventFilter{}, err
+	}
+	to, err := control.EventBoundOf(timeFromPointer(p.To), "/to", true)
+	if err != nil {
+		return control.EventFilter{}, err
+	}
 	return control.EventFilter{
 		ApplicationID: stringFromPointer(p.ApplicationId),
 		EnvironmentID: stringFromPointer(p.EnvironmentId),
@@ -140,8 +148,8 @@ func eventFilter(p generated.ListEventsParams) (control.EventFilter, error) {
 		Hook:          stringFromPointer(p.Hook),
 		Algorithm:     stringFromPointer(p.Algorithm),
 		Search:        stringFromPointer(p.Q),
-		From:          timeFromPointer(p.From),
-		To:            timeFromPointer(p.To),
+		From:          from,
+		To:            to,
 		Deleted:       p.Deleted != nil && *p.Deleted,
 	}.Normalize()
 }
@@ -199,7 +207,7 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		Severity:      generated.EventSeverity(event.Severity),
 		Action:        &action,
 		Message:       event.Message,
-		OccurredAt:    event.OccurredAt,
+		OccurredAt:    event.OccurredAt.Time(),
 		DeletedAt:     event.DeletedAt,
 	}
 	if event.PolicyVersion != 0 {
@@ -211,8 +219,9 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 	if confidence, ok := control.EventConfidence(event.Attributes); ok {
 		out.Confidence = &confidence
 	}
-	if latency, ok := control.EventLatencyMicros(event.Attributes); ok {
-		out.LatencyUs = &latency
+	if latency := control.EventMeasuresOf(event.Attributes).LatencyMicros; latency != nil {
+		micros := int(*latency)
+		out.LatencyUs = &micros
 	}
 	if request := control.EventRequestOf(event.Attributes); request != (control.EventRequest{}) {
 		out.Request = &generated.EventRequest{Method: presentString(request.Method), Uri: presentString(request.URI), Query: presentString(request.Query)}

@@ -15,6 +15,22 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
+// insertEventSQL inserts one event row, as control.IngestedEvent builds it.
+const insertEventSQL = `
+	INSERT INTO event_ingest_outbox (
+		id, type, application_id, environment_id, agent_id, policy_id, policy_version,
+		hook, algorithm, severity, reported_severity, message, attributes, occurred_at, ingested_at
+	)
+	VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15)`
+
+func eventInsertArgs(event control.SecurityEvent, attributes string, ingestedAt time.Time) []any {
+	return []any{
+		event.ID, event.Type, event.ApplicationID, event.EnvironmentID, event.AgentID, event.PolicyID, event.PolicyVersion,
+		event.Hook, event.Algorithm, event.Severity, event.ReportedSeverity, event.Message, attributes,
+		event.OccurredAt, ingestedAt,
+	}
+}
+
 func (s *Store) IngestEvent(ctx context.Context, reported control.SecurityEvent) (control.SecurityEvent, error) {
 	if reported.Type == "" {
 		return control.SecurityEvent{}, fmt.Errorf("%w: event type is required", control.ErrInvalid)
@@ -29,14 +45,12 @@ func (s *Store) IngestEvent(ctx context.Context, reported control.SecurityEvent)
 	if err != nil {
 		return control.SecurityEvent{}, err
 	}
-	claim := s.inlineDeliveryClaim()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.SecurityEvent{}, err
 	}
 	defer rollback(tx)
-	projected := control.ProjectedEvent{SecurityEvent: event}
-	if err := tx.QueryRowContext(ctx, insertEventSQL+` RETURNING generation`, eventInsertArgs(event, string(attrs), now, claim)...).Scan(&projected.Generation); err != nil {
+	if _, err := tx.ExecContext(ctx, insertEventSQL, eventInsertArgs(event, string(attrs), now)...); err != nil {
 		return control.SecurityEvent{}, mapConstraintError(err)
 	}
 	rules, err := s.listEnabledAlertRulesForEvent(ctx, tx, event.Type, event.ApplicationID)
@@ -46,10 +60,12 @@ func (s *Store) IngestEvent(ctx context.Context, reported control.SecurityEvent)
 	if err := s.queueAlertDeliveries(ctx, tx, rules, event, now); err != nil {
 		return control.SecurityEvent{}, err
 	}
+	if err := touchEventMonths(ctx, tx, []control.EventTime{event.OccurredAt}); err != nil {
+		return control.SecurityEvent{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return control.SecurityEvent{}, err
 	}
-	s.deliverInline(ctx, claim, []control.ProjectedEvent{projected})
 	return event, nil
 }
 
@@ -68,8 +84,7 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 	defer rollback(tx)
 
 	now := s.now().UTC()
-	claim := s.inlineDeliveryClaim()
-	prepared := make([]control.ProjectedEvent, len(reported))
+	prepared := make([]control.SecurityEvent, len(reported))
 	for i := range reported {
 		event, err := control.IngestedEvent(reported[i], now)
 		if err != nil {
@@ -78,7 +93,7 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 		if event.ID = control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID); event.ID == "" {
 			event.ID = control.NewID("evt")
 		}
-		prepared[i] = control.ProjectedEvent{SecurityEvent: event}
+		prepared[i] = event
 	}
 	// Rows are inserted in id order, the order every batch uses, so two
 	// batches that share ids wait for each other instead of deadlocking on
@@ -92,15 +107,16 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 	var result control.EventBatchIngestResult
 	stored := make([]bool, len(prepared))
 	for _, i := range order {
-		event := prepared[i].SecurityEvent
+		event := prepared[i]
 		attrs, err := json.Marshal(event.Attributes)
 		if err != nil {
 			return control.EventBatchIngestResult{}, err
 		}
+		var inserted int
 		err = tx.QueryRowContext(ctx, insertEventSQL+`
 			ON CONFLICT (id) DO NOTHING
-			RETURNING generation
-		`, eventInsertArgs(event, string(attrs), now, claim)...).Scan(&prepared[i].Generation)
+			RETURNING 1
+		`, eventInsertArgs(event, string(attrs), now)...).Scan(&inserted)
 		if errors.Is(err, sql.ErrNoRows) {
 			result.Deduplicated++
 			continue
@@ -111,7 +127,7 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 		result.Accepted++
 		stored[i] = true
 	}
-	inserted := make([]control.ProjectedEvent, 0, result.Accepted)
+	inserted := make([]control.SecurityEvent, 0, result.Accepted)
 	for i, event := range prepared {
 		if stored[i] {
 			inserted = append(inserted, event)
@@ -124,8 +140,9 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 		applicationID string
 	}
 	rulesCache := make(map[ruleKey][]control.AlertRule)
-	for _, projected := range inserted {
-		event := projected.SecurityEvent
+	times := make([]control.EventTime, 0, len(inserted))
+	for _, event := range inserted {
+		times = append(times, event.OccurredAt)
 		key := ruleKey{eventType: event.Type, applicationID: event.ApplicationID}
 		rules, ok := rulesCache[key]
 		if !ok {
@@ -140,11 +157,12 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 		}
 	}
 
+	if err := touchEventMonths(ctx, tx, times); err != nil {
+		return control.EventBatchIngestResult{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return control.EventBatchIngestResult{}, err
 	}
-
-	s.deliverInline(ctx, claim, inserted)
 	return result, nil
 }
 
@@ -379,7 +397,6 @@ func scanBrowsedEvent(row interface{ Scan(...any) error }) (control.SecurityEven
 	if err := json.Unmarshal([]byte(attributes), &event.Attributes); err != nil {
 		return control.SecurityEvent{}, err
 	}
-	event.OccurredAt = event.OccurredAt.UTC()
 	if deletedAt.Valid {
 		at := deletedAt.Time.UTC()
 		event.DeletedAt, event.DeletedBy = &at, &deleter

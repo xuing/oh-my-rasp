@@ -153,44 +153,6 @@ func openCHCaptureDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func TestProjectEventsBatchesByTableViaPrepareBatch(t *testing.T) {
-	db := openCHCaptureDB(t)
-	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
-	analytics := NewAnalytics(db, func() time.Time { return now }).WithAsyncInsert(true)
-
-	events := []control.ProjectedEvent{
-		{Generation: 1, SecurityEvent: control.SecurityEvent{ID: "evt_1", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "high", Message: "sqli"}},
-		{Generation: 2, SecurityEvent: control.SecurityEvent{ID: "evt_2", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "high", Message: "rce"}},
-		{Generation: 3, SecurityEvent: control.SecurityEvent{ID: "evt_3", Type: "hook", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Hook: "sql", Severity: "low", Message: "hook", Attributes: map[string]any{"latency_us": 120}}},
-		{Generation: 4, SecurityEvent: control.SecurityEvent{ID: "evt_4", Type: "crash", ApplicationID: "app_1", EnvironmentID: "env_1", AgentID: "agt_1", Severity: "critical", Message: "npe"}},
-	}
-
-	if err := analytics.ProjectEvents(context.Background(), events); err != nil {
-		t.Fatalf("ProjectEvents: %v", err)
-	}
-
-	// 3 batches total: security_events (4 rows), hook_events (1 row), crash_events (1 row).
-	// No performance_events batch since 0 performance events were included.
-	if chDriver.begins != 3 || chDriver.commits != 3 || len(chDriver.prepared) != 3 {
-		t.Fatalf("expected 3 prepared batches (security, hook, crash), got begins=%d commits=%d prepared=%v",
-			chDriver.begins, chDriver.commits, chDriver.prepared)
-	}
-	var secRows, hookRows, crashRows int
-	for q, n := range chDriver.stmtExecs {
-		switch {
-		case strings.Contains(q, "insert into security_events"):
-			secRows = n
-		case strings.Contains(q, "insert into hook_events"):
-			hookRows = n
-		case strings.Contains(q, "insert into crash_events"):
-			crashRows = n
-		}
-	}
-	if secRows != 4 || hookRows != 1 || crashRows != 1 {
-		t.Fatalf("unexpected row counts per table batch: security=%d hook=%d crash=%d", secRows, hookRows, crashRows)
-	}
-}
-
 type chValueRows struct {
 	cols []string
 	rows [][]driver.Value
@@ -315,44 +277,5 @@ func TestObservabilityFleetMaxAgentCPUAndNonNestedRuleOverhead(t *testing.T) {
 	}
 	if !sawRuleV2 || !sawFleetCPU {
 		t.Fatalf("expected both rule_overhead_rollups_v2 and fleet CPU max queries, got %v", chDriver.queries)
-	}
-}
-
-func TestProjectEventsPopulatesAlgorithmCanonicalWhileKeepingObservedAlgorithmVerbatim(t *testing.T) {
-	db := openCHCaptureDB(t)
-	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
-	analytics := NewAnalytics(db, func() time.Time { return now })
-
-	events := []control.ProjectedEvent{
-		{Generation: 1, SecurityEvent: control.SecurityEvent{ID: "evt_legacy_write", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1",
-			AgentID: "agt_1", Hook: "writefile", Algorithm: "java8_file_script_write", Severity: "high", Message: "legacy script write"}},
-		{Generation: 2, SecurityEvent: control.SecurityEvent{ID: "evt_derby_jdbc", Type: "attack", ApplicationID: "app_1", EnvironmentID: "env_1",
-			AgentID: "agt_1", Hook: "jdbc", Algorithm: "java8_jdbc_derby_code_loading", Severity: "critical", Message: "derby jdbc"}},
-	}
-
-	if err := analytics.ProjectEvents(context.Background(), events); err != nil {
-		t.Fatalf("ProjectEvents: %v", err)
-	}
-
-	var secQuery string
-	for _, q := range chDriver.prepared {
-		if strings.Contains(q, "insert into security_events") {
-			secQuery = q
-			break
-		}
-	}
-	if secQuery == "" || !strings.Contains(secQuery, "algorithm, algorithm_canonical") {
-		t.Fatalf("expected security_events INSERT to include algorithm_canonical column, got %v", chDriver.prepared)
-	}
-	rows := chDriver.stmtExecArgs[secQuery]
-	if len(rows) != 2 {
-		t.Fatalf("expected 2 inserted rows, got %d", len(rows))
-	}
-	// Columns: the eight of the key and ingested_at, then type, agent, policy id and version, hook, algorithm, algorithm_canonical.
-	if gotAlg, gotCanon := rows[0][13].Value, rows[0][14].Value; gotAlg != "java8_file_script_write" || gotCanon != "writeFile_script" {
-		t.Fatalf("row 0: expected verbatim=java8_file_script_write canonical=writeFile_script, got %v / %v", gotAlg, gotCanon)
-	}
-	if gotAlg, gotCanon := rows[1][13].Value, rows[1][14].Value; gotAlg != "java8_jdbc_derby_code_loading" || gotCanon != "jdbc_derby_code_loading" {
-		t.Fatalf("row 1: expected verbatim=java8_jdbc_derby_code_loading canonical=jdbc_derby_code_loading, got %v / %v", gotAlg, gotCanon)
 	}
 }

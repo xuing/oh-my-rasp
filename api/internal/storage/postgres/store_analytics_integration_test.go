@@ -176,7 +176,7 @@ func overviewFixture(t *testing.T, store *Store, adminID string) (control.Overvi
 	ingest := func(on *Store, severity, hook, action string) {
 		t.Helper()
 		if _, err := on.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env.ID, Severity: severity, Hook: hook,
-			Message: "m", Attributes: map[string]any{"action": action}, OccurredAt: from.Add(time.Minute)}); err != nil {
+			Message: "m", Attributes: map[string]any{"action": action}, OccurredAt: control.MustEventTime(from.Add(time.Minute))}); err != nil {
 			t.Fatal(err)
 		}
 	}

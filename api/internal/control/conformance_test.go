@@ -217,8 +217,8 @@ func TestMemoryStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
 	storetest.PurgedEventsStayPurgedOnReplay(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
-func TestMemoryStoreCleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T) {
-	storetest.CleanupWithoutAnalyticsKeepsWhatItPurges(t, control.NewMemoryStore(time.Now), "usr_admin")
+func TestMemoryStoreCleanupDeletesTheEventsItSelects(t *testing.T) {
+	storetest.CleanupDeletesTheEventsItSelects(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
 func TestMemoryStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
@@ -307,8 +307,8 @@ func TestMemoryStoreObservabilityDatasets(t *testing.T) {
 	storetest.ObservabilityDatasets(t, memoryTelemetry(control.NewMemoryStore(time.Now)))
 }
 
-func TestMemoryStoreObservabilityWindowsCutAtMilliseconds(t *testing.T) {
-	storetest.ObservabilityWindowsCutAtMilliseconds(t, memoryTelemetry(control.NewMemoryStore(time.Now)))
+func TestMemoryStoreObservabilityWindowsAreHalfOpen(t *testing.T) {
+	storetest.ObservabilityWindowsAreHalfOpen(t, memoryTelemetry(control.NewMemoryStore(time.Now)))
 }
 
 func TestMemoryStoreObservabilityWindowsBeforeTheEpoch(t *testing.T) {

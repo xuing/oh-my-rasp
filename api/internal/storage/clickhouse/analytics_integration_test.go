@@ -43,7 +43,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 			Message:       "tautology detected",
 			// The shipped daemon reports latency_us on attacks.
 			Attributes: map[string]any{"path": "/checkout", "latency_us": 640},
-			OccurredAt: now(),
+			OccurredAt: control.MustEventTime(now()),
 		},
 		{
 			ID:            fmt.Sprintf("evt_hook_%d", suffix),
@@ -63,7 +63,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 				"action":      "log",
 				"latency_us":  731,
 			},
-			OccurredAt: now().Add(time.Second),
+			OccurredAt: control.MustEventTime(now().Add(time.Second)),
 		},
 		{
 			ID:            fmt.Sprintf("evt_perf_%d", suffix),
@@ -82,7 +82,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 				"hook_latency_p95_us":   240,
 				"rule_eval_p95_us":      120,
 			},
-			OccurredAt: now().Add(2 * time.Second),
+			OccurredAt: control.MustEventTime(now().Add(2 * time.Second)),
 		},
 		{
 			ID:            fmt.Sprintf("evt_crash_%d", suffix),
@@ -98,28 +98,22 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 				"error_class":   "NullPointerException",
 				"stack_trace":   "stack",
 			},
-			OccurredAt: now().Add(3 * time.Second),
+			OccurredAt: control.MustEventTime(now().Add(3 * time.Second)),
 		},
 	}
 	// Another application's telemetry, conspicuous in every dataset.
 	events = append(events,
 		control.SecurityEvent{
 			ID: fmt.Sprintf("evt_foreign_perf_%d", suffix), Type: "performance", ApplicationID: foreignApp, EnvironmentID: envID,
-			AgentID: "agt_foreign", PolicyID: "pol_foreign", PolicyVersion: 1, Severity: "low", Message: "m", OccurredAt: now().Add(2 * time.Second),
+			AgentID: "agt_foreign", PolicyID: "pol_foreign", PolicyVersion: 1, Severity: "low", Message: "m", OccurredAt: control.MustEventTime(now().Add(2 * time.Second)),
 			Attributes: map[string]any{"cpu_overhead_pct": 99.5, "memory_overhead_bytes": 1, "hook_latency_p95_us": 9000, "rule_eval_p95_us": 9000},
 		},
 		control.SecurityEvent{
 			ID: fmt.Sprintf("evt_foreign_attack_%d", suffix), Type: "attack", ApplicationID: foreignApp, EnvironmentID: envID,
-			Hook: "foreign_hook", Severity: "low", Message: "m", OccurredAt: now(), Attributes: map[string]any{"latency_us": 88000},
+			Hook: "foreign_hook", Severity: "low", Message: "m", OccurredAt: control.MustEventTime(now()), Attributes: map[string]any{"latency_us": 88000},
 		},
 	)
-	projected := make([]control.ProjectedEvent, len(events))
-	retractions := make([]control.EventRetraction, len(events))
-	for i, event := range events {
-		projected[i] = control.ProjectedEvent{SecurityEvent: event, Generation: nextGeneration()}
-		retractions[i] = retractionOf(projected[i])
-	}
-	if err := analytics.ProjectEvents(ctx, projected); err != nil {
+	if err := newProjectedMonths(analytics).add(ctx, events...); err != nil {
 		t.Fatalf("project events: %v", err)
 	}
 	if err := analytics.IngestDependency(ctx, control.Dependency{
@@ -169,10 +163,6 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		t.Fatalf("record overhead: %v", err)
 	}
 
-	assertTableHasID(t, ctx, db, "security_events", events[0].ID)
-	assertTableHasID(t, ctx, db, "hook_events", events[1].ID)
-	assertTableHasID(t, ctx, db, "performance_events", events[2].ID)
-	assertTableHasID(t, ctx, db, "crash_events", events[3].ID)
 	assertTableHasID(t, ctx, db, "dependency_observations", fmt.Sprintf("dep_ch_%d", suffix))
 	assertDependencyObservationMetadata(t, ctx, db, fmt.Sprintf("dep_ch_%d", suffix))
 
@@ -263,26 +253,13 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		t.Fatalf("expected every dataset unavailable with empty items: %#v", down)
 	}
 
-	// Retracting every event leaves nothing to read, and no data row behind.
-	if err := analytics.RetractEvents(ctx, retractions); err != nil {
-		t.Fatalf("retract events: %v", err)
-	}
-	for _, app := range []string{appID, foreignApp} {
-		for _, table := range []string{"security_events", "hook_events", "performance_events", "crash_events"} {
-			if live := liveRows(t, ctx, db, table, app); live != 0 {
-				t.Fatalf("expected %s to show no retracted event of %s, %d left", table, app, live)
-			}
-			if data := dataRows(t, ctx, db, table, app); data != 0 {
-				t.Fatalf("expected %s to keep no data row of a retracted event of %s, %d left", table, app, data)
-			}
-		}
-	}
-	if tombstones := tombstoneRows(t, ctx, db, "security_events", appID) + tombstoneRows(t, ctx, db, "security_events", foreignApp); tombstones != uint64(len(events)) {
-		t.Fatalf("expected one tombstone per retracted generation in security_events, got %d", tombstones)
+	// A month rebuilt without its events leaves nothing to read.
+	if err := analytics.ReplaceEventMonth(ctx, events[0].OccurredAt.Month(), eventsOf(nil)); err != nil {
+		t.Fatalf("replace the month: %v", err)
 	}
 	gone, err := analytics.Observability(ctx, window)
 	if err != nil || len(gone.DetectionLatency.Items)+len(gone.AgentOverhead.Items)+len(gone.PolicyPerformance.Items) != 0 || gone.MaxAgentCPUOverheadPCT != nil {
-		t.Fatalf("expected no event telemetry after the retraction: %#v %v", gone, err)
+		t.Fatalf("expected no event telemetry once the month holds no events: %#v %v", gone, err)
 	}
 }
 
@@ -332,8 +309,9 @@ func clickHouseTelemetry(t *testing.T) storetest.Telemetry {
 	t.Helper()
 	_, db := openAnalyticsDB(t)
 	analytics := NewAnalytics(db, time.Now)
+	months := newProjectedMonths(analytics)
 	return storetest.Telemetry{
-		Ingest: func(event control.SecurityEvent) error { return project(context.Background(), analytics, event) },
+		Ingest: func(event control.SecurityEvent) error { return months.add(context.Background(), event) },
 		Record: func(samples []control.RuleOverheadSample) error {
 			return analytics.RecordRuleOverheads(context.Background(), samples)
 		},
@@ -343,24 +321,12 @@ func clickHouseTelemetry(t *testing.T) storetest.Telemetry {
 	}
 }
 
-// project writes events as a delivery does, each under a generation of its own.
-func project(ctx context.Context, analytics *Analytics, events ...control.SecurityEvent) error {
-	projected := make([]control.ProjectedEvent, len(events))
-	for i, event := range events {
-		if event.ID == "" {
-			event.ID = control.NewID("evt")
-		}
-		projected[i] = control.ProjectedEvent{SecurityEvent: event, Generation: nextGeneration()}
-	}
-	return analytics.ProjectEvents(ctx, projected)
-}
-
 func TestClickHouseObservabilityDatasets(t *testing.T) {
 	storetest.ObservabilityDatasets(t, clickHouseTelemetry(t))
 }
 
-func TestClickHouseObservabilityWindowsCutAtMilliseconds(t *testing.T) {
-	storetest.ObservabilityWindowsCutAtMilliseconds(t, clickHouseTelemetry(t))
+func TestClickHouseObservabilityWindowsAreHalfOpen(t *testing.T) {
+	storetest.ObservabilityWindowsAreHalfOpen(t, clickHouseTelemetry(t))
 }
 
 func TestClickHouseObservabilityWindowsBeforeTheEpoch(t *testing.T) {
@@ -473,11 +439,12 @@ func TestClickHouseObservabilityDatasetsFailIndependently(t *testing.T) {
 				t.Fatalf("apply migrations: %v", err)
 			}
 			analytics := NewAnalytics(db, time.Now)
+			months := newProjectedMonths(analytics)
 			at := time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
-			if err := project(t.Context(), analytics, control.SecurityEvent{ID: "evt_a", Type: "attack", ApplicationID: "app", EnvironmentID: "env", Hook: "sql", Severity: "low", Message: "m", OccurredAt: at, Attributes: map[string]any{"latency_us": 42}}); err != nil {
+			if err := months.add(t.Context(), control.SecurityEvent{ID: "evt_a", Type: "attack", ApplicationID: "app", EnvironmentID: "env", Hook: "sql", Severity: "low", Message: "m", OccurredAt: control.MustEventTime(at), Attributes: map[string]any{"latency_us": 42}}); err != nil {
 				t.Fatal(err)
 			}
-			if err := project(t.Context(), analytics, control.SecurityEvent{ID: "evt_p", Type: "performance", ApplicationID: "app", EnvironmentID: "env", AgentID: "agt", PolicyID: "pol", PolicyVersion: 1, Severity: "low", Message: "m", OccurredAt: at, Attributes: map[string]any{"cpu_overhead_pct": 5.0}}); err != nil {
+			if err := months.add(t.Context(), control.SecurityEvent{ID: "evt_p", Type: "performance", ApplicationID: "app", EnvironmentID: "env", AgentID: "agt", PolicyID: "pol", PolicyVersion: 1, Severity: "low", Message: "m", OccurredAt: control.MustEventTime(at), Attributes: map[string]any{"cpu_overhead_pct": 5.0}}); err != nil {
 				t.Fatal(err)
 			}
 			if err := analytics.RecordRuleOverheads(t.Context(), []control.RuleOverheadSample{{BucketStart: at, ApplicationID: "app", EnvironmentID: "env", RuleID: "sql_userinput", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000}}); err != nil {

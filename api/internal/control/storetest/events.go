@@ -95,7 +95,7 @@ func EventsBrowseNewestFirst(t *testing.T, store control.Store, actorID string) 
 	// Three events share one millisecond, two of them one microsecond; the
 	// nanoseconds below a microsecond are not kept.
 	for _, offset := range []time.Duration{1_500, 2_000, 2_000, 3 * time.Millisecond, -time.Second} {
-		source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "probe", OccurredAt: base.Add(offset)})
+		source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "probe", OccurredAt: eventTime(base.Add(offset))})
 	}
 	filter := control.EventFilter{ApplicationID: source.app.ID}
 	whole, err := store.ListEvents(t.Context(), filter, nil, control.MaxEventPageSize)
@@ -107,8 +107,8 @@ func EventsBrowseNewestFirst(t *testing.T, store control.Store, actorID string) 
 	}
 	want := []time.Time{base.Add(3 * time.Millisecond), base.Add(2 * time.Microsecond), base.Add(2 * time.Microsecond), base.Add(time.Microsecond), base.Add(-time.Second)}
 	for i, event := range whole.Items {
-		if !event.OccurredAt.Equal(want[i]) {
-			t.Fatalf("event %d: expected occurred_at %s, got %s", i, want[i].Format(time.RFC3339Nano), event.OccurredAt.Format(time.RFC3339Nano))
+		if !event.OccurredAt.Equal(eventTime(want[i])) {
+			t.Fatalf("event %d: expected occurred_at %s, got %s", i, want[i].Format(time.RFC3339Nano), event.OccurredAt.Time().Format(time.RFC3339Nano))
 		}
 		if i > 0 && control.CompareEventsNewestFirst(whole.Items[i-1], event) >= 0 {
 			t.Fatalf("events %d and %d are out of order: %s then %s", i-1, i, whole.Items[i-1].ID, event.ID)
@@ -121,11 +121,11 @@ func EventsBrowseNewestFirst(t *testing.T, store control.Store, actorID string) 
 		t.Fatalf("paging one by one visited %v, want %v", paged, eventIDs(whole.Items))
 	}
 	got, err := store.GetEvent(t.Context(), whole.Items[1].ID)
-	if err != nil || !got.OccurredAt.Equal(want[1]) {
+	if err != nil || !got.OccurredAt.Equal(eventTime(want[1])) {
 		t.Fatalf("expected the event with its microseconds, got %#v (%v)", got, err)
 	}
 	bounded := filter
-	bounded.From, bounded.To = base, base.Add(3*time.Millisecond)
+	bounded.From, bounded.To = eventTime(base), eventTime(base.Add(3*time.Millisecond))
 	if inWindow := listAll(t, store, t.Context(), bounded, 10); len(inWindow) != 3 {
 		t.Fatalf("expected [from, to) to hold three events, got %v", eventIDs(inWindow))
 	}
@@ -355,7 +355,7 @@ func PurgedEventsStayPurgedOnReplay(t *testing.T, store control.Store, actorID s
 	source := newEventSource(t, store, actorID)
 	batch := []control.SecurityEvent{{
 		ID: "client-1", Type: "hook", ApplicationID: source.app.ID, EnvironmentID: source.env.ID, AgentID: source.agent.ID,
-		Hook: "sql", Severity: "low", Message: "replayed", OccurredAt: time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC),
+		Hook: "sql", Severity: "low", Message: "replayed", OccurredAt: eventTime(time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)),
 	}}
 	if result, err := store.IngestEventsBatch(ctx, batch); err != nil || result.Accepted != 1 {
 		t.Fatalf("ingest batch: %+v %v", result, err)
@@ -384,27 +384,18 @@ func PurgedEventsStayPurgedOnReplay(t *testing.T, store control.Store, actorID s
 	}
 }
 
-// CleanupWithoutAnalyticsKeepsWhatItPurges checks what maintenance cleanup
-// does to events in a store with no analytics. It purges the events it selects
-// and removes none: each purged event owes analytics a retraction, and while
-// no analytics acknowledges it, the event's row stays, payload-less, keeping
-// its id so a replay is deduplicated and stays purged. The store's backlog
-// counts every such event, purged by cleanup or from the recycle bin alike.
-func CleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T, store control.Store, actorID string) {
+// CleanupDeletesTheEventsItSelects checks what maintenance cleanup does to
+// events: it deletes every event before the cutoff, purged or not, so none is
+// listed or found again and a replay of one is a new event.
+func CleanupDeletesTheEventsItSelects(t *testing.T, store control.Store, actorID string) {
 	t.Helper()
 	ctx := t.Context()
-	counter, ok := store.(interface {
-		EventAnalyticsBacklog(context.Context) (control.EventAnalyticsBacklog, error)
-	})
-	if !ok {
-		t.Fatalf("%T does not count its analytics backlog", store)
-	}
 	source := newEventSource(t, store, actorID)
-	old := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	old := control.MustEventTime(time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
 	batch := []control.SecurityEvent{
 		{ID: "old", OccurredAt: old},
 		{ID: "recycled", OccurredAt: old.Add(time.Minute)},
-		{ID: "recent", OccurredAt: old.AddDate(0, 2, 0)},
+		{ID: "recent", OccurredAt: control.MustEventTime(old.Time().AddDate(0, 2, 0))},
 	}
 	ids := map[string]string{}
 	for i := range batch {
@@ -421,45 +412,28 @@ func CleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T, store control.Store,
 	if purged, err := store.PurgeEvents(ctx, actorID, []string{ids["recycled"]}); err != nil || len(purged) != 1 {
 		t.Fatalf("purge: %v %v", purged, err)
 	}
-	backlog := func() control.EventAnalyticsBacklog {
-		t.Helper()
-		b, err := counter.EventAnalyticsBacklog(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	if b := backlog(); b.OutstandingRetractions != 1 {
-		t.Fatalf("expected the purge from the recycle bin to owe one retraction, got %+v", b)
-	}
-	request := control.MaintenanceCleanupRequest{Before: old.AddDate(0, 1, 0), ApplicationID: source.app.ID, IncludeEvents: true, DryRun: true}
-	if report, err := store.MaintenanceCleanup(ctx, actorID, request); err != nil || report.Counts["events"] != 1 {
-		t.Fatalf("expected a dry run to count the one unpurged event it selects, got %v (%v)", report.Counts, err)
+	request := control.MaintenanceCleanupRequest{Before: old.Time().AddDate(0, 1, 0), ApplicationID: source.app.ID, IncludeEvents: true, DryRun: true}
+	if report, err := store.MaintenanceCleanup(ctx, actorID, request); err != nil || report.Counts["events"] != 2 {
+		t.Fatalf("expected a dry run to count both events it selects, got %v (%v)", report.Counts, err)
 	}
 	request.DryRun, request.Confirmation = false, "CLEAR_OPERATIONAL_DATA"
-	for round, want := range []int{1, 0} {
+	for round, want := range []int{2, 0} {
 		report, err := store.MaintenanceCleanup(ctx, actorID, request)
 		if err != nil || report.Counts["events"] != want {
-			t.Fatalf("cleanup %d: expected %d events purged, got %v (%v)", round+1, want, report.Counts, err)
-		}
-		if b := backlog(); b.OutstandingRetractions != 2 {
-			t.Fatalf("cleanup %d: expected both purged events kept owing their retraction, got %+v", round+1, b)
+			t.Fatalf("cleanup %d: expected %d events deleted, got %v (%v)", round+1, want, report.Counts, err)
 		}
 	}
 	if _, err := store.GetEvent(ctx, ids["old"]); !errors.Is(err, control.ErrNotFound) {
-		t.Fatalf("expected cleanup to purge the old event, got %v", err)
+		t.Fatalf("expected cleanup to delete the old event, got %v", err)
 	}
 	if got := listAll(t, store, ctx, control.EventFilter{ApplicationID: source.app.ID, Deleted: true}, 10); len(got) != 0 {
-		t.Fatalf("expected purged events in no list, got %v", eventIDs(got))
+		t.Fatalf("expected deleted events in no list, got %v", eventIDs(got))
 	}
 	if got := eventIDs(listAll(t, store, ctx, control.EventFilter{ApplicationID: source.app.ID}, 10)); !slices.Equal(got, []string{ids["recent"]}) {
 		t.Fatalf("expected only the recent event left, got %v", got)
 	}
-	if result, err := store.IngestEventsBatch(ctx, batch[:2]); err != nil || result.Accepted != 0 || result.Deduplicated != 2 {
-		t.Fatalf("expected replays of purged events deduplicated, got %+v (%v)", result, err)
-	}
-	if _, err := store.GetEvent(ctx, ids["old"]); !errors.Is(err, control.ErrNotFound) {
-		t.Fatalf("expected the replayed event to stay purged, got %v", err)
+	if result, err := store.IngestEventsBatch(ctx, batch[:2]); err != nil || result.Accepted != 2 {
+		t.Fatalf("expected replays of deleted events accepted as new events, got %+v (%v)", result, err)
 	}
 }
 
@@ -594,8 +568,8 @@ func EventTimeBoundsMeanTheSameInBothStores(t *testing.T, store control.Store, a
 	t.Helper()
 	source := newEventSource(t, store, actorID)
 	at := time.Date(2026, 6, 1, 12, 0, 0, 123_456_000, time.UTC)
-	earlier := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "earlier", OccurredAt: at}).ID
-	later := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "later", OccurredAt: at.Add(time.Microsecond)}).ID
+	earlier := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "earlier", OccurredAt: control.MustEventTime(at)}).ID
+	later := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "later", OccurredAt: control.MustEventTime(at.Add(time.Microsecond))}).ID
 	justAfter := at.Add(500) // 12:00:00.123456500
 	for _, tc := range []struct {
 		name     string
@@ -609,7 +583,15 @@ func EventTimeBoundsMeanTheSameInBothStores(t *testing.T, store control.Store, a
 		{"to just after the later event", time.Time{}, at.Add(time.Microsecond + 1), []string{earlier, later}},
 		{"the same instant written in another zone", at.In(time.FixedZone("JST", 9*3600)).Add(500), time.Time{}, []string{later}},
 	} {
-		filter, err := control.EventFilter{ApplicationID: source.app.ID, From: tc.from, To: tc.to}.Normalize()
+		from, err := control.EventBoundOf(tc.from, "/from", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		to, err := control.EventBoundOf(tc.to, "/to", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		filter, err := control.EventFilter{ApplicationID: source.app.ID, From: from, To: to}.Normalize()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -799,25 +781,20 @@ func EventDeletersAreRecordedAsTheyWere(t *testing.T, store control.Store, admin
 	}
 }
 
-// EventsKeepTheTimesStoresCanHold checks that both stores keep an event's time
-// in UTC to the microsecond, and refuse one outside the years they can hold.
+// EventsKeepTheTimesStoresCanHold checks that both stores keep a reported
+// event time as the event time it is: in UTC to the microsecond.
 func EventsKeepTheTimesStoresCanHold(t *testing.T, store control.Store, actorID string) {
 	t.Helper()
 	source := newEventSource(t, store, actorID)
 	at := time.Date(2026, 6, 1, 9, 0, 0, 123_456_789, time.FixedZone("", 9*3600))
-	event := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "timed", OccurredAt: at})
+	reported, err := control.ReportedEventTime(&at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "timed", OccurredAt: reported})
 	got, err := store.GetEvent(t.Context(), event.ID)
-	if want := at.UTC().Truncate(time.Microsecond); err != nil || !got.OccurredAt.Equal(want) || got.OccurredAt.Location() != time.UTC {
-		t.Fatalf("expected the time kept as %s, got %s (%v)", want.Format(time.RFC3339Nano), got.OccurredAt.Format(time.RFC3339Nano), err)
-	}
-	late := control.SecurityEvent{Type: "attack", ApplicationID: source.app.ID, EnvironmentID: source.env.ID, AgentID: source.agent.ID,
-		Severity: "low", Message: "late", OccurredAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
-	var invalid control.ValidationError
-	if _, err := store.IngestEvent(t.Context(), late); !errors.As(err, &invalid) || invalid.Fields[0].Path != "/occurred_at" {
-		t.Fatalf("expected an event in the year 10000 refused at /occurred_at, got %v", err)
-	}
-	if _, err := store.IngestEventsBatch(t.Context(), []control.SecurityEvent{late}); !errors.As(err, &invalid) {
-		t.Fatalf("expected a batch with an event in the year 10000 refused, got %v", err)
+	if want := at.UTC().Truncate(time.Microsecond); err != nil || !got.OccurredAt.Time().Equal(want) || got.OccurredAt.Time().Location() != time.UTC {
+		t.Fatalf("expected the time kept as %s, got %s (%v)", want.Format(time.RFC3339Nano), got.OccurredAt, err)
 	}
 }
 
@@ -897,4 +874,14 @@ func EventFiltersSelectByOwnerAndDimension(t *testing.T, store control.Store, ac
 			t.Fatalf("%s: facets\n got: %+v\nwant: %+v", tc.name, facets, want)
 		}
 	}
+}
+
+// eventTime is a time a scenario states, as the event time a report of it
+// becomes: truncated to the microsecond.
+func eventTime(at time.Time) control.EventTime {
+	reported, err := control.ReportedEventTime(&at)
+	if err != nil {
+		panic(err)
+	}
+	return reported
 }

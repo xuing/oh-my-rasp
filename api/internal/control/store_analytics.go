@@ -43,7 +43,7 @@ func (s *MemoryStore) Overview(_ context.Context, query OverviewQuery) (Overview
 			(query.EnvironmentID != "" && query.EnvironmentID != event.EnvironmentID) {
 			continue
 		}
-		at := event.OccurredAt.UTC()
+		at := event.OccurredAt.Time()
 		switch event.Type {
 		case "attack":
 			tally.AddAttack(at, EventAction(event.Attributes), 1)
@@ -105,7 +105,7 @@ func (s *MemoryStore) Observability(_ context.Context, query ObservabilityQuery)
 	agents := map[string]*performanceAccumulator{}
 	policies := map[string]*performanceAccumulator{}
 	for _, event := range s.events {
-		if event.PurgedAt != nil || !query.matches(event.ApplicationID, event.EnvironmentID, event.OccurredAt) {
+		if event.PurgedAt != nil || !query.matches(event.ApplicationID, event.EnvironmentID, event.OccurredAt.Time()) {
 			continue
 		}
 		if _, ok := event.Attributes["latency_us"]; ok {

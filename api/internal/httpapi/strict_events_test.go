@@ -71,8 +71,8 @@ func TestListEventsPagesNewestFirstWithMicroseconds(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
 	base := time.Date(2026, 5, 30, 12, 0, 0, 123_456_000, time.UTC)
-	older := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "older", OccurredAt: base})
-	newer := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "newer", OccurredAt: base.Add(time.Microsecond)})
+	older := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "older", OccurredAt: control.MustEventTime(base)})
+	newer := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "newer", OccurredAt: control.MustEventTime(base.Add(time.Microsecond))})
 
 	first := client.request(t, http.MethodGet, "/api/v1/events?application_id=app_default&limit=1", token, nil)
 	if ids := itemIDs(t, first); !slices.Equal(ids, []string{newer}) {
@@ -128,7 +128,7 @@ func TestListEventsCursorTamperingGrantsNothing(t *testing.T) {
 	base := time.Date(2026, 5, 30, 12, 0, 0, 0, time.UTC)
 	var ids []string
 	for i := range 3 {
-		ids = append(ids, client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "page", OccurredAt: base.Add(time.Duration(i) * time.Second)}))
+		ids = append(ids, client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "page", OccurredAt: control.MustEventTime(base.Add(time.Duration(i) * time.Second))}))
 	}
 	oldest := ids[0]
 	page := client.request(t, http.MethodGet, "/api/v1/events?application_id=app_default&limit=1", token, nil)

@@ -123,13 +123,17 @@ func (f AuditFilter) Normalize() (AuditFilter, error) {
 	return f, nil
 }
 
-// ceilBound is ceilToMicrosecond for an optional bound: an absent bound stays
-// absent. It returns a new value and leaves the caller's alone.
+// ceilBound is an optional bound in UTC at the next whole microsecond, the
+// precision audit times keep: an absent bound stays absent. It returns a new
+// value and leaves the caller's alone.
 func ceilBound(bound *time.Time) *time.Time {
 	if bound == nil {
 		return nil
 	}
-	at := ceilToMicrosecond(*bound)
+	at := bound.UTC()
+	if floor := at.Truncate(time.Microsecond); !floor.Equal(at) {
+		at = floor.Add(time.Microsecond)
+	}
 	return &at
 }
 

@@ -94,48 +94,32 @@ func (inst *installationBeforeEvents) upgrade(t *testing.T) *Store {
 	return store
 }
 
-// Upgrading gives every stored event a generation of its own and leaves each
-// unprojected, whatever the old delivery marker said, so the outbox worker
-// projects every event Postgres holds into the generation-keyed tables (which
-// the ClickHouse migrations start empty).
-func TestPostgresUpgradeReprojectsEveryStoredEvent(t *testing.T) {
+// Upgrading marks every month that holds events unprojected, whatever the
+// old delivery markers said, so one reconcile rebuilds analytics (which the
+// ClickHouse migrations recreate empty) from every event Postgres holds, the
+// recycle bin included.
+func TestPostgresUpgradeProjectsEveryStoredEvent(t *testing.T) {
 	ctx := t.Context()
 	inst := openInstallationBeforeEvents(t)
-	ids := []string{"evt_delivered", "evt_never_sent", "evt_recycled"}
-	inst.insertEvent(t, ids[0], `delivered_to_clickhouse_at = now()`)
-	inst.insertEvent(t, ids[1], ``)
-	inst.insertEvent(t, ids[2], `delivered_to_clickhouse_at = now(), deleted_at = now(), deleted_by = $2`, defaultAdminID)
-	inst.upgrade(t)
-
-	rows, err := inst.db.QueryContext(ctx, `SELECT id, generation FROM event_ingest_outbox WHERE projected_at IS NULL ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
+	inst.insertEvent(t, "evt_delivered", `delivered_to_clickhouse_at = now()`)
+	inst.insertEvent(t, "evt_never_sent", ``)
+	inst.insertEvent(t, "evt_recycled", `delivered_to_clickhouse_at = now(), deleted_at = now(), deleted_by = $2`, defaultAdminID)
+	inst.insertEvent(t, "evt_last_year", `occurred_at = now() - interval '1 year'`)
+	store := inst.upgrade(t)
+	if months, err := store.UnprojectedEventMonths(ctx); err != nil || months != 2 {
+		t.Fatalf("expected both months with events unprojected, got %d (%v)", months, err)
 	}
-	generations := map[string]int64{}
-	for rows.Next() {
-		var id string
-		var generation int64
-		if err := rows.Scan(&id, &generation); err != nil {
-			t.Fatal(err)
-		}
-		generations[id] = generation
+	analytics := &captureAnalytics{}
+	store = store.WithEventAnalytics(analytics)
+	if rebuilt, err := store.ReconcileEventProjection(ctx); err != nil || rebuilt != 2 {
+		t.Fatalf("expected both months rebuilt, got %d (%v)", rebuilt, err)
 	}
-	rows.Close()
-	if len(generations) != len(ids) || generations[ids[0]] == generations[ids[1]] || generations[ids[1]] == generations[ids[2]] || generations[ids[0]] == generations[ids[2]] {
-		t.Fatalf("expected every event unprojected under a generation of its own, got %v", generations)
+	held := 0
+	for _, events := range analytics.months {
+		held += len(events)
 	}
-	analytics := newAnalyticsStore()
-	worker := NewStore(inst.db, time.Now).WithEventAnalytics(analytics)
-	if drained, err := worker.DrainEventOutboxWithLease(ctx, "upgrade", 100, time.Minute); err != nil || drained != len(ids) {
-		t.Fatalf("expected the worker to re-project every event, drained %d (%v)", drained, err)
-	}
-	for _, id := range ids {
-		if live := analytics.liveGenerations(id); !slices.Equal(live, []int64{generations[id]}) {
-			t.Fatalf("expected %s projected under generation %d, got %v", id, generations[id], live)
-		}
-	}
-	if _, err := inst.db.ExecContext(ctx, `UPDATE event_ingest_outbox SET generation = 1 WHERE id = $1`, ids[0]); err == nil {
-		t.Fatal("expected a generation to be immutable")
+	if months, err := store.UnprojectedEventMonths(ctx); err != nil || months != 0 || held != 4 {
+		t.Fatalf("expected analytics to hold all 4 events and no month left, got %d events, %d months (%v)", held, months, err)
 	}
 }
 

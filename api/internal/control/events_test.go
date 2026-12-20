@@ -58,11 +58,11 @@ func TestEventFilterEnforcesTheContractLimits(t *testing.T) {
 	)
 	_, err = control.EventFilter{Actions: []string{"blocked", "logged", "unknown", "blocked"}}.Normalize()
 	expectFields(t, err, control.FieldError{Path: "/action", Code: control.FieldTooLong})
-	normalized, err := control.EventFilter{Types: []string{"hook", "attack", "hook"}, Search: "  union  ", From: time.Date(2026, 6, 1, 9, 0, 0, 0, time.FixedZone("JST", 9*3600))}.Normalize()
+	normalized, err := control.EventFilter{Types: []string{"hook", "attack", "hook"}, Search: "  union  "}.Normalize()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(normalized.Types, []string{"attack", "hook"}) || normalized.Search != "union" || normalized.From.Location() != time.UTC {
+	if !reflect.DeepEqual(normalized.Types, []string{"attack", "hook"}) || normalized.Search != "union" {
 		t.Fatalf("expected a canonical filter, got %+v", normalized)
 	}
 	for _, limit := range []int{0, 201} {
@@ -79,7 +79,7 @@ func TestEventCursorIsBoundToItsFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	position := control.EventCursor{OccurredAt: time.Date(2026, 6, 1, 9, 0, 0, 123_456_000, time.UTC), ID: "evt_1"}
+	position := control.EventCursor{OccurredAt: control.MustEventTime(time.Date(2026, 6, 1, 9, 0, 0, 123_456_000, time.UTC)), ID: "evt_1"}
 	token := position.Encode(filter)
 	same, _ := control.EventFilter{Types: []string{"attack", "hook"}}.Normalize()
 	if decoded, err := control.DecodeEventCursor(token, same); err != nil || decoded != position {
@@ -102,7 +102,7 @@ func TestEventCursorIsCheckedMemberByMember(t *testing.T) {
 		var token struct {
 			Filter string `json:"f"`
 		}
-		raw, err := base64.RawURLEncoding.DecodeString(control.EventCursor{OccurredAt: time.UnixMicro(1_000_000), ID: "x"}.Encode(f))
+		raw, err := base64.RawURLEncoding.DecodeString(control.EventCursor{OccurredAt: control.MustEventTime(time.UnixMicro(1_000_000)), ID: "x"}.Encode(f))
 		if err != nil || json.Unmarshal(raw, &token) != nil {
 			t.Fatal(err)
 		}
@@ -155,11 +155,19 @@ func TestEventCursorIsCheckedMemberByMember(t *testing.T) {
 	expectFields(t, err, control.FieldError{Path: "/cursor", Code: control.FieldTooLong})
 }
 
-// Timestamps have microsecond precision in both stores, so a bound with a
+// Event times have microsecond precision in every layer, so a bound with a
 // finer remainder is rounded up to the next microsecond before it is matched,
 // bound or hashed, and the same instant written in any zone is one filter.
-func TestEventFilterRoundsTimeBoundsUpToTheMicrosecond(t *testing.T) {
+func TestEventBoundsRoundUpToTheMicrosecond(t *testing.T) {
 	at := time.Date(2026, 6, 1, 9, 0, 0, 123_456_000, time.UTC)
+	bound := func(requested time.Time) control.EventTime {
+		t.Helper()
+		b, err := control.EventBoundOf(requested, "/from", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
 	for _, tc := range []struct {
 		name string
 		from time.Time
@@ -168,36 +176,29 @@ func TestEventFilterRoundsTimeBoundsUpToTheMicrosecond(t *testing.T) {
 		{"on a microsecond", at, at},
 		{"one nanosecond after", at.Add(1), at.Add(time.Microsecond)},
 		{"999 nanoseconds after", at.Add(999), at.Add(time.Microsecond)},
+		{"in another zone", at.Add(1).In(time.FixedZone("JST", 9*3600)), at.Add(time.Microsecond)},
 	} {
-		normalized, err := control.EventFilter{From: tc.from, To: tc.from}.Normalize()
-		if err != nil || !normalized.From.Equal(tc.want) || !normalized.To.Equal(tc.want) {
-			t.Fatalf("%s: expected %s, got from %s to %s (%v)", tc.name, tc.want, normalized.From, normalized.To, err)
-		}
-		if normalized.From.Nanosecond()%1000 != 0 {
-			t.Fatalf("%s: expected whole microseconds, got %d ns", tc.name, normalized.From.Nanosecond())
+		if got := bound(tc.from).Time(); !got.Equal(tc.want) || got.Location() != time.UTC {
+			t.Fatalf("%s: expected %s, got %s", tc.name, tc.want, got)
 		}
 	}
 
-	event := control.SecurityEvent{ID: "evt_1", OccurredAt: at, Type: "hook"}
-	justAfter, _ := control.EventFilter{From: at.Add(500)}.Normalize()
-	if justAfter.Matches(nil, event) {
+	event := control.SecurityEvent{ID: "evt_1", OccurredAt: control.MustEventTime(at), Type: "hook"}
+	if (control.EventFilter{From: bound(at.Add(500))}).Matches(nil, event) {
 		t.Fatal("expected a lower bound just after the event to exclude it")
 	}
-	upper, _ := control.EventFilter{To: at.Add(500)}.Normalize()
-	if !upper.Matches(nil, event) {
+	if !(control.EventFilter{To: bound(at.Add(500))}).Matches(nil, event) {
 		t.Fatal("expected an upper bound just after the event to include it")
 	}
-
-	tokyo := time.FixedZone("JST", 9*3600)
-	utc, _ := control.EventFilter{From: at.Add(500)}.Normalize()
-	local, _ := control.EventFilter{From: at.Add(500).In(tokyo)}.Normalize()
-	position := control.EventCursor{OccurredAt: at, ID: "evt_1"}
-	if _, err := control.DecodeEventCursor(position.Encode(utc), local); err != nil {
-		t.Fatalf("expected the same instant in another zone to be the same filter, got %v", err)
-	}
-	next, _ := control.EventFilter{From: at.Add(time.Microsecond)}.Normalize()
+	position := control.EventCursor{OccurredAt: control.MustEventTime(at), ID: "evt_1"}
+	utc := control.EventFilter{From: bound(at.Add(500))}
+	next := control.EventFilter{From: bound(at.Add(time.Microsecond))}
 	if _, err := control.DecodeEventCursor(position.Encode(utc), next); err != nil {
 		t.Fatalf("expected a bound just after and the next microsecond to be the same filter, got %v", err)
+	}
+	epoch := control.EventFilter{From: bound(time.Unix(0, 0))}
+	if _, err := control.DecodeEventCursor(position.Encode(epoch), control.EventFilter{}); err == nil {
+		t.Fatal("expected a bound at the epoch and no bound to be different filters")
 	}
 }
 
@@ -213,10 +214,10 @@ func TestValidateEventIDsEnforcesTheBatchLimits(t *testing.T) {
 	}
 }
 
-// A cursor names exactly the positions stored events can have: any time
-// EventTimeOf keeps, from the first microsecond after the zero time to the
-// last of the year 9999, and nothing outside them.
-func TestEventCursorAcceptsEveryPositionIngestCanStore(t *testing.T) {
+// A cursor names exactly the positions stored events can have: any event
+// time, from the first microsecond after the zero time to the last of the
+// year 9999, and nothing outside them.
+func TestEventCursorAcceptsEveryEventTime(t *testing.T) {
 	filter, _ := control.EventFilter{}.Normalize()
 	for _, reported := range []time.Time{
 		time.Time{}.Add(time.Microsecond),
@@ -224,14 +225,14 @@ func TestEventCursorAcceptsEveryPositionIngestCanStore(t *testing.T) {
 		time.Unix(0, 0),
 		time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC),
 	} {
-		at, err := control.EventTimeOf(reported, time.Now())
+		at, err := control.ReportedEventTime(&reported)
 		if err != nil {
-			t.Fatalf("expected %s to be a time ingest keeps: %v", reported.Format(time.RFC3339Nano), err)
+			t.Fatalf("expected %s to be an event time: %v", reported.Format(time.RFC3339Nano), err)
 		}
 		cursor := control.EventCursor{OccurredAt: at, ID: "evt_1"}
 		decoded, err := control.DecodeEventCursor(cursor.Encode(filter), filter)
 		if err != nil || !decoded.OccurredAt.Equal(at) {
-			t.Fatalf("expected the cursor of an event at %s back, got %+v (%v)", at.Format(time.RFC3339Nano), decoded, err)
+			t.Fatalf("expected the cursor of an event at %s back, got %+v (%v)", at, decoded, err)
 		}
 	}
 	for _, reported := range []time.Time{
@@ -239,31 +240,35 @@ func TestEventCursorAcceptsEveryPositionIngestCanStore(t *testing.T) {
 		time.Date(0, 12, 31, 23, 0, 0, 0, time.UTC),
 		time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -5*3600)),
 	} {
-		_, err := control.EventTimeOf(reported, time.Now())
+		_, err := control.ReportedEventTime(&reported)
 		expectFields(t, err, control.FieldError{Path: "/occurred_at", Code: control.FieldOutOfRange})
 	}
-	if at, err := control.EventTimeOf(time.Time{}, time.Date(2026, 6, 1, 9, 0, 0, 1_999, time.UTC)); err != nil || !at.Equal(time.Date(2026, 6, 1, 9, 0, 0, 1_000, time.UTC)) {
-		t.Fatalf("expected an unreported time to be now, to the microsecond, got %s (%v)", at, err)
+	if at, err := control.ReportedEventTime(nil); err != nil || !at.IsZero() {
+		t.Fatalf("expected an unreported time unset, got %s (%v)", at, err)
 	}
 }
 
-// Bounds are checked once normalized, and a filter with any bound Normalize
-// accepts renders a cursor: the last nanosecond of the year 9999 ceils to the
-// start of the year 10000, which RFC 3339 cannot write.
-func TestEventFilterBoundsRenderCursorsAcrossTheirWholeRange(t *testing.T) {
-	filter, err := control.EventFilter{To: time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC)}.Normalize()
-	if err != nil {
-		t.Fatalf("expected the bound accepted: %v", err)
-	}
-	cursor := control.EventCursor{OccurredAt: time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC), ID: "evt_1"}
-	if _, err := control.DecodeEventCursor(cursor.Encode(filter), filter); err != nil {
-		t.Fatalf("expected the cursor back: %v", err)
-	}
-	for name, f := range map[string]control.EventFilter{
-		"from": {From: time.Date(10000, 1, 1, 0, 0, 0, 1_000, time.UTC)},
-		"to":   {To: time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC)},
+// A bound outside the range of event times selects what an open end selects
+// when it is on the open side, and is refused where no event could be in the
+// window.
+func TestEventBoundsOutsideTheEventTimesClampOrRefuse(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		at    time.Time
+		upper bool
+		open  bool
+	}{
+		{"an end after the year 9999", time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC), true, true},
+		{"a start before the first event time", time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC), false, true},
+		{"a start after the year 9999", time.Date(10000, 1, 1, 0, 0, 0, 1_000, time.UTC), false, false},
+		{"an end before the first event time", time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC), true, false},
 	} {
-		_, err := f.Normalize()
-		expectFields(t, err, control.FieldError{Path: "/" + name, Code: control.FieldOutOfRange})
+		bound, err := control.EventBoundOf(tc.at, "/b", tc.upper)
+		if tc.open && (err != nil || !bound.IsZero()) {
+			t.Fatalf("%s: expected an open end, got %s (%v)", tc.name, bound, err)
+		}
+		if !tc.open {
+			expectFields(t, err, control.FieldError{Path: "/b", Code: control.FieldOutOfRange})
+		}
 	}
 }

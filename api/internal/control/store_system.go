@@ -19,13 +19,11 @@ func (s *MemoryStore) MaintenanceCleanup(_ context.Context, actorID string, requ
 		Before:        request.Before,
 		DryRun:        request.DryRun,
 		Counts: map[string]int{
-			"events":                   0,
-			"dependencies":             0,
-			"baseline_findings":        0,
-			"alert_deliveries":         0,
-			"clickhouse_events":        0,
-			"clickhouse_event_details": 0,
-			"clickhouse_rollups":       0,
+			"events":             0,
+			"dependencies":       0,
+			"baseline_findings":  0,
+			"alert_deliveries":   0,
+			"clickhouse_rollups": 0,
 		},
 	}
 	if request.IncludeAlertDeliveries {
@@ -39,16 +37,14 @@ func (s *MemoryStore) MaintenanceCleanup(_ context.Context, actorID string, requ
 		}
 	}
 	if request.IncludeEvents {
-		// Cleanup purges what it selects, as Postgres does, and leaves purged rows
-		// in place: here each still owes its retraction (see purgeEventLocked).
-		// A purged event's deliveries go with it, uncounted.
-		now := s.now().UTC()
+		// Cleanup deletes what it selects, as Postgres does; an event's
+		// deliveries go with it, uncounted.
 		for id, event := range s.events {
-			if event.PurgedAt == nil && event.OccurredAt.Before(request.Before) && cleanupApplicationMatches(request.ApplicationID, event.ApplicationID) {
+			if event.OccurredAt.Time().Before(request.Before) && cleanupApplicationMatches(request.ApplicationID, event.ApplicationID) {
 				report.Counts["events"]++
 				if !request.DryRun {
-					s.purgeEventLocked(&event, now)
-					s.events[id] = event
+					s.purgeEventLocked(&event, s.now().UTC())
+					delete(s.events, id)
 				}
 			}
 		}

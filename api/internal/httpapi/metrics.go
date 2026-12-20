@@ -28,10 +28,10 @@ type metricsRecorder struct {
 	renderGroup  singleflight.Group
 }
 
-// eventAnalyticsBacklogCounter is implemented by stores that count the
-// analytics work they owe, so /metrics can surface it.
-type eventAnalyticsBacklogCounter interface {
-	EventAnalyticsBacklog(ctx context.Context) (control.EventAnalyticsBacklog, error)
+// eventProjectionLag is implemented by stores whose analytics is a
+// projection of their events, so /metrics can show how far behind it is.
+type eventProjectionLag interface {
+	UnprojectedEventMonths(ctx context.Context) (int, error)
 }
 
 func newMetricsRecorder() *metricsRecorder {
@@ -151,18 +151,13 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 		renderObservabilityMetrics(b, report)
 	}
 
-	if counter, ok := store.(eventAnalyticsBacklogCounter); ok && scope == nil {
-		scrapeErrors["event_outbox"] = 0
-		if backlog, err := counter.EventAnalyticsBacklog(ctx); err != nil {
-			scrapeErrors["event_outbox"] = 1
+	if lag, ok := store.(eventProjectionLag); ok && scope == nil {
+		scrapeErrors["event_projection"] = 0
+		if months, err := lag.UnprojectedEventMonths(ctx); err != nil {
+			scrapeErrors["event_projection"] = 1
 		} else {
-			writeMetricHeader(b, "ohmyrasp_event_outbox_undelivered", "Events awaiting delivery to ClickHouse analytics", "gauge")
-			writeMetric(b, "ohmyrasp_event_outbox_undelivered", nil, float64(backlog.Unprojected))
-			writeMetricHeader(b, "ohmyrasp_event_retractions_outstanding", "Purged events whose retraction from ClickHouse analytics is not acknowledged yet", "gauge")
-			writeMetric(b, "ohmyrasp_event_retractions_outstanding", nil, float64(backlog.OutstandingRetractions))
-			writeMetricHeader(b, "ohmyrasp_event_analytics_quarantined", "Event rows whose analytics write failed alone repeatedly; retried alone at the longest delay", "gauge")
-			writeMetric(b, "ohmyrasp_event_analytics_quarantined", labels{"work": "projection"}, float64(backlog.QuarantinedProjections))
-			writeMetric(b, "ohmyrasp_event_analytics_quarantined", labels{"work": "retraction"}, float64(backlog.QuarantinedRetractions))
+			writeMetricHeader(b, "ohmyrasp_event_projection_unprojected_months", "Months whose events changed since ClickHouse analytics was last rebuilt from PostgreSQL", "gauge")
+			writeMetric(b, "ohmyrasp_event_projection_unprojected_months", nil, float64(months))
 		}
 	}
 

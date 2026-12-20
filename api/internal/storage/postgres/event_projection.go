@@ -1,0 +1,173 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/control"
+)
+
+// Analytics is a projection of event_ingest_outbox, the record, and converges
+// to it a month at a time (see migration project_events_by_month):
+//
+//   - Every write that changes what the projection reads bumps the
+//     generation of the months it touched, in its own transaction
+//     (touchEventMonths).
+//   - The reconciler, one at a time across replicas, rebuilds each month
+//     whose generation differs from the one analytics was last rebuilt from:
+//     it reads the month's generation and its unpurged events in one
+//     snapshot, has analytics replace the month with them, and only then
+//     records that generation as projected. A write committed meanwhile
+//     bumped the generation past it, so the month stays due.
+//
+// Analytics holds no event content (control.ProjectedEvent), so a purge is
+// done once Postgres commits it, and its counts leave analytics with the next
+// rebuild of the month.
+
+// eventProjectionLock is the advisory lock the reconciler holds for a pass.
+const eventProjectionLock int64 = 0x6f6d7270_70726f6a // "omrpproj"
+
+// touchEventMonths bumps the generation of the months the events at times
+// occur in. A writer calls it last before commit, so it holds the months'
+// rows only for the commit, and takes them in order, so writers of the same
+// months queue instead of deadlocking.
+func touchEventMonths(ctx context.Context, tx *sql.Tx, times []control.EventTime) error {
+	if len(times) == 0 {
+		return nil
+	}
+	months := make([]time.Time, 0, len(times))
+	for _, at := range times {
+		months = append(months, at.Month().Start())
+	}
+	slices.SortFunc(months, time.Time.Compare)
+	months = slices.CompactFunc(months, time.Time.Equal)
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO event_months AS m (month)
+		SELECT month FROM unnest($1::date[]) AS month ORDER BY month
+		ON CONFLICT (month) DO UPDATE SET generation = m.generation + 1
+	`, months)
+	return err
+}
+
+// ReconcileEventProjection rebuilds every month analytics does not hold as
+// Postgres has it, newest first, and returns how many it rebuilt. Only one
+// replica reconciles at a time; on the others it returns at once. A month
+// whose rebuild fails stays due, and the pass goes on with the next.
+func (s *Store) ReconcileEventProjection(ctx context.Context) (int, error) {
+	if s.analytics == nil {
+		return 0, nil
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	var locked bool
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, eventProjectionLock).Scan(&locked); err != nil || !locked {
+		return 0, err
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, eventProjectionLock)
+	}()
+	months, err := s.unprojectedEventMonths(ctx, conn)
+	if err != nil {
+		return 0, err
+	}
+	rebuilt := 0
+	var errs []error
+	for _, month := range months {
+		if err := s.rebuildEventMonth(ctx, month); err != nil {
+			errs = append(errs, fmt.Errorf("rebuild %s: %w", month, err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		rebuilt++
+	}
+	return rebuilt, errors.Join(errs...)
+}
+
+func (s *Store) unprojectedEventMonths(ctx context.Context, q queryer) ([]control.EventMonth, error) {
+	rows, err := q.QueryContext(ctx, `SELECT month FROM event_months WHERE generation <> projected_generation ORDER BY month DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var months []control.EventMonth
+	for rows.Next() {
+		var month control.EventMonth
+		if err := rows.Scan(&month); err != nil {
+			return nil, err
+		}
+		months = append(months, month)
+	}
+	return months, rows.Err()
+}
+
+// UnprojectedEventMonths counts the months analytics does not hold as
+// Postgres has it: zero once the projection has converged.
+func (s *Store) UnprojectedEventMonths(ctx context.Context) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_months WHERE generation <> projected_generation`).Scan(&count)
+	return count, err
+}
+
+// rebuildEventMonth replaces month in analytics with the month's unpurged
+// events as one snapshot holds them, then records the snapshot's generation.
+func (s *Store) rebuildEventMonth(ctx context.Context, month control.EventMonth) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer rollback(tx)
+	var generation int64
+	if err := tx.QueryRowContext(ctx, `SELECT generation FROM event_months WHERE month = $1`, month).Scan(&generation); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version, e.hook, e.occurred_at,
+			(SELECT COALESCE(jsonb_object_agg(k, e.attributes->k), '{}'::jsonb) FROM unnest($3::text[]) AS k WHERE e.attributes ? k)::text
+		FROM event_ingest_outbox e
+		WHERE e.occurred_at >= $1 AND e.occurred_at < $2 AND e.purged_at IS NULL
+	`, month.Start(), month.End(), control.EventMeasureAttributes())
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	events := func(yield func(control.ProjectedEvent, error) bool) {
+		for rows.Next() {
+			var event control.ProjectedEvent
+			var measured string
+			if err := rows.Scan(&event.Type, &event.ApplicationID, &event.EnvironmentID, &event.AgentID, &event.PolicyID, &event.PolicyVersion,
+				&event.Hook, &event.OccurredAt, &measured); err != nil {
+				yield(control.ProjectedEvent{}, err)
+				return
+			}
+			var attributes map[string]any
+			if err := json.Unmarshal([]byte(measured), &attributes); err != nil {
+				yield(control.ProjectedEvent{}, err)
+				return
+			}
+			event.EventMeasures = control.EventMeasuresOf(attributes)
+			if !yield(event, nil) {
+				return
+			}
+		}
+		if err := rows.Err(); err != nil {
+			yield(control.ProjectedEvent{}, err)
+		}
+	}
+	if err := s.analytics.ReplaceEventMonth(ctx, month, events); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		UPDATE event_months SET projected_generation = $2 WHERE month = $1 AND projected_generation <> $2
+	`, month, generation)
+	return err
+}

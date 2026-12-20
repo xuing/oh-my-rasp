@@ -153,7 +153,8 @@ func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.I
 				continue
 			}
 		}
-		if _, err := control.EventTimeOf(timeFromPointer(item.OccurredAt), time.Now()); err != nil {
+		occurredAt, err := control.ReportedEventTime(item.OccurredAt)
+		if err != nil {
 			rejectItem(idx, clientID, "invalid_occurred_at", "occurred_at must be after 0001-01-01T00:00:00Z and before the year 10000")
 			continue
 		}
@@ -168,7 +169,7 @@ func (s *strictServer) IngestEventBatch(ctx context.Context, request generated.I
 			Algorithm:     strings.TrimSpace(stringFromPointer(item.Algorithm)),
 			Severity:      severity,
 			Message:       message,
-			OccurredAt:    timeFromPointer(item.OccurredAt),
+			OccurredAt:    occurredAt,
 		}
 		if item.PolicyVersion != nil {
 			ev.PolicyVersion = *item.PolicyVersion
@@ -234,7 +235,10 @@ func (s *strictServer) ingestEvent(ctx context.Context, appID string, appSecret 
 	if body == nil {
 		return generated.IngestedEvent{}, control.ErrInvalid
 	}
-	input := controlSecurityEventFromOpenAPI(*body, eventType)
+	input, err := controlSecurityEventFromOpenAPI(*body, eventType)
+	if err != nil {
+		return generated.IngestedEvent{}, err
+	}
 	if err := s.authorizeAgentReport(ctx, appID, appSecret, input.ApplicationID, input.EnvironmentID, input.AgentID); err != nil {
 		return generated.IngestedEvent{}, err
 	}
@@ -473,7 +477,7 @@ func openAPIRules(rules []control.Rule) []generated.Rule {
 	return result
 }
 
-func controlSecurityEventFromOpenAPI(event generated.SecurityEventInput, eventType string) control.SecurityEvent {
+func controlSecurityEventFromOpenAPI(event generated.SecurityEventInput, eventType string) (control.SecurityEvent, error) {
 	output := control.SecurityEvent{
 		Type:          eventType,
 		ApplicationID: event.ApplicationId,
@@ -494,13 +498,15 @@ func controlSecurityEventFromOpenAPI(event generated.SecurityEventInput, eventTy
 	if event.Algorithm != nil {
 		output.Algorithm = *event.Algorithm
 	}
-	if event.OccurredAt != nil {
-		output.OccurredAt = *event.OccurredAt
+	occurredAt, err := control.ReportedEventTime(event.OccurredAt)
+	if err != nil {
+		return control.SecurityEvent{}, err
 	}
+	output.OccurredAt = occurredAt
 	if event.Attributes != nil {
 		output.Attributes = copyStringAnyMap(*event.Attributes)
 	}
-	return output
+	return output, nil
 }
 
 // openAPIIngestedEvent answers an agent's report with the event as stored,
@@ -539,7 +545,7 @@ func openAPIIngestedEvent(event control.SecurityEvent) generated.IngestedEvent {
 		Algorithm:     algorithm,
 		Severity:      event.ReportedSeverity,
 		Message:       event.Message,
-		OccurredAt:    event.OccurredAt,
+		OccurredAt:    event.OccurredAt.Time(),
 		Attributes:    attributes,
 		DeletedAt:     event.DeletedAt,
 	}

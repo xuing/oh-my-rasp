@@ -241,8 +241,8 @@ func (s *MemoryStore) EventFreshness(ctx context.Context) (map[string]time.Time,
 		if !scope.Allows(event.ApplicationID) || event.DeletedAt != nil || event.Type == "" || event.OccurredAt.IsZero() {
 			continue
 		}
-		if prev, ok := latest[event.Type]; !ok || prev.Before(event.OccurredAt) {
-			latest[event.Type] = event.OccurredAt
+		if prev, ok := latest[event.Type]; !ok || prev.Before(event.OccurredAt.Time()) {
+			latest[event.Type] = event.OccurredAt.Time()
 		}
 	}
 	return latest, nil
@@ -283,11 +283,7 @@ func (s *MemoryStore) PurgeEvents(_ context.Context, actorID string, eventIDs []
 // purgeEventLocked clears what an event reported and keeps its row, whose id
 // keeps deduplicating replayed batches, and removes the event's alert
 // deliveries: a purged event is gone for every reader, and so is what it
-// fired. Purge from the recycle bin and cleanup both purge through here, as
-// they do through markEventsPurged in Postgres. This store has no analytics,
-// so a purged event owes analytics a retraction for good, as one does in
-// Postgres while no replica has analytics: the row is never removed
-// (EventAnalyticsBacklog).
+// fired, as purgeEvents does in Postgres.
 func (s *MemoryStore) purgeEventLocked(event *SecurityEvent, now time.Time) {
 	if event.DeletedAt == nil {
 		event.DeletedAt = &now
@@ -300,20 +296,6 @@ func (s *MemoryStore) purgeEventLocked(event *SecurityEvent, now time.Time) {
 			delete(s.alertDeliveries, id)
 		}
 	}
-}
-
-// EventAnalyticsBacklog counts every purged event as owing its retraction,
-// since this store has no analytics to acknowledge one.
-func (s *MemoryStore) EventAnalyticsBacklog(context.Context) (EventAnalyticsBacklog, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var backlog EventAnalyticsBacklog
-	for _, event := range s.events {
-		if event.PurgedAt != nil {
-			backlog.OutstandingRetractions++
-		}
-	}
-	return backlog, nil
 }
 
 // changeEvents applies change to the events of a batch and audits the ids it

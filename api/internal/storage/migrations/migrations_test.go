@@ -17,8 +17,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 50 {
-		t.Fatalf("expected 50 postgres migrations, got %d", len(got))
+	if len(got) != 51 {
+		t.Fatalf("expected 51 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -38,6 +38,7 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"CREATE TABLE IF NOT EXISTS alert_rules",
 		"CREATE TABLE IF NOT EXISTS alert_deliveries",
 		"CREATE TABLE IF NOT EXISTS event_ingest_outbox",
+		"CREATE TABLE IF NOT EXISTS event_months",
 		"CREATE TABLE IF NOT EXISTS daemon_settings",
 		"CREATE TABLE IF NOT EXISTS daemon_workloads",
 		"agent_secret_value",
@@ -109,8 +110,8 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list clickhouse migrations: %v", err)
 	}
-	if len(got) != 12 {
-		t.Fatalf("expected 12 clickhouse migrations, got %d", len(got))
+	if len(got) != 16 {
+		t.Fatalf("expected 16 clickhouse migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -134,6 +135,10 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 		"max_ns",
 		"p95_latency_us",
 		"policy_version UInt32",
+		"DROP TABLE IF EXISTS hook_events",
+		"DROP TABLE IF EXISTS crash_events",
+		"PARTITION BY month",
+		"latency_us Nullable(UInt64)",
 	}
 	for _, fragment := range required {
 		if !strings.Contains(combined, fragment) {

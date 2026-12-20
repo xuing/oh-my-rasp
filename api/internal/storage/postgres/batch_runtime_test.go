@@ -27,14 +27,14 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 	seenIDs := map[string]bool{}
 	capturedDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {
 		lower := strings.Join(strings.Fields(strings.ToLower(query)), " ")
-		if strings.Contains(lower, "insert into event_ingest_outbox") && strings.Contains(lower, "on conflict (id) do nothing returning generation") {
+		if strings.Contains(lower, "insert into event_ingest_outbox") && strings.Contains(lower, "on conflict (id) do nothing returning 1") {
 			id := args[0].Value.(string)
 			if seenIDs[id] {
 				// Simulate ON CONFLICT DO NOTHING returning 0 rows.
-				return &sliceRows{cols: []string{"generation"}}, nil
+				return &sliceRows{cols: []string{"?column?"}}, nil
 			}
 			seenIDs[id] = true
-			return &sliceRows{cols: []string{"generation"}, rows: [][]driver.Value{{int64(len(seenIDs))}}}, nil
+			return &sliceRows{cols: []string{"?column?"}, rows: [][]driver.Value{{int64(1)}}}, nil
 		}
 		if strings.Contains(lower, "from alert_rules") {
 			return &sliceRows{
@@ -62,15 +62,12 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 	if res.Accepted != 2 || res.Deduplicated != 1 {
 		t.Fatalf("expected accepted=2 (agt_1 + agt_2) deduplicated=1 (agt_1 dup), got %+v", res)
 	}
-	if len(analytics.batches) != 1 || len(analytics.batches[0]) != 2 {
-		t.Fatalf("expected ClickHouse batch insert for both distinct agents' newly inserted events, got %#v", analytics.batches)
-	}
-	if analytics.batches[0][0].ID == analytics.batches[0][1].ID {
-		t.Fatalf("expected agent-scoped storage IDs to differ across agt_1 and agt_2, both got %q", analytics.batches[0][0].ID)
-	}
 
-	var alertInserts, auditInserts int
+	var alertInserts, auditInserts, monthBumps int
 	for _, op := range capturedDriver.ops {
+		if op.kind == "exec" && strings.Contains(op.query, "insert into event_months") {
+			monthBumps++
+		}
 		if op.kind == "exec" && strings.Contains(op.query, "insert into alert_deliveries") {
 			alertInserts++
 		}
@@ -80,6 +77,9 @@ func TestPostgresIngestEventsBatchIdempotentSQLAndNoDuplicateAlerts(t *testing.T
 	}
 	if alertInserts != 2 {
 		t.Fatalf("expected exactly 2 alert_deliveries inserts (1 per distinct agent, 0 for duplicate), got %d", alertInserts)
+	}
+	if monthBumps != 1 {
+		t.Fatalf("expected the batch to bump its month once, got %d", monthBumps)
 	}
 	if auditInserts != 0 {
 		t.Fatalf("expected 0 audit_logs inserts during batch ingest, got %d", auditInserts)

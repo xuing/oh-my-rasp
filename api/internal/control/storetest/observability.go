@@ -63,7 +63,7 @@ func ObservabilityDatasets(t *testing.T, tel Telemetry) {
 		if latency >= 0 {
 			attributes["latency_us"] = latency
 		}
-		tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: hook, Attributes: attributes, OccurredAt: at(offset)})
+		tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: hook, Attributes: attributes, OccurredAt: eventTime(at(offset))})
 	}
 	for i, latency := range []int{300, 100, 400, 200} {
 		attack(appA, "sql", latency, time.Duration(i)*time.Second)
@@ -76,7 +76,7 @@ func ObservabilityDatasets(t *testing.T, tel Telemetry) {
 	attack(appB, "sql", 90_000, 0) // another application's
 
 	perf := func(app, agent, policy string, cpu float64, memory, hookP95, ruleP95 int, offset time.Duration) {
-		tel.event(t, control.SecurityEvent{Type: "performance", ApplicationID: app, EnvironmentID: env, AgentID: agent, PolicyID: policy, PolicyVersion: 1, OccurredAt: at(offset),
+		tel.event(t, control.SecurityEvent{Type: "performance", ApplicationID: app, EnvironmentID: env, AgentID: agent, PolicyID: policy, PolicyVersion: 1, OccurredAt: eventTime(at(offset)),
 			Attributes: map[string]any{"cpu_overhead_pct": cpu, "memory_overhead_bytes": memory, "hook_latency_p95_us": hookP95, "rule_eval_p95_us": ruleP95}})
 	}
 	perf(appA, "agt_a", "pol_a", 2, 1000, 70, 30, 0)
@@ -147,8 +147,7 @@ func ObservabilityDatasets(t *testing.T, tel Telemetry) {
 }
 
 // seedEarlyAndLate stores one sample of every dataset at .200 seconds ("early")
-// and another half a microsecond past 1.200 seconds ("late", held at its
-// millisecond) after telemetryEpoch, told apart by
+// and another at 1.200 seconds ("late") after telemetryEpoch, told apart by
 // their rule, agent, hook and policy names and by their CPU overhead, 1.0 and
 // 7.5. It returns the application they belong to.
 func (tel Telemetry) seedEarlyAndLate(t *testing.T) (applicationID string) {
@@ -160,10 +159,10 @@ func (tel Telemetry) seedEarlyAndLate(t *testing.T) (applicationID string) {
 		name   string
 		offset time.Duration
 		cpu    float64
-	}{{"early", 200 * time.Millisecond, 1.0}, {"late", 1200*time.Millisecond + 500*time.Microsecond, 7.5}} {
+	}{{"early", 200 * time.Millisecond, 1.0}, {"late", 1200 * time.Millisecond, 7.5}} {
 		tel.event(t, control.SecurityEvent{Type: "performance", ApplicationID: app, EnvironmentID: env, AgentID: "agt_" + sample.name, PolicyID: "pol_" + sample.name, PolicyVersion: 1,
-			OccurredAt: at(sample.offset), Attributes: map[string]any{"cpu_overhead_pct": sample.cpu}})
-		tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: sample.name, OccurredAt: at(sample.offset), Attributes: map[string]any{"latency_us": 10}})
+			OccurredAt: eventTime(at(sample.offset)), Attributes: map[string]any{"cpu_overhead_pct": sample.cpu}})
+		tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: sample.name, OccurredAt: eventTime(at(sample.offset)), Attributes: map[string]any{"latency_us": 10}})
 		if err := tel.Record([]control.RuleOverheadSample{{BucketStart: at(sample.offset), ApplicationID: app, EnvironmentID: env, RuleID: sample.name + "_rule", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000}}); err != nil {
 			t.Fatalf("record rule overhead: %v", err)
 		}
@@ -222,12 +221,12 @@ func requireSamples(t *testing.T, name string, report control.ObservabilityRepor
 	}
 }
 
-// ObservabilityWindowsCutAtMilliseconds checks the window [from, to) against
-// samples stored at whole milliseconds: one at .200 seconds, one at 1.200 (given
-// half a microsecond more, which the store drops). A
-// bound finer than a millisecond keeps its fraction, so a sample is in the
-// window when from <= its millisecond < to, in every dataset and the maximum CPU.
-func ObservabilityWindowsCutAtMilliseconds(t *testing.T, tel Telemetry) {
+// ObservabilityWindowsAreHalfOpen checks the window [from, to) against samples
+// at .200 and 1.200 seconds. A bound finer than a millisecond keeps its
+// fraction, so a sample is in the window when from <= its time < to, in every
+// dataset and the maximum CPU: events at the microsecond they keep, rule
+// overhead at the millisecond its buckets keep.
+func ObservabilityWindowsAreHalfOpen(t *testing.T, tel Telemetry) {
 	t.Helper()
 	app := tel.seedEarlyAndLate(t)
 	at := func(offset time.Duration) time.Time { return telemetryEpoch.Add(offset) }
@@ -241,8 +240,8 @@ func ObservabilityWindowsCutAtMilliseconds(t *testing.T, tel Telemetry) {
 		{"an end inside the millisecond includes it", at(100 * time.Millisecond), at(200*time.Millisecond + 500*time.Microsecond), []string{"early"}},
 		{"a window shorter than a millisecond holds the millisecond it starts on", at(200 * time.Millisecond), at(200*time.Millisecond + 500*time.Microsecond), []string{"early"}},
 		{"a window inside a millisecond holds nothing", at(200*time.Millisecond + 100*time.Microsecond), at(200*time.Millisecond + 200*time.Microsecond), nil},
-		{"a sample is held at its millisecond, before a start inside it", at(1200*time.Millisecond + 200*time.Microsecond), at(2 * time.Second), nil},
-		{"a sample is held at its millisecond, inside an end inside it", at(time.Second), at(1200*time.Millisecond + 200*time.Microsecond), []string{"late"}},
+		{"a sample before a start just after it", at(1200*time.Millisecond + 200*time.Microsecond), at(2 * time.Second), nil},
+		{"a sample before an end just after it", at(time.Second), at(1200*time.Millisecond + 200*time.Microsecond), []string{"late"}},
 		{"the end is exclusive to the millisecond", at(0), at(200 * time.Millisecond), nil},
 		{"both samples", at(0), at(2 * time.Second), []string{"early", "late"}},
 	} {
@@ -258,8 +257,8 @@ func ObservabilityWindowsBeforeTheEpoch(t *testing.T, tel Telemetry) {
 	app, env := control.NewID("app"), control.NewID("env")
 	epoch := time.Unix(0, 0).UTC()
 	at := epoch.Add(-500 * time.Microsecond)
-	tel.event(t, control.SecurityEvent{Type: "performance", ApplicationID: app, EnvironmentID: env, AgentID: "agt_early", PolicyID: "pol_early", PolicyVersion: 1, OccurredAt: at, Attributes: map[string]any{"cpu_overhead_pct": 1.0}})
-	tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: "early", OccurredAt: at, Attributes: map[string]any{"latency_us": 10}})
+	tel.event(t, control.SecurityEvent{Type: "performance", ApplicationID: app, EnvironmentID: env, AgentID: "agt_early", PolicyID: "pol_early", PolicyVersion: 1, OccurredAt: eventTime(at), Attributes: map[string]any{"cpu_overhead_pct": 1.0}})
+	tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: "early", OccurredAt: eventTime(at), Attributes: map[string]any{"latency_us": 10}})
 	if err := tel.Record([]control.RuleOverheadSample{{BucketStart: at, ApplicationID: app, EnvironmentID: env, RuleID: "early_rule", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000}}); err != nil {
 		t.Fatalf("record rule overhead: %v", err)
 	}
@@ -285,7 +284,7 @@ func DetectionLatencyQuantiles(t *testing.T, tel Telemetry) {
 	}
 	for hook, latencies := range samples {
 		for i, latency := range latencies {
-			tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: hook, OccurredAt: telemetryEpoch.Add(time.Duration(i) * time.Millisecond), Attributes: map[string]any{"latency_us": latency}})
+			tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: hook, OccurredAt: eventTime(telemetryEpoch.Add(time.Duration(i) * time.Millisecond)), Attributes: map[string]any{"latency_us": latency}})
 		}
 	}
 	report := tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)})

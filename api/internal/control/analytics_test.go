@@ -275,7 +275,7 @@ func TestMemoryObservabilityDatasetsAreAvailableEvenWhenEmpty(t *testing.T) {
 	at := time.Date(2026, 3, 10, 11, 0, 0, 0, time.UTC)
 	ingest := func(env, eventType, hook string, attributes map[string]any) {
 		t.Helper()
-		if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: eventType, ApplicationID: appID, EnvironmentID: env, AgentID: "agt_1", PolicyID: "pol_1", PolicyVersion: 2, Hook: hook, Severity: "low", Message: "m", Attributes: attributes, OccurredAt: at}); err != nil {
+		if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: eventType, ApplicationID: appID, EnvironmentID: env, AgentID: "agt_1", PolicyID: "pol_1", PolicyVersion: 2, Hook: hook, Severity: "low", Message: "m", Attributes: attributes, OccurredAt: control.MustEventTime(at)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -323,7 +323,7 @@ func TestMemoryObservabilityFollowsScope(t *testing.T) {
 	store, appID, prodID, _ := newObservabilityStore(t)
 	ctx := context.Background()
 	at := time.Date(2026, 3, 10, 11, 0, 0, 0, time.UTC)
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: appID, EnvironmentID: prodID, Hook: "sql", Severity: "low", Message: "m", Attributes: map[string]any{"latency_us": 5}, OccurredAt: at}); err != nil {
+	if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: appID, EnvironmentID: prodID, Hook: "sql", Severity: "low", Message: "m", Attributes: map[string]any{"latency_us": 5}, OccurredAt: control.MustEventTime(at)}); err != nil {
 		t.Fatal(err)
 	}
 	for scope, want := range map[string][]string{"own": {appID}, "other": {"app_other"}, "none": {}} {

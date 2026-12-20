@@ -166,41 +166,6 @@ func TestPostgresUserDeletionDuringABatchDoesNotDeadlock(t *testing.T) {
 	}
 }
 
-// Outbox completion locks the events it settles in id order, as every writer
-// of several events does, so it never holds one event while it waits for a
-// lower one that a recycle batch holds while waiting for it.
-func TestPostgresOutboxCompletionLocksEventsInIdOrder(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	store := r.plain
-	high, low := "evt_2_"+control.NewID("t"), "evt_1_"+control.NewID("t")
-	// The higher id is stored first, so an update that takes rows as they
-	// come reaches it first.
-	for _, id := range []string{high, low} {
-		insertEventRow(t, store, r.fixture, id, `, claimed_by, lease_until) VALUES ($1, 'hook', $2, $3, $4, 0, 'sql', '', 'low', 'x', '{}'::jsonb, now(), now(), 'token', now() + interval '1 hour'`)
-	}
-	holder := beginEventLockHolder(t, store.db)
-	holder.exec(t, `SELECT id FROM event_ingest_outbox WHERE id = $1 FOR UPDATE`, low)
-	completer := r.named(t, "completer", false)
-	completing := inBackground(func() error { return completer.CompleteEventOutboxDelivery(ctx, "token", []string{high, low}) })
-	awaitWaiting(t, store.db, holder.pid, []string{"completer"}, completing)
-
-	probe, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollback(probe)
-	var id string
-	if err := probe.QueryRowContext(ctx, `SELECT id FROM event_ingest_outbox WHERE id = $1 FOR UPDATE NOWAIT`, high).Scan(&id); err != nil {
-		t.Fatalf("expected the higher event to be free while completion waits for the lower one: %v", err)
-	}
-	rollback(probe)
-	holder.commit(t)
-	if err := completing.wait(t); err != nil {
-		t.Fatalf("completion: %v", err)
-	}
-}
-
 // An actor demoted to viewer after the edge authorized their batch, by a
 // change that commits while the batch waits for the actor's row, is refused:
 // the batch judges the role the actor holds once it has the row.
@@ -309,32 +274,5 @@ func TestPostgresBatchIngestsSharingNewEventsDoNotDeadlock(t *testing.T) {
 	}
 	if n := countRows(t, store, `SELECT count(*) FROM event_ingest_outbox WHERE id = ANY($1::text[])`, []string{scoped(a), scoped(b), scoped(h1), scoped(h2)}); n != 4 {
 		t.Fatalf("expected four stored events, got %d", n)
-	}
-}
-
-// A batch reports and delivers the events it stored in the order the agent
-// sent them, whatever order it inserted them in.
-func TestPostgresBatchIngestDeliversInRequestOrder(t *testing.T) {
-	ctx := t.Context()
-	r := openEventReplicas(t)
-	var batch []control.SecurityEvent
-	for i := range 6 {
-		e := r.fixture.event("ordered")
-		e.ID = "client-" + control.NewID("t") + "-" + string(rune('a'+i))
-		batch = append(batch, e)
-	}
-	batch = append(batch, batch[2])
-	if result, err := r.withAnalytics().IngestEventsBatch(ctx, batch); err != nil || result.Accepted != 6 || result.Deduplicated != 1 {
-		t.Fatalf("ingest: %+v (%v)", result, err)
-	}
-	var want, got []string
-	for _, e := range batch[:6] {
-		want = append(want, control.ScopedBatchEventID(e.ApplicationID, e.EnvironmentID, e.AgentID, e.ID))
-	}
-	for _, row := range r.analytics.visible() {
-		got = append(got, row.id)
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("expected delivery in request order %v, got %v", want, got)
 	}
 }
