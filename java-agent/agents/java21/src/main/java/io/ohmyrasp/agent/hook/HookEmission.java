@@ -432,7 +432,7 @@ final class HookEmission {
       List<String> operands = new ArrayList<>();
       for (Map.Entry<String, String> detail : event.details().entrySet()) {
         if (BodyEvidence.RULE_CONSTANTS.contains(detail.getKey())) details.put(detail.getKey(), detail.getValue());
-        else if (!BodyEvidence.PARAMETER.equals(detail.getKey())) operands.add(detail.getValue());
+        else if (isOperand(detail.getKey())) operands.add(detail.getValue());
       }
       String[] input = request == null ? null : BodyEvidence.matched(request.inputParameters(),
           event.details().get(BodyEvidence.PARAMETER), operands);
@@ -449,6 +449,16 @@ final class HookEmission {
       return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
           BodyEvidence.fixedMessage(event.algorithm()), request == null ? null : RequestContext.empty(), Map.of());
     }
+  }
+
+  // A field name, API label or derived measurement is not the value the application used.
+  // Matching it can wrongly identify a form field and disclose its value in the event.
+  private static boolean isOperand(String key) {
+    return switch (key) {
+      case BodyEvidence.PARAMETER, "file_operation", "requestControlled", "length", "filenameLength",
+          "expressionLength", "valueLength", "commandLength", "descriptorLength", "padding", "remainder" -> false;
+      default -> true;
+    };
   }
 
   static Detection withoutEvidence(Detection event) {

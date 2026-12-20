@@ -253,6 +253,8 @@ Servlet 入口、应用读取表单参数和应用直接读取原始表单流时
 
 **事件携带内容。** 含请求体请求的检测事件按统一白名单构建（[BodyEvidence](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/BodyEvidence.java)），固定消息为 `Rule <id> matched a request that has a body; its operands are withheld`，仅保留规则常量明细、`input_field`（截断至 64 字符）、脱敏后的匹配字段值 `input_value`（先去除 URL 凭据再截断至 256 字符；当字段名包含凭据词如 `password`、`user[token]`、`api-key` 时，其值直接置为 `[redacted]`）以及 `operand` 类型与长度，绝不附带完整请求体原文或参数表。
 
+主线探针在为事件查找对应的请求字段时，会排除文件 API 名称、`requestControlled` 标记和计算出的长度。例如，应用调用 `Files.copy` 时，探针不会仅凭方法名就把 `mode=copy` 记为目标路径的来源。这只影响事件记录。
+
 **阻断对响应的影响。** 阻断以线路阻断异常的形式从决策 hook 抛给应用（主线先尝试设置重定向到阻断页，回溯线直接抛异常），客户端实际收到的状态由容器决定（`request-body.sh` 在单工作线程服务器上实测结果）：
 
 | 容器 | 主线 | 回溯线 | 连接行为 | 同线程后续请求 |

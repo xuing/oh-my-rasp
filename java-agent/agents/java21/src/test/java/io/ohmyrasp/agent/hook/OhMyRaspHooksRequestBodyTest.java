@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.model.Detection;
+import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -299,6 +301,42 @@ final class OhMyRaspHooksRequestBodyTest {
   }
 
   @Test
+  void fileOperationLabelsCannotSupplyOrOutrankAFormField() {
+    var form = new RequestContext("POST", "/reports", "",
+        Map.of("mode", List.of("copy"), "name", List.of("apr")), Map.of()).withFormBody();
+    var unrelated = Detection.log("writeFile", "writeFile_script", 90, "", form,
+        Map.of("path", "feb.war", "file_operation", "Files.copy"));
+    assertEquals(Map.of("operand", "writeFile, 7 chars"), OhMyRaspHooks.publicView(unrelated).details());
+
+    var selected = Detection.log("writeFile", "writeFile_script", 90, "", form,
+        Map.of("path", "apr.war", "file_operation", "Files.copy"));
+    assertEquals(Map.of("operand", "writeFile, 7 chars", "input_field", "name", "input_value", "apr"),
+        OhMyRaspHooks.publicView(selected).details());
+  }
+
+  @Test
+  void derivedMeasurementsDoNotIdentifyInputsOrSelectAnUnrelatedValue() {
+    var form = new RequestContext("POST", "/reports", "",
+        Map.of("draft", List.of("false"), "count", List.of("12"), "page", List.of("first", "12")),
+        Map.of()).withFormBody();
+    var metadata = Detection.log("expression", "expression_runtime", 90, "", form,
+        Map.of("requestControlled", "false", "expressionLength", "12"));
+    assertEquals(Map.of(), OhMyRaspHooks.publicView(metadata).details());
+
+    var named = Detection.log("request", "request_template_parameter", 90, "", form,
+        Map.of("parameter", "page", "valueLength", "12"));
+    assertEquals(Map.of("input_field", "page", "input_value", "first"),
+        OhMyRaspHooks.publicView(named).details());
+  }
+
+  @Test
+  void fileOperationLabelsRemainAvailableWithoutARequestBody() {
+    var details = Map.of("path", "feb.war", "file_operation", "Files.copy");
+    var finding = Detection.log("writeFile", "writeFile_script", 90, "", RequestContext.empty(), details);
+    assertEquals(details, OhMyRaspHooks.publicView(finding).details());
+  }
+
+  @Test
   void aContextCarriedPastTheDispatchKeepsNoBody() {
     byte[] body = CANARY_BODY.getBytes(StandardCharsets.UTF_8);
     OhMyRaspHooks.enterHttpRequest(new BodyRequest("/app/ping", "application/json", body.length),
@@ -310,7 +348,7 @@ final class OhMyRaspHooksRequestBodyTest {
     assertEquals("", carried.body(), "the dispatch ended: the carried context dropped the body");
     assertNull(carried.bodySnapshot());
     assertTrue(carried.bodyDerived(), "an event of the carried operation is still built as on a request with a body");
-    var detection = io.ohmyrasp.agent.model.Detection.log("ssrf", "ssrf_userinput", 90, "SSRF to http://10.0.0.1/",
+    var detection = Detection.log("ssrf", "ssrf_userinput", 90, "SSRF to http://10.0.0.1/",
         carried, Map.of("url", "http://10.0.0.1/?q=hunter2-Secret"));
     var shown = OhMyRaspHooks.publicView(detection);
     assertFalse(shown.toString().contains("hunter2"), shown.toString());
