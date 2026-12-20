@@ -202,4 +202,3 @@ func TestSummarizeFleetCountsTheStatesOfTheViews(t *testing.T) {
 		t.Fatalf("want %+v, got %+v", want, got)
 	}
 }
-

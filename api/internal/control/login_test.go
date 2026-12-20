@@ -90,4 +90,3 @@ func TestLoginEmailTrimsWhitespaceAndRefusesWhatNamesNoAccount(t *testing.T) {
 		}
 	}
 }
-
