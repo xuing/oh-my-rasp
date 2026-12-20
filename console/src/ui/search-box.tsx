@@ -5,7 +5,8 @@ import { Input } from "./input";
 
 /**
  * A search field that commits after typing pauses, so each keystroke does not become a request or a history entry, and
- * at once when the person leaves the field or presses Enter, so what they do next sees what they typed.
+ * at once on Enter. Not on blur: leaving the field by clicking a link would start a second navigation, built from the
+ * address before the link's, that lands after it and drops what the link set.
  */
 export function SearchBox({
   value,
@@ -29,7 +30,6 @@ export function SearchBox({
         type="search"
         value={text}
         onChange={(event) => setText(event.target.value)}
-        onBlur={flush}
         onKeyDown={(event) => event.key === "Enter" && flush()}
         placeholder={placeholder}
         aria-label={label}

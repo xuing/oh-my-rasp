@@ -30,6 +30,8 @@ test("the creation of the seeded application is listed, filterable by action, an
 test("the filtered log exports as a CSV file naming the action", async ({ page, seed }) => {
   await page.goto("/admin/audit");
   await page.getByPlaceholder(t.audit.actionPlaceholder).fill(creation);
+  // The person exports what the list shows once it has applied the filter.
+  await expect(page.getByRole("row").filter({ hasText: "policy.create" })).toHaveCount(0);
   await expect(page.getByRole("row").filter({ hasText: seed.application.id })).toBeVisible();
 
   const download = page.waitForEvent("download");
