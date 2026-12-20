@@ -303,6 +303,9 @@ func (s *Store) DeleteApplication(ctx context.Context, actorID string, appID str
 		}
 		return mapConstraintError(err)
 	}
+	if err := s.endApplicationAlerting(ctx, tx, appID); err != nil {
+		return err
+	}
 	if err := s.audit(ctx, tx, actorID, "application.delete", appID, map[string]any{"name": name}); err != nil {
 		return mapConstraintError(err)
 	}

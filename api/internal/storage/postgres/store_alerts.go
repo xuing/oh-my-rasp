@@ -211,6 +211,33 @@ func (s *Store) cancelQueuedAlertDeliveries(ctx context.Context, tx *sql.Tx, ale
 	return err
 }
 
+// endApplicationAlerting ends a deleted application's alerting, as a rule's
+// disable or delete ends the rule's: the rules the application owns leave
+// their activation, and every delivery of the application or of its rules
+// that has not begun to send (one a worker claimed included) is cancelled. A
+// send in flight finishes and records how it ended. The rows stay, hidden
+// from every read with their application.
+//
+// The caller has marked the application deleted and holds its row. Rules come
+// next and deliveries last, the order rule writes, ingest, dispatch and
+// completion take them in, and the rule update waits for any of them that
+// holds one of the rules FOR SHARE, so the cancel sees what they wrote.
+func (s *Store) endApplicationAlerting(ctx context.Context, tx *sql.Tx, appID string) error {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE alert_rules SET activation = activation + 1
+		WHERE organization_id = $1 AND application_id = $2 AND deleted_at IS NULL
+	`, s.organizationID, appID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		UPDATE alert_deliveries d
+		SET `+cancelledAlertDeliverySQL+`
+		WHERE d.organization_id = $1 AND `+unsentAlertDeliverySQL+`
+			AND (d.application_id = $2 OR d.alert_rule_id IN (SELECT r.id FROM alert_rules r WHERE r.organization_id = $1 AND r.application_id = $2))
+	`, s.organizationID, appID)
+	return err
+}
+
 // Conditions on a delivery d, shared by every statement that decides whether
 // it may be sent. Leases are compared with clock_timestamp(), the database's
 // clock at the moment the row is examined, so a worker's clock cannot stretch

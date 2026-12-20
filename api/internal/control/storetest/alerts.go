@@ -46,6 +46,8 @@ var AlertScenarios = map[string]func(*testing.T, AlertHarness){
 	"a claim hands out the oldest first":                        AlertClaimHandsOutTheOldestFirst,
 	"a completion records the worker's error as sanitized":      AlertCompletionRecordsTheWorkersErrorAsSanitized,
 	"cleaning one application keeps another's deliveries":       AlertCleanupOfOneApplicationKeepsAnothersDeliveries,
+	"a send in flight when its application is deleted finishes": AlertSendInFlightWhenItsApplicationIsDeletedFinishes,
+	"a purged event's deliveries go with it":                    AlertDeliveriesGoWithTheirPurgedEvent,
 
 	"dispatch refuses what cancellation took":                        AlertDispatchRefusesWhatCancellationTook,
 	"a claim holds until its lease runs out":                         AlertClaimHoldsUntilItsLeaseRunsOut,
@@ -755,6 +757,73 @@ func AlertCleanupOfOneApplicationKeepsAnothersDeliveries(t *testing.T, h AlertHa
 	a.fire("high")
 	if counts := cleanup(control.MaintenanceCleanupRequest{IncludeEvents: true}); counts["events"] != 2 || stored() != [2]int{0, 1} {
 		t.Fatalf("cleaning application a's events removes both and the delivery of the second, and keeps b's: counted %d, stored a and b %v", counts["events"], stored())
+	}
+}
+
+// AlertSendInFlightWhenItsApplicationIsDeletedFinishes checks the sends a
+// worker had begun when their application was deleted, of an organization
+// rule and of the application's own: each finishes and records how it ended,
+// as BeginAlertDispatch promises. A send that was delivered stays delivered;
+// one that asks for a retry ends cancelled, since nothing of a deleted
+// application is sent again. Neither shows in a read afterwards.
+func AlertSendInFlightWhenItsApplicationIsDeletedFinishes(t *testing.T, h AlertHarness) {
+	t.Helper()
+	store, actorID := h.Store, h.Actor
+	ctx := t.Context()
+	f := newAlertFixture(t, h)
+	everywhere, own := f.rule("", "Everywhere", "true"), f.rule(f.app.ID, "Own", "true")
+	f.fire("high")
+	delivered, retried := f.delivery(everywhere.ID).ID, f.delivery(own.ID).ID
+	claimAs(t, store, "worker-a", time.Minute)
+	begin(t, store, "worker-a", delivered)
+	begin(t, store, "worker-a", retried)
+	if err := store.DeleteApplication(ctx, actorID, f.app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.CompleteAlertDelivery(ctx, "worker-a", delivered, "delivered", "", 0); err != nil || got.Status != "delivered" || got.Attempts != 1 {
+		t.Fatalf("a send that was delivered records it: %#v %v", got, err)
+	}
+	if got, err := store.CompleteAlertDelivery(ctx, "worker-a", retried, "queued", "the target did not answer", time.Second); err != nil || got.Status != "cancelled" || got.Attempts != 1 || got.NextAttemptAt != nil {
+		t.Fatalf("a send that asks for a retry ends cancelled: %#v %v", got, err)
+	}
+	h.Elapse(t, time.Hour)
+	if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
+		t.Fatalf("nothing of a deleted application is sent again: %s", brief(slices.Collect(maps.Values(claimed))))
+	}
+	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: everywhere.ID}); len(got) != 0 {
+		t.Fatalf("deliveries of a deleted application are not listed: %s", brief(got))
+	}
+}
+
+// AlertDeliveriesGoWithTheirPurgedEvent checks a purge from the recycle bin:
+// the purged event's deliveries go with it, as they do with an event cleanup
+// purges, and another event's stay.
+func AlertDeliveriesGoWithTheirPurgedEvent(t *testing.T, h AlertHarness) {
+	t.Helper()
+	store, actorID := h.Store, h.Actor
+	ctx := t.Context()
+	f := newAlertFixture(t, h)
+	rule := f.rule(f.app.ID, "Every attack", "true")
+	f.fire("high")
+	f.fire("high")
+	fired := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID})
+	if len(fired) != 2 {
+		t.Fatalf("each event fires the rule once: %s", brief(fired))
+	}
+	purged, kept := fired[0].EventID, fired[1].EventID
+	for _, step := range []struct {
+		name   string
+		change func(context.Context, string, []string) ([]string, error)
+	}{{"delete", store.DeleteEvents}, {"purge", store.PurgeEvents}} {
+		if ids, err := step.change(ctx, actorID, []string{purged}); err != nil || len(ids) != 1 {
+			t.Fatalf("%s the event: %v %v", step.name, ids, err)
+		}
+	}
+	if stored := h.StoredDeliveries(t, f.app.ID); stored != 1 {
+		t.Fatalf("the purged event's delivery is gone and the other stays, got %d stored", stored)
+	}
+	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].EventID != kept {
+		t.Fatalf("only the other event's delivery is listed: %s", brief(got))
 	}
 }
 

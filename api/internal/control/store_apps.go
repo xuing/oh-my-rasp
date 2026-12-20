@@ -182,16 +182,7 @@ func (s *MemoryStore) DeleteApplication(_ context.Context, actorID string, appID
 			delete(s.applicationSettings, id)
 		}
 	}
-	for id, rule := range s.alertRules {
-		if rule.ApplicationID == appID {
-			delete(s.alertRules, id)
-		}
-	}
-	for id, delivery := range s.alertDeliveries {
-		if delivery.ApplicationID == appID {
-			delete(s.alertDeliveries, id)
-		}
-	}
+	s.endApplicationAlertingLocked(appID)
 	s.audit(actorID, "application.delete", appID, map[string]any{"name": app.Name})
 	return nil
 }

@@ -20,7 +20,7 @@ func (s *MemoryStore) ListAlertRules(_ context.Context, queries ...AlertRuleQuer
 	defer s.mu.RUnlock()
 	rules := make([]AlertRule, 0, len(s.alertRules))
 	for _, rule := range s.alertRules {
-		if rule.DeletedAt != nil || !alertRuleMatchesQuery(rule, query) {
+		if !s.alertRuleLiveLocked(rule) || !alertRuleMatchesQuery(rule, query) {
 			continue
 		}
 		rules = append(rules, s.withLastDeliveryLocked(rule, query.Scope, query.ApplicationID))
@@ -38,7 +38,7 @@ func (s *MemoryStore) GetAlertRule(ctx context.Context, alertRuleID string) (Ale
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	rule, ok := s.alertRules[alertRuleID]
-	if !ok || rule.DeletedAt != nil || !alertRuleVisible(tenancy.FromContext(ctx), rule) {
+	if !ok || !s.alertRuleLiveLocked(rule) || !alertRuleVisible(tenancy.FromContext(ctx), rule) {
 		return AlertRule{}, ErrNotFound
 	}
 	return s.withLastDeliveryLocked(rule, tenancy.FromContext(ctx), ""), nil
@@ -70,7 +70,7 @@ func (s *MemoryStore) UpdateAlertRule(ctx context.Context, actorID string, alert
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, ok := s.alertRules[alertRuleID]
-	if !ok || current.DeletedAt != nil || !alertRuleVisible(tenancy.FromContext(ctx), current) {
+	if !ok || !s.alertRuleLiveLocked(current) || !alertRuleVisible(tenancy.FromContext(ctx), current) {
 		return AlertRule{}, ErrNotFound
 	}
 	if !tenancy.FromContext(ctx).Allows(current.ApplicationID) {
@@ -97,7 +97,7 @@ func (s *MemoryStore) DeleteAlertRule(ctx context.Context, actorID string, alert
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rule, ok := s.alertRules[alertRuleID]
-	if !ok || rule.DeletedAt != nil || !alertRuleVisible(tenancy.FromContext(ctx), rule) {
+	if !ok || !s.alertRuleLiveLocked(rule) || !alertRuleVisible(tenancy.FromContext(ctx), rule) {
 		return ErrNotFound
 	}
 	if !tenancy.FromContext(ctx).Allows(rule.ApplicationID) {
@@ -535,6 +535,34 @@ func (s *MemoryStore) queueAlertDeliveriesLocked(event SecurityEvent, now time.T
 		if MatchAlertRule(rule, event) {
 			delivery := NewAlertDelivery(rule, event, now)
 			s.alertDeliveries[delivery.ID] = delivery
+		}
+	}
+}
+
+// alertRuleLiveLocked reports whether a rule is in the store's reads: neither
+// it nor its application is deleted. A deleted application's rules stay
+// stored, so the deliveries they queued still name them.
+func (s *MemoryStore) alertRuleLiveLocked(rule AlertRule) bool {
+	return rule.DeletedAt == nil && s.applicationLiveLocked(rule.ApplicationID)
+}
+
+// endApplicationAlertingLocked ends a deleted application's alerting, as a
+// rule's disable or delete ends the rule's: the rules it owns leave their
+// activation, and every delivery that can no longer be sent and has not begun
+// to (one a worker claimed included) is cancelled. A send in flight finishes
+// and records how it ended. The rules and deliveries stay stored, hidden from
+// every read, as in Postgres (see endApplicationAlerting there).
+func (s *MemoryStore) endApplicationAlertingLocked(appID string) {
+	for id, rule := range s.alertRules {
+		if rule.ApplicationID == appID && rule.DeletedAt == nil {
+			rule.Activation++
+			s.alertRules[id] = rule
+		}
+	}
+	now := s.now().UTC()
+	for _, delivery := range s.alertDeliveries {
+		if delivery.unsent(now) && !s.sendableLocked(delivery) {
+			s.cancelLocked(delivery)
 		}
 	}
 }
