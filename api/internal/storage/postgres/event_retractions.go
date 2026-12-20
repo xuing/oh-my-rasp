@@ -41,10 +41,11 @@ func generationsOf(retractions []heldRetraction) []int64 {
 
 // markEventsPurged purges the events among eventIDs, in one statement: it
 // marks them, clears what they reported (the rows stay so their ids keep
-// deduplicating replayed batches) and queues the retraction of their
-// generations, whatever their delivery markers say, since an earlier delivery
-// may have landed without its acknowledgement. It returns the purged ids in
-// request order. The caller holds the events' locks.
+// deduplicating replayed batches), removes the alert deliveries they fired,
+// and queues the retraction of their generations, whatever their delivery
+// markers say, since an earlier delivery may have landed without its
+// acknowledgement. It returns the purged ids in request order. The caller
+// holds the events' locks, so an event is always taken before its deliveries.
 //
 // A user's purge (fromRecycleBin) takes only events in the recycle bin, and a
 // replica with analytics claims their retractions to run them right after
@@ -65,6 +66,8 @@ func (s *Store) markEventsPurged(ctx context.Context, tx *sql.Tx, eventIDs []str
 				severity = '', reported_severity = NULL, policy_id = NULL, policy_version = 0
 			WHERE e.id = ANY($1::text[]) AND e.purged_at IS NULL AND (e.deleted_at IS NOT NULL OR NOT $5::bool)
 			RETURNING e.generation, e.id, e.type, e.application_id, e.environment_id, e.occurred_at
+		), fired AS (
+			DELETE FROM alert_deliveries d USING purged WHERE d.event_id = purged.id
 		)
 		INSERT INTO event_retractions (generation, event_id, type, application_id, environment_id, occurred_at, due_at, claimed_by, lease_until)
 		SELECT generation, id, type, application_id, environment_id, occurred_at, clock_timestamp(), $3::text,

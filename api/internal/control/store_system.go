@@ -203,23 +203,16 @@ func (s *MemoryStore) MaintenanceCleanup(_ context.Context, actorID string, requ
 	}
 	if request.IncludeEvents {
 		// Cleanup purges what it selects, as Postgres does, and leaves purged rows
-		// in place: here each still owes its retraction (see purgeEvent).
+		// in place: here each still owes its retraction (see purgeEventLocked).
+		// A purged event's deliveries go with it, uncounted.
 		now := s.now().UTC()
-		removed := map[string]bool{}
 		for id, event := range s.events {
 			if event.PurgedAt == nil && event.OccurredAt.Before(request.Before) && cleanupApplicationMatches(request.ApplicationID, event.ApplicationID) {
 				report.Counts["events"]++
 				if !request.DryRun {
-					purgeEvent(&event, now)
+					s.purgeEventLocked(&event, now)
 					s.events[id] = event
-					removed[id] = true
 				}
-			}
-		}
-		// An event's deliveries go with it, uncounted, as Postgres cascades them.
-		for id, delivery := range s.alertDeliveries {
-			if removed[delivery.EventID] {
-				delete(s.alertDeliveries, id)
 			}
 		}
 	}

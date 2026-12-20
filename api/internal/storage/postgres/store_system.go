@@ -242,17 +242,15 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request 
 		return control.MaintenanceCleanupReport{}, err
 	}
 	defer rollback(tx)
+	// Events go before deliveries, the order a purge takes them in (see
+	// markEventsPurged); the deliveries are counted first, so one selected
+	// here counts whether its event's purge or the delete below removed it.
 	if request.IncludeAlertDeliveries {
 		count, err := s.countCleanupRows(ctx, tx, "alert_deliveries", "created_at", request)
 		if err != nil {
 			return control.MaintenanceCleanupReport{}, err
 		}
 		report.Counts["alert_deliveries"] = count
-		if !request.DryRun {
-			if err := s.deleteCleanupRows(ctx, tx, "alert_deliveries", "created_at", request); err != nil {
-				return control.MaintenanceCleanupReport{}, err
-			}
-		}
 	}
 	if request.IncludeEvents {
 		count, err := s.cleanupEvents(ctx, tx, request)
@@ -260,6 +258,11 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request 
 			return control.MaintenanceCleanupReport{}, err
 		}
 		report.Counts["events"] = count
+	}
+	if request.IncludeAlertDeliveries && !request.DryRun {
+		if err := s.deleteCleanupRows(ctx, tx, "alert_deliveries", "created_at", request); err != nil {
+			return control.MaintenanceCleanupReport{}, err
+		}
 	}
 	if request.IncludeDependencies {
 		count, err := s.countCleanupRows(ctx, tx, "application_dependencies", "last_observed_at", request)
