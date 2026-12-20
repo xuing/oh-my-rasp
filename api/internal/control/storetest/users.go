@@ -644,7 +644,7 @@ func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin A
 	minimum := "1.2.3"
 	recorded := control.UserActor(author.ID, author.Email, author.Name)
 	signedIn := SignIn(t, store, author.Email, InitialPassword)
-	system, err := store.UpdateSystemSettings(signedIn.In(ctx), control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: &minimum}})
+	system, err := store.UpdateSystemSettings(signedIn.In(ctx), control.SystemSettingsChange{ExpectedRevision: systemSettingsNow(t, store).Revision, AgentMinimumVersion: control.SettingChange{Set: &minimum}})
 	if err != nil || system.UpdatedBy == nil || *system.UpdatedBy != recorded {
 		t.Fatalf("the system settings must name their editor: %#v, %v", system.UpdatedBy, err)
 	}
@@ -653,10 +653,9 @@ func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin A
 	if err != nil {
 		t.Fatal(err)
 	}
-	editor := control.SettingsEditor{ID: author.ID, Email: author.Email}
 	enabled := true
 	saved, err := store.UpdateScopeSettings(signedIn.In(ctx), scope, control.SettingsPatch{ExpectedRevision: current.Revision, Allowlist: &control.AllowlistFields{Enabled: &enabled, Entries: &[]string{"/a/*"}}})
-	if err != nil || saved.UpdatedBy == nil || *saved.UpdatedBy != editor {
+	if err != nil || saved.UpdatedBy == nil || *saved.UpdatedBy != recorded {
 		t.Fatalf("the protection settings must name their editor: %#v, %v", saved.UpdatedBy, err)
 	}
 	event, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: applicationID, Severity: "high", Message: "authored"})
@@ -675,7 +674,7 @@ func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin A
 	if kept, err := store.GetSystemSettings(ctx); err != nil || kept.UpdatedBy == nil || *kept.UpdatedBy != recorded {
 		t.Fatalf("the system settings must keep the editor they recorded: %#v, %v", kept.UpdatedBy, err)
 	}
-	if kept, err := store.ScopeSettings(ctx, scope); err != nil || kept.UpdatedBy == nil || *kept.UpdatedBy != editor {
+	if kept, err := store.ScopeSettings(ctx, scope); err != nil || kept.UpdatedBy == nil || *kept.UpdatedBy != recorded {
 		t.Fatalf("the protection settings must keep the editor they recorded: %#v, %v", kept.UpdatedBy, err)
 	}
 	recycled, err := store.GetEvent(ctx, event.ID)

@@ -17,7 +17,12 @@ func (s *strictServer) GetSystemSettings(ctx context.Context, _ generated.GetSys
 
 func (s *strictServer) UpdateSystemSettings(ctx context.Context, request generated.UpdateSystemSettingsRequestObject) (generated.UpdateSystemSettingsResponseObject, error) {
 	body := request.Body
+	current, err := s.server.store.GetSystemSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	change := control.SystemSettingsChange{
+		ExpectedRevision:    current.Revision,
 		PublicURL:           control.SettingChange{Set: body.PublicUrl},
 		AgentMinimumVersion: control.SettingChange{Set: body.AgentMinimumVersion},
 	}

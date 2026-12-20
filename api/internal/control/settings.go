@@ -67,16 +67,8 @@ type AllowlistFields struct {
 type StoredSettings struct {
 	Fields    SettingsFields
 	Revision  int64
-	UpdatedBy *SettingsEditor
+	UpdatedBy *RecordedActor
 	UpdatedAt time.Time
-}
-
-// SettingsEditor is who last wrote a scope's settings, as recorded by that
-// write: the user's id and the email they had then. Renaming or deleting the
-// user changes nothing here.
-type SettingsEditor struct {
-	ID    string
-	Email string
 }
 
 // SettingsScope names an application's settings, or one of its environments'
@@ -94,7 +86,7 @@ type ScopeSettings struct {
 	Own       SettingsFields
 	Sources   SettingsSources
 	Revision  string
-	UpdatedBy *SettingsEditor
+	UpdatedBy *RecordedActor
 	UpdatedAt time.Time
 
 	// agentModel is the decision model agents receive: the one in effect, nil

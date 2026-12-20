@@ -244,9 +244,9 @@ func ConcurrentSettingsWrites(t *testing.T, store control.Store, admin Actor) {
 }
 
 // SettingsEditorIsRecorded writes settings as a second user and renames and
-// disables that user: the scope keeps showing the id and email the write
-// recorded. It returns the editor's id and email for tests that go further
-// than the store interface (deleting the user).
+// disables that user: the scope keeps showing the id, email and name the
+// write recorded. It returns the editor for tests that go further than the
+// store interface (deleting the user).
 func SettingsEditorIsRecorded(t *testing.T, store control.Store, admin Actor) (scope control.SettingsScope, editor control.User) {
 	t.Helper()
 	ctx := t.Context()
@@ -270,7 +270,7 @@ func SettingsEditorIsRecorded(t *testing.T, store control.Store, admin Actor) (s
 		if err != nil {
 			t.Fatalf("read settings %s: %v", when, err)
 		}
-		if want := (control.SettingsEditor{ID: editor.ID, Email: editor.Email}); settings.UpdatedBy == nil || *settings.UpdatedBy != want {
+		if want := control.UserActor(editor.ID, editor.Email, "Editor"); settings.UpdatedBy == nil || *settings.UpdatedBy != want {
 			t.Fatalf("expected the recorded editor %+v %s, got %+v", want, when, settings.UpdatedBy)
 		}
 	}

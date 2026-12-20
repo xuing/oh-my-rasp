@@ -127,9 +127,7 @@ func openAPIScopeSettings(settings control.ScopeSettings) generated.ScopeSetting
 		updatedAt := settings.UpdatedAt
 		out.UpdatedAt = &updatedAt
 	}
-	if editor := settings.UpdatedBy; editor != nil {
-		out.UpdatedBy = &generated.Actor{Kind: generated.ActorKindUser, Id: &editor.ID, Email: &editor.Email}
-	}
+	out.UpdatedBy = openAPIActorRef(settings.UpdatedBy)
 	return out
 }
 

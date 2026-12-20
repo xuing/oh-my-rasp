@@ -8,85 +8,76 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-const systemSettingsColumns = `COALESCE(public_url, ''), COALESCE(agent_minimum_version, ''), COALESCE(updated_by, ''), COALESCE(updated_by_email, ''), COALESCE(updated_by_name, ''), updated_at`
+const systemSettingsColumns = `revision, COALESCE(public_url, ''), COALESCE(agent_minimum_version, ''), COALESCE(updated_by, ''), COALESCE(updated_by_email, ''), COALESCE(updated_by_name, ''), updated_at`
 
 func scanSystemSettings(row interface{ Scan(...any) error }) (control.SystemSettings, error) {
 	var settings control.SystemSettings
 	var by, email, name string
 	var updatedAt sql.NullTime
-	if err := row.Scan(&settings.PublicURL, &settings.AgentMinimumVersion, &by, &email, &name, &updatedAt); err != nil {
+	if err := row.Scan(&settings.Revision, &settings.PublicURL, &settings.AgentMinimumVersion, &by, &email, &name, &updatedAt); err != nil {
 		return control.SystemSettings{}, err
 	}
 	if updatedAt.Valid {
 		settings.UpdatedAt = updatedAt.Time.UTC()
-		actor := control.UserActor(by, email, name)
-		if by == "" {
-			actor = control.RecordedActor{Kind: control.ActorSystem}
-		}
+		actor := storedActor(by, email, name)
 		settings.UpdatedBy = &actor
 	}
 	return settings, nil
 }
 
-// GetSystemSettings reads the organization's settings in one statement. An
-// organization nobody has configured has no row, and every setting is unset.
+// GetSystemSettings reads the installation's settings in one statement.
 func (s *Store) GetSystemSettings(ctx context.Context) (control.SystemSettings, error) {
-	return s.systemSettings(ctx, s.db, "")
+	return s.systemSettings(ctx, s.one())
 }
 
-// systemSettings reads the settings through q, which may be a transaction or
-// a snapshot, with the row locked when lock is a locking clause.
-func (s *Store) systemSettings(ctx context.Context, q queryer, lock string) (control.SystemSettings, error) {
-	settings, err := scanSystemSettings(q.QueryRowContext(ctx, `SELECT `+systemSettingsColumns+` FROM organization_settings WHERE organization_id = $1 `+lock, s.organizationID))
+// systemSettings reads the settings through q. An installation nobody has
+// configured has no row: every setting is unset, at revision 0.
+func (s *Store) systemSettings(ctx context.Context, q reader) (control.SystemSettings, error) {
+	settings, err := scanSystemSettings(q.QueryRowContext(ctx, `SELECT `+systemSettingsColumns+` FROM installation_settings`))
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.SystemSettings{}, nil
 	}
 	return settings, err
 }
 
-// UpdateSystemSettings changes the members the change names and no other. The
-// row is locked while it is read and written, so two administrators changing
-// different members both keep their change, and an audit entry says exactly
-// what each one changed.
+// UpdateSystemSettings changes the members the change names and no other,
+// when the change was prepared against the current revision; the audit entry
+// says exactly what it changed. A change that changes nothing writes nothing
+// and advances nothing.
 func (s *Store) UpdateSystemSettings(ctx context.Context, change control.SystemSettingsChange) (control.SystemSettings, error) {
 	if err := change.Normalize(); err != nil {
 		return control.SystemSettings{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.SystemSettings{}, err
-	}
-	defer rollback(tx)
-	// Creating the row first gives the first change something to lock.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO organization_settings (organization_id) VALUES ($1) ON CONFLICT (organization_id) DO NOTHING`, s.organizationID); err != nil {
-		return control.SystemSettings{}, err
-	}
-	current, err := s.systemSettings(ctx, tx, "FOR UPDATE")
-	if err != nil {
-		return control.SystemSettings{}, err
-	}
-	next, details := current.Apply(change)
-	if len(details) == 0 {
-		return current, nil
-	}
-	// One identity for the whole change: the row and the audit entry both
-	// carry it, whatever happens to the account in between.
-	actor := callerActor(ctx)
-	updatedAt := s.auditTime()
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE organization_settings
-		SET public_url = NULLIF($2, ''), agent_minimum_version = NULLIF($3, ''),
-			updated_by = NULLIF($4, ''), updated_by_email = NULLIF($5, ''), updated_by_name = NULLIF($6, ''), updated_at = $7
-		WHERE organization_id = $1
-	`, s.organizationID, next.PublicURL, next.AgentMinimumVersion, actor.ID, actor.Email, actor.Name, updatedAt); err != nil {
-		return control.SystemSettings{}, err
-	}
-	if err := s.auditAs(ctx, tx, actor, "system_settings.update", "system-settings", details); err != nil {
-		return control.SystemSettings{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.SystemSettings{}, err
-	}
-	next.UpdatedAt, next.UpdatedBy = updatedAt, &actor
-	return next, nil
+	return within(ctx, s, console, func(ctx context.Context, tx *sql.Tx) (control.SystemSettings, error) {
+		current, err := s.systemSettings(ctx, tx)
+		if err != nil {
+			return control.SystemSettings{}, err
+		}
+		if err := revise("system_settings", current, current.Revision, change.ExpectedRevision); err != nil {
+			return control.SystemSettings{}, err
+		}
+		next, details := current.Apply(change)
+		if len(details) == 0 {
+			return current, nil
+		}
+		// One identity for the whole change: the row and the audit entry both
+		// carry it.
+		actor := callerActor(ctx)
+		next.UpdatedAt, next.UpdatedBy = s.auditTime(), &actor
+		if err := tx.QueryRowContext(ctx, `
+			INSERT INTO installation_settings (public_url, agent_minimum_version, updated_by, updated_by_email, updated_by_name, updated_at)
+			VALUES (NULLIF($1, ''), NULLIF($2, ''), NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6)
+			ON CONFLICT (id) DO UPDATE
+			SET public_url = EXCLUDED.public_url, agent_minimum_version = EXCLUDED.agent_minimum_version,
+				updated_by = EXCLUDED.updated_by, updated_by_email = EXCLUDED.updated_by_email, updated_by_name = EXCLUDED.updated_by_name,
+				updated_at = EXCLUDED.updated_at, revision = installation_settings.revision + 1
+			RETURNING revision
+		`, next.PublicURL, next.AgentMinimumVersion, actor.ID, actor.Email, actor.Name, next.UpdatedAt).Scan(&next.Revision); err != nil {
+			return control.SystemSettings{}, err
+		}
+		if err := s.auditAs(ctx, tx, actor, "system_settings.update", "system-settings", details); err != nil {
+			return control.SystemSettings{}, err
+		}
+		return next, nil
+	})
 }
