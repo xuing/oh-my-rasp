@@ -15,6 +15,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
@@ -177,7 +178,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	assertTableHasID(t, ctx, db, "dependency_observations", fmt.Sprintf("dep_ch_%d", suffix))
 	assertDependencyObservationMetadata(t, ctx, db, fmt.Sprintf("dep_ch_%d", suffix))
 
-	window := control.ObservabilityQuery{ApplicationID: appID, EnvironmentID: envID, From: now().Add(-time.Hour), To: now().Add(time.Hour)}
+	window := control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: appID, EnvironmentID: envID, From: now().Add(-time.Hour), To: now().Add(time.Hour)}
 	report, err := analytics.Observability(ctx, window)
 	if err != nil {
 		t.Fatalf("observability: %v", err)
@@ -208,10 +209,10 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 
 	// The window is [from, to) and the environment filter reaches every dataset.
 	for name, narrowed := range map[string]control.ObservabilityQuery{
-		"window ends before the samples": {ApplicationID: appID, From: now().Add(-2 * time.Hour), To: now()},
-		"window starts after the events": {ApplicationID: appID, From: now().Add(10 * time.Second), To: now().Add(time.Hour)},
-		"another environment":            {ApplicationID: appID, EnvironmentID: "env_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
-		"another application":            {ApplicationID: appID + "_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
+		"window ends before the samples": {Scope: tenancy.All(), ApplicationID: appID, From: now().Add(-2 * time.Hour), To: now()},
+		"window starts after the events": {Scope: tenancy.All(), ApplicationID: appID, From: now().Add(10 * time.Second), To: now().Add(time.Hour)},
+		"another environment":            {Scope: tenancy.All(), ApplicationID: appID, EnvironmentID: "env_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
+		"another application":            {Scope: tenancy.All(), ApplicationID: appID + "_other", From: now().Add(-time.Hour), To: now().Add(time.Hour)},
 	} {
 		empty, err := analytics.Observability(ctx, narrowed)
 		if err != nil {
@@ -225,13 +226,13 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		}
 	}
 	// Samples that start exactly at "to" are outside the window.
-	if exclusive, err := analytics.Observability(ctx, control.ObservabilityQuery{ApplicationID: appID, From: now().Add(-time.Hour), To: now()}); err != nil || len(exclusive.RuleOverhead.Items) != 0 {
+	if exclusive, err := analytics.Observability(ctx, control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: appID, From: now().Add(-time.Hour), To: now()}); err != nil || len(exclusive.RuleOverhead.Items) != 0 {
 		t.Fatalf("a sample at the exclusive end counted: %#v %v", exclusive.RuleOverhead.Items, err)
 	}
 	// Scope applies without an application filter, to every dataset and to the
 	// maximum CPU, which is taken over the agents in scope only.
 	wide := control.ObservabilityQuery{From: now().Add(-time.Hour), To: now().Add(time.Hour)}
-	for name, scope := range map[string][]string{"unrelated": {"app_unrelated"}, "restricted to nothing": {}} {
+	for name, scope := range map[string]tenancy.Scope{"unrelated": tenancy.Only("app_unrelated"), "restricted to nothing": tenancy.Only()} {
 		wide.Scope = scope
 		hidden, err := analytics.Observability(ctx, wide)
 		if err != nil {
@@ -242,12 +243,12 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 			t.Fatalf("%s: scoped query leaked rows: %#v", name, hidden)
 		}
 	}
-	wide.Scope = []string{appID}
+	wide.Scope = tenancy.Only(appID)
 	if own, err := analytics.Observability(ctx, wide); err != nil || own.MaxAgentCPUOverheadPCT == nil || *own.MaxAgentCPUOverheadPCT != 1.75 ||
 		len(own.AgentOverhead.Items) != 1 || len(own.PolicyPerformance.Items) != 1 || len(own.RuleOverhead.Items) != 1 || len(own.DetectionLatency.Items) != 2 {
 		t.Fatalf("scoped to the application, the foreign telemetry stays out: %#v %v", own, err)
 	}
-	wide.Scope = []string{appID, foreignApp}
+	wide.Scope = tenancy.Only(appID, foreignApp)
 	if both, err := analytics.Observability(ctx, wide); err != nil || both.MaxAgentCPUOverheadPCT == nil || *both.MaxAgentCPUOverheadPCT != 99.5 ||
 		len(both.AgentOverhead.Items) != 2 || both.AgentOverhead.Items[0].AgentID != "agt_foreign" || len(both.RuleOverhead.Items) != 2 || len(both.DetectionLatency.Items) != 3 {
 		t.Fatalf("scoped to both applications: %#v %v", both, err)
@@ -485,7 +486,7 @@ func TestClickHouseObservabilityDatasetsFailIndependently(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			report, err := analytics.Observability(t.Context(), control.ObservabilityQuery{From: at.Add(-time.Hour), To: at.Add(time.Hour)})
+			report, err := analytics.Observability(t.Context(), control.ObservabilityQuery{Scope: tenancy.All(), From: at.Add(-time.Hour), To: at.Add(time.Hour)})
 			if err != nil {
 				t.Fatalf("one unreadable table must not fail the report: %v", err)
 			}

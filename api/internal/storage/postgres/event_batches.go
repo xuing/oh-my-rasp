@@ -3,24 +3,23 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"slices"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/storage/entitlements"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-func (s *Store) DeleteEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
-	return s.changeEvents(ctx, actorID, "event.recycle.delete", eventIDs, func(ctx context.Context, tx *sql.Tx, actor control.User, now time.Time) ([]string, error) {
-		return updateEvents(ctx, tx, eventIDs, `deleted_at = $2, deleted_by = $3, deleted_by_email = $4`,
-			`e.deleted_at IS NULL`, now, actor.ID, actor.Email)
+func (s *Store) DeleteEvents(ctx context.Context, eventIDs []string) ([]string, error) {
+	return s.changeEvents(ctx, "event.recycle.delete", eventIDs, func(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
+		deleter := callerActor(ctx)
+		return updateEvents(ctx, tx, eventIDs, `deleted_at = $2, deleted_by = $3, deleted_by_email = $4, deleted_by_name = $5`,
+			`e.deleted_at IS NULL`, now, deleter.ID, deleter.Email, deleter.Name)
 	})
 }
 
-func (s *Store) RestoreEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
-	return s.changeEvents(ctx, actorID, "event.recycle.restore", eventIDs, func(ctx context.Context, tx *sql.Tx, _ control.User, _ time.Time) ([]string, error) {
-		return updateEvents(ctx, tx, eventIDs, `deleted_at = NULL, deleted_by = NULL, deleted_by_email = NULL`,
+func (s *Store) RestoreEvents(ctx context.Context, eventIDs []string) ([]string, error) {
+	return s.changeEvents(ctx, "event.recycle.restore", eventIDs, func(ctx context.Context, tx *sql.Tx, _ time.Time) ([]string, error) {
+		return updateEvents(ctx, tx, eventIDs, `deleted_at = NULL, deleted_by = NULL, deleted_by_email = NULL, deleted_by_name = NULL`,
 			`e.deleted_at IS NOT NULL AND e.purged_at IS NULL`)
 	})
 }
@@ -29,9 +28,9 @@ func (s *Store) RestoreEvents(ctx context.Context, actorID string, eventIDs []st
 // every read at once, clears what they reported and queues the retraction of
 // their analytics copies (see markEventsPurged). A replica with analytics runs
 // the retractions right after commit; the outbox worker retries any that fail.
-func (s *Store) PurgeEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
+func (s *Store) PurgeEvents(ctx context.Context, eventIDs []string) ([]string, error) {
 	var held claimedRetractions
-	purged, err := s.changeEvents(ctx, actorID, "event.recycle.purge", eventIDs, func(ctx context.Context, tx *sql.Tx, _ control.User, now time.Time) ([]string, error) {
+	purged, err := s.changeEvents(ctx, "event.recycle.purge", eventIDs, func(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
 		var err error
 		var purged []string
 		purged, held, err = s.markEventsPurged(ctx, tx, eventIDs, now, true)
@@ -43,96 +42,37 @@ func (s *Store) PurgeEvents(ctx context.Context, actorID string, eventIDs []stri
 	return purged, err
 }
 
-// changeEvents runs change in one transaction, after locking the batch, and
-// audits the ids it changed.
-func (s *Store) changeEvents(ctx context.Context, actorID string, action string, eventIDs []string, change func(context.Context, *sql.Tx, control.User, time.Time) ([]string, error)) ([]string, error) {
+// changeEvents judges the batch against the events as they are now
+// (control.JudgeEventBatch), runs change and audits the ids it changed, in one
+// console transaction.
+func (s *Store) changeEvents(ctx context.Context, action string, eventIDs []string, change func(context.Context, *sql.Tx, time.Time) ([]string, error)) ([]string, error) {
 	if len(eventIDs) == 0 {
 		return []string{}, nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer rollback(tx)
-	actor, err := s.lockEventBatch(ctx, tx, actorID, eventIDs)
-	if err != nil {
-		return nil, err
-	}
-	changed, err := change(ctx, tx, actor, s.now().UTC())
-	if err != nil {
-		return nil, err
-	}
-	if len(changed) > 0 {
-		if err := s.audit(ctx, tx, actorID, action, "events", map[string]any{"ids": changed, "count": len(changed)}); err != nil {
+	return within(ctx, s, console, func(ctx context.Context, tx *sql.Tx) ([]string, error) {
+		owners, err := resourceOwners(ctx, tx, control.ResourceEvent, eventIDs)
+		if err != nil {
 			return nil, err
 		}
-	}
-	return changed, tx.Commit()
-}
-
-// lockEventBatch takes the locks a change to the events of a batch needs, in
-// the order every writer uses (organization, the events' applications by id,
-// the actor's user row, the events by id), and then judges the batch with
-// control.JudgeEventBatch against the actor and events as they are now, which
-// can differ from what the edge saw when it authorized the request. An actor
-// who is gone or disabled is refused as signed out. An event counts as
-// resolved only when its application is among those locked here: one that
-// appeared after the applications were read, under an application not
-// locked, is judged as an id that names no event. The locks are held to the
-// end of the transaction; the actor is returned as read under them.
-func (s *Store) lockEventBatch(ctx context.Context, tx *sql.Tx, actorID string, eventIDs []string) (control.User, error) {
-	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR SHARE`, s.organizationID); err != nil {
-		return control.User{}, err
-	}
-	applications, err := queryStrings(ctx, tx, `
-		SELECT id FROM applications
-		WHERE organization_id = $2 AND id IN (SELECT application_id FROM event_ingest_outbox WHERE id = ANY($1::text[]))
-		ORDER BY id
-		FOR SHARE
-	`, eventIDs, s.organizationID)
-	if err != nil {
-		return control.User{}, err
-	}
-	var enabled int
-	if err := tx.QueryRowContext(ctx, `
-		SELECT 1 FROM users WHERE id = $1 AND organization_id = $2 AND disabled_at IS NULL FOR SHARE
-	`, actorID, s.organizationID).Scan(&enabled); errors.Is(err, sql.ErrNoRows) {
-		return control.User{}, control.ErrUnauthorized
-	} else if err != nil {
-		return control.User{}, err
-	}
-	// A statement of its own, after the lock: its snapshot sees what the
-	// transaction that held the row committed.
-	actor, err := entitlements.ScanUser(tx.QueryRowContext(ctx, `SELECT `+entitlements.UserColumns+` FROM users u WHERE u.id = $1`, actorID))
-	if err != nil {
-		return control.User{}, err
-	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, application_id FROM event_ingest_outbox WHERE id = ANY($1::text[]) ORDER BY id COLLATE "C" FOR UPDATE
-	`, eventIDs)
-	if err != nil {
-		return control.User{}, err
-	}
-	defer rows.Close()
-	owners := map[string]string{}
-	for rows.Next() {
-		var id, owner string
-		if err := rows.Scan(&id, &owner); err != nil {
-			return control.User{}, err
+		if err := control.JudgeEventBatch(tenancy.FromContext(ctx), eventIDs, owners); err != nil {
+			return nil, err
 		}
-		if slices.Contains(applications, owner) {
-			owners[id] = owner
+		changed, err := change(ctx, tx, s.now().UTC())
+		if err != nil {
+			return nil, err
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return control.User{}, err
-	}
-	return actor, control.JudgeEventBatch(actor, eventIDs, owners)
+		if len(changed) > 0 {
+			if err := s.audit(ctx, tx, action, "events", map[string]any{"ids": changed, "count": len(changed)}); err != nil {
+				return nil, err
+			}
+		}
+		return changed, nil
+	})
 }
 
 // updateEvents sets columns on the events among eventIDs that meet condition
-// and returns the ids it changed, in request order. The caller holds the
-// events' locks. $1 is eventIDs; values follow from $2.
+// and returns the ids it changed, in request order. $1 is eventIDs; values
+// follow from $2.
 func updateEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, set string, condition string, values ...any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
 		UPDATE event_ingest_outbox e SET `+set+`

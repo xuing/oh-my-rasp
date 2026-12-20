@@ -13,17 +13,18 @@ import (
 // by but its arrival, so the one that arrives last still replaces the status
 // and runtime state whole; only the time is held. setNow sets the store's
 // clock.
-func LastSeenNeverGoesBack(t *testing.T, store control.Store, actorID string, setNow func(time.Time)) {
-	f := newFleet(t, store, actorID)
+func LastSeenNeverGoesBack(t *testing.T, store control.Store, admin Actor, setNow func(time.Time)) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	start := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	setNow(start)
 	app, env := f.application("Clock")
 	agent := f.agent(app, env, "stepping")
+	reporting := AsAgentOf(t, store, app)
 	beat := func(at time.Time, status string, state *control.AgentRuntimeState) control.AgentView {
 		t.Helper()
 		setNow(at)
-		if _, err := store.HeartbeatAgent(ctx, agent.ID, status, state); err != nil {
+		if _, err := store.HeartbeatAgent(reporting, agent.ID, status, state); err != nil {
 			t.Fatalf("heartbeat at %s: %v", at.Format(time.TimeOnly), err)
 		}
 		view, err := store.GetAgent(ctx, agent.ID)

@@ -57,11 +57,11 @@ func (s *strictServer) CreateAlertRule(ctx context.Context, request generated.Cr
 	if err := mergeFieldProblems(err, append(problems, conditionProblems...)); err != nil {
 		return nil, err
 	}
-	created, err := s.server.store.CreateAlertRule(ctx, userFromContext(ctx).ID, rule)
+	created, err := s.server.store.CreateAlertRule(ctx, rule)
 	if err != nil {
 		return nil, err
 	}
-	return generated.CreateAlertRule201JSONResponse(openAPIAlertRule(created, alertTargetAccessOf(ctx))), nil
+	return generated.CreateAlertRule201JSONResponse(alertRuleBody(ctx, created)), nil
 }
 
 func (s *strictServer) GetAlertRule(ctx context.Context, request generated.GetAlertRuleRequestObject) (generated.GetAlertRuleResponseObject, error) {
@@ -69,7 +69,7 @@ func (s *strictServer) GetAlertRule(ctx context.Context, request generated.GetAl
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetAlertRule200JSONResponse(openAPIAlertRule(rule, alertTargetAccessOf(ctx))), nil
+	return generated.GetAlertRule200JSONResponse(alertRuleBody(ctx, rule)), nil
 }
 
 func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.UpdateAlertRuleRequestObject) (generated.UpdateAlertRuleResponseObject, error) {
@@ -90,21 +90,22 @@ func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.Up
 		condition, conditionProblems = control.CompileAlertConditions(alertConditions(*body.Conditions))
 		patch.Condition = &condition
 	}
-	if patch == (control.AlertRulePatch{}) {
+	if patch.Empty() {
 		return nil, control.InvalidField("", control.FieldRequired, "must set at least one member")
 	}
 	if err := mergeFieldProblems(nil, append(patch.Check(), conditionProblems...)); err != nil {
 		return nil, err
 	}
-	updated, err := s.server.store.UpdateAlertRule(ctx, userFromContext(ctx).ID, request.AlertRuleID, patch)
+	patch.ExpectedRevision = body.ExpectedRevision
+	updated, err := s.server.store.UpdateAlertRule(ctx, request.AlertRuleID, patch)
 	if err != nil {
 		return nil, err
 	}
-	return generated.UpdateAlertRule200JSONResponse(openAPIAlertRule(updated, alertTargetAccessOf(ctx))), nil
+	return generated.UpdateAlertRule200JSONResponse(alertRuleBody(ctx, updated)), nil
 }
 
 func (s *strictServer) DeleteAlertRule(ctx context.Context, request generated.DeleteAlertRuleRequestObject) (generated.DeleteAlertRuleResponseObject, error) {
-	if err := s.server.store.DeleteAlertRule(ctx, userFromContext(ctx).ID, request.AlertRuleID); err != nil {
+	if err := s.server.store.DeleteAlertRule(ctx, request.AlertRuleID); err != nil {
 		return nil, err
 	}
 	return generated.DeleteAlertRule204Response{}, nil
@@ -120,7 +121,7 @@ func (s *strictServer) TestAlertTarget(ctx context.Context, request generated.Te
 	if problems := control.CheckAlertTarget(target); len(problems) > 0 {
 		return nil, control.ValidationError{Fields: problems}
 	}
-	if err := s.server.store.RecordAuditLog(ctx, userFromContext(ctx).ID, "alert_target.test", redactWebhookTarget(target), nil); err != nil {
+	if err := s.server.store.RecordAuditLog(ctx, "alert_target.test", redactWebhookTarget(target), nil); err != nil {
 		return nil, err
 	}
 	started := time.Now()
@@ -242,8 +243,14 @@ func mergeFieldProblems(err error, extra []control.FieldError) error {
 	return control.ValidationError{Fields: fields}
 }
 
+// alertRuleBody is the rule as the caller of ctx sees it.
+func alertRuleBody(ctx context.Context, rule control.AlertRule) generated.AlertRule {
+	return openAPIAlertRule(rule, alertTargetAccessOf(ctx))
+}
+
 func openAPIAlertRule(rule control.AlertRule, access alertTargetAccess) generated.AlertRule {
 	result := generated.AlertRule{
+		Revision:    rule.Revision,
 		Id:          rule.ID,
 		Name:        rule.Name,
 		Description: rule.Description,
@@ -315,7 +322,7 @@ func openAPIAlertDelivery(delivery control.AlertDelivery, access alertTargetAcce
 // alertTargetAccess is who is looking at alert rules and deliveries. Webhook
 // URLs often carry a secret in the path or query, so only a caller who may
 // manage alert rules and whose scope allows the rule's application sees one in
-// full; an organization-wide rule therefore needs unrestricted access. A
+// full; a rule of every application therefore needs unrestricted access. A
 // delivery follows the owner its rule had when it queued the delivery.
 type alertTargetAccess struct {
 	canManage bool
@@ -327,7 +334,7 @@ func alertTargetAccessOf(ctx context.Context) alertTargetAccess {
 }
 
 // full reports whether the caller sees the target of a rule of ruleApplicationID
-// ("" for an organization-wide rule).
+// ("" for a rule of every application).
 func (a alertTargetAccess) full(ruleApplicationID string) bool {
 	return a.canManage && a.scope.Allows(ruleApplicationID)
 }

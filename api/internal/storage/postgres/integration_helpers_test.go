@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
@@ -19,9 +20,9 @@ const integrationAdminPassword = "postgres-test-admin-password"
 var connectionStrings sync.Map // *sql.DB -> string
 
 // openSeededStore connects to the shared integration database, migrates and
-// seeds it, and returns the store with the bootstrap admin's user ID. The
-// database persists across runs, so tests must use fresh names.
-func openSeededStore(t *testing.T) (*Store, string) {
+// seeds it, and returns the store with the bootstrap administrator signed in.
+// The database persists across runs, so tests must use fresh names.
+func openSeededStore(t *testing.T) (*Store, storetest.Actor) {
 	t.Helper()
 	dsn := testenv.Require(t, testenv.PostgresDSN)
 	db, err := sql.Open("pgx", dsn)
@@ -38,11 +39,7 @@ func openSeededStore(t *testing.T) (*Store, string) {
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	session, _, err := store.Login(ctx, "admin@ohmyrasp.local", integrationAdminPassword)
-	if err != nil {
-		t.Fatalf("login admin: %v", err)
-	}
-	return store, session.UserID
+	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 }
 
 // openScratchDB migrates a fresh schema of the integration database and drops
@@ -77,14 +74,6 @@ func must[T any](value T, err error) T {
 	return value
 }
 
-// inOrganization returns a store of a second organization in store's
-// database, the state a multi-organization installation is in.
-func inOrganization(t *testing.T, store *Store, organizationID string) *Store {
-	t.Helper()
-	if _, err := store.db.ExecContext(t.Context(), `INSERT INTO organizations (id, name) VALUES ($1, $1)`, organizationID); err != nil {
-		t.Fatalf("create organization: %v", err)
-	}
-	other := *store
-	other.organizationID = organizationID
-	return &other
+func rollback(tx *sql.Tx) {
+	_ = tx.Rollback()
 }

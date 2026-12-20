@@ -69,7 +69,7 @@ func (m *metricsRecorder) observePolicyPull(duration time.Duration, err error) {
 // is younger than ttl and coalescing concurrent refreshes via singleflight so a
 // burst of Prometheus scrapes only queries the backing store once.
 func (m *metricsRecorder) renderCached(ctx context.Context, store control.Store, now func() time.Time, ttl time.Duration) string {
-	if ttl <= 0 || tenancy.FromContext(ctx) != nil {
+	if ttl <= 0 || !tenancy.FromContext(ctx).IsAll() {
 		return m.render(ctx, store, now)
 	}
 	current := now()
@@ -112,7 +112,7 @@ func (m *metricsRecorder) render(ctx context.Context, store control.Store, now f
 
 	scrapeTime := now()
 	m.renderStoreMetrics(ctx, &b, store, scrapeTime)
-	if tenancy.FromContext(ctx) == nil {
+	if tenancy.FromContext(ctx).IsAll() {
 		m.renderPolicyPullMetrics(&b)
 	}
 	return b.String()
@@ -151,7 +151,7 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 		renderObservabilityMetrics(b, report)
 	}
 
-	if counter, ok := store.(eventAnalyticsBacklogCounter); ok && scope == nil {
+	if counter, ok := store.(eventAnalyticsBacklogCounter); ok && scope.IsAll() {
 		scrapeErrors["event_outbox"] = 0
 		if backlog, err := counter.EventAnalyticsBacklog(ctx); err != nil {
 			scrapeErrors["event_outbox"] = 1

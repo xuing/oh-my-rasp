@@ -14,8 +14,8 @@ import (
 // case by Go's Unicode rules and compare bytes, whatever the database's
 // locale: dotted and dotless capitals, Greek, LIKE's own metacharacters and
 // padding search as Go says, and non-ASCII display names page in byte order.
-func AgentSearchAndOrderFollowGo(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func AgentSearchAndOrderFollowGo(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Search")
 	ids := map[string]string{}
@@ -23,7 +23,7 @@ func AgentSearchAndOrderFollowGo(t *testing.T, store control.Store, actorID stri
 		ids[hostname] = f.agent(app, env, hostname).ID
 	}
 	alias := "100% Cache"
-	if _, err := store.UpdateAgent(ctx, actorID, ids["cache-3"], control.AgentPatch{Alias: &alias}); err != nil {
+	if _, err := store.UpdateAgent(admin.In(ctx), ids["cache-3"], control.AgentPatch{ExpectedRevision: viewAgent(t, store, ids["cache-3"]).Revision, Alias: &alias}); err != nil {
 		t.Fatalf("alias: %v", err)
 	}
 	for search, want := range map[string][]string{
@@ -37,7 +37,7 @@ func AgentSearchAndOrderFollowGo(t *testing.T, store control.Store, actorID stri
 		"WEB":         {"web-1", "web_1"},
 		"no such one": {},
 	} {
-		page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID, Search: search})
+		page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID, Search: search})
 		if err != nil {
 			t.Fatalf("search %q: %v", search, err)
 		}
@@ -54,13 +54,13 @@ func AgentSearchAndOrderFollowGo(t *testing.T, store control.Store, actorID stri
 	ordered, env := f.application("Order")
 	for _, name := range []string{"Zeta", "alpha", "Ärzte", "Éclair", "beta", "Iris", "jade"} {
 		agent := f.agent(ordered, env, "host-"+strings.ToLower(name))
-		if _, err := store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Alias: &name}); err != nil {
+		if _, err := store.UpdateAgent(admin.In(ctx), agent.ID, control.AgentPatch{ExpectedRevision: agent.Revision, Alias: &name}); err != nil {
 			t.Fatalf("alias %s: %v", name, err)
 		}
 	}
 	var got []string
 	for offset := 0; offset < 9; offset += 3 {
-		page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: ordered.ID, Limit: 3, Offset: offset})
+		page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: ordered.ID, Limit: 3, Offset: offset})
 		if err != nil || page.Total != 7 {
 			t.Fatalf("page at %d: total %d, %v", offset, page.Total, err)
 		}
@@ -104,18 +104,18 @@ var versionCases = map[string]string{
 
 // VersionStatusesFollowPrecedence checks each version case on the store's
 // views and its version status filter, and on control.AgentVersionStatus.
-func VersionStatusesFollowPrecedence(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func VersionStatusesFollowPrecedence(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	const minimum = "2.0.0-beta.2"
-	setMinimumAgentVersion(t, store, actorID, minimum)
+	setMinimumAgentVersion(t, store, admin, minimum)
 	app, env := f.application("Versions")
 	counts := map[string]int{}
 	for version, want := range versionCases {
 		if got := control.AgentVersionStatus(version, minimum); got != want {
 			t.Fatalf("Go: %s against %s is %s, want %s", version, minimum, got, want)
 		}
-		agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "v-" + version, Version: version})
+		agent, err := RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "v-" + version, Version: version})
 		if err != nil {
 			t.Fatalf("register %s: %v", version, err)
 		}
@@ -126,7 +126,7 @@ func VersionStatusesFollowPrecedence(t *testing.T, store control.Store, actorID 
 		counts[want]++
 	}
 	for status, want := range counts {
-		page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID, VersionStatuses: []string{status}, Limit: 1})
+		page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID, VersionStatuses: []string{status}, Limit: 1})
 		if err != nil || page.Total != want || len(page.Items) != 1 || page.Items[0].VersionStatus != status {
 			t.Fatalf("filter %s: total %d, want %d (%v)", status, page.Total, want, err)
 		}
@@ -136,28 +136,29 @@ func VersionStatusesFollowPrecedence(t *testing.T, store control.Store, actorID 
 // AgentStatusGroupsCountTheViews checks that the groups a metrics scrape
 // reads count the agents as the store's own views classify them, ignored
 // agents included, and only those of applications the scope allows.
-func AgentStatusGroupsCountTheViews(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func AgentStatusGroupsCountTheViews(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Grouped")
 	staging := f.environment(app, "staging")
 	other, otherEnv := f.application("Other")
 	reports := []string{"", " ONLINE ", "Degraded", "\vOFFLINE\v", "\tdisabled\f", "degraded"}
+	reporting := AsAgentOf(t, store, app)
 	for i, report := range reports {
 		agent := f.agent(app, []control.Environment{env, staging}[i%2], "grouped-"+strconv.Itoa(i))
-		if _, err := store.HeartbeatAgent(ctx, agent.ID, report); err != nil {
+		if _, err := store.HeartbeatAgent(reporting, agent.ID, report); err != nil {
 			t.Fatalf("heartbeat %q: %v", report, err)
 		}
 		if i == 2 {
 			yes := true
-			if _, err := store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Ignored: &yes}); err != nil {
+			if _, err := store.UpdateAgent(admin.In(ctx), agent.ID, control.AgentPatch{ExpectedRevision: agent.Revision, Ignored: &yes}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	f.agent(other, otherEnv, "elsewhere")
 
-	for _, scope := range []tenancy.Scope{nil, {app.ID}} {
+	for _, scope := range []tenancy.Scope{tenancy.All(), tenancy.Only(app.ID)} {
 		page, err := store.ListAgents(ctx, control.AgentQuery{Scope: scope, IncludeIgnored: true})
 		if err != nil {
 			t.Fatal(err)
@@ -189,7 +190,7 @@ func AgentStatusGroupsCountTheViews(t *testing.T, store control.Store, actorID s
 				t.Fatalf("scope %v: group %v is %+v, views say %+v", scope, key, g, group)
 			}
 		}
-		if scope != nil && len(want) != len(reports) {
+		if !scope.IsAll() && len(want) != len(reports) {
 			t.Fatalf("scope %v: %d groups, want %d (%v)", scope, len(want), len(reports), want)
 		}
 	}

@@ -43,7 +43,7 @@ func openInstallationBeforeEvents(t *testing.T) *installationBeforeEvents {
 	}
 	inst := &installationBeforeEvents{db: db, pending: all[i:]}
 	inst.exec(t, `INSERT INTO installation_state (id) VALUES (TRUE)`)
-	inst.exec(t, `INSERT INTO organizations (id, name) VALUES ($1, 'Default Organization')`, defaultOrganizationID)
+	inst.exec(t, `INSERT INTO organizations (id, name) VALUES ($1, 'Default Organization')`, legacyOrganizationID)
 	inst.insertUser(t, defaultAdminID, "admin@ohmyrasp.local", integrationAdminPassword, "admin", "security_engineer")
 	return inst
 }
@@ -63,7 +63,7 @@ func (inst *installationBeforeEvents) insertUser(t *testing.T, id string, email 
 		t.Fatal(err)
 	}
 	inst.exec(t, `INSERT INTO users (id, organization_id, email, name, password_hash, roles) VALUES ($1, $2, $3, $1, $4, $5)`,
-		id, defaultOrganizationID, email, string(hash), roles)
+		id, legacyOrganizationID, email, string(hash), roles)
 }
 
 // insertEvent stores an event with the columns the old schema has; extra
@@ -151,14 +151,14 @@ func TestPostgresUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
 	store := inst.upgrade(t)
 	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 	renamed := "Renamed"
-	if _, err := store.UpdateUser(ctx, admin, operatorID, control.UserPatch{Name: &renamed}); err != nil {
+	if _, err := storetest.EditUser(admin.In(ctx), store, operatorID, control.UserPatch{Name: &renamed}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	if err := store.DeleteUser(ctx, admin, operatorID); err != nil {
+	if err := store.DeleteUser(admin.In(ctx), operatorID); err != nil {
 		t.Fatalf("delete user: %v", err)
 	}
-	event, err := store.GetEvent(ctx, "evt_recycled_before")
-	if err != nil || event.DeletedBy == nil || *event.DeletedBy != (control.EventDeleter{UserID: operatorID, Email: "early@example.test"}) {
+	event, err := store.GetEvent(admin.In(ctx), "evt_recycled_before")
+	if err != nil || event.DeletedBy == nil || *event.DeletedBy != control.UserActor(operatorID, "early@example.test", "") {
 		t.Fatalf("expected the deleter recorded as they were, got %#v (%v)", event.DeletedBy, err)
 	}
 }

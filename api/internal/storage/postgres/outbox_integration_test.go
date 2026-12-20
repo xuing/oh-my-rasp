@@ -68,7 +68,7 @@ func TestDrainEventOutboxIntegration(t *testing.T) {
 
 	// Ingest with no analytics wired, so the event lands in the outbox and stays
 	// unprojected (projected_at IS NULL): the data-loss scenario.
-	event, err := store.IngestEvent(ctx, control.SecurityEvent{
+	event, err := store.IngestEvent(asAgentOfApplication(t, db, defaultAppID), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: defaultAppID,
 		EnvironmentID: defaultEnvironmentID,

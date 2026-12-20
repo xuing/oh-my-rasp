@@ -57,10 +57,10 @@ func TestPostgresLogoutDeletesSessionFromDBAndValkeyCache(t *testing.T) {
 	}, time.Hour)
 
 	capturedDriver.queryHandler = func(query string, _ []driver.NamedValue) (driver.Rows, error) {
-		if strings.Contains(query, "SELECT user_id FROM sessions") {
+		if strings.Contains(query, "DELETE FROM sessions") {
 			return &sliceRows{
-				cols: []string{"user_id"},
-				rows: [][]driver.Value{{"usr_ops"}},
+				cols: []string{"id", "email", "name"},
+				rows: [][]driver.Value{{"usr_ops", "ops@example.test", "Ops"}},
 			}, nil
 		}
 		return &sliceRows{cols: []string{"ok"}}, nil
@@ -80,7 +80,7 @@ func TestPostgresLogoutDeletesSessionFromDBAndValkeyCache(t *testing.T) {
 
 	var sawDelete bool
 	for _, op := range capturedDriver.ops {
-		if strings.Contains(op.query, "delete from sessions where token_hash = $1 and user_id = $2") {
+		if strings.HasPrefix(op.query, "delete from sessions s using users u where s.token_hash = $1") {
 			sawDelete = true
 		}
 	}
@@ -132,9 +132,9 @@ func TestPostgresUserForTokenIsAuthoritativeOverStaleValkeyCache(t *testing.T) {
 
 		capturedDriver.queryHandler = func(string, []driver.NamedValue) (driver.Rows, error) {
 			return &sliceRows{
-				cols: []string{"id", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "last_login_at", "scope"},
+				cols: []string{"id", "revision", "email", "name", "password_hash", "roles", "created_at", "updated_at", "disabled_at", "last_login_at", "scope"},
 				rows: [][]driver.Value{{
-					"usr_ops", "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, nil, "null",
+					"usr_ops", int64(1), "ops@example.test", "Ops", "hash", `["viewer"]`, now, now, nil, nil, `"all"`,
 				}},
 			}, nil
 		}

@@ -46,7 +46,7 @@ func TestSpecErrorResponsesUseTheSharedComponents(t *testing.T) {
 	doc := loadSpec(t)
 	for name, response := range doc.Components.Responses {
 		media := response.Value.Content.Get("application/json")
-		if media == nil || media.Schema == nil || media.Schema.Ref != "#/components/schemas/Error" {
+		if media == nil || media.Schema == nil || !isErrorSchema(media.Schema) {
 			t.Errorf("shared response %s must carry the Error schema", name)
 		}
 	}
@@ -83,6 +83,17 @@ func TestSpecErrorResponsesUseTheSharedComponents(t *testing.T) {
 			}
 		}
 	}
+}
+
+// isErrorSchema reports whether the schema is Error, or Error with more
+// members (allOf whose first part is Error), as a stale edit's conflict is.
+func isErrorSchema(schema *openapi3.SchemaRef) bool {
+	const errorRef = "#/components/schemas/Error"
+	if schema.Ref == errorRef {
+		return true
+	}
+	parts := schema.Value.AllOf
+	return len(parts) > 0 && parts[0].Ref == errorRef
 }
 
 // parametersCanBeRefused reports whether a request can be refused with 400

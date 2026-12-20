@@ -11,7 +11,7 @@ import (
 )
 
 // openSeededActor is openSeededStore with the bootstrap administrator signed in.
-func openSeededActor(t *testing.T) (*Store, control.Actor) {
+func openSeededActor(t *testing.T) (*Store, storetest.Actor) {
 	t.Helper()
 	store, _ := openSeededStore(t)
 	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
@@ -19,14 +19,14 @@ func openSeededActor(t *testing.T) (*Store, control.Actor) {
 
 // openScratchStore is a store on a database of its own, whose only user is the
 // bootstrap administrator, signed in.
-func openScratchStore(t *testing.T) (*Store, control.Actor) {
+func openScratchStore(t *testing.T) (*Store, storetest.Actor) {
 	t.Helper()
 	return openScratchStoreWith(t, time.Now, integrationAdminPassword)
 }
 
 // openScratchStoreWith is openScratchStore with a clock and the bootstrap
 // administrator's password of the caller's choosing.
-func openScratchStoreWith(t *testing.T, now func() time.Time, adminPassword string) (*Store, control.Actor) {
+func openScratchStoreWith(t *testing.T, now func() time.Time, adminPassword string) (*Store, storetest.Actor) {
 	t.Helper()
 	store := must(NewStore(openScratchDB(t), now).WithBootstrapAdmin("admin@ohmyrasp.local", adminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(t.Context()); err != nil {
@@ -36,29 +36,27 @@ func openScratchStoreWith(t *testing.T, now func() time.Time, adminPassword stri
 }
 
 func TestPostgresUsers(t *testing.T) {
-	for name, check := range map[string]func(*testing.T, control.Store, control.Actor){
+	for name, check := range map[string]func(*testing.T, control.Store, storetest.Actor){
 		"emails are unique":                       storetest.UserEmailsAreUnique,
 		"input is validated":                      storetest.UserInputIsValidated,
-		"privilege changes need an admin":         storetest.UserPrivilegeChangesNeedAnAdministrator,
+		"changes need a live session":             storetest.UserChangesNeedALiveSession,
 		"callers protect their own account":       storetest.UserCallersProtectTheirOwnAccount,
 		"administrators cannot remove each other": storetest.AdministratorsCannotRemoveEachOther,
 		"deletion keeps the identity":             storetest.UserDeletionKeepsTheirIdentityInAudit,
 		"passwords change and revoke":             storetest.UserPasswordsChangeAndRevokeSessions,
 		"disabling ends sessions":                 storetest.UserDisablingEndsSessions,
-		"access is its own mode": func(t *testing.T, s control.Store, a control.Actor) {
-			app, err := s.CreateApplication(t.Context(), a.UserID, control.Application{Name: "Access " + control.NewID("app")})
+		"access is its own mode": func(t *testing.T, s control.Store, a storetest.Actor) {
+			app, err := s.CreateApplication(a.In(t.Context()), control.Application{Name: "Access " + control.NewID("app")})
 			if err != nil {
 				t.Fatal(err)
 			}
 			storetest.UserAccessIsItsOwnMode(t, s, a, app.ID)
 		},
-		"administrators are checked": func(t *testing.T, s control.Store, a control.Actor) {
+		"administrators are checked": func(t *testing.T, s control.Store, a storetest.Actor) {
 			storetest.UserAdministratorsAreChecked(t, s, a, newApplication(t, s, a))
 		},
-		"passwords are compared whole": storetest.UserPasswordsAreComparedWhole,
-		"deletion keeps authored records": func(t *testing.T, s control.Store, a control.Actor) {
-			storetest.UserDeletionKeepsAuthoredRecords(t, s, a, newApplication(t, s, a))
-		},
+		"passwords are compared whole":    storetest.UserPasswordsAreComparedWhole,
+		"deletion keeps authored records": storetest.UserDeletionKeepsAuthoredRecords,
 		"search matches name or email":    storetest.UserSearchMatchesNameOrEmail,
 		"results cannot change the store": storetest.UserResultsCannotChangeTheStore,
 	} {
@@ -69,9 +67,9 @@ func TestPostgresUsers(t *testing.T) {
 	}
 }
 
-func newApplication(t *testing.T, store control.Store, actor control.Actor) string {
+func newApplication(t *testing.T, store control.Store, actor storetest.Actor) string {
 	t.Helper()
-	app, err := store.CreateApplication(t.Context(), actor.UserID, control.Application{Name: "Scenario " + control.NewID("app")})
+	app, err := store.CreateApplication(actor.In(t.Context()), control.Application{Name: "Scenario " + control.NewID("app")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +98,7 @@ func TestPostgresSessionsExpireAtTheirExpiryTime(t *testing.T) {
 func TestPostgresRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, admin.UserID, control.Application{Name: "Legacy"})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Legacy"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,74 +111,52 @@ func TestPostgresRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.
 		t.Fatalf("the mode must be stored apart from the list: %v, %v", restricted, err)
 	}
 	list, err := store.ListUsers(ctx, control.UserQuery{Search: person.Email})
-	if err != nil || len(list) != 1 || list[0].AllowedApplicationIDs == nil || len(list[0].AllowedApplicationIDs) != 0 {
+	if err != nil || len(list) != 1 || list[0].Applications.IsAll() || len(list[0].Applications.IDs()) != 0 {
 		t.Fatalf("a restricted account without applications must list as none: %#v, %v", list, err)
 	}
 	name := "Still restricted"
-	renamed, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Name: &name})
-	if err != nil || renamed.AllowedApplicationIDs == nil {
-		t.Fatalf("an edit that does not name access must keep it: %#v, %v", renamed.AllowedApplicationIDs, err)
+	renamed, err := storetest.EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Name: &name})
+	if err != nil || renamed.Applications.IsAll() {
+		t.Fatalf("an edit that does not name access must keep it: %#v, %v", renamed.Applications, err)
 	}
 	if has, err := store.HasRestrictedOperators(ctx); err != nil || !has {
 		t.Fatalf("expected a restricted operator, got %v, %v", has, err)
 	}
 	// An application deleted later leaves the account restricted to nothing.
-	app2, err := store.CreateApplication(ctx, admin.UserID, control.Application{Name: "Doomed"})
+	app2, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Doomed"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.SelectedApplications(app2.ID))
-	if err := store.DeleteApplication(ctx, admin.UserID, app2.ID); err != nil {
+	if err := store.DeleteApplication(admin.In(ctx), app2.ID); err != nil {
 		t.Fatal(err)
 	}
-	if read, err := store.UserForToken(ctx, storetest.SignIn(t, store, other.Email, storetest.InitialPassword).SessionToken); err != nil || read.AllowedApplicationIDs == nil || len(read.AllowedApplicationIDs) != 0 {
-		t.Fatalf("deleting the last application must leave none, got %#v, %v", read.AllowedApplicationIDs, err)
-	}
-}
-
-// Every privilege-changing mutation queues on the organization row. The test
-// holds it FOR NO KEY UPDATE, which conflicts with the store's explicit lock
-// but not with the key-share lock an insert's foreign key takes, so a change
-// that lost its explicit lock does not wait.
-func TestPostgresPrivilegeChangesWaitForTheOrganizationLock(t *testing.T) {
-	for name, change := range userChanges {
-		t.Run(name, func(t *testing.T) {
-			store, admin := openScratchStore(t)
-			target := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
-			worker := newWorker(t, store)
-			first := beginLocked(t, store, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, store.organizationID)
-			request := pending(func() error { return change(worker.Store, admin, target) })
-			requireBlocked(t, store, "the change", first, worker, request)
-			if err := first.tx.Commit(); err != nil {
-				t.Fatal(err)
-			}
-			if err := requireFinished(t, "the change", request); err != nil {
-				t.Fatalf("the change must complete once the lock is free: %v", err)
-			}
-		})
+	if read, err := store.UserForToken(ctx, storetest.SignIn(t, store, other.Email, storetest.InitialPassword).SessionToken); err != nil || read.Applications.IsAll() || len(read.Applications.IDs()) != 0 {
+		t.Fatalf("deleting the last application must leave none, got %#v, %v", read.Applications, err)
 	}
 }
 
 // Two administrators who remove each other at the same moment never leave the
-// organization without one: the second request finds its session revoked. Both
-// requests are parked on the organization row, each proven to wait there on a
-// backend of its own, before it is released, so they really overlap.
+// installation without one: the second request finds its session revoked.
+// Both requests are parked behind the installation lock, each proven to wait
+// there on a backend of its own, before it is released, so they really
+// overlap.
 func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
 	store, bootstrap := openScratchStore(t)
 	ctx := t.Context()
 	viewer := []control.Role{control.RoleViewer}
 	yes := true
-	removals := map[string]func(store *Store, actor control.Actor, target string) error{
-		"demote": func(store *Store, actor control.Actor, target string) error {
-			_, err := store.UpdateUser(ctx, actor, target, control.UserPatch{Roles: &viewer})
+	removals := map[string]func(store *Store, actor storetest.Actor, target string) error{
+		"demote": func(store *Store, actor storetest.Actor, target string) error {
+			_, err := storetest.EditUser(actor.In(ctx), store, target, control.UserPatch{Roles: &viewer})
 			return err
 		},
-		"disable": func(store *Store, actor control.Actor, target string) error {
-			_, err := store.UpdateUser(ctx, actor, target, control.UserPatch{Disabled: &yes})
+		"disable": func(store *Store, actor storetest.Actor, target string) error {
+			_, err := storetest.EditUser(actor.In(ctx), store, target, control.UserPatch{Disabled: &yes})
 			return err
 		},
-		"delete": func(store *Store, actor control.Actor, target string) error {
-			return store.DeleteUser(ctx, actor, target)
+		"delete": func(store *Store, actor storetest.Actor, target string) error {
+			return store.DeleteUser(actor.In(ctx), target)
 		},
 	}
 	workerA, workerB := newWorker(t, store), newWorker(t, store)
@@ -191,12 +167,12 @@ func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
 			a := survivor
 			b := storetest.SignIn(t, store, other.Email, storetest.InitialPassword)
 
-			organization := beginLocked(t, store, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, store.organizationID)
-			removingB := pending(func() error { return remove(workerA.Store, a, b.UserID) })
-			requireBlocked(t, store, "the first removal", organization, workerA, removingB)
-			removingA := pending(func() error { return remove(workerB.Store, b, a.UserID) })
-			requireBlocked(t, store, "the second removal", organization, workerB, removingA)
-			if err := organization.tx.Commit(); err != nil {
+			gate := holdInstallation(t, store)
+			removingB := pending(func() error { return remove(workerA.Store, a, b.User.ID) })
+			requireBlocked(t, store, "the first removal", gate, workerA, removingB)
+			removingA := pending(func() error { return remove(workerB.Store, b, a.User.ID) })
+			requireBlocked(t, store, "the second removal", gate, workerB, removingA)
+			if err := gate.tx.Commit(); err != nil {
 				t.Fatal(err)
 			}
 			errA := requireFinished(t, "the first removal", removingB)
@@ -225,81 +201,6 @@ func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
 	}
 }
 
-// A change to the actor's own record that lands first revokes the request: the
-// session is re-validated under the organization lock.
-func TestPostgresRequestFromARevokedSessionChangesNothing(t *testing.T) {
-	store, admin := openScratchStore(t)
-	ctx := t.Context()
-	other := storetest.NewUser(t, store, admin, []control.Role{control.RoleAdmin}, storetest.AllApplications)
-	stale := storetest.SignIn(t, store, other.Email, storetest.InitialPassword)
-	target := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
-
-	worker := newWorker(t, store)
-	first := beginLocked(t, store, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, store.organizationID)
-	request := pending(func() error {
-		name := "Too late"
-		_, err := worker.UpdateUser(ctx, stale, target.ID, control.UserPatch{Name: &name})
-		return err
-	})
-	requireBlocked(t, store, "the request", first, worker, request)
-	// While the request waits, the administrator is demoted and signed out.
-	first.exec(t, `UPDATE users SET roles = '{viewer}' WHERE id = $1`, other.ID)
-	first.exec(t, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1`, other.ID)
-	if err := first.tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := requireFinished(t, "the request", request); !errors.Is(err, control.ErrUnauthorized) {
-		t.Fatalf("a request authenticated before the revocation must be refused, got %v", err)
-	}
-	if got, _ := store.ListUsers(ctx, control.UserQuery{Search: target.Email}); len(got) != 1 || got[0].Name != target.Name {
-		t.Fatalf("the refused request changed the user: %#v", got)
-	}
-}
-
-// The self password change takes the user row first and re-validates the
-// session and the current hash under it.
-func TestPostgresOwnPasswordChangeRechecksUnderTheUserLock(t *testing.T) {
-	store, admin := openScratchStore(t)
-	ctx := t.Context()
-	cases := map[string]struct {
-		interfere string
-		want      func(error) bool
-	}{
-		"session revoked":  {`UPDATE sessions SET revoked_at = now() WHERE user_id = $1`, func(err error) bool { return errors.Is(err, control.ErrUnauthorized) }},
-		"password changed": {`UPDATE users SET password_hash = '$2a$10$7EqJtq98hPqEX7fNZaFWoOhi5BUyIxPqCPOMVyYGrmNuLZ7mnjC.a' WHERE id = $1`, func(err error) bool { return errors.Is(err, control.ErrInvalid) }},
-		"user disabled":    {`UPDATE users SET disabled_at = now() WHERE id = $1`, func(err error) bool { return errors.Is(err, control.ErrUnauthorized) }},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			person := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
-			actor := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
-			var before string
-			if err := store.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1`, person.ID).Scan(&before); err != nil {
-				t.Fatal(err)
-			}
-			worker := newWorker(t, store)
-			first := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, person.ID)
-			change := pending(func() error {
-				return worker.ChangeOwnPassword(ctx, actor, storetest.InitialPassword, "brand-new-password")
-			})
-			requireBlocked(t, store, "the change", first, worker, change)
-			first.exec(t, tc.interfere, person.ID)
-			if err := first.tx.Commit(); err != nil {
-				t.Fatal(err)
-			}
-			if err := requireFinished(t, "the change", change); !tc.want(err) {
-				t.Fatalf("unexpected result %v", err)
-			}
-			var after string
-			if name != "password changed" {
-				if err := store.db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = $1`, person.ID).Scan(&after); err != nil || after != before {
-					t.Fatalf("the refused change must leave the hash alone (%v)", err)
-				}
-			}
-		})
-	}
-}
-
 // Revoking sessions evicts them from the session cache.
 func TestPostgresUserChangesEvictCachedSessions(t *testing.T) {
 	store, admin := openScratchStore(t)
@@ -314,13 +215,13 @@ func TestPostgresUserChangesEvictCachedSessions(t *testing.T) {
 		t.Fatal("expected the sign-in to cache the session")
 	}
 	name := "Renamed"
-	if _, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Name: &name}); err != nil {
+	if _, err := storetest.EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Name: &name}); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, _ := cache.GetSessionUser(ctx, hash); !found {
 		t.Fatal("a rename must keep the cached session")
 	}
-	if err := store.ResetUserPassword(ctx, admin, person.ID, "another-password"); err != nil {
+	if err := storetest.ResetPassword(admin.In(ctx), store, person.ID, "another-password"); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, _ := cache.GetSessionUser(ctx, hash); found {

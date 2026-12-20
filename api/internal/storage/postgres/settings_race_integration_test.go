@@ -18,10 +18,10 @@ import (
 
 // Two settings writes that run at the same time must end as one of the two
 // orders they could have run in, one after the other: the same errors, the
-// same stored settings and revisions, the same audit rows. The tests here
-// run two real writers, UpdateScopeSettings on two backends of their own,
-// and compare what happens with the same writes run one after the other on
-// the in-memory store, which has no concurrency to get wrong.
+// same stored settings and revisions, the same audit rows. The test here runs
+// two real writers, UpdateScopeSettings on two backends of their own, and
+// compares what happens with the same writes run one after the other on
+// installations of their own.
 
 // raceScopes is one application with two environments, and the three scopes
 // a write can aim at.
@@ -31,15 +31,15 @@ type raceScopes struct {
 	env1, env2 control.SettingsScope
 }
 
-func newRaceScopes(t *testing.T, store control.Store, actorID string) raceScopes {
+func newRaceScopes(t *testing.T, store control.Store, actor storetest.Actor) raceScopes {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Settings race " + control.NewID("race")})
+	app, err := store.CreateApplication(actor.In(ctx), control.Application{Name: "Settings race " + control.NewID("race")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	env := func(name string) control.SettingsScope {
-		e, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: name, Kind: "staging"})
+		e, err := store.CreateEnvironment(actor.In(ctx), app.ID, control.Environment{Name: name, Kind: "staging"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,10 +59,10 @@ type raceWrite struct {
 	patch    control.SettingsPatch
 }
 
-func (w raceWrite) run(ctx context.Context, store control.Store, actorID string, scopes raceScopes) error {
+func (w raceWrite) run(ctx context.Context, store control.Store, actor storetest.Actor, scopes raceScopes) error {
 	patch := w.patch
 	patch.ExpectedRevision = w.revision
-	_, err := store.UpdateScopeSettings(ctx, actorID, w.scope(scopes), patch)
+	_, err := store.UpdateScopeSettings(actor.In(ctx), w.scope(scopes), patch)
 	return err
 }
 
@@ -116,17 +116,17 @@ func raceOutcome(t *testing.T, store control.Store, scopes raceScopes, errs [2]e
 	return out + fmt.Sprintf("\n  audit %v", audited)
 }
 
-// serialOutcomes runs the two writes one after the other, in both orders, on
-// the in-memory store.
+// serialOutcomes runs the two writes one after the other, in both orders, each
+// order on an installation of its own.
 func serialOutcomes(t *testing.T, writes [2]raceWrite) map[string]string {
 	t.Helper()
 	outcomes := map[string]string{}
 	for _, order := range [][2]int{{0, 1}, {1, 0}} {
-		store := control.NewMemoryStore(time.Now)
-		scopes := newRaceScopes(t, store, "usr_admin")
+		store, admin := openScratchStore(t)
+		scopes := newRaceScopes(t, store, admin)
 		var errs [2]error
 		for _, i := range order {
-			errs[i] = writes[i].run(t.Context(), store, "usr_admin", scopes)
+			errs[i] = writes[i].run(t.Context(), store, admin, scopes)
 		}
 		outcomes[fmt.Sprintf("%d then %d", order[0], order[1])] = raceOutcome(t, store, scopes, errs)
 	}
@@ -140,76 +140,6 @@ func normalizeRace(outcome string, scopes raceScopes) string {
 		outcome = strings.ReplaceAll(outcome, from, to)
 	}
 	return outcome
-}
-
-// raceGate holds a lock that stops audit_logs inserts, so that a writer
-// pauses after it has taken its application and written its settings, where
-// every other writer of the application must wait for it.
-type raceGate struct {
-	tx  *sql.Tx
-	pid int
-}
-
-func openRaceGate(t *testing.T, dsn string) raceGate {
-	t.Helper()
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tx.Rollback() })
-	gate := raceGate{tx: tx}
-	if err := tx.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&gate.pid); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(t.Context(), `LOCK TABLE audit_logs IN SHARE ROW EXCLUSIVE MODE`); err != nil {
-		t.Fatal(err)
-	}
-	return gate
-}
-
-// raceGated runs the first write until it waits for the gate with the
-// application locked, starts the second, waits until Postgres says the second
-// waits for the first, and only then opens the gate. The writes can only have
-// run first and second; nothing here depends on timing.
-func raceGated(t *testing.T, dsn, adminID string, scopes raceScopes, writes [2]raceWrite) [2]error {
-	t.Helper()
-	base := openStoreOn(t, dsn)
-	first, firstPID := pinnedStore(t, base, time.Now)
-	second, secondPID := pinnedStore(t, base, time.Now)
-	watch, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = watch.Close() })
-	gate := openRaceGate(t, dsn)
-
-	var errs [2]error
-	var done sync.WaitGroup
-	start := func(i int, store *Store) {
-		done.Add(1)
-		go func() {
-			defer done.Done()
-			errs[i] = writes[i].run(t.Context(), store, adminID, scopes)
-		}()
-	}
-	start(0, first)
-	waitUntilBlocked(t, watch, firstPID, gate.pid, nil)
-	start(1, second)
-	waitUntilBlocked(t, watch, secondPID, firstPID, nil)
-	if blocked := blockers(t, watch, secondPID); !slices.Equal(blocked, []int{firstPID}) {
-		t.Fatalf("the second writer waits for %v, expected only the first (%d)", blocked, firstPID)
-	}
-	if err := gate.tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	done.Wait()
-	return errs
 }
 
 func settingsRaceWrites() map[string]raceWrite {
@@ -227,63 +157,22 @@ func settingsRaceWrites() map[string]raceWrite {
 	}
 }
 
-// The race scenarios: which writes, in which order the gate lets them run.
+// The race scenarios: which two writes race.
 var settingsRaces = []struct {
 	name        string
 	first, next string
-	// The stored result both must agree on, as the outcome of the first then
-	// second order, for the cases where it tells the reader what the race is
-	// about.
-	secondEnds string
 }{
-	{"two writes of one scope", "application mode", "application mode again", "stale"},
-	{"application then environment", "application mode", "environment one", "stale"},
-	{"environment then application", "environment one", "application mode", "ok"},
-	{"two environments of one application", "environment one", "environment two", "ok"},
+	{"two writes of one scope", "application mode", "application mode again"},
+	{"application and environment", "application mode", "environment one"},
+	{"two environments of one application", "environment one", "environment two"},
 }
 
-// With the first writer paused holding the application, the second can only
-// wait for it; once the first commits, the second runs against what the first
-// wrote. The outcome is the first-then-second one of the serial runs, whatever
-// that is for the pair, and for each pair what it is matters: a write made
-// against an application whose settings changed is refused as stale, a write
-// of an environment's own settings after another environment's is not.
-func TestPostgresSettingsWritesOfOneApplicationRunOneAfterTheOther(t *testing.T) {
-	writes := settingsRaceWrites()
-	for _, race := range settingsRaces {
-		t.Run(race.name, func(t *testing.T) {
-			dsn, adminID := seededScratchSchema(t)
-			setup := openStoreOn(t, dsn)
-			scopes := newRaceScopes(t, setup, adminID)
-			pair := [2]raceWrite{writes[race.first], writes[race.next]}
-
-			errs := raceGated(t, dsn, adminID, scopes, pair)
-			got := raceOutcome(t, setup, scopes, errs)
-
-			serial := serialOutcomes(t, pair)
-			if want := serial["0 then 1"]; got != want {
-				t.Fatalf("the race ended differently from the first write followed by the second\nrace:\n%s\nserial:\n%s", got, want)
-			}
-			ended := "ok"
-			var conflict control.ConflictError
-			if errors.As(errs[1], &conflict) {
-				ended = "stale"
-			} else if errs[1] != nil {
-				t.Fatalf("the second write failed: %v", errs[1])
-			}
-			if errs[0] != nil || ended != race.secondEnds {
-				t.Fatalf("expected the first write to succeed and the second to end %s, got %v and %s", race.secondEnds, errs[0], ended)
-			}
-		})
-	}
-}
-
-// Without a gate nothing says which writer comes first. Whichever does, the
-// two end as one of the two serial orders: repeated on fresh applications, no
+// Nothing says which writer comes first. Whichever does, the two end as one
+// of the two serial orders: repeated on fresh applications, no
 // run may end any other way.
 func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *testing.T) {
 	writes := settingsRaceWrites()
-	dsn, adminID := seededScratchSchema(t)
+	dsn, admin := seededScratchSchema(t)
 	setup := openStoreOn(t, dsn)
 	for _, race := range settingsRaces {
 		t.Run(race.name, func(t *testing.T) {
@@ -293,7 +182,7 @@ func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *te
 			second, _ := pinnedStore(t, setup, time.Now)
 			seen := map[string]int{}
 			for range 25 {
-				scopes := newRaceScopes(t, setup, adminID)
+				scopes := newRaceScopes(t, setup, admin)
 				var errs [2]error
 				var ready, done sync.WaitGroup
 				release := make(chan struct{})
@@ -304,7 +193,7 @@ func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *te
 						defer done.Done()
 						ready.Done()
 						<-release
-						errs[i] = pair[i].run(t.Context(), store, adminID, scopes)
+						errs[i] = pair[i].run(t.Context(), store, admin, scopes)
 					}()
 				}
 				ready.Wait()

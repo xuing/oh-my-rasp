@@ -108,6 +108,9 @@ type ConflictError struct {
 	Field        string
 	Message      string
 	FieldMessage string
+	// Current is the resource as it is now, for a conflict the caller
+	// resolves by looking at it (a stale revision). The API answers with it.
+	Current any
 }
 
 func (e ConflictError) Error() string { return e.Message }

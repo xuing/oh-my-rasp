@@ -14,11 +14,24 @@ func set(value string) control.SettingChange { return control.SettingChange{Set:
 
 var unset = control.SettingChange{Clear: true}
 
+// systemSettingsNow reads the settings as a change of them is prepared: at
+// their revision.
+func systemSettingsNow(t *testing.T, store control.Store) control.SystemSettings {
+	t.Helper()
+	settings, err := store.GetSystemSettings(t.Context())
+	if err != nil {
+		t.Fatalf("read system settings: %v", err)
+	}
+	return settings
+}
+
 // SystemSettingsChangeOnlyWhatTheyName checks that a change touches the
 // members it names and no other, that clearing is explicit, that a change
-// which alters nothing is not recorded, and that every change which does is
-// audited with what it changed. store must hold no system setting yet.
-func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adminID string) {
+// which alters nothing is not recorded and advances no revision, that every
+// change which does is audited with what it changed and advances the revision
+// by one, and that a change prepared against an earlier revision is refused
+// with the settings as they are. store must hold no system setting yet.
+func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	read := func() control.SystemSettings {
@@ -29,12 +42,13 @@ func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adm
 		}
 		return settings
 	}
-	if got := read(); got.PublicURL != "" || got.AgentMinimumVersion != "" || got.UpdatedBy != nil || !got.UpdatedAt.IsZero() {
+	if got := read(); got.PublicURL != "" || got.AgentMinimumVersion != "" || got.UpdatedBy != nil || !got.UpdatedAt.IsZero() || got.Revision != 1 {
 		t.Fatalf("expected nothing set, got %+v", got)
 	}
 	update := func(change control.SystemSettingsChange) control.SystemSettings {
 		t.Helper()
-		settings, err := store.UpdateSystemSettings(ctx, adminID, change)
+		change.ExpectedRevision = read().Revision
+		settings, err := store.UpdateSystemSettings(admin.In(ctx), change)
 		if err != nil {
 			t.Fatalf("update %+v: %v", change, err)
 		}
@@ -45,17 +59,22 @@ func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adm
 	}
 
 	got := update(control.SystemSettingsChange{PublicURL: set("https://rasp.example.test/api")})
-	if got.PublicURL != "https://rasp.example.test/api" || got.AgentMinimumVersion != "" {
+	if got.PublicURL != "https://rasp.example.test/api" || got.AgentMinimumVersion != "" || got.Revision != 2 {
 		t.Fatalf("expected the URL only, got %+v", got)
 	}
-	if by := got.UpdatedBy; by == nil || by.Kind != control.ActorUser || by.ID != adminID || by.Email == "" || got.UpdatedAt.IsZero() {
+	if by := got.UpdatedBy; by == nil || by.Kind != control.ActorUser || by.ID != admin.User.ID || by.Email == "" || got.UpdatedAt.IsZero() {
 		t.Fatalf("expected the change recorded under the administrator, got %+v", got)
 	}
 	got = update(control.SystemSettingsChange{AgentMinimumVersion: set("2.0.0-rc.1+build.5")})
-	if got.PublicURL != "https://rasp.example.test/api" || got.AgentMinimumVersion != "2.0.0-rc.1+build.5" {
+	if got.PublicURL != "https://rasp.example.test/api" || got.AgentMinimumVersion != "2.0.0-rc.1+build.5" || got.Revision != 3 {
 		t.Fatalf("expected the second change to leave the URL, got %+v", got)
 	}
 	stamp := got.UpdatedAt
+	var stale control.ConflictError
+	if _, err := store.UpdateSystemSettings(admin.In(ctx), control.SystemSettingsChange{ExpectedRevision: 2, PublicURL: unset}); !errors.As(err, &stale) ||
+		stale.Field != "/expected_revision" || stale.Current.(control.SystemSettings).Revision != 3 {
+		t.Fatalf("expected a change prepared at revision 1 to be refused with the settings at revision 2, got %v", err)
+	}
 
 	// A change that alters nothing writes nothing: no new time, no entry.
 	entries := func() []control.AuditLog {
@@ -72,7 +91,7 @@ func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adm
 		{PublicURL: set("https://rasp.example.test/api")},
 		{AgentMinimumVersion: set("2.0.0-rc.1+build.5"), PublicURL: set("https://rasp.example.test/api")},
 	} {
-		if got := update(change); !got.UpdatedAt.Equal(stamp) {
+		if got := update(change); !got.UpdatedAt.Equal(stamp) || got.Revision != 3 {
 			t.Fatalf("expected %+v to change nothing, got %+v", change, got)
 		}
 	}
@@ -101,7 +120,7 @@ func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adm
 	}
 	last := logged[0]
 	url, _ := last.Details["public_url"].(map[string]any)
-	if last.Actor.ID != adminID || url["from"] != "http://localhost:8080" || url["to"] != nil || len(last.Details) != 1 {
+	if last.Actor.ID != admin.User.ID || url["from"] != "http://localhost:8080" || url["to"] != nil || len(last.Details) != 1 {
 		t.Fatalf("expected the entry to say the URL went from the old value to unset, got %+v", last)
 	}
 }
@@ -109,7 +128,7 @@ func SystemSettingsChangeOnlyWhatTheyName(t *testing.T, store control.Store, adm
 // SystemSettingsRefuseInvalidValues checks that a change with any invalid
 // member is refused as a whole, naming each invalid member's pointer and
 // reason, and that settings which pass are stored exactly as given.
-func SystemSettingsRefuseInvalidValues(t *testing.T, store control.Store, adminID string) {
+func SystemSettingsRefuseInvalidValues(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	type problem struct{ path, code string }
@@ -144,7 +163,8 @@ func SystemSettingsRefuseInvalidValues(t *testing.T, store control.Store, adminI
 		"a valid member beside an invalid one": {control.SystemSettingsChange{PublicURL: set("https://fine.example.test"), AgentMinimumVersion: set("x")},
 			[]problem{{"/agent_minimum_version", control.FieldInvalidFormat}}},
 	} {
-		_, err := store.UpdateSystemSettings(ctx, adminID, tc.change)
+		tc.change.ExpectedRevision = systemSettingsNow(t, store).Revision
+		_, err := store.UpdateSystemSettings(admin.In(ctx), tc.change)
 		var invalid control.ValidationError
 		if !errors.As(err, &invalid) || !errors.Is(err, control.ErrInvalid) {
 			t.Errorf("%s: expected a validation error, got %v", name, err)
@@ -162,13 +182,13 @@ func SystemSettingsRefuseInvalidValues(t *testing.T, store control.Store, adminI
 		t.Fatalf("expected refused changes to leave nothing set, got %+v (%v)", got, err)
 	}
 	for _, url := range []string{"https://rasp.example.test", "http://10.0.0.1:8080/base/path", "https://[::1]:8443", "HTTPS://Rasp.Example.test:443/x", "https://rasp.example.test/caf%C3%A9", "http://xn--mnchen-3ya.example.test"} {
-		got, err := store.UpdateSystemSettings(ctx, adminID, control.SystemSettingsChange{PublicURL: set(url)})
+		got, err := store.UpdateSystemSettings(admin.In(ctx), control.SystemSettingsChange{ExpectedRevision: systemSettingsNow(t, store).Revision, PublicURL: set(url)})
 		if err != nil || got.PublicURL != url {
 			t.Errorf("expected %q to be stored as given, got %q (%v)", url, got.PublicURL, err)
 		}
 	}
 	for _, version := range []string{"0.0.0", "1.4.0", "10.20.30", "1.0.0-alpha.1", "2.0.0-rc.1+build.5", "1.0.0+20130313144700"} {
-		got, err := store.UpdateSystemSettings(ctx, adminID, control.SystemSettingsChange{AgentMinimumVersion: set(version)})
+		got, err := store.UpdateSystemSettings(admin.In(ctx), control.SystemSettingsChange{ExpectedRevision: systemSettingsNow(t, store).Revision, AgentMinimumVersion: set(version)})
 		if err != nil || got.AgentMinimumVersion != version {
 			t.Errorf("expected %q to be stored as given, got %q (%v)", version, got.AgentMinimumVersion, err)
 		}
@@ -180,18 +200,19 @@ func ptr[T any](value T) *T { return &value }
 // SystemSettingsRecordWhoChangedThem checks that the settings name the user
 // who last changed them as they were then, which neither a rename nor the
 // user's deletion changes. deleteUser removes the user from the store.
-func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin control.Actor, deleteUser func(t *testing.T, userID string)) {
+func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin Actor, deleteUser func(t *testing.T, userID string)) {
 	t.Helper()
 	ctx := t.Context()
-	engineer, err := store.CreateUser(ctx, admin, control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
+	engineer, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.UpdateSystemSettings(ctx, engineer.ID, control.SystemSettingsChange{PublicURL: set("https://ada.example.test")}); err != nil {
+	change := control.SystemSettingsChange{ExpectedRevision: systemSettingsNow(t, store).Revision, PublicURL: set("https://ada.example.test")}
+	if _, err := store.UpdateSystemSettings(SignIn(t, store, engineer.Email, "settings-password-1").In(ctx), change); err != nil {
 		t.Fatal(err)
 	}
 	want := control.RecordedActor{Kind: control.ActorUser, ID: engineer.ID, Email: engineer.Email, Name: "Ada"}
-	if _, err := store.UpdateUser(ctx, admin, engineer.ID, control.UserPatch{Name: new("Grace")}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, engineer.ID, control.UserPatch{Name: new("Grace")}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	deleteUser(t, engineer.ID)
@@ -202,47 +223,28 @@ func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin
 }
 
 // SystemSettingsNameOneActorPerChange checks that a change names its actor
-// once: the answer, a later read and the audit entry say the same, for a
-// person, for a person whose account is gone, and for the system, which has no
-// id (an empty actor is the system in every store, alike in the row and in
-// the log).
-func SystemSettingsNameOneActorPerChange(t *testing.T, store control.Store, admin control.Actor, deleteUser func(t *testing.T, userID string)) {
+// once: the answer, a later read and the audit entry say the same.
+func SystemSettingsNameOneActorPerChange(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	ada, err := store.CreateUser(ctx, admin, control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
+	ada, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name    string
-		actorID string
-		want    control.RecordedActor
-		before  func()
-	}{
-		{"a person", ada.ID, control.RecordedActor{Kind: control.ActorUser, ID: ada.ID, Email: ada.Email, Name: "Ada"}, func() {}},
-		{"the system", "", control.RecordedActor{Kind: control.ActorSystem}, func() {}},
-		{"a deleted account", ada.ID, control.RecordedActor{Kind: control.ActorUser, ID: ada.ID}, func() { deleteUser(t, ada.ID) }},
-		{"an unknown account", "usr_nobody", control.RecordedActor{Kind: control.ActorUser, ID: "usr_nobody"}, func() {}},
-	} {
-		name := tc.name
-		tc.before()
-		url := "https://" + strings.ReplaceAll(name, " ", "-") + ".example.test"
-		answered, err := store.UpdateSystemSettings(ctx, tc.actorID, control.SystemSettingsChange{PublicURL: set(url)})
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		read, err := store.GetSystemSettings(ctx)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		page, err := store.ListAuditLogs(ctx, control.AuditFilter{Action: "system_settings.update", Resource: "system-settings"}, nil, 1)
-		if err != nil || len(page.Items) != 1 {
-			t.Fatalf("%s: expected the change's audit entry, got %v (%v)", name, page.Items, err)
-		}
-		for who, got := range map[string]*control.RecordedActor{"the answer": answered.UpdatedBy, "a read": read.UpdatedBy, "the audit entry": &page.Items[0].Actor} {
-			if got == nil || *got != tc.want {
-				t.Errorf("%s: expected %s to name %+v, got %+v", name, who, tc.want, got)
-			}
+	change := control.SystemSettingsChange{ExpectedRevision: systemSettingsNow(t, store).Revision, PublicURL: set("https://ada.example.test")}
+	answered, err := store.UpdateSystemSettings(SignIn(t, store, ada.Email, "settings-password-1").In(ctx), change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := systemSettingsNow(t, store)
+	page, err := store.ListAuditLogs(ctx, control.AuditFilter{Action: "system_settings.update", Resource: "system-settings"}, nil, 1)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("expected the change's audit entry, got %v (%v)", page.Items, err)
+	}
+	want := control.RecordedActor{Kind: control.ActorUser, ID: ada.ID, Email: ada.Email, Name: "Ada"}
+	for who, got := range map[string]*control.RecordedActor{"the answer": answered.UpdatedBy, "a read": read.UpdatedBy, "the audit entry": &page.Items[0].Actor} {
+		if got == nil || *got != want {
+			t.Errorf("expected %s to name %+v, got %+v", who, want, got)
 		}
 	}
 }

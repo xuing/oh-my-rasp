@@ -41,7 +41,7 @@ func AlertDispatchRefusesWhatCancellationTook(t *testing.T, h AlertHarness) {
 	if err := store.BeginAlertDispatch(ctx, "worker-a", firstID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
 		t.Fatalf("a send cannot begin twice, got %v", err)
 	}
-	if err := store.DeleteAlertRule(ctx, h.Actor, second.ID); err != nil {
+	if err := store.DeleteAlertRule(h.Admin.In(ctx), second.ID); err != nil {
 		t.Fatalf("delete the second rule while the first is being sent: %v", err)
 	}
 	if err := store.BeginAlertDispatch(ctx, "worker-a", secondID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
@@ -300,7 +300,7 @@ func AlertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h AlertHarness) 
 				w.WriteHeader(answer)
 			}))
 			defer webhook.Close()
-			rule, err := h.Store.CreateAlertRule(ctx, h.Actor, control.AlertRule{
+			rule, err := h.Store.CreateAlertRule(h.Admin.In(ctx), control.AlertRule{
 				ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL,
 			})
 			if err != nil {
@@ -417,7 +417,7 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 	defer second.Close()
 	rules := map[string]control.AlertRule{}
 	for name, server := range map[string]*httptest.Server{"first": first, "second": second} {
-		rule, err := h.Store.CreateAlertRule(ctx, h.Actor, control.AlertRule{
+		rule, err := h.Store.CreateAlertRule(h.Admin.In(ctx), control.AlertRule{
 			ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Condition: "hook == " + name, Target: server.URL,
 		})
 		if err != nil {
@@ -447,7 +447,7 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 		<-done
 		t.Fatal("the worker never reached the first webhook")
 	}
-	deleted := h.Store.DeleteAlertRule(ctx, h.Actor, rules["second"].ID)
+	deleted := h.Store.DeleteAlertRule(h.Admin.In(ctx), rules["second"].ID)
 	close(release)
 	result := <-done
 	if deleted != nil {

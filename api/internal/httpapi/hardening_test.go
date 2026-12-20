@@ -178,10 +178,10 @@ func TestMetricsRenderCachedServesWithinTTL(t *testing.T) {
 	clock := func() time.Time { return current }
 	store := testStore(t, clock)
 	recorder := newMetricsRecorder()
-	ctx := context.Background()
+	ctx := scraperContext()
 
 	first := recorder.renderCached(ctx, store, clock, 10*time.Second)
-	if _, err := store.CreateApplication(ctx, "usr_admin", control.Application{Name: "Cache Mutator"}); err != nil {
+	if _, err := store.CreateApplication(seededAdmin(t, store).In(ctx), control.Application{Name: "Cache Mutator"}); err != nil {
 		t.Fatalf("mutate store: %v", err)
 	}
 	if second := recorder.renderCached(ctx, store, clock, 10*time.Second); second != first {

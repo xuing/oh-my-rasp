@@ -1,9 +1,7 @@
 package control
 
 import (
-	"context"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -12,15 +10,6 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
-
-// Actor is the signed-in user behind a request that changes users, with the
-// session token the request presented. Stores re-check both under the
-// organization lock, so a session or role revoked after the request was
-// authenticated cannot still change anything.
-type Actor struct {
-	UserID       string
-	SessionToken string
-}
 
 // Access modes of a user: every application, or only the listed ones.
 const (
@@ -46,10 +35,12 @@ type NewUser struct {
 
 // UserPatch changes the members that are set. Normalize validates it.
 type UserPatch struct {
-	Name     *string
-	Roles    *[]Role
-	Disabled *bool
-	Access   *UserAccess
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision int64
+	Name             *string
+	Roles            *[]Role
+	Disabled         *bool
+	Access           *UserAccess
 }
 
 const (
@@ -186,16 +177,16 @@ func normalizeUserAccess(access UserAccess, administrator bool) (UserAccess, []F
 	return access, nil
 }
 
-// Scope is the application list the API enforces: nil is every application.
+// Scope is the access as the scope the API enforces.
 func (a UserAccess) Scope() tenancy.Scope {
 	if a.Mode != AccessSelected {
-		return nil
+		return tenancy.All()
 	}
-	return append(tenancy.Scope{}, a.ApplicationIDs...)
+	return tenancy.Only(a.ApplicationIDs...)
 }
 
 // UnknownApplications is the field error for application ids that do not name
-// a visible application of the organization.
+// a visible application of the installation.
 func UnknownApplications() ValidationError {
 	return InvalidField("/access/application_ids", FieldNotFound, "must name existing applications")
 }
@@ -228,22 +219,6 @@ func NormalizeUserQuery(input UserQuery) (UserQuery, error) {
 	return input, nil
 }
 
-func userMatchesQuery(user User, query UserQuery) bool {
-	if query.Search != "" && !strings.Contains(strings.ToLower(user.Email), query.Search) && !strings.Contains(strings.ToLower(user.Name), query.Search) {
-		return false
-	}
-	if query.Role != "" && !slices.Contains(user.Roles, Role(query.Role)) {
-		return false
-	}
-	if query.Status == "active" && user.DisabledAt != nil {
-		return false
-	}
-	if query.Status == "disabled" && user.DisabledAt == nil {
-		return false
-	}
-	return true
-}
-
 func validHumanRole(role Role) bool {
 	return role == RoleAdmin || role == RoleSecurityEngineer || role == RoleViewer
 }
@@ -269,7 +244,6 @@ func IsActiveAdmin(user User) bool {
 func ApplyUserPatch(current User, patch UserPatch, actorID string, now time.Time) (User, error) {
 	updated := current
 	updated.Roles = slices.Clone(current.Roles)
-	updated.AllowedApplicationIDs = slices.Clone(current.AllowedApplicationIDs)
 	if patch.Name != nil {
 		updated.Name = *patch.Name
 	}
@@ -295,20 +269,20 @@ func ApplyUserPatch(current User, patch UserPatch, actorID string, now time.Time
 		if self && patch.Access.Mode == AccessSelected {
 			return User{}, refusedUserChange("/access", "cannot be restricted on your own account", "You cannot restrict your own account.")
 		}
-		updated.AllowedApplicationIDs = patch.Access.Scope()
+		updated.Applications = patch.Access.Scope()
 	}
 	if slices.Contains(updated.Roles, RoleAdmin) {
-		updated.AllowedApplicationIDs = nil
+		updated.Applications = tenancy.All()
 	}
 	updated.UpdatedAt = now
 	return updated, nil
 }
 
 // LastAdminRefusal is the conflict for a change that would leave the
-// organization without an active administrator; field names the member that
+// installation without an active administrator; field names the member that
 // causes it.
 func LastAdminRefusal(field string) ConflictError {
-	return refusedUserChange(field, "would leave the organization without an active administrator", "The organization needs at least one active administrator.")
+	return refusedUserChange(field, "would leave the installation without an active administrator", "The installation needs at least one active administrator.")
 }
 
 func refusedUserChange(field string, fieldMessage string, message string) ConflictError {
@@ -332,237 +306,4 @@ func CurrentPasswordMatches(hash string, presented string) bool {
 // is a validation error, never a 401: the session itself is fine.
 func WrongCurrentPassword() ValidationError {
 	return InvalidField("/current_password", FieldIncorrect, "is incorrect")
-}
-
-func (s *MemoryStore) ListUsers(_ context.Context, query UserQuery) ([]User, error) {
-	query, err := NormalizeUserQuery(query)
-	if err != nil {
-		return nil, err
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	users := make([]User, 0, len(s.users))
-	for _, user := range s.users {
-		if userMatchesQuery(user, query) {
-			users = append(users, publicUser(user))
-		}
-	}
-	sort.Slice(users, func(i, j int) bool { return users[i].Email < users[j].Email })
-	return users, nil
-}
-
-// requireAdminActor is the memory store's counterpart of the checks Postgres
-// makes under the organization lock: the presented session is live and the
-// actor, as they are now, is an enabled administrator. The caller holds s.mu.
-func (s *MemoryStore) requireAdminActor(actor Actor) error {
-	if err := s.requireSession(actor); err != nil {
-		return err
-	}
-	if !slices.Contains(s.users[actor.UserID].Roles, RoleAdmin) {
-		return ErrForbidden
-	}
-	return nil
-}
-
-func (s *MemoryStore) requireSession(actor Actor) error {
-	session, ok := s.sessions[actor.SessionToken]
-	if !ok || session.UserID != actor.UserID || !s.now().Before(session.ExpiresAt) {
-		return ErrUnauthorized
-	}
-	if user, ok := s.users[actor.UserID]; !ok || user.DisabledAt != nil {
-		return ErrUnauthorized
-	}
-	return nil
-}
-
-func (s *MemoryStore) CreateUser(_ context.Context, actor Actor, input NewUser) (User, error) {
-	input, err := input.Normalize()
-	if err != nil {
-		return User{}, err
-	}
-	passwordHash, err := hashMemoryPassword(input.Password)
-	if err != nil {
-		return User{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.requireAdminActor(actor); err != nil {
-		return User{}, err
-	}
-	if err := s.validateScopes(input.Access); err != nil {
-		return User{}, err
-	}
-	for _, existing := range s.users {
-		if existing.Email == input.Email {
-			return User{}, ErrUserEmailTaken
-		}
-	}
-	now := s.now()
-	user := User{
-		ID:                    newID("usr"),
-		Email:                 input.Email,
-		Name:                  input.Name,
-		PasswordHash:          passwordHash,
-		Roles:                 input.Roles,
-		AllowedApplicationIDs: input.Access.Scope(),
-		CreatedAt:             now,
-		UpdatedAt:             now,
-	}
-	s.users[user.ID] = user
-	s.audit(actor.UserID, "user.create", user.ID, map[string]any{"email": user.Email, "roles": RoleStrings(user.Roles)})
-	return publicUser(user), nil
-}
-
-func (s *MemoryStore) UpdateUser(_ context.Context, actor Actor, userID string, patch UserPatch) (User, error) {
-	patch, err := patch.Normalize()
-	if err != nil {
-		return User{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.requireAdminActor(actor); err != nil {
-		return User{}, err
-	}
-	if patch.Access != nil {
-		if err := s.validateScopes(*patch.Access); err != nil {
-			return User{}, err
-		}
-	}
-	current, ok := s.users[userID]
-	if !ok {
-		return User{}, ErrNotFound
-	}
-	updated, err := ApplyUserPatch(current, patch, actor.UserID, s.now())
-	if err != nil {
-		return User{}, err
-	}
-	if IsActiveAdmin(current) && !IsActiveAdmin(updated) && !s.hasOtherActiveAdmin(userID) {
-		field := "/roles"
-		if updated.DisabledAt != nil {
-			field = "/disabled"
-		}
-		return User{}, LastAdminRefusal(field)
-	}
-	s.users[userID] = updated
-	if updated.DisabledAt != nil && current.DisabledAt == nil || !RolesEqual(current.Roles, updated.Roles) {
-		s.revokeSessions(userID, "")
-	}
-	s.audit(actor.UserID, "user.update", userID, map[string]any{"email": updated.Email, "roles": RoleStrings(updated.Roles), "disabled": updated.DisabledAt != nil})
-	return publicUser(updated), nil
-}
-
-func (s *MemoryStore) DeleteUser(_ context.Context, actor Actor, userID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.requireAdminActor(actor); err != nil {
-		return err
-	}
-	if userID == actor.UserID {
-		return ErrDeleteSelf
-	}
-	user, ok := s.users[userID]
-	if !ok {
-		return ErrNotFound
-	}
-	if IsActiveAdmin(user) && !s.hasOtherActiveAdmin(userID) {
-		return LastAdminRefusal("")
-	}
-	s.audit(actor.UserID, "user.delete", userID, map[string]any{"email": user.Email, "name": user.Name, "roles": RoleStrings(user.Roles)})
-	s.revokeSessions(userID, "")
-	delete(s.users, userID)
-	return nil
-}
-
-func (s *MemoryStore) ResetUserPassword(_ context.Context, actor Actor, userID string, password string) error {
-	if fields := ValidatePassword("/password", password); len(fields) > 0 {
-		return ValidationError{Fields: fields}
-	}
-	passwordHash, err := hashMemoryPassword(password)
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.requireAdminActor(actor); err != nil {
-		return err
-	}
-	if userID == actor.UserID {
-		return ErrResetSelf
-	}
-	user, ok := s.users[userID]
-	if !ok {
-		return ErrNotFound
-	}
-	user.PasswordHash = passwordHash
-	user.UpdatedAt = s.now()
-	s.users[userID] = user
-	s.revokeSessions(userID, "")
-	s.audit(actor.UserID, "user.password_reset", userID, map[string]any{"email": user.Email})
-	return nil
-}
-
-func (s *MemoryStore) ChangeOwnPassword(_ context.Context, actor Actor, currentPassword string, newPassword string) error {
-	if fields := ValidatePassword("/new_password", newPassword); len(fields) > 0 {
-		return ValidationError{Fields: fields}
-	}
-	s.mu.RLock()
-	err := s.requireSession(actor)
-	verified := s.users[actor.UserID]
-	s.mu.RUnlock()
-	if err != nil {
-		return err
-	}
-	// The hash is compared outside the lock, then confirmed unchanged under it,
-	// the way Postgres does.
-	if !CurrentPasswordMatches(verified.PasswordHash, currentPassword) {
-		return WrongCurrentPassword()
-	}
-	passwordHash, err := hashMemoryPassword(newPassword)
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.requireSession(actor); err != nil {
-		return err
-	}
-	user := s.users[actor.UserID]
-	if user.PasswordHash != verified.PasswordHash {
-		return WrongCurrentPassword()
-	}
-	user.PasswordHash = passwordHash
-	user.UpdatedAt = s.now()
-	s.users[actor.UserID] = user
-	s.revokeSessions(actor.UserID, actor.SessionToken)
-	s.audit(actor.UserID, "user.password_change", actor.UserID, map[string]any{"email": user.Email})
-	return nil
-}
-
-// revokeSessions ends the user's sessions except keep, which may be empty.
-func (s *MemoryStore) revokeSessions(userID string, keep string) {
-	for token, session := range s.sessions {
-		if session.UserID == userID && token != keep {
-			delete(s.sessions, token)
-		}
-	}
-}
-
-func (s *MemoryStore) hasOtherActiveAdmin(userID string) bool {
-	for id, user := range s.users {
-		if id != userID && IsActiveAdmin(user) {
-			return true
-		}
-	}
-	return false
-}
-
-// validateScopes refuses ids that name no application, whatever the mode:
-// an administrator's access is all, but what they sent must still exist.
-func (s *MemoryStore) validateScopes(access UserAccess) error {
-	for _, id := range access.ApplicationIDs {
-		if _, ok := s.applications[id]; !ok {
-			return UnknownApplications()
-		}
-	}
-	return nil
 }

@@ -16,34 +16,31 @@ const (
 	RoleAdmin            Role = "admin"
 	RoleSecurityEngineer Role = "security_engineer"
 	RoleViewer           Role = "viewer"
-	RoleAgent            Role = "agent"
 )
 
-type Organization struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
 type User struct {
-	AllowedApplicationIDs tenancy.Scope `json:"allowed_application_ids,omitempty"`
-	ID                    string        `json:"id"`
-	Email                 string        `json:"email"`
-	Name                  string        `json:"name"`
-	PasswordHash          string        `json:"-"`
-	Roles                 []Role        `json:"roles"`
-	CreatedAt             time.Time     `json:"created_at"`
-	UpdatedAt             time.Time     `json:"updated_at"`
-	DisabledAt            *time.Time    `json:"disabled_at,omitempty"`
-	LastLoginAt           *time.Time    `json:"last_login_at,omitempty"`
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision     int64         `json:"revision"`
+	Applications tenancy.Scope `json:"applications"`
+	ID           string        `json:"id"`
+	Email        string        `json:"email"`
+	Name         string        `json:"name"`
+	PasswordHash string        `json:"-"`
+	Roles        []Role        `json:"roles"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+	DisabledAt   *time.Time    `json:"disabled_at,omitempty"`
+	LastLoginAt  *time.Time    `json:"last_login_at,omitempty"`
 }
 
-// EntitlementScope is the set of applications the user may see; nil is every
-// application. Administrators always see every application.
+// EntitlementScope is the set of applications the user may see.
+// Administrators always see every application.
 func (u User) EntitlementScope() tenancy.Scope {
 	if slices.Contains(u.Roles, RoleAdmin) {
-		return nil
+		return tenancy.All()
 	}
-	return u.AllowedApplicationIDs
+	return u.Applications
 }
 
 // EventManagerRoles are the roles that may move events to the recycle bin,
@@ -71,6 +68,9 @@ type Session struct {
 // counts. Secret holds the plaintext only in the answer to the request that
 // minted it; the memory store also keeps it, to authenticate agents.
 type Application struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision      int64         `json:"revision"`
 	ID            string        `json:"id"`
 	Name          string        `json:"name"`
 	Description   string        `json:"description"`
@@ -83,6 +83,9 @@ type Application struct {
 }
 
 type Environment struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision      int64     `json:"revision"`
 	ID            string    `json:"id"`
 	ApplicationID string    `json:"application_id"`
 	Name          string    `json:"name"`
@@ -147,6 +150,9 @@ func (s *AgentRuntimeState) Clone() *AgentRuntimeState {
 // Agent is an agent as stored. Status is what the daemon last reported;
 // Effective is what its assignments make it run, nil for nothing.
 type Agent struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision      int64              `json:"revision"`
 	ID            string             `json:"id"`
 	ApplicationID string             `json:"application_id"`
 	EnvironmentID string             `json:"environment_id"`
@@ -209,9 +215,9 @@ type SecurityEvent struct {
 	// the ingest edge sets it, which keeps it apart from attributes, which a
 	// producer controls; empty on events stored before it was kept, which
 	// read as their Severity.
-	ReportedSeverity string        `json:"-"`
-	DeletedAt        *time.Time    `json:"deleted_at,omitempty"`
-	DeletedBy        *EventDeleter `json:"-"`
+	ReportedSeverity string         `json:"-"`
+	DeletedAt        *time.Time     `json:"deleted_at,omitempty"`
+	DeletedBy        *RecordedActor `json:"-"`
 	// PurgedAt marks a purged event, kept as a tombstone so a replayed batch
 	// cannot recreate it. Stores never return purged events.
 	PurgedAt *time.Time `json:"-"`
@@ -380,6 +386,9 @@ type MaintenanceCleanupReport struct {
 }
 
 type AlertRule struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision      int64     `json:"revision"`
 	ID            string    `json:"id"`
 	ApplicationID string    `json:"application_id,omitempty"`
 	Name          string    `json:"name"`
@@ -413,13 +422,15 @@ type AlertRuleLastDelivery struct {
 // AlertRulePatch changes the members that are set; nil members stay as
 // stored. Condition is the stored text, from CompileAlertConditions.
 type AlertRulePatch struct {
-	Name        *string
-	Description *string
-	Enabled     *bool
-	EventType   *string
-	Severity    *string
-	Condition   *string
-	Target      *string
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision int64
+	Name             *string
+	Description      *string
+	Enabled          *bool
+	EventType        *string
+	Severity         *string
+	Condition        *string
+	Target           *string
 }
 
 type AlertRuleQuery struct {
@@ -448,7 +459,7 @@ type AlertDelivery struct {
 	// flight under a live lease can no longer be cancelled.
 	DispatchingAt *time.Time `json:"-"`
 	// RuleApplicationID is the application of the rule that queued the
-	// delivery, as it was then: "" for an organization-wide rule, and for a
+	// delivery, as it was then: "" for an installation-wide rule, and for a
 	// delivery recorded before owners were kept, which counts as one.
 	RuleApplicationID string `json:"-"`
 	// RuleActivation is the rule's activation when it queued the delivery.

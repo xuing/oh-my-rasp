@@ -26,11 +26,15 @@ func (s *Server) openAPIStrictHandler() generated.ServerInterface {
 	})
 }
 
+// authorizeAgentReport checks that the application, environment and agent a
+// report names are the ones its request authenticated as. The credential the
+// report's write confirms is the one authenticateAgent put in ctx.
 func (s *strictServer) authorizeAgentReport(ctx context.Context, headerAppID string, appSecret string, bodyAppID string, environmentID string, agentID string) error {
 	if headerAppID == "" || appSecret == "" || bodyAppID != headerAppID {
 		return control.ErrUnauthorized
 	}
-	return s.server.store.AuthorizeAgent(ctx, headerAppID, appSecret, environmentID, agentID)
+	_, err := s.server.store.AuthorizeAgent(ctx, headerAppID, appSecret, environmentID, agentID)
+	return err
 }
 
 func (s *strictServer) authorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) error {
@@ -40,7 +44,8 @@ func (s *strictServer) authorizeAgent(ctx context.Context, appID string, appSecr
 	if environmentID == "" && isAuthenticatedAgent(ctx, appID, agentID) {
 		return nil
 	}
-	return s.server.store.AuthorizeAgent(ctx, appID, appSecret, environmentID, agentID)
+	_, err := s.server.store.AuthorizeAgent(ctx, appID, appSecret, environmentID, agentID)
+	return err
 }
 
 func stringFromPointer(value *string) string {

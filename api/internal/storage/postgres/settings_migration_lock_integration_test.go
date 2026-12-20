@@ -61,7 +61,7 @@ func TestSettingsConversionDoesNotDeadlockWithAnApplicationBeingCreated(t *testi
 	}
 	t.Cleanup(func() { _ = replica.Rollback() })
 	replicaPID := backendPID(t, replica)
-	if _, err := replica.ExecContext(ctx, `INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_old', $1, 'old', 'x', 'x')`, defaultOrganizationID); err != nil {
+	if _, err := replica.ExecContext(ctx, `INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ('app_old', $1, 'old', 'x', 'x')`, legacyOrganizationID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -105,7 +105,7 @@ func TestSettingsConversionRefusesAnOldReplicasWritePausedAfterItsScopeCheck(t *
 	}
 	t.Cleanup(func() { _ = replica.Rollback() })
 	var found int
-	if err := replica.QueryRowContext(ctx, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, "app_old", defaultOrganizationID).Scan(&found); err != nil {
+	if err := replica.QueryRowContext(ctx, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, "app_old", legacyOrganizationID).Scan(&found); err != nil {
 		t.Fatal(err)
 	}
 	if err := replica.QueryRowContext(ctx, `SELECT 1 FROM environments WHERE id = $1 AND application_id = $2`, "env_old", "app_old").Scan(&found); err != nil {

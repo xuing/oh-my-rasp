@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,24 +11,49 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-// SignIn signs the user in and returns the actor a request with that session
-// would carry.
-func SignIn(t *testing.T, store control.Store, email string, password string) control.Actor {
+// Actor is a signed-in user as a request of theirs reaches the store: the
+// session they presented and the account behind it.
+type Actor struct {
+	User         control.User
+	SessionToken string
+}
+
+// In is ctx as the edge hands it to the store for a request of the actor's:
+// it carries their authorization, which admits every signed-in user, and
+// their scope.
+func (a Actor) In(ctx context.Context) context.Context {
+	ctx = control.WithAuthorization(ctx, control.Authorization{SessionToken: a.SessionToken, User: a.User})
+	return tenancy.WithScope(ctx, a.User.EntitlementScope())
+}
+
+// SignIn signs the user in and returns them as the actor of their requests.
+func SignIn(t *testing.T, store control.Store, email string, password string) Actor {
 	t.Helper()
 	session, _, err := store.Login(t.Context(), email, password)
 	if err != nil {
 		t.Fatalf("sign in %s: %v", email, err)
 	}
-	return control.Actor{UserID: session.UserID, SessionToken: session.Token}
+	user, err := store.UserForToken(t.Context(), session.Token)
+	if err != nil {
+		t.Fatalf("read the session of %s: %v", email, err)
+	}
+	return Actor{User: user, SessionToken: session.Token}
+}
+
+// AsAgent is ctx as the edge hands it to the store for a request of an agent
+// that authenticated with credential (what store.AuthorizeAgent returned).
+func AsAgent(ctx context.Context, credential control.AgentCredential) context.Context {
+	return control.WithAgentCredential(ctx, credential)
 }
 
 // NewUser creates an enabled user with the password "initial-password" and
 // returns them.
-func NewUser(t *testing.T, store control.Store, admin control.Actor, roles []control.Role, access control.UserAccess) control.User {
+func NewUser(t *testing.T, store control.Store, admin Actor, roles []control.Role, access control.UserAccess) control.User {
 	t.Helper()
-	user, err := store.CreateUser(t.Context(), admin, control.NewUser{
+	user, err := store.CreateUser(admin.In(t.Context()), control.NewUser{
 		Email: control.NewID("person") + "@example.test", Name: "Person", Password: "initial-password", Roles: roles, Access: access,
 	})
 	if err != nil {
@@ -111,14 +137,14 @@ func RequireRefusal(t *testing.T, what string, err error, field string) {
 	}
 }
 
-func requireNoSession(t *testing.T, store control.Store, what string, actor control.Actor) {
+func requireNoSession(t *testing.T, store control.Store, what string, actor Actor) {
 	t.Helper()
 	if _, err := store.UserForToken(t.Context(), actor.SessionToken); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("%s: expected the session to be revoked, got %v", what, err)
 	}
 }
 
-func requireSession(t *testing.T, store control.Store, what string, actor control.Actor) {
+func requireSession(t *testing.T, store control.Store, what string, actor Actor) {
 	t.Helper()
 	if _, err := store.UserForToken(t.Context(), actor.SessionToken); err != nil {
 		t.Fatalf("%s: expected the session to stay valid: %v", what, err)
@@ -164,10 +190,10 @@ func auditEntries(t *testing.T, store control.Store, action string, resource str
 }
 
 // UserEmailsAreUnique checks that an email is taken whatever its case.
-func UserEmailsAreUnique(t *testing.T, store control.Store, admin control.Actor) {
+func UserEmailsAreUnique(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	user := NewUser(t, store, admin, viewerRoles(), AllApplications)
-	_, err := store.CreateUser(t.Context(), admin, control.NewUser{
+	_, err := store.CreateUser(admin.In(t.Context()), control.NewUser{
 		Email: strings.ToUpper(user.Email), Name: "Twin", Password: InitialPassword, Roles: viewerRoles(), Access: AllApplications,
 	})
 	var conflict control.ConflictError
@@ -180,66 +206,66 @@ func UserEmailsAreUnique(t *testing.T, store control.Store, admin control.Actor)
 // application list: selected with no applications stays selected, nothing
 // widens it, unknown applications are a field error, and administrators
 // always see everything.
-func UserAccessIsItsOwnMode(t *testing.T, store control.Store, admin control.Actor, applicationID string) {
+func UserAccessIsItsOwnMode(t *testing.T, store control.Store, admin Actor, applicationID string) {
 	t.Helper()
 	ctx := t.Context()
 	none := NewUser(t, store, admin, viewerRoles(), SelectedApplications())
-	if none.AllowedApplicationIDs == nil || len(none.AllowedApplicationIDs) != 0 {
-		t.Fatalf("selected with no applications must stay restricted to none, got %#v", none.AllowedApplicationIDs)
+	if !isOnly(none.Applications) {
+		t.Fatalf("selected with no applications must stay restricted to none, got %#v", none.Applications)
 	}
-	if read, _ := userByID(t, store, none.ID); read.AllowedApplicationIDs == nil {
+	if read, _ := userByID(t, store, none.ID); read.Applications.IsAll() {
 		t.Fatal("listing widened a user restricted to none")
 	}
 
-	one, err := store.UpdateUser(ctx, admin, none.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{applicationID}}})
-	if err != nil || !slices.Equal(one.AllowedApplicationIDs, []string{applicationID}) {
-		t.Fatalf("grant one application: %#v, %v", one.AllowedApplicationIDs, err)
+	one, err := EditUser(admin.In(ctx), store, none.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{applicationID}}})
+	if err != nil || !isOnly(one.Applications, applicationID) {
+		t.Fatalf("grant one application: %#v, %v", one.Applications, err)
 	}
 	name := "Renamed"
-	renamed, err := store.UpdateUser(ctx, admin, none.ID, control.UserPatch{Name: &name})
-	if err != nil || !slices.Equal(renamed.AllowedApplicationIDs, []string{applicationID}) {
-		t.Fatalf("a patch without access must keep it: %#v, %v", renamed.AllowedApplicationIDs, err)
+	renamed, err := EditUser(admin.In(ctx), store, none.ID, control.UserPatch{Name: &name})
+	if err != nil || !isOnly(renamed.Applications, applicationID) {
+		t.Fatalf("a patch without access must keep it: %#v, %v", renamed.Applications, err)
 	}
-	cleared, err := store.UpdateUser(ctx, admin, none.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected}})
-	if err != nil || cleared.AllowedApplicationIDs == nil || len(cleared.AllowedApplicationIDs) != 0 {
-		t.Fatalf("an empty selection must mean none, not everything: %#v, %v", cleared.AllowedApplicationIDs, err)
+	cleared, err := EditUser(admin.In(ctx), store, none.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected}})
+	if err != nil || !isOnly(cleared.Applications) {
+		t.Fatalf("an empty selection must mean none, not everything: %#v, %v", cleared.Applications, err)
 	}
-	everything, err := store.UpdateUser(ctx, admin, none.ID, control.UserPatch{Access: &AllApplications})
-	if err != nil || everything.AllowedApplicationIDs != nil {
-		t.Fatalf("mode all must be unrestricted: %#v, %v", everything.AllowedApplicationIDs, err)
+	everything, err := EditUser(admin.In(ctx), store, none.ID, control.UserPatch{Access: &AllApplications})
+	if err != nil || !everything.Applications.IsAll() {
+		t.Fatalf("mode all must be unrestricted: %#v, %v", everything.Applications, err)
 	}
 
 	unknown := SelectedApplications(applicationID, "app_does_not_exist")
-	_, err = store.CreateUser(ctx, admin, control.NewUser{Email: control.NewID("p") + "@example.test", Name: "P", Password: InitialPassword, Roles: viewerRoles(), Access: unknown})
+	_, err = store.CreateUser(admin.In(ctx), control.NewUser{Email: control.NewID("p") + "@example.test", Name: "P", Password: InitialPassword, Roles: viewerRoles(), Access: unknown})
 	RequireFields(t, "create with an unknown application", err, "/access/application_ids:not_found")
-	_, err = store.UpdateUser(ctx, admin, none.ID, control.UserPatch{Access: &unknown})
+	_, err = EditUser(admin.In(ctx), store, none.ID, control.UserPatch{Access: &unknown})
 	RequireFields(t, "update with an unknown application", err, "/access/application_ids:not_found")
-	_, err = store.UpdateUser(ctx, admin, none.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{"app\x00"}}})
+	_, err = EditUser(admin.In(ctx), store, none.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{"app\x00"}}})
 	RequireFields(t, "update with an application id no database stores", err, "/access/application_ids:not_found")
 
 	administrator := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, SelectedApplications())
-	if administrator.AllowedApplicationIDs != nil {
-		t.Fatalf("an administrator must always see every application, got %#v", administrator.AllowedApplicationIDs)
+	if !administrator.Applications.IsAll() {
+		t.Fatalf("an administrator must always see every application, got %#v", administrator.Applications)
 	}
 	promoted := NewUser(t, store, admin, viewerRoles(), SelectedApplications(applicationID))
 	roles := []control.Role{control.RoleAdmin}
-	promoted, err = store.UpdateUser(ctx, admin, promoted.ID, control.UserPatch{Roles: &roles})
-	if err != nil || promoted.AllowedApplicationIDs != nil {
-		t.Fatalf("promoting a restricted user must set access to all: %#v, %v", promoted.AllowedApplicationIDs, err)
+	promoted, err = EditUser(admin.In(ctx), store, promoted.ID, control.UserPatch{Roles: &roles})
+	if err != nil || !promoted.Applications.IsAll() {
+		t.Fatalf("promoting a restricted user must set access to all: %#v, %v", promoted.Applications, err)
 	}
 	viewer := []control.Role{control.RoleViewer}
-	demoted, err := store.UpdateUser(ctx, admin, promoted.ID, control.UserPatch{Roles: &viewer, Access: &control.UserAccess{Mode: control.AccessSelected}})
-	if err != nil || demoted.AllowedApplicationIDs == nil || len(demoted.AllowedApplicationIDs) != 0 {
-		t.Fatalf("a demotion may restrict in the same patch: %#v, %v", demoted.AllowedApplicationIDs, err)
+	demoted, err := EditUser(admin.In(ctx), store, promoted.ID, control.UserPatch{Roles: &viewer, Access: &control.UserAccess{Mode: control.AccessSelected}})
+	if err != nil || !isOnly(demoted.Applications) {
+		t.Fatalf("a demotion may restrict in the same patch: %#v, %v", demoted.Applications, err)
 	}
 }
 
 // UserInputIsValidated checks the field errors of create, update and list.
-func UserInputIsValidated(t *testing.T, store control.Store, admin control.Actor) {
+func UserInputIsValidated(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	create := func(user control.NewUser) error {
-		_, err := store.CreateUser(ctx, admin, user)
+		_, err := store.CreateUser(admin.In(ctx), user)
 		return err
 	}
 	valid := control.NewUser{Email: control.NewID("v") + "@example.test", Name: "V", Password: InitialPassword, Roles: viewerRoles(), Access: AllApplications}
@@ -276,14 +302,14 @@ func UserInputIsValidated(t *testing.T, store control.Store, admin control.Actor
 	}
 
 	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
-	_, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{})
+	_, err := EditUser(admin.In(ctx), store, person.ID, control.UserPatch{})
 	RequireFields(t, "empty patch", err, ":required")
 	empty := []control.Role{}
 	blank := ""
-	_, err = store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Name: &blank, Roles: &empty})
+	_, err = EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Name: &blank, Roles: &empty})
 	RequireFields(t, "blank patch", err, "/name:required", "/roles:required")
 	name := "Someone"
-	if _, err := store.UpdateUser(ctx, admin, "usr_missing", control.UserPatch{Name: &name}); !errors.Is(err, control.ErrNotFound) {
+	if _, err := EditUser(admin.In(ctx), store, "usr_missing", control.UserPatch{Name: &name}); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("an unknown user must be not found, got %v", err)
 	}
 
@@ -303,77 +329,71 @@ func UserInputIsValidated(t *testing.T, store control.Store, admin control.Actor
 	}
 }
 
-// UserPrivilegeChangesNeedAnAdministrator checks that create, update, delete
-// and reset re-validate who asks: a revoked or expired session is
-// unauthorized, a session of a non-administrator is forbidden.
-func UserPrivilegeChangesNeedAnAdministrator(t *testing.T, store control.Store, admin control.Actor) {
+// UserChangesNeedALiveSession checks that create, update, delete and reset
+// re-validate the session they come with: an unknown session, or one a
+// demotion revoked, is unauthorized and changes nothing. Whether the account
+// may make the change at all is the request's rule, which the edge brings.
+func UserChangesNeedALiveSession(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
-	viewer := SignIn(t, store, person.Email, InitialPassword)
 	target := NewUser(t, store, admin, viewerRoles(), AllApplications)
 	name := "Changed"
-	attempts := map[string]func(control.Actor) error{
-		"create": func(a control.Actor) error {
-			_, err := store.CreateUser(ctx, a, control.NewUser{Email: control.NewID("x") + "@example.test", Name: "X", Password: InitialPassword, Roles: viewerRoles(), Access: AllApplications})
+	attempts := map[string]func(Actor) error{
+		"create": func(a Actor) error {
+			_, err := store.CreateUser(a.In(ctx), control.NewUser{Email: control.NewID("x") + "@example.test", Name: "X", Password: InitialPassword, Roles: viewerRoles(), Access: AllApplications})
 			return err
 		},
-		"update": func(a control.Actor) error {
-			_, err := store.UpdateUser(ctx, a, target.ID, control.UserPatch{Name: &name})
+		"update": func(a Actor) error {
+			_, err := EditUser(a.In(ctx), store, target.ID, control.UserPatch{Name: &name})
 			return err
 		},
-		"delete": func(a control.Actor) error { return store.DeleteUser(ctx, a, target.ID) },
-		"reset":  func(a control.Actor) error { return store.ResetUserPassword(ctx, a, target.ID, "another-password") },
+		"delete": func(a Actor) error { return store.DeleteUser(a.In(ctx), target.ID) },
+		"reset":  func(a Actor) error { return ResetPassword(a.In(ctx), store, target.ID, "another-password") },
 	}
-	for what, attempt := range attempts {
-		if err := attempt(viewer); !errors.Is(err, control.ErrForbidden) {
-			t.Errorf("%s by a viewer: expected forbidden, got %v", what, err)
-		}
-		if err := attempt(control.Actor{UserID: admin.UserID, SessionToken: "ses_unknown"}); !errors.Is(err, control.ErrUnauthorized) {
-			t.Errorf("%s with an unknown session: expected unauthorized, got %v", what, err)
-		}
-		if err := attempt(control.Actor{UserID: person.ID, SessionToken: admin.SessionToken}); !errors.Is(err, control.ErrUnauthorized) {
-			t.Errorf("%s with another user's session: expected unauthorized, got %v", what, err)
-		}
-	}
-	// An administrator whose session was revoked by a demotion stops at once.
+	unknown := Actor{User: admin.User, SessionToken: "ses_unknown"}
 	second := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
-	secondActor := SignIn(t, store, second.Email, InitialPassword)
+	demoted := SignIn(t, store, second.Email, InitialPassword)
 	roles := viewerRoles()
-	if _, err := store.UpdateUser(ctx, admin, second.ID, control.UserPatch{Roles: &roles}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, second.ID, control.UserPatch{Roles: &roles}); err != nil {
 		t.Fatalf("demote: %v", err)
 	}
 	for what, attempt := range attempts {
-		if err := attempt(secondActor); !errors.Is(err, control.ErrUnauthorized) {
+		if err := attempt(unknown); !errors.Is(err, control.ErrUnauthorized) {
+			t.Errorf("%s with an unknown session: expected unauthorized, got %v", what, err)
+		}
+		if err := attempt(demoted); !errors.Is(err, control.ErrUnauthorized) {
 			t.Errorf("%s by a demoted administrator: expected unauthorized, got %v", what, err)
 		}
 	}
-	if found, _ := userByID(t, store, target.ID); found.Name != "Person" {
+	if found, ok := userByID(t, store, target.ID); !ok || found.Name != "Person" {
 		t.Fatalf("a refused request changed the user: %#v", found)
+	}
+	if _, _, err := store.Login(ctx, target.Email, InitialPassword); err != nil {
+		t.Fatalf("a refused reset changed the password: %v", err)
 	}
 }
 
 // UserCallersProtectTheirOwnAccount checks the refusals of a caller acting on
 // themselves.
-func UserCallersProtectTheirOwnAccount(t *testing.T, store control.Store, admin control.Actor) {
+func UserCallersProtectTheirOwnAccount(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	// A second administrator keeps these refusals about "self", not "last admin".
 	NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
 	yes := true
-	_, err := store.UpdateUser(ctx, admin, admin.UserID, control.UserPatch{Disabled: &yes})
+	_, err := EditUser(admin.In(ctx), store, admin.User.ID, control.UserPatch{Disabled: &yes})
 	RequireRefusal(t, "disable self", err, "/disabled")
 	roles := viewerRoles()
-	_, err = store.UpdateUser(ctx, admin, admin.UserID, control.UserPatch{Roles: &roles})
+	_, err = EditUser(admin.In(ctx), store, admin.User.ID, control.UserPatch{Roles: &roles})
 	RequireRefusal(t, "demote self", err, "/roles")
-	_, err = store.UpdateUser(ctx, admin, admin.UserID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected}})
+	_, err = EditUser(admin.In(ctx), store, admin.User.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected}})
 	RequireRefusal(t, "restrict self", err, "/access")
-	RequireRefusal(t, "delete self", store.DeleteUser(ctx, admin, admin.UserID), "")
-	RequireRefusal(t, "reset self", store.ResetUserPassword(ctx, admin, admin.UserID, "another-password"), "")
+	RequireRefusal(t, "delete self", store.DeleteUser(admin.In(ctx), admin.User.ID), "")
+	RequireRefusal(t, "reset self", ResetPassword(admin.In(ctx), store, admin.User.ID, "another-password"), "")
 	requireSession(t, store, "after refused changes", admin)
 
 	name := "Admin Renamed"
-	if updated, err := store.UpdateUser(ctx, admin, admin.UserID, control.UserPatch{Name: &name}); err != nil || updated.Name != name {
+	if updated, err := EditUser(admin.In(ctx), store, admin.User.ID, control.UserPatch{Name: &name}); err != nil || updated.Name != name {
 		t.Fatalf("an administrator may rename themselves: %#v, %v", updated, err)
 	}
 	requireSession(t, store, "after a rename", admin)
@@ -384,7 +404,7 @@ func UserCallersProtectTheirOwnAccount(t *testing.T, store control.Store, admin 
 // lands, the other administrator's session is gone, so the second request is
 // refused and one active administrator remains. (The concurrent form runs on
 // Postgres.) It makes its own administrators, so the shared one stays.
-func AdministratorsCannotRemoveEachOther(t *testing.T, store control.Store, admin control.Actor) {
+func AdministratorsCannotRemoveEachOther(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	older := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
@@ -392,27 +412,27 @@ func AdministratorsCannotRemoveEachOther(t *testing.T, store control.Store, admi
 	other := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
 	second := SignIn(t, store, other.Email, InitialPassword)
 	viewer := viewerRoles()
-	if _, err := store.UpdateUser(ctx, second, first.UserID, control.UserPatch{Roles: &viewer}); err != nil {
+	if _, err := EditUser(second.In(ctx), store, first.User.ID, control.UserPatch{Roles: &viewer}); err != nil {
 		t.Fatalf("one administrator may demote another: %v", err)
 	}
-	if _, err := store.UpdateUser(ctx, first, other.ID, control.UserPatch{Roles: &viewer}); !errors.Is(err, control.ErrUnauthorized) {
+	if _, err := EditUser(first.In(ctx), store, other.ID, control.UserPatch{Roles: &viewer}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("the demoted administrator's request must be refused, got %v", err)
 	}
 	yes := true
-	if _, err := store.UpdateUser(ctx, first, other.ID, control.UserPatch{Disabled: &yes}); !errors.Is(err, control.ErrUnauthorized) {
+	if _, err := EditUser(first.In(ctx), store, other.ID, control.UserPatch{Disabled: &yes}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a disable by the demoted administrator must be refused, got %v", err)
 	}
-	if err := store.DeleteUser(ctx, first, other.ID); !errors.Is(err, control.ErrUnauthorized) {
+	if err := store.DeleteUser(first.In(ctx), other.ID); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a delete by the demoted administrator must be refused, got %v", err)
 	}
 	if survivor, _ := userByID(t, store, other.ID); !control.IsActiveAdmin(survivor) {
-		t.Fatalf("the organization lost its administrator: %#v", survivor)
+		t.Fatalf("the installation lost its administrator: %#v", survivor)
 	}
 }
 
 // UserDeletionKeepsTheirIdentityInAudit checks that deleting a user removes
 // their sessions and login and leaves their email in the audit trail.
-func UserDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, admin control.Actor) {
+func UserDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
@@ -420,7 +440,7 @@ func UserDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, ad
 	if got := signInsOf(t, store, person.ID); got != 1 {
 		t.Fatalf("expected the user's own sign-in in the audit trail, found %d", got)
 	}
-	if err := store.DeleteUser(ctx, admin, person.ID); err != nil {
+	if err := store.DeleteUser(admin.In(ctx), person.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, ok := userByID(t, store, person.ID); ok {
@@ -430,21 +450,21 @@ func UserDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, ad
 	if _, _, err := store.Login(ctx, person.Email, InitialPassword); !errors.Is(err, control.ErrInvalidCredentials) {
 		t.Fatalf("the deleted user must not sign in, got %v", err)
 	}
-	if err := store.DeleteUser(ctx, admin, person.ID); !errors.Is(err, control.ErrNotFound) {
+	if err := store.DeleteUser(admin.In(ctx), person.ID); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("deleting twice must be not found, got %v", err)
 	}
 	if got := signInsOf(t, store, person.ID); got != 1 {
 		t.Fatalf("the audit entries the deleted user authored must stay, found %d sign-ins", got)
 	}
 	entries := auditEntries(t, store, "user.delete", person.ID)
-	if len(entries) != 1 || entries[0].Actor.ID != admin.UserID || entries[0].Details["email"] != person.Email {
+	if len(entries) != 1 || entries[0].Actor.ID != admin.User.ID || entries[0].Details["email"] != person.Email {
 		t.Fatalf("expected one delete entry carrying the email, got %#v", entries)
 	}
 	if created := auditEntries(t, store, "user.create", person.ID); len(created) != 1 || created[0].Details["email"] != person.Email {
 		t.Fatalf("the user's other audit rows must stay: %#v", created)
 	}
 	// The email can be used again.
-	again, err := store.CreateUser(ctx, admin, control.NewUser{Email: person.Email, Name: "Again", Password: InitialPassword, Roles: viewerRoles(), Access: AllApplications})
+	again, err := store.CreateUser(admin.In(ctx), control.NewUser{Email: person.Email, Name: "Again", Password: InitialPassword, Roles: viewerRoles(), Access: AllApplications})
 	if err != nil || again.ID == person.ID {
 		t.Fatalf("the email of a deleted user must be free: %v", err)
 	}
@@ -454,28 +474,28 @@ func UserDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, ad
 // reset: a wrong current password is a field error that leaves the session
 // alone, the change keeps this session and ends the others, a reset ends
 // them all, and passwords are used exactly as typed.
-func UserPasswordsChangeAndRevokeSessions(t *testing.T, store control.Store, admin control.Actor) {
+func UserPasswordsChangeAndRevokeSessions(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
 	here := SignIn(t, store, person.Email, InitialPassword)
 	elsewhere := SignIn(t, store, person.Email, InitialPassword)
 
-	err := store.ChangeOwnPassword(ctx, here, "wrong-password", "brand-new-password")
+	err := store.ChangeOwnPassword(here.In(ctx), "wrong-password", "brand-new-password")
 	RequireFields(t, "wrong current password", err, "/current_password:incorrect")
 	if errors.Is(err, control.ErrUnauthorized) {
 		t.Fatal("a wrong current password must not be a 401")
 	}
 	requireSession(t, store, "after a wrong current password", here)
 	requireSession(t, store, "other session after a wrong current password", elsewhere)
-	RequireFields(t, "short new password", store.ChangeOwnPassword(ctx, here, InitialPassword, "short"), "/new_password:too_short")
-	RequireFields(t, "long new password", store.ChangeOwnPassword(ctx, here, InitialPassword, strings.Repeat("p", 73)), "/new_password:too_long")
-	if err := store.ChangeOwnPassword(ctx, control.Actor{UserID: person.ID, SessionToken: "ses_unknown"}, InitialPassword, "brand-new-password"); !errors.Is(err, control.ErrUnauthorized) {
+	RequireFields(t, "short new password", store.ChangeOwnPassword(here.In(ctx), InitialPassword, "short"), "/new_password:too_short")
+	RequireFields(t, "long new password", store.ChangeOwnPassword(here.In(ctx), InitialPassword, strings.Repeat("p", 73)), "/new_password:too_long")
+	if err := store.ChangeOwnPassword(Actor{User: control.User{ID: person.ID}, SessionToken: "ses_unknown"}.In(ctx), InitialPassword, "brand-new-password"); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a session that is not live must be unauthorized, got %v", err)
 	}
 
 	spaced := "  spaced password  "
-	if err := store.ChangeOwnPassword(ctx, here, InitialPassword, spaced); err != nil {
+	if err := store.ChangeOwnPassword(here.In(ctx), InitialPassword, spaced); err != nil {
 		t.Fatalf("change password: %v", err)
 	}
 	requireSession(t, store, "the session that changed the password", here)
@@ -488,15 +508,15 @@ func UserPasswordsChangeAndRevokeSessions(t *testing.T, store control.Store, adm
 	}
 	signedIn := SignIn(t, store, person.Email, spaced)
 
-	if err := store.ResetUserPassword(ctx, admin, person.ID, "reset-by-admin"); err != nil {
+	if err := ResetPassword(admin.In(ctx), store, person.ID, "reset-by-admin"); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
 	requireNoSession(t, store, "after a reset", here)
 	requireNoSession(t, store, "after a reset", signedIn)
 	SignIn(t, store, person.Email, "reset-by-admin")
-	RequireFields(t, "short reset", store.ResetUserPassword(ctx, admin, person.ID, "short"), "/password:too_short")
-	RequireFields(t, "long reset", store.ResetUserPassword(ctx, admin, person.ID, strings.Repeat("p", 73)), "/password:too_long")
-	if err := store.ResetUserPassword(ctx, admin, "usr_missing", "reset-by-admin"); !errors.Is(err, control.ErrNotFound) {
+	RequireFields(t, "short reset", ResetPassword(admin.In(ctx), store, person.ID, "short"), "/password:too_short")
+	RequireFields(t, "long reset", ResetPassword(admin.In(ctx), store, person.ID, strings.Repeat("p", 73)), "/password:too_long")
+	if err := ResetPassword(admin.In(ctx), store, "usr_missing", "reset-by-admin"); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("resetting an unknown user must be not found, got %v", err)
 	}
 	if got := auditEntries(t, store, "user.password_reset", person.ID); len(got) != 1 {
@@ -509,29 +529,29 @@ func UserPasswordsChangeAndRevokeSessions(t *testing.T, store control.Store, adm
 
 // UserDisablingEndsSessions checks that disabling and role changes end the
 // user's sessions and that a disabled user can be enabled again.
-func UserDisablingEndsSessions(t *testing.T, store control.Store, admin control.Actor) {
+func UserDisablingEndsSessions(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
 	actor := SignIn(t, store, person.Email, InitialPassword)
 	yes := true
-	disabled, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Disabled: &yes})
+	disabled, err := EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Disabled: &yes})
 	if err != nil || disabled.DisabledAt == nil {
 		t.Fatalf("disable: %#v, %v", disabled, err)
 	}
 	requireNoSession(t, store, "disabled user", actor)
-	again, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Disabled: &yes})
+	again, err := EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Disabled: &yes})
 	if err != nil || !again.DisabledAt.Equal(*disabled.DisabledAt) {
 		t.Fatalf("disabling again must keep the first time: %v vs %v (%v)", again.DisabledAt, disabled.DisabledAt, err)
 	}
 	no := false
-	enabled, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Disabled: &no})
+	enabled, err := EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Disabled: &no})
 	if err != nil || enabled.DisabledAt != nil {
 		t.Fatalf("enable: %#v, %v", enabled, err)
 	}
 	actor = SignIn(t, store, person.Email, InitialPassword)
 	roles := []control.Role{control.RoleSecurityEngineer, control.RoleViewer}
-	if _, err := store.UpdateUser(ctx, admin, person.ID, control.UserPatch{Roles: &roles}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Roles: &roles}); err != nil {
 		t.Fatalf("change roles: %v", err)
 	}
 	requireNoSession(t, store, "after a role change", actor)
@@ -541,7 +561,7 @@ func UserDisablingEndsSessions(t *testing.T, store control.Store, admin control.
 // before the administrator override sets access to all: creating an
 // administrator, promoting a user and editing an administrator refuse ids that
 // name no application, and change nothing.
-func UserAdministratorsAreChecked(t *testing.T, store control.Store, admin control.Actor, applicationID string) {
+func UserAdministratorsAreChecked(t *testing.T, store control.Store, admin Actor, applicationID string) {
 	t.Helper()
 	ctx := t.Context()
 	missing := SelectedApplications(applicationID, "app_does_not_exist")
@@ -555,35 +575,35 @@ func UserAdministratorsAreChecked(t *testing.T, store control.Store, admin contr
 	}
 
 	before := users()
-	_, err := store.CreateUser(ctx, admin, control.NewUser{Email: control.NewID("a") + "@example.test", Name: "A", Password: InitialPassword, Roles: administrator, Access: missing})
+	_, err := store.CreateUser(admin.In(ctx), control.NewUser{Email: control.NewID("a") + "@example.test", Name: "A", Password: InitialPassword, Roles: administrator, Access: missing})
 	RequireFields(t, "create an administrator", err, "/access/application_ids:not_found")
 	if users() != before {
 		t.Fatal("the refused creation stored a user")
 	}
-	listed, err := store.CreateUser(ctx, admin, control.NewUser{Email: control.NewID("a") + "@example.test", Name: "A", Password: InitialPassword, Roles: administrator, Access: SelectedApplications(applicationID)})
-	if err != nil || listed.AllowedApplicationIDs != nil {
-		t.Fatalf("an administrator naming a real application is created with access all: %#v, %v", listed.AllowedApplicationIDs, err)
+	listed, err := store.CreateUser(admin.In(ctx), control.NewUser{Email: control.NewID("a") + "@example.test", Name: "A", Password: InitialPassword, Roles: administrator, Access: SelectedApplications(applicationID)})
+	if err != nil || !listed.Applications.IsAll() {
+		t.Fatalf("an administrator naming a real application is created with access all: %#v, %v", listed.Applications, err)
 	}
 
 	viewer := NewUser(t, store, admin, viewerRoles(), SelectedApplications(applicationID))
-	_, err = store.UpdateUser(ctx, admin, viewer.ID, control.UserPatch{Roles: &administrator, Access: &missing})
+	_, err = EditUser(admin.In(ctx), store, viewer.ID, control.UserPatch{Roles: &administrator, Access: &missing})
 	RequireFields(t, "promote", err, "/access/application_ids:not_found")
-	if unchanged, _ := userByID(t, store, viewer.ID); control.IsActiveAdmin(unchanged) || !slices.Equal(unchanged.AllowedApplicationIDs, []string{applicationID}) {
+	if unchanged, _ := userByID(t, store, viewer.ID); control.IsActiveAdmin(unchanged) || !isOnly(unchanged.Applications, applicationID) {
 		t.Fatalf("the refused promotion changed the user: %#v", unchanged)
 	}
 
-	_, err = store.UpdateUser(ctx, admin, listed.ID, control.UserPatch{Access: &missing})
+	_, err = EditUser(admin.In(ctx), store, listed.ID, control.UserPatch{Access: &missing})
 	RequireFields(t, "edit an administrator", err, "/access/application_ids:not_found")
 }
 
 // UserPasswordsAreComparedWhole checks that a password that only begins like
 // the stored one is incorrect, at sign-in and as the current password: bcrypt
 // reads at most 72 bytes, and the rest of a longer value must not be ignored.
-func UserPasswordsAreComparedWhole(t *testing.T, store control.Store, admin control.Actor) {
+func UserPasswordsAreComparedWhole(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	longest := strings.Repeat("p", control.MaxPasswordBytes)
-	person, err := store.CreateUser(ctx, admin, control.NewUser{Email: control.NewID("p") + "@example.test", Name: "P", Password: longest, Roles: viewerRoles(), Access: AllApplications})
+	person, err := store.CreateUser(admin.In(ctx), control.NewUser{Email: control.NewID("p") + "@example.test", Name: "P", Password: longest, Roles: viewerRoles(), Access: AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,12 +611,12 @@ func UserPasswordsAreComparedWhole(t *testing.T, store control.Store, admin cont
 		t.Fatalf("a sign-in password with extra bytes: expected ErrInvalidCredentials, got %v", err)
 	}
 	actor := SignIn(t, store, person.Email, longest)
-	err = store.ChangeOwnPassword(ctx, actor, longest+"x", "brand-new-password")
+	err = store.ChangeOwnPassword(actor.In(ctx), longest+"x", "brand-new-password")
 	RequireFields(t, "a current password with extra bytes", err, "/current_password:incorrect")
 	if _, _, err := store.Login(ctx, person.Email, "brand-new-password"); !errors.Is(err, control.ErrInvalidCredentials) {
 		t.Fatalf("the refused change must leave the password alone, got %v", err)
 	}
-	if err := store.ChangeOwnPassword(ctx, actor, longest, "brand-new-password"); err != nil {
+	if err := store.ChangeOwnPassword(actor.In(ctx), longest, "brand-new-password"); err != nil {
 		t.Fatalf("the exact current password must work: %v", err)
 	}
 }
@@ -604,12 +624,12 @@ func UserPasswordsAreComparedWhole(t *testing.T, store control.Store, admin cont
 // UserLegacyShortCurrentPasswordStillWorks checks that an account whose
 // password predates the length rules, here the one the actor is signed in
 // with, can still present it.
-func UserLegacyShortCurrentPasswordStillWorks(t *testing.T, store control.Store, actor control.Actor, current string) {
+func UserLegacyShortCurrentPasswordStillWorks(t *testing.T, store control.Store, actor Actor, current string) {
 	t.Helper()
 	if len(current) >= control.MinPasswordLength {
 		t.Fatalf("the legacy password %q is not short", current)
 	}
-	if err := store.ChangeOwnPassword(t.Context(), actor, current, "brand-new-password"); err != nil {
+	if err := store.ChangeOwnPassword(actor.In(t.Context()), current, "brand-new-password"); err != nil {
 		t.Fatalf("a legacy short current password must work: %v", err)
 	}
 }
@@ -617,47 +637,51 @@ func UserLegacyShortCurrentPasswordStillWorks(t *testing.T, store control.Store,
 // UserDeletionKeepsAuthoredRecords checks that records a deleted user
 // authored stay as they were recorded: the system settings and protection
 // settings keep their editor, and a recycled event its deleter.
-func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin control.Actor, applicationID string) {
+func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Authored " + control.NewID("app")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	author := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
 	minimum := "1.2.3"
 	recorded := control.UserActor(author.ID, author.Email, author.Name)
-	system, err := store.UpdateSystemSettings(ctx, author.ID, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: &minimum}})
+	signedIn := SignIn(t, store, author.Email, InitialPassword)
+	system, err := store.UpdateSystemSettings(signedIn.In(ctx), control.SystemSettingsChange{ExpectedRevision: systemSettingsNow(t, store).Revision, AgentMinimumVersion: control.SettingChange{Set: &minimum}})
 	if err != nil || system.UpdatedBy == nil || *system.UpdatedBy != recorded {
 		t.Fatalf("the system settings must name their editor: %#v, %v", system.UpdatedBy, err)
 	}
-	scope := control.SettingsScope{ApplicationID: applicationID}
+	scope := control.SettingsScope{ApplicationID: app.ID}
 	current, err := store.ScopeSettings(ctx, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	editor := control.SettingsEditor{ID: author.ID, Email: author.Email}
 	enabled := true
-	saved, err := store.UpdateScopeSettings(ctx, author.ID, scope, control.SettingsPatch{ExpectedRevision: current.Revision, Allowlist: &control.AllowlistFields{Enabled: &enabled, Entries: &[]string{"/a/*"}}})
-	if err != nil || saved.UpdatedBy == nil || *saved.UpdatedBy != editor {
+	saved, err := store.UpdateScopeSettings(signedIn.In(ctx), scope, control.SettingsPatch{ExpectedRevision: current.Revision, Allowlist: &control.AllowlistFields{Enabled: &enabled, Entries: &[]string{"/a/*"}}})
+	if err != nil || saved.UpdatedBy == nil || *saved.UpdatedBy != recorded {
 		t.Fatalf("the protection settings must name their editor: %#v, %v", saved.UpdatedBy, err)
 	}
-	event, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: applicationID, Severity: "high", Message: "authored"})
+	event, err := store.IngestEvent(AsAgentOf(t, store, app), control.SecurityEvent{Type: "attack", ApplicationID: app.ID, Severity: "high", Message: "authored"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := store.DeleteEvents(ctx, author.ID, []string{event.ID}); err != nil || len(changed) != 1 {
+	if changed, err := store.DeleteEvents(signedIn.In(ctx), []string{event.ID}); err != nil || len(changed) != 1 {
 		t.Fatalf("recycle the event: %v, %v", changed, err)
 	}
-	deleter := control.EventDeleter{UserID: author.ID, Email: author.Email}
+	deleter := control.UserActor(author.ID, author.Email, author.Name)
 
-	if err := store.DeleteUser(ctx, admin, author.ID); err != nil {
+	if err := store.DeleteUser(admin.In(ctx), author.ID); err != nil {
 		t.Fatal(err)
 	}
 
 	if kept, err := store.GetSystemSettings(ctx); err != nil || kept.UpdatedBy == nil || *kept.UpdatedBy != recorded {
 		t.Fatalf("the system settings must keep the editor they recorded: %#v, %v", kept.UpdatedBy, err)
 	}
-	if kept, err := store.ScopeSettings(ctx, scope); err != nil || kept.UpdatedBy == nil || *kept.UpdatedBy != editor {
+	if kept, err := store.ScopeSettings(ctx, scope); err != nil || kept.UpdatedBy == nil || *kept.UpdatedBy != recorded {
 		t.Fatalf("the protection settings must keep the editor they recorded: %#v, %v", kept.UpdatedBy, err)
 	}
-	recycled, err := store.GetEvent(ctx, event.ID)
+	recycled, err := store.GetEvent(admin.In(ctx), event.ID)
 	if err != nil || recycled.DeletedAt == nil || recycled.DeletedBy == nil || *recycled.DeletedBy != deleter {
 		t.Fatalf("the recycled event must stay deleted by %v as recorded: %#v, %v", deleter, recycled.DeletedBy, err)
 	}
@@ -669,10 +693,10 @@ func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin c
 // UserSearchMatchesNameOrEmail checks that the search term is looked for in
 // the name and in the email separately: a term that only appears when the two
 // are read together matches nothing.
-func UserSearchMatchesNameOrEmail(t *testing.T, store control.Store, admin control.Actor) {
+func UserSearchMatchesNameOrEmail(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	tag := strings.ToLower(control.NewID("s"))
-	person, err := store.CreateUser(t.Context(), admin, control.NewUser{Email: tag + "@example.test", Name: "Bob " + tag, Password: InitialPassword, Roles: viewerRoles(), Access: AllApplications})
+	person, err := store.CreateUser(admin.In(t.Context()), control.NewUser{Email: tag + "@example.test", Name: "Bob " + tag, Password: InitialPassword, Roles: viewerRoles(), Access: AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -696,7 +720,7 @@ func UserSearchMatchesNameOrEmail(t *testing.T, store control.Store, admin contr
 // SessionsExpireAtTheirExpiryTime checks the boundary: a session is live
 // before its expiry time and gone at it, for reading and for every write that
 // re-validates it. clock is the store's clock.
-func SessionsExpireAtTheirExpiryTime(t *testing.T, store control.Store, admin control.Actor, clock *Clock) {
+func SessionsExpireAtTheirExpiryTime(t *testing.T, store control.Store, admin Actor, clock *Clock) {
 	t.Helper()
 	ctx := t.Context()
 	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
@@ -705,7 +729,7 @@ func SessionsExpireAtTheirExpiryTime(t *testing.T, store control.Store, admin co
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor := control.Actor{UserID: second.ID, SessionToken: session.Token}
+	actor := Actor{User: control.User{ID: second.ID}, SessionToken: session.Token}
 	own := SignIn(t, store, person.Email, InitialPassword)
 	name := "Renamed"
 
@@ -713,7 +737,7 @@ func SessionsExpireAtTheirExpiryTime(t *testing.T, store control.Store, admin co
 	if _, err := store.UserForToken(ctx, session.Token); err != nil {
 		t.Fatalf("a session just before its expiry time is live: %v", err)
 	}
-	if _, err := store.UpdateUser(ctx, actor, person.ID, control.UserPatch{Name: &name}); err != nil {
+	if _, err := EditUser(actor.In(ctx), store, person.ID, control.UserPatch{Name: &name}); err != nil {
 		t.Fatalf("a write just before the expiry time must work: %v", err)
 	}
 
@@ -721,10 +745,10 @@ func SessionsExpireAtTheirExpiryTime(t *testing.T, store control.Store, admin co
 	if _, err := store.UserForToken(ctx, session.Token); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a session at its expiry time is gone, got %v", err)
 	}
-	if _, err := store.UpdateUser(ctx, actor, person.ID, control.UserPatch{Name: &name}); !errors.Is(err, control.ErrUnauthorized) {
+	if _, err := EditUser(actor.In(ctx), store, person.ID, control.UserPatch{Name: &name}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a write at the expiry time must be refused, got %v", err)
 	}
-	if err := store.ChangeOwnPassword(ctx, own, InitialPassword, "brand-new-password"); !errors.Is(err, control.ErrUnauthorized) {
+	if err := store.ChangeOwnPassword(own.In(ctx), InitialPassword, "brand-new-password"); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a password change at the expiry time must be refused, got %v", err)
 	}
 }
@@ -735,7 +759,7 @@ func SessionsExpireAtTheirExpiryTime(t *testing.T, store control.Store, admin co
 // sign-in changes nothing, and that the recorded time never moves backwards:
 // a sign-in made while the clock reads earlier than the recorded one (another
 // replica running behind) keeps the later time. clock is the store's clock.
-func UserRecordsTheLastSignIn(t *testing.T, store control.Store, admin control.Actor, clock *Clock) {
+func UserRecordsTheLastSignIn(t *testing.T, store control.Store, admin Actor, clock *Clock) {
 	t.Helper()
 	ctx := t.Context()
 	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
@@ -781,7 +805,7 @@ func UserRecordsTheLastSignIn(t *testing.T, store control.Store, admin control.A
 // UserResultsCannotChangeTheStore checks that nothing a store method returns
 // aliases stored state: scribbling over every mutable field of each returned
 // user, from every method that returns one, leaves the account as it was.
-func UserResultsCannotChangeTheStore(t *testing.T, store control.Store, admin control.Actor) {
+func UserResultsCannotChangeTheStore(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
@@ -790,7 +814,7 @@ func UserResultsCannotChangeTheStore(t *testing.T, store control.Store, admin co
 	}
 	away := NewUser(t, store, admin, viewerRoles(), AllApplications)
 	yes := true
-	if _, err := store.UpdateUser(ctx, admin, away.ID, control.UserPatch{Disabled: &yes}); err != nil {
+	if _, err := EditUser(admin.In(ctx), store, away.ID, control.UserPatch{Disabled: &yes}); err != nil {
 		t.Fatal(err)
 	}
 	signedIn, _ := userByID(t, store, person.ID)
@@ -855,7 +879,7 @@ func UserResultsCannotChangeTheStore(t *testing.T, store control.Store, admin co
 	requireUntouched("UserForToken", func() { scribble(&read) })
 
 	name := "Renamed"
-	updated, err := store.UpdateUser(ctx, admin, away.ID, control.UserPatch{Name: &name})
+	updated, err := EditUser(admin.In(ctx), store, away.ID, control.UserPatch{Name: &name})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -873,4 +897,9 @@ func formatTime(at *time.Time) string {
 		return "never"
 	}
 	return at.UTC().Format(time.RFC3339Nano)
+}
+
+// isOnly reports whether scope is exactly the named applications.
+func isOnly(scope tenancy.Scope, ids ...string) bool {
+	return !scope.IsAll() && slices.Equal(scope.IDs(), ids)
 }

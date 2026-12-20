@@ -45,11 +45,11 @@ func viewer(name string, email string, password string) control.NewUser {
 // DummyPasswordHash, as an unknown email does, so neither the answer nor the
 // work tells them apart. Surrounding whitespace is trimmed, so a pasted
 // trailing newline still signs in. store compares passwords with checks.
-func MalformedSignInEmails(t *testing.T, store control.Store, checks *PasswordChecks, admin control.Actor) {
+func MalformedSignInEmails(t *testing.T, store control.Store, checks *PasswordChecks, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	password := "malformed-password"
-	user, err := store.CreateUser(ctx, admin, viewer("Malformed", control.NewID("malformed")+"@example.test", password))
+	user, err := store.CreateUser(admin.In(ctx), viewer("Malformed", control.NewID("malformed")+"@example.test", password))
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
@@ -81,10 +81,10 @@ func MalformedSignInEmails(t *testing.T, store control.Store, checks *PasswordCh
 // at /email when it holds a control character or U+FFFD, or bytes that are
 // not UTF-8, which read as U+FFFD, wherever it holds one: a line break at
 // either end is refused, not trimmed away.
-func AccountEmailsHoldNoControlCharacters(t *testing.T, store control.Store, admin control.Actor) {
+func AccountEmailsHoldNoControlCharacters(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	for _, email := range []string{"a\x00b@example.test", "a\x1bb@example.test", "a\nb@example.test", "a\ufffdb@example.test", "a\xffb@example.test", "ab@example.test\n", "\tab@example.test", "ab@example.test\r\n"} {
-		_, err := store.CreateUser(t.Context(), admin, viewer("Refused", email, "refused-password"))
+		_, err := store.CreateUser(admin.In(t.Context()), viewer("Refused", email, "refused-password"))
 		var validation control.ValidationError
 		if !errors.As(err, &validation) || !slices.ContainsFunc(validation.Fields, func(f control.FieldError) bool {
 			return f.Path == "/email" && f.Code == control.FieldInvalidFormat
@@ -103,13 +103,13 @@ func AccountEmailsHoldNoControlCharacters(t *testing.T, store control.Store, adm
 // one comparison, against the dummy hash. The longest email an account can
 // have signs in however it is padded; one character more cannot be created
 // and names no account. store compares passwords with checks.
-func AccountIdentity(t *testing.T, store control.Store, checks *PasswordChecks, admin control.Actor) {
+func AccountIdentity(t *testing.T, store control.Store, checks *PasswordChecks, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	password := "identity-password"
 	local := control.NewID("identity")
 	key := local + "@example.test"
-	user, err := store.CreateUser(ctx, admin, viewer("Identity", " "+strings.ToUpper(local[:1])+local[1:]+"@Example.TEST ", password))
+	user, err := store.CreateUser(admin.In(ctx), viewer("Identity", " "+strings.ToUpper(local[:1])+local[1:]+"@Example.TEST ", password))
 	if err != nil || user.Email != key {
 		t.Fatalf("create user: expected the account stored as %q, got %q, %v", key, user.Email, err)
 	}
@@ -119,7 +119,7 @@ func AccountIdentity(t *testing.T, store control.Store, checks *PasswordChecks, 
 		if hashes := checks.Take(); err != nil || signedIn.ID != user.ID || len(hashes) != 1 || hashes[0] == control.DummyPasswordHash {
 			t.Errorf("sign-in with %q: expected %s after one comparison against its hash, got %q, %v after comparing %d hashes", email, user.ID, signedIn.ID, err, len(hashes))
 		}
-		_, err = store.CreateUser(ctx, admin, viewer("Twin", email, password))
+		_, err = store.CreateUser(admin.In(ctx), viewer("Twin", email, password))
 		if email != "\t"+key+"\r\n" {
 			requireConflict(t, "an account with the key of "+email, err, control.ErrUserEmailTaken)
 		}
@@ -133,7 +133,7 @@ func AccountIdentity(t *testing.T, store control.Store, checks *PasswordChecks, 
 	}
 
 	longest := strings.Repeat("l", control.MaxAccountEmailLength-len("@"+local+".test")) + "@" + local + ".test"
-	if _, err := store.CreateUser(ctx, admin, viewer("Longest", longest, password)); err != nil {
+	if _, err := store.CreateUser(admin.In(ctx), viewer("Longest", longest, password)); err != nil {
 		t.Fatalf("create an account with a %d-character email: %v", len(longest), err)
 	}
 	for _, email := range []string{longest, "  " + longest + "\n"} {
@@ -142,7 +142,7 @@ func AccountIdentity(t *testing.T, store control.Store, checks *PasswordChecks, 
 		}
 	}
 	checks.Take()
-	_, err = store.CreateUser(ctx, admin, viewer("Longer", "l"+longest, password))
+	_, err = store.CreateUser(admin.In(ctx), viewer("Longer", "l"+longest, password))
 	var validation control.ValidationError
 	if !errors.As(err, &validation) || len(validation.Fields) != 1 || validation.Fields[0].Path != "/email" || validation.Fields[0].Code != control.FieldTooLong {
 		t.Errorf("create an account with a %d-character email: expected too_long at /email, got %v", len(longest)+1, err)

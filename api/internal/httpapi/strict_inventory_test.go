@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 // inventoryClient reports dependencies and findings the way agents do and
@@ -217,8 +218,9 @@ func TestExportDependenciesStreamsEveryRowWithOneLinePerVulnerability(t *testing
 	c.report(t, "log4j-core", vulnerability("CVE-LOW", "low", 3.1, false), vulnerability("CVE-KEV", "critical", 9.8, true))
 	c.report(t, "guava")
 	// More rows than the old export's cap of 1,000.
+	agent := c.agentOf(t, "app_default")
 	for i := range 1100 {
-		if _, err := c.store.IngestDependency(t.Context(), control.Dependency{ApplicationID: "app_default", Name: fmt.Sprintf("bulk-%04d", i), Version: "1", Ecosystem: "npm"}); err != nil {
+		if _, err := c.store.IngestDependency(agent, control.Dependency{ApplicationID: "app_default", Name: fmt.Sprintf("bulk-%04d", i), Version: "1", Ecosystem: "npm"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,8 +261,9 @@ func TestExportDependenciesNeutralizesSpreadsheetFormulas(t *testing.T) {
 			t.Fatalf("csvText(%q) = %q", value, got)
 		}
 	}
+	agent := c.agentOf(t, "app_default")
 	for _, name := range hostile {
-		if _, err := c.store.IngestDependency(t.Context(), control.Dependency{
+		if _, err := c.store.IngestDependency(agent, control.Dependency{
 			ApplicationID: "app_default", Name: name, Version: "-1.0", Ecosystem: "npm", PackagePath: "=x", Licenses: []string{"@mit"},
 			Vulnerabilities: []control.DependencyVulnerability{{ID: "=CVE", Severity: "high", FixedVersion: "+2"}},
 		}); err != nil {
@@ -303,8 +306,9 @@ func (s brokenStream) StreamDependencies(ctx context.Context, query control.Depe
 
 func TestExportDependenciesFailureIsNeverPassedOffAsACompleteFile(t *testing.T) {
 	store := testStore(t, time.Now)
+	agent := storetest.AsAgentOf(t, store, seededApp)
 	for _, name := range []string{"a", "b", "c"} {
-		if _, err := store.IngestDependency(t.Context(), control.Dependency{ApplicationID: "app_default", Name: name, Version: "1", Ecosystem: "npm"}); err != nil {
+		if _, err := store.IngestDependency(agent, control.Dependency{ApplicationID: "app_default", Name: name, Version: "1", Ecosystem: "npm"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -332,7 +336,7 @@ func TestExportDependenciesFailureIsNeverPassedOffAsACompleteFile(t *testing.T) 
 
 func TestBaselineFindingsListNamesTheReportingAgent(t *testing.T) {
 	c := newInventoryClient(t)
-	if _, err := c.store.UpdateAgent(t.Context(), testAdminID, c.agentID, control.AgentPatch{Alias: new("checkout canary")}); err != nil {
+	if _, err := storetest.EditAgent(c.adminActor(t).In(t.Context()), c.store, c.agentID, control.AgentPatch{Alias: new("checkout canary")}); err != nil {
 		t.Fatal(err)
 	}
 	report := func(check, severity, status string) string {
@@ -390,13 +394,13 @@ func requireNamesEqual(t *testing.T, got []string, want ...string) {
 // only; naming another application hides it like a missing one.
 func TestInventoryReadsStayWithinTheCallersApplications(t *testing.T) {
 	f := newScopeFixture(t)
-	if _, err := f.client.store.IngestDependency(t.Context(), control.Dependency{ApplicationID: "app_default", Name: "own-lib", Version: "1", Ecosystem: "npm"}); err != nil {
+	if _, err := f.client.store.IngestDependency(f.client.agentOf(t, "app_default"), control.Dependency{ApplicationID: "app_default", Name: "own-lib", Version: "1", Ecosystem: "npm"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.client.store.IngestDependency(t.Context(), control.Dependency{ApplicationID: f.app, AgentID: f.agent, Name: "secret-lib", Version: "1", Ecosystem: "npm"}); err != nil {
+	if _, err := f.client.store.IngestDependency(f.client.agentOf(t, f.app), control.Dependency{ApplicationID: f.app, AgentID: f.agent, Name: "secret-lib", Version: "1", Ecosystem: "npm"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.client.store.IngestBaselineFinding(t.Context(), control.BaselineFinding{ApplicationID: f.app, EnvironmentID: f.env, AgentID: f.agent, CheckID: "c", Title: "foreign", Severity: "low", Status: "failed"}); err != nil {
+	if _, err := f.client.store.IngestBaselineFinding(f.client.agentOf(t, f.app), control.BaselineFinding{ApplicationID: f.app, EnvironmentID: f.env, AgentID: f.agent, CheckID: "c", Title: "foreign", Severity: "low", Status: "failed"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -426,7 +430,7 @@ func TestInventoryReadsStayWithinTheCallersApplications(t *testing.T) {
 // summary and export keeps them apart.
 func TestDependencyEnvironmentFilterSeparatesEnvironments(t *testing.T) {
 	c := newInventoryClient(t)
-	staging, err := c.store.CreateEnvironment(t.Context(), testAdminID, "app_default", control.Environment{Name: "staging"})
+	staging, err := c.store.CreateEnvironment(c.adminActor(t).In(t.Context()), "app_default", control.Environment{Name: "staging"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +693,7 @@ func (w *flushFailingWriter) SetWriteDeadline(time.Time) error { return w.deadli
 // but a deadline that cannot be set on a writer that has them fails the export.
 func TestExportDependenciesFailsWhenTheConnectionFails(t *testing.T) {
 	store := testStore(t, time.Now)
-	if _, err := store.IngestDependency(t.Context(), control.Dependency{ApplicationID: "app_default", Name: "lib", Version: "1", Ecosystem: "npm"}); err != nil {
+	if _, err := store.IngestDependency(storetest.AsAgentOf(t, store, seededApp), control.Dependency{ApplicationID: "app_default", Name: "lib", Version: "1", Ecosystem: "npm"}); err != nil {
 		t.Fatal(err)
 	}
 	server := NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)))

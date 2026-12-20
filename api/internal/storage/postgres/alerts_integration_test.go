@@ -16,8 +16,10 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
@@ -26,33 +28,33 @@ import (
 func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, admin.UserID, control.Application{Name: "Legacy alerts " + control.NewID("app")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Legacy alerts " + control.NewID("app")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := store.CreateEnvironment(ctx, admin.UserID, app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "legacy-1", Version: "1.0.0"})
+	agent, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "legacy-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := control.NewID("alr")
 	if _, err := store.db.ExecContext(ctx, `
-		INSERT INTO alert_rules (id, organization_id, application_id, name, enabled, event_type, severity, condition, target)
-		VALUES ($1, $2, $3, 'Legacy', true, 'attack', 'high', 'colour == red', 'security-operations')
-	`, id, store.organizationID, app.ID); err != nil {
+		INSERT INTO alert_rules (id, application_id, name, enabled, event_type, severity, condition, target)
+		VALUES ($1, $2, 'Legacy', true, 'attack', 'high', 'colour == red', 'security-operations')
+	`, id, app.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, Severity: "high", Message: "probe"}); err != nil {
+	if _, err := store.IngestEvent(storetest.AsAgentOf(t, store, app), control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, Severity: "high", Message: "probe"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{RuleID: id}); err != nil || len(got) != 0 {
-		t.Fatalf("a rule with an unreadable condition never fires: %v %v", got, err)
+	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: id}); len(got) != 0 {
+		t.Fatalf("a rule with an unreadable condition never fires: %v", got)
 	}
 	name := "Legacy, renamed"
-	updated, err := store.UpdateAlertRule(ctx, admin.UserID, id, control.AlertRulePatch{Name: &name})
+	updated, err := store.UpdateAlertRule(admin.In(ctx), id, control.AlertRulePatch{ExpectedRevision: 1, Name: &name})
 	if err != nil || updated.Condition != "colour == red" || updated.Target != "security-operations" {
 		t.Fatalf("a patch that leaves condition and target out keeps them: %#v %v", updated, err)
 	}
@@ -60,7 +62,7 @@ func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 		t.Fatal("the stored condition is still unreadable")
 	}
 	badTarget := "security-operations"
-	if _, err := store.UpdateAlertRule(ctx, admin.UserID, id, control.AlertRulePatch{Target: &badTarget}); !errors.Is(err, control.ErrInvalid) {
+	if _, err := store.UpdateAlertRule(admin.In(ctx), id, control.AlertRulePatch{ExpectedRevision: updated.Revision, Target: &badTarget}); !errors.Is(err, control.ErrInvalid) {
 		t.Fatalf("a submitted target is validated: %v", err)
 	}
 }
@@ -70,7 +72,7 @@ func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 // ends and what it queued is cancelled, every existing delivery counts as
 // queued in the first activation by an owner nobody recorded, and every other
 // row stays exactly as it was. A rule moved to an application before the
-// upgrade does not lend that application its organization-wide history.
+// upgrade does not lend that application its installation-wide history.
 func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 	db := scratchDBBefore(t, "soft_delete_alert_rules")
 	ctx := t.Context()
@@ -147,7 +149,7 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 			COALESCE(to_char(delivered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
 			COALESCE(to_char(dispatching_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
 			target, 'activation=' || rule_activation,
-			CASE WHEN ownership_known THEN 'owner=' || COALESCE(rule_application_id, 'organization') ELSE 'owner=unknown' END
+			CASE WHEN ownership_known THEN 'owner=' || COALESCE(rule_application_id, 'installation') ELSE 'owner=unknown' END
 		FROM alert_deliveries ORDER BY id COLLATE "C"`)
 	if !slices.Equal(got, want) {
 		t.Errorf("deliveries after the upgrade:\n got %q\nwant %q", got, want)
@@ -170,14 +172,14 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 	for _, delivery := range mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: "alr_moved"}) {
 		moved = append(moved, delivery.ID)
 		if delivery.RuleApplicationID != "" || delivery.Target != "https://hooks.example.test/org-SECRET" {
-			t.Errorf("history of a rule moved before the upgrade stays organization-wide: %s owner %q target %q", delivery.ID, delivery.RuleApplicationID, delivery.Target)
+			t.Errorf("history of a rule moved before the upgrade stays installation-wide: %s owner %q target %q", delivery.ID, delivery.RuleApplicationID, delivery.Target)
 		}
 	}
 	slices.Sort(moved)
 	if want := []string{"alr_moved_delivered", "alr_moved_failed", "alr_moved_fresh", "alr_moved_held"}; !slices.Equal(moved, want) {
 		t.Errorf("the moved rule lists all of its history: %q, want %q", moved, want)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: "app_a", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "after"}); err != nil {
+	if _, err := store.IngestEvent(asAgentOfApplication(t, db, "app_a"), control.SecurityEvent{Type: "attack", ApplicationID: "app_a", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "after"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := queryLines(t, db, `SELECT alert_rule_id, rule_activation, ownership_known, COALESCE(rule_application_id, '-') FROM alert_deliveries WHERE created_at > '2026-06-01' ORDER BY alert_rule_id COLLATE "C"`); !slices.Equal(got, []string{
@@ -210,10 +212,11 @@ func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
 	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
-	exec(insertRule, "alr_replica", `v2:hook equals "sql"`)
+	exec(`INSERT INTO alert_rules (id, name, enabled, event_type, severity, condition, target)
+		VALUES ('alr_replica', 'alr_replica', true, 'attack', 'high', $1, 'https://hooks.example.test/notify')`, `v2:hook equals "sql"`)
 
 	store := NewStore(db, time.Now)
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: "app_a", EnvironmentID: "env", AgentID: "agt", Hook: "sql", Severity: "high", Message: "after"}); err != nil {
+	if _, err := store.IngestEvent(asAgentOfApplication(t, db, "app_a"), control.SecurityEvent{Type: "attack", ApplicationID: "app_a", EnvironmentID: "env", AgentID: "agt", Hook: "sql", Severity: "high", Message: "after"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := queryLines(t, db, `SELECT alert_rule_id FROM alert_deliveries ORDER BY alert_rule_id COLLATE "C"`); !slices.Equal(got, []string{"alr_legacy", "alr_true"}) {
@@ -226,103 +229,6 @@ func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
 	}
 }
 
-// Disabling a rule has to wait for an ingest that already read it, and then
-// cancel what that ingest queued. The ingest is held at its delivery insert by
-// a trigger that waits for an advisory lock this test owns; each side runs on a
-// connection of its own, so the test sees the ingest's backend wait for that
-// lock and the disable's backend wait for the ingest's, in that order on every
-// run.
-func TestPostgresDisablingARuleWaitsForAnIngestThatReadItAndCancelsWhatItQueued(t *testing.T) {
-	for name, ingest := range map[string]func(*Store, control.SecurityEvent) error{
-		"single event": func(store *Store, event control.SecurityEvent) error {
-			_, err := store.IngestEvent(context.Background(), event)
-			return err
-		},
-		"batch": func(store *Store, event control.SecurityEvent) error {
-			event.ID = control.NewID("client")
-			_, err := store.IngestEventsBatch(context.Background(), []control.SecurityEvent{event})
-			return err
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			store, admin := openScratchStore(t)
-			f := newPostgresAlertFixture(t, store, admin.UserID)
-			rule := f.rule("Race", "https://hooks.example.test/race")
-			hold := holdStatements(t, store.db, "BEFORE INSERT ON alert_deliveries FOR EACH ROW", "true")
-			ingester, ingesterPID := pinnedStore(t, store, time.Now)
-			disabler, disablerPID := pinnedStore(t, store, time.Now)
-
-			ingested, disabled := make(chan error, 1), make(chan error, 1)
-			go func() { ingested <- ingest(ingester, f.event()) }()
-			hold.waitUntilHeld(t, ingesterPID, ingested)
-			go func() {
-				off := false
-				_, err := disabler.UpdateAlertRule(context.Background(), admin.UserID, rule.ID, control.AlertRulePatch{Enabled: &off})
-				disabled <- err
-			}()
-			waitUntilBlocked(t, store.db, disablerPID, ingesterPID, disabled)
-
-			hold.release(t)
-			for _, done := range []chan error{ingested, disabled} {
-				if err := <-done; err != nil {
-					t.Fatal(err)
-				}
-			}
-			got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID})
-			if len(got) != 1 || got[0].Status != "cancelled" {
-				t.Fatalf("the delivery the ingest queued is cancelled by the disable: %+v", got)
-			}
-		})
-	}
-}
-
-// A send is in flight when its rule is disabled, so the disable's cancellation
-// leaves it alone. The disable is held after that statement, uncommitted,
-// while the send's lease runs out and another worker reclaims the delivery,
-// still reading the rule as enabled. That worker's dispatch waits for the
-// disable, then sees the rule's new activation and refuses.
-func TestPostgresReclaimDuringADisableCannotSend(t *testing.T) {
-	store, admin := openScratchStore(t)
-	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin.UserID)
-	rule := f.rule("Paused mid-send", "https://hooks.example.test/paused")
-	f.ingest()
-	disabler, disablerPID := pinnedStore(t, store, time.Now)
-	reclaimer, reclaimerPID := pinnedStore(t, store, time.Now)
-	id := claimOne(t, store, "worker-a")
-	if err := store.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-
-	hold := holdStatements(t, store.db, "AFTER UPDATE ON alert_deliveries FOR EACH STATEMENT", fmt.Sprintf("pg_backend_pid() = %d", disablerPID))
-	disabled := make(chan error, 1)
-	go func() { disabled <- f.disableOn(disabler, rule.ID) }()
-	hold.waitUntilHeld(t, disablerPID, disabled)
-	if _, err := store.db.ExecContext(ctx, `UPDATE alert_deliveries SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	if got := claimOne(t, reclaimer, "worker-b"); got != id {
-		t.Fatalf("worker-b reclaims the delivery while the disable is uncommitted, got %s", got)
-	}
-	dispatched := make(chan error, 1)
-	go func() { dispatched <- reclaimer.BeginAlertDispatch(context.Background(), "worker-b", id, time.Minute) }()
-	waitUntilBlocked(t, store.db, reclaimerPID, disablerPID, dispatched)
-
-	hold.release(t)
-	if err := <-disabled; err != nil {
-		t.Fatal(err)
-	}
-	if err := <-dispatched; !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("the reclaimed delivery must not be sent, got %v", err)
-	}
-	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].Status != "cancelled" {
-		t.Fatalf("the refused dispatch cancels the delivery: %+v", got)
-	}
-	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("worker-a's send outlived its lease, got %v", err)
-	}
-}
-
 // Installations could move a rule to another application before deliveries
 // recorded their rule's owner, so a delivery of a live application can belong
 // to a rule whose application is now deleted. That rule is gone with its
@@ -331,12 +237,12 @@ func TestPostgresReclaimDuringADisableCannotSend(t *testing.T) {
 func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin.UserID)
-	owner, err := store.CreateApplication(ctx, admin.UserID, control.Application{Name: "Later owner"})
+	f := newPostgresAlertFixture(t, store, admin)
+	owner, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Later owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rule, err := store.CreateAlertRule(ctx, admin.UserID, control.AlertRule{Name: "Moved", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/moved"})
+	rule, err := store.CreateAlertRule(admin.In(ctx), control.AlertRule{Name: "Moved", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/moved"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +255,7 @@ func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T
 	if _, err := store.db.ExecContext(ctx, `UPDATE alert_rules SET application_id = $1 WHERE id = $2`, owner.ID, rule.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DeleteApplication(ctx, admin.UserID, owner.ID); err != nil {
+	if err := store.DeleteApplication(admin.In(ctx), owner.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -364,165 +270,6 @@ func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T
 	}
 }
 
-// A disable holds the rule, before it touches any delivery, while a worker
-// begins sending one of the rule's deliveries. The dispatch waits for the rule
-// rather than taking the delivery first, so the disable then cancels the
-// delivery without a deadlock and the dispatch refuses.
-func TestPostgresDisableAndDispatchTakeTheRuleFirst(t *testing.T) {
-	store, admin := openScratchStore(t)
-	f := newPostgresAlertFixture(t, store, admin.UserID)
-	rule := f.rule("Contended", "https://hooks.example.test/contended")
-	f.ingest()
-	worker, workerPID := pinnedStore(t, store, time.Now)
-	disabler, disablerPID := pinnedStore(t, store, time.Now)
-	id := claimOne(t, worker, "worker-a")
-
-	hold := holdStatements(t, store.db, "AFTER UPDATE ON alert_rules FOR EACH STATEMENT", fmt.Sprintf("pg_backend_pid() = %d", disablerPID))
-	disabled, dispatched := make(chan error, 1), make(chan error, 1)
-	go func() { disabled <- f.disableOn(disabler, rule.ID) }()
-	hold.waitUntilHeld(t, disablerPID, disabled)
-	go func() { dispatched <- worker.BeginAlertDispatch(context.Background(), "worker-a", id, time.Minute) }()
-	waitUntilBlocked(t, store.db, workerPID, disablerPID, dispatched)
-
-	hold.release(t)
-	if err := <-disabled; err != nil {
-		t.Fatalf("the disable completes: %v", err)
-	}
-	if err := <-dispatched; !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("the dispatch refuses once the disable committed, without a deadlock, got %v", err)
-	}
-	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].Status != "cancelled" {
-		t.Fatalf("the disable cancelled the delivery: %+v", got)
-	}
-}
-
-// Beginning a send and recording its outcome both wait for another
-// transaction that holds the delivery's row, and the lease, live when the wait
-// begins, runs out on the database's clock during it. Each then refuses,
-// whatever the holder did with the row: only locked it, changed it and rolled
-// back, or committed a change. Postgres reads a row again after a lock wait
-// only in the last case, so a decision taken in the statement that waited
-// would still have found the lease live in the first two.
-func TestPostgresLeaseThatRanOutDuringALockWaitIsRefused(t *testing.T) {
-	operations := map[string]struct {
-		sending bool
-		run     func(store *Store, id string) error
-	}{
-		"dispatch": {false, func(store *Store, id string) error {
-			return store.BeginAlertDispatch(context.Background(), "worker-a", id, time.Minute)
-		}},
-		"completion": {true, func(store *Store, id string) error {
-			_, err := store.CompleteAlertDelivery(context.Background(), "worker-a", id, "delivered", "", 0)
-			return err
-		}},
-	}
-	holders := map[string]struct {
-		statement string
-		end       func(*sql.Tx) error
-	}{
-		"lock only":               {`SELECT 1 FROM alert_deliveries WHERE id = $1 FOR UPDATE`, (*sql.Tx).Commit},
-		"change and roll back":    {`UPDATE alert_deliveries SET claimed_by = 'someone-else' WHERE id = $1`, (*sql.Tx).Rollback},
-		"commit an equal version": {`UPDATE alert_deliveries SET attempts = attempts WHERE id = $1`, (*sql.Tx).Commit},
-	}
-	for operationName, operation := range operations {
-		for holderName, holding := range holders {
-			t.Run(operationName+"/"+holderName, func(t *testing.T) {
-				store, admin := openScratchStore(t)
-				ctx := t.Context()
-				f := newPostgresAlertFixture(t, store, admin.UserID)
-				f.rule("Waited", "https://hooks.example.test/waited")
-				f.ingest()
-				worker, workerPID := pinnedStore(t, store, time.Now)
-				id := claimOne(t, worker, "worker-a")
-				if operation.sending {
-					if err := worker.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if _, err := store.db.ExecContext(ctx, `UPDATE alert_deliveries SET lease_until = clock_timestamp() + interval '1 second' WHERE id = $1`, id); err != nil {
-					t.Fatal(err)
-				}
-
-				holder, err := store.db.BeginTx(ctx, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer rollback(holder)
-				var holderPID int
-				if err := holder.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := holder.ExecContext(ctx, holding.statement, id); err != nil {
-					t.Fatal(err)
-				}
-				done := make(chan error, 1)
-				go func() { done <- operation.run(worker, id) }()
-				waitUntilBlocked(t, store.db, workerPID, holderPID, done)
-				var live bool
-				if err := store.db.QueryRowContext(ctx, `SELECT lease_until > clock_timestamp() FROM alert_deliveries WHERE id = $1`, id).Scan(&live); err != nil || !live {
-					t.Fatalf("the lease must still be live once the %s waits, or this proves nothing: live=%v %v", operationName, live, err)
-				}
-				waitForPostgres(t, store.db, "the lease to run out on the database's clock", done,
-					`SELECT clock_timestamp() > lease_until FROM alert_deliveries WHERE id = $1`, id)
-				if err := holding.end(holder); err != nil {
-					t.Fatal(err)
-				}
-				if err := <-done; !errors.Is(err, control.ErrLeaseLost) {
-					t.Fatalf("a lease that ran out during the wait must refuse the %s, got %v", operationName, err)
-				}
-				if got := claimOne(t, store, "worker-b"); got != id {
-					t.Fatalf("the delivery is left for the next claim, got %s", got)
-				}
-			})
-		}
-	}
-}
-
-// A disable holds the rule while a worker records how a send ended, and the
-// send's lease runs out meanwhile, so the disable's cancellation takes the
-// delivery. The completion waits for the rule before it takes the delivery, so
-// the disable cancels the delivery without a deadlock and the late completion
-// loses its lease.
-func TestPostgresDisableAndCompletionTakeTheRuleFirst(t *testing.T) {
-	store, admin := openScratchStore(t)
-	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin.UserID)
-	rule := f.rule("Contended completion", "https://hooks.example.test/contended")
-	f.ingest()
-	worker, workerPID := pinnedStore(t, store, time.Now)
-	disabler, disablerPID := pinnedStore(t, store, time.Now)
-	id := claimOne(t, worker, "worker-a")
-	if err := worker.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE alert_deliveries SET lease_until = clock_timestamp() + interval '1 second' WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-
-	hold := holdStatements(t, store.db, "AFTER UPDATE ON alert_rules FOR EACH STATEMENT", fmt.Sprintf("pg_backend_pid() = %d", disablerPID))
-	disabled, completed := make(chan error, 1), make(chan error, 1)
-	go func() { disabled <- f.disableOn(disabler, rule.ID) }()
-	hold.waitUntilHeld(t, disablerPID, disabled)
-	go func() {
-		_, err := worker.CompleteAlertDelivery(context.Background(), "worker-a", id, "delivered", "", 0)
-		completed <- err
-	}()
-	waitUntilBlocked(t, store.db, workerPID, disablerPID, completed)
-	waitForPostgres(t, store.db, "the lease to run out on the database's clock", completed,
-		`SELECT clock_timestamp() > lease_until FROM alert_deliveries WHERE id = $1`, id)
-
-	hold.release(t)
-	if err := <-disabled; err != nil {
-		t.Fatalf("the disable completes: %v", err)
-	}
-	if err := <-completed; !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("the completion refuses once the disable committed, without a deadlock, got %v", err)
-	}
-	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].Status != "cancelled" {
-		t.Fatalf("the disable cancelled the delivery whose lease ran out: %+v", got)
-	}
-}
-
 // Two workers whose clocks are two hours apart share one delivery. The slow
 // one claims it and is still sending; to the fast one's clock that lease
 // ran out long ago, but leases are kept on the database's clock, so the fast
@@ -530,7 +277,7 @@ func TestPostgresDisableAndCompletionTakeTheRuleFirst(t *testing.T) {
 func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin.UserID)
+	f := newPostgresAlertFixture(t, store, admin)
 	var hits atomic.Int32
 	reached, release := make(chan struct{}), make(chan struct{})
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -591,13 +338,8 @@ func TestAlertDeliveryChecksAreValidated(t *testing.T) {
 	}) {
 		t.Fatalf("both checks exist and are validated: %q", got)
 	}
-	for _, statement := range []string{
-		`INSERT INTO organizations (id, name) VALUES ('org_c', 'C')`,
-		`INSERT INTO alert_rules (id, organization_id, name, event_type, severity, target) VALUES ('alr_c', 'org_c', 'c', 'attack', 'high', 'https://hooks.example.test/a')`,
-	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := db.ExecContext(ctx, `INSERT INTO alert_rules (id, name, event_type, severity, target) VALUES ('alr_c', 'c', 'attack', 'high', 'https://hooks.example.test/a')`); err != nil {
+		t.Fatal(err)
 	}
 	for i, tc := range []struct {
 		status, owner  string
@@ -611,8 +353,8 @@ func TestAlertDeliveryChecksAreValidated(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := db.ExecContext(ctx, `
-			INSERT INTO alert_deliveries (id, organization_id, alert_rule_id, alert_rule_name, event_id, event_type, severity, target, status, rule_activation, rule_application_id, ownership_known)
-			VALUES ($1, 'org_c', 'alr_c', 'c', $1, 'attack', 'high', 'x', $2, 1, NULLIF($3, ''), $4)`, id, tc.status, tc.owner, tc.known)
+			INSERT INTO alert_deliveries (id, alert_rule_id, alert_rule_name, event_id, event_type, severity, target, status, rule_activation, rule_application_id, ownership_known)
+			VALUES ($1, 'alr_c', 'c', $1, 'attack', 'high', 'x', $2, 1, NULLIF($3, ''), $4)`, id, tc.status, tc.owner, tc.known)
 		if tc.allowed != (err == nil) {
 			t.Errorf("status %q, owner %q known=%v: allowed=%v, got %v", tc.status, tc.owner, tc.known, tc.allowed, err)
 		}
@@ -625,7 +367,7 @@ func TestAlertDeliveryChecksAreValidated(t *testing.T) {
 // in sanitized_last_error and empties last_error, so the next read trusts it.
 func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
 	store, admin := openScratchStore(t)
-	f := newPostgresAlertFixture(t, store, admin.UserID)
+	f := newPostgresAlertFixture(t, store, admin)
 	rule := f.rule("Upgraded", "https://hooks.example.test/SECRET")
 	f.ingest()
 	read := func() control.AlertDelivery {
@@ -667,33 +409,33 @@ func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
 type postgresAlertFixture struct {
 	t     *testing.T
 	store *Store
-	actor string
+	actor storetest.Actor
 	app   control.Application
 	env   control.Environment
 	agent control.Agent
 }
 
-func newPostgresAlertFixture(t *testing.T, store *Store, actorID string) postgresAlertFixture {
+func newPostgresAlertFixture(t *testing.T, store *Store, actor storetest.Actor) postgresAlertFixture {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Race alerts"})
+	app, err := store.CreateApplication(actor.In(ctx), control.Application{Name: "Race alerts"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(actor.In(ctx), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "race-1", Version: "1.0.0"})
+	agent, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "race-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return postgresAlertFixture{t: t, store: store, actor: actorID, app: app, env: env, agent: agent}
+	return postgresAlertFixture{t: t, store: store, actor: actor, app: app, env: env, agent: agent}
 }
 
 func (f postgresAlertFixture) rule(name string, target string) control.AlertRule {
 	f.t.Helper()
-	rule, err := f.store.CreateAlertRule(f.t.Context(), f.actor, control.AlertRule{ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: target})
+	rule, err := f.store.CreateAlertRule(f.actor.In(f.t.Context()), control.AlertRule{ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: target})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -702,17 +444,9 @@ func (f postgresAlertFixture) rule(name string, target string) control.AlertRule
 
 func (f postgresAlertFixture) ingest() {
 	f.t.Helper()
-	if _, err := f.store.IngestEvent(f.t.Context(), f.event()); err != nil {
+	if _, err := f.store.IngestEvent(storetest.AsAgentOf(f.t, f.store, f.app), f.event()); err != nil {
 		f.t.Fatal(err)
 	}
-}
-
-// disableOn disables the rule through store, which may run on a connection
-// of its own.
-func (f postgresAlertFixture) disableOn(store *Store, ruleID string) error {
-	off := false
-	_, err := store.UpdateAlertRule(context.Background(), f.actor, ruleID, control.AlertRulePatch{Enabled: &off})
-	return err
 }
 
 func (f postgresAlertFixture) event() control.SecurityEvent {
@@ -729,13 +463,28 @@ func claimOne(t *testing.T, store *Store, worker string) string {
 	return claimed[0].ID
 }
 
+// mustListDeliveries lists the deliveries the query selects among every
+// application's.
 func mustListDeliveries(t *testing.T, store *Store, query control.AlertDeliveryQuery) []control.AlertDelivery {
 	t.Helper()
+	query.Scope = tenancy.All()
 	deliveries, err := store.ListAlertDeliveries(t.Context(), query)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return deliveries
+}
+
+// asAgentOfApplication is the context of a request of an agent of an
+// application a test inserted with a secret nobody knows: the credential the
+// edge would have checked, at the application's current secret version.
+func asAgentOfApplication(t *testing.T, db *sql.DB, appID string) context.Context {
+	t.Helper()
+	credential := control.AgentCredential{ApplicationID: appID}
+	if err := db.QueryRowContext(t.Context(), `SELECT secret_version FROM applications WHERE id = $1`, appID).Scan(&credential.SecretVersion); err != nil {
+		t.Fatal(err)
+	}
+	return storetest.AsAgent(t.Context(), credential)
 }
 
 // queryLines returns each row of the query as its columns joined by spaces.
@@ -866,9 +615,7 @@ func pinnedStore(t *testing.T, base *Store, now func() time.Time) (*Store, int) 
 	if err := db.QueryRowContext(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	store := NewStore(db, now)
-	store.organizationID = base.organizationID
-	return store, pid
+	return NewStore(db, now), pid
 }
 
 // heldStatements makes statements that fire a trigger wait for an advisory

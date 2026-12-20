@@ -15,10 +15,11 @@ import (
 )
 
 // personHistory is what a serial order of the five operations on one account
-// leaves behind: how the two requests that can be refused ended, the password
+// leaves behind: how the requests that can be refused ended, the password
 // that signs in, whether the account is disabled and which sessions are live.
 type personHistory struct {
 	changeOwn, signIn string
+	reset, disable    string
 	password          string
 	disabled          bool
 	ownSession        bool
@@ -28,8 +29,12 @@ type personHistory struct {
 
 // serialHistory runs the operations one after another, each atomically, on an
 // account that starts with its original password, enabled and signed in twice.
+// The administrator prepared the reset and the disable against the account as
+// it was before any of them ran, so each is refused as stale once another
+// edit of the account (a password change included) has landed.
 func serialHistory(order []string) personHistory {
 	h := personHistory{password: "original", ownSession: true, leavingSession: true}
+	revised := false
 	for _, operation := range order {
 		switch operation {
 		case "change own password":
@@ -39,12 +44,23 @@ func serialHistory(order []string) personHistory {
 			}
 			h.changeOwn, h.password = "done", "own"
 			h.leavingSession, h.signInSession = false, false
+			revised = true
 		case "reset":
-			h.password = "reset"
+			if revised {
+				h.reset = "stale"
+				continue
+			}
+			h.reset, h.password = "done", "reset"
 			h.ownSession, h.leavingSession, h.signInSession = false, false, false
+			revised = true
 		case "disable":
-			h.disabled = true
+			if revised {
+				h.disable = "stale"
+				continue
+			}
+			h.disable, h.disabled = "done", true
 			h.ownSession, h.leavingSession, h.signInSession = false, false, false
+			revised = true
 		case "sign in":
 			if h.password != "original" || h.disabled {
 				h.signIn = "refused"
@@ -85,9 +101,9 @@ func sessionIsLive(t *testing.T, store *Store, token string) bool {
 // Credential changes, revocations, sign-ins, logouts and privilege changes on
 // the same accounts finish without a deadlock and leave what some serial order
 // of them leaves. Every operation runs on a backend of its own and is proven
-// to be queued on the two accounts' rows before they are released, so the
+// to be queued behind the installation lock before it is released, so the
 // operations really overlap; the order they start in, and with it the order
-// the lock queues serve them, differs from round to round. Each has valid
+// the lock queue serves them, differs from round to round. Each has valid
 // input and a session of its own, so none is refused for another reason: a
 // refusal must be the one a serial order gives.
 func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
@@ -123,7 +139,7 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 
 		operations := []operation{
 			{"change own password", func(w worker) error {
-				return w.ChangeOwnPassword(ctx, own, storetest.InitialPassword, candidates["own"])
+				return w.ChangeOwnPassword(own.In(ctx), storetest.InitialPassword, candidates["own"])
 			}},
 			{"sign in", func(w worker) (err error) {
 				signedIn, _, err = w.Login(ctx, person.Email, storetest.InitialPassword)
@@ -133,22 +149,22 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 			// An administrator editing their own record, changing their own
 			// password and signing another session out: all on the same row.
 			{"rename self", func(w worker) error {
-				_, err := w.UpdateUser(ctx, bossActor, boss.ID, control.UserPatch{Name: &newName})
+				_, err := storetest.EditUser(bossActor.In(ctx), w, boss.ID, control.UserPatch{Name: &newName})
 				return err
 			}},
 			{"change own password as administrator", func(w worker) error {
-				return w.ChangeOwnPassword(ctx, bossActor, storetest.InitialPassword, storetest.InitialPassword)
+				return w.ChangeOwnPassword(bossActor.In(ctx), storetest.InitialPassword, storetest.InitialPassword)
 			}},
 			{"logout as administrator", func(w worker) error { return w.Logout(ctx, bossLeaving.SessionToken) }},
 		}
 		personOperations := []string{"change own password", "sign in", "logout"}
 		if withReset {
-			operations = append(operations, operation{"reset", func(w worker) error { return w.ResetUserPassword(ctx, admin, person.ID, candidates["reset"]) }})
+			operations = append(operations, operation{"reset", func(w worker) error { return storetest.ResetPassword(admin.In(ctx), w, person.ID, candidates["reset"]) }})
 			personOperations = append(personOperations, "reset")
 		}
 		if withDisable {
 			operations = append(operations, operation{"disable", func(w worker) error {
-				_, err := w.UpdateUser(ctx, admin, person.ID, control.UserPatch{Disabled: &yes})
+				_, err := storetest.EditUser(admin.In(ctx), w, person.ID, control.UserPatch{Disabled: &yes})
 				return err
 			}})
 			personOperations = append(personOperations, "disable")
@@ -175,7 +191,7 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 			auditBefore[e.what] = countAudit(e.action, e.column, e.id)
 		}
 
-		gate := beginLocked(t, store, `SELECT 1 FROM users WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`, person.ID, boss.ID)
+		gate := holdInstallation(t, store)
 		results := make([]chan error, len(operations))
 		for _, i := range rand.New(rand.NewPCG(uint64(round), 7)).Perm(len(operations)) {
 			results[i] = pending(func() error { return operations[i].run(workers[i]) })
@@ -189,10 +205,22 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 			errs[operation.name] = requireFinished(t, fmt.Sprintf("round %d: %s", round, operation.name), results[i])
 		}
 
-		// The administrator's operations always complete.
-		for _, name := range slices.Concat([]string{"rename self", "change own password as administrator", "logout as administrator", "logout"}, personOperations[3:]) {
+		// The administrator's operations complete, but for an edit refused
+		// because another edit of the same account landed first.
+		for _, name := range []string{"change own password as administrator", "logout as administrator", "logout"} {
 			if err := errs[name]; err != nil {
 				t.Fatalf("round %d: %s must always complete, got %v", round, name, err)
+			}
+		}
+		edited := func(name string) string {
+			switch err := errs[name]; {
+			case err == nil:
+				return "done"
+			case errors.Is(err, control.ErrConflict):
+				return "stale"
+			default:
+				t.Fatalf("round %d: %s ended with %v, which no serial order produces", round, name, err)
+				return ""
 			}
 		}
 		got := personHistory{
@@ -216,6 +244,12 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 		default:
 			t.Fatalf("round %d: sign in ended with %v, which no serial order produces", round, err)
 		}
+		if withReset {
+			got.reset = edited("reset")
+		}
+		if withDisable {
+			got.disable = edited("disable")
+		}
 		var hash string
 		var disabled sql.NullTime
 		if err := store.db.QueryRowContext(ctx, `SELECT password_hash, disabled_at FROM users WHERE id = $1`, person.ID).Scan(&hash, &disabled); err != nil {
@@ -234,12 +268,12 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 		// Each operation's effect on the audit log matches how it ended.
 		wantAudit := map[string]int{
 			"person password change": b2i(got.changeOwn == "done"),
-			"person reset":           b2i(withReset),
-			"person update":          b2i(withDisable),
+			"person reset":           b2i(got.reset == "done"),
+			"person update":          b2i(got.disable == "done"),
 			"person sign-in":         b2i(got.signIn == "done"),
 			"person logout":          1,
 			"boss password change":   1,
-			"boss update":            1,
+			"boss update":            b2i(edited("rename self") == "done"),
 			"boss logout":            1,
 		}
 		for _, e := range auditEntries {
@@ -248,11 +282,12 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 			}
 		}
 
-		// The administrator's own account: renamed, and the signed-out
-		// session gone while the current one is kept.
+		// The administrator's own account: renamed unless their password
+		// change landed first, and the signed-out session gone while the
+		// current one is kept.
 		var name string
-		if err := store.db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, boss.ID).Scan(&name); err != nil || name != newName {
-			t.Fatalf("round %d: the administrator's rename is %q (%v), want %q", round, name, err, newName)
+		if err := store.db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, boss.ID).Scan(&name); err != nil || (name == newName) != (edited("rename self") == "done") {
+			t.Fatalf("round %d: the administrator's rename ended %s and the name is %q (%v)", round, edited("rename self"), name, err)
 		}
 		if !sessionIsLive(t, store, bossActor.SessionToken) || sessionIsLive(t, store, bossLeaving.SessionToken) {
 			t.Fatalf("round %d: the administrator keeps the session that changed the password and loses the one that signed out", round)

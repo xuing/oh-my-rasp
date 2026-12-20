@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func conflictOn(path string, message string) map[string]any {
@@ -76,7 +78,7 @@ func TestApplicationLifecycleOverHTTP(t *testing.T) {
 		t.Fatalf("the secret belongs beside the application, not inside it: %v", response)
 	}
 
-	updated := client.request(t, http.MethodPatch, "/api/v1/applications/"+appID, token, map[string]any{"name": "Payments", "description": ""})
+	updated := client.request(t, http.MethodPatch, "/api/v1/applications/"+appID, token, map[string]any{"expected_revision": 1, "name": "Payments", "description": ""})
 	if updated["name"] != "Payments" || updated["description"] != "" || len(arrayValue(t, updated, "environments")) != 1 {
 		t.Fatalf("unexpected updated application %v", updated)
 	}
@@ -95,14 +97,14 @@ func TestApplicationLifecycleOverHTTP(t *testing.T) {
 	if envBody["application_id"] != appID || envBody["kind"] != "test" {
 		t.Fatalf("unexpected environment %v", envBody)
 	}
-	patched := client.request(t, http.MethodPatch, "/api/v1/applications/"+appID+"/environments/"+envID, token, map[string]any{"name": "staging", "kind": "staging"})
+	patched := client.request(t, http.MethodPatch, "/api/v1/applications/"+appID+"/environments/"+envID, token, map[string]any{"expected_revision": 1, "name": "staging", "kind": "staging"})
 	if patched["name"] != "staging" || patched["kind"] != "staging" || patched["id"] != envID {
 		t.Fatalf("unexpected patched environment %v", patched)
 	}
 	if rec := client.raw(t, http.MethodDelete, "/api/v1/applications/"+appID+"/environments/"+envID, token, nil, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d: %s", rec.Code, rec.Body.String())
 	}
-	missing := client.raw(t, http.MethodPatch, "/api/v1/applications/"+appID+"/environments/"+envID, token, nil, map[string]any{"name": "again"})
+	missing := client.raw(t, http.MethodPatch, "/api/v1/applications/"+appID+"/environments/"+envID, token, nil, map[string]any{"expected_revision": 2, "name": "again"})
 	assertErrorBody(t, missing, http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
 
 	for _, action := range []string{"application.create", "application.update", "environment.create", "environment.update", "environment.delete"} {
@@ -119,7 +121,7 @@ func TestApplicationLifecycleOverHTTP(t *testing.T) {
 		{http.MethodPost, "/api/v1/applications/" + appID + "/secret/rotate"},
 		{http.MethodPost, "/api/v1/applications/" + appID + "/environments"},
 	} {
-		rec := client.raw(t, request.method, request.path, token, nil, map[string]any{"name": "x", "kind": "test", "expected_secret_version": 1})
+		rec := client.raw(t, request.method, request.path, token, nil, map[string]any{"expected_revision": 2, "name": "x", "kind": "test", "expected_secret_version": 1})
 		assertErrorBody(t, rec, http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
 	}
 }
@@ -132,9 +134,9 @@ func TestApplicationAndEnvironmentNamesAreUnique(t *testing.T) {
 
 	other := client.request(t, http.MethodPost, "/api/v1/applications", token, map[string]any{"name": "Ledger"})
 	otherID := stringValue(t, objectValue(t, other, "application"), "id")
-	assertErrorBody(t, client.raw(t, http.MethodPatch, "/api/v1/applications/"+otherID, token, nil, map[string]any{"name": "Demo Java Service"}),
+	assertErrorBody(t, client.raw(t, http.MethodPatch, "/api/v1/applications/"+otherID, token, nil, map[string]any{"expected_revision": 1, "name": "Demo Java Service"}),
 		http.StatusConflict, conflictOn("/name", control.ErrApplicationNameTaken.Message))
-	if rec := client.raw(t, http.MethodPatch, "/api/v1/applications/"+otherID, token, nil, map[string]any{"name": "Ledger"}); rec.Code != http.StatusOK {
+	if rec := client.raw(t, http.MethodPatch, "/api/v1/applications/"+otherID, token, nil, map[string]any{"expected_revision": 1, "name": "Ledger"}); rec.Code != http.StatusOK {
 		t.Fatalf("keeping the name is not a conflict, got %d: %s", rec.Code, rec.Body.String())
 	}
 
@@ -142,7 +144,7 @@ func TestApplicationAndEnvironmentNamesAreUnique(t *testing.T) {
 	assertErrorBody(t, client.raw(t, http.MethodPost, envs, token, nil, map[string]any{"name": "production", "kind": "production"}),
 		http.StatusConflict, conflictOn("/name", control.ErrEnvironmentNameTaken.Message))
 	client.request(t, http.MethodPost, envs, token, map[string]any{"name": "qa", "kind": "test"})
-	assertErrorBody(t, client.raw(t, http.MethodPatch, envs+"/env_default", token, nil, map[string]any{"name": "qa"}),
+	assertErrorBody(t, client.raw(t, http.MethodPatch, envs+"/env_default", token, nil, map[string]any{"expected_revision": 1, "name": "qa"}),
 		http.StatusConflict, conflictOn("/name", control.ErrEnvironmentNameTaken.Message))
 	assertErrorBody(t, client.raw(t, http.MethodPost, "/api/v1/applications", token, nil, map[string]any{"name": "Twins", "environments": []any{
 		map[string]any{"name": "a", "kind": "test"}, map[string]any{"name": "a", "kind": "test"},
@@ -173,11 +175,11 @@ func TestApplicationRequestsAreValidatedAgainstTheContract(t *testing.T) {
 		{"environment name", http.MethodPost, "/api/v1/applications", map[string]any{"name": "ok", "environments": []any{map[string]any{"name": "Prod", "kind": "production"}}}, invalidField("/environments/0/name", "invalid_format", pattern)},
 		{"environment kind", http.MethodPost, "/api/v1/applications", map[string]any{"name": "ok", "environments": []any{map[string]any{"name": "prod", "kind": "custom"}}}, invalidField("/environments/0/kind", "invalid", kinds)},
 		{"name type", http.MethodPost, "/api/v1/applications", map[string]any{"name": 7}, invalidField("/name", "invalid_type", "must be a string")},
-		{"empty application patch", http.MethodPatch, "/api/v1/applications/app_default", map[string]any{}, invalidField("", "too_short", "must have at least 1 member")},
+		{"empty application patch", http.MethodPatch, "/api/v1/applications/app_default", map[string]any{"expected_revision": 1}, invalidField("", "too_short", "must have at least 2 members")},
 		{"environment create without kind", http.MethodPost, "/api/v1/applications/app_default/environments", map[string]any{"name": "qa"}, invalidField("/kind", "required", "is required")},
 		{"environment create name", http.MethodPost, "/api/v1/applications/app_default/environments", map[string]any{"name": "Q A", "kind": "test"}, invalidField("/name", "invalid_format", pattern)},
-		{"environment patch kind", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"kind": "custom"}, invalidField("/kind", "invalid", kinds)},
-		{"empty environment patch", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{}, invalidField("", "too_short", "must have at least 1 member")},
+		{"environment patch kind", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"expected_revision": 1, "kind": "custom"}, invalidField("/kind", "invalid", kinds)},
+		{"empty environment patch", http.MethodPatch, "/api/v1/applications/app_default/environments/env_default", map[string]any{"expected_revision": 1}, invalidField("", "too_short", "must have at least 2 members")},
 		{"rotation without a version", http.MethodPost, "/api/v1/applications/app_default/secret/rotate", map[string]any{}, invalidField("/expected_secret_version", "required", "is required")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -229,14 +231,14 @@ func TestListApplicationsReturnsTheCallersScopeWithEnvironmentsAndFleetCounts(t 
 	}{{visible, visibleEnv}, {visible, visibleEnv}, {hidden, hiddenEnv}} {
 		client.registerAgent(t, appHeaders(target.app.ID, target.app.Secret), target.env, "host")
 	}
-	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: visible.ID})
+	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: visible.ID})
 	if err != nil || len(agents.Items) != 2 {
 		t.Fatalf("expected two registered agents: %v (%v)", agents, err)
 	}
-	if _, err := client.store.UpdateAgent(t.Context(), testAdminID, agents.Items[0].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
+	if _, err := storetest.EditAgent(client.adminActor(t).In(t.Context()), client.store, agents.Items[0].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	_, scoped := client.createUser(t, "scoped@example.test", []control.Role{control.RoleViewer}, []string{visible.ID})
+	_, scoped := client.createUser(t, "scoped@example.test", []control.Role{control.RoleViewer}, tenancy.Only(visible.ID))
 
 	names := func(token string) []string {
 		var result []string
@@ -278,7 +280,7 @@ func TestDeletingAnEnvironmentWithAgentsIsRefusedWithTheirCount(t *testing.T) {
 	if !strings.HasPrefix(control.ErrEnvironmentInUse(2).Message, "2 agents are still registered") {
 		t.Fatalf("the conflict must name the count, got %q", control.ErrEnvironmentInUse(2).Message)
 	}
-	if _, err := client.store.DeleteAgents(t.Context(), testAdminID, []string{agentID}); err != nil {
+	if _, err := client.store.DeleteAgents(client.adminActor(t).In(t.Context()), []string{agentID}); err != nil {
 		t.Fatal(err)
 	}
 	assertErrorBody(t, client.raw(t, http.MethodDelete, path, token, nil, nil), http.StatusConflict, map[string]any{
@@ -320,7 +322,7 @@ func TestBootstrapSecretPreviewCountsCharactersForAViewer(t *testing.T) {
 				t.Fatal(err)
 			}
 			client := newTestClientWithServer(t, NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil))))
-			_, token := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, nil)
+			_, token := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, tenancy.All())
 
 			for _, path := range []string{"/api/v1/applications", "/api/v1/applications/app_default"} {
 				rec := client.raw(t, http.MethodGet, path, token, nil, nil)

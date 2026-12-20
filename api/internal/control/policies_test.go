@@ -33,7 +33,7 @@ func TestCanaryBucketVectors(t *testing.T) {
 }
 
 func TestResolveWalksFromEnvironmentToOrganization(t *testing.T) {
-	org := PolicyAssignment{ID: "pas_org", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeOrganization}}, Target: &PolicyRef{PolicyID: "pol_org", Version: 1, RuleCount: 1}, CanaryPercent: 100}
+	org := PolicyAssignment{ID: "pas_org", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeInstallation}}, Target: &PolicyRef{PolicyID: "pol_org", Version: 1, RuleCount: 1}, CanaryPercent: 100}
 	app := PolicyAssignment{ID: "pas_app", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeApplication, ApplicationID: "app_a"}}, CanaryPercent: 100}
 	env := PolicyAssignment{ID: "pas_env", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeEnvironment, ApplicationID: "app_a", EnvironmentID: "env_a"}}, Target: &PolicyRef{PolicyID: "pol_canary", Version: 2, RuleCount: 1}, CanaryPercent: 77, Baseline: &PolicyRef{PolicyID: "pol_org", Version: 1, RuleCount: 1}}
 	current := NewAssignments([]PolicyAssignment{org, app, env})
@@ -71,7 +71,7 @@ func TestAssignmentDraftNamesWhatItsActionNeeds(t *testing.T) {
 		{"full assignment", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: new("pol_a"), Version: new(1)}, nil},
 		{"canary", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: new("pol_a"), Version: new(1), CanaryPercent: percent(10)}, nil},
 		{"restore", AssignmentDraft{Scope: app, Action: RestoreAssignment, AssignmentID: new("pas_a")}, nil},
-		{"unassign", AssignmentDraft{Scope: PolicyScope{Kind: ScopeOrganization}, Action: UnassignPolicy}, nil},
+		{"unassign", AssignmentDraft{Scope: PolicyScope{Kind: ScopeInstallation}, Action: UnassignPolicy}, nil},
 		{"assign without version", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: new("pol_a")}, []string{"/version"}},
 		{"restore with policy", AssignmentDraft{Scope: app, Action: RestoreAssignment, AssignmentID: new("pas_a"), PolicyID: new("pol_a")}, []string{"/policy_id"}},
 		{"unassign with percentage", AssignmentDraft{Scope: app, Action: UnassignPolicy, CanaryPercent: percent(50)}, []string{"/canary_percent"}},
@@ -84,7 +84,7 @@ func TestAssignmentDraftNamesWhatItsActionNeeds(t *testing.T) {
 		{"a version past an integer column", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: new("pol_a"), Version: new(MaxPolicyVersion + 1)}, []string{"/version"}},
 		{"percentage over 100", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: new("pol_a"), Version: new(1), CanaryPercent: percent(101)}, []string{"/canary_percent"}},
 		{"explicit zero percentage", AssignmentDraft{Scope: app, Action: AssignPolicy, PolicyID: new("pol_a"), Version: new(1), CanaryPercent: percent(0)}, []string{"/canary_percent"}},
-		{"organization with application", AssignmentDraft{Scope: PolicyScope{Kind: ScopeOrganization, ApplicationID: "app_a"}, Action: UnassignPolicy}, []string{"/scope/application_id"}},
+		{"organization with application", AssignmentDraft{Scope: PolicyScope{Kind: ScopeInstallation, ApplicationID: "app_a"}, Action: UnassignPolicy}, []string{"/scope/application_id"}},
 		{"environment without ids", AssignmentDraft{Scope: PolicyScope{Kind: ScopeEnvironment}, Action: UnassignPolicy}, []string{"/scope/application_id", "/scope/environment_id"}},
 		{"unknown action", AssignmentDraft{Scope: app, Action: "rollback"}, []string{"/action"}},
 	} {
@@ -107,7 +107,7 @@ func TestHistoryCursorsBelongToTheirScope(t *testing.T) {
 	if revision, err := ParseHistoryCursor(app, cursor); err != nil || revision != 42 {
 		t.Fatalf("round trip: %d, %v", revision, err)
 	}
-	for _, bad := range []string{"", "!!", HistoryCursor(PolicyScope{Kind: ScopeOrganization}, 42), HistoryCursor(app, 0)} {
+	for _, bad := range []string{"", "!!", HistoryCursor(PolicyScope{Kind: ScopeInstallation}, 42), HistoryCursor(app, 0)} {
 		if _, err := ParseHistoryCursor(app, bad); err == nil {
 			t.Fatalf("cursor %q was accepted", bad)
 		}
@@ -116,15 +116,15 @@ func TestHistoryCursorsBelongToTheirScope(t *testing.T) {
 
 func TestPolicyVisibleToNarrowsAssignments(t *testing.T) {
 	policy := Policy{Assignments: []PolicyAssignment{
-		{ID: "org", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeOrganization}}},
+		{ID: "org", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeInstallation}}},
 		{ID: "a", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeApplication, ApplicationID: "app_a"}}},
 		{ID: "b", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeEnvironment, ApplicationID: "app_b", EnvironmentID: "env_b"}}},
 	}}
-	visible := policy.VisibleTo(tenancy.Scope{"app_a"})
+	visible := policy.VisibleTo(tenancy.Only("app_a"))
 	if visible.AssignmentCount != 2 || visible.Assignments[0].ID != "org" || visible.Assignments[1].ID != "a" {
 		t.Fatalf("visible to app_a: %#v", visible.Assignments)
 	}
-	if all := policy.VisibleTo(nil); all.AssignmentCount != 3 {
+	if all := policy.VisibleTo(tenancy.All()); all.AssignmentCount != 3 {
 		t.Fatalf("unrestricted: %d", all.AssignmentCount)
 	}
 }

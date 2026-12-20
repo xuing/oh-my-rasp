@@ -14,11 +14,12 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 func (c *testClient) seedEvent(t *testing.T, event control.SecurityEvent) string {
 	t.Helper()
-	agent, err := c.store.RegisterAgent(t.Context(), "app_default", "dev-app-secret", control.Agent{EnvironmentID: "env_default", Hostname: "events-1"})
+	agent, err := storetest.RegisterAgent(t.Context(), c.store, "app_default", "dev-app-secret", control.Agent{EnvironmentID: "env_default", Hostname: "events-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +27,7 @@ func (c *testClient) seedEvent(t *testing.T, event control.SecurityEvent) string
 	if event.Type == "" {
 		event.Type = "attack"
 	}
-	seeded, err := c.store.IngestEvent(t.Context(), event)
+	seeded, err := c.store.IngestEvent(c.agentOf(t, event.ApplicationID), event)
 	if err != nil {
 		t.Fatal(err)
 	}

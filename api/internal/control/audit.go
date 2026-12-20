@@ -18,7 +18,6 @@ type ActorKind string
 
 const (
 	ActorUser   ActorKind = "user"
-	ActorAgent  ActorKind = "agent"
 	ActorSystem ActorKind = "system"
 )
 

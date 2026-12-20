@@ -19,12 +19,12 @@ import (
 type ScopeKind string
 
 const (
-	ScopeOrganization ScopeKind = "organization"
+	ScopeInstallation ScopeKind = "installation"
 	ScopeApplication  ScopeKind = "application"
 	ScopeEnvironment  ScopeKind = "environment"
 )
 
-// PolicyScope is where a policy assignment applies: the organization, one
+// PolicyScope is where a policy assignment applies: the installation, one
 // application, or one environment of an application.
 type PolicyScope struct {
 	Kind          ScopeKind
@@ -32,7 +32,7 @@ type PolicyScope struct {
 	EnvironmentID string
 }
 
-// Key identifies the scope among the organization's assignments.
+// Key identifies the scope among the installation's assignments.
 func (s PolicyScope) Key() string {
 	switch s.Kind {
 	case ScopeApplication:
@@ -40,28 +40,23 @@ func (s PolicyScope) Key() string {
 	case ScopeEnvironment:
 		return "environment:" + s.EnvironmentID
 	}
-	return "organization"
+	return "installation"
 }
 
 // chainKeys lists the scopes that can decide what an agent runs, nearest first.
 func chainKeys(appID string, envID string) [3]string {
-	return [3]string{"environment:" + envID, "application:" + appID, "organization"}
+	return [3]string{"environment:" + envID, "application:" + appID, "installation"}
 }
 
 // enclosingKeys lists the scopes that strictly contain s, nearest first.
 func (s PolicyScope) enclosingKeys() []string {
 	switch s.Kind {
 	case ScopeEnvironment:
-		return []string{"application:" + s.ApplicationID, "organization"}
+		return []string{"application:" + s.ApplicationID, "installation"}
 	case ScopeApplication:
-		return []string{"organization"}
+		return []string{"installation"}
 	}
 	return nil
-}
-
-// encloses reports whether s strictly contains other.
-func (s PolicyScope) encloses(other PolicyScope) bool {
-	return slices.Contains(other.enclosingKeys(), s.Key())
 }
 
 // covers reports whether an agent of the application and environment is inside s.
@@ -76,10 +71,10 @@ func (s PolicyScope) covers(appID string, envID string) bool {
 }
 
 // visibleTo reports whether a caller limited to scope sees assignments of s.
-// The organization's assignment decides what every application inherits, so
+// The installation's assignment decides what every application inherits, so
 // every caller sees it.
 func (s PolicyScope) visibleTo(scope tenancy.Scope) bool {
-	return s.Kind == ScopeOrganization || scope.Allows(s.ApplicationID)
+	return s.Kind == ScopeInstallation || scope.Allows(s.ApplicationID)
 }
 
 // ScopeView is a scope with the names the console shows for it.
@@ -103,23 +98,13 @@ func (r *PolicyRef) same(other *PolicyRef) bool {
 	return r != nil && other != nil && r.PolicyID == other.PolicyID && r.Version == other.Version
 }
 
-// ActorFor records the user with the id, or the system when there is none
-// (the upgrade that converted earlier assignments). A policy change records
-// the email the account had then, not its name.
-func ActorFor(userID string, email string) RecordedActor {
-	if userID == "" {
-		return RecordedActor{Kind: ActorSystem}
-	}
-	return RecordedActor{Kind: ActorUser, ID: userID, Email: email}
-}
-
 // PolicyAssignment is one change to what a scope runs. Without a target the
 // scope stopped running its own policy and inherits its enclosing scope's. A
 // canary (CanaryPercent below 100) sends the agents outside it to Baseline,
 // the full assignment the scope ran when the canary started.
 type PolicyAssignment struct {
 	ID string
-	// Revision is the organization revision the change produced; it orders
+	// Revision is the installation revision the change produced; it orders
 	// history.
 	Revision      int64
 	Scope         ScopeView
@@ -199,7 +184,7 @@ func CanaryBucket(agentID string) int {
 	return int(hash.Sum32() % 100)
 }
 
-// Assignments are an organization's current assignments by scope key,
+// Assignments are an installation's current assignments by scope key,
 // including rows that unassigned a scope.
 type Assignments map[string]PolicyAssignment
 
@@ -308,10 +293,10 @@ func (a Assignments) VisibleTo(scope tenancy.Scope) []PolicyAssignment {
 	return rows
 }
 
-// SortAssignments orders the organization first, then applications, then
+// SortAssignments orders the installation first, then applications, then
 // environments, each by name.
 func SortAssignments(rows []PolicyAssignment) {
-	rank := map[ScopeKind]int{ScopeOrganization: 0, ScopeApplication: 1, ScopeEnvironment: 2}
+	rank := map[ScopeKind]int{ScopeInstallation: 0, ScopeApplication: 1, ScopeEnvironment: 2}
 	slices.SortFunc(rows, func(x, y PolicyAssignment) int {
 		return cmp.Or(
 			cmp.Compare(rank[x.Scope.Kind], rank[y.Scope.Kind]),
@@ -357,9 +342,9 @@ func (d AssignmentDraft) Validate() error {
 	add := func(path string, code string, message string) {
 		fields = append(fields, FieldError{Path: path, Code: code, Message: message})
 	}
-	needs := map[ScopeKind][2]bool{ScopeOrganization: {false, false}, ScopeApplication: {true, false}, ScopeEnvironment: {true, true}}
+	needs := map[ScopeKind][2]bool{ScopeInstallation: {false, false}, ScopeApplication: {true, false}, ScopeEnvironment: {true, true}}
 	if want, ok := needs[d.Scope.Kind]; !ok {
-		add("/scope/kind", FieldInvalidFormat, "must be organization, application or environment")
+		add("/scope/kind", FieldInvalidFormat, "must be installation, application or environment")
 	} else {
 		for i, member := range []struct{ path, value string }{{"/scope/application_id", d.Scope.ApplicationID}, {"/scope/environment_id", d.Scope.EnvironmentID}} {
 			switch {
@@ -407,7 +392,7 @@ func (d AssignmentDraft) Validate() error {
 // exist, or whose environment belongs to another application.
 func ScopeNotFound(scope PolicyScope, applicationFound bool, environmentFound bool) error {
 	switch {
-	case scope.Kind != ScopeOrganization && !applicationFound:
+	case scope.Kind != ScopeInstallation && !applicationFound:
 		return InvalidField("/scope/application_id", FieldNotFound, "does not name an application")
 	case scope.Kind == ScopeEnvironment && !environmentFound:
 		return InvalidField("/scope/environment_id", FieldNotFound, "does not name an environment of this application")
@@ -456,7 +441,7 @@ type AssignableVersion struct {
 }
 
 // AssignmentFacts are the stored state an assignment change is decided
-// against, read in one snapshot: under the organization lock for a change,
+// against, read in one snapshot: under the installation lock for a change,
 // in one repeatable-read transaction for a preview.
 type AssignmentFacts struct {
 	Revision int64
@@ -472,7 +457,7 @@ type AssignmentFacts struct {
 	// Inside holds the current rows with a target of the scopes inside this
 	// one, which a change would not reach. Only a preview reads them, as it
 	// names them in its answer; the number of them is the number of overrides
-	// the organization has made.
+	// the installation has made.
 	Inside Assignments
 	Target AssignableVersion
 	// Source is the assignment a restore names, nil when it does not exist.
@@ -557,8 +542,8 @@ func (v AssignableVersion) assignableTo(scope PolicyScope, policyPath string, ve
 		return InvalidField(policyPath, FieldNotFound, "does not name a policy")
 	case v.Archived:
 		return InvalidField(policyPath, FieldNotAllowed, "names an archived policy")
-	case v.ApplicationID != "" && scope.Kind == ScopeOrganization:
-		return InvalidField(policyPath, FieldNotAllowed, "names a policy of one application, which the organization cannot run")
+	case v.ApplicationID != "" && scope.Kind == ScopeInstallation:
+		return InvalidField(policyPath, FieldNotAllowed, "names a policy of one application, which the installation cannot run")
 	case v.ApplicationID != "" && v.ApplicationID != scope.ApplicationID:
 		return InvalidField(policyPath, FieldNotAllowed, "names a policy of another application")
 	case !v.VersionFound:
@@ -718,9 +703,9 @@ type AssignmentQuery struct {
 }
 
 // Matches reports whether a listed assignment belongs to the query: with an
-// application, the organization's, the application's and its environments'.
+// application, the installation's, the application's and its environments'.
 func (q AssignmentQuery) Matches(row PolicyAssignment) bool {
-	return q.ApplicationID == "" || row.Scope.Kind == ScopeOrganization || row.Scope.ApplicationID == q.ApplicationID
+	return q.ApplicationID == "" || row.Scope.Kind == ScopeInstallation || row.Scope.ApplicationID == q.ApplicationID
 }
 
 type AssignmentHistoryQuery struct {
@@ -772,6 +757,9 @@ func PageHistory(rows []PolicyAssignment, query AssignmentHistoryQuery) Assignme
 // PolicySummary is a policy as the list shows it. AssignmentCount counts the
 // current assignments the caller sees that use it as target or baseline.
 type PolicySummary struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision        int64
 	ID              string
 	Name            string
 	Description     string
@@ -845,9 +833,11 @@ type PolicyDraft struct {
 
 // PolicyPatch changes the members that are set.
 type PolicyPatch struct {
-	Name        *string
-	Description *string
-	Archived    *bool
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision int64
+	Name             *string
+	Description      *string
+	Archived         *bool
 }
 
 type PolicyQuery struct {
@@ -856,7 +846,7 @@ type PolicyQuery struct {
 }
 
 // Visible reports whether a policy owned by the application (none for an
-// organization-wide policy) is visible to the query's caller.
+// installation-wide policy) is visible to the query's caller.
 func (q PolicyQuery) Visible(applicationID string) bool {
 	return applicationID == "" || q.Scope.Allows(applicationID)
 }

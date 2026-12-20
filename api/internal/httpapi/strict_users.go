@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"slices"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
@@ -38,7 +37,7 @@ func (s *strictServer) ChangeOwnPassword(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, bodyRequired()
 	}
-	if err := s.server.store.ChangeOwnPassword(ctx, userActor(ctx), request.Body.CurrentPassword, request.Body.NewPassword); err != nil {
+	if err := s.server.store.ChangeOwnPassword(ctx, request.Body.CurrentPassword, request.Body.NewPassword); err != nil {
 		return nil, err
 	}
 	return generated.ChangeOwnPassword204Response{}, nil
@@ -63,12 +62,20 @@ func (s *strictServer) ListUsers(ctx context.Context, request generated.ListUser
 	return generated.ListUsers200JSONResponse{Items: items}, nil
 }
 
+func (s *strictServer) GetUser(ctx context.Context, request generated.GetUserRequestObject) (generated.GetUserResponseObject, error) {
+	user, err := s.server.store.GetUser(ctx, request.UserID)
+	if err != nil {
+		return nil, err
+	}
+	return generated.GetUser200JSONResponse(openAPIUser(user)), nil
+}
+
 func (s *strictServer) CreateUser(ctx context.Context, request generated.CreateUserRequestObject) (generated.CreateUserResponseObject, error) {
 	if request.Body == nil {
 		return nil, bodyRequired()
 	}
 	body := request.Body
-	created, err := s.server.store.CreateUser(ctx, userActor(ctx), control.NewUser{
+	created, err := s.server.store.CreateUser(ctx, control.NewUser{
 		Email:    string(body.Email),
 		Name:     body.Name,
 		Password: body.Password,
@@ -86,7 +93,7 @@ func (s *strictServer) UpdateUser(ctx context.Context, request generated.UpdateU
 		return nil, bodyRequired()
 	}
 	body := request.Body
-	patch := control.UserPatch{Name: body.Name, Disabled: body.Disabled}
+	patch := control.UserPatch{ExpectedRevision: body.ExpectedRevision, Name: body.Name, Disabled: body.Disabled}
 	if body.Roles != nil {
 		roles := controlRoles(*body.Roles)
 		patch.Roles = &roles
@@ -95,7 +102,7 @@ func (s *strictServer) UpdateUser(ctx context.Context, request generated.UpdateU
 		access := controlAccess(*body.Access)
 		patch.Access = &access
 	}
-	updated, err := s.server.store.UpdateUser(ctx, userActor(ctx), request.UserID, patch)
+	updated, err := s.server.store.UpdateUser(ctx, request.UserID, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +110,7 @@ func (s *strictServer) UpdateUser(ctx context.Context, request generated.UpdateU
 }
 
 func (s *strictServer) DeleteUser(ctx context.Context, request generated.DeleteUserRequestObject) (generated.DeleteUserResponseObject, error) {
-	if err := s.server.store.DeleteUser(ctx, userActor(ctx), request.UserID); err != nil {
+	if err := s.server.store.DeleteUser(ctx, request.UserID); err != nil {
 		return nil, err
 	}
 	return generated.DeleteUser204Response{}, nil
@@ -113,16 +120,11 @@ func (s *strictServer) ResetUserPassword(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, bodyRequired()
 	}
-	if err := s.server.store.ResetUserPassword(ctx, userActor(ctx), request.UserID, request.Body.Password); err != nil {
+	user, err := s.server.store.ResetUserPassword(ctx, request.UserID, request.Body.Password, request.Body.ExpectedRevision)
+	if err != nil {
 		return nil, err
 	}
-	return generated.ResetUserPassword204Response{}, nil
-}
-
-// userActor is the caller and the session the request presented, which the
-// store re-checks before it changes anything.
-func userActor(ctx context.Context) control.Actor {
-	return control.Actor{UserID: userFromContext(ctx).ID, SessionToken: sessionTokenFromContext(ctx)}
+	return generated.ResetUserPassword200JSONResponse(openAPIUser(user)), nil
 }
 
 func bodyRequired() error {
@@ -153,10 +155,11 @@ func openAPISession(session control.Session) generated.Session {
 // and users without an application list see every application.
 func openAPIUser(user control.User) generated.User {
 	access := generated.UserAccess{Mode: generated.All, ApplicationIds: []string{}}
-	if user.AllowedApplicationIDs != nil && !slices.Contains(user.Roles, control.RoleAdmin) {
-		access = generated.UserAccess{Mode: generated.Selected, ApplicationIds: append([]string{}, user.AllowedApplicationIDs...)}
+	if scope := user.EntitlementScope(); !scope.IsAll() {
+		access = generated.UserAccess{Mode: generated.Selected, ApplicationIds: append([]string{}, scope.IDs()...)}
 	}
 	return generated.User{
+		Revision:    user.Revision,
 		Id:          user.ID,
 		Access:      access,
 		Email:       user.Email,

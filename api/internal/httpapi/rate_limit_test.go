@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 func TestRateLimiterRejectsAPIRequests(t *testing.T) {
@@ -131,15 +132,16 @@ func TestTrustedProxyHonorsForwardedHeadersRightToLeft(t *testing.T) {
 
 func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 	store := testStore(t, time.Now)
-	app, err := store.CreateApplication(context.Background(), "usr_admin", control.Application{Name: "Rate Limit App"})
+	admin := seededAdmin(t, store)
+	app, err := store.CreateApplication(admin.In(context.Background()), control.Application{Name: "Rate Limit App"})
 	if err != nil {
 		t.Fatalf("create app: %v", err)
 	}
-	env, err := store.CreateEnvironment(context.Background(), "usr_admin", app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(context.Background()), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	agentA, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+	agentA, err := storetest.RegisterAgent(context.Background(), store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "node-a",
 		Runtime:       "java",
@@ -148,7 +150,7 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register agent A: %v", err)
 	}
-	agentB, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+	agentB, err := storetest.RegisterAgent(context.Background(), store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "node-b",
 		Runtime:       "java",
@@ -222,15 +224,16 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 
 func TestUnauthenticatedAgentRequestsCannotExhaustAgentQuota(t *testing.T) {
 	store := testStore(t, time.Now)
-	app, err := store.CreateApplication(context.Background(), "usr_admin", control.Application{Name: "Auth Scope App"})
+	admin := seededAdmin(t, store)
+	app, err := store.CreateApplication(admin.In(context.Background()), control.Application{Name: "Auth Scope App"})
 	if err != nil {
 		t.Fatalf("create app: %v", err)
 	}
-	env, err := store.CreateEnvironment(context.Background(), "usr_admin", app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(context.Background()), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	agent, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+	agent, err := storetest.RegisterAgent(context.Background(), store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "node-victim",
 		Runtime:       "java",

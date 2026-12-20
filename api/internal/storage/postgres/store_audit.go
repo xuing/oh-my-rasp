@@ -13,40 +13,22 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// recordedActor is the actor with the id as they are now: the account's email
-// and name, or only the id for an account that is gone. An empty id is the
-// system.
-func (s *Store) recordedActor(ctx context.Context, q queryer, actorID string) (control.RecordedActor, error) {
-	if actorID == "" {
-		return control.RecordedActor{Kind: control.ActorSystem}, nil
-	}
-	var email, name sql.NullString
-	if err := q.QueryRowContext(ctx, `SELECT email::text, name FROM users WHERE id = $1`, actorID).Scan(&email, &name); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return control.RecordedActor{}, err
-	}
-	return control.UserActor(actorID, email.String, name.String), nil
+// audit records what the caller did (control.Caller), naming them as the
+// door read the account: the entry keeps that email and name whatever happens
+// to the account later, and links to nothing.
+func (s *Store) audit(ctx context.Context, tx *sql.Tx, action string, resource string, details map[string]any) error {
+	return s.auditAs(ctx, tx, callerActor(ctx), action, resource, details)
 }
 
-// audit records what actorID did, naming the actor as the account is now: the
-// entry keeps that email and name whatever happens to the account, and links
-// to nothing.
-func (s *Store) audit(ctx context.Context, q queryer, actorID string, action string, resource string, details map[string]any) error {
-	actor, err := s.recordedActor(ctx, q, actorID)
-	if err != nil {
-		return err
-	}
-	return s.auditAs(ctx, q, actor, action, resource, details)
-}
-
-// auditAs records what actor did, for a change that has already named its
-// actor elsewhere, so that both say the same whatever happens to the account
-// between the two writes.
-func (s *Store) auditAs(ctx context.Context, q queryer, actor control.RecordedActor, action string, resource string, details map[string]any) error {
+// auditAs records what actor did: a user who is not the caller (one signing
+// in or out), the system for a maintenance job, or the caller named once for
+// a change that also records them elsewhere.
+func (s *Store) auditAs(ctx context.Context, tx *sql.Tx, actor control.RecordedActor, action string, resource string, details map[string]any) error {
 	body, err := json.Marshal(emptyMap(details))
 	if err != nil {
 		return err
 	}
-	_, err = q.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO audit_logs (id, actor_kind, actor_id, actor_email, actor_name, action, resource, details, created_at)
 		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6, $7, $8::jsonb, $9)
 	`, control.NewID("aud"), string(actor.Kind), actor.ID, actor.Email, actor.Name, action, resource, string(body), s.auditTime())
@@ -59,8 +41,10 @@ func (s *Store) auditTime() time.Time {
 	return s.now().UTC().Truncate(time.Microsecond)
 }
 
-func (s *Store) RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error {
-	return s.audit(ctx, s.db, actorID, action, resource, details)
+func (s *Store) RecordAuditLog(ctx context.Context, action string, resource string, details map[string]any) error {
+	return s.transact(ctx, console, func(ctx context.Context, tx *sql.Tx) error {
+		return s.audit(ctx, tx, action, resource, details)
+	})
 }
 
 const auditColumns = `id, actor_kind, COALESCE(actor_id, ''), COALESCE(actor_email, ''), COALESCE(actor_name, ''), action, resource, details::text, created_at`
@@ -119,7 +103,7 @@ func scanAuditLog(row interface{ Scan(...any) error }) (control.AuditLog, error)
 
 func (s *Store) ListAuditLogs(ctx context.Context, filter control.AuditFilter, after *control.AuditCursor, limit int) (control.AuditPage, error) {
 	conditions, args := auditWhere(filter, after)
-	rows, err := s.db.QueryContext(ctx, selectAuditLogs(conditions, limit+1), args...)
+	rows, err := s.one().QueryContext(ctx, selectAuditLogs(conditions, limit+1), args...)
 	if err != nil {
 		return control.AuditPage{}, err
 	}
@@ -144,84 +128,102 @@ func (s *Store) ListAuditLogs(ctx context.Context, filter control.AuditFilter, a
 }
 
 func (s *Store) GetAuditLog(ctx context.Context, auditLogID string) (control.AuditLog, error) {
-	entry, err := scanAuditLog(s.db.QueryRowContext(ctx, `SELECT `+auditColumns+` FROM audit_logs WHERE id = $1`, auditLogID))
+	entry, err := scanAuditLog(s.one().QueryRowContext(ctx, `SELECT `+auditColumns+` FROM audit_logs WHERE id = $1`, auditLogID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.AuditLog{}, control.ErrNotFound
 	}
 	return entry, err
 }
 
-// auditExport reads the entries of an export from one repeatable-read
-// snapshot, row by row, so what Truncated says holds for what Entries yields
-// and no more than a row is held in memory.
+// auditExport reads the entries of an export from one snapshot, row by row,
+// so what Truncated says holds for what Entries yields and no more than a row
+// is held in memory. The snapshot opens before ExportAuditLogs returns and
+// stays open, inside the door, until Entries ends or Close is called.
 type auditExport struct {
-	tx        *sql.Tx
-	rows      *sql.Rows
 	truncated bool
+	next      func() (control.AuditLog, error, bool)
+	stop      func()
 }
 
 func (s *Store) ExportAuditLogs(ctx context.Context, filter control.AuditFilter, limit int) (control.AuditExport, error) {
-	tx, err := s.beginExportSnapshot(ctx)
+	export := &auditExport{}
+	next, stop := iter.Pull2(s.auditEntries(ctx, filter, limit, &export.truncated))
+	first, err, more := next()
 	if err != nil {
+		stop()
 		return nil, err
 	}
-	export, err := openAuditExport(ctx, tx, filter, limit)
-	if err != nil {
-		_ = tx.Rollback()
-		return nil, err
+	pending := more
+	export.next = func() (control.AuditLog, error, bool) {
+		if pending {
+			pending = false
+			return first, nil, true
+		}
+		return next()
 	}
+	export.stop = stop
 	return export, nil
 }
 
-// beginExportSnapshot opens the one snapshot an export reads, so that the
-// count that decides whether it is truncated and the rows it holds are of
-// the same log however many entries are recorded between the two queries.
-func (s *Store) beginExportSnapshot(ctx context.Context) (*sql.Tx, error) {
-	return s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-}
-
-func openAuditExport(ctx context.Context, tx *sql.Tx, filter control.AuditFilter, limit int) (*auditExport, error) {
-	conditions, args := auditWhere(filter, nil)
-	matching, err := countMatchingAuditLogs(ctx, tx, conditions, args, limit)
-	if err != nil {
-		return nil, err
+// auditEntries yields the entries of an export from one snapshot, setting
+// truncated before the first.
+func (s *Store) auditEntries(ctx context.Context, filter control.AuditFilter, limit int, truncated *bool) iter.Seq2[control.AuditLog, error] {
+	return func(yield func(control.AuditLog, error) bool) {
+		err := s.transact(ctx, read, func(ctx context.Context, tx *sql.Tx) error {
+			conditions, args := auditWhere(filter, nil)
+			matching, err := countMatchingAuditLogs(ctx, tx, conditions, args, limit)
+			if err != nil {
+				return err
+			}
+			*truncated = matching > limit
+			rows, err := tx.QueryContext(ctx, selectAuditLogs(conditions, limit), args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				entry, err := scanAuditLog(rows)
+				if err != nil {
+					return err
+				}
+				if !yield(entry, nil) {
+					return nil
+				}
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			yield(control.AuditLog{}, err)
+		}
 	}
-	rows, err := tx.QueryContext(ctx, selectAuditLogs(conditions, limit), args...)
-	if err != nil {
-		return nil, err
-	}
-	return &auditExport{tx: tx, rows: rows, truncated: matching > limit}, nil
-}
-
-// countMatchingAuditLogs counts the entries the conditions select, up to one
-// more than limit, which is all an export needs to know.
-func countMatchingAuditLogs(ctx context.Context, tx *sql.Tx, conditions []string, args []any, limit int) (int, error) {
-	where := ""
-	if len(conditions) > 0 {
-		where = ` WHERE ` + strings.Join(conditions, ` AND `)
-	}
-	var matching int
-	err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM audit_logs%s LIMIT %d) AS counted`, where, limit+1), args...).Scan(&matching)
-	return matching, err
 }
 
 func (e *auditExport) Truncated() bool { return e.truncated }
 
 func (e *auditExport) Entries() iter.Seq2[control.AuditLog, error] {
 	return func(yield func(control.AuditLog, error) bool) {
-		for e.rows.Next() {
-			entry, err := scanAuditLog(e.rows)
-			if !yield(entry, err) || err != nil {
+		for {
+			entry, err, more := e.next()
+			if !more || !yield(entry, err) || err != nil {
 				return
 			}
-		}
-		if err := e.rows.Err(); err != nil {
-			yield(control.AuditLog{}, err)
 		}
 	}
 }
 
 func (e *auditExport) Close() error {
-	_ = e.rows.Close()
-	return e.tx.Rollback()
+	e.stop()
+	return nil
+}
+
+// countMatchingAuditLogs counts the entries the conditions select, up to one
+// more than limit, which is all an export needs to know.
+func countMatchingAuditLogs(ctx context.Context, q reader, conditions []string, args []any, limit int) (int, error) {
+	where := ""
+	if len(conditions) > 0 {
+		where = ` WHERE ` + strings.Join(conditions, ` AND `)
+	}
+	var matching int
+	err := q.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM audit_logs%s LIMIT %d) AS counted`, where, limit+1), args...).Scan(&matching)
+	return matching, err
 }

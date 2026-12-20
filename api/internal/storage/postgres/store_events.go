@@ -19,57 +19,26 @@ func (s *Store) IngestEvent(ctx context.Context, reported control.SecurityEvent)
 	if reported.Type == "" {
 		return control.SecurityEvent{}, fmt.Errorf("%w: event type is required", control.ErrInvalid)
 	}
-	now := s.now().UTC()
-	event, err := control.IngestedEvent(reported, now)
+	event, err := control.IngestedEvent(reported, s.now().UTC())
 	if err != nil {
 		return control.SecurityEvent{}, err
 	}
 	event.ID = control.NewID("evt")
-	attrs, err := json.Marshal(event.Attributes)
-	if err != nil {
+	if _, err := s.ingest(ctx, []control.SecurityEvent{event}); err != nil {
 		return control.SecurityEvent{}, err
 	}
-	claim := s.inlineDeliveryClaim()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.SecurityEvent{}, err
-	}
-	defer rollback(tx)
-	projected := control.ProjectedEvent{SecurityEvent: event}
-	if err := tx.QueryRowContext(ctx, insertEventSQL+` RETURNING generation`, eventInsertArgs(event, string(attrs), now, claim)...).Scan(&projected.Generation); err != nil {
-		return control.SecurityEvent{}, mapConstraintError(err)
-	}
-	rules, err := s.listEnabledAlertRulesForEvent(ctx, tx, event.Type, event.ApplicationID)
-	if err != nil {
-		return control.SecurityEvent{}, err
-	}
-	if err := s.queueAlertDeliveries(ctx, tx, rules, event, now); err != nil {
-		return control.SecurityEvent{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.SecurityEvent{}, err
-	}
-	s.deliverInline(ctx, claim, []control.ProjectedEvent{projected})
 	return event, nil
 }
 
-// IngestEventsBatch inserts a batch of events into event_ingest_outbox in one
-// transaction using ON CONFLICT (id) DO NOTHING RETURNING id, evaluating
-// alert_rules strictly for newly inserted IDs so retries never fire duplicate
-// alerts.
+// IngestEventsBatch stores a batch of events. An event whose id is already
+// stored, by an earlier send of the batch or earlier in this one, is counted
+// as deduplicated and fires no alert again.
 func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.SecurityEvent) (control.EventBatchIngestResult, error) {
 	if len(reported) == 0 {
 		return control.EventBatchIngestResult{}, nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.EventBatchIngestResult{}, err
-	}
-	defer rollback(tx)
-
 	now := s.now().UTC()
-	claim := s.inlineDeliveryClaim()
-	prepared := make([]control.ProjectedEvent, len(reported))
+	events := make([]control.SecurityEvent, len(reported))
 	for i := range reported {
 		event, err := control.IngestedEvent(reported[i], now)
 		if err != nil {
@@ -78,81 +47,104 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 		if event.ID = control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID); event.ID == "" {
 			event.ID = control.NewID("evt")
 		}
-		prepared[i] = control.ProjectedEvent{SecurityEvent: event}
+		events[i] = event
 	}
-	// Rows are inserted in id order, the order every batch uses, so two
-	// batches that share ids wait for each other instead of deadlocking on
-	// each other's uncommitted rows. A stable sort keeps the first of a
-	// repeated id the one that is stored.
-	order := make([]int, len(prepared))
+	stored, err := s.ingest(ctx, events)
+	if err != nil {
+		return control.EventBatchIngestResult{}, err
+	}
+	return control.EventBatchIngestResult{Accepted: stored, Deduplicated: len(events) - stored}, nil
+}
+
+// ingest stores the events an agent reported and queues the alert deliveries
+// the new ones fire, in one transaction, then hands the new ones to analytics.
+// It returns how many it stored.
+func (s *Store) ingest(ctx context.Context, events []control.SecurityEvent) (int, error) {
+	now := s.now().UTC()
+	claim := s.inlineDeliveryClaim()
+	stored, err := within(ctx, s, agent, func(ctx context.Context, tx *sql.Tx) ([]control.ProjectedEvent, error) {
+		stored, err := insertEvents(ctx, tx, events, now, claim)
+		if err != nil {
+			return nil, err
+		}
+		type ruleKey struct{ eventType, applicationID string }
+		rules := map[ruleKey][]control.AlertRule{}
+		for _, projected := range stored {
+			event := projected.SecurityEvent
+			key := ruleKey{event.Type, event.ApplicationID}
+			if _, ok := rules[key]; !ok {
+				if rules[key], err = enabledAlertRulesForEvent(ctx, tx, event.Type, event.ApplicationID); err != nil {
+					return nil, err
+				}
+			}
+			if err := queueAlertDeliveries(ctx, tx, rules[key], event, now); err != nil {
+				return nil, err
+			}
+		}
+		return stored, nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	s.deliverInline(ctx, claim, stored)
+	return len(stored), nil
+}
+
+// insertEvents inserts the events in one statement, in id order, the order
+// every ingest takes them in, so two batches that share ids wait for each
+// other instead of deadlocking on each other's uncommitted rows. An id
+// already stored, or repeated in events, is skipped; the first of a repeated
+// id is the one stored. It returns the events it stored, in the order given,
+// with their generations.
+func insertEvents(ctx context.Context, tx *sql.Tx, events []control.SecurityEvent, ingestedAt time.Time, claim string) ([]control.ProjectedEvent, error) {
+	order := make([]int, len(events))
 	for i := range order {
 		order[i] = i
 	}
-	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(prepared[a].ID, prepared[b].ID) })
-	var result control.EventBatchIngestResult
-	stored := make([]bool, len(prepared))
+	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(events[a].ID, events[b].ID) })
+	order = slices.CompactFunc(order, func(a, b int) bool { return events[a].ID == events[b].ID })
+	var columns eventColumns
 	for _, i := range order {
-		event := prepared[i].SecurityEvent
-		attrs, err := json.Marshal(event.Attributes)
-		if err != nil {
-			return control.EventBatchIngestResult{}, err
-		}
-		err = tx.QueryRowContext(ctx, insertEventSQL+`
-			ON CONFLICT (id) DO NOTHING
-			RETURNING generation
-		`, eventInsertArgs(event, string(attrs), now, claim)...).Scan(&prepared[i].Generation)
-		if errors.Is(err, sql.ErrNoRows) {
-			result.Deduplicated++
-			continue
-		}
-		if err != nil {
-			return control.EventBatchIngestResult{}, mapConstraintError(err)
-		}
-		result.Accepted++
-		stored[i] = true
-	}
-	inserted := make([]control.ProjectedEvent, 0, result.Accepted)
-	for i, event := range prepared {
-		if stored[i] {
-			inserted = append(inserted, event)
+		if err := columns.add(events[i]); err != nil {
+			return nil, err
 		}
 	}
-
-	// Evaluate alert_rules strictly for newly inserted events, caching rules per (type, application_id).
-	type ruleKey struct {
-		eventType     string
-		applicationID string
+	var claimedBy any
+	if claim != "" {
+		claimedBy = claim
 	}
-	rulesCache := make(map[ruleKey][]control.AlertRule)
-	for _, projected := range inserted {
-		event := projected.SecurityEvent
-		key := ruleKey{eventType: event.Type, applicationID: event.ApplicationID}
-		rules, ok := rulesCache[key]
-		if !ok {
-			rules, err = s.listEnabledAlertRulesForEvent(ctx, tx, event.Type, event.ApplicationID)
-			if err != nil {
-				return control.EventBatchIngestResult{}, err
-			}
-			rulesCache[key] = rules
+	rows, err := tx.QueryContext(ctx, insertEventsSQL, append(columns.args(), ingestedAt, claimedBy, inlineDeliveryLease.Seconds())...)
+	if err != nil {
+		return nil, mapConstraintError(err)
+	}
+	defer rows.Close()
+	generations := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var generation int64
+		if err := rows.Scan(&id, &generation); err != nil {
+			return nil, err
 		}
-		if err := s.queueAlertDeliveries(ctx, tx, rules, event, now); err != nil {
-			return control.EventBatchIngestResult{}, err
+		generations[id] = generation
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapConstraintError(err)
+	}
+	stored := make([]control.ProjectedEvent, 0, len(generations))
+	for _, event := range events {
+		if generation, ok := generations[event.ID]; ok {
+			stored = append(stored, control.ProjectedEvent{SecurityEvent: event, Generation: generation})
+			delete(generations, event.ID)
 		}
 	}
-
-	if err := tx.Commit(); err != nil {
-		return control.EventBatchIngestResult{}, err
-	}
-
-	s.deliverInline(ctx, claim, inserted)
-	return result, nil
+	return stored, nil
 }
 
 // EventFreshness returns the newest non-deleted event timestamp per event type
 // via a single aggregate query instead of scanning full event payloads.
 func (s *Store) EventFreshness(ctx context.Context) (map[string]time.Time, error) {
 	where, args := tenancy.FromContext(ctx).PostgreSQL("application_id", []string{"deleted_at IS NULL", "type <> ''"}, nil)
-	rows, err := s.db.QueryContext(ctx, `SELECT type, MAX(occurred_at) FROM event_ingest_outbox WHERE `+strings.Join(where, " AND ")+` GROUP BY type`, args...)
+	rows, err := s.one().QueryContext(ctx, `SELECT type, MAX(occurred_at) FROM event_ingest_outbox WHERE `+strings.Join(where, " AND ")+` GROUP BY type`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +237,7 @@ func eventWhere(scope tenancy.Scope, filter control.EventFilter) ([]string, []an
 func browseEvents(events string, order string) string {
 	return `SELECT e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
 		e.hook, e.algorithm, e.severity, COALESCE(e.reported_severity, ''), e.message, e.attributes::text, e.occurred_at, e.deleted_at,
-		COALESCE(e.deleted_by, ''), COALESCE(e.deleted_by_email, ''),
+		COALESCE(e.deleted_by, ''), COALESCE(e.deleted_by_email, ''), COALESCE(e.deleted_by_name, ''),
 		a.id IS NOT NULL, COALESCE(a.hostname, ''), COALESCE(a.alias, '')
 	FROM (` + events + `) e
 	LEFT JOIN agents a ON a.id = e.agent_id
@@ -272,7 +264,7 @@ func eventListSQL(scope tenancy.Scope, filter control.EventFilter, after *contro
 
 func (s *Store) ListEvents(ctx context.Context, filter control.EventFilter, after *control.EventCursor, limit int) (control.EventPage, error) {
 	query, args := eventListSQL(tenancy.FromContext(ctx), filter, after, limit+1)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.one().QueryContext(ctx, query, args...)
 	if err != nil {
 		return control.EventPage{}, err
 	}
@@ -302,7 +294,7 @@ func (s *Store) ListEvents(ctx context.Context, filter control.EventFilter, afte
 func (s *Store) EventFacets(ctx context.Context, filter control.EventFilter) (control.EventFacets, error) {
 	where, args := eventWhere(tenancy.FromContext(ctx), filter)
 	args = append(args, control.MaxEventHookFacets)
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.one().QueryContext(ctx, `
 		WITH selected AS (
 			SELECT e.type, `+eventSeveritySQL+` AS severity, `+eventActionSQL+` AS action, e.hook
 			FROM event_ingest_outbox e
@@ -354,7 +346,7 @@ func (s *Store) EventFacets(ctx context.Context, filter control.EventFilter) (co
 
 func (s *Store) GetEvent(ctx context.Context, eventID string) (control.SecurityEvent, error) {
 	where, args := tenancy.FromContext(ctx).PostgreSQL("e.application_id", []string{"e.id = $1", "e.purged_at IS NULL"}, []any{eventID})
-	event, err := scanBrowsedEvent(s.db.QueryRowContext(ctx, browseEvents(`SELECT e.* FROM event_ingest_outbox e WHERE `+strings.Join(where, " AND "), ""), args...))
+	event, err := scanBrowsedEvent(s.one().QueryRowContext(ctx, browseEvents(`SELECT e.* FROM event_ingest_outbox e WHERE `+strings.Join(where, " AND "), ""), args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.SecurityEvent{}, control.ErrNotFound
 	}
@@ -365,13 +357,13 @@ func scanBrowsedEvent(row interface{ Scan(...any) error }) (control.SecurityEven
 	var event control.SecurityEvent
 	var attributes string
 	var deletedAt sql.NullTime
-	var deleter control.EventDeleter
+	var deletedBy, deletedByEmail, deletedByName string
 	var agentExists bool
 	var agent control.EventAgent
 	if err := row.Scan(
 		&event.ID, &event.Type, &event.ApplicationID, &event.EnvironmentID, &event.AgentID, &event.PolicyID, &event.PolicyVersion,
 		&event.Hook, &event.Algorithm, &event.Severity, &event.ReportedSeverity, &event.Message, &attributes, &event.OccurredAt, &deletedAt,
-		&deleter.UserID, &deleter.Email,
+		&deletedBy, &deletedByEmail, &deletedByName,
 		&agentExists, &agent.Hostname, &agent.Alias,
 	); err != nil {
 		return control.SecurityEvent{}, err
@@ -382,6 +374,7 @@ func scanBrowsedEvent(row interface{ Scan(...any) error }) (control.SecurityEven
 	event.OccurredAt = event.OccurredAt.UTC()
 	if deletedAt.Valid {
 		at := deletedAt.Time.UTC()
+		deleter := storedActor(deletedBy, deletedByEmail, deletedByName)
 		event.DeletedAt, event.DeletedBy = &at, &deleter
 	}
 	if agentExists {
