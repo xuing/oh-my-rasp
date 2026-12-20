@@ -345,13 +345,7 @@ go mod download
 
 ### 运行测试
 
-后端（`api/`）：
-
-```bash
-cd api
-go generate ./...
-go test ./...
-```
+后端（`api/`）：测试依赖 PostgreSQL、ClickHouse 与 Valkey，缺少这些服务时会失败。启动服务并运行 `go generate ./...` 与 `go test ./...` 的命令见 `CONTRIBUTING.md` 的 [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api)。
 
 控制台（`console/`）：
 
