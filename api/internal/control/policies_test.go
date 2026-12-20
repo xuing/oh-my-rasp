@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"testing"
-	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
@@ -59,18 +58,6 @@ func TestResolveWalksFromEnvironmentToOrganization(t *testing.T) {
 	env.Baseline = nil
 	if _, err := NewAssignments([]PolicyAssignment{env}).Resolve("agt_ffffffffffffffff", "app_a", "env_a"); !errors.Is(err, ErrInconsistentAssignment) || !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("a canary without baseline must be unavailable, got %v", err)
-	}
-}
-
-func TestMemoryStoreAnswersUnavailableForInconsistentAssignments(t *testing.T) {
-	store := NewMemoryStore(time.Now)
-	agent, err := store.RegisterAgent(t.Context(), "app_default", store.applications["app_default"].Secret, Agent{EnvironmentID: "env_default", Hostname: "h"})
-	if err != nil {
-		t.Fatalf("register: %v", err)
-	}
-	store.assignments = append(store.assignments, PolicyAssignment{ID: "pas_dangling", Scope: ScopeView{PolicyScope: PolicyScope{Kind: ScopeOrganization}}, Target: &PolicyRef{PolicyID: "pol_gone", Version: 1}, CanaryPercent: 100})
-	if _, err := store.GetAgentPolicy(t.Context(), agent.ID); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("a dangling target must be unavailable, got %v", err)
 	}
 }
 

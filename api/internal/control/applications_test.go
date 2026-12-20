@@ -5,24 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
-
-func TestMemoryStoredEnvironmentKindsOutsideTheEnumReadAsOther(t *testing.T) {
-	store := NewMemoryStore(time.Now)
-	for _, stored := range []string{"custom", "Production", "qa", ""} {
-		store.environments["env_default"] = Environment{ID: "env_default", ApplicationID: "app_default", Name: "production", Kind: stored}
-		app, err := store.GetApplication(t.Context(), "app_default")
-		if err != nil || len(app.Environments) != 1 || app.Environments[0].Kind != "other" {
-			t.Fatalf("stored kind %q must read as other, got %#v (%v)", stored, app.Environments, err)
-		}
-		name := "renamed"
-		updated, err := store.UpdateEnvironment(t.Context(), "usr_admin", "app_default", "env_default", EnvironmentPatch{Name: &name})
-		if err != nil || updated.Kind != "other" {
-			t.Fatalf("stored kind %q must read as other after an update, got %#v (%v)", stored, updated, err)
-		}
-	}
-}
 
 func TestNormalizeEnvironmentKind(t *testing.T) {
 	for kind, want := range map[string]string{
