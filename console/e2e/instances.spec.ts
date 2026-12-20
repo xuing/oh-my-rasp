@@ -1,8 +1,10 @@
 import type { Agent, AgentList } from "../src/api/gen/types.gen";
 import { zAgent, zListAgentsResponse } from "../src/api/gen/zod.gen";
 import { contract, expect, refetchInBackground, t, test } from "./fixtures";
+import { reportIn } from "./seed";
 
 test("the seeded host is listed online with its version and policy", async ({ page, seed }) => {
+  await reportIn(seed);
   await page.goto(`/apps/${seed.application.id}/instances`);
   const row = page.getByRole("row").filter({ hasText: seed.agent.hostname });
   await expect(row).toBeVisible();

@@ -114,6 +114,11 @@ export async function seed(client: Client): Promise<Seed> {
 
 type EventSource = { application_id: string; environment_id: string; agent_id: string; policy_id: string; policy_version: number };
 
+/** Has the seeded instance report in, as a running agent does; the API counts it offline 90 seconds after the last report. */
+export async function reportIn({ reporter, agent }: Seed) {
+  await agentClient(reporter.applicationId, reporter.secret).heartbeat(agent.id, { status: "online" });
+}
+
 /** Reports an attack of its own from the seeded instance, for a test that changes it, so no other test sees the change. */
 export async function reportAttack({ reporter }: Seed, message: string) {
   await agentClient(reporter.applicationId, reporter.secret).attack({
