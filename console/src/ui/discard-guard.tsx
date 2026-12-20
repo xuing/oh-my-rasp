@@ -1,5 +1,5 @@
 import { useBlocker } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n";
 import { ConfirmDialog } from "./dialog";
 import { useConfirmDismiss } from "./overlay";
@@ -21,7 +21,14 @@ export function useDiscardGuard(
   const { t } = useI18n();
   // On while the navigation the operator or a successful write chose is under way.
   const leaving = useRef(false);
-  const blocks = () => edited && !leaving.current;
+  // The blocker is registered once and reads the state as of the last commit: a function remade each render would be
+  // registered in an effect, after the page already shows the edit or the write it guards, and a navigation in between
+  // would ask the previous render.
+  const current = useRef(edited);
+  useLayoutEffect(() => {
+    current.current = edited;
+  });
+  const blocks = useCallback(() => current.current && !leaving.current, []);
   const blocker = useBlocker({ shouldBlockFn: blocks, enableBeforeUnload: blocks, withResolver: true });
   const leave = async (then: () => unknown) => {
     leaving.current = true;
