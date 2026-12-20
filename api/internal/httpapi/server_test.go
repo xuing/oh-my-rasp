@@ -15,6 +15,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
+	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
@@ -196,8 +198,11 @@ func TestApplicationAssignmentReachesOnlyItsAgents(t *testing.T) {
 }
 
 func TestMetricsExposeOperationalSignals(t *testing.T) {
-	client := newTestClient(t)
+	tel := &telemetry{Store: testStore(t, func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) })}
+	client := newTestClientWithServer(t, NewServer(tel, discardLogger()))
 	app, envID := client.createApplication(t, "Metrics API")
+	// The analytics store's percentile of the attack below.
+	tel.rows = []telemetryRow{{applicationID: app.ID, environmentID: envID, latency: &control.HookLatency{Hook: "sql", Samples: 1, AverageLatencyUS: 1800, P50LatencyUS: 1800, P95LatencyUS: 1800, MaxLatencyUS: 1800}}}
 	appAuth := appHeaders(app.ID, app.Secret)
 	policyID := client.createPolicy(t, "Metrics Policy", []control.Rule{{Name: "Block SQL", Hook: "sql", Action: "block", Expression: "' OR '1'='1"}})
 	client.assign(t, organizationScope, policyID, 1)
@@ -501,24 +506,16 @@ type testClient struct {
 func newTestClient(t *testing.T) *testClient {
 	t.Helper()
 	now := func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }
-	store := testMemoryStore(now)
+	store := testStore(t, now)
 	server := NewServer(store, slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil)))
 	return newTestClientWithServer(t, server)
 }
 
-func testMemoryStore(now func() time.Time) *control.MemoryStore {
-	return must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:             "admin@ohmyrasp.local",
-		AdminPassword:          "change-me",
-		AdminName:              "Default Admin",
-		ApplicationID:          "app_default",
-		ApplicationName:        "Test Java Service",
-		ApplicationDescription: "Test application",
-		ApplicationSecret:      "dev-app-secret",
-		EnvironmentID:          "env_default",
-		EnvironmentName:        "production",
-		EnvironmentKind:        "production",
-	}))
+// testStore opens a fresh, seeded installation for one test, reading the time
+// from now.
+func testStore(t testing.TB, now func() time.Time) *postgres.Store {
+	t.Helper()
+	return postgrestest.Open(t, now)
 }
 
 func newTestClientWithServer(t *testing.T, server *Server) *testClient {

@@ -14,7 +14,7 @@ import (
 )
 
 func TestRateLimiterRejectsAPIRequests(t *testing.T) {
-	server := NewServer(testMemoryStore(time.Now), slog.Default()).
+	server := NewServer(testStore(t, time.Now), slog.Default()).
 		WithRateLimiter(staticLimiter{allowed: false}, 1, time.Minute)
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"admin@ohmyrasp.local","password":"change-me"}`))
@@ -31,7 +31,7 @@ func TestRateLimiterRejectsAPIRequests(t *testing.T) {
 }
 
 func TestRateLimiterSkipsHealthEndpoints(t *testing.T) {
-	server := NewServer(testMemoryStore(time.Now), slog.Default()).
+	server := NewServer(testStore(t, time.Now), slog.Default()).
 		WithRateLimiter(staticLimiter{allowed: false}, 1, time.Minute)
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/healthz", nil)
@@ -46,7 +46,7 @@ func TestRateLimiterSkipsHealthEndpoints(t *testing.T) {
 func TestUntrustedProxyCannotSpoofForwardedIP(t *testing.T) {
 	limiter := newRecordingLimiter(1)
 	// Default server has no trusted proxies configured.
-	handler := NewServer(testMemoryStore(time.Now), discardLogger()).
+	handler := NewServer(testStore(t, time.Now), discardLogger()).
 		WithRateLimiter(limiter, 1, time.Minute).
 		Routes()
 
@@ -83,7 +83,7 @@ func TestTrustedProxyHonorsForwardedHeadersRightToLeft(t *testing.T) {
 		t.Fatalf("parse trusted proxies: %v", err)
 	}
 	limiter := newRecordingLimiter(10)
-	server := NewServer(testMemoryStore(time.Now), discardLogger()).
+	server := NewServer(testStore(t, time.Now), discardLogger()).
 		WithTrustedProxies(prefixes).
 		WithRateLimiter(limiter, 10, time.Minute)
 	handler := server.Routes()
@@ -130,7 +130,7 @@ func TestTrustedProxyHonorsForwardedHeadersRightToLeft(t *testing.T) {
 }
 
 func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
-	store := testMemoryStore(time.Now)
+	store := testStore(t, time.Now)
 	app, err := store.CreateApplication(context.Background(), "usr_admin", control.Application{Name: "Rate Limit App"})
 	if err != nil {
 		t.Fatalf("create app: %v", err)
@@ -221,7 +221,7 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 }
 
 func TestUnauthenticatedAgentRequestsCannotExhaustAgentQuota(t *testing.T) {
-	store := testMemoryStore(time.Now)
+	store := testStore(t, time.Now)
 	app, err := store.CreateApplication(context.Background(), "usr_admin", control.Application{Name: "Auth Scope App"})
 	if err != nil {
 		t.Fatalf("create app: %v", err)

@@ -78,7 +78,7 @@ func TestRequestSchemasNeedNoJSONSchema2020(t *testing.T) {
 // binder and authorization, and reaches the operation's handler once, so no
 // request the contract allows is refused.
 func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
-	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
 	token := client.login(t)
 	dispatched.take("Login")
 	// An environment's scope is found from the environment, so its

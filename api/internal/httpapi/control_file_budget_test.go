@@ -33,7 +33,7 @@ func servedPolicyDocument(t *testing.T, document control.AgentPolicy) []byte {
 // budget measures a document nobody pulls.
 func TestPulledRulesAreTheBytesTheBudgetMeasures(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
-	client := newTestClientWithServer(t, NewServer(testMemoryStore(now), discardLogger()))
+	client := newTestClientWithServer(t, NewServer(testStore(t, now), discardLogger()))
 	app := defaultAppHeaders()
 
 	zero := false

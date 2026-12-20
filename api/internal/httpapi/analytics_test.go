@@ -27,7 +27,7 @@ func analyticsClient(t *testing.T, store control.Store) *testClient {
 }
 
 func newAnalyticsClient(t *testing.T) *testClient {
-	return analyticsClient(t, testMemoryStore(func() time.Time { return analyticsNow }))
+	return analyticsClient(t, testStore(t, func() time.Time { return analyticsNow }))
 }
 
 func ingestEvent(t *testing.T, store control.Store, event control.SecurityEvent) string {
@@ -238,7 +238,7 @@ func TestOverviewAnalyticsCountsTheFleetThatIsNotIgnored(t *testing.T) {
 func TestAnalyticsOfAppScopedUsersCoverOnlyTheirApplications(t *testing.T) {
 	f := newScopeFixture(t)
 	ingest := func(appID, envID string, severity string) {
-		ingestEvent(t, f.client.store, control.SecurityEvent{Type: "attack", ApplicationID: appID, EnvironmentID: envID, Hook: "sql", Severity: severity, OccurredAt: time.Now().Add(-time.Minute), Attributes: map[string]any{"latency_us": 10}})
+		ingestEvent(t, f.client.store, control.SecurityEvent{Type: "attack", ApplicationID: appID, EnvironmentID: envID, Hook: "sql", Severity: severity, OccurredAt: time.Now().Add(-time.Minute)})
 	}
 	ingest("app_default", "env_default", "high")
 	ingest(f.app, f.env, "critical")
@@ -253,7 +253,11 @@ func TestAnalyticsOfAppScopedUsersCoverOnlyTheirApplications(t *testing.T) {
 	if hooks := asList(t, scoped["attacks_by_hook"]); len(hooks) != 1 || asMap(t, hooks[0])["count"] != 1.0 {
 		t.Fatalf("scoped hooks: %v", hooks)
 	}
-	if latency := asList(t, asMap(t, f.client.get(t, "/api/v1/analytics/observability", f.token)["detection_latency"])["items"]); len(latency) != 1 || asMap(t, latency[0])["samples"] != 1.0 {
+	observed := newTestClientWithServer(t, NewServer(telemetry{Store: f.client.store, rows: []telemetryRow{
+		{applicationID: "app_default", environmentID: "env_default", at: time.Now().Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 1}},
+		{applicationID: f.app, environmentID: f.env, at: time.Now().Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 2}},
+	}}, discardLogger()))
+	if latency := asList(t, asMap(t, observed.get(t, "/api/v1/analytics/observability", f.token)["detection_latency"])["items"]); len(latency) != 1 || asMap(t, latency[0])["samples"] != 1.0 {
 		t.Fatalf("scoped observability counted another application: %v", latency)
 	}
 	// The administrator's unfiltered numbers cover both.
@@ -267,22 +271,19 @@ func TestAnalyticsOfAppScopedUsersCoverOnlyTheirApplications(t *testing.T) {
 }
 
 func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
-	client := newAnalyticsClient(t)
+	tel := &telemetry{Store: testStore(t, func() time.Time { return analyticsNow })}
+	client := analyticsClient(t, tel)
 	token := client.login(t)
-	ctx := t.Context()
 	app, prodEnv := client.createApplication(t, "Observed")
-	staging, err := client.store.CreateEnvironment(ctx, testAdminID, app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	staging, err := client.store.CreateEnvironment(t.Context(), testAdminID, app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.store.RecordRuleOverhead(ctx, []control.RuleOverheadSample{
-		{BucketStart: analyticsNow.Add(-time.Hour), ApplicationID: app.ID, EnvironmentID: prodEnv, RuleID: "sql_userinput", Hook: "sql", Executions: 10, Blocked: 2, TotalNS: 50_000, MaxNS: 9_000},
-		{BucketStart: analyticsNow.Add(-time.Hour), ApplicationID: app.ID, EnvironmentID: staging.ID, RuleID: "cmd_userinput", Hook: "command", Executions: 4, TotalNS: 8_000, MaxNS: 3_000},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for _, env := range []string{prodEnv, staging.ID} {
-		ingestEvent(t, client.store, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env, Hook: "sql", Severity: "low", OccurredAt: analyticsNow.Add(-time.Minute), Attributes: map[string]any{"latency_us": 120}})
+	tel.rows = []telemetryRow{
+		{applicationID: app.ID, environmentID: prodEnv, at: analyticsNow.Add(-time.Hour), rule: &control.RuleOverhead{Hook: "sql", Algorithm: "sql_userinput", Executions: 10, Blocked: 2, AverageLatencyUS: 5, MaxLatencyUS: 9}},
+		{applicationID: app.ID, environmentID: staging.ID, at: analyticsNow.Add(-time.Hour), rule: &control.RuleOverhead{Hook: "command", Algorithm: "cmd_userinput", Executions: 4, AverageLatencyUS: 2, MaxLatencyUS: 3}},
+		{applicationID: app.ID, environmentID: prodEnv, at: analyticsNow.Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 1, AverageLatencyUS: 120, P50LatencyUS: 120, P95LatencyUS: 120, MaxLatencyUS: 120}},
+		{applicationID: app.ID, environmentID: staging.ID, at: analyticsNow.Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 2, AverageLatencyUS: 120, P50LatencyUS: 120, P95LatencyUS: 120, MaxLatencyUS: 120}},
 	}
 
 	report := client.get(t, "/api/v1/analytics/observability?application_id="+app.ID+"&environment_id="+prodEnv, token)
@@ -304,7 +305,7 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 		}
 	}
 	latency := asMap(t, report["detection_latency"])
-	if samples := asMap(t, asList(t, latency["items"])[0])["samples"]; latency["available"] != true || samples != 1.0 {
+	if hooks := asList(t, latency["items"]); latency["available"] != true || len(hooks) != 1 || asMap(t, hooks[0])["samples"] != 1.0 {
 		t.Fatalf("environment_id narrows detection latency: %v", latency)
 	}
 	// A window with nothing in it is available and empty.
@@ -317,9 +318,53 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 	}
 }
 
+// telemetry answers observability from the rows it holds, filtered the way the
+// analytics store filters them: by the query's scope, application and
+// environment, and by its window, unbounded on a side left zero. Computing the
+// numbers is the analytics store's work (storetest.ObservabilityDatasets holds
+// ClickHouse to it); these tests check what the API asks for and how it answers.
+type telemetry struct {
+	control.Store
+	rows []telemetryRow
+}
+
+type telemetryRow struct {
+	applicationID, environmentID string
+	at                           time.Time
+	rule                         *control.RuleOverhead
+	latency                      *control.HookLatency
+	agent                        *control.AgentOverhead
+}
+
+func (tel telemetry) Observability(_ context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
+	report := control.NewObservabilityReport()
+	report.RuleOverhead.Available, report.DetectionLatency.Available = true, true
+	report.AgentOverhead.Available, report.PolicyPerformance.Available = true, true
+	for _, row := range tel.rows {
+		if !query.Scope.Matches(row.applicationID, query.ApplicationID) ||
+			(query.EnvironmentID != "" && query.EnvironmentID != row.environmentID) ||
+			(!query.From.IsZero() && row.at.Before(query.From)) || (!query.To.IsZero() && !row.at.Before(query.To)) {
+			continue
+		}
+		if row.rule != nil {
+			report.RuleOverhead.Items = append(report.RuleOverhead.Items, *row.rule)
+		}
+		if row.latency != nil {
+			report.DetectionLatency.Items = append(report.DetectionLatency.Items, *row.latency)
+		}
+		if row.agent != nil {
+			report.AgentOverhead.Items = append(report.AgentOverhead.Items, *row.agent)
+			if report.MaxAgentCPUOverheadPCT == nil || *report.MaxAgentCPUOverheadPCT < row.agent.CPUOverheadPCT {
+				report.MaxAgentCPUOverheadPCT = &row.agent.CPUOverheadPCT
+			}
+		}
+	}
+	return report, nil
+}
+
 // preciseTelemetry answers with averages that a 32-bit float cannot hold:
 // 16777217 is the first integer above 2^24.
-type preciseTelemetry struct{ *control.MemoryStore }
+type preciseTelemetry struct{ control.Store }
 
 func (preciseTelemetry) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
 	report := control.NewObservabilityReport()
@@ -332,7 +377,7 @@ func (preciseTelemetry) Observability(context.Context, control.ObservabilityQuer
 }
 
 func TestObservabilityAnalyticsKeepsTheStoresDoublePrecision(t *testing.T) {
-	client := analyticsClient(t, preciseTelemetry{testMemoryStore(func() time.Time { return analyticsNow })})
+	client := analyticsClient(t, preciseTelemetry{testStore(t, func() time.Time { return analyticsNow })})
 	report := client.get(t, "/api/v1/analytics/observability", client.login(t))
 	for dataset, member := range map[string]string{
 		"rule_overhead": "average_latency_us", "detection_latency": "average_latency_us",
@@ -350,14 +395,14 @@ func TestObservabilityAnalyticsKeepsTheStoresDoublePrecision(t *testing.T) {
 }
 
 // unavailableTelemetry is a store whose telemetry storage is down.
-type unavailableTelemetry struct{ *control.MemoryStore }
+type unavailableTelemetry struct{ control.Store }
 
 func (unavailableTelemetry) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
 	return control.NewObservabilityReport(), nil
 }
 
 func TestObservabilityAnalyticsSaysWhichDatasetsAreUnavailable(t *testing.T) {
-	client := analyticsClient(t, unavailableTelemetry{testMemoryStore(func() time.Time { return analyticsNow })})
+	client := analyticsClient(t, unavailableTelemetry{testStore(t, func() time.Time { return analyticsNow })})
 	report := client.get(t, "/api/v1/analytics/observability", client.login(t))
 	for _, dataset := range []string{"rule_overhead", "detection_latency", "agent_overhead", "policy_performance"} {
 		got := asMap(t, report[dataset])
@@ -370,7 +415,7 @@ func TestObservabilityAnalyticsSaysWhichDatasetsAreUnavailable(t *testing.T) {
 
 // mixedTelemetry answers with one dataset down and three holding rows.
 type mixedTelemetry struct {
-	*control.MemoryStore
+	control.Store
 	down string
 }
 
@@ -393,9 +438,10 @@ func (m mixedTelemetry) Observability(context.Context, control.ObservabilityQuer
 
 func TestObservabilityAnalyticsDatasetsAreAvailableIndependently(t *testing.T) {
 	rows := map[string]string{"rule_overhead": "rule_row", "detection_latency": "latency_row", "agent_overhead": "agent_row", "policy_performance": "policy_row"}
+	store := testStore(t, func() time.Time { return analyticsNow })
 	for down := range rows {
 		t.Run(down, func(t *testing.T) {
-			client := analyticsClient(t, mixedTelemetry{testMemoryStore(func() time.Time { return analyticsNow }), down})
+			client := analyticsClient(t, mixedTelemetry{store, down})
 			report := client.get(t, "/api/v1/analytics/observability", client.login(t))
 			for dataset, row := range rows {
 				got := asMap(t, report[dataset])

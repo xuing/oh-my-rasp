@@ -275,7 +275,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 
 // failingPullStore answers every pull with err.
 type failingPullStore struct {
-	*control.MemoryStore
+	control.Store
 	err error
 }
 
@@ -295,7 +295,7 @@ func TestAgentPolicyPullFailsInsteadOfWithdrawing(t *testing.T) {
 		"a bare not-found":         fmt.Errorf("resolve configuration: %w", control.ErrNotFound),
 	} {
 		t.Run(name, func(t *testing.T) {
-			store := failingPullStore{testMemoryStore(nil), storeErr}
+			store := failingPullStore{testStore(t, nil), storeErr}
 			client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 			agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "broken-1")
 			rec := client.raw(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", "", defaultAppHeaders(), nil)

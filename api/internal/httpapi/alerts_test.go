@@ -295,7 +295,7 @@ func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNoDelivery(t *testing.T
 		t.Fatal("the private target was reached")
 	}
 
-	store := testMemoryStore(func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) })
+	store := testStore(t, func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) })
 	open, err := alerting.NewWorker(store, discardLogger(), alerting.Options{AllowPrivateTargets: true})
 	if err != nil {
 		t.Fatal(err)
@@ -621,7 +621,7 @@ func TestDeliveryErrorsRecordedEarlierAreWithheldFromWhoMayNotSeeTheTarget(t *te
 	}
 	earlierPlain := []string{"webhook returned HTTP 503", "webhook redirect blocked (HTTP 302)", "alert target must be an http or https webhook URL"}
 	const sanitized = "the https target hooks.example.test answered HTTP 500"
-	store := &recordedEarlier{Store: testMemoryStore(func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }), ids: map[string]bool{}}
+	store := &recordedEarlier{Store: testStore(t, func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }), ids: map[string]bool{}}
 	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 	admin := client.login(t)
 	client.call(t, http.MethodPost, "/api/v1/alert-rules", admin, alertRuleBody(map[string]any{"conditions": []any{}}))
