@@ -212,8 +212,6 @@ impl ControlHeartbeatTask {
             backend_url: self.client.base_url().to_string(),
             app_id: self.cfg.app_id.clone(),
             environment_id: self.cfg.environment_id.clone(),
-            installed_policy_id: self.identity.policy_id.clone(),
-            installed_policy_version: self.identity.policy_version,
         };
         if let Err(err) = save_private_json(&self.identity_path, &persisted) {
             tracing::warn!(
@@ -233,7 +231,9 @@ impl ControlHeartbeatTask {
             let (doc, ctrl_status) = controller.view();
             state.mode = Some(doc.mode.as_str().to_string());
             state.outside_request = Some(doc.outside_request_view().effective.to_string());
-            state.control_write_refused = Some(ctrl_status.write_refused.is_some());
+            // The control plane reads this as "the policy it assigns is refused"; a refused
+            // console change on this host is none of its business.
+            state.control_write_refused = Some(ctrl_status.policy_refused.is_some());
         }
         if let Some(policy_id) = &self.identity.policy_id
             && !policy_id.is_empty()
@@ -266,13 +266,28 @@ impl ControlHeartbeatTask {
                 if let Some(id) = assignment.agent_id {
                     self.identity.agent_id = id;
                 }
-                self.backoff.reset();
-
                 let assigned = PolicyRef {
                     id: assignment.policy_id,
                     version: assignment.policy_version,
                 };
-                let (reported, _) = self.settle_policy(assigned).await;
+                let (reported, agent_not_found) = self.settle_policy(assigned).await;
+                if agent_not_found {
+                    // Forgotten between the registration and the first pull: this enrollment
+                    // is not kept, and the next attempt registers again after a back-off.
+                    tracing::warn!(
+                        agent_id = %self.identity.agent_id,
+                        "the control plane does not know the agent it just registered; \
+                         registering again"
+                    );
+                    self.identity.agent_id.clear();
+                    self.status.update(|s| {
+                        s.registered = false;
+                        s.last_error =
+                            Some("register: the first policy pull answered agent_not_found".into());
+                    });
+                    return;
+                }
+                self.backoff.reset();
                 self.identity.policy_id = reported.id.clone();
                 self.identity.policy_version = reported.version;
                 self.persist_identity();
@@ -326,21 +341,9 @@ impl ControlHeartbeatTask {
                     self.ensure_registered().await;
                     return;
                 }
-                let prev_policy = (
-                    self.identity.policy_id.clone(),
-                    self.identity.policy_version,
-                );
                 if self.controller.is_some() || reported.id.is_some() {
                     self.identity.policy_id = reported.id.clone();
                     self.identity.policy_version = reported.version;
-                }
-                if prev_policy
-                    != (
-                        self.identity.policy_id.clone(),
-                        self.identity.policy_version,
-                    )
-                {
-                    self.persist_identity();
                 }
                 self.status.update(|s| {
                     s.connected = true;
@@ -393,8 +396,8 @@ impl ControlHeartbeatTask {
         )
     }
 
-    /// Pull policy and apply it to `control.json`. Returns `true` when the control
-    /// plane rejected the request with `404 agent_not_found`.
+    /// Pulls the policy document and installs it in the control file. Returns `true` when the
+    /// control plane answered `404 agent_not_found`; any other failure keeps what is installed.
     async fn refresh_policy(&mut self, assigned: &PolicyRef) -> bool {
         let Some(controller) = self.controller.clone() else {
             return false;
@@ -403,32 +406,26 @@ impl ControlHeartbeatTask {
             return false;
         }
         match self.client.pull_policy(&self.identity.agent_id).await {
-            Ok(policy) => {
-                match self.installed.install(&controller, policy, assigned) {
+            Ok(document) => {
+                match self.installed.install(&controller, document, assigned) {
                     Ok(changed) => {
                         if changed {
                             tracing::info!("distributed updated policy to the control file");
                         }
                     }
-                    Err(err)
-                        if err
-                            .downcast_ref::<crate::control::ControlTooLarge>()
-                            .is_some() => {}
+                    Err(err) if err.is::<crate::control::ControlTooLarge>() => {}
+                    Err(err) if err.is::<crate::control::ControlNotDurable>() => tracing::warn!(
+                        %err,
+                        "installed the policy; a power loss can still bring the previous file \
+                         back, and the installed-policy record explains either"
+                    ),
                     Err(err) => tracing::warn!(%err, "failed to write policy to control file"),
                 }
                 false
             }
             Err(UploadError::AgentNotFound { .. }) => true,
-            Err(UploadError::AuthRejected { status, body }) => {
-                tracing::warn!(
-                    status,
-                    %body,
-                    "policy pull authentication rejected; keeping last policy"
-                );
-                false
-            }
             Err(err) => {
-                tracing::debug!(%err, "policy pull failed; keeping last policy");
+                tracing::warn!(%err, "policy pull failed; keeping the installed policy");
                 false
             }
         }

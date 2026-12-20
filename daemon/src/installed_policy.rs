@@ -1,139 +1,131 @@
 //! The policy installed in the control file, and the proof that this deployment installed it.
 //!
 //! The control file names no deployment, and a cloud agent identity proves nothing about it: a
-//! daemon pointed at another deployment registers there whatever `control.json` holds. So the
-//! daemon keeps its own record, `<buffer_dir>/installed-policy.json`, written around every
-//! install:
+//! daemon pointed at another deployment registers there whatever the file holds. So every
+//! deployment keeps a record of what it wrote to the control file, `installed-policy.json` in its
+//! own directory ([`crate::deployment`]), and a policy text in the file is this deployment's only
+//! when its record explains it. The record is one of three states:
 //!
-//! 1. `pending` is set to what is about to be written (deployment, policy, digest of the exact
-//!    policy text) while `installed` still describes the document in the file;
-//! 2. the control file is replaced;
-//! 3. `installed` becomes the new document and `pending` is cleared.
+//! - `absent`: nothing this deployment wrote is known to be in the file;
+//! - `committed`: the file holds `installed`;
+//! - `pending`: `to` was about to replace `from` (what the file held, when this deployment wrote
+//!   that), and the file holds either.
 //!
-//! A crash after any of the three leaves a record that explains the control file: it matches
-//! `installed` (steps 1 and 3), or `pending` (after 2, before 3: the install happened and is
-//! promoted at the next start). A policy text no record matches was not installed by this
-//! deployment, whoever else registered since, and is reported as no policy.
+//! An install first finds what of the record the file holds now, records `pending` from that to
+//! the new document, replaces the control file, and records `committed`. A crash, or a write
+//! that fails, at any point leaves a record that explains the file, and the next start or install
+//! reads it the same way: nothing is finished at start-up. A text the record does not explain
+//! was not written by this deployment, and is reported as no policy.
+//!
+//! A record that cannot be read or trusted (its permissions, its contents, its size) explains
+//! nothing, and the next install replaces it.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::control::Controller;
+use crate::control::{ControlNotDurable, Controller};
 use crate::identity_store::{
-    Deployment, DocumentPolicy, PersistedIdentity, PolicyRef, document_policy,
-    load_persisted_identity, save_private_json,
+    DocumentPolicy, PolicyDocument, PolicyRef, document_policy, save_private_json,
 };
 use crate::util;
 
-/// One document written to the control file by one deployment.
+/// One document this deployment wrote to the control file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Installation {
-    deployment: Deployment,
-    policy: PolicyRef,
+    /// The policy the document installs; none for one that assigns nothing (`status: empty`).
+    policy: Option<PolicyRef>,
     /// SHA-256 of the policy text as it stands in the control file (the daemon may strip a
     /// secret from what the cloud sent, so the document pulled is not the one to hash).
     digest: String,
 }
 
 impl Installation {
-    fn vouches_for(&self, deployment: &Deployment, text: &str) -> bool {
-        self.deployment == *deployment && self.digest == util::sha256_hex(text.as_bytes())
+    fn of(policy: Option<PolicyRef>, text: &str) -> Self {
+        Self {
+            policy,
+            digest: util::sha256_hex(text.as_bytes()),
+        }
     }
 }
 
-/// The contents of `installed-policy.json`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Ledger {
-    installed: Option<Installation>,
-    pending: Option<Installation>,
+/// The contents of `installed-policy.json` (see the module documentation).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Record {
+    Absent,
+    Committed {
+        installed: Installation,
+    },
+    Pending {
+        from: Option<Installation>,
+        to: Installation,
+    },
+}
+
+impl Record {
+    /// What of this record `text`, the policy text in the control file, is.
+    fn explains(&self, text: Option<&str>) -> Option<&Installation> {
+        let digest = util::sha256_hex(text?.as_bytes());
+        let candidates = match self {
+            Self::Absent => [None, None],
+            Self::Committed { installed } => [Some(installed), None],
+            Self::Pending { from, to } => [Some(to), from.as_ref()],
+        };
+        candidates
+            .into_iter()
+            .flatten()
+            .find(|installation| installation.digest == digest)
+    }
 }
 
 /// More than any record the daemon writes; a bigger one is not its own.
-const MAX_LEDGER_BYTES: u64 = 64 * 1024;
+const MAX_RECORD_BYTES: u64 = 64 * 1024;
 
-fn load_ledger(path: &Path) -> Ledger {
-    util::read_trusted_file(path, MAX_LEDGER_BYTES)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+/// Where the record of the deployment whose state is in `dir` lives.
+pub(crate) fn record_path(dir: &Path) -> PathBuf {
+    dir.join("installed-policy.json")
 }
 
-/// What a start finds in the control file.
-struct Recovered {
-    /// The policy this deployment installed in it.
-    current: Option<PolicyRef>,
-    /// The record said `pending` and the file holds it: the install completed.
-    promote: bool,
-    /// The file holds no policy that a deployment other than this one may have installed.
-    vouched: bool,
+/// The record at `path`; no file is `absent`, and a file the daemon cannot read or trust is an
+/// error that says why.
+fn load_record(path: &Path) -> Result<Record, String> {
+    match util::read_trusted_file(path, MAX_RECORD_BYTES) {
+        Ok(text) => serde_json::from_str(&text).map_err(|err| format!("not a record: {err}")),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Record::Absent),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
-/// The policy installed in the control file when the daemon starts. `control_policy` is the
-/// document in the file (none when it holds none), `has_control_file` whether the daemon
-/// manages one at all.
-///
-/// A document that carries a policy is this deployment's when the record says this deployment
-/// installed that very text. Daemons before the record kept the installed policy in the agent
-/// identity file instead, which is read only while no record exists, only when it is valid for
-/// this deployment, and only for the policy it names.
-fn recover(
-    ledger: &Ledger,
+/// Records the install a daemon from before installation records left, when its record does not
+/// exist yet: such a daemon kept the installed policy in its agent identity, `named`, and that
+/// vouches for the policy text in the control file when the document names that policy, or names
+/// none (a control plane that predates `policy_id`) while the identity names one. Anything else
+/// is left unexplained.
+pub(crate) fn record_legacy_install(
+    path: &Path,
+    named: Option<PolicyRef>,
     control_policy: Option<&str>,
-    has_control_file: bool,
-    saved: Option<&PersistedIdentity>,
-    deployment: &Deployment,
-) -> Recovered {
-    let from_identity = |saved: &PersistedIdentity| {
-        (saved.installed_policy_id.is_some() || saved.installed_policy_version > 0).then(|| {
-            PolicyRef {
-                id: saved.installed_policy_id.clone(),
-                version: saved.installed_policy_version,
-            }
-        })
-    };
-    let nothing_to_vouch = |current| Recovered {
-        current,
-        promote: false,
-        vouched: true,
-    };
-    if !has_control_file {
-        return nothing_to_vouch(saved.and_then(from_identity));
+) -> Result<()> {
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Ok(());
     }
-    let Some(text) = control_policy else {
-        return nothing_to_vouch(None);
+    let (Some(named), Some(text)) = (named, control_policy) else {
+        return Ok(());
     };
-    let document = document_policy(text);
-    if document == DocumentPolicy::Empty {
-        return nothing_to_vouch(None);
+    let vouched = match document_policy(text) {
+        DocumentPolicy::Named(policy) => policy == named,
+        DocumentPolicy::Unnamed => true,
+        DocumentPolicy::Empty => false,
+    };
+    if vouched {
+        let installed = Installation::of(Some(named), text);
+        save_private_json(path, &Record::Committed { installed })?;
     }
-    let by_record = |entry: &Option<Installation>| {
-        entry
-            .as_ref()
-            .filter(|e| e.vouches_for(deployment, text))
-            .map(|e| e.policy.clone())
-    };
-    let (current, promote) = match (by_record(&ledger.installed), by_record(&ledger.pending)) {
-        (Some(policy), _) => (Some(policy), false),
-        (None, Some(policy)) => (Some(policy), true),
-        (None, None) if *ledger == Ledger::default() => {
-            let legacy = saved.and_then(|saved| match &document {
-                DocumentPolicy::Named(named) => {
-                    from_identity(saved).filter(|installed| installed == named)
-                }
-                _ => from_identity(saved),
-            });
-            (legacy, false)
-        }
-        (None, None) => (None, false),
-    };
-    Recovered {
-        vouched: current.is_some(),
-        current,
-        promote,
-    }
+    Ok(())
 }
 
 /// What the daemon knows about the policy installed in its control file: which one, and (for a
@@ -142,26 +134,22 @@ fn recover(
 /// reports the installed policy.
 pub(crate) struct InstalledPolicy {
     /// `None` for a daemon without a cloud deployment: nothing to prove, nothing recorded.
-    managed: Option<Managed>,
-    /// The record as last saved. Held for a whole install, which writes files; readers of
-    /// [`InstalledPolicy::current`] never wait on it.
-    ledger: Mutex<Ledger>,
+    record_path: Option<PathBuf>,
+    /// The record as last saved. Held for a whole install.
+    record: Mutex<Record>,
+    /// Held for writing from the moment an install may replace the control file until it says
+    /// what the file holds, so that nothing is stamped with the policy the file no longer holds.
     current: RwLock<Option<PolicyRef>>,
     /// Whether the policy text in the control file at start-up may be acted on.
     vouched: bool,
-}
-
-struct Managed {
-    deployment: Deployment,
-    ledger_path: PathBuf,
 }
 
 impl InstalledPolicy {
     /// A daemon that runs standalone: it installs no cloud policy and trusts its control file.
     pub(crate) fn standalone() -> Self {
         Self {
-            managed: None,
-            ledger: Mutex::new(Ledger::default()),
+            record_path: None,
+            record: Mutex::new(Record::Absent),
             current: RwLock::new(None),
             vouched: true,
         }
@@ -175,60 +163,33 @@ impl InstalledPolicy {
         handle
     }
 
-    /// Reads what an earlier run left: the record next to `identity_path` and the agent identity
-    /// at it, set against the policy text now in the control file. A start that finds the
-    /// install of the last run complete in the control file but not in the record finishes the
-    /// record.
-    pub(crate) fn recover(
-        identity_path: &Path,
-        deployment: Deployment,
-        control_policy: Option<&str>,
-        has_control_file: bool,
-    ) -> Self {
-        let ledger_path = ledger_path(identity_path);
-        let mut ledger = load_ledger(&ledger_path);
-        let saved = load_persisted_identity(
-            identity_path,
-            &deployment.backend_url,
-            &deployment.app_id,
-            &deployment.environment_id,
-        );
-        let found = recover(
-            &ledger,
-            control_policy,
-            has_control_file,
-            saved.as_ref(),
-            &deployment,
-        );
-        if !found.vouched {
+    /// What the record at `record_path` says of `control_policy`, the policy text now in the
+    /// control file.
+    pub(crate) fn recover(record_path: PathBuf, control_policy: Option<&str>) -> Self {
+        let record = load_record(&record_path).unwrap_or_else(|why| {
             tracing::warn!(
-                path = %ledger_path.display(),
-                app_id = %deployment.app_id,
-                environment_id = %deployment.environment_id,
+                path = %record_path.display(),
+                %why,
+                "the installed-policy record cannot be trusted: it vouches for nothing, and the \
+                 next install replaces it"
+            );
+            Record::Absent
+        });
+        let explained = record.explains(control_policy).cloned();
+        let vouched = control_policy.is_none() || explained.is_some();
+        if !vouched {
+            tracing::warn!(
+                path = %record_path.display(),
                 "the control file holds a policy this deployment did not install; it is left in \
                  place and reported as no policy until the control plane assigns one, and its \
                  decision-model settings are not restored"
             );
         }
-        if found.promote {
-            let promoted = Ledger {
-                installed: ledger.pending.clone(),
-                pending: None,
-            };
-            // The next start can do without this: it finds the same pending record again.
-            match save_private_json(&ledger_path, &promoted) {
-                Ok(()) => ledger = promoted,
-                Err(err) => tracing::warn!(%err, "failed to record the installed policy"),
-            }
-        }
         Self {
-            managed: Some(Managed {
-                deployment,
-                ledger_path,
-            }),
-            ledger: Mutex::new(ledger),
-            current: RwLock::new(found.current),
-            vouched: found.vouched,
+            record_path: Some(record_path),
+            record: Mutex::new(record),
+            current: RwLock::new(explained.and_then(|installation| installation.policy)),
+            vouched,
         }
     }
 
@@ -246,76 +207,90 @@ impl InstalledPolicy {
         control_policy.filter(|_| self.vouched)
     }
 
-    /// Installs `policy`, the document the control plane served for `assigned` (none: nothing
-    /// assigned), in `controller`'s file, as one transaction (see the module documentation).
-    /// Returns whether the file changed. When the record cannot be written the file is left
-    /// alone: a document this deployment cannot prove it installed is not installed.
+    /// Installs `document`, which the control plane served for `assigned`, in `controller`'s
+    /// file (see the module documentation). Returns whether the file changed. When the record
+    /// cannot be written the file is left alone: a document this deployment could not prove it
+    /// installed is not installed. A [`ControlNotDurable`] error means the file holds the
+    /// document, which is installed, and the record still explains the file should the
+    /// replacement not survive a power loss.
     pub(crate) fn install(
         &self,
         controller: &Controller,
-        policy: Option<String>,
+        document: PolicyDocument,
         assigned: &PolicyRef,
     ) -> Result<bool> {
-        let Some(managed) = &self.managed else {
+        let Some(record_path) = &self.record_path else {
             anyhow::bail!("a standalone daemon installs no cloud policy");
         };
-        let policy_ref = match policy.as_deref().map(document_policy) {
-            None | Some(DocumentPolicy::Empty) => None,
-            Some(DocumentPolicy::Named(named)) => Some(named),
-            Some(DocumentPolicy::Unnamed) => Some(assigned.clone()),
+        let policy = match document.policy {
+            DocumentPolicy::Empty => None,
+            DocumentPolicy::Named(named) => Some(named),
+            DocumentPolicy::Unnamed => Some(assigned.clone()),
         };
-        let assignment = policy_ref
+        let assignment = policy
             .as_ref()
             .and_then(|p| p.id.as_ref().map(|id| format!("{id}@{}", p.version)));
-        let installation = |policy: &PolicyRef, text: &str| Installation {
-            deployment: managed.deployment.clone(),
-            policy: policy.clone(),
-            digest: util::sha256_hex(text.as_bytes()),
-        };
-        let save = |ledger: &Ledger| save_private_json(&managed.ledger_path, ledger);
 
-        let mut ledger = self.ledger.lock().expect("installed policy ledger");
-        let changed =
-            controller.set_policy_assigned_with(policy, assignment.as_deref(), |stored| {
-                let (Some(policy), Some(text)) = (&policy_ref, stored) else {
+        let mut record = self.record.lock().expect("installed policy record");
+        if matches!(*record, Record::Pending { .. }) {
+            // The replacement the record is pending on may still be undone by a power loss, and
+            // the record is the evidence of what it replaced: the file must stand before that
+            // evidence is given up.
+            controller
+                .settle()
+                .context("syncing the control file's directory before installing")?;
+        }
+        let mut current = self.current.write().expect("installed policy lock");
+        let from = record
+            .explains(controller.snapshot().policy.as_deref())
+            .cloned();
+        let written = controller.set_policy_assigned_with(
+            Some(document.text),
+            assignment.as_deref(),
+            |text| {
+                let Some(text) = text else {
                     return Ok(());
                 };
-                let target = installation(policy, text);
-                if ledger.installed.as_ref() == Some(&target) {
+                let to = Installation::of(policy.clone(), text);
+                if *record
+                    == (Record::Committed {
+                        installed: to.clone(),
+                    })
+                {
                     return Ok(());
                 }
-                let intent = Ledger {
-                    installed: ledger.installed.clone(),
-                    pending: Some(target),
-                };
-                save(&intent)?;
-                *ledger = intent;
+                let intent = Record::Pending { from, to };
+                save_private_json(record_path, &intent)?;
+                *record = intent;
                 Ok(())
-            })?;
-
-        // The file holds the policy from here on, whatever becomes of the record.
-        *self.current.write().expect("installed policy lock") = policy_ref.clone();
-        let stored = controller.snapshot().policy;
-        let committed = Ledger {
-            installed: policy_ref
-                .as_ref()
-                .zip(stored.as_deref())
-                .map(|(policy, text)| installation(policy, text)),
-            pending: None,
+            },
+        );
+        let replaced = match &written {
+            Ok(_) => true,
+            Err(err) => err.is::<ControlNotDurable>(),
         };
-        if committed != *ledger {
-            // A failure leaves `pending` on disk, and the next start finishes the record.
-            match save(&committed) {
-                Ok(()) => *ledger = committed,
-                Err(err) => tracing::warn!(%err, "failed to record the installed policy"),
+        if !replaced {
+            return written;
+        }
+        *current = policy.clone();
+        drop(current);
+        if written.is_ok() {
+            let committed = match controller.snapshot().policy {
+                Some(text) => Record::Committed {
+                    installed: Installation::of(policy, &text),
+                },
+                None => Record::Absent,
+            };
+            if *record != committed {
+                // Pending still explains the file, should this fail.
+                match save_private_json(record_path, &committed) {
+                    Ok(()) => *record = committed,
+                    Err(err) => tracing::warn!(%err, "failed to record the installed policy"),
+                }
             }
         }
-        Ok(changed)
+        written
     }
-}
-
-fn ledger_path(identity_path: &Path) -> PathBuf {
-    identity_path.with_file_name("installed-policy.json")
 }
 
 #[cfg(test)]
@@ -326,20 +301,12 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
 
-    fn deployment(app: &str, env: &str) -> Deployment {
-        Deployment {
-            backend_url: "http://cp".into(),
-            app_id: app.into(),
-            environment_id: env.into(),
-        }
-    }
-
-    fn here() -> Deployment {
-        deployment("app", "env")
-    }
-
     fn doc(id: &str, version: i64) -> String {
-        json!({ "policy_id": id, "version": version, "rules": [] }).to_string()
+        json!({ "policy_id": id, "version": version, "status": "active", "rules": [] }).to_string()
+    }
+
+    fn document(text: String) -> PolicyDocument {
+        PolicyDocument::parse(text).expect("a JSON object")
     }
 
     fn named(id: &str, version: i64) -> PolicyRef {
@@ -349,132 +316,45 @@ mod tests {
         }
     }
 
-    fn entry(d: Deployment, policy: PolicyRef, text: &str) -> Installation {
-        Installation {
-            deployment: d,
-            policy,
-            digest: util::sha256_hex(text.as_bytes()),
-        }
-    }
-
-    fn ledger(installed: Option<Installation>, pending: Option<Installation>) -> Ledger {
-        Ledger { installed, pending }
-    }
-
-    fn identity(installed: Option<(&str, i64)>) -> PersistedIdentity {
-        PersistedIdentity {
-            agent_id: "ag_1".into(),
-            backend_url: "http://cp".into(),
-            app_id: "app".into(),
-            environment_id: "env".into(),
-            installed_policy_id: installed.map(|(id, _)| id.into()),
-            installed_policy_version: installed.map_or(0, |(_, version)| version),
-        }
-    }
-
-    fn start(ledger: &Ledger, text: Option<&str>, saved: Option<&PersistedIdentity>) -> Recovered {
-        recover(ledger, text, true, saved, &here())
+    fn installation(id: &str, version: i64) -> Installation {
+        Installation::of(Some(named(id, version)), &doc(id, version))
     }
 
     #[test]
-    fn a_document_is_this_deployments_when_the_record_says_it_installed_that_text() {
-        let text = doc("pol_a", 4);
-        let a4 = named("pol_a", 4);
-        let ours = entry(here(), a4.clone(), &text);
+    fn a_record_explains_the_texts_it_names_and_nothing_else() {
+        let (a, b, c) = (doc("a", 1), doc("b", 2), doc("c", 3));
+        let committed = Record::Committed {
+            installed: installation("a", 1),
+        };
+        let pending = Record::Pending {
+            from: Some(installation("a", 1)),
+            to: installation("b", 2),
+        };
+        let first = Record::Pending {
+            from: None,
+            to: installation("b", 2),
+        };
+        let explained = |record: &Record, text: &str| {
+            record
+                .explains(Some(text))
+                .and_then(|installation| installation.policy.clone())
+        };
 
-        let found = start(&ledger(Some(ours.clone()), None), Some(&text), None);
-        assert_eq!(
-            (found.current, found.promote, found.vouched),
-            (Some(a4.clone()), false, true)
-        );
-
-        // The install was written to the file, then the process died before the commit.
-        let found = start(&ledger(None, Some(ours.clone())), Some(&text), None);
-        assert_eq!((found.current, found.promote), (Some(a4.clone()), true));
-
-        // Nothing is installed in the file's name: no record, no identity.
-        let found = start(&Ledger::default(), Some(&text), None);
-        assert_eq!((found.current, found.vouched), (None, false));
-
-        // Another deployment's record, in each of its three parts.
-        for other in [
-            deployment("other", "env"),
-            deployment("app", "prod"),
-            Deployment {
-                backend_url: "http://elsewhere".into(),
-                ..here()
-            },
-        ] {
-            let theirs = entry(other, a4.clone(), &text);
-            let found = start(&ledger(Some(theirs), None), Some(&text), None);
-            assert_eq!(found.current, None);
-        }
-
-        // The same id and version, but not the text this deployment installed.
-        let edited = json!({ "policy_id": "pol_a", "version": 4, "rules": [{"x": 1}] }).to_string();
-        let found = start(&ledger(Some(ours), None), Some(&edited), None);
-        assert_eq!((found.current, found.vouched), (None, false));
-    }
-
-    #[test]
-    fn a_saved_agent_identity_vouches_for_nothing_once_a_record_exists() {
-        let text = doc("pol_a", 4);
-        let saved = identity(Some(("pol_a", 4)));
-        // The record belongs to another deployment's install.
-        let theirs = entry(deployment("other", "env"), named("pol_a", 4), &text);
-        let found = start(&ledger(Some(theirs), None), Some(&text), Some(&saved));
-        assert_eq!(found.current, None);
-
-        // A registration of this deployment leaves an identity that names no policy.
-        let fresh = identity(None);
-        let found = start(&Ledger::default(), Some(&text), Some(&fresh));
-        assert_eq!(found.current, None);
-    }
-
-    #[test]
-    fn a_daemon_upgraded_from_the_identity_file_keeps_its_policy_until_it_has_a_record() {
-        let a4 = named("pol_a", 4);
-        let text = doc("pol_a", 4);
-        let found = start(
-            &Ledger::default(),
-            Some(&text),
-            Some(&identity(Some(("pol_a", 4)))),
-        );
-        assert_eq!(found.current, Some(a4));
-        // It names a different policy than the document does.
-        let found = start(
-            &Ledger::default(),
-            Some(&text),
-            Some(&identity(Some(("pol_old", 1)))),
-        );
-        assert_eq!(found.current, None);
-        // A document without a name is only as good as the identity.
-        let unnamed = r#"{"version":7}"#;
-        let found = start(
-            &Ledger::default(),
-            Some(unnamed),
-            Some(&identity(Some(("pol_old", 1)))),
-        );
-        assert_eq!(found.current, Some(named("pol_old", 1)));
-        let found = start(&Ledger::default(), Some(unnamed), None);
-        assert_eq!(found.current, None);
-    }
-
-    #[test]
-    fn what_needs_no_voucher_is_trusted() {
-        let saved = identity(Some(("pol_a", 4)));
-        // No control file to manage: the identity's policy stands, as it always did.
-        let found = recover(&Ledger::default(), None, false, Some(&saved), &here());
-        assert_eq!(
-            (found.current, found.vouched),
-            (Some(named("pol_a", 4)), true)
-        );
-        // No policy in the file, or a document saying nothing is assigned.
-        let found = start(&Ledger::default(), None, Some(&saved));
-        assert_eq!((found.current, found.vouched), (None, true));
-        let empty = json!({ "version": 0, "status": "empty" }).to_string();
-        let found = start(&Ledger::default(), Some(&empty), Some(&saved));
-        assert_eq!((found.current, found.vouched), (None, true));
+        assert_eq!(Record::Absent.explains(Some(&a)), None);
+        assert_eq!(explained(&committed, &a), Some(named("a", 1)));
+        assert_eq!(committed.explains(Some(&b)), None);
+        assert_eq!(explained(&pending, &a), Some(named("a", 1)));
+        assert_eq!(explained(&pending, &b), Some(named("b", 2)));
+        assert_eq!(pending.explains(Some(&c)), None);
+        assert_eq!(first.explains(Some(&a)), None);
+        assert_eq!(committed.explains(None), None);
+        // A document that assigns nothing is explained like any other text.
+        let empty = r#"{"status":"empty"}"#;
+        let withdrawn = Record::Committed {
+            installed: Installation::of(None, empty),
+        };
+        assert!(withdrawn.explains(Some(empty)).is_some());
+        assert!(Record::Absent.explains(Some(empty)).is_none());
     }
 
     struct Daemon {
@@ -488,22 +368,21 @@ mod tests {
             }
         }
 
-        fn identity_path(&self) -> PathBuf {
-            self.dir.path().join("agent-identity.json")
+        fn record_path(&self) -> PathBuf {
+            record_path(self.dir.path())
+        }
+
+        fn record(&self) -> Record {
+            load_record(&self.record_path()).unwrap()
         }
 
         fn controller(&self) -> Controller {
             Controller::load_or_init(&self.dir.path().join("control.json"), Mode::Monitor).unwrap()
         }
 
-        /// A daemon process of `deployment` starting on what is on disk.
-        fn start(&self, deployment: Deployment, controller: &Controller) -> InstalledPolicy {
-            InstalledPolicy::recover(
-                &self.identity_path(),
-                deployment,
-                controller.snapshot().policy.as_deref(),
-                true,
-            )
+        /// A daemon process starting on what is on disk.
+        fn start(&self, controller: &Controller) -> InstalledPolicy {
+            InstalledPolicy::recover(self.record_path(), controller.snapshot().policy.as_deref())
         }
     }
 
@@ -511,46 +390,55 @@ mod tests {
     fn a_policy_is_installed_by_recording_it_first_and_committing_it_after() {
         let daemon = Daemon::new();
         let controller = daemon.controller();
-        let installed = daemon.start(here(), &controller);
-        let a4 = named("pol_a", 4);
-        let text = doc("pol_a", 4);
-
+        let installed = daemon.start(&controller);
         installed
-            .install(&controller, Some(text.clone()), &a4)
+            .install(&controller, document(doc("a", 1)), &named("a", 1))
             .unwrap();
-        assert_eq!(installed.current(), Some(a4.clone()));
-        let record = load_ledger(&ledger_path(&daemon.identity_path()));
-        assert_eq!(record, ledger(Some(entry(here(), a4.clone(), &text)), None));
-
-        // A restart in this deployment reads it; one in another does not.
-        let controller = daemon.controller();
-        assert_eq!(daemon.start(here(), &controller).current(), Some(a4));
-        let elsewhere = daemon.start(deployment("other", "env"), &controller);
-        assert_eq!(elsewhere.current(), None);
         assert_eq!(
-            elsewhere.vouched(controller.snapshot().policy.as_deref()),
-            None
+            daemon.record(),
+            Record::Committed {
+                installed: installation("a", 1)
+            }
+        );
+
+        let seen = Arc::new(Mutex::new(None));
+        let (path, record) = (daemon.record_path(), seen.clone());
+        crate::util::crash::after_rename(Some(move |renamed: &Path| {
+            if renamed.ends_with("control.json") {
+                *record.lock().unwrap() = Some(load_record(&path).unwrap());
+            }
+        }));
+        installed
+            .install(&controller, document(doc("b", 2)), &named("b", 2))
+            .unwrap();
+        crate::util::crash::after_rename(None::<fn(&Path)>);
+
+        assert_eq!(
+            seen.lock().unwrap().take(),
+            Some(Record::Pending {
+                from: Some(installation("a", 1)),
+                to: installation("b", 2),
+            }),
+            "the record names both documents while the file is replaced"
+        );
+        assert_eq!(installed.current(), Some(named("b", 2)));
+        assert_eq!(
+            daemon.record(),
+            Record::Committed {
+                installed: installation("b", 2)
+            }
         );
 
         // The same document pulled again changes nothing on disk.
-        let before = std::fs::read(ledger_path(&daemon.identity_path())).unwrap();
+        let before = std::fs::read(daemon.record_path()).unwrap();
         let changed = installed
-            .install(&controller, Some(text), &named("pol_a", 4))
+            .install(&controller, document(doc("b", 2)), &named("b", 2))
             .unwrap();
         assert!(!changed);
+        assert_eq!(std::fs::read(daemon.record_path()).unwrap(), before);
         assert_eq!(
-            std::fs::read(ledger_path(&daemon.identity_path())).unwrap(),
-            before
-        );
-
-        // Withdrawing the policy empties the record with the file.
-        installed
-            .install(&controller, None, &PolicyRef::default())
-            .unwrap();
-        assert_eq!(installed.current(), None);
-        assert_eq!(
-            load_ledger(&ledger_path(&daemon.identity_path())),
-            Ledger::default()
+            daemon.start(&daemon.controller()).current(),
+            Some(named("b", 2))
         );
     }
 
@@ -558,26 +446,22 @@ mod tests {
     fn a_policy_that_cannot_be_recorded_is_not_installed() {
         let daemon = Daemon::new();
         let controller = daemon.controller();
-        let installed = daemon.start(here(), &controller);
+        let installed = daemon.start(&controller);
         installed
-            .install(&controller, Some(doc("pol_a", 1)), &named("pol_a", 1))
+            .install(&controller, document(doc("a", 1)), &named("a", 1))
             .unwrap();
         let before = std::fs::read_to_string(daemon.dir.path().join("control.json")).unwrap();
 
         // The record cannot be replaced: a directory stands where it lives.
-        let path = ledger_path(&daemon.identity_path());
-        std::fs::remove_file(&path).unwrap();
-        std::fs::create_dir(&path).unwrap();
+        std::fs::remove_file(daemon.record_path()).unwrap();
+        std::fs::create_dir(daemon.record_path()).unwrap();
         let err = installed
-            .install(&controller, Some(doc("pol_b", 2)), &named("pol_b", 2))
+            .install(&controller, document(doc("b", 2)), &named("b", 2))
             .unwrap_err();
-        assert!(
-            err.downcast_ref::<crate::control::ControlTooLarge>()
-                .is_none()
-        );
+        assert!(!err.is::<crate::control::ControlTooLarge>(), "{err}");
 
-        assert_eq!(installed.current(), Some(named("pol_a", 1)));
-        assert_eq!(controller.snapshot().policy, Some(doc("pol_a", 1)));
+        assert_eq!(installed.current(), Some(named("a", 1)));
+        assert_eq!(controller.snapshot().policy, Some(doc("a", 1)));
         assert_eq!(
             std::fs::read_to_string(daemon.dir.path().join("control.json")).unwrap(),
             before
@@ -589,7 +473,7 @@ mod tests {
         let daemon = Daemon::new();
         let controller = daemon.controller();
         controller.attach_decision_broker(Arc::new(DecisionBroker::disabled()));
-        let installed = daemon.start(here(), &controller);
+        let installed = daemon.start(&controller);
         // The cloud's upstream secret never reaches the file, so the text pulled is not the
         // text stored.
         let pulled = json!({
@@ -599,37 +483,66 @@ mod tests {
         })
         .to_string();
         installed
-            .install(&controller, Some(pulled.clone()), &named("pol_dm", 2))
+            .install(&controller, document(pulled.clone()), &named("pol_dm", 2))
             .unwrap();
         let stored = controller.snapshot().policy.unwrap();
         assert_ne!(stored, pulled);
         assert!(!stored.contains("s3cret"));
 
-        let controller = daemon.controller();
-        let restarted = daemon.start(here(), &controller);
+        let restarted = daemon.start(&daemon.controller());
         assert_eq!(restarted.current(), Some(named("pol_dm", 2)));
     }
 
+    /// An empty document's settings, like any policy's, are acted on only where its record is.
     #[test]
-    fn a_pending_record_is_finished_by_the_next_start() {
+    fn a_document_that_assigns_nothing_is_vouched_for_only_by_the_record_that_wrote_it() {
         let daemon = Daemon::new();
         let controller = daemon.controller();
-        let text = doc("pol_a", 4);
-        let a4 = named("pol_a", 4);
-        // The state a crash leaves between the replacement and the commit.
-        controller.set_policy(Some(text.clone())).unwrap();
-        save_private_json(
-            &ledger_path(&daemon.identity_path()),
-            &ledger(None, Some(entry(here(), a4.clone(), &text))),
-        )
-        .unwrap();
+        let empty =
+            json!({ "status": "empty", "config": { "decision_model": { "enabled": true } } })
+                .to_string();
+        let installed = daemon.start(&controller);
+        installed
+            .install(&controller, document(empty.clone()), &PolicyRef::default())
+            .unwrap();
+        assert_eq!(installed.current(), None);
 
-        let installed = daemon.start(here(), &controller);
-        assert_eq!(installed.current(), Some(a4.clone()));
-        assert_eq!(
-            load_ledger(&ledger_path(&daemon.identity_path())),
-            ledger(Some(entry(here(), a4, &text)), None)
+        let restarted = daemon.start(&daemon.controller());
+        assert_eq!(restarted.vouched(Some(&empty)), Some(empty.as_str()));
+        let elsewhere = InstalledPolicy::recover(
+            record_path(&daemon.dir.path().join("elsewhere")),
+            Some(&empty),
         );
+        assert_eq!(elsewhere.vouched(Some(&empty)), None);
+    }
+
+    #[test]
+    fn a_legacy_install_is_recorded_only_for_the_policy_its_identity_names() {
+        let daemon = Daemon::new();
+        let path = daemon.record_path();
+        let unnamed = json!({ "rules": [] }).to_string();
+        let cases = [
+            (Some(named("a", 1)), doc("a", 1), true),
+            (Some(named("a", 1)), doc("a", 2), false),
+            (Some(named("a", 1)), unnamed.clone(), true),
+            (None, doc("a", 1), false),
+            (None, unnamed, false),
+            (Some(named("a", 1)), r#"{"status":"empty"}"#.into(), false),
+        ];
+        for (identity_names, text, recorded) in cases {
+            let _ = std::fs::remove_file(&path);
+            record_legacy_install(&path, identity_names.clone(), Some(&text)).unwrap();
+            let explained = InstalledPolicy::recover(path.clone(), Some(&text)).current();
+            assert_eq!(
+                explained.is_some(),
+                recorded,
+                "{identity_names:?} for {text}"
+            );
+        }
+        // A record that exists is never replaced by the identity's word.
+        save_private_json(&path, &Record::Absent).unwrap();
+        record_legacy_install(&path, Some(named("a", 1)), Some(&doc("a", 1))).unwrap();
+        assert_eq!(load_record(&path).unwrap(), Record::Absent);
     }
 
     #[test]
@@ -642,7 +555,7 @@ mod tests {
             installed
                 .install(
                     &daemon.controller(),
-                    Some(doc("p", 1)),
+                    document(doc("p", 1)),
                     &PolicyRef::default()
                 )
                 .is_err()

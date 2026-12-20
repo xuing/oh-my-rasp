@@ -33,7 +33,6 @@ use tokio::sync::{Notify, watch};
 use crate::cloud::CloudClient;
 use crate::config::CloudConfig;
 use crate::control::Controller;
-use crate::identity_store::identity_path;
 use crate::installed_policy::InstalledPolicy;
 use crate::model::CloudIdentity;
 use crate::outbox::Outbox;
@@ -97,6 +96,8 @@ pub struct CloudStatus {
     pub last_error: Option<String>,
     pub last_upload_at: Option<String>,
     pub last_heartbeat_at: Option<String>,
+    /// Events waiting in outboxes this daemon does not upload from, found at start-up.
+    pub held_events: Vec<crate::deployment::HeldEvents>,
 }
 
 /// Shared, cheaply-cloneable handle to the live cloud status.
@@ -112,18 +113,6 @@ pub struct CloudStatusHandle {
 }
 
 impl CloudStatusHandle {
-    #[cfg(test)]
-    pub fn new(enabled: bool) -> Self {
-        let status = CloudStatus {
-            enabled,
-            ..Default::default()
-        };
-        Self {
-            inner: Arc::new(Mutex::new(status)),
-            outbox: None,
-        }
-    }
-
     pub fn with_outbox(enabled: bool, outbox: Arc<Outbox>) -> Self {
         let status = CloudStatus {
             enabled,
@@ -146,7 +135,7 @@ impl CloudStatusHandle {
         snap
     }
 
-    fn update(&self, f: impl FnOnce(&mut CloudStatus)) {
+    pub(crate) fn update(&self, f: impl FnOnce(&mut CloudStatus)) {
         f(&mut self.inner.lock().expect("status mutex"));
     }
 }
@@ -170,15 +159,6 @@ impl Default for BackoffPolicy {
 }
 
 impl BackoffPolicy {
-    #[cfg(test)]
-    pub fn new(base: Duration, max: Duration) -> Self {
-        Self {
-            base,
-            max,
-            attempts: 0,
-        }
-    }
-
     pub fn reset(&mut self) {
         self.attempts = 0;
     }
@@ -213,7 +193,7 @@ fn jittered_duration(cap: Duration) -> Duration {
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_cloud_tasks(
     cloud_cfg: CloudConfig,
-    buffer_dir: PathBuf,
+    identity_path: PathBuf,
     client: Option<Arc<CloudClient>>,
     installed: Arc<InstalledPolicy>,
     controller: Option<Arc<Controller>>,
@@ -232,7 +212,7 @@ pub fn spawn_cloud_tasks(
 
     let control_task = ControlHeartbeatTask::new(
         cloud_cfg.clone(),
-        identity_path(&buffer_dir),
+        identity_path,
         client.clone(),
         installed,
         controller,

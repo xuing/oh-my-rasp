@@ -331,7 +331,7 @@ fn the_daemon_reloads_its_own_golden_documents_unchanged() {
 }
 
 /// `control/limits.properties`: the values both sides of the control file share.
-fn limits() -> std::collections::BTreeMap<String, String> {
+pub(crate) fn limits() -> std::collections::BTreeMap<String, String> {
     let text = fs::read_to_string(contracts().join("control/limits.properties")).unwrap();
     text.lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
@@ -372,9 +372,10 @@ fn registered_algorithms() -> Vec<String> {
         .collect()
 }
 
-/// The fullest host the control plane budgets for, with its control file. What its file holds
-/// around the cloud policy is its size less the policy's cost as a JSON string (the policy's
-/// length, plus one for each quote and backslash in it). The host:
+/// The host the control plane budgets for, with its control file. It is a large host, not the
+/// largest one: what its file holds around the cloud policy (its size less the policy's cost as
+/// a JSON string, the policy's length plus one for each quote and backslash in it) is the room
+/// the contract reserves, and a host that keeps more there has less room for a policy. The host:
 ///
 /// - `mode` and the host's `outside_request`, a revision of 20 digits, a timestamp with a
 ///   9-digit fraction;
@@ -383,10 +384,10 @@ fn registered_algorithms() -> Vec<String> {
 ///   the hand-written ones the daemon's tests keep;
 /// - the decision-model projection with every semantic hook enabled and no URI lists.
 ///
-/// The members the daemon leaves to the host and does not bound (longer custom rules, URI
-/// lists, other switch names) are not in it: the daemon measures the file it writes and refuses
-/// one that does not fit, whatever this says.
-fn fullest_host(dir: &Path) -> (PathBuf, Controller) {
+/// Nothing bounds the members the daemon leaves to the host (longer custom rules, URI lists,
+/// other switch names), so no host is the largest. A policy that does not fit the file of the
+/// host it reaches is refused there, the previous document stays, and the refusal is reported.
+pub(crate) fn reference_host(dir: &Path) -> (PathBuf, Controller) {
     let path = dir.join("control.json");
     let algorithms: serde_json::Map<String, Value> = registered_algorithms()
         .into_iter()
@@ -428,10 +429,10 @@ fn fullest_host(dir: &Path) -> (PathBuf, Controller) {
     (path, ctrl)
 }
 
-/// The bytes of [`fullest_host`]'s control file around a policy, measured on the real writer.
-fn fullest_envelope_bytes() -> usize {
+/// The bytes of [`reference_host`]'s control file around a policy, measured on the real writer.
+fn reference_envelope_bytes() -> usize {
     let dir = tempfile::tempdir().unwrap();
-    let (path, ctrl) = fullest_host(dir.path());
+    let (path, ctrl) = reference_host(dir.path());
     // A policy of quotes and backslashes only: the cost of each byte is known.
     let policy = "\"\\".repeat(1000);
     ctrl.set_policy(Some(policy.clone())).unwrap();
@@ -446,30 +447,31 @@ fn fullest_envelope_bytes() -> usize {
 
 /// The API keeps `control_envelope_bytes` clear of the control file's limit when it accepts a
 /// policy version (`api/internal/control` `ControlFileEnvelopeBytes` reads the same file). It is
-/// the envelope of the fullest host, rounded up to a KiB, so that the daemon growing what it
-/// writes around the policy fails here until the contract says so, and the contract cannot
-/// claim more room than the daemon uses.
+/// the envelope of the reference host rounded up to a KiB: the daemon growing what it writes
+/// around a policy fails here until the contract says so, and the contract cannot reserve more
+/// room than that host uses. It says nothing of hosts that keep more.
 #[test]
-fn the_contracts_control_envelope_is_what_the_daemon_writes_around_a_policy() {
-    let envelope = fullest_envelope_bytes();
+fn the_contracts_control_envelope_is_what_the_daemon_writes_around_a_policy_on_the_reference_host()
+{
+    let envelope = reference_envelope_bytes();
     assert_eq!(
         limits()["control_envelope_bytes"],
         envelope.div_ceil(1024).saturating_mul(1024).to_string(),
         "control/limits.properties control_envelope_bytes against the {envelope} bytes the \
-         fullest host's control file holds around a policy"
+         reference host's control file holds around a policy"
     );
 }
 
-/// The room the contract reserves is enough: on the fullest host, a policy that costs exactly
-/// what is left of the limit after `control_envelope_bytes` installs, and the file the daemon
-/// writes is within the limit the agents read.
+/// On the reference host, a policy that costs exactly what is left of the limit after
+/// `control_envelope_bytes` installs, and the file the daemon writes is within the limit the
+/// agents read.
 #[test]
-fn a_policy_costing_what_the_contract_leaves_installs_on_the_fullest_host() {
+fn a_policy_costing_what_the_contract_leaves_installs_on_the_reference_host() {
     let reserved: usize = limits()["control_envelope_bytes"].parse().unwrap();
     // Plain text costs its length: no quote and no backslash.
     let policy = "x".repeat(crate::control::MAX_CONTROL_BYTES - reserved);
     let dir = tempfile::tempdir().unwrap();
-    let (path, ctrl) = fullest_host(dir.path());
+    let (path, ctrl) = reference_host(dir.path());
     assert!(ctrl.set_policy(Some(policy.clone())).unwrap());
     let written = fs::metadata(&path).unwrap().len() as usize;
     assert!(
