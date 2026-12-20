@@ -27,18 +27,14 @@ func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
+	storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 	if n := countRows(t, store, `SELECT count(*) FROM applications WHERE id = $1 AND deleted_at IS NULL`, defaultAppID); n != 1 {
 		t.Fatalf("expected the default application, found %d", n)
 	}
-	rules, err := store.ListAlertRules(ctx)
-	if err != nil {
-		t.Fatalf("list alert rules: %v", err)
+	if n := countRows(t, store, `SELECT count(*) FROM alert_rules`); n != 0 {
+		t.Fatalf("a fresh installation has no alert rules, found %d", n)
 	}
-	if len(rules) != 0 {
-		t.Fatalf("a fresh installation has no alert rules, got %#v", rules)
-	}
-	if err := store.DeleteApplication(admin.In(ctx), defaultAppID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE applications SET deleted_at = now() WHERE id = $1`, defaultAppID); err != nil {
 		t.Fatalf("delete default application: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, defaultAdminID); err != nil {
@@ -112,10 +108,10 @@ func TestPostgresUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) 
 	if i < 0 {
 		t.Fatal("installation marker migration not found")
 	}
-	// The marker migration reads system_settings, which a later migration
-	// retired; it ran before that one on a real installation.
-	if _, err := db.ExecContext(ctx, `CREATE TABLE system_settings (key TEXT PRIMARY KEY)`); err != nil {
-		t.Fatalf("restore the table the marker migration reads: %v", err)
+	// The marker migration reads organizations and system_settings, which
+	// later migrations retired; it ran before them on a real installation.
+	if _, err := db.ExecContext(ctx, `CREATE TABLE organizations (id TEXT PRIMARY KEY); CREATE TABLE system_settings (key TEXT PRIMARY KEY)`); err != nil {
+		t.Fatalf("restore the tables the marker migration reads: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, all[i].SQL); err != nil {
 		t.Fatalf("run the marker migration: %v", err)

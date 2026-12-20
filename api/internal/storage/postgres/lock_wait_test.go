@@ -86,6 +86,14 @@ func beginLocked(t *testing.T, store *Store, lock string, args ...any) heldLock 
 	return held
 }
 
+// holdInstallation takes the installation lock every console write and
+// sign-in takes, so a test can park them behind it and change rows in the
+// same transaction for them to find once it commits.
+func holdInstallation(t *testing.T, store *Store) heldLock {
+	t.Helper()
+	return beginLocked(t, store, `SELECT pg_advisory_xact_lock($1, hashtext(current_schema()))`, installationLockClass)
+}
+
 // exec runs a statement inside the holder's transaction, so its locks and
 // its uncommitted changes are held with the rest.
 func (h heldLock) exec(t *testing.T, statement string, args ...any) {
@@ -174,23 +182,6 @@ func requireFinished[R any](t *testing.T, what string, done chan R) R {
 		t.Fatalf("%s never finished after the lock was released", what)
 		var none R
 		return none
-	}
-}
-
-// requireRowFree fails unless another transaction can lock the row of table
-// at once and finds it: the work waiting elsewhere must not have taken it yet.
-func requireRowFree(t *testing.T, store *Store, table string, id string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	tx, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	var found int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+table+` WHERE id = $1 FOR UPDATE NOWAIT`, id).Scan(&found); err != nil {
-		t.Fatalf("the %s row %s must still be free to lock: %v", table, id, err)
 	}
 }
 

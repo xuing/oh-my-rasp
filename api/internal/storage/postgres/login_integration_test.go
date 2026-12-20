@@ -84,9 +84,9 @@ func TestPostgresSessionIssueRechecksTheVerifiedUser(t *testing.T) {
 		t.Fatalf("restore password: %v", err)
 	}
 
-	// A change that holds the row lock, uncommitted, while the session is
-	// issued: the sign-in must be seen waiting for it, and then see the row
-	// the change left.
+	// A change made under the installation lock, uncommitted, while the
+	// session is issued: the sign-in must be seen waiting for it, and then see
+	// the row the change left.
 	for name, change := range map[string]struct {
 		statement string
 		args      []any
@@ -96,7 +96,8 @@ func TestPostgresSessionIssueRechecksTheVerifiedUser(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			worker := newWorker(t, store)
-			writer := beginLocked(t, store, change.statement, change.args...)
+			writer := holdInstallation(t, store)
+			writer.exec(t, change.statement, change.args...)
 			signIn := pending(func() error {
 				_, _, err := worker.issueSession(ctx, verified)
 				return err
@@ -201,10 +202,10 @@ func TestPostgresStalledSignInDoesNotMoveTheLastSignInBackwards(t *testing.T) {
 	}
 }
 
-// The time is read once the sign-in holds the user's row: a sign-in that waits
-// for a writer of the row records when it got the row, and its session
+// The time is read once the sign-in holds the installation lock: a sign-in
+// that waits for a writer records when it got the lock, and its session
 // expires a TTL after that.
-func TestPostgresSignInRecordsTheTimeItGotTheUserRow(t *testing.T) {
+func TestPostgresSignInRecordsTheTimeItGotTheLock(t *testing.T) {
 	waitStarted := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
 	clock := storetest.NewClock(waitStarted)
 	store, admin := openScratchStoreWith(t, clock.Now, integrationAdminPassword)
@@ -216,7 +217,7 @@ func TestPostgresSignInRecordsTheTimeItGotTheUserRow(t *testing.T) {
 	}
 
 	worker := newWorker(t, store)
-	writer := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, person.ID)
+	writer := holdInstallation(t, store)
 	var session control.Session
 	var user control.User
 	signIn := pending(func() error {
@@ -225,8 +226,8 @@ func TestPostgresSignInRecordsTheTimeItGotTheUserRow(t *testing.T) {
 		return err
 	})
 	requireBlocked(t, store, "the sign-in", writer, worker, signIn)
-	gotRow := waitStarted.Add(5 * time.Minute)
-	clock.Set(gotRow)
+	gotLock := waitStarted.Add(5 * time.Minute)
+	clock.Set(gotLock)
 	if err := writer.tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -234,10 +235,10 @@ func TestPostgresSignInRecordsTheTimeItGotTheUserRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if stored := storedSignIn(t, store, person.ID); !stored.Equal(gotRow) || !user.LastLoginAt.Equal(gotRow) {
-		t.Fatalf("the sign-in must record %v, the stored time is %v and the answer %v", gotRow, stored, user.LastLoginAt)
+	if stored := storedSignIn(t, store, person.ID); !stored.Equal(gotLock) || !user.LastLoginAt.Equal(gotLock) {
+		t.Fatalf("the sign-in must record %v, the stored time is %v and the answer %v", gotLock, stored, user.LastLoginAt)
 	}
-	if want := gotRow.Add(store.sessionTTL); !session.ExpiresAt.Equal(want) || !storedExpiry(t, store, session.Token).Equal(want) {
+	if want := gotLock.Add(store.sessionTTL); !session.ExpiresAt.Equal(want) || !storedExpiry(t, store, session.Token).Equal(want) {
 		t.Fatalf("the session must expire at %v, got %v (stored %v)", want, session.ExpiresAt, storedExpiry(t, store, session.Token))
 	}
 }
