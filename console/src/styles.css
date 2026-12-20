@@ -46,6 +46,8 @@
   --low-text: oklch(0.48 0.13 250);
   --danger: var(--critical);
   --danger-text: var(--critical-text);
+  /* A fill white text sits on: darker than the status color, so the text keeps 4.5:1. */
+  --danger-solid: oklch(0.53 0.22 25);
   --warn: var(--medium);
   --warn-text: var(--medium-text);
 
@@ -76,6 +78,7 @@
 
   --critical: oklch(0.66 0.21 25);
   --critical-text: oklch(0.76 0.15 25);
+  --danger-solid: oklch(0.55 0.2 25);
   --high: oklch(0.74 0.16 52);
   --high-text: oklch(0.8 0.13 55);
   --medium: oklch(0.84 0.14 88);
@@ -118,6 +121,7 @@
   --color-low-text: var(--low-text);
   --color-danger: var(--danger);
   --color-danger-text: var(--danger-text);
+  --color-danger-solid: var(--danger-solid);
   --color-warn: var(--warn);
   --color-warn-text: var(--warn-text);
 

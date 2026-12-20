@@ -8,7 +8,7 @@ const variants = {
   primary: "bg-accent text-accent-fg hover:bg-accent-hover shadow-raise",
   secondary: "border border-border-strong bg-surface text-fg hover:bg-surface-2 shadow-raise",
   ghost: "text-fg-muted hover:bg-surface-2 hover:text-fg",
-  danger: "bg-danger text-white hover:bg-danger/90 shadow-raise",
+  danger: "bg-danger-solid text-white hover:bg-danger-solid/90 shadow-raise",
   "danger-ghost": "text-danger-text hover:bg-danger/10",
 } as const;
 
