@@ -59,11 +59,6 @@ func (s PolicyScope) enclosingKeys() []string {
 	return nil
 }
 
-// encloses reports whether s strictly contains other.
-func (s PolicyScope) encloses(other PolicyScope) bool {
-	return slices.Contains(other.enclosingKeys(), s.Key())
-}
-
 // covers reports whether an agent of the application and environment is inside s.
 func (s PolicyScope) covers(appID string, envID string) bool {
 	switch s.Kind {

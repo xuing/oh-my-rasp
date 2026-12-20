@@ -10,25 +10,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
 
-// onBothStores runs check against the Postgres store and the memory store,
-// each behind its own server, so the edge is seen to answer alike whichever
-// store is behind it. Without a Postgres DSN only the memory store runs.
-func onBothStores(t *testing.T, check func(t *testing.T, f edgeFixture)) {
-	t.Run("postgres", func(t *testing.T) {
-		store, _ := openSeededStore(t)
-		check(t, newEdgeFixture(t, store))
-	})
-	t.Run("memory", func(t *testing.T) {
-		check(t, newEdgeFixture(t, must(control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
-			AdminEmail: "admin@ohmyrasp.local", AdminPassword: integrationAdminPassword, AdminName: "Default Admin",
-		}))))
-	})
+// onStore runs check against the store behind its own server.
+func onStore(t *testing.T, check func(t *testing.T, f edgeFixture)) {
+	store, _ := openSeededStore(t)
+	check(t, newEdgeFixture(t, store))
 }
 
 type edgeFixture struct {
@@ -113,7 +103,7 @@ func unstorableField(envelope string, pointer string) map[string]any {
 // store: in a path it names nothing, in a query or a body it is a field
 // error, for the console and for agents alike.
 func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
-	onBothStores(t, func(t *testing.T, f edgeFixture) {
+	onStore(t, func(t *testing.T, f edgeFixture) {
 		notFound := map[string]any{"error": "not_found", "message": "The requested resource does not exist."}
 		attack := func(attributes string) string {
 			return `{"application_id":"` + f.app.ID + `","environment_id":"` + f.environmentID + `","agent_id":"` + f.agentID + `","severity":"high","message":"m","attributes":` + attributes + `}`
@@ -188,7 +178,7 @@ func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
 // handlers is shown where dispatch can be observed, in httpapi
 // (TestRequestsAtTheContractsEdgesReachTheirHandlers).
 func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
-	onBothStores(t, func(t *testing.T, f edgeFixture) {
+	onStore(t, func(t *testing.T, f edgeFixture) {
 		ids := make([]string, 501)
 		for i := range ids {
 			ids[i] = `"agt_` + strconv.Itoa(i) + `"`
@@ -273,7 +263,7 @@ func decodeFields(body []byte) (string, [][2]string) {
 // a field error, a batch rejects the item and keeps the others, and a rule
 // overhead report refuses the sample. The largest INTEGER is stored.
 func TestAgentPolicyVersionsFitTheirStorage(t *testing.T) {
-	onBothStores(t, func(t *testing.T, f edgeFixture) {
+	onStore(t, func(t *testing.T, f edgeFixture) {
 		ids := `"application_id":"` + f.app.ID + `","environment_id":"` + f.environmentID + `","agent_id":"` + f.agentID + `"`
 		event := func(version string) string {
 			return `{` + ids + `,"severity":"high","message":"m","policy_version":` + version + `}`

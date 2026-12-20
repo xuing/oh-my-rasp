@@ -116,17 +116,17 @@ func raceOutcome(t *testing.T, store control.Store, scopes raceScopes, errs [2]e
 	return out + fmt.Sprintf("\n  audit %v", audited)
 }
 
-// serialOutcomes runs the two writes one after the other, in both orders, on
-// the in-memory store.
+// serialOutcomes runs the two writes one after the other, in both orders, each
+// order on an installation of its own.
 func serialOutcomes(t *testing.T, writes [2]raceWrite) map[string]string {
 	t.Helper()
 	outcomes := map[string]string{}
 	for _, order := range [][2]int{{0, 1}, {1, 0}} {
-		store := control.NewMemoryStore(time.Now)
-		scopes := newRaceScopes(t, store, "usr_admin")
+		store, admin := openScratchStore(t)
+		scopes := newRaceScopes(t, store, admin.UserID)
 		var errs [2]error
 		for _, i := range order {
-			errs[i] = writes[i].run(t.Context(), store, "usr_admin", scopes)
+			errs[i] = writes[i].run(t.Context(), store, admin.UserID, scopes)
 		}
 		outcomes[fmt.Sprintf("%d then %d", order[0], order[1])] = raceOutcome(t, store, scopes, errs)
 	}

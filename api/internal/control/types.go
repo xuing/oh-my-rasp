@@ -16,13 +16,7 @@ const (
 	RoleAdmin            Role = "admin"
 	RoleSecurityEngineer Role = "security_engineer"
 	RoleViewer           Role = "viewer"
-	RoleAgent            Role = "agent"
 )
-
-type Organization struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
 
 type User struct {
 	AllowedApplicationIDs tenancy.Scope `json:"allowed_application_ids,omitempty"`

@@ -427,24 +427,3 @@ type FleetHealth struct {
 	// not write it.
 	Drift int
 }
-
-// SummarizeFleet counts agent views by connectivity, version status and
-// policy status.
-func SummarizeFleet(views []AgentView) FleetHealth {
-	var fleet FleetHealth
-	for _, view := range views {
-		fleet.Total++
-		if view.Connectivity == AgentOnline {
-			fleet.Online++
-		} else {
-			fleet.Offline++
-		}
-		if view.VersionStatus == VersionOutdated {
-			fleet.Outdated++
-		}
-		if view.PolicyStatus == PolicyDrift || view.PolicyStatus == PolicyRefused {
-			fleet.Drift++
-		}
-	}
-	return fleet
-}

@@ -134,10 +134,6 @@ func DefaultHardening() Hardening {
 	return Hardening{Mode: HardeningMonitor, BlockReflectionAbuse: true, BlockProcessExecution: true, OutsideRequest: OutsideRequestBlock}
 }
 
-func DefaultAllowlist() Allowlist {
-	return Allowlist{Entries: []string{}}
-}
-
 // ResolveSettings computes a scope's settings from what its application and,
 // for an environment, the environment store. Pass a zero environment for an
 // application's own settings.
