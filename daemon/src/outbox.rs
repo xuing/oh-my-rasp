@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -188,136 +188,88 @@ impl Outbox {
 
     /// Open (or create) a segmented WAL outbox with explicit bounds (used in tests).
     pub fn open_with_options(buffer_dir: &Path, opts: OutboxOptions) -> Result<Self> {
-        util::ensure_private_dir(buffer_dir, 0o700)
-            .with_context(|| format!("preparing buffer directory {}", buffer_dir.display()))?;
         let wal_dir = buffer_dir.join("outbox");
-        util::ensure_private_dir(&wal_dir, 0o700)
-            .with_context(|| format!("preparing outbox directory {}", wal_dir.display()))?;
-        let ack_path = wal_dir.join("outbox.ack.json");
-        let deadletter_path = buffer_dir.join("deadletter.ndjson");
-
-        let mut on_disk = list_segments(&wal_dir)?;
-        let (saved_ack, acked_receipt) = load_ack(&ack_path)?;
-
-        // Never delete unacked outbox files on startup; only unlink segments
-        // strictly older than an already-persisted ack checkpoint.
-        if let Some(ack) = saved_ack {
-            let stale: Vec<u64> = on_disk
-                .iter()
-                .copied()
-                .filter(|&id| id < ack.segment)
-                .collect();
-            for seg_id in stale {
-                let _ = std::fs::remove_file(segment_path(&wal_dir, seg_id));
-            }
-            on_disk.retain(|&id| id >= ack.segment);
+        for dir in [buffer_dir, &wal_dir] {
+            util::create_private_dir(dir, 0o700)
+                .with_context(|| format!("preparing {}", dir.display()))?;
         }
+        let recovered = recover(&wal_dir)?;
 
-        // Determine active ack cursor and write segment.
-        let (ack, write_seg) = match (saved_ack, on_disk.first().copied(), on_disk.last().copied())
+        // Segments before the checkpoint's hold only acknowledged records. Nothing else is
+        // deleted on startup: the newest segment loses only what recovery does not keep.
+        for &id in &recovered.stale {
+            match util::remove_entry(&segment_path(&wal_dir, id)) {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err.into()),
+                _ => {}
+            }
+        }
+        if let Some(&(id, kept)) = recovered.segments.last()
+            && kept.bytes < kept.len
         {
-            (Some(saved), _, Some(last)) => (saved, last.max(saved.segment)),
-            (Some(saved), _, None) => (saved, saved.segment),
-            (None, Some(first), Some(last)) => (
-                OutboxAck {
-                    segment: first,
-                    offset: 0,
-                },
-                last,
-            ),
-            (None, Some(first), None) => (
-                OutboxAck {
-                    segment: first,
-                    offset: 0,
-                },
-                first,
-            ),
-            (None, None, Some(last)) => (
-                OutboxAck {
-                    segment: last,
-                    offset: 0,
-                },
-                last,
-            ),
-            (None, None, None) => (
-                OutboxAck {
-                    segment: 1,
-                    offset: 0,
-                },
-                1,
-            ),
-        };
+            tracing::warn!(
+                segment = id,
+                dropped_trailing_bytes = kept.len - kept.bytes,
+                "truncating the records a crash cut short at the end of the WAL"
+            );
+            truncate_segment_nofollow(&segment_path(&wal_dir, id), kept.bytes)?;
+        }
+        util::sync_parent_dir(&wal_dir).context("syncing WAL directory")?;
 
+        let (first, last) = (
+            recovered.segments.first().map(|&(id, _)| id),
+            recovered.segments.last().map(|&(id, _)| id),
+        );
+        let mut ack = recovered.checkpoint.as_ref().map_or(
+            OutboxAck {
+                segment: first.unwrap_or(1),
+                offset: 0,
+            },
+            |checkpoint| checkpoint.ack,
+        );
+        let write_seg = last.unwrap_or(ack.segment).max(ack.segment);
         let mut segments = BTreeMap::new();
-        let mut pending_records = 0usize;
-        let mut pending_bytes = 0u64;
-
-        for (idx, &seg_id) in on_disk.iter().enumerate() {
-            let path = segment_path(&wal_dir, seg_id);
-            let is_last = idx + 1 == on_disk.len();
-            let (total_bytes, total_records) = repair_and_scan_segment(&path, is_last)?;
+        let (mut pending_records, mut pending_bytes) = (0, 0);
+        for &(id, kept) in &recovered.segments {
+            if id == ack.segment {
+                ack.offset = ack.offset.min(kept.bytes);
+            }
             segments.insert(
-                seg_id,
+                id,
                 SegmentMeta {
-                    bytes: total_bytes,
-                    records: total_records,
+                    bytes: kept.bytes,
+                    records: kept.records,
                 },
             );
-            if seg_id == ack.segment {
-                let start = ack.offset.min(total_bytes);
-                let (unacked_recs, unacked_bytes) = count_unacked_from(&path, start)?;
-                pending_records += unacked_recs;
-                pending_bytes += unacked_bytes;
-            } else if seg_id > ack.segment {
-                pending_records += total_records;
-                pending_bytes += total_bytes;
-            }
+            pending_records += kept.pending_records;
+            pending_bytes += kept.pending_bytes;
         }
-
-        // Normalize ack offset if the head segment was truncated/repaired shorter.
-        let mut normalized_ack = ack;
-        if let Some(head_meta) = segments.get(&normalized_ack.segment)
-            && normalized_ack.offset > head_meta.bytes
-        {
-            normalized_ack.offset = head_meta.bytes;
-        }
-
-        let received_to = SpoolCursor::newer(
-            acked_receipt,
-            receipts_waiting(&wal_dir, &on_disk, normalized_ack)?,
-        );
 
         let inner = Inner {
             wal_dir,
-            ack_path,
-            deadletter_path,
+            ack_path: recovered.ack_path.clone(),
+            deadletter_path: buffer_dir.join("deadletter.ndjson"),
             opts,
             segments,
             write_seg,
             write_file: None,
             wal_dir_needs_sync: false,
-            ack: normalized_ack,
+            ack,
             pending_records,
             pending_bytes,
             dropped_total: 0,
             dead_lettered_total: 0,
             dead_lettered_acks: HashSet::new(),
-            received_to,
+            received_to: recovered.received_to(),
             unusable: None,
             #[cfg(test)]
             fail_append_after_records: None,
             #[cfg(test)]
             fail_ack_once: false,
         };
-
         let outbox = Self {
             inner: Mutex::new(inner),
         };
-
-        // One-time crash-safe migration from legacy `<buffer_dir>/outbox.ndjson`
-        // if an older daemon version left one behind.
         outbox.migrate_legacy_outbox(buffer_dir)?;
-
         Ok(outbox)
     }
 
@@ -328,7 +280,16 @@ impl Outbox {
     /// On any write or sync failure, any partially appended bytes/segments from
     /// this batch are rolled back (`set_len` / unlink) before returning `Err` so
     /// the shipper never observes a prefix that the tailer will replay.
+    ///
+    /// `Ok` means every record is durable, and so received: when evicting fails after that, the
+    /// outbox stays over its bounds until the next append, and the batch is not appended again.
     pub fn append_batch(&self, records: &[WalRecord]) -> Result<OutboxStats> {
+        self.append(records, true)
+    }
+
+    /// [`Outbox::append_batch`], evicting nothing when `evict` is false: records moved here from
+    /// an outbox they were already waiting in are not this outbox's to drop.
+    fn append(&self, records: &[WalRecord], evict: bool) -> Result<OutboxStats> {
         let mut inner = self.inner.lock().expect("outbox mutex");
         if let Some(reason) = &inner.unusable {
             anyhow::bail!("the outbox must be opened again after {reason}");
@@ -450,8 +411,12 @@ impl Outbox {
             inner.received_to = SpoolCursor::newer(inner.received_to, record.received_to);
         }
         // Enforce bounded retention only after the full batch is durable on disk.
-        inner.enforce_bounds()?;
-
+        if evict && let Err(err) = inner.enforce_bounds() {
+            tracing::warn!(
+                err = format!("{err:#}"),
+                "the outbox is over its bounds until an eviction succeeds"
+            );
+        }
         Ok(inner.stats())
     }
 
@@ -577,7 +542,7 @@ impl Outbox {
                 .filter(|record| !held.contains(&record.client_event_id))
                 .collect();
             if !records.is_empty() {
-                into.append_batch(&records)?;
+                into.append(&records, false)?;
             }
             moved += records.len();
             self.advance_ack(last, count, bytes)?;
@@ -684,40 +649,64 @@ impl Outbox {
         self.inner.lock().expect("outbox mutex").stats()
     }
 
+    /// Moves the detections in the `outbox.ndjson` a daemon from before segments left in
+    /// `buffer_dir` into this outbox, and removes the file. The file is its own intent record:
+    /// its records are appended (less those an interrupted migration already appended), made
+    /// durable, and only then is it removed, so a start interrupted anywhere migrates it again
+    /// and each record arrives once. A file that cannot be read stops the opening and stays.
     fn migrate_legacy_outbox(&self, buffer_dir: &Path) -> Result<()> {
         let legacy = buffer_dir.join("outbox.ndjson");
-        let text = match util::read_to_string_nofollow(&legacy) {
-            Ok(t) => t,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => {
-                tracing::warn!(%err, path = %legacy.display(), "could not read legacy outbox.ndjson");
-                return Ok(());
-            }
+        let Some(records) = legacy_records(&legacy)? else {
+            return Ok(());
         };
-        let mut migrated = Vec::new();
-        for (idx, line) in text.lines().enumerate() {
-            if let Some(event) = AgentEvent::parse_line(0, now_rfc3339(), line)
-                && event.is_detection()
-            {
-                migrated.push(WalRecord {
-                    client_event_id: client_event_id("legacy", 0, 0, idx as u64, line),
-                    received_at: event.received_at,
-                    raw: event.raw,
-                    policy: None,
-                    received_to: None,
-                });
-            }
-        }
-        if !migrated.is_empty() {
-            self.append_batch(&migrated)?;
+        let held = self.pending_ids()?;
+        let fresh: Vec<WalRecord> = records
+            .into_iter()
+            .filter(|record| !held.contains(&record.client_event_id))
+            .collect();
+        if !fresh.is_empty() {
+            self.append(&fresh, false)?;
             tracing::info!(
-                count = migrated.len(),
+                count = fresh.len(),
                 "migrated detections from legacy outbox.ndjson into segmented WAL"
             );
         }
-        let _ = std::fs::remove_file(&legacy);
+        util::remove_entry(&legacy).context("removing the migrated outbox.ndjson")?;
+        util::sync_parent_dir(buffer_dir).context("syncing the buffer directory")?;
         Ok(())
     }
+}
+
+/// The detections in the `outbox.ndjson` at `path`, each under the id its migration gives it;
+/// none when there is no file. A last line without its newline was cut short by the crash of the
+/// daemon writing it, and is no record.
+fn legacy_records(path: &Path) -> Result<Option<Vec<WalRecord>>> {
+    let mut bytes = Vec::new();
+    match util::open_read_nofollow(path).and_then(|mut file| file.read_to_end(&mut bytes)) {
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+    }
+    let mut records = Vec::new();
+    for (idx, line) in bytes.split_inclusive(|&b| b == b'\n').enumerate() {
+        let Some(line) = line.strip_suffix(b"\n") else {
+            tracing::warn!(path = %path.display(), "ignoring a cut-short last line");
+            break;
+        };
+        let line = String::from_utf8_lossy(line);
+        if let Some(event) = AgentEvent::parse_line(0, now_rfc3339(), &line)
+            && event.is_detection()
+        {
+            records.push(WalRecord {
+                client_event_id: client_event_id("legacy", 0, 0, idx as u64, &line),
+                received_at: event.received_at,
+                raw: event.raw,
+                policy: None,
+                received_to: None,
+            });
+        }
+    }
+    Ok(Some(records))
 }
 
 impl Inner {
@@ -961,34 +950,44 @@ fn parse_segment_id(file_name: &str) -> Option<u64> {
 }
 
 /// The records waiting to be uploaded from the outbox under `buffer_dir` (and in the
-/// `outbox.ndjson` of a daemon from before segments), counted without opening it: opening
-/// repairs and migrates it, which is for the daemon that uploads from it.
+/// `outbox.ndjson` of a daemon from before segments), counted by the rule its recovery keeps
+/// them by ([`recover`]) without opening it: opening repairs and migrates it, which is for the
+/// daemon that uploads from it.
 pub fn pending_records(buffer_dir: &Path) -> Result<usize> {
     let wal_dir = buffer_dir.join("outbox");
-    let mut pending = 0;
-    if std::fs::symlink_metadata(&wal_dir).is_ok_and(|meta| meta.is_dir()) {
-        let (ack, _) = load_ack(&wal_dir.join("outbox.ack.json"))?;
-        for segment in list_segments(&wal_dir)? {
-            let start = match ack {
-                Some(ack) if segment < ack.segment => continue,
-                Some(ack) if segment == ack.segment => ack.offset,
-                _ => 0,
-            };
-            pending += count_unacked_from(&segment_path(&wal_dir, segment), start)?.0;
-        }
-    }
-    match util::read_to_string_nofollow(&buffer_dir.join("outbox.ndjson")) {
-        Ok(text) => {
-            pending += text
-                .lines()
-                .filter_map(|line| AgentEvent::parse_line(0, String::new(), line))
-                .filter(AgentEvent::is_detection)
-                .count();
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err).context("reading outbox.ndjson"),
-    }
+    let mut pending = match is_dir(&wal_dir)? {
+        true => recover(&wal_dir)?
+            .segments
+            .iter()
+            .map(|(_, kept)| kept.pending_records)
+            .sum(),
+        false => 0,
+    };
+    pending +=
+        legacy_records(&buffer_dir.join("outbox.ndjson"))?.map_or(0, |records| records.len());
     Ok(pending)
+}
+
+/// The newest [`WalRecord::received_to`] of the outbox under `buffer_dir`, among the records its
+/// recovery keeps ([`recover`]) and in its checkpoint, which keeps the receipts of the segments
+/// it acknowledged. An error when any of it cannot be read: nothing then tells where the spool
+/// was received to.
+pub fn newest_receipt(buffer_dir: &Path) -> Result<Option<SpoolCursor>> {
+    let wal_dir = buffer_dir.join("outbox");
+    Ok(match is_dir(&wal_dir)? {
+        true => recover(&wal_dir)?.received_to(),
+        false => None,
+    })
+}
+
+/// Whether `path` is a directory; an error when it is something else or cannot be inspected.
+fn is_dir(path: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => anyhow::bail!("{} is not a directory", path.display()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err).with_context(|| format!("inspecting {}", path.display())),
+    }
 }
 
 fn list_segments(wal_dir: &Path) -> Result<Vec<u64>> {
@@ -1016,7 +1015,7 @@ struct AckFile {
     received_to: Option<SpoolCursor>,
 }
 
-/// The checkpoint at `ack_path`, an error when it cannot be read or is damaged.
+/// The checkpoint at `ack_path`; an error when it cannot be read or is damaged.
 fn read_ack(ack_path: &Path) -> Result<Option<AckFile>> {
     match util::read_to_string_nofollow(ack_path) {
         Ok(text) => serde_json::from_str(&text)
@@ -1024,19 +1023,6 @@ fn read_ack(ack_path: &Path) -> Result<Option<AckFile>> {
             .with_context(|| format!("reading {}", ack_path.display())),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err).with_context(|| format!("reading {}", ack_path.display())),
-    }
-}
-
-/// The checkpoint at `ack_path`, or none when it is damaged: the outbox then holds every record
-/// it has as waiting.
-fn load_ack(ack_path: &Path) -> Result<(Option<OutboxAck>, Option<SpoolCursor>)> {
-    match read_ack(ack_path) {
-        Ok(file) => Ok(file.map_or((None, None), |file| (Some(file.ack), file.received_to))),
-        Err(err) if err.downcast_ref::<serde_json::Error>().is_some() => {
-            tracing::warn!(err = format!("{err:#}"), "ignoring corrupt outbox.ack.json");
-            Ok((None, None))
-        }
-        Err(err) => Err(err),
     }
 }
 
@@ -1048,133 +1034,109 @@ fn persist_ack(ack_path: &Path, ack: OutboxAck, received_to: Option<SpoolCursor>
     Ok(())
 }
 
-/// The newest [`WalRecord::received_to`] in the outbox under `buffer_dir`, read without opening
-/// it (see [`receipts_waiting`]), or, once the segment holding it is acknowledged, in its
-/// checkpoint. An error when any of it cannot be read: nothing then tells where the spool was
-/// received to.
-pub fn newest_receipt(buffer_dir: &Path) -> Result<Option<SpoolCursor>> {
-    let wal_dir = buffer_dir.join("outbox");
-    match std::fs::symlink_metadata(&wal_dir) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => anyhow::bail!("{} is not a directory", wal_dir.display()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err).with_context(|| format!("inspecting {}", wal_dir.display())),
-    }
-    let checkpoint = read_ack(&wal_dir.join("outbox.ack.json"))?;
-    let waiting = receipts_waiting(
-        &wal_dir,
-        &list_segments(&wal_dir)?,
-        checkpoint.as_ref().map_or(
-            OutboxAck {
-                segment: 0,
-                offset: 0,
-            },
-            |file| file.ack,
-        ),
-    )?;
-    Ok(SpoolCursor::newer(
-        checkpoint.and_then(|file| file.received_to),
-        waiting,
-    ))
+/// What an outbox's recovery keeps of the WAL in `wal_dir`, read without changing it. This is
+/// the one rule for which records an outbox holds: its owner's [`Outbox::open`] makes the
+/// segments say exactly this, and [`newest_receipt`] reads any outbox by it, so a receipt is
+/// trusted exactly when the record holding it stays.
+///
+/// - The checkpoint is the one last written; a damaged one is an error, as it is written whole
+///   or not at all and may hold the only copy of the newest receipt.
+/// - A segment before the newest was synced whole before the next was begun: every complete
+///   line in it stays, and one that is not a record is dead-lettered when it is read.
+/// - The newest segment is synced once a whole batch is written, so a crash or a power loss can
+///   leave it cut short or with a hole: it keeps its records up to the first line that is not a
+///   complete record.
+///
+/// Every segment is synced before it is read, and the directory after, so nothing is kept that a
+/// power loss can still take away.
+struct Recovered {
+    ack_path: PathBuf,
+    checkpoint: Option<AckFile>,
+    /// Segments before the checkpoint's: their records are acknowledged.
+    stale: Vec<u64>,
+    /// The segments from the checkpoint's on, in order.
+    segments: Vec<(u64, Kept)>,
 }
 
-/// The newest receipt among the records waiting in `segments` of `wal_dir` from `ack` on, all
-/// segments read: a record counts only when it and every record before it there is complete
-/// (ends in a newline) and whole (parses), since a record after a torn or damaged one does not
-/// show its line was received. What is read is made durable first, so no receipt is trusted
-/// that a power loss can still take away.
-fn receipts_waiting(
-    wal_dir: &Path,
-    segments: &[u64],
-    ack: OutboxAck,
-) -> Result<Option<SpoolCursor>> {
-    #[derive(Deserialize)]
-    struct Record {
-        #[allow(dead_code)]
-        client_event_id: String,
-        #[serde(default)]
-        received_to: Option<SpoolCursor>,
+impl Recovered {
+    fn received_to(&self) -> Option<SpoolCursor> {
+        self.segments.iter().fold(
+            self.checkpoint.as_ref().and_then(|file| file.received_to),
+            |newest, (_, kept)| SpoolCursor::newer(newest, kept.receipt),
+        )
     }
-    let mut newest = None;
-    'segments: for &segment in segments.iter().filter(|&&segment| segment >= ack.segment) {
-        let path = segment_path(wal_dir, segment);
-        let mut file = match util::open_read_nofollow(&path) {
-            Ok(file) => file,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => break,
-            Err(err) => {
-                return Err(err).with_context(|| format!("opening WAL segment {}", path.display()));
-            }
-        };
-        file.sync_all()
-            .with_context(|| format!("syncing WAL segment {}", path.display()))?;
-        if segment == ack.segment {
-            file.seek(SeekFrom::Start(ack.offset))?;
-        }
-        let mut reader = BufReader::new(file);
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            match line
-                .strip_suffix(b"\n")
-                .and_then(|line| serde_json::from_slice::<Record>(line).ok())
-            {
-                Some(record) => newest = SpoolCursor::newer(newest, record.received_to),
-                None => break 'segments,
-            }
-        }
+}
+
+/// What recovery keeps of one segment.
+#[derive(Debug, Clone, Copy, Default)]
+struct Kept {
+    /// The segment's length on disk.
+    len: u64,
+    /// The bytes and records kept, from its start.
+    bytes: u64,
+    records: usize,
+    /// Those of them past the checkpoint.
+    pending_bytes: u64,
+    pending_records: usize,
+    receipt: Option<SpoolCursor>,
+}
+
+fn recover(wal_dir: &Path) -> Result<Recovered> {
+    let ack_path = wal_dir.join("outbox.ack.json");
+    let checkpoint = read_ack(&ack_path)?;
+    let head = checkpoint.as_ref().map(|file| file.ack);
+    let (stale, live): (Vec<u64>, Vec<u64>) = list_segments(wal_dir)?
+        .into_iter()
+        .partition(|&id| head.is_some_and(|head| id < head.segment));
+    let mut segments = Vec::with_capacity(live.len());
+    for (idx, &id) in live.iter().enumerate() {
+        let acked = head
+            .filter(|head| head.segment == id)
+            .map_or(0, |head| head.offset);
+        let kept = keep(&segment_path(wal_dir, id), idx + 1 == live.len(), acked)?;
+        segments.push((id, kept));
     }
     util::sync_parent_dir(wal_dir).with_context(|| format!("syncing {}", wal_dir.display()))?;
-    Ok(newest)
+    Ok(Recovered {
+        ack_path,
+        checkpoint,
+        stale,
+        segments,
+    })
 }
 
-/// Scan a segment file for complete lines. On the last segment, truncate any
-/// torn trailing partial line left by a hard crash (`SIGKILL` / power loss).
-fn repair_and_scan_segment(path: &Path, truncate_partial: bool) -> Result<(u64, usize)> {
+/// What recovery keeps of the segment at `path` (see [`Recovered`]); `newest` says whether it is
+/// the newest, and its first `acked` bytes are acknowledged.
+fn keep(path: &Path, newest: bool, acked: u64) -> Result<Kept> {
     let file = util::open_read_nofollow(path)
-        .with_context(|| format!("scanning WAL segment {}", path.display()))?;
-    let total_len = file.metadata()?.len();
+        .with_context(|| format!("opening WAL segment {}", path.display()))?;
+    file.sync_all()
+        .with_context(|| format!("syncing WAL segment {}", path.display()))?;
+    let mut kept = Kept {
+        len: file.metadata()?.len(),
+        ..Kept::default()
+    };
     let mut reader = BufReader::new(file);
-    let mut valid_bytes = 0u64;
-    let mut records = 0usize;
-    let mut buf = Vec::new();
-
+    let mut line = Vec::new();
     loop {
-        buf.clear();
-        let n = reader.read_until(b'\n', &mut buf)?;
-        if n == 0 {
+        line.clear();
+        let n = reader.read_until(b'\n', &mut line)? as u64;
+        let Some(body) = line.strip_suffix(b"\n") else {
+            break;
+        };
+        let record = serde_json::from_slice::<WalRecord>(body).ok();
+        if newest && record.is_none() {
             break;
         }
-        if buf.ends_with(b"\n") {
-            valid_bytes += n as u64;
-            records += 1;
-        } else {
-            break;
+        if kept.bytes >= acked {
+            kept.pending_bytes += n;
+            kept.pending_records += 1;
         }
+        kept.bytes += n;
+        kept.records += 1;
+        kept.receipt = SpoolCursor::newer(kept.receipt, record.and_then(|r| r.received_to));
     }
-    drop(reader);
-
-    if truncate_partial && valid_bytes < total_len {
-        tracing::warn!(
-            path = %path.display(),
-            dropped_trailing_bytes = total_len - valid_bytes,
-            "truncating torn trailing partial line in WAL segment after crash"
-        );
-        let mut opts = OpenOptions::new();
-        opts.write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.custom_flags(util::O_NOFOLLOW);
-        }
-        let f = opts.open(path)?;
-        f.set_len(valid_bytes)?;
-        f.sync_all()?;
-    }
-
-    Ok((valid_bytes, records))
+    Ok(kept)
 }
 
 fn count_unacked_from(path: &Path, start_offset: u64) -> Result<(usize, u64)> {
@@ -1400,8 +1362,9 @@ mod tests {
         );
     }
 
-    /// A damaged checkpoint may hold the only copy of the newest receipt: where the spool was
-    /// received to cannot be told, which is an error, while the outbox itself still opens.
+    /// A damaged checkpoint may hold the only copy of the newest receipt, and says nothing of
+    /// which records were uploaded: neither where the spool was received to nor what waits can be
+    /// told, and the outbox is not opened, by its owner or anyone.
     #[test]
     fn a_damaged_checkpoint_does_not_tell_where_the_spool_was_received_to() {
         let dir = tempfile::tempdir().unwrap();
@@ -1416,8 +1379,10 @@ mod tests {
         )
         .unwrap();
         assert!(newest_receipt(dir.path()).is_err());
+        assert!(pending_records(dir.path()).is_err());
         assert!(
-            Outbox::open_with_options(dir.path(), segments_of(DEFAULT_SEGMENT_MAX_RECORDS)).is_ok()
+            Outbox::open_with_options(dir.path(), segments_of(DEFAULT_SEGMENT_MAX_RECORDS))
+                .is_err()
         );
     }
 
@@ -1688,6 +1653,52 @@ mod tests {
         let items = ob.peek_batch(10).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].record.raw["hook"], "h");
+    }
+
+    /// The migration of an `outbox.ndjson` is interrupted where it removes the file, the only
+    /// step after the append: the next opening finishes it, each detection waiting once, and a
+    /// last line cut short leaves the lines before it. A file that cannot be read stops the
+    /// opening and stays.
+    #[test]
+    fn an_interrupted_migration_of_outbox_ndjson_moves_each_detection_once() {
+        use crate::util::crash;
+        let detection = |hook: &str| {
+            json!({ "event": "ohmyrasp-detection", "hook": hook, "algorithm": "a", "action": "log" })
+                .to_string()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("outbox.ndjson");
+        let cut = detection("cut");
+        let text = format!(
+            "{}\n{}\n{}",
+            detection("a"),
+            detection("b"),
+            &cut[..cut.len() - 1]
+        );
+        std::fs::write(&legacy, text).unwrap();
+        let open = || Outbox::open_with_options(dir.path(), segments_of(100));
+
+        crash::reset_count();
+        crash::allow_writes(Some(0));
+        let interrupted = open();
+        crash::allow_writes(None);
+        assert!(interrupted.is_err());
+        assert!(legacy.exists());
+        let outbox = open().unwrap();
+        assert!(!legacy.exists());
+        let hooks: Vec<_> = outbox
+            .peek_batch(10)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.record.raw["hook"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(hooks, ["a", "b"]);
+        drop(outbox);
+
+        std::fs::create_dir(&legacy).unwrap();
+        assert!(open().is_err());
+        assert!(pending_records(dir.path()).is_err());
+        assert!(legacy.is_dir());
     }
 
     #[test]
