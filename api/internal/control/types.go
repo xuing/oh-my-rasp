@@ -107,7 +107,7 @@ type AgentRuntimeState struct {
 }
 
 // Normalized is the state as stored: nil when it reports nothing, so an empty
-// object and no report are the same state in every store.
+// object and no report are the same state.
 func (s *AgentRuntimeState) Normalized() *AgentRuntimeState {
 	if encoded, err := json.Marshal(s); s == nil || err != nil || string(encoded) == "{}" {
 		return nil
