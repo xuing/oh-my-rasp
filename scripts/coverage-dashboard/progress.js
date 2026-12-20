@@ -225,6 +225,7 @@ const overview = (() => {
     if (goal === "vulnerabilities") return {
       all: "全部结果", blocked: "已拦截", detected: "已检出（含拦截）", missed: "未检出", full: "有完整结果",
       missing: "缺完整结果", inputs: "用历史输入测过规则", decisions: "历史记录只核对了处理策略",
+      noEvents: "没有可复查的历史事件",
       listedInputs: "复查过脚本提及的规则", otherInputs: "只复查了其他规则",
       replayed: "历史复查符合预期", setup: "只测到安装或授权", issues: "有差异或失败",
       multiple: "涉及多条规则", direct: "涉及明确条件", heuristic: "涉及启发式判断",
@@ -275,8 +276,9 @@ const overview = (() => {
       case "setup": return !!row.boundary;
       case "inputs": return row.inputChecks > 0;
       case "listedInputs": return row.inputOverlap > 0;
-      case "otherInputs": return row.inputOverlap === 0;
+      case "otherInputs": return row.inputChecks > 0 && row.inputOverlap === 0;
       case "decisions": return row.decisionChecks > 0 && !row.inputChecks;
+      case "noEvents": return !row.decisionChecks && !row.inputChecks;
       case "replayed": return stage(row, "recordings")?.status === "equal";
       case "detected": return ["detected", "blocked"].includes(row.status);
       case "multiple": return row.links.size > 1;
@@ -340,8 +342,13 @@ const overview = (() => {
     if (!n) return "暂无测试记录";
     if (key === "applications") return stat("完整对比", n.complete) + stat("有差异", n.changed)
       + stat("告警", n.alerts) + stat("拦截", n.blocks);
-    return stat("完整测试", n.complete) + (n.complete ? stat("已检出", n.detected) + stat("已拦截", n.prevented)
-      + stat("未检出", n.missed) : stat("用历史输入测规则", n.input_cases ?? 0) + stat("核对处理策略", n.decision_cases ?? 0));
+    if (n.complete) return stat("完整测试", n.complete) + stat("已检出", n.detected)
+      + stat("已拦截", n.prevented) + stat("未检出", n.missed);
+    // The decision total also includes cases with classifier inputs. Count each
+    // scenario just once, using the same conditions as the three list filters.
+    const count = (filter) => lists.vulnerabilities.filter((r) => accepts(r, filter)).length;
+    return stat("完整测试", n.complete) + stat("用历史输入测规则", count("inputs"))
+      + stat("只核对策略", count("decisions")) + stat("无历史事件", count("noEvents"));
   }
   function cards() {
     return Object.entries(goals).map(([key, g]) =>

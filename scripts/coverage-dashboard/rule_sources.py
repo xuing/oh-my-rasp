@@ -46,7 +46,10 @@ def _branches(path, lines):
                 continue
             if condition in line:
                 guards.append(i)
-            if basis in LITERAL.findall(line):
+            # A later filter can compare the recorded reason with the same string.
+            # Only the site that supplies it to the finding should appear as its source.
+            if any(token[1] == basis and not re.match(r"\s*\.\s*equals\s*\(", line[token.end():])
+                   for token in LITERAL.finditer(line)):
                 assignments.append(i)
         if len(guards) == len(assignments) == 1 and 0 < assignments[0] - guards[0] <= 16:
             yield basis, guards[0] + 1, assignments[0] + 1

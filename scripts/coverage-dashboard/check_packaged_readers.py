@@ -11,6 +11,7 @@ import time
 
 import archive_reads
 import detector_replay
+import package_classifiers
 import protocol_types
 import junit_inputs
 from cohort_audit import encode, evidence
@@ -80,6 +81,17 @@ def main():
             fields[sha(encode(row))] = row + ["-"]
         if detector_replay.run("java", jar, fields) != dict.fromkeys(fields, "-"):
             raise SystemExit("An ordinary report field triggered a recorded-field classifier")
+        # Keep the Java 8 reader aligned with the universal reader using public inputs only.
+        package_classifiers.compile_reader(jar, store)
+        major = package_classifiers.agent_track.java_major()
+        command = ["java", "-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block",
+                   "-Dohmyrasp.log=" + str(store / "agent.jsonl"), "-cp", os.pathsep.join((str(store), str(jar))),
+                   package_classifiers.MAIN, str(jar), "8", str(major)]
+        checked = subprocess.run(command, input=package_classifiers.records(fields),
+                                 text=True, capture_output=True, check=True, timeout=10)
+        _, answers = package_classifiers.observed(checked.stdout.splitlines(), fields, str(major))
+        if answers != dict.fromkeys(fields, "-"):
+            raise SystemExit("The packaged reader rejected an ordinary report field")
         types = {}
         for name, result in (("java.lang.String", protocol_types.RULE), ("java.lang.IllegalArgumentException", "-")):
             row = ["11", protocol_types.KIND, name]

@@ -186,6 +186,17 @@ class NavigationTest(unittest.TestCase):
                                 lines[:start] + ["  }"] + lines[start:]):
                     self.assertNotIn(basis, [v[0] for v in rule_sources._branches(path, altered)])
 
+    def test_reason_comparisons_are_not_assignment_sites(self):
+        basis = "script_evaluation"
+        suffix, method, guard = rule_sources.BRANCHES[basis]
+        path = "java-agent/shared/src/main/java/io/ohmyrasp/agent/" + suffix
+        lines = [f"  static Finding {method}() {{", f"    if ({guard}) {{",
+                 f'      held = new Finding("{basis}");', "    }",
+                 f'    if ("{basis}" .equals (held.decisionBasis)) return null;', "  }"]
+        self.assertEqual([(basis, 2, 3)], list(rule_sources._branches(path, lines)))
+        del lines[2]
+        self.assertEqual([], list(rule_sources._branches(path, lines)))
+
     def test_show_only_current_conditions_and_reuse_overlapping_code_without_mutating_the_cache(self):
         data = demo()
         rule = "command_execution_exploit_primitive"

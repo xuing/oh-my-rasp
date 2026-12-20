@@ -697,7 +697,7 @@
 @media (max-width: 800px) {
   #goalBoard { --gap: 11px; }
   #goalNotice { padding: 5px 10px; font-size: 12px; }
-  .goal-metrics { white-space: normal; flex-wrap: nowrap; justify-content: space-between; }
+  .goal-metrics { white-space: normal; flex-wrap: wrap; justify-content: space-between; }
   .goal-browser { display: block; border-radius: 12px; }
   .goal-left, #goalDetail { height: 100%; }
   .goal-left { border: none; }
@@ -738,6 +738,7 @@
     position: absolute;
     inset: auto 0 0;
     display: flex;
+    flex-wrap: nowrap;
     white-space: nowrap;
     justify-content: center;
     gap: 16px;
@@ -745,6 +746,14 @@
   }
   .goal-icon { width: 28px; height: 28px; }
   .goal-icon .icon { width: 17px; height: 17px; }
+}
+@media (max-width: 440px) {
+  #goalCards:has([data-goal="vulnerabilities"][aria-pressed="true"]) { padding-bottom: 50px; }
+  .goal-card[data-goal="vulnerabilities"][aria-pressed="true"] .goal-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 8px;
+  }
 }
 @media (max-width: 580px) {
   #goalBoard { --gap: 9px; }
