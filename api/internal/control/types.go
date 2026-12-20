@@ -215,9 +215,9 @@ type SecurityEvent struct {
 	// the ingest edge sets it, which keeps it apart from attributes, which a
 	// producer controls; empty on events stored before it was kept, which
 	// read as their Severity.
-	ReportedSeverity string        `json:"-"`
-	DeletedAt        *time.Time    `json:"deleted_at,omitempty"`
-	DeletedBy        *EventDeleter `json:"-"`
+	ReportedSeverity string         `json:"-"`
+	DeletedAt        *time.Time     `json:"deleted_at,omitempty"`
+	DeletedBy        *RecordedActor `json:"-"`
 	// PurgedAt marks a purged event, kept as a tombstone so a replayed batch
 	// cannot recreate it. Stores never return purged events.
 	PurgedAt *time.Time `json:"-"`

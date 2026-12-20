@@ -59,6 +59,13 @@ func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
 	return input, nil
 }
 
+// Empty reports whether the patch changes nothing: it names no member, only
+// the revision it was prepared against.
+func (p AlertRulePatch) Empty() bool {
+	p.ExpectedRevision = 0
+	return p == AlertRulePatch{}
+}
+
 // Check reports the problems of the members the patch sets.
 func (p AlertRulePatch) Check() []FieldError {
 	var problems []FieldError
@@ -87,7 +94,7 @@ func (p AlertRulePatch) Check() []FieldError {
 // Members the patch leaves out are not checked again, so a rule saved before
 // conditions and targets were validated stays editable.
 func ApplyAlertRulePatch(current AlertRule, patch AlertRulePatch, now time.Time) (AlertRule, error) {
-	if patch == (AlertRulePatch{}) {
+	if patch.Empty() {
 		return AlertRule{}, InvalidField("", FieldRequired, "must set at least one member")
 	}
 	if problems := patch.Check(); len(problems) > 0 {

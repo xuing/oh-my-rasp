@@ -110,7 +110,7 @@ func (e *rebuildEnv) ingestAs(t *testing.T, eventType string, message string) st
 	if eventType != "hook" {
 		event.Hook = ""
 	}
-	stored, err := e.store.IngestEvent(t.Context(), event)
+	stored, err := e.store.IngestEvent(e.fixture.asAgent(t, e.store), event)
 	if err != nil {
 		t.Fatalf("ingest %s: %v", eventType, err)
 	}

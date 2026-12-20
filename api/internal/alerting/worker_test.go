@@ -20,6 +20,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
@@ -51,7 +52,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	event, err := store.IngestEvent(ctx, control.SecurityEvent{
+	event, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -76,7 +77,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	if received["alert_rule_id"] != rule.ID || received["event_id"] != event.ID || received["severity"] != "high" {
 		t.Fatalf("unexpected webhook payload: %#v", received)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
@@ -141,7 +142,7 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create alert rule: %v", err)
 			}
-			if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+			if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 				Type:          "attack",
 				ApplicationID: "app_default",
 				EnvironmentID: "env_default",
@@ -163,7 +164,7 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 			if processed != 1 {
 				t.Fatalf("expected 1 processed delivery, got %d", processed)
 			}
-			deliveries, err := store.ListAlertDeliveries(ctx)
+			deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 			if err != nil {
 				t.Fatalf("list deliveries: %v", err)
 			}
@@ -195,7 +196,7 @@ func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -217,7 +218,7 @@ func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 	if err != nil || processed != 1 {
 		t.Fatalf("process once: processed=%d err=%v", processed, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
@@ -259,7 +260,7 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -280,7 +281,7 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 	if targetHits.Load() != 0 {
 		t.Fatalf("expected redirect target to receive 0 hits, got %d", targetHits.Load())
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
@@ -336,7 +337,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create permanent alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -359,7 +360,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	if err != nil || processed != 2 {
 		t.Fatalf("attempt 1: processed=%d err=%v", processed, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
@@ -370,7 +371,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 
 	expectedDelays := []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second}
 	for i, delay := range expectedDelays {
-		deliveries, err = store.ListAlertDeliveries(ctx)
+		deliveries, err = store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 		if err != nil {
 			t.Fatalf("list deliveries: %v", err)
 		}
@@ -392,7 +393,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	}
 
 	// After 5 total attempts, transient delivery must transition to permanent failed.
-	deliveries, err = store.ListAlertDeliveries(ctx)
+	deliveries, err = store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
@@ -431,6 +432,17 @@ func elapser(t *testing.T, db *sql.DB) func(d time.Duration) {
 }
 
 // newTestWorker is a worker with options a test means to be valid.
+// agentContext is ctx as the edge hands it to the store for a request of an
+// agent of the default application.
+func agentContext(t *testing.T, store control.Store, ctx context.Context) context.Context {
+	t.Helper()
+	credential, err := store.AuthorizeAgent(ctx, "app_default", postgrestest.ApplicationSecret, "", "")
+	if err != nil {
+		t.Fatalf("authorize an agent of the default application: %v", err)
+	}
+	return control.WithAgentCredential(ctx, credential)
+}
+
 func newTestWorker(t *testing.T, store control.Store, opts Options) *Worker {
 	t.Helper()
 	worker, err := NewWorker(store, discardLogger(), opts)
@@ -476,7 +488,7 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -521,7 +533,7 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 	if got := deliveredCount.Load(); got != 1 {
 		t.Fatalf("expected exactly one webhook POST across two workers, got %d", got)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
@@ -568,7 +580,7 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -615,7 +627,7 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		t.Fatalf("expected stale worker A to report 0 completed deliveries, got %d", processedA)
 	}
 
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
@@ -672,7 +684,7 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "m"}); err != nil {
+			if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "m"}); err != nil {
 				t.Fatal(err)
 			}
 			options := func(id string) Options {
@@ -697,7 +709,7 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 			if want := requestTimeout + 2*dispatchMargin; late.sendWithin != want {
 				t.Errorf("the worker reserves one request and two margins, %s, got %s", want, late.sendWithin)
 			}
-			deliveries, err := store.ListAlertDeliveries(ctx)
+			deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -778,7 +790,7 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -797,7 +809,7 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 	if err != nil || processed != 1 {
 		t.Fatalf("process once: processed=%d err=%v", processed, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}

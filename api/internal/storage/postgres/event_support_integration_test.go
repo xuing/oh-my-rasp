@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -412,7 +411,7 @@ func (a eventAsync) wait(t *testing.T) error {
 }
 
 // eventLockHolder is an open transaction on a connection of its own whose
-// locks other statements can be observed waiting for.
+// uncommitted rows other statements can be observed waiting for.
 type eventLockHolder struct {
 	tx  *sql.Tx
 	pid int
@@ -430,50 +429,6 @@ func beginEventLockHolder(t *testing.T, db *sql.DB) *eventLockHolder {
 		t.Fatal(err)
 	}
 	return holder
-}
-
-func (h *eventLockHolder) exec(t *testing.T, query string, args ...any) {
-	t.Helper()
-	if _, err := h.tx.ExecContext(t.Context(), query, args...); err != nil {
-		t.Fatalf("%s: %v", query, err)
-	}
-}
-
-func (h *eventLockHolder) commit(t *testing.T) {
-	t.Helper()
-	if err := h.tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// waitingBehindSQL counts the backends of application $1 that wait for a lock
-// held by backend $2, directly or queued behind another backend that does.
-const waitingBehindSQL = `
-	WITH RECURSIVE behind(pid) AS (
-		SELECT pid FROM pg_stat_activity WHERE $2::int = ANY(pg_blocking_pids(pid))
-		UNION
-		SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid))
-	)
-	SELECT count(*) FROM pg_stat_activity a JOIN behind b ON b.pid = a.pid WHERE a.application_name = $1`
-
-// awaitWaiting returns once every named replica has a backend waiting behind
-// a lock the holder's backend holds, so a test releases the lock only after
-// the operations under test have reached it. It fails if an operation returns
-// first: it never waited.
-func awaitWaiting(t *testing.T, db *sql.DB, holderPID int, names []string, operations ...eventAsync) {
-	t.Helper()
-	awaitCondition(t, db, operations, func() (bool, string) {
-		for _, name := range names {
-			var waiting int
-			if err := db.QueryRowContext(t.Context(), waitingBehindSQL, name, holderPID).Scan(&waiting); err != nil {
-				t.Fatal(err)
-			}
-			if waiting == 0 {
-				return false, name + " is not waiting behind backend " + strconv.Itoa(holderPID)
-			}
-		}
-		return true, ""
-	})
 }
 
 // awaitAnyWait returns once every named replica has a backend waiting for a

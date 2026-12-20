@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"regexp"
 	"strings"
@@ -29,7 +30,7 @@ func newEventFixture(t *testing.T, store *Store, actor storetest.Actor) eventFix
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "events-1", Version: "1.0.0"})
+	agent, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "events-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
@@ -45,9 +46,14 @@ func (f eventFixture) event(message string) control.SecurityEvent {
 	}
 }
 
+// asAgent is the context of a request of the fixture's agent.
+func (f eventFixture) asAgent(t *testing.T, store *Store) context.Context {
+	return storetest.AsAgentOf(t, store, f.app)
+}
+
 func (f eventFixture) ingest(t *testing.T, store *Store, message string) string {
 	t.Helper()
-	event, err := store.IngestEvent(t.Context(), f.event(message))
+	event, err := store.IngestEvent(f.asAgent(t, store), f.event(message))
 	if err != nil {
 		t.Fatalf("ingest event: %v", err)
 	}
@@ -131,14 +137,14 @@ func TestPostgresEventTiesCompareIdsBytewise(t *testing.T) {
 		}
 	}
 	filter := control.EventFilter{ApplicationID: fixture.app.ID}
-	first, err := store.ListEvents(t.Context(), filter, nil, 1)
+	first, err := store.ListEvents(admin.In(t.Context()), filter, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(first.Items) != 1 || first.Items[0].ID != lower || first.Next == nil {
 		t.Fatalf("expected %s first (a sorts after B bytewise), got %#v", lower, first)
 	}
-	second, err := store.ListEvents(t.Context(), filter, first.Next, 1)
+	second, err := store.ListEvents(admin.In(t.Context()), filter, first.Next, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

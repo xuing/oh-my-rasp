@@ -221,11 +221,8 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		out.Agent = &generated.EventAgentRef{Id: event.Agent.ID, Hostname: presentString(event.Agent.Hostname), DisplayName: event.Agent.DisplayName()}
 	}
 	if event.DeletedBy != nil {
-		out.DeletedBy = &generated.Actor{
-			Kind:  generated.ActorKindUser,
-			Id:    presentString(event.DeletedBy.UserID),
-			Email: presentString(event.DeletedBy.Email),
-		}
+		deleter := openAPIActor(*event.DeletedBy)
+		out.DeletedBy = &deleter
 	}
 	return out
 }

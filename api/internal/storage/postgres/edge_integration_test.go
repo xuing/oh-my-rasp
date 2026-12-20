@@ -190,7 +190,7 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"required", http.MethodPost, "/api/v1/agents/batch-delete", `{}`, [][2]string{{"/ids", "required"}}},
 			{"required, every member, by pointer", http.MethodPost, "/api/v1/users", `{}`,
 				[][2]string{{"/access", "required"}, {"/email", "required"}, {"/name", "required"}, {"/password", "required"}, {"/roles", "required"}}},
-			{"required, in an allOf", http.MethodPost, "/api/v1/policy-assignments", `{"action":"assign","scope":{"kind":"organization"}}`, [][2]string{{"/expected_revision", "required"}}},
+			{"required, in an allOf", http.MethodPost, "/api/v1/policy-assignments", `{"action":"assign","scope":{"kind":"installation"}}`, [][2]string{{"/expected_revision", "required"}}},
 			{"type", http.MethodPost, "/api/v1/applications", `{"name":5}`, [][2]string{{"/name", "invalid_type"}}},
 			{"type, of the whole body", http.MethodPost, "/api/v1/applications", `[1]`, [][2]string{{"", "invalid_type"}}},
 			{"type, of a query parameter", http.MethodGet, "/api/v1/agents?limit=abc", "", [][2]string{{"/limit", "invalid_type"}}},

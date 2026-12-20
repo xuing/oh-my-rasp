@@ -120,7 +120,7 @@ func TestPostgresReplayBetweenACleanupsTwoStoresSurvivesIt(t *testing.T) {
 	event.ID = "client-replayed"
 	event.OccurredAt = time.Now().UTC().AddDate(0, -2, 0)
 	batch := []control.SecurityEvent{event}
-	if result, err := e.store.IngestEventsBatch(ctx, batch); err != nil || result.Accepted != 1 {
+	if result, err := e.store.IngestEventsBatch(e.fixture.asAgent(t, e.store), batch); err != nil || result.Accepted != 1 {
 		t.Fatalf("ingest: %+v (%v)", result, err)
 	}
 	id := control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
@@ -134,7 +134,7 @@ func TestPostgresReplayBetweenACleanupsTwoStoresSurvivesIt(t *testing.T) {
 	}
 	replayed := false
 	cleaner := NewStore(e.plain.db, time.Now).WithEventAnalytics(sweepingFirst{Analytics: e.clickhouse, between: func() {
-		result, err := e.store.IngestEventsBatch(ctx, batch)
+		result, err := e.store.IngestEventsBatch(e.fixture.asAgent(t, e.store), batch)
 		replayed = err == nil && result.Accepted == 1
 	}})
 	if _, err := cleaner.MaintenanceCleanup(e.admin.In(ctx), cleanupBefore(time.Now().Add(time.Hour))); err != nil {
@@ -164,7 +164,7 @@ func TestPostgresDeliversMoreMonthsThanAnInsertMaySpan(t *testing.T) {
 	for i := range 101 {
 		event := e.fixture.event("month")
 		event.OccurredAt = start.AddDate(0, i, 0)
-		if _, err := e.plain.IngestEvent(ctx, event); err != nil {
+		if _, err := e.plain.IngestEvent(e.fixture.asAgent(t, e.plain), event); err != nil {
 			t.Fatal(err)
 		}
 	}

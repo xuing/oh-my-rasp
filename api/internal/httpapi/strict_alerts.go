@@ -90,12 +90,17 @@ func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.Up
 		condition, conditionProblems = control.CompileAlertConditions(alertConditions(*body.Conditions))
 		patch.Condition = &condition
 	}
-	if patch == (control.AlertRulePatch{}) {
+	if patch.Empty() {
 		return nil, control.InvalidField("", control.FieldRequired, "must set at least one member")
 	}
 	if err := mergeFieldProblems(nil, append(patch.Check(), conditionProblems...)); err != nil {
 		return nil, err
 	}
+	current, err := s.server.store.GetAlertRule(ctx, request.AlertRuleID)
+	if err != nil {
+		return nil, err
+	}
+	patch.ExpectedRevision = current.Revision
 	updated, err := s.server.store.UpdateAlertRule(ctx, request.AlertRuleID, patch)
 	if err != nil {
 		return nil, err
@@ -315,7 +320,7 @@ func openAPIAlertDelivery(delivery control.AlertDelivery, access alertTargetAcce
 // alertTargetAccess is who is looking at alert rules and deliveries. Webhook
 // URLs often carry a secret in the path or query, so only a caller who may
 // manage alert rules and whose scope allows the rule's application sees one in
-// full; an organization-wide rule therefore needs unrestricted access. A
+// full; a rule of every application therefore needs unrestricted access. A
 // delivery follows the owner its rule had when it queued the delivery.
 type alertTargetAccess struct {
 	canManage bool
@@ -327,7 +332,7 @@ func alertTargetAccessOf(ctx context.Context) alertTargetAccess {
 }
 
 // full reports whether the caller sees the target of a rule of ruleApplicationID
-// ("" for an organization-wide rule).
+// ("" for a rule of every application).
 func (a alertTargetAccess) full(ruleApplicationID string) bool {
 	return a.canManage && a.scope.Allows(ruleApplicationID)
 }

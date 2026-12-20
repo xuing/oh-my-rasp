@@ -21,8 +21,8 @@ type eventSource struct {
 
 // newEventSource creates an application of its own, so a test's lists see
 // only the events it ingests. Its events are hook events unless a test needs
-// otherwise: organization-wide attack alert rules that other tests leave in a
-// shared database would queue deliveries for attacks.
+// otherwise: attack alert rules of every application that other tests leave
+// in a shared database would queue deliveries for attacks.
 func newEventSource(t *testing.T, store control.Store, admin Actor) eventSource {
 	t.Helper()
 	ctx := t.Context()
@@ -34,7 +34,7 @@ func newEventSource(t *testing.T, store control.Store, admin Actor) eventSource 
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
-	agent, err := store.RegisterAgent(ctx, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "events-1", Version: "1.0.0"})
+	agent, err := store.RegisterAgent(AsAgentOf(t, store, app), control.Agent{EnvironmentID: env.ID, Hostname: "events-1", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
@@ -47,7 +47,7 @@ func (s eventSource) ingest(t *testing.T, store control.Store, event control.Sec
 	if event.Type == "" {
 		event.Type = "hook"
 	}
-	ingested, err := store.IngestEvent(t.Context(), event)
+	ingested, err := store.IngestEvent(AsAgentOf(t, store, s.app), event)
 	if err != nil {
 		t.Fatalf("ingest event: %v", err)
 	}
@@ -98,7 +98,7 @@ func EventsBrowseNewestFirst(t *testing.T, store control.Store, admin Actor) {
 		source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "probe", OccurredAt: base.Add(offset)})
 	}
 	filter := control.EventFilter{ApplicationID: source.app.ID}
-	whole, err := store.ListEvents(t.Context(), filter, nil, control.MaxEventPageSize)
+	whole, err := store.ListEvents(admin.In(t.Context()), filter, nil, control.MaxEventPageSize)
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
@@ -117,16 +117,16 @@ func EventsBrowseNewestFirst(t *testing.T, store control.Store, admin Actor) {
 			t.Fatalf("expected the reporting agent on %s, got %#v", event.ID, event.Agent)
 		}
 	}
-	if paged := eventIDs(listAll(t, store, t.Context(), filter, 1)); !slices.Equal(paged, eventIDs(whole.Items)) {
+	if paged := eventIDs(listAll(t, store, admin.In(t.Context()), filter, 1)); !slices.Equal(paged, eventIDs(whole.Items)) {
 		t.Fatalf("paging one by one visited %v, want %v", paged, eventIDs(whole.Items))
 	}
-	got, err := store.GetEvent(t.Context(), whole.Items[1].ID)
+	got, err := store.GetEvent(admin.In(t.Context()), whole.Items[1].ID)
 	if err != nil || !got.OccurredAt.Equal(want[1]) {
 		t.Fatalf("expected the event with its microseconds, got %#v (%v)", got, err)
 	}
 	bounded := filter
 	bounded.From, bounded.To = base, base.Add(3*time.Millisecond)
-	if inWindow := listAll(t, store, t.Context(), bounded, 10); len(inWindow) != 3 {
+	if inWindow := listAll(t, store, admin.In(t.Context()), bounded, 10); len(inWindow) != 3 {
 		t.Fatalf("expected [from, to) to hold three events, got %v", eventIDs(inWindow))
 	}
 }
@@ -210,7 +210,7 @@ func EventFacetsCountWhatTheListSelects(t *testing.T, store control.Store, admin
 		{"nothing", inApp(control.EventFilter{Types: []string{"crash"}, Hook: "sql"}), nil,
 			control.EventFacets{Types: counts(), Severities: counts(), Actions: counts(), Hooks: counts()}},
 	} {
-		listed := listAll(t, store, t.Context(), tc.filter, control.MaxEventPageSize)
+		listed := listAll(t, store, admin.In(t.Context()), tc.filter, control.MaxEventPageSize)
 		var messages []string
 		for _, event := range listed {
 			messages = append(messages, event.Message)
@@ -219,7 +219,7 @@ func EventFacetsCountWhatTheListSelects(t *testing.T, store control.Store, admin
 		if !slices.Equal(messages, tc.messages) {
 			t.Fatalf("%s: expected the list %v, got %v", tc.name, tc.messages, messages)
 		}
-		facets, err := store.EventFacets(t.Context(), tc.filter)
+		facets, err := store.EventFacets(admin.In(t.Context()), tc.filter)
 		if err != nil {
 			t.Fatalf("%s: facets: %v", tc.name, err)
 		}
@@ -260,7 +260,7 @@ func sameFacets(a, b control.EventFacets) bool {
 // caller's scope bounds every batch.
 func EventRecycleBin(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	source := newEventSource(t, store, admin)
 	a := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "a"})
 	b := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "b"})
@@ -296,7 +296,7 @@ func EventRecycleBin(t *testing.T, store control.Store, admin Actor) {
 	expectList(live, b.ID)
 	expectList(bin, a.ID, c.ID)
 	deleted, err := store.GetEvent(ctx, a.ID)
-	if err != nil || deleted.DeletedAt == nil || deleted.DeletedBy == nil || deleted.DeletedBy.UserID != admin.User.ID || deleted.DeletedBy.Email == "" {
+	if err != nil || deleted.DeletedAt == nil || deleted.DeletedBy == nil || *deleted.DeletedBy != control.UserActor(admin.User.ID, admin.User.Email, admin.User.Name) {
 		t.Fatalf("expected a deleted event naming its deleter, got %#v (%v)", deleted, err)
 	}
 
@@ -351,13 +351,13 @@ func scopedOperator(t *testing.T, store control.Store, admin Actor, name string,
 // purged event instead of bringing it back.
 func PurgedEventsStayPurgedOnReplay(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	source := newEventSource(t, store, admin)
 	batch := []control.SecurityEvent{{
 		ID: "client-1", Type: "hook", ApplicationID: source.app.ID, EnvironmentID: source.env.ID, AgentID: source.agent.ID,
 		Hook: "sql", Severity: "low", Message: "replayed", OccurredAt: time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC),
 	}}
-	if result, err := store.IngestEventsBatch(ctx, batch); err != nil || result.Accepted != 1 {
+	if result, err := store.IngestEventsBatch(AsAgentOf(t, store, source.app), batch); err != nil || result.Accepted != 1 {
 		t.Fatalf("ingest batch: %+v %v", result, err)
 	}
 	id := control.ScopedBatchEventID(source.app.ID, source.env.ID, source.agent.ID, "client-1")
@@ -367,7 +367,7 @@ func PurgedEventsStayPurgedOnReplay(t *testing.T, store control.Store, admin Act
 	if purged, err := store.PurgeEvents(admin.In(ctx), []string{id}); err != nil || len(purged) != 1 {
 		t.Fatalf("purge: %v %v", purged, err)
 	}
-	result, err := store.IngestEventsBatch(ctx, batch)
+	result, err := store.IngestEventsBatch(AsAgentOf(t, store, source.app), batch)
 	if err != nil || result.Accepted != 0 || result.Deduplicated != 1 {
 		t.Fatalf("expected the replay to be deduplicated, got %+v (%v)", result, err)
 	}
@@ -392,7 +392,7 @@ func PurgedEventsStayPurgedOnReplay(t *testing.T, store control.Store, admin Act
 // counts every such event, purged by cleanup or from the recycle bin alike.
 func CleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	counter, ok := store.(interface {
 		EventAnalyticsBacklog(context.Context) (control.EventAnalyticsBacklog, error)
 	})
@@ -412,7 +412,7 @@ func CleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T, store control.Store,
 		batch[i].ApplicationID, batch[i].EnvironmentID, batch[i].AgentID = source.app.ID, source.env.ID, source.agent.ID
 		ids[batch[i].ID] = control.ScopedBatchEventID(source.app.ID, source.env.ID, source.agent.ID, batch[i].ID)
 	}
-	if result, err := store.IngestEventsBatch(ctx, batch); err != nil || result.Accepted != 3 {
+	if result, err := store.IngestEventsBatch(AsAgentOf(t, store, source.app), batch); err != nil || result.Accepted != 3 {
 		t.Fatalf("ingest batch: %+v %v", result, err)
 	}
 	if _, err := store.DeleteEvents(admin.In(ctx), []string{ids["recycled"]}); err != nil {
@@ -455,7 +455,7 @@ func CleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T, store control.Store,
 	if got := eventIDs(listAll(t, store, ctx, control.EventFilter{ApplicationID: source.app.ID}, 10)); !slices.Equal(got, []string{ids["recent"]}) {
 		t.Fatalf("expected only the recent event left, got %v", got)
 	}
-	if result, err := store.IngestEventsBatch(ctx, batch[:2]); err != nil || result.Accepted != 0 || result.Deduplicated != 2 {
+	if result, err := store.IngestEventsBatch(AsAgentOf(t, store, source.app), batch[:2]); err != nil || result.Accepted != 0 || result.Deduplicated != 2 {
 		t.Fatalf("expected replays of purged events deduplicated, got %+v (%v)", result, err)
 	}
 	if _, err := store.GetEvent(ctx, ids["old"]); !errors.Is(err, control.ErrNotFound) {
@@ -466,13 +466,12 @@ func CleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T, store control.Store,
 // EventBatchesAreJudgedAgainstTheActorAsTheyAre checks that a batch is refused
 // as a whole when the actor, as they are when the change is made, may not
 // change every event in it: an application deleted since the edge authorized
-// the request, an event that has vanished, an actor who no longer holds a role
-// that manages events, an actor who is gone or disabled. Ids that name no
-// event refuse the batch for an actor who sees every application too, naming
-// each such id.
+// the request, an event that has vanished, an actor who is gone or disabled.
+// Ids that name no event refuse the batch for an actor who sees every
+// application too, naming each such id.
 func EventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	own, doomed := newEventSource(t, store, admin), newEventSource(t, store, admin)
 	ownEvents := []string{
 		own.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "own 1"}).ID,
@@ -539,16 +538,6 @@ func EventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T, store control.S
 		t.Fatalf("expected an administrator to restore the event of a deleted application, got %v (%v)", changed, err)
 	}
 
-	demoted := scopedOperator(t, store, admin, "demoted", own.app.ID)
-	viewer := []control.Role{control.RoleViewer}
-	if _, err := store.UpdateUser(admin.In(ctx), demoted.User.ID, control.UserPatch{Roles: &viewer}); err != nil {
-		t.Fatalf("demote: %v", err)
-	}
-	if changed, err := store.PurgeEvents(demoted.In(ctx), ownEvents[1:]); !errors.Is(err, control.ErrForbidden) || len(changed) != 0 {
-		t.Fatalf("expected an actor demoted to viewer to be refused, got %v (%v)", changed, err)
-	}
-	inBin(ownEvents[1])
-
 	disabled := scopedOperator(t, store, admin, "disabled", own.app.ID)
 	off := true
 	if _, err := store.UpdateUser(admin.In(ctx), disabled.User.ID, control.UserPatch{Disabled: &off}); err != nil {
@@ -567,7 +556,7 @@ func EventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T, store control.S
 // agent details, in both lists and details.
 func EventsOfADeletedApplicationShowNoAgent(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	source := newEventSource(t, store, admin)
 	id := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "kept"}).ID
 	if event, err := store.GetEvent(ctx, id); err != nil || event.Agent == nil {
@@ -612,14 +601,14 @@ func EventTimeBoundsMeanTheSameInBothStores(t *testing.T, store control.Store, a
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := eventIDs(listAll(t, store, t.Context(), filter, 10))
+		got := eventIDs(listAll(t, store, admin.In(t.Context()), filter, 10))
 		slices.Sort(got)
 		want := slices.Clone(tc.want)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Fatalf("%s: expected %v, got %v", tc.name, want, got)
 		}
-		facets, err := store.EventFacets(t.Context(), filter)
+		facets, err := store.EventFacets(admin.In(t.Context()), filter)
 		if err != nil || facets.Total != len(want) {
 			t.Fatalf("%s: expected %d counted, got %+v (%v)", tc.name, len(want), facets, err)
 		}
@@ -649,7 +638,7 @@ func EventHookFacetsKeepTheBusiestHooks(t *testing.T, store control.Store, admin
 	for i := 1; i <= 16; i++ {
 		want[fmt.Sprintf("h%02d", i)] = 1
 	}
-	facets, err := store.EventFacets(t.Context(), control.EventFilter{ApplicationID: source.app.ID})
+	facets, err := store.EventFacets(admin.In(t.Context()), control.EventFilter{ApplicationID: source.app.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -663,7 +652,7 @@ func EventHookFacetsKeepTheBusiestHooks(t *testing.T, store control.Store, admin
 // a returned list of changed ids can be changed without changing the store.
 func EventsAreCopiedInAndOut(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	source := newEventSource(t, store, admin)
 	attributes := map[string]any{"action": "block", "nested": map[string]any{"depth": 1}, "list": []any{"a"}}
 	ingested := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "shared?", Attributes: attributes})
@@ -742,7 +731,7 @@ func EventsAreCopiedInAndOut(t *testing.T, store control.Store, admin Actor) {
 
 	when := time.Now()
 	forged := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "server-owned",
-		DeletedAt: &when, PurgedAt: &when, DeletedBy: &control.EventDeleter{UserID: admin.User.ID, Email: "forged"}, Agent: &control.EventAgent{ID: "agt_forged"}})
+		DeletedAt: &when, PurgedAt: &when, DeletedBy: &control.RecordedActor{Kind: control.ActorUser, ID: admin.User.ID, Email: "forged"}, Agent: &control.EventAgent{ID: "agt_forged"}})
 	kept, err := store.GetEvent(ctx, forged.ID)
 	if err != nil || kept.DeletedAt != nil || kept.DeletedBy != nil || kept.Agent != nil && kept.Agent.ID == "agt_forged" {
 		t.Fatalf("expected a report to set none of the server's members, got %#v (%v)", kept, err)
@@ -760,27 +749,27 @@ func EventsKeepTheSeverityTheAgentReported(t *testing.T, store control.Store, ad
 	forged := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "\tFATAL\u00a0", ReportedSeverity: "low", Message: "reported", Attributes: map[string]any{"reported_severity": "low"}})
 	plain := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "Warning", Message: "single"})
 	for id, want := range map[string][2]string{forged.ID: {"\tFATAL\u00a0", "critical"}, plain.ID: {"Warning", "medium"}} {
-		event, err := store.GetEvent(t.Context(), id)
+		event, err := store.GetEvent(admin.In(t.Context()), id)
 		if err != nil || event.ReportedSeverity != want[0] || event.Severity != want[1] {
 			t.Fatalf("expected the reported severity %q read as %q, got %q read as %q (%v)", want[0], want[1], event.ReportedSeverity, event.Severity, err)
 		}
 	}
-	event, _ := store.GetEvent(t.Context(), forged.ID)
+	event, _ := store.GetEvent(admin.In(t.Context()), forged.ID)
 	if event.Attributes["reported_severity"] != "low" {
 		t.Fatalf("expected the attributes kept as sent, got %v", event.Attributes)
 	}
-	facets, err := store.EventFacets(t.Context(), control.EventFilter{ApplicationID: source.app.ID})
+	facets, err := store.EventFacets(admin.In(t.Context()), control.EventFilter{ApplicationID: source.app.ID})
 	if err != nil || facets.Severities["critical"] != 1 || facets.Severities["medium"] != 1 {
 		t.Fatalf("expected fatal to count as critical and Warning as medium, got %+v (%v)", facets, err)
 	}
 }
 
 // EventDeletersAreRecordedAsTheyWere checks that an event in the recycle bin
-// names the user who put it there by the id and email recorded then, which a
-// later change to the user does not alter.
+// names the user who put it there by the id, email and name recorded then,
+// which a later change to the user does not alter.
 func EventDeletersAreRecordedAsTheyWere(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	source := newEventSource(t, store, admin)
 	event := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "recorded"})
 	operator := scopedOperator(t, store, admin, "recorder", source.app.ID)
@@ -792,8 +781,8 @@ func EventDeletersAreRecordedAsTheyWere(t *testing.T, store control.Store, admin
 		t.Fatalf("rename: %v", err)
 	}
 	got, err := store.GetEvent(ctx, event.ID)
-	if err != nil || got.DeletedBy == nil || *got.DeletedBy != (control.EventDeleter{UserID: operator.User.ID, Email: operator.User.Email}) {
-		t.Fatalf("expected the deleter recorded as %s <%s>, got %#v (%v)", operator.User.ID, operator.User.Email, got.DeletedBy, err)
+	if err != nil || got.DeletedBy == nil || *got.DeletedBy != control.UserActor(operator.User.ID, operator.User.Email, operator.User.Name) {
+		t.Fatalf("expected the deleter recorded as %s %s <%s>, got %#v (%v)", operator.User.ID, operator.User.Name, operator.User.Email, got.DeletedBy, err)
 	}
 }
 
@@ -804,17 +793,17 @@ func EventsKeepTheTimesStoresCanHold(t *testing.T, store control.Store, admin Ac
 	source := newEventSource(t, store, admin)
 	at := time.Date(2026, 6, 1, 9, 0, 0, 123_456_789, time.FixedZone("", 9*3600))
 	event := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "low", Message: "timed", OccurredAt: at})
-	got, err := store.GetEvent(t.Context(), event.ID)
+	got, err := store.GetEvent(admin.In(t.Context()), event.ID)
 	if want := at.UTC().Truncate(time.Microsecond); err != nil || !got.OccurredAt.Equal(want) || got.OccurredAt.Location() != time.UTC {
 		t.Fatalf("expected the time kept as %s, got %s (%v)", want.Format(time.RFC3339Nano), got.OccurredAt.Format(time.RFC3339Nano), err)
 	}
 	late := control.SecurityEvent{Type: "attack", ApplicationID: source.app.ID, EnvironmentID: source.env.ID, AgentID: source.agent.ID,
 		Severity: "low", Message: "late", OccurredAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
 	var invalid control.ValidationError
-	if _, err := store.IngestEvent(t.Context(), late); !errors.As(err, &invalid) || invalid.Fields[0].Path != "/occurred_at" {
+	if _, err := store.IngestEvent(AsAgentOf(t, store, source.app), late); !errors.As(err, &invalid) || invalid.Fields[0].Path != "/occurred_at" {
 		t.Fatalf("expected an event in the year 10000 refused at /occurred_at, got %v", err)
 	}
-	if _, err := store.IngestEventsBatch(t.Context(), []control.SecurityEvent{late}); !errors.As(err, &invalid) {
+	if _, err := store.IngestEventsBatch(AsAgentOf(t, store, source.app), []control.SecurityEvent{late}); !errors.As(err, &invalid) {
 		t.Fatalf("expected a batch with an event in the year 10000 refused, got %v", err)
 	}
 }
@@ -826,13 +815,13 @@ func EventsKeepTheTimesStoresCanHold(t *testing.T, store control.Store, admin Ac
 // expected events are written out by hand; the counts follow from them.
 func EventFiltersSelectByOwnerAndDimension(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	first, other := newEventSource(t, store, admin), newEventSource(t, store, admin)
 	staging, err := store.CreateEnvironment(admin.In(ctx), first.app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
-	stagingAgent, err := store.RegisterAgent(ctx, first.app.ID, first.app.Secret, control.Agent{EnvironmentID: staging.ID, Hostname: "events-2", Version: "1.0.0"})
+	stagingAgent, err := store.RegisterAgent(AsAgentOf(t, store, first.app), control.Agent{EnvironmentID: staging.ID, Hostname: "events-2", Version: "1.0.0"})
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}

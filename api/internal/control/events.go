@@ -196,13 +196,6 @@ func (a EventAgent) DisplayName() string {
 	return a.ID
 }
 
-// EventDeleter is the user who moved an event to the recycle bin, as recorded
-// then: their id and email, which neither a rename nor the user's deletion
-// changes.
-type EventDeleter struct {
-	UserID, Email string
-}
-
 // EventFilter selects events to browse. Values of one list match any of them;
 // every member that is set applies. The zero value selects every live event
 // (outside the recycle bin) of the caller's applications.
@@ -479,22 +472,15 @@ func ValidateEventIDs(ids []string) error {
 	return nil
 }
 
-// JudgeEventBatch decides whether actor may change the events eventIDs name,
-// judged as both are now, under the locks of the store's change: owners maps
-// each event the store resolved, under the lock of its application, to that
-// application. The edge authorized the request on the actor and events as
-// they were then. An actor who may no longer manage events is refused. Any
-// event that is unresolved or outside the applications the actor may see
-// refuses the whole batch: as forbidden for an actor who may not see every
-// application, so that the answer does not tell which ids exist, and
-// otherwise as ids that name no event. Events in a state the change does not
-// apply to are the change's to skip.
-func JudgeEventBatch(actor User, eventIDs []string, owners map[string]string) error {
-	if !actor.CanManageEvents() {
-		return ErrForbidden
-	}
+// JudgeEventBatch decides whether a caller limited to scope may change the
+// events eventIDs name: owners maps each event that exists to its
+// application. Any event that is missing or outside scope refuses the whole
+// batch: as forbidden for a caller who may not see every application, so that
+// the answer does not tell which ids exist, and otherwise as ids that name no
+// event. Events in a state the change does not apply to are the change's to
+// skip.
+func JudgeEventBatch(scope tenancy.Scope, eventIDs []string, owners map[string]string) error {
 	var unresolved ValidationError
-	scope := actor.EntitlementScope()
 	for i, id := range eventIDs {
 		owner, ok := owners[id]
 		if !scope.IsAll() && (!ok || !scope.Allows(owner)) {

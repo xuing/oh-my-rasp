@@ -157,8 +157,8 @@ func TestPostgresUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
 	if err := store.DeleteUser(admin.In(ctx), operatorID); err != nil {
 		t.Fatalf("delete user: %v", err)
 	}
-	event, err := store.GetEvent(ctx, "evt_recycled_before")
-	if err != nil || event.DeletedBy == nil || *event.DeletedBy != (control.EventDeleter{UserID: operatorID, Email: "early@example.test"}) {
+	event, err := store.GetEvent(admin.In(ctx), "evt_recycled_before")
+	if err != nil || event.DeletedBy == nil || *event.DeletedBy != control.UserActor(operatorID, "early@example.test", "") {
 		t.Fatalf("expected the deleter recorded as they were, got %#v (%v)", event.DeletedBy, err)
 	}
 }

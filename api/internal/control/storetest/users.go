@@ -666,7 +666,7 @@ func UserDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin A
 	if changed, err := store.DeleteEvents(signedIn.In(ctx), []string{event.ID}); err != nil || len(changed) != 1 {
 		t.Fatalf("recycle the event: %v, %v", changed, err)
 	}
-	deleter := control.EventDeleter{UserID: author.ID, Email: author.Email}
+	deleter := control.UserActor(author.ID, author.Email, author.Name)
 
 	if err := store.DeleteUser(admin.In(ctx), author.ID); err != nil {
 		t.Fatal(err)
