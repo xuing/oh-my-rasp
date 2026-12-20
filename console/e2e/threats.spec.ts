@@ -228,8 +228,17 @@ test.describe("on a phone", () => {
     await expect(headers).toHaveCount(await row.getByRole("cell").count());
     await expect(headers.filter({ hasText: t.threats.action })).toHaveCount(0);
 
-    const [message, rest] = await Promise.all([link.boundingBox(), row.getByRole("cell").last().boundingBox()]);
-    expect(message && rest && message.y < rest.y).toBe(true);
+    // Every value shown, other than the message and the selection box, sits below the message.
+    const message = await link.boundingBox();
+    const values = row
+      .getByRole("cell")
+      .filter({ visible: true })
+      .filter({ hasNot: page.getByRole("link") })
+      .filter({ hasNot: page.getByRole("checkbox") });
+    await expect(values).not.toHaveCount(0);
+    for (const box of await values.evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().y))) {
+      expect(message && box >= message.y + message.height).toBe(true);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 });
