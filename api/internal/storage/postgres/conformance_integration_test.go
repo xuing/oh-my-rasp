@@ -136,9 +136,9 @@ func TestPostgresStoreObservationTimesAreMicroseconds(t *testing.T) {
 	storetest.ObservationTimesAreMicroseconds(t, store, adminID)
 }
 
-func TestPostgresStoreStaleReportsAreNotAudited(t *testing.T) {
+func TestPostgresStoreStaleReportsChangeNothing(t *testing.T) {
 	store, adminID := openSeededStore(t)
-	storetest.StaleReportsAreNotAudited(t, store, adminID)
+	storetest.StaleReportsChangeNothing(t, store, adminID)
 }
 
 func TestPostgresStoreReportsAfterAgentDeletion(t *testing.T) {

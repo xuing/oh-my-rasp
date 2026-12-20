@@ -497,18 +497,15 @@ func ObservationTimesAreMicroseconds(t *testing.T, store control.Store, actorID 
 	}
 }
 
-// StaleReportsAreNotAudited checks that a report overtaken by a newer
-// observation changes nothing, in the audit log as well: the log must not
-// describe a mutation that did not happen.
-func StaleReportsAreNotAudited(t *testing.T, store control.Store, actorID string) {
+// StaleReportsChangeNothing checks that a report overtaken by a newer
+// observation answers with what is stored and changes nothing. Agent reports
+// write no audit entry at all (AuditRecordsSignInsAndNotAgents), so the log
+// cannot describe a mutation that did not happen.
+func StaleReportsChangeNothing(t *testing.T, store control.Store, actorID string) {
 	t.Helper()
 	ctx := t.Context()
 	f := newInventoryFixture(t, store, actorID)
 	noon := time.Now().UTC().Truncate(time.Second)
-	audited := func(action, resource string) int {
-		logs := AuditLogs(t, store, control.AuditFilter{})
-		return len(slices.DeleteFunc(logs, func(entry control.AuditLog) bool { return entry.Action != action || entry.Resource != resource }))
-	}
 
 	finding := func(status string, observed time.Time) control.BaselineFinding {
 		stored, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
@@ -523,15 +520,6 @@ func StaleReportsAreNotAudited(t *testing.T, store control.Store, actorID string
 	stale := finding("passed", noon)
 	if stale.ID != failed.ID || stale.Status != "failed" {
 		t.Fatalf("a stale report answers with the stored finding: %#v", stale)
-	}
-	if got := audited("baseline.ingest", failed.ID); got != 1 {
-		t.Fatalf("a stale baseline report was audited: %d entries, want the one of the report that was stored", got)
-	}
-
-	fresh := ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "maven", ObservedAt: noon.Add(time.Minute)})
-	ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "maven", ObservedAt: noon})
-	if got := audited("dependency.ingest", fresh.ID); got != 1 {
-		t.Fatalf("a stale dependency report was audited: %d entries, want 1", got)
 	}
 }
 

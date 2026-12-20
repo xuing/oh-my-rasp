@@ -75,7 +75,7 @@ func TestAuditLogsListWithFiltersPagesAndActors(t *testing.T) {
 	}
 
 	entry := items[1].(map[string]any)
-	want := map[string]any{"kind": "user", "id": ada.ID, "name": "ada@example.test", "email": "ada@example.test"}
+	want := map[string]any{"kind": "user", "id": ada.ID, "name": ada.Name, "email": "ada@example.test"}
 	if actor := objectValue(t, entry, "actor"); fmt.Sprint(actor) != fmt.Sprint(want) {
 		t.Fatalf("expected the actor as recorded, got %v want %v", actor, want)
 	}

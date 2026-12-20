@@ -180,8 +180,8 @@ func TestMemoryStoreObservationTimesAreMicroseconds(t *testing.T) {
 	storetest.ObservationTimesAreMicroseconds(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
-func TestMemoryStoreStaleReportsAreNotAudited(t *testing.T) {
-	storetest.StaleReportsAreNotAudited(t, control.NewMemoryStore(time.Now), "usr_admin")
+func TestMemoryStoreStaleReportsChangeNothing(t *testing.T) {
+	storetest.StaleReportsChangeNothing(t, control.NewMemoryStore(time.Now), "usr_admin")
 }
 
 func TestMemoryStoreReportsAfterAgentDeletion(t *testing.T) {
