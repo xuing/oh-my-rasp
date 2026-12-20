@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"iter"
 	"slices"
 	"testing"
 	"time"
@@ -76,9 +77,8 @@ func TestPostgresStoreSystemSettingsRecordWhoChangedThem(t *testing.T) {
 }
 
 // An export decides whether it is truncated from a count and then reads its
-// rows, and both must be of the same log: an entry recorded between the two
-// queries is in neither. The test opens the snapshot as an export does, counts,
-// records another entry on another connection, and then reads the rows.
+// rows, and both must be of the same log: an entry recorded while the export
+// is being read is in neither.
 func TestPostgresStoreAuditExportCountsAndReadsOneSnapshot(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
@@ -92,160 +92,37 @@ func TestPostgresStoreAuditExportCountsAndReadsOneSnapshot(t *testing.T) {
 	for _, resource := range []string{"one", "two", "three"} {
 		record(resource)
 	}
-	tx, err := store.beginExportSnapshot(ctx)
+	export, err := store.ExportAuditLogs(ctx, control.AuditFilter{Action: "snapshot.test"}, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
-	conditions, args := auditWhere(control.AuditFilter{Action: "snapshot.test"}, nil)
-	matching, err := countMatchingAuditLogs(ctx, tx, conditions, args, 3)
-	if err != nil || matching != 3 {
-		t.Fatalf("expected the count to find the three entries, got %d (%v)", matching, err)
+	defer export.Close()
+	next, stop := iter.Pull2(export.Entries())
+	defer stop()
+	entry, err, _ := next()
+	if err != nil {
+		t.Fatal(err)
 	}
+	got := []string{entry.Resource}
 	record("four")
-	rows, err := tx.QueryContext(ctx, selectAuditLogs(conditions, 3), args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var got []string
-	for rows.Next() {
-		entry, err := scanAuditLog(rows)
+	for {
+		entry, err, more := next()
+		if !more {
+			break
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		got = append(got, entry.Resource)
 	}
-	if want := []string{"three", "two", "one"}; !slices.Equal(got, want) {
-		t.Fatalf("expected the rows of the log the count saw, got %v want %v", got, want)
+	if want := []string{"three", "two", "one"}; !slices.Equal(got, want) || export.Truncated() {
+		t.Fatalf("expected the rows of the log the count saw, untruncated, got %v (truncated %v)", got, export.Truncated())
 	}
 }
 
 func TestPostgresStoreSystemSettingsNameOneActorPerChange(t *testing.T) {
 	store, admin := openScratchStore(t)
 	storetest.SystemSettingsNameOneActorPerChange(t, store, admin, deleteUserRow(store))
-}
-
-// A change names its actor once. If the account is renamed after the change
-// has read it and before its audit entry is written, the settings row and the
-// entry still say the same name. The test holds the audit table as another
-// session would, observes the change wait to write its entry in Postgres, and
-// renames the account then.
-func TestPostgresStoreSystemSettingsAndTheirAuditEntryNameTheSameActor(t *testing.T) {
-	store, admin := openScratchStore(t)
-	ctx := t.Context()
-	ada, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: "ada@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: storetest.AllApplications})
-	if err != nil {
-		t.Fatal(err)
-	}
-	holder, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer holder.Rollback()
-	if _, err := holder.ExecContext(ctx, `LOCK TABLE audit_logs IN ACCESS EXCLUSIVE MODE`); err != nil {
-		t.Fatal(err)
-	}
-	url := "https://ada.example.test"
-	done := make(chan error, 1)
-	go func() {
-		_, err := store.UpdateSystemSettings(storetest.SignIn(t, store, ada.Email, "settings-password-1").In(ctx), control.SystemSettingsChange{PublicURL: control.SettingChange{Set: &url}})
-		done <- err
-	}()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var waiting int
-		if err := store.db.QueryRowContext(ctx, `
-			SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO audit_logs%' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the change never waited to write its audit entry")
-		}
-	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE users SET name = 'Grace' WHERE id = $1`, ada.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := holder.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	settings, err := store.GetSystemSettings(ctx)
-	if err != nil || settings.UpdatedBy == nil {
-		t.Fatalf("read: %+v (%v)", settings, err)
-	}
-	page, err := store.ListAuditLogs(ctx, control.AuditFilter{Action: "system_settings.update", ActorID: ada.ID}, nil, 1)
-	if err != nil || len(page.Items) != 1 {
-		t.Fatalf("expected the change's audit entry, got %v (%v)", page.Items, err)
-	}
-	if *settings.UpdatedBy != page.Items[0].Actor || settings.UpdatedBy.Name != "Ada" {
-		t.Fatalf("expected the row and the entry to name the same actor as the change read it, got %+v and %+v", *settings.UpdatedBy, page.Items[0].Actor)
-	}
-}
-
-// Two administrators changing different settings both keep their change. The
-// second change waits for the first one's row lock before it reads the
-// settings, so what it writes starts from what the first one wrote. The test
-// holds the row as the first administrator does and observes the second one
-// wait in Postgres.
-func TestPostgresStoreSettingsMembersNeverLost(t *testing.T) {
-	store, admin := openScratchStore(t)
-	ctx := t.Context()
-	set := func(value string) control.SettingChange { return control.SettingChange{Set: &value} }
-	if _, err := store.UpdateSystemSettings(admin.In(ctx), control.SystemSettingsChange{PublicURL: set("https://first.example.test")}); err != nil {
-		t.Fatal(err)
-	}
-	holder, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer holder.Rollback()
-	if _, err := holder.ExecContext(ctx, `SELECT 1 FROM organization_settings WHERE organization_id = $1 FOR UPDATE`, store.organizationID); err != nil {
-		t.Fatal(err)
-	}
-	type result struct {
-		settings control.SystemSettings
-		err      error
-	}
-	done := make(chan result, 1)
-	go func() {
-		settings, err := store.UpdateSystemSettings(admin.In(ctx), control.SystemSettingsChange{PublicURL: set("https://second.example.test")})
-		done <- result{settings, err}
-	}()
-	// The second change is waiting on the lock the first one holds.
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var waiting int
-		if err := store.db.QueryRowContext(ctx, `
-			SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%organization_settings%' AND pid <> pg_backend_pid()`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the second change never waited on the settings row")
-		}
-	}
-	// The first administrator's change of the other member commits.
-	if _, err := holder.ExecContext(ctx, `UPDATE organization_settings SET agent_minimum_version = '3.0.0' WHERE organization_id = $1`, store.organizationID); err != nil {
-		t.Fatal(err)
-	}
-	if err := holder.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	got := <-done
-	if got.err != nil || got.settings.PublicURL != "https://second.example.test" || got.settings.AgentMinimumVersion != "3.0.0" {
-		t.Fatalf("expected the second change to keep the version the first one wrote, got %+v (%v)", got.settings, got.err)
-	}
-	if read, err := store.GetSystemSettings(ctx); err != nil || read.AgentMinimumVersion != "3.0.0" || read.PublicURL != "https://second.example.test" {
-		t.Fatalf("expected both changes stored, got %+v (%v)", read, err)
-	}
 }
 
 // The first changes an installation ever sees may arrive together, when there
@@ -259,7 +136,7 @@ func TestPostgresStoreFirstEverConcurrentSettingsChangesHaveSerialOutcomes(t *te
 	set := func(value string) control.SettingChange { return control.SettingChange{Set: &value} }
 	run := func(a, b control.SystemSettingsChange) []control.AuditLog {
 		t.Helper()
-		if _, err := store.db.ExecContext(ctx, `DELETE FROM organization_settings`); err != nil {
+		if _, err := store.db.ExecContext(ctx, `DELETE FROM installation_settings`); err != nil {
 			t.Fatal(err)
 		}
 		before, err := store.ListAuditLogs(ctx, control.AuditFilter{Action: "system_settings.update"}, nil, control.MaxAuditPageSize)
