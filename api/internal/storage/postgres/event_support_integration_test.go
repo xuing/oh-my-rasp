@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"iter"
 	"slices"
 	"sync"
 	"testing"
@@ -13,180 +14,83 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
-// analyticsRow is one physical row of an analytics event table.
-type analyticsRow struct {
-	generation int64
-	id         string
-	version    int
-	deleted    bool
-	message    string
+// captureAnalytics stands in for ClickHouse: it holds each month as the
+// last ReplaceEventMonth left it. during, when set, runs while a replacement
+// is under way, after the month's events were read and before analytics holds
+// them, so a test can commit a write in the middle of a rebuild.
+type captureAnalytics struct {
+	mu       sync.Mutex
+	months   map[control.EventMonth][]control.ProjectedEvent
+	replaced []control.EventMonth
+	during   func(control.EventMonth)
+	err      error
 }
 
-// analyticsStore stands in for the ClickHouse event tables. It keeps every
-// physical row it is given, so a duplicate delivery shows as two rows, and
-// reads them the way FINAL does: per generation the row with the highest
-// version (the later of equals), left out when it is a tombstone. A
-// retraction writes tombstones and then deletes the data rows they mask, as
-// RetractEvents does. A test can hold or fail either write, or let a
-// projection store its rows and then lose the acknowledgement.
-type analyticsStore struct {
-	mu                  sync.Mutex
-	rows                []analyticsRow
-	projections         int
-	retractionCalls     int
-	projectErr          error
-	retractErr          error
-	loseAcknowledgement bool
-	beforeProject       func(context.Context)
-	afterProject        func()
-	beforeRetract       func()
-}
-
-var errAcknowledgementLost = errors.New("connection reset before the server answered")
-
-func newAnalyticsStore() *analyticsStore {
-	return &analyticsStore{}
-}
-
-func (a *analyticsStore) ProjectEvents(ctx context.Context, events []control.ProjectedEvent) error {
-	a.mu.Lock()
-	before, after := a.beforeProject, a.afterProject
-	a.mu.Unlock()
-	if before != nil {
-		before(ctx)
+func (c *captureAnalytics) ReplaceEventMonth(_ context.Context, month control.EventMonth, events iter.Seq2[control.ProjectedEvent, error]) error {
+	var held []control.ProjectedEvent
+	for event, err := range events {
+		if err != nil {
+			return err
+		}
+		held = append(held, event)
 	}
-	a.mu.Lock()
-	a.projections++
-	if a.projectErr != nil {
-		defer a.mu.Unlock()
-		return a.projectErr
+	c.mu.Lock()
+	during, err := c.during, c.err
+	c.mu.Unlock()
+	if err != nil {
+		return err
 	}
-	for _, event := range events {
-		a.rows = append(a.rows, analyticsRow{generation: event.Generation, id: event.ID, version: 1, message: event.Message})
+	if during != nil {
+		during(month)
 	}
-	lost := a.loseAcknowledgement
-	a.mu.Unlock()
-	if after != nil {
-		after()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.months == nil {
+		c.months = map[control.EventMonth][]control.ProjectedEvent{}
 	}
-	if lost {
-		return errAcknowledgementLost
-	}
+	c.months[month] = held
+	c.replaced = append(c.replaced, month)
 	return nil
 }
 
-func (a *analyticsStore) RetractEvents(_ context.Context, retractions []control.EventRetraction) error {
-	a.mu.Lock()
-	before := a.beforeRetract
-	a.mu.Unlock()
-	if before != nil {
-		before()
+// count is how many events analytics holds of application.
+func (c *captureAnalytics) count(application string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, events := range c.months {
+		for _, event := range events {
+			if event.ApplicationID == application {
+				n++
+			}
+		}
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.retractionCalls++
-	if a.retractErr != nil {
-		return a.retractErr
+	return n
+}
+
+// agents are the agents of the events analytics holds of application, one
+// entry per event, sorted.
+func (c *captureAnalytics) agents(application string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var agents []string
+	for _, events := range c.months {
+		for _, event := range events {
+			if event.ApplicationID == application {
+				agents = append(agents, event.AgentID)
+			}
+		}
 	}
-	retracted := map[int64]bool{}
-	for _, r := range retractions {
-		a.rows = append(a.rows, analyticsRow{generation: r.Generation, id: r.ID, version: 2, deleted: true})
-		retracted[r.Generation] = true
-	}
-	a.rows = slices.DeleteFunc(a.rows, func(row analyticsRow) bool { return retracted[row.generation] && !row.deleted })
+	slices.Sort(agents)
+	return agents
+}
+
+func (c *captureAnalytics) IngestDependency(context.Context, control.Dependency, string) error {
 	return nil
 }
 
-func (a *analyticsStore) IngestDependency(context.Context, control.Dependency, string) error {
-	return nil
-}
-
-func (a *analyticsStore) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
+func (c *captureAnalytics) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
 	return control.ObservabilityReport{}, nil
-}
-
-// visible is what a FINAL read returns.
-func (a *analyticsStore) visible() []analyticsRow {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	winners := map[int64]analyticsRow{}
-	var order []int64
-	for _, row := range a.rows {
-		winner, seen := winners[row.generation]
-		if !seen {
-			order = append(order, row.generation)
-		}
-		if !seen || row.version >= winner.version {
-			winners[row.generation] = row
-		}
-	}
-	var live []analyticsRow
-	for _, generation := range order {
-		if winner := winners[generation]; !winner.deleted {
-			live = append(live, winner)
-		}
-	}
-	return live
-}
-
-// liveGenerations are the generations of id that reads see.
-func (a *analyticsStore) liveGenerations(id string) []int64 {
-	var generations []int64
-	for _, row := range a.visible() {
-		if row.id == id {
-			generations = append(generations, row.generation)
-		}
-	}
-	return generations
-}
-
-func (a *analyticsStore) has(id string) bool {
-	return len(a.liveGenerations(id)) > 0
-}
-
-// dataRows counts the physical data rows of id, which reads collapse or hide.
-func (a *analyticsStore) dataRows(id string) int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	count := 0
-	for _, row := range a.rows {
-		if row.id == id && !row.deleted {
-			count++
-		}
-	}
-	return count
-}
-
-func (a *analyticsStore) projectionCount() int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.projections
-}
-
-func (a *analyticsStore) retractionCount() int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.retractionCalls
-}
-
-func (a *analyticsStore) set(change func(*analyticsStore)) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	change(a)
-}
-
-// holdNextRetraction makes the next retraction wait for release, once it has
-// signalled reached; later retractions run at once.
-func (a *analyticsStore) holdNextRetraction() (reached chan struct{}, release chan struct{}) {
-	reached, release = make(chan struct{}), make(chan struct{})
-	a.set(func(a *analyticsStore) {
-		a.beforeRetract = func() {
-			a.set(func(a *analyticsStore) { a.beforeRetract = nil })
-			close(reached)
-			<-release
-		}
-	})
-	return reached, release
 }
 
 // eventReplicas are API replicas on one database: any number of stores with
@@ -195,7 +99,7 @@ func (a *analyticsStore) holdNextRetraction() (reached chan struct{}, release ch
 type eventReplicas struct {
 	plain     *Store
 	dsn       string
-	analytics *analyticsStore
+	analytics *captureAnalytics
 	admin     storetest.Actor
 	fixture   eventFixture
 }
@@ -204,17 +108,12 @@ func openEventReplicas(t *testing.T) *eventReplicas {
 	t.Helper()
 	db, dsn := openScratchSchema(t, true)
 	plain, admin := seedIsolatedStore(t, db, time.Now)
-	return &eventReplicas{plain: plain, dsn: dsn, analytics: newAnalyticsStore(), admin: admin, fixture: newEventFixture(t, plain, admin)}
+	return &eventReplicas{plain: plain, dsn: dsn, analytics: &captureAnalytics{}, admin: admin, fixture: newEventFixture(t, plain, admin)}
 }
 
 // withAnalytics opens another replica that has the analytics connection.
 func (r *eventReplicas) withAnalytics() *Store {
 	return NewStore(r.plain.db, time.Now).WithEventAnalytics(r.analytics)
-}
-
-// withoutAnalytics opens another replica that has none.
-func (r *eventReplicas) withoutAnalytics() *Store {
-	return NewStore(r.plain.db, time.Now)
 }
 
 // named opens a replica on a connection pool of its own whose backends carry
@@ -248,136 +147,12 @@ func (r *eventReplicas) recycled(t *testing.T, count int) []string {
 	return ids
 }
 
-// deliveredRecycled ingests events through a replica with analytics, which
-// delivers them at once, and moves them to the recycle bin.
-func (r *eventReplicas) deliveredRecycled(t *testing.T, count int) []string {
-	t.Helper()
-	ids := make([]string, count)
-	for i := range ids {
-		ids[i] = r.fixture.ingest(t, r.withAnalytics(), "delivered")
-		if !r.analytics.has(ids[i]) {
-			t.Fatalf("expected %s to be delivered", ids[i])
-		}
-	}
-	if changed, err := r.plain.DeleteEvents(r.admin.In(t.Context()), ids); err != nil || len(changed) != count {
-		t.Fatalf("recycle: %v (%v)", changed, err)
-	}
-	return ids
-}
-
-// purge purges events as a replica with analytics.
-func (r *eventReplicas) purge(t *testing.T, ids ...string) {
-	t.Helper()
-	if changed, err := r.withAnalytics().PurgeEvents(r.admin.In(t.Context()), ids); err != nil || !slices.Equal(changed, ids) {
-		t.Fatalf("purge: %v (%v)", changed, err)
-	}
-}
-
-// advance moves every lease and due time the stores keep d into the past,
-// which is d passing on the database's clock.
-func (r *eventReplicas) advance(t *testing.T, d time.Duration) {
-	t.Helper()
-	for _, statement := range []string{
-		`UPDATE event_ingest_outbox SET lease_until = lease_until - make_interval(secs => $1::float8) WHERE lease_until IS NOT NULL`,
-		`UPDATE event_retractions SET due_at = due_at - make_interval(secs => $1::float8), lease_until = lease_until - make_interval(secs => $1::float8)`,
-	} {
-		if _, err := r.plain.db.ExecContext(t.Context(), statement, d.Seconds()); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func (r *eventReplicas) databaseNow(t *testing.T) time.Time {
-	t.Helper()
-	var now time.Time
-	if err := r.plain.db.QueryRowContext(t.Context(), `SELECT clock_timestamp()`).Scan(&now); err != nil {
-		t.Fatal(err)
-	}
-	return now.UTC()
-}
-
-// finishRetractions lets every lease and delay run out and runs the
-// retractions that are then due, as a replica with analytics does, until none
-// is left.
-func (r *eventReplicas) finishRetractions(t *testing.T) {
-	t.Helper()
-	r.advance(t, time.Hour)
-	for range 3 {
-		if len(r.retractions(t)) == 0 {
-			return
-		}
-		if _, err := r.withAnalytics().ProcessEventRetractions(t.Context(), "finisher", 100, time.Minute); err != nil {
-			t.Fatalf("finish retractions: %v", err)
-		}
-	}
-	t.Fatalf("expected every retraction to end, left %+v", r.retractions(t))
-}
-
-type pendingRetraction struct {
-	generation int64
-	eventID    string
-	dueAt      time.Time
-	attempts   int
-	claimedBy  sql.NullString
-}
-
-func (r *eventReplicas) retractions(t *testing.T) []pendingRetraction {
-	t.Helper()
-	rows, err := r.plain.db.QueryContext(t.Context(), `SELECT generation, event_id, due_at, attempts, claimed_by FROM event_retractions ORDER BY generation`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var pending []pendingRetraction
-	for rows.Next() {
-		var p pendingRetraction
-		if err := rows.Scan(&p.generation, &p.eventID, &p.dueAt, &p.attempts, &p.claimedBy); err != nil {
-			t.Fatal(err)
-		}
-		p.dueAt = p.dueAt.UTC()
-		pending = append(pending, p)
-	}
-	return pending
-}
-
-func (r *eventReplicas) generation(t *testing.T, id string) int64 {
-	t.Helper()
-	var generation int64
-	if err := r.plain.db.QueryRowContext(t.Context(), `SELECT generation FROM event_ingest_outbox WHERE id = $1`, id).Scan(&generation); err != nil {
-		t.Fatalf("generation of %s: %v", id, err)
-	}
-	return generation
-}
-
 func (r *eventReplicas) eventRow(t *testing.T, id string) (message string, purged bool) {
 	t.Helper()
 	if err := r.plain.db.QueryRowContext(t.Context(), `SELECT message, purged_at IS NOT NULL FROM event_ingest_outbox WHERE id = $1`, id).Scan(&message, &purged); err != nil {
 		t.Fatalf("event %s: %v", id, err)
 	}
 	return message, purged
-}
-
-func (r *eventReplicas) eventExists(t *testing.T, id string) bool {
-	t.Helper()
-	var count int
-	if err := r.plain.db.QueryRowContext(t.Context(), `SELECT count(*) FROM event_ingest_outbox WHERE id = $1`, id).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	return count == 1
-}
-
-func assertTombstones(t *testing.T, db *sql.DB, ids []string) {
-	t.Helper()
-	var count int
-	if err := db.QueryRowContext(t.Context(), `
-		SELECT count(*) FROM event_ingest_outbox
-		WHERE id = ANY($1::text[]) AND purged_at IS NOT NULL AND message = '' AND attributes = '{}'::jsonb AND hook = '' AND severity = '' AND policy_id IS NULL
-	`, ids).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != len(ids) {
-		t.Fatalf("expected %d payload-free tombstones, got %d", len(ids), count)
-	}
 }
 
 // eventAsync is an operation running on a goroutine of its own.

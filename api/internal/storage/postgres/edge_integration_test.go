@@ -1,25 +1,38 @@
 package postgres
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
 
-// onStore runs check against the store behind its own server.
+// onStore runs check against the store behind its own server. Every query
+// the store sends is traced, and none of them, in any check, may carry text
+// Postgres cannot hold.
 func onStore(t *testing.T, check func(t *testing.T, f edgeFixture)) {
-	store, _ := openSeededStore(t)
-	check(t, newEdgeFixture(t, store))
+	sent := &unstorableSent{}
+	store, _ := openTracedStore(t, sent)
+	f := newEdgeFixture(t, store)
+	f.sent = sent
+	check(t, f)
+	if texts := sent.take(); len(texts) > 0 {
+		t.Errorf("the store sent Postgres text it cannot hold: %v", texts)
+	}
 }
 
 type edgeFixture struct {
@@ -29,6 +42,114 @@ type edgeFixture struct {
 	app           control.Application
 	environmentID string
 	agentID       string
+	sent          *unstorableSent // nil for a fixture whose store is not traced
+}
+
+// unstorableSent records each piece of text no store can hold
+// (control.StorableText) that the store sends Postgres, in any argument of
+// any query, with the query it was sent in: it sees what reaches Postgres
+// whichever store method sends it, an ownership lookup or a write.
+type unstorableSent struct {
+	mu    sync.Mutex
+	texts []string
+}
+
+func (u *unstorableSent) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	documents := map[int]bool{}
+	for _, cast := range jsonArgument.FindAllStringSubmatch(data.SQL, -1) {
+		documents[must(strconv.Atoi(cast[1]))-1] = true
+	}
+	for i, arg := range data.Args {
+		for _, text := range texts(reflect.ValueOf(arg), documents[i]) {
+			if !control.StorableText(text) {
+				u.mu.Lock()
+				u.texts = append(u.texts, fmt.Sprintf("%q in %.120s", text, strings.Join(strings.Fields(data.SQL), " ")))
+				u.mu.Unlock()
+			}
+		}
+	}
+	return ctx
+}
+
+func (u *unstorableSent) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// take returns what was recorded since it last returned, nothing for a store
+// that is not traced.
+func (u *unstorableSent) take() []string {
+	if u == nil {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	texts := u.texts
+	u.texts = nil
+	return texts
+}
+
+// jsonArgument is how the store sends a JSON document: as an argument cast
+// to jsonb.
+var jsonArgument = regexp.MustCompile(`\$(\d+)::jsonb`)
+
+// texts are the strings value holds: itself, what it points to, its
+// elements, its keys and values. A JSON document is the text of an argument
+// cast to jsonb (document) or a byte slice, since no column holds bytes.
+// JSONB refuses a NUL written as an escape as it does a NUL, so a document
+// is its text, as sent, and each string and member name in it, as read.
+func texts(value reflect.Value, document bool) []string {
+	var all []string
+	switch value.Kind() {
+	case reflect.String:
+		all = append(all, value.String())
+		var read any
+		if document && json.Unmarshal([]byte(value.String()), &read) == nil {
+			all = append(all, texts(reflect.ValueOf(read), false)...)
+		}
+	case reflect.Pointer, reflect.Interface:
+		if !value.IsNil() {
+			all = texts(value.Elem(), document)
+		}
+	case reflect.Slice, reflect.Array:
+		if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
+			return texts(reflect.ValueOf(string(value.Bytes())), true)
+		}
+		for i := range value.Len() {
+			all = append(all, texts(value.Index(i), false)...)
+		}
+	case reflect.Map:
+		for key, element := range value.Seq2() {
+			all = append(all, texts(key, false)...)
+			all = append(all, texts(element, false)...)
+		}
+	}
+	return all
+}
+
+// The tracer is what shows that no check sent Postgres text it cannot hold,
+// so it must see such text however the store sends it. The event store
+// sends an event's attributes as the text of a JSON document, where a NUL
+// is the six characters of its escape: text that can be stored, in a
+// document JSONB refuses.
+func TestTheTracerReadsAJSONDocumentAsPostgresWill(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sql    string
+		args   []any
+		caught int
+	}{
+		"a NUL escaped in a document sent as text":     {`INSERT INTO e (id, attributes) VALUES ($1, $2::jsonb)`, []any{"evt", `{"request":{"uri":"/x\u0000"}}`}, 1},
+		"a NUL escaped in a member name":               {`INSERT INTO e (attributes) VALUES ($1::jsonb)`, []any{`{"a\u0000":[1]}`}, 1},
+		"a NUL escaped in a document sent as bytes":    {`INSERT INTO e (attributes) VALUES ($1)`, []any{[]byte(`["\u0000"]`)}, 1},
+		"a NUL escaped in a document behind a pointer": {`UPDATE e SET attributes = $1::jsonb`, []any{new(`"\u0000"`)}, 1},
+		"bytes that are not UTF-8 in a document":       {`INSERT INTO e (attributes) VALUES ($1::jsonb)`, []any{"{\"a\":\"\xff\"}"}, 1},
+		"a NUL in text":                                {`INSERT INTO e (id) VALUES ($1)`, []any{"evt\x00"}, 1},
+		"the characters of the escape in text":         {`INSERT INTO e (message, attributes) VALUES ($1, $2::jsonb)`, []any{`{"a":"\u0000"}`, `{}`}, 0},
+		"a backslash before u0000 in a document":       {`INSERT INTO e (attributes) VALUES ($1::jsonb)`, []any{`{"a":"\\u0000"}`}, 0},
+	} {
+		sent := &unstorableSent{}
+		sent.TraceQueryStart(t.Context(), nil, pgx.TraceQueryStartData{SQL: tc.sql, Args: tc.args})
+		if got := sent.take(); len(got) != tc.caught {
+			t.Errorf("%s: expected %d recorded, got %v", name, tc.caught, got)
+		}
+	}
 }
 
 func newEdgeFixture(t *testing.T, store control.Store) edgeFixture {
@@ -98,7 +219,9 @@ func unstorableField(envelope string, pointer string) map[string]any {
 
 // Text Postgres cannot hold (NUL, bytes that are not UTF-8) never reaches a
 // store: in a path it names nothing, in a query or a body it is a field
-// error, for the console and for agents alike.
+// error, for the console and for agents alike. On Postgres no query a
+// request sends carries it, not even a lookup answered as if it had not
+// been made.
 func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
 	onStore(t, func(t *testing.T, f edgeFixture) {
 		notFound := map[string]any{"error": "not_found", "message": "The requested resource does not exist."}
@@ -143,6 +266,9 @@ func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != tc.status || err != nil || !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("%s: expected %d %v, got %d: %s", tc.name, tc.status, tc.want, rec.Code, rec.Body.String())
 			}
+			if sent := f.sent.take(); len(sent) > 0 {
+				t.Errorf("%s: the store sent Postgres %v", tc.name, sent)
+			}
 		}
 
 		// An agent route authenticates the application before it answers
@@ -163,6 +289,9 @@ func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
 			_ = json.Unmarshal(rec.Body.Bytes(), &got)
 			if rec.Code != tc.status || got.Error != tc.code {
 				t.Errorf("agent route, %s: expected %d %s, got %d: %s", tc.name, tc.status, tc.code, rec.Code, rec.Body.String())
+			}
+			if sent := f.sent.take(); len(sent) > 0 {
+				t.Errorf("agent route, %s: the store sent Postgres %v", tc.name, sent)
 			}
 		}
 	})
@@ -255,10 +384,10 @@ func decodeFields(body []byte) (string, [][2]string) {
 }
 
 // A policy version an agent reports is stored as a PostgreSQL INTEGER, so
-// one outside its 32 bits is refused before any store sees it, alike on
-// both stores, in the agent contract's own shapes: a single report answers
-// a field error, a batch rejects the item and keeps the others, and a rule
-// overhead report refuses the sample. The largest INTEGER is stored.
+// one outside its 32 bits is refused before the store sees it, in the agent
+// contract's own shapes: a single report answers a field error, a batch
+// rejects the item and keeps the others, and a rule overhead report refuses
+// the sample. The largest INTEGER is stored.
 func TestAgentPolicyVersionsFitTheirStorage(t *testing.T) {
 	onStore(t, func(t *testing.T, f edgeFixture) {
 		ids := `"application_id":"` + f.app.ID + `","environment_id":"` + f.environmentID + `","agent_id":"` + f.agentID + `"`

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// RegisteredAgent is the agent a registration stores, in every store: the
+// RegisteredAgent is the agent a registration stores: the
 // members the registration states (environment, host name, runtime, version)
 // and what the server owns. Nothing else of the caller's value is kept, its
 // runtime state pointer least of all.

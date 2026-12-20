@@ -77,6 +77,9 @@ func InvalidField(path string, code string, message string) ValidationError {
 }
 
 func (e ValidationError) Error() string {
+	if len(e.Fields) == 0 {
+		return "The request has invalid members this answer does not list"
+	}
 	parts := make([]string, 0, len(e.Fields))
 	for _, field := range e.Fields {
 		parts = append(parts, FieldName(field.Path)+" "+field.Message)
@@ -117,8 +120,8 @@ func (e ConflictError) Error() string { return e.Message }
 
 func (e ConflictError) Is(target error) bool { return target == ErrConflict }
 
-// Uniqueness conflicts both stores report, so a duplicate reads the same
-// whichever store served it.
+// Uniqueness conflicts the store reports, so a duplicate reads the same
+// whether a check or a constraint caught it.
 var (
 	ErrApplicationNameTaken = ConflictError{Resource: "application", Field: "/name", Message: "An application with this name already exists."}
 	ErrEnvironmentNameTaken = ConflictError{Resource: "environment", Field: "/name", Message: "This application already has an environment with this name."}

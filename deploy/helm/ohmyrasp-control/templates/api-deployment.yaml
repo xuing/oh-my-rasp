@@ -191,12 +191,10 @@ spec:
               value: {{ .Values.api.env.alertDeliveryTimeout | quote }}
             - name: OHMYRASP_ALERT_DELIVERY_BATCH_SIZE
               value: {{ .Values.api.env.alertDeliveryBatchSize | quote }}
-            - name: OHMYRASP_EVENT_OUTBOX_DRAIN_ENABLED
-              value: {{ .Values.api.env.eventOutboxDrainEnabled | quote }}
-            - name: OHMYRASP_EVENT_OUTBOX_DRAIN_INTERVAL
-              value: {{ .Values.api.env.eventOutboxDrainInterval | quote }}
-            - name: OHMYRASP_EVENT_OUTBOX_DRAIN_BATCH_SIZE
-              value: {{ .Values.api.env.eventOutboxDrainBatchSize | quote }}
+            - name: OHMYRASP_EVENT_PROJECTION_ENABLED
+              value: {{ .Values.api.env.eventProjectionEnabled | quote }}
+            - name: OHMYRASP_EVENT_PROJECTION_INTERVAL
+              value: {{ .Values.api.env.eventProjectionInterval | quote }}
           readinessProbe:
             httpGet:
               path: /readyz

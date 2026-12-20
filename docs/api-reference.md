@@ -19,6 +19,29 @@ Operator RBAC roles defined in [rbac.go](../api/internal/httpapi/rbac.go):
 
 - **API rate limit**: Valkey-backed atomic fixed-window limit configured by `OHMYRASP_RATE_LIMIT` (default `600` requests) and `OHMYRASP_RATE_LIMIT_WINDOW` (default `1m`). Every non-health route enforces a pre-auth `ip:<clientIP>` bucket, and authenticated routes additionally enforce post-auth identity buckets (`user:<userID>`, `agent:<agentID>`, or `app:<appID>`) only after credentials verify. Forwarded client IP headers (`X-Forwarded-For`, `X-Real-IP`) are honored only when the direct peer matches `OHMYRASP_TRUSTED_PROXIES` (comma-separated IPs/CIDRs; empty by default). Applies to all routes except `/healthz` and `/readyz`. Fails open on Valkey errors, except `POST /api/v1/auth/login` which fails closed (`503 rate_limiter_unavailable`).
 - **Login throttle**: Per-IP+email backoff (`loginThrottle`) backed by Valkey when configured (with a bounded in-memory fallback) locks out `POST /api/v1/auth/login` for `15m` after `5` failed (`401`) attempts (`429 login_locked`).
+- **Request body limits**: each operation that takes a body declares its limits as `x-body-limits` in [openapi.yaml](../api/api/openapi.yaml) (bytes, JSON values, nesting depth). A body over any of them is answered `400 batch_too_large` before the rest of it is read.
+
+## Revisions and Stale Edits
+
+Every resource an operator edits carries a `revision`. An update names the revision it was prepared against, and the server refuses it when the resource has changed since, so two operators cannot silently overwrite each other. Only operator edits advance a revision; a sign-in, a heartbeat or an agent's report never does.
+
+| Resource | Read `revision` from | Update | Sent back as | Stale answer |
+|---|---|---|---|---|
+| User | `GET /api/v1/users/{userID}` or the user list | `PATCH /api/v1/users/{userID}`, `PUT /api/v1/users/{userID}/password` | `expected_revision` | `409` with `current` |
+| Application | `GET /api/v1/applications/{appID}` | `PATCH /api/v1/applications/{appID}` | `expected_revision` | `409` with `current` |
+| Environment | the application's `environments` | `PATCH /api/v1/applications/{appID}/environments/{envID}` | `expected_revision` | `409` with `current` |
+| Agent | `GET /api/v1/agents/{agentID}` | `PATCH /api/v1/agents/{agentID}` | `expected_revision` | `409` with `current` |
+| Policy | `GET /api/v1/policies/{policyID}` | `PATCH /api/v1/policies/{policyID}` | `expected_revision` | `409` with `current` |
+| Policy versions | the policy's `latest_version` | `POST /api/v1/policies/{policyID}/versions`, `POST /api/v1/policies/{policyID}/restore-default` | `based_on_latest` | `409` with `current` (the policy) |
+| Alert rule | `GET /api/v1/alert-rules/{alertRuleID}` | `PATCH /api/v1/alert-rules/{alertRuleID}` | `expected_revision` | `409` with `current` |
+| System settings | `GET /api/v1/system-settings` | `PATCH /api/v1/system-settings` | `expected_revision` | `409` with `current` |
+| Application or environment settings | the scope's `GET .../settings` (a string) | `PATCH .../settings` | `expected_revision` | `409`; read again |
+| Policy assignments (one revision for the installation) | `GET /api/v1/policy-assignments` | `POST /api/v1/policy-assignments` | `expected_revision` | `409`; read again |
+
+- `expected_revision` is required in every update body above. Send the `revision` you loaded; an update without it is `400 invalid_request` with field `/expected_revision` (`required`).
+- `based_on_latest` is the policy's `latest_version` when the draft was started, `0` for a policy with no version yet. Capture it when editing begins and do not refresh it. Once another version has been created, the draft is refused, even when its rules equal an existing version's. `restore-default` takes the same member as its only body member.
+- A stale edit is `409` with `error: "conflict"` and one field, `/expected_revision` (or `/based_on_latest`) with code `conflict`. Where the table says so, the body also carries `current`: the resource exactly as its `GET` answers now, with its new `revision`. A client can show the difference and retry with `current.revision` without another read. Other `409`s of these operations (the last active admin, a name in use, an archived policy) carry no `current`.
+- `PUT /api/v1/users/{userID}/password` answers `200` with the user and its new revision.
 
 ## REST API Endpoints
 
@@ -41,7 +64,10 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `GET` | `/api/v1/me` | Bearer | Current authenticated user (`profile:read`) |
 | `GET` | `/api/v1/users` | Bearer (`admin`) | List users (`search`, `role`, `status` filters) |
 | `POST` | `/api/v1/users` | Bearer (`admin`) | Create user (`201`) |
-| `PUT` | `/api/v1/users/{userID}` | Bearer (`admin`) | Update user name, roles, or disabled status (revokes sessions in PostgreSQL and Valkey when disabled) |
+| `GET` | `/api/v1/users/{userID}` | Bearer (`admin`) | Get one user as the list shows them |
+| `PATCH` | `/api/v1/users/{userID}` | Bearer (`admin`) | Update name, roles, application access or disabled status at `expected_revision` (disabling ends the user's sessions) |
+| `DELETE` | `/api/v1/users/{userID}` | Bearer (`admin`) | Remove a user and their sessions (`204`; `409` for the caller and the last active admin) |
+| `PUT` | `/api/v1/users/{userID}/password` | Bearer (`admin`) | Set another user's password at `expected_revision` and end their sessions (`200` with the user) |
 
 ### Applications and Environments
 
@@ -49,13 +75,16 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 |---|---|---|---|
 | `GET` | `/api/v1/applications` | Bearer | List applications |
 | `POST` | `/api/v1/applications` | Bearer (`admin`, `security_engineer`) | Create application (`201`) |
-| `GET` | `/api/v1/applications/export` | Bearer | Export application inventory |
+| `GET` | `/api/v1/applications/{appID}` | Bearer | Get one application with its environments |
+| `PATCH` | `/api/v1/applications/{appID}` | Bearer (`admin`, `security_engineer`) | Rename or describe an application at `expected_revision` |
 | `DELETE` | `/api/v1/applications/{appID}` | Bearer (`admin`, `security_engineer`) | Remove application (`204`) |
 | `POST` | `/api/v1/applications/{appID}/environments` | Bearer (`admin`, `security_engineer`) | Create environment under an application (`201`) |
+| `PATCH` | `/api/v1/applications/{appID}/environments/{envID}` | Bearer (`admin`, `security_engineer`) | Rename an environment or change its kind at `expected_revision` |
+| `DELETE` | `/api/v1/applications/{appID}/environments/{envID}` | Bearer (`admin`, `security_engineer`) | Remove an environment (`204`; `409` while agents are registered in it) |
 | `GET` | `/api/v1/applications/{appID}/settings` | Bearer | Read effective application settings |
-| `PUT` | `/api/v1/applications/{appID}/settings` | Bearer (`admin`, `security_engineer`) | Upsert application settings |
+| `PATCH` | `/api/v1/applications/{appID}/settings` | Bearer (`admin`, `security_engineer`) | Set or `clear` application settings at `expected_revision` |
 | `GET` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer | Read effective environment override settings; `inherited` names the members a setting takes from the application's (today `protection.hardening`'s `outside_request`) |
-| `PUT` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer (`admin`, `security_engineer`) | Upsert environment settings |
+| `PATCH` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer (`admin`, `security_engineer`) | Set or `clear` environment settings at `expected_revision` |
 | `POST` | `/api/v1/applications/{appID}/secret/rotate` | Bearer (`admin`, `security_engineer`) | Rotate application secret |
 
 ### Agents
@@ -64,7 +93,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 |---|---|---|---|
 | `GET` | `/api/v1/agents` | Bearer | List agent views, one page at a time (`application_id`, `environment_id`, `connectivity`, `version_status`, `policy_status`, `q`, `ignored` filters); each view carries the effective policy and its derived states |
 | `GET` | `/api/v1/agents/{agentID}` | Bearer | Get one agent view |
-| `PATCH` | `/api/v1/agents/{agentID}` | Bearer (`admin`, `security_engineer`) | Update the operator alias and the ignored state |
+| `PATCH` | `/api/v1/agents/{agentID}` | Bearer (`admin`, `security_engineer`) | Update the operator alias and the ignored state at `expected_revision` |
 | `POST` | `/api/v1/agents/batch-delete` | Bearer (`admin`, `security_engineer`) | Batch-delete agents from active inventory |
 | `DELETE` | `/api/v1/agents/{agentID}` | Bearer (`admin`, `security_engineer`) | Delete single agent |
 | `POST` | `/api/v1/agents/register` | App headers | Register Java Agent (`201`) |
@@ -79,16 +108,16 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create a policy and its first version (`201`) |
 | `GET` | `/api/v1/policies/algorithms` | Bearer | List supported hook and detection algorithm catalog |
 | `GET` | `/api/v1/policies/{policyID}` | Bearer | Get a policy with its versions and the assignments that use it |
-| `PATCH` | `/api/v1/policies/{policyID}` | Bearer (`admin`, `security_engineer`) | Rename, describe or archive a policy (`409` while an assignment uses it) |
-| `POST` | `/api/v1/policies/{policyID}/versions` | Bearer (`admin`, `security_engineer`) | Create an immutable version; rules whose stored form matches an existing version return that version (`200`) |
+| `PATCH` | `/api/v1/policies/{policyID}` | Bearer (`admin`, `security_engineer`) | Rename, describe or archive a policy at `expected_revision` (archiving is `409` while an assignment uses it) |
+| `POST` | `/api/v1/policies/{policyID}/versions` | Bearer (`admin`, `security_engineer`) | Create an immutable version drafted at `based_on_latest`; rules whose stored form matches an existing version return that version (`200`) |
 | `GET` | `/api/v1/policies/{policyID}/versions/{version}` | Bearer | Get one version with its rules |
-| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules, or return the existing one that holds them (`200`) |
+| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules at `based_on_latest`, or return the existing one that holds them (`200`) |
 | `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rule syntax (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates) |
 | `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event |
 | `GET` | `/api/v1/policy-assignments` | Bearer | List the current assignments and the installation's assignment revision |
 | `GET` | `/api/v1/policy-assignments/history` | Bearer | Page one scope's assignment history |
 | `POST` | `/api/v1/policy-assignments/preview` | Bearer | Count the agents a change would affect, at the current revision |
-| `POST` | `/api/v1/policy-assignments` | Bearer (`admin`, `security_engineer`) | Assign, unassign or restore at `expected_revision`; a stale revision is `409` |
+| `POST` | `/api/v1/policy-assignments` | Bearer (`admin`, `security_engineer`) | Assign, unassign or restore at `expected_revision` for a scope of kind `installation`, `application` or `environment`; a stale revision is `409` |
 
 ### Events and Recycle Bin
 
@@ -134,14 +163,15 @@ All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept opt
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/system-settings` | Bearer | List system settings |
-| `PUT` | `/api/v1/system-settings/{key}` | Bearer (`admin`, `security_engineer`) | Upsert system setting |
-| `GET` | `/api/v1/system/edition` | Bearer | OSS self-hosted edition status (no license key or limits) |
+| `GET` | `/api/v1/system-settings` | Bearer | Read the installation's settings (`public_url`, `agent_minimum_version`) |
+| `PATCH` | `/api/v1/system-settings` | Bearer (`admin`) | Set or `clear` system settings at `expected_revision` |
 | `GET` | `/api/v1/system/version` | Bearer | Control-plane component version metadata |
-| `POST` | `/api/v1/maintenance/cleanup` | Bearer (`admin`, `security_engineer`) | Preview or apply operational data cleanup before a cutoff (`CLEAR_OPERATIONAL_DATA` confirmation required for destructive runs; writes `maintenance.cleanup` audit entry) |
+| `POST` | `/api/v1/maintenance/cleanup` | Bearer (`admin`) | Preview (`dry_run`) or apply operational data cleanup before a cutoff, for `scope` `installation` or `application` (`confirmation: DELETE` required to apply; writes `maintenance.cleanup` audit entry) |
 | `GET` | `/api/v1/alert-rules` | Bearer | List alert rules (`application_id` filter) |
 | `POST` | `/api/v1/alert-rules` | Bearer (`admin`, `security_engineer`) | Create alert rule (`201`) |
-| `PUT` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Update alert rule |
+| `GET` | `/api/v1/alert-rules/{alertRuleID}` | Bearer | Get one alert rule |
+| `PATCH` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Update alert rule at `expected_revision` |
+| `DELETE` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Delete alert rule and cancel its queued deliveries (`204`) |
 | `GET` | `/api/v1/alert-deliveries` | Bearer | List alert delivery history (`application_id` filter) |
 | `GET` | `/api/v1/audit-logs` | Bearer | List operation audit logs |
 
@@ -166,8 +196,8 @@ OHMYRASP_AUTO_MIGRATE=true OHMYRASP_API_ADDR=127.0.0.1:8080 \
 go run ./cmd/ohmyrasp-api
 ```
 
-- `OHMYRASP_POSTGRES_DSN`: required; holds control-plane state, RBAC, policies, settings, audit logs, and the event outbox.
-- `OHMYRASP_CLICKHOUSE_DSN`: optional; enables ClickHouse event queries, detail tables, and overhead/latency analytics.
+- `OHMYRASP_POSTGRES_DSN`: required; holds control-plane state, RBAC, policies, settings, audit logs, and security events (the record ClickHouse analytics is rebuilt from).
+- `OHMYRASP_CLICKHOUSE_DSN`: optional; enables the observability analytics (rule overhead, detection latency, agent overhead, policy performance). ClickHouse holds a projection of events without their content, which the API rebuilds from PostgreSQL a month at a time, plus dependency observations and rule-overhead rollups.
 - `OHMYRASP_VALKEY_ADDR`: optional for local experiments, recommended in production for session caching, agent policy caching, and API rate limiting.
 - `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`: required only on the first start, which initializes an empty database (admin and default application); a database that is already initialized starts without it.
 - `OHMYRASP_BOOTSTRAP_APP_SECRET`: optional agent secret of that default application, read only when an empty database is initialized; when it is unset, the API generates a random one.

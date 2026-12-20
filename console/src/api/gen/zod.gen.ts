@@ -139,7 +139,7 @@ export const zRuleInput = z.object({
     ]).optional(),
     severity: z.string().optional(),
     expression: z.string(),
-    tags: z.array(z.string()).optional(),
+    tags: z.array(z.string()).max(16).optional(),
     description: z.string().optional()
 });
 
@@ -161,7 +161,7 @@ export const zRuleTestResult = z.object({
 
 export const zEventCaseExportRequest = z.object({
     kind: z.enum(['benign', 'attack']),
-    case_name: z.string().max(80).regex(/^[a-z0-9_](?:[a-z0-9_-]{0,78}[a-z0-9_])?$/).optional(),
+    case_name: z.string().max(80).regex(/^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/).optional(),
     include_toml: z.boolean().optional()
 });
 
@@ -583,7 +583,7 @@ export const zCapability = z.enum([
  */
 export const zUserAccess = z.object({
     mode: z.enum(['all', 'selected']),
-    application_ids: z.array(z.string())
+    application_ids: z.array(z.string()).max(500)
 });
 
 export const zUser = z.object({
@@ -621,7 +621,7 @@ export const zUserCreate = z.object({
     email: z.email().max(254),
     name: z.string().min(1).max(120),
     password: zPassword,
-    roles: z.array(zRole).min(1),
+    roles: z.array(zRole).min(1).max(3),
     access: zUserAccess
 });
 
@@ -631,7 +631,7 @@ export const zUserCreate = z.object({
 export const zUserPatch = z.object({
     expected_revision: zExpectedRevision,
     name: z.string().min(1).max(120).optional(),
-    roles: z.array(zRole).min(1).optional(),
+    roles: z.array(zRole).min(1).max(3).optional(),
     disabled: z.boolean().optional(),
     access: zUserAccess.optional()
 });
@@ -1335,7 +1335,7 @@ export const zSystemSettingsPatch = z.object({
     expected_revision: zExpectedRevision,
     public_url: z.url().max(2048).regex(/^https?:\/\//).optional(),
     agent_minimum_version: z.string().max(40).regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/).optional(),
-    clear: z.array(z.enum(['public_url', 'agent_minimum_version'])).min(1).optional()
+    clear: z.array(z.enum(['public_url', 'agent_minimum_version'])).min(1).max(2).optional()
 });
 
 /**
@@ -1401,9 +1401,10 @@ export const zScopeSettings = z.object({
 });
 
 /**
- * Set as a whole. Members are validated from the raw JSON, so an omitted member is an error, never a zero value.
+ * Set as a whole: every member but api_key is required, and an omitted one is an error, never a default.
  */
 export const zDecisionModelInput = z.object({
+    api_key: z.string().max(512).optional(),
     enabled: z.boolean(),
     provider: z.enum([
         'jev',
@@ -1423,7 +1424,7 @@ export const zDecisionModelInput = z.object({
         'both'
     ]),
     require_suspicious: z.boolean(),
-    enabled_hooks: z.array(z.string()),
+    enabled_hooks: z.array(z.string()).max(11),
     uri_allowlist: z.array(z.string().max(256)).max(128),
     uri_excludelist: z.array(z.string().max(256)).max(128)
 });
@@ -1436,7 +1437,7 @@ export const zScopeSettingsPatch = z.object({
     hardening: zHardeningFields.optional(),
     allowlist: zAllowlistFields.optional(),
     decision_model: zDecisionModelInput.optional(),
-    clear: z.array(zSettingField).optional()
+    clear: z.array(zSettingField).max(7).optional()
 });
 
 export const zVulnerabilitySeverityView = z.enum([
@@ -1523,7 +1524,7 @@ export const zCleanupRequest = z.object({
     before: z.iso.datetime({ offset: true }),
     scope: z.enum(['installation', 'application']),
     application_id: z.string().optional(),
-    classes: z.array(zCleanupClass).min(1),
+    classes: z.array(zCleanupClass).min(1).max(4),
     dry_run: z.boolean(),
     confirmation: z.string().optional()
 });

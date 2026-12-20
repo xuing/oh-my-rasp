@@ -10,11 +10,101 @@ import (
 	"reflect"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
+
+// The daemon keeps every upload within the structural limits it shares with
+// the API (max_upload_values and max_upload_depth of the contract file
+// below), leaving out what would not fit. The bodies it uploads at those
+// limits, which its own test writes to testdata/daemon_uploads (a batch of
+// one detection holding exactly 65,536 values, 16 deep, its single-event
+// fallback, a registration, a heartbeat and 500 rule-overhead samples), pass
+// the edge; the batch with one value more, or one level deeper, does not.
+func TestTheDaemonsUploadsAtTheSharedLimitsPassTheEdge(t *testing.T) {
+	contract, err := os.ReadFile("../../../java-agent/contracts/agent-daemon/control/limits.properties")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := map[string]string{}
+	for line := range strings.Lines(string(contract)) {
+		if name, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok && !strings.HasPrefix(name, "#") {
+			limits[name] = value
+		}
+	}
+	// The daemon sends batches of up to MAX_BATCH_PAYLOAD_BYTES
+	// (daemon/src/uploader/shipper.rs).
+	const daemonBatchBytes = 2<<20 - 4096
+	if batch := bodyPlan(t, "IngestEventBatch").Limits; limits["max_upload_values"] != strconv.Itoa(batch.Values) || limits["max_upload_depth"] != strconv.Itoa(batch.Depth) || batch.Bytes < daemonBatchBytes {
+		t.Fatalf("an event batch takes %d bytes, %d values, %d deep; the daemon sends %d bytes and the contract file says %s values, %s deep", batch.Bytes, batch.Values, batch.Depth, daemonBatchBytes, limits["max_upload_values"], limits["max_upload_depth"])
+	}
+
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
+	upload := func(name string) []byte {
+		body, err := os.ReadFile(filepath.Join("testdata", "daemon_uploads", name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	// The heartbeat names the agent the registration registers.
+	var agentID string
+	for _, tc := range []struct{ fixture, target, operation string }{
+		{"registration", "/api/v1/agents/register", "RegisterAgent"},
+		{"heartbeat", "/api/v1/agents/{agentID}/heartbeat", "HeartbeatAgent"},
+		{"batch", "/api/v1/events/batch", "IngestEventBatch"},
+		{"fallback", "/api/v1/events/attack", "IngestAttackEvent"},
+		{"telemetry", "/api/v1/telemetry/rule-overhead", "IngestRuleOverhead"},
+	} {
+		target := strings.Replace(tc.target, "{agentID}", agentID, 1)
+		rec := client.rawBody(t, http.MethodPost, target, "", defaultAppHeaders(), string(upload(tc.fixture)))
+		if requests := dispatched.take(tc.operation); len(requests) != 1 {
+			t.Fatalf("%s: expected the edge to pass the daemon's upload to %s, got %d: %.300s", tc.fixture, tc.operation, rec.Code, rec.Body.String())
+		}
+		if tc.fixture == "registration" {
+			var registered struct{ ID string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &registered); err != nil || registered.ID == "" {
+				t.Fatalf("expected the registration to register an agent, got %d: %s", rec.Code, rec.Body.String())
+			}
+			agentID = registered.ID
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		change  func(attributes map[string]any)
+		message string
+	}{
+		{"one value more", func(attributes map[string]any) {
+			attributes["detail.fill"] = append(attributes["detail.fill"].([]any), json.Number("0"))
+		}, "Request body holds more JSON values than this operation takes."},
+		{"one level deeper, as many values", func(attributes map[string]any) {
+			attributes["detail.deepest"] = []any{attributes["detail.deepest"]}
+			fill := attributes["detail.fill"].([]any)
+			attributes["detail.fill"] = fill[:len(fill)-1]
+		}, "Request body nests deeper than this operation takes."},
+	} {
+		decoder := json.NewDecoder(bytes.NewReader(upload("batch")))
+		decoder.UseNumber()
+		var batch map[string]any
+		if err := decoder.Decode(&batch); err != nil {
+			t.Fatal(err)
+		}
+		tc.change(batch["events"].([]any)[0].(map[string]any)["attributes"].(map[string]any))
+		body, err := json.Marshal(batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := client.rawBody(t, http.MethodPost, "/api/v1/events/batch", "", defaultAppHeaders(), string(body))
+		assertErrorBody(t, rec, http.StatusBadRequest, map[string]any{"error": "batch_too_large", "message": tc.message})
+		if requests := dispatched.take("IngestEventBatch"); len(requests) != 0 {
+			t.Errorf("%s: expected the batch refused at the edge, the handler received it", tc.name)
+		}
+	}
+}
 
 // The Java agent and the daemon parse these responses and branch on their
 // status and error codes, and agents in the field are not upgraded in step

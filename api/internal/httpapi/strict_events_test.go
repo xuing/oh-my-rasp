@@ -72,8 +72,8 @@ func TestListEventsPagesNewestFirstWithMicroseconds(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
 	base := time.Date(2026, 5, 30, 12, 0, 0, 123_456_000, time.UTC)
-	older := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "older", OccurredAt: base})
-	newer := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "newer", OccurredAt: base.Add(time.Microsecond)})
+	older := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "older", OccurredAt: control.MustEventTime(base)})
+	newer := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "newer", OccurredAt: control.MustEventTime(base.Add(time.Microsecond))})
 
 	first := client.request(t, http.MethodGet, "/api/v1/events?application_id=app_default&limit=1", token, nil)
 	if ids := itemIDs(t, first); !slices.Equal(ids, []string{newer}) {
@@ -129,7 +129,7 @@ func TestListEventsCursorTamperingGrantsNothing(t *testing.T) {
 	base := time.Date(2026, 5, 30, 12, 0, 0, 0, time.UTC)
 	var ids []string
 	for i := range 3 {
-		ids = append(ids, client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "page", OccurredAt: base.Add(time.Duration(i) * time.Second)}))
+		ids = append(ids, client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "page", OccurredAt: control.MustEventTime(base.Add(time.Duration(i) * time.Second))}))
 	}
 	oldest := ids[0]
 	page := client.request(t, http.MethodGet, "/api/v1/events?application_id=app_default&limit=1", token, nil)
@@ -334,10 +334,7 @@ func TestExportEventCaseKeepsTheDaemonsInputsAndLeavesOutTheRest(t *testing.T) {
 	if got := stringList(t, out, "verbatim_fields"); !slices.Equal(got, wantVerbatim) {
 		t.Fatalf("expected verbatim fields %v, got %v", wantVerbatim, got)
 	}
-	wantRedacted := []string{
-		"/attributes/action", "/attributes/client_ip", "/attributes/confidence", "/attributes/note", "/attributes/peer",
-		"/attributes/remoteAddr", "/attributes/request.headers", "/attributes/upstreamIPAddress",
-	}
+	wantRedacted := []string{"/attributes"}
 	if got := stringList(t, out, "redacted_fields"); !slices.Equal(got, wantRedacted) {
 		t.Fatalf("expected redacted fields %v, got %v", wantRedacted, got)
 	}
@@ -463,7 +460,7 @@ func TestEventSeverityIsReadOnceForEveryReader(t *testing.T) {
 	id := stringValue(t, single, "id")
 	exported := client.request(t, http.MethodPost, "/api/v1/events/"+id+"/export-case", token, map[string]any{"kind": "attack"})
 	sanitized := objectValue(t, exported, "sanitized_case")
-	if sanitized["severity"] != "critical" || !slices.Equal(stringList(t, exported, "redacted_fields"), []string{"/attributes/reported_severity"}) {
+	if sanitized["severity"] != "critical" || !slices.Equal(stringList(t, exported, "redacted_fields"), []string{"/attributes"}) {
 		t.Fatalf("expected the export to read the stored severity and leave the reported one out, got %v", exported)
 	}
 }

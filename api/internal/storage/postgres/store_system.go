@@ -25,8 +25,8 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, request control.Maintena
 			}
 		}
 		// Events go before deliveries, the order a purge takes them in (see
-		// markEventsPurged); the deliveries are counted first, so one selected
-		// here counts whether its event's purge or the delete below removed it.
+		// purgeEvents); the deliveries are counted first, so one selected here
+		// counts whether its event's deletion or the delete below removed it.
 		if request.IncludeAlertDeliveries {
 			count, err := countCleanupRows(ctx, tx, "alert_deliveries", "created_at", request)
 			if err != nil {
@@ -99,14 +99,12 @@ func emptyMaintenanceCleanupReport(request control.MaintenanceCleanupRequest) co
 		Before:        request.Before,
 		DryRun:        request.DryRun,
 		Counts: map[string]int{
-			"events":                   0,
-			"dependencies":             0,
-			"baseline_findings":        0,
-			"alert_deliveries":         0,
-			"clickhouse_events":        0,
-			"clickhouse_event_details": 0,
-			"clickhouse_dependencies":  0,
-			"clickhouse_rollups":       0,
+			"events":                  0,
+			"dependencies":            0,
+			"baseline_findings":       0,
+			"alert_deliveries":        0,
+			"clickhouse_dependencies": 0,
+			"clickhouse_rollups":      0,
 		},
 	}
 }
@@ -126,49 +124,58 @@ func deleteCleanupRows(ctx context.Context, tx *sql.Tx, table string, timeColumn
 	return err
 }
 
-// owesNoRetraction keeps an event whose purge still owes analytics a
-// retraction: its row keeps the id from being accepted again meanwhile.
-const owesNoRetraction = `NOT EXISTS (SELECT 1 FROM event_retractions r WHERE r.event_id = t.id)`
-
 const cleanupEventChunk = 1000
 
-// cleanupEvents takes the events cleanup selects out of the store the way a
-// purge does, and returns how many it took (a dry run counts them). An event
-// not purged yet is purged in place: it leaves every view and owes analytics
-// the retraction of its generation, in this transaction. A purged row goes
-// once it owes nothing, which for an event purged here is a later run after
-// the outbox worker retracted it. Analytics loses rows only through those
-// retractions, never by date, so a newer generation of the same event or a
-// tombstone that still guards a late delivery is never reached. It takes the
-// candidates a chunk at a time in id order.
+// cleanupEvents deletes the events cleanup selects, with the alert deliveries
+// they fired, and bumps their months so analytics drops them on the next
+// rebuild; it returns how many it deleted (a dry run counts them). It takes
+// the candidates a chunk at a time in id order.
 func (s *Store) cleanupEvents(ctx context.Context, tx *sql.Tx, request control.MaintenanceCleanupRequest) (int, error) {
 	where, args := cleanupWhere("event_ingest_outbox", "occurred_at", request)
 	if request.DryRun {
 		var count int
-		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox AS t `+where+` AND t.purged_at IS NULL`, args...).Scan(&count)
+		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox AS t `+where, args...).Scan(&count)
 		return count, err
 	}
 	chunk := fmt.Sprintf(`SELECT t.id FROM event_ingest_outbox AS t %s AND t.id COLLATE "C" > $%d ORDER BY t.id COLLATE "C" LIMIT %d`, where, len(args)+1, cleanupEventChunk)
-	now := s.now().UTC()
-	taken, after := 0, ""
+	deleted, after := 0, ""
 	for {
 		ids, err := queryStrings(ctx, tx, chunk, append(args, after)...)
 		if err != nil || len(ids) == 0 {
-			return taken, err
+			return deleted, err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM event_ingest_outbox AS t WHERE t.id = ANY($1::text[]) AND t.purged_at IS NOT NULL AND `+owesNoRetraction, ids); err != nil {
-			return taken, err
-		}
-		purged, _, err := s.markEventsPurged(ctx, tx, ids, now, false)
+		times, err := deleteEvents(ctx, tx, ids)
 		if err != nil {
-			return taken, err
+			return deleted, err
 		}
-		taken += len(purged)
+		if err := touchEventMonths(ctx, tx, times); err != nil {
+			return deleted, err
+		}
+		deleted += len(times)
 		if len(ids) < cleanupEventChunk {
-			return taken, nil
+			return deleted, nil
 		}
 		after = ids[len(ids)-1]
 	}
+}
+
+// deleteEvents deletes the events ids name and returns when each occurred.
+// Their alert deliveries go with them.
+func deleteEvents(ctx context.Context, tx *sql.Tx, ids []string) ([]control.EventTime, error) {
+	rows, err := tx.QueryContext(ctx, `DELETE FROM event_ingest_outbox WHERE id = ANY($1::text[]) RETURNING occurred_at`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var times []control.EventTime
+	for rows.Next() {
+		var at control.EventTime
+		if err := rows.Scan(&at); err != nil {
+			return nil, err
+		}
+		times = append(times, at)
+	}
+	return times, rows.Err()
 }
 
 func cleanupWhere(table string, timeColumn string, request control.MaintenanceCleanupRequest) (string, []any) {

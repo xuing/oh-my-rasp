@@ -70,7 +70,7 @@ func asList(t *testing.T, value any) []any {
 func TestOverviewAnalyticsDefaultsToTheLastDayByHour(t *testing.T) {
 	client := newAnalyticsClient(t)
 	token := client.login(t)
-	client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "sql", Severity: "high", OccurredAt: analyticsNow.Add(-time.Hour), Attributes: map[string]any{"action": "block"}})
+	client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "sql", Severity: "high", OccurredAt: control.MustEventTime(analyticsNow.Add(-time.Hour)), Attributes: map[string]any{"action": "block"}})
 
 	overview := client.get(t, "/api/v1/analytics/overview", token)
 	window := asMap(t, overview["window"])
@@ -115,7 +115,7 @@ func TestOverviewAnalyticsComparesThePeriodWithThePreviousOne(t *testing.T) {
 		if action != "" {
 			attributes["action"] = action
 		}
-		client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "sql", Algorithm: "sql_userinput", Severity: severity, OccurredAt: at(when), Attributes: attributes})
+		client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "sql", Algorithm: "sql_userinput", Severity: severity, OccurredAt: control.MustEventTime(at(when)), Attributes: attributes})
 	}
 	attack("2026-03-09T00:00:00Z", "critical", "block") // first instant of the window
 	attack("2026-03-09T12:00:00Z", "weird", "log")
@@ -124,7 +124,7 @@ func TestOverviewAnalyticsComparesThePeriodWithThePreviousOne(t *testing.T) {
 	attack("2026-03-08T23:59:59Z", "high", "log")       // last second before
 	attack("2026-03-08T00:00:00Z", "high", "block")     // first instant before
 	attack("2026-03-07T23:59:59Z", "high", "block")     // too old
-	binned := client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "command", Severity: "medium", OccurredAt: at("2026-03-09T14:00:00Z"), Attributes: map[string]any{"action": "block"}})
+	binned := client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "command", Severity: "medium", OccurredAt: control.MustEventTime(at("2026-03-09T14:00:00Z")), Attributes: map[string]any{"action": "block"}})
 	if _, err := store.DeleteEvents(client.adminActor(t).In(t.Context()), []string{binned}); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestOverviewAnalyticsFiltersByEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, env := range []string{otherEnv, otherEnv, staging.ID} {
-		client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env, Hook: "sql", Severity: "high", OccurredAt: analyticsNow.Add(-time.Minute)})
+		client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env, Hook: "sql", Severity: "high", OccurredAt: control.MustEventTime(analyticsNow.Add(-time.Minute))})
 	}
 	for env, want := range map[string]float64{"": 3, otherEnv: 2, staging.ID: 1} {
 		query := "/api/v1/analytics/overview?application_id=" + app.ID
@@ -228,7 +228,7 @@ func TestOverviewAnalyticsCountsTheFleetThatIsNotIgnored(t *testing.T) {
 	register("current", "1.4.0")
 	register("old", "0.9.0")
 	ignored := register("ignored", "0.1.0")
-	if _, err := storetest.EditAgent(client.adminActor(t).In(ctx), client.store, ignored.ID, control.AgentPatch{Ignored: new(true)}); err != nil {
+	if _, err := editAgent(client.adminActor(t).In(ctx), client.store, ignored.ID, control.AgentPatch{Ignored: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	fleet := asMap(t, client.get(t, "/api/v1/analytics/overview?application_id=app_default", token)["fleet"])
@@ -240,7 +240,7 @@ func TestOverviewAnalyticsCountsTheFleetThatIsNotIgnored(t *testing.T) {
 func TestAnalyticsOfAppScopedUsersCoverOnlyTheirApplications(t *testing.T) {
 	f := newScopeFixture(t)
 	ingest := func(appID, envID string, severity string) {
-		f.client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: appID, EnvironmentID: envID, Hook: "sql", Severity: severity, OccurredAt: time.Now().Add(-time.Minute)})
+		f.client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: appID, EnvironmentID: envID, Hook: "sql", Severity: severity, OccurredAt: control.MustEventTime(time.Now().Add(-time.Minute).Truncate(time.Microsecond))})
 	}
 	ingest("app_default", "env_default", "high")
 	ingest(f.app, f.env, "critical")
@@ -323,8 +323,9 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 // telemetry answers observability from the rows it holds, filtered the way the
 // analytics store filters them: by the query's scope, application and
 // environment, and by its window, unbounded on a side left zero. Computing the
-// numbers is the analytics store's work (storetest.ObservabilityDatasets holds
-// ClickHouse to it); these tests check what the API asks for and how it answers.
+// numbers is the analytics store's work (the clickhouse package's observability
+// tests hold it to that); these tests check what the API asks for and how it
+// answers.
 type telemetry struct {
 	control.Store
 	rows []telemetryRow

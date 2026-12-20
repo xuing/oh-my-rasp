@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -353,7 +355,7 @@ func TestServeTakesOnlyRoutesFromItsSource(t *testing.T) {
 			source := operationRoutes(chi.NewRouter())
 			source.Mount("/internal", leak)
 			return source
-		}, "/internal/*: the endpoint github.com/go-chi/chi/v5.(*Mux).Mount.func1 is not a method of generated.ServerInterfaceWrapper"},
+		}, "/internal/*: the endpoint … is not a method of generated.ServerInterfaceWrapper"},
 		{"a declared operation left out", func() chi.Router {
 			wrapper := &generated.ServerInterfaceWrapper{Handler: server.openAPIStrictHandler()}
 			source := chi.NewRouter()
@@ -363,13 +365,9 @@ func TestServeTakesOnlyRoutesFromItsSource(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := tc.source()
-			defer func() {
-				message, _ := recover().(string)
-				if !strings.HasPrefix(message, "edge: ") || !strings.Contains(message, tc.want) {
-					t.Fatalf("expected serve to panic with %q, got %q", tc.want, message)
-				}
-			}()
-			server.serve(source)
+			if message := panicMessage(func() { server.serve(source) }); !strings.HasPrefix(message, "edge: ") || !strings.Contains(message, tc.want) {
+				t.Fatalf("expected serve to panic with %q, got %q", tc.want, message)
+			}
 		})
 	}
 }
@@ -391,19 +389,19 @@ func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
 	}{
 		{"an endpoint that is not a generated wrapper method", func(r chi.Router) {
 			r.Get("/api/v1/me", func(http.ResponseWriter, *http.Request) {})
-		}, "edge: GET /api/v1/me: the endpoint "},
+		}, "edge: GET /api/v1/me: the endpoint … is not a method of generated.ServerInterfaceWrapper"},
 		{"a generated endpoint behind an inner middleware", func(r chi.Router) {
 			r.With(inner).Get("/api/v1/me", wrapper.GetMe)
 		}, "edge: GET /api/v1/me: 1 middleware wrap the generated endpoint"},
 		{"a generated endpoint wrapped by hand", func(r chi.Router) {
 			r.Get("/api/v1/me", inner(http.HandlerFunc(wrapper.GetMe)).ServeHTTP)
-		}, "edge: GET /api/v1/me: the endpoint "},
+		}, "edge: GET /api/v1/me: the endpoint … is not a method of generated.ServerInterfaceWrapper"},
 		{"a generated endpoint at another operation's route", func(r chi.Router) {
 			r.Get("/api/v1/me", wrapper.ListUsers)
 		}, "edge: GET /api/v1/me: the endpoint serves ListUsers, the spec GetMe"},
 		{"a generated endpoint under a method the spec does not declare", func(r chi.Router) {
 			r.Post("/api/v1/me", wrapper.GetMe)
-		}, "edge: POST /api/v1/me: the spec declares no operation POST /api/v1/me"},
+		}, "edge: POST /api/v1/me: the contract declares no operation POST /api/v1/me"},
 		{"an operation without a registry entry", func(r chi.Router) {
 			r.Get("/api/v1/me", wrapper.GetMe)
 			entry := operations["GetMe"]
@@ -414,16 +412,26 @@ func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			routes := chi.NewRouter()
 			tc.register(routes)
-			defer func() {
-				message, _ := recover().(string)
-				if !strings.HasPrefix(message, tc.want) {
-					t.Fatalf("expected building the router to panic with %q, got %q", tc.want, message)
-				}
-			}()
-			server.serve(routes)
+			if message := panicMessage(func() { server.serve(routes) }); message != tc.want {
+				t.Fatalf("expected building the router to panic with %q, got %q", tc.want, message)
+			}
 		})
 	}
 }
+
+// panicMessage is what build panics with, the name of an endpoint that is
+// not a generated method elided: how a function is named is up to the
+// toolchain and the router, and the edge names it only to help a reader.
+func panicMessage(build func()) (message string) {
+	defer func() {
+		message, _ = recover().(string)
+		message = endpointFunction.ReplaceAllLiteralString(message, "the endpoint … is not")
+	}()
+	build()
+	return ""
+}
+
+var endpointFunction = regexp.MustCompile(`the endpoint \S+ is not`)
 
 func TestAuthenticationRunsBeforeParameterBinding(t *testing.T) {
 	client := newTestClient(t)
@@ -623,6 +631,73 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 				t.Fatalf("expected %d access.denied entries for %s, got %d", wantDenied, tc.operation, denied)
 			}
 		})
+	}
+}
+
+// Every scope kind the contract declares is authorized by a rule of its
+// own: a caller scoped to one application may assign a policy to that
+// application or one of its environments, and to no other, nor to the
+// installation. A kind added to the contract fails this test until it is
+// given its rule and its cases here; until then it authorizes nothing,
+// even for a caller with every application.
+func TestEveryScopeKindHasItsOwnAuthorization(t *testing.T) {
+	f := newScopeFixture(t)
+	const inScope, notItsEnvironment = http.StatusCreated, http.StatusBadRequest
+	cases := map[generated.ScopeKind][]struct {
+		scope map[string]any
+		want  int
+	}{
+		generated.ScopeKindInstallation: {
+			{map[string]any{}, refusedWrite},
+		},
+		generated.ScopeKindApplication: {
+			{map[string]any{"application_id": f.app}, refusedWrite},
+			{map[string]any{"application_id": "app_default"}, inScope},
+		},
+		generated.ScopeKindEnvironment: {
+			{map[string]any{"application_id": f.app, "environment_id": f.env}, refusedWrite},
+			{map[string]any{"application_id": "app_default", "environment_id": f.env}, notItsEnvironment},
+			{map[string]any{"application_id": "app_default", "environment_id": "env_default"}, inScope},
+		},
+	}
+	declared := spec.Components.Schemas["ScopeKind"].Value.Enum
+	if len(declared) != len(cases) {
+		t.Errorf("the contract declares the scope kinds %v, this test knows %d", declared, len(cases))
+	}
+	for _, value := range declared {
+		kind := generated.ScopeKind(value.(string))
+		if len(cases[kind]) == 0 {
+			t.Errorf("scope kind %q has no authorization cases: give it its own rule in assignmentScope, and its cases here", kind)
+		}
+		for _, tc := range cases[kind] {
+			scope := maps.Clone(tc.scope)
+			scope["kind"] = string(kind)
+			list, err := f.client.store.ListPolicyAssignments(t.Context(), control.AssignmentQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := f.client.raw(t, http.MethodPost, "/api/v1/policy-assignments", f.token, nil, map[string]any{"action": "assign", "expected_revision": list.Revision, "policy_id": f.ownPolicy, "version": 1, "scope": scope})
+			switch tc.want {
+			case inScope:
+				if rec.Code != http.StatusCreated {
+					t.Errorf("%v: expected the assignment to pass authorization and be made, got %d: %s", scope, rec.Code, rec.Body.String())
+				}
+			case refusedWrite:
+				assertErrorBody(t, rec, http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
+			case notItsEnvironment:
+				assertErrorBody(t, rec, http.StatusBadRequest, map[string]any{
+					"error":   "invalid_request",
+					"message": "scope.environment_id does not name an environment of this application.",
+					"fields":  []any{map[string]any{"path": "/scope/environment_id", "code": "not_found", "message": "does not name an environment of this application"}},
+				})
+			}
+		}
+	}
+	everyApplication := &access{scope: tenancy.All()}
+	err := everyApplication.assignmentScope(t.Context(), generated.PolicyScope{Kind: "tenant", ApplicationId: new("app_default"), EnvironmentId: new("env_default")})
+	var invalid control.ValidationError
+	if err == nil || errors.As(err, &invalid) {
+		t.Errorf("expected a scope kind without a rule to authorize nothing, got %v", err)
 	}
 }
 

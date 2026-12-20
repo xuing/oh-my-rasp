@@ -109,10 +109,10 @@ func sessionIsLive(t *testing.T, store *Store, token string) bool {
 func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	boss := storetest.NewUser(t, store, admin, []control.Role{control.RoleAdmin}, storetest.AllApplications)
-	bossActor := storetest.SignIn(t, store, boss.Email, storetest.InitialPassword)
+	boss := newUser(t, store, admin, []control.Role{control.RoleAdmin}, allApplications)
+	bossActor := storetest.SignIn(t, store, boss.Email, initialPassword)
 	yes := true
-	candidates := map[string]string{"original": storetest.InitialPassword, "own": "changed-password", "reset": "reset-password"}
+	candidates := map[string]string{"original": initialPassword, "own": "changed-password", "reset": "reset-password"}
 	// possibleHistories are the histories of every serial order of the operations.
 	possibleHistories := func(names []string) map[personHistory]bool {
 		possible := map[personHistory]bool{}
@@ -130,19 +130,19 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 	// three operations do to them, so the rounds take turns leaving them out.
 	for round := range 12 {
 		withReset, withDisable := round%4 < 2, round%4%2 == 0
-		person := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
-		own := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
-		leaving := storetest.SignIn(t, store, person.Email, storetest.InitialPassword)
-		bossLeaving := storetest.SignIn(t, store, boss.Email, storetest.InitialPassword)
+		person := newUser(t, store, admin, []control.Role{control.RoleViewer}, allApplications)
+		own := storetest.SignIn(t, store, person.Email, initialPassword)
+		leaving := storetest.SignIn(t, store, person.Email, initialPassword)
+		bossLeaving := storetest.SignIn(t, store, boss.Email, initialPassword)
 		newName := "Boss " + control.NewID("n")
 		var signedIn control.Session
 
 		operations := []operation{
 			{"change own password", func(w worker) error {
-				return w.ChangeOwnPassword(own.In(ctx), storetest.InitialPassword, candidates["own"])
+				return w.ChangeOwnPassword(own.In(ctx), initialPassword, candidates["own"])
 			}},
 			{"sign in", func(w worker) (err error) {
-				signedIn, _, err = w.Login(ctx, person.Email, storetest.InitialPassword)
+				signedIn, _, err = w.Login(ctx, person.Email, initialPassword)
 				return err
 			}},
 			{"logout", func(w worker) error { return w.Logout(ctx, leaving.SessionToken) }},
@@ -153,13 +153,13 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 				return err
 			}},
 			{"change own password as administrator", func(w worker) error {
-				return w.ChangeOwnPassword(bossActor.In(ctx), storetest.InitialPassword, storetest.InitialPassword)
+				return w.ChangeOwnPassword(bossActor.In(ctx), initialPassword, initialPassword)
 			}},
 			{"logout as administrator", func(w worker) error { return w.Logout(ctx, bossLeaving.SessionToken) }},
 		}
 		personOperations := []string{"change own password", "sign in", "logout"}
 		if withReset {
-			operations = append(operations, operation{"reset", func(w worker) error { return storetest.ResetPassword(admin.In(ctx), w, person.ID, candidates["reset"]) }})
+			operations = append(operations, operation{"reset", func(w worker) error { return resetPassword(admin.In(ctx), w, person.ID, candidates["reset"]) }})
 			personOperations = append(personOperations, "reset")
 		}
 		if withDisable {

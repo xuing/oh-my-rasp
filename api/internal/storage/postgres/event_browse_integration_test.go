@@ -107,7 +107,7 @@ func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
 			t.Fatalf("expected %s to end with %s, got %s", name, want, definition)
 		}
 	}
-	cursor := &control.EventCursor{OccurredAt: time.Now().UTC(), ID: "evt_cursor"}
+	cursor := &control.EventCursor{OccurredAt: control.MustEventTime(time.Now().UTC().Truncate(time.Microsecond)), ID: "evt_cursor"}
 	for index, filter := range map[string]control.EventFilter{
 		"idx_event_ingest_outbox_browse":      {ApplicationID: fixture.app.ID},
 		"idx_event_ingest_outbox_recycle_bin": {ApplicationID: fixture.app.ID, Deleted: true},
@@ -148,7 +148,7 @@ func TestPostgresEventTiesCompareIdsBytewise(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(second.Items) != 1 || second.Items[0].ID != upper || !second.Items[0].OccurredAt.Equal(at) {
+	if len(second.Items) != 1 || second.Items[0].ID != upper || !second.Items[0].OccurredAt.Equal(control.MustEventTime(at)) {
 		t.Fatalf("expected %s at %s on the second page, got %#v", upper, at.Format(time.RFC3339Nano), second.Items)
 	}
 }

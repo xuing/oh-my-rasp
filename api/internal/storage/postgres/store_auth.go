@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -127,25 +128,82 @@ func (s *Store) UserForToken(ctx context.Context, token string) (control.User, e
 	return user, err
 }
 
-// userByAccountKey finds the enabled user whose email has account key key
-// (control.AccountKey). The email column is CITEXT, which finds the row by
-// its index; the key decides, so the identity is control's and not the
-// database's case folding. Every stored email is its own key, except a
-// bootstrap administrator's from before keys were stored, which only
-// trimmed its email: the key of that email is still the one it signs in by.
+// userByAccountKey finds the enabled user whose account key is key
+// (control.AccountKey), by exact equality: the database's case folding has
+// no say in which account an email names.
 func (s *Store) userByAccountKey(ctx context.Context, key string) (control.User, error) {
-	user, err := entitlements.ScanUser(s.one().QueryRowContext(ctx, `
+	return entitlements.ScanUser(s.one().QueryRowContext(ctx, `
 		SELECT `+entitlements.UserColumns+`
 		FROM users u
-		WHERE email = $1 AND disabled_at IS NULL
+		WHERE account_key = $1 AND disabled_at IS NULL
 	`, key))
+}
+
+// keyAccounts gives every account the key its email names
+// (control.AccountKey). The key is control's, which SQL does not compute, so
+// the store keys accounts when it starts, not a migration. That reaches the
+// accounts stored before keys were (migration store_account_keys), any a
+// release from before then has inserted since, and any whose email an
+// administrator has changed in the database, which is how accounts that
+// share a key are told apart: the email is what is changed, and the key
+// follows it here. Accounts whose emails name one key are refused, named,
+// and the start fails with no key changed: which of them is the account is
+// not the store's to guess. An account whose email names no account has no
+// key and cannot sign in. It runs in the seed job, which holds the
+// installation lock exclusively, so the accounts it reads are every one
+// that holds, or is about to hold, a key.
+func keyAccounts(ctx context.Context, tx *sql.Tx) error {
+	ids, keys, shared, err := misKeyedAccounts(ctx, tx)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	if len(shared) > 0 {
+		return fmt.Errorf("accounts share an account key, so no account was keyed: %s; give all but one of each another email (UPDATE users SET email = ... WHERE id = ...), or delete them, and start again", strings.Join(shared, "; "))
+	}
+	// The keys are cleared before they are set: an account may take the
+	// key another gives up.
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET account_key = NULL WHERE id = ANY($1::text[])`, ids); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		UPDATE users AS u SET account_key = k.key
+		FROM unnest($1::text[], $2::text[]) AS k(id, key)
+		WHERE u.id = k.id AND k.key <> ''
+	`, ids, keys)
+	return err
+}
+
+// misKeyedAccounts lists the accounts whose key is not the one their email
+// names, each id with that key ("" when the email names no account), and,
+// of those keys, each that the emails of more than one account name, with
+// the accounts.
+func misKeyedAccounts(ctx context.Context, q reader) (ids []string, keys []string, shared []string, err error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, email, coalesce(account_key, '') FROM users ORDER BY id`)
 	if err != nil {
-		return control.User{}, err
+		return nil, nil, nil, err
 	}
-	if stored, _ := control.AccountKey(user.Email); stored != key {
-		return control.User{}, sql.ErrNoRows
+	defer rows.Close()
+	holders := map[string][]string{}
+	for rows.Next() {
+		var id, email, stored string
+		if err := rows.Scan(&id, &email, &stored); err != nil {
+			return nil, nil, nil, err
+		}
+		key, named := control.AccountKey(email)
+		if named {
+			holders[key] = append(holders[key], id+" <"+email+">")
+		}
+		if key != stored {
+			ids, keys = append(ids, id), append(keys, key)
+		}
 	}
-	return user, nil
+	for _, key := range keys {
+		if len(holders[key]) > 1 {
+			shared = append(shared, fmt.Sprintf("%q is the key of %s", key, strings.Join(holders[key], ", ")))
+			delete(holders, key)
+		}
+	}
+	return ids, keys, shared, rows.Err()
 }
 
 func publicUser(user control.User) control.User {

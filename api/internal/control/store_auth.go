@@ -74,7 +74,7 @@ func AccountEmail(email string) bool {
 // takes one so a test can see which hashes a sign-in compares; nil is bcrypt.
 type PasswordCheck func(hash string, password string) bool
 
-// SignIn is the sign-in check of every store. It looks the account up only
+// SignIn is the sign-in check. It looks the account up only
 // when the email names one (LoginEmail), and compares exactly one password
 // either way, the account's hash or DummyPasswordHash, so neither the answer
 // nor the work it takes tells which emails exist. lookup finds the enabled

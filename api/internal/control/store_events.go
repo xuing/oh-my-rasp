@@ -12,8 +12,8 @@ import (
 
 // canonicalEventAttributes reads attributes the way stored ones read back
 // from Postgres: through JSON, so numbers, nested values and absent
-// attributes look alike in both stores, and the store shares nothing with the
-// caller's map.
+// attributes look alike before and after they are stored, and the store
+// shares nothing with the caller's map.
 func canonicalEventAttributes(attributes map[string]any) (map[string]any, error) {
 	encoded, err := json.Marshal(attributes)
 	if err != nil {

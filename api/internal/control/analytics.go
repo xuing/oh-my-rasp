@@ -189,9 +189,9 @@ type Spelling struct {
 	Class string
 }
 
-// AlgorithmSpellings lists what CanonicalAlgorithm recognizes, so a store
-// that classifies in SQL reads the same table the memory store does and the
-// two cannot drift. Names are lowercase; anything unlisted is its own
+// AlgorithmSpellings lists what CanonicalAlgorithm recognizes, so the store,
+// which classifies in SQL, reads the same table CanonicalAlgorithm does and
+// the two cannot drift. Names are lowercase; anything unlisted is its own
 // lowercase name.
 func AlgorithmSpellings() []Spelling { return spellingsOf(canonicalAlgorithmByLower) }
 
@@ -232,7 +232,7 @@ type OverviewQuery struct {
 	Window        AnalyticsWindow
 }
 
-// OverviewTally folds counted events into an Overview. Both stores feed it, so
+// OverviewTally folds counted events into an Overview. The store feeds it, so
 // what counts as blocked, which severities exist and how rankings merge and
 // break ties is decided once. Counts outside the window and its predecessor are
 // ignored.

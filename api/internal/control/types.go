@@ -66,7 +66,7 @@ type Session struct {
 
 // Application is an application and, on reads, its environments and fleet
 // counts. Secret holds the plaintext only in the answer to the request that
-// minted it; the memory store also keeps it, to authenticate agents.
+// minted it.
 type Application struct {
 	// Revision advances with every console edit of the resource and with nothing
 	// else; an edit names the revision it was prepared against.
@@ -107,7 +107,7 @@ type AgentRuntimeState struct {
 }
 
 // Normalized is the state as stored: nil when it reports nothing, so an empty
-// object and no report are the same state in every store.
+// object and no report are the same state.
 func (s *AgentRuntimeState) Normalized() *AgentRuntimeState {
 	if encoded, err := json.Marshal(s); s == nil || err != nil || string(encoded) == "{}" {
 		return nil
@@ -209,7 +209,7 @@ type SecurityEvent struct {
 	Algorithm     string         `json:"algorithm,omitempty"`
 	Severity      string         `json:"severity"`
 	Message       string         `json:"message"`
-	OccurredAt    time.Time      `json:"occurred_at"`
+	OccurredAt    EventTime      `json:"occurred_at"`
 	Attributes    map[string]any `json:"attributes,omitempty"`
 	// ReportedSeverity is the severity exactly as the agent reported it. Only
 	// the ingest edge sets it, which keeps it apart from attributes, which a
@@ -223,36 +223,6 @@ type SecurityEvent struct {
 	PurgedAt *time.Time `json:"-"`
 	// Agent is filled by browsing reads; nil when the agent no longer exists.
 	Agent *EventAgent `json:"-"`
-}
-
-// ProjectedEvent is one accepted copy of an event as analytics holds it. The
-// generation identifies the copy: it is assigned once, when the event is
-// accepted, and a replay accepted later is a new generation.
-type ProjectedEvent struct {
-	SecurityEvent
-	Generation int64
-}
-
-// EventRetraction withdraws one generation of a purged event from analytics.
-// It holds the analytics key of the copy, which a purge never clears.
-type EventRetraction struct {
-	Generation    int64
-	ID            string
-	Type          string
-	ApplicationID string
-	EnvironmentID string
-	OccurredAt    time.Time
-}
-
-// EventAnalyticsBacklog is the analytics work a store still owes: events not
-// projected yet, purged events whose retraction analytics has not
-// acknowledged, and of each the rows quarantined after their writes failed
-// alone again and again.
-type EventAnalyticsBacklog struct {
-	Unprojected            int
-	QuarantinedProjections int
-	OutstandingRetractions int
-	QuarantinedRetractions int
 }
 
 const DefaultAgentOfflineTTL = 90 * time.Second

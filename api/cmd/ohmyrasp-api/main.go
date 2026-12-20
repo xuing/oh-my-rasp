@@ -73,14 +73,10 @@ func main() {
 		go alerts.Run(workerCtx)
 		logger.Info("alert delivery worker enabled")
 	}
-	if drainer, ok := store.(httpapi.EventOutboxDrainer); ok && envBool("OHMYRASP_EVENT_OUTBOX_DRAIN_ENABLED", true) {
-		worker := httpapi.NewEventOutboxWorker(drainer, logger, httpapi.EventOutboxWorkerOptions{
-			Interval:  envDuration("OHMYRASP_EVENT_OUTBOX_DRAIN_INTERVAL", 15*time.Second),
-			BatchSize: envInt("OHMYRASP_EVENT_OUTBOX_DRAIN_BATCH_SIZE", 200),
-			LeaseTTL:  envDuration("OHMYRASP_EVENT_OUTBOX_DRAIN_LEASE_TTL", 60*time.Second),
-		})
+	if reconciler, ok := store.(httpapi.EventProjectionReconciler); ok && envBool("OHMYRASP_EVENT_PROJECTION_ENABLED", true) {
+		worker := httpapi.NewEventProjectionWorker(reconciler, logger, envDuration("OHMYRASP_EVENT_PROJECTION_INTERVAL", 15*time.Second))
 		go worker.Run(workerCtx)
-		logger.Info("event outbox drain worker enabled")
+		logger.Info("event projection worker enabled")
 	}
 	defer stopWorkers()
 

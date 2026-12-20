@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
@@ -235,7 +234,7 @@ func TestListApplicationsReturnsTheCallersScopeWithEnvironmentsAndFleetCounts(t 
 	if err != nil || len(agents.Items) != 2 {
 		t.Fatalf("expected two registered agents: %v (%v)", agents, err)
 	}
-	if _, err := storetest.EditAgent(client.adminActor(t).In(t.Context()), client.store, agents.Items[0].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
+	if _, err := editAgent(client.adminActor(t).In(t.Context()), client.store, agents.Items[0].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	_, scoped := client.createUser(t, "scoped@example.test", []control.Role{control.RoleViewer}, tenancy.Only(visible.ID))

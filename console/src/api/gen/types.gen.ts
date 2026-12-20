@@ -64,7 +64,7 @@ export type Error = {
      */
     fields?: Array<FieldError>;
     /**
-     * Present, and true, when more members are invalid than fields lists.
+     * Present, and true, when more members are invalid than fields lists. fields is absent when no invalid member's path fits the 16 KiB.
      */
     fields_truncated?: boolean;
 };
@@ -377,7 +377,7 @@ export type EventCaseExportResponse = {
     };
     toml_preview?: string;
     /**
-     * JSON Pointers into sanitized_case of what the case leaves out of the event, each attribute that is not a detector input and a hook or algorithm that is not an identifier. A pointer names the event's own key; this list and verbatim_fields are a receipt for the reviewer and not part of the case.
+     * JSON Pointers to the members of sanitized_case that leave out what the event held, /hook and /algorithm when the event's is not an identifier and /attributes when the event had attributes that are not detector inputs. It never names the event's own keys; this list and verbatim_fields are a receipt for the reviewer and not part of the case.
      */
     redacted_fields: Array<string>;
     /**
@@ -1625,9 +1625,13 @@ export type AllowlistOwn = {
 };
 
 /**
- * Set as a whole. Members are validated from the raw JSON, so an omitted member is an error, never a zero value.
+ * Set as a whole: every member but api_key is required, and an omitted one is an error, never a default.
  */
 export type DecisionModelInput = {
+    /**
+     * Refused unless blank. Upstream API keys are configured on each host daemon (OHMYRASP_DECISION_MODEL_API_KEY), never here; the member exists so a request that sends one is told so instead of having it ignored.
+     */
+    api_key?: string;
     enabled: boolean;
     provider: 'jev' | 'openai_decisions' | 'generic_http' | 'openai_compatible';
     /**
@@ -1684,6 +1688,9 @@ export type RuleTestEvent = {
     algorithm?: string;
     severity?: string;
     message?: string;
+    /**
+     * Any JSON values, as a detection reports them. A number in them is read as the IEEE 754 double nearest it (an integer past 2^53 may change); one beyond the doubles' range is out_of_range.
+     */
     attributes?: {
         [key: string]: unknown;
     };

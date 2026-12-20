@@ -79,7 +79,6 @@ var (
 	keyAgentsJob       = maintenance("key agents", exclusive)
 	alertDeliveryJob   = maintenance("alert delivery", shared)
 	eventProjectionJob = maintenance("event projection", shared)
-	eventRetractionJob = maintenance("event retraction", shared)
 )
 
 func maintenance(job string, lock installationLock) mode {
@@ -222,6 +221,30 @@ func (s *Store) admitAgent(ctx context.Context, tx *sql.Tx) (context.Context, er
 		return nil, control.ErrUnauthorized
 	}
 	return ctx, nil
+}
+
+// alone runs fn while this replica holds the session advisory lock of class
+// for its installation, and reports false without running it when another
+// replica holds it: for a job one replica does at a time and that spans
+// several transactions. The lock lives on a connection of its own, which
+// runs nothing else, for as long as fn does.
+func (s *Store) alone(ctx context.Context, class int32, fn func() error) (bool, error) {
+	if s.db == nil {
+		return false, errors.New("database is required")
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	var locked bool
+	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1, hashtext(current_schema()))`, class).Scan(&locked); err != nil || !locked {
+		return false, err
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1, hashtext(current_schema()))`, class)
+	}()
+	return true, fn()
 }
 
 // reader runs statements that read. It has no way to execute a write.

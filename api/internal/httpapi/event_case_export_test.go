@@ -119,7 +119,7 @@ func TestExportEventCaseKeepsOnlyDetectorInputsAndChecksAccess(t *testing.T) {
 	if got, want := stringList(t, out, "verbatim_fields"), []string{"/attributes/payload", "/attributes/query", "/attributes/uri"}; !slices.Equal(got, want) {
 		t.Fatalf("expected verbatim fields %v, got %v", want, got)
 	}
-	if got, want := stringList(t, out, "redacted_fields"), []string{"/attributes/authorization", "/attributes/cookie", "/attributes/jwt_note"}; !slices.Equal(got, want) {
+	if got, want := stringList(t, out, "redacted_fields"), []string{"/attributes"}; !slices.Equal(got, want) {
 		t.Fatalf("expected redacted fields %v, got %v", want, got)
 	}
 	wantFindings := []caseFinding{{"/sanitized_case/attributes/payload", "url_userinfo"}, {"/toml_preview", "url_userinfo"}}
@@ -140,7 +140,7 @@ func TestExportEventCaseKeepsOnlyDetectorInputsAndChecksAccess(t *testing.T) {
 // Every input the third review found leaking comes out without the leaked
 // text, because its member is left out or because it is a detector input the
 // response names for review. A leaked text may appear only in that verbatim
-// member, in the TOML preview of it, and in receipts naming the member's key.
+// member and in the TOML preview of it.
 func TestExportLeavesOutWhatTheReviewFoundLeaking(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -188,13 +188,12 @@ func TestExportLeavesOutWhatTheReviewFoundLeaking(t *testing.T) {
 				}
 				switch {
 				case tc.verbatim != "" && (pointer == "/sanitized_case"+tc.verbatim || pointer == "/toml_preview"):
-				case strings.HasPrefix(pointer, "/redacted_fields/") || strings.HasPrefix(pointer, "/verbatim_fields/"):
 				default:
 					t.Fatalf("%q leaked at %s", tc.leaked, pointer)
 				}
 			})
 			for _, pointer := range stringList(t, out, "redacted_fields") {
-				if !strings.HasPrefix(pointer, "/attributes/") {
+				if pointer != "/attributes" {
 					t.Fatalf("expected only attributes left out, got %s", pointer)
 				}
 			}
@@ -202,8 +201,8 @@ func TestExportLeavesOutWhatTheReviewFoundLeaking(t *testing.T) {
 	}
 }
 
-// Receipts name the dotted and the nested form of a key apart, so each
-// pointer locates one member.
+// Receipts name the case's members: the inputs kept, by pointer, and that
+// attributes were left out, without the event's keys.
 func TestExportNamesMembersByJSONPointer(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
@@ -214,7 +213,7 @@ func TestExportNamesMembersByJSONPointer(t *testing.T) {
 		"request": map[string]any{"uri": "/nested", "headers": map[string]any{"Cookie": "sid=1"}},
 	}})
 	out := exportCase(t, client, token, id, map[string]any{"kind": "attack"})
-	if got, want := stringList(t, out, "redacted_fields"), []string{"/attributes/a", "/attributes/a.b", "/attributes/request/headers", "/attributes/x~1y~0z"}; !slices.Equal(got, want) {
+	if got, want := stringList(t, out, "redacted_fields"), []string{"/attributes"}; !slices.Equal(got, want) {
 		t.Fatalf("expected redacted fields %v, got %v", want, got)
 	}
 	if got, want := stringList(t, out, "verbatim_fields"), []string{"/attributes/request/uri"}; !slices.Equal(got, want) {
@@ -267,6 +266,41 @@ func TestExportKeepsDetectorInputsByteForByte(t *testing.T) {
 	}
 }
 
+// The export cannot carry a key the catalog does not list: whatever keys an
+// event reports, at the top, nested, as a detail or inside the detail object,
+// and whatever it calls its hook and algorithm, none of that text reaches any
+// member of the response.
+func TestExportCannotCarryAnUnlistedKey(t *testing.T) {
+	const marker = "unlisted"
+	attributes := map[string]any{
+		"unlisted key":                   "value-1",
+		"Bearer unlisted":                "value-2",
+		"detail.unlisted key":            "value-3",
+		"detail./unlisted":               "value-4",
+		"request":                        map[string]any{"uri": "/kept", "unlisted": "value-5", "headers": map[string]any{"unlisted": "value-6"}},
+		"detail":                         map[string]any{"payload": "kept", "unlisted~key": "value-7"},
+		"request.header.unlisted-header": "value-8",
+		"query":                          "kept",
+	}
+	client := newTestClient(t)
+	token := client.login(t)
+	id := client.seedEvent(t, control.SecurityEvent{Hook: "sql unlisted", Algorithm: "unlisted/algorithm", Severity: "unlisted", Message: "unlisted message", Attributes: attributes})
+	out := exportCase(t, client, token, id, map[string]any{"kind": "attack", "include_toml": true})
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), marker) || strings.Contains(string(encoded), "value-") {
+		t.Fatalf("expected no unlisted key or its value in the export: %s", encoded)
+	}
+	if got, want := stringList(t, out, "verbatim_fields"), []string{"/attributes/detail/payload", "/attributes/query", "/attributes/request/uri"}; !slices.Equal(got, want) {
+		t.Fatalf("expected verbatim fields %v, got %v", want, got)
+	}
+	if got, want := stringList(t, out, "redacted_fields"), []string{"/algorithm", "/attributes", "/hook"}; !slices.Equal(got, want) {
+		t.Fatalf("expected redacted fields %v, got %v", want, got)
+	}
+}
+
 // The response reports each string the importer would refuse, at its pointer,
 // including what only the TOML preview spells out; a credential the importer
 // accepts is not reported.
@@ -286,7 +320,7 @@ func TestExportReportsWhatTheImporterRefuses(t *testing.T) {
 			{"/sanitized_case/attributes/detail.payload", "raw_cookie_assignment"},
 			{"/toml_preview", "pem_private_key"}, {"/toml_preview", "jwt_token"}, {"/toml_preview", "aws_access_key"}, {"/toml_preview", "url_userinfo"}, {"/toml_preview", "raw_cookie_assignment"},
 		}},
-		{"a key left out", map[string]any{"Bearer abcdefgh": "x"}, []caseFinding{{"/redacted_fields/0", "bearer_or_basic_credential"}}},
+		{"a key left out", map[string]any{"Bearer abcdefgh": "x"}, []caseFinding{}},
 		{"redacted already", map[string]any{"detail.payload": "Bearer <REDACTED> and https://<REDACTED>@h"}, []caseFinding{}},
 	}
 	client := newTestClient(t)
@@ -295,6 +329,11 @@ func TestExportReportsWhatTheImporterRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			id := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Algorithm: "sql_userinput", Severity: "high", Message: "m", Attributes: tc.attributes})
 			out := exportCase(t, client, token, id, map[string]any{"kind": "attack", "include_toml": true})
+			// scripts/check-case-export-contract.py runs the importer's own
+			// scan over each response logged here.
+			if encoded, err := json.Marshal(out); err == nil {
+				t.Logf("EXPORT_SAMPLE %s", encoded)
+			}
 			if got := findingsOf(t, out); !slices.Equal(got, tc.want) {
 				t.Fatalf("expected findings %v, got %v", tc.want, got)
 			}

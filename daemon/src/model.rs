@@ -73,6 +73,30 @@ pub const MAX_DIAGNOSTIC_LIST: usize = 16;
 pub const MAX_RULE_TIMING_ENTRIES_PER_LINE: usize = 512;
 /// Maximum character length of `hook` or `algorithm` labels inside `rule_timing` telemetry.
 pub const MAX_RULE_TIMING_LABEL_CHARS: usize = 128;
+/// Maximum samples per `POST /api/v1/telemetry/rule-overhead` request (matching API limit).
+pub const MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST: usize = 500;
+
+/// The most JSON values, and the deepest nesting, of an event upload the API reads (a value's
+/// depth is the members and items on the way to it, the document's own members at depth 1): it
+/// refuses a larger or deeper body whole. `max_upload_values` and `max_upload_depth` of
+/// `java-agent/contracts/agent-daemon/control/limits.properties` hold them, and a test compares
+/// these with it.
+pub const MAX_UPLOAD_VALUES: usize = 65_536;
+pub const MAX_UPLOAD_DEPTH: usize = 16;
+/// The values of a batch besides its events: the document, its three identity strings and the
+/// list of events.
+pub const BATCH_ENVELOPE_VALUES: usize = 5;
+/// The values of a batch item besides its attributes' values: the item, its other nine members
+/// at most and the attributes object.
+const BATCH_ITEM_VALUES: usize = 11;
+/// How deep an attribute's value lies in a batch: in the list of events, in an item, in its
+/// attributes.
+const ATTRIBUTE_DEPTH: usize = 4;
+/// The values an event's attributes may hold: a batch of that event alone, with its
+/// `attributes_omitted` count, is then within [`MAX_UPLOAD_VALUES`]. A single-event upload
+/// holds fewer values, less deeply, than the batch of that event.
+const MAX_ATTRIBUTE_VALUES: usize =
+    MAX_UPLOAD_VALUES - BATCH_ENVELOPE_VALUES - BATCH_ITEM_VALUES - 1;
 
 /// One per-rule timing entry from an agent's `rule_timing` telemetry window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -330,13 +354,15 @@ impl AgentEvent {
     }
 
     /// What a lifecycle line says about the agent: its line (`primary`, `java8`, `java11`, `java17`),
-    /// JVM info, and startup mode metadata.
+    /// JVM info, and startup mode metadata, each cut to [`MAX_DIAGNOSTIC_CHARS`] characters: the
+    /// heartbeat carries the line and JVM version, whose body the API bounds.
     pub fn agent_info(&self) -> AgentInfo {
-        let line = str_field(&self.raw, "agent_line")
+        let text = |key: &str| str_field(&self.raw, key).map(|value| truncate_chars(&value));
+        let line = text("agent_line")
             .filter(|s| !s.is_empty())
-            .or_else(|| str_field(&self.raw, "line").filter(|s| !s.is_empty()))
+            .or_else(|| text("line").filter(|s| !s.is_empty()))
             .or_else(|| {
-                str_field(&self.raw, "event").and_then(|e| {
+                text("event").and_then(|e| {
                     e.strip_prefix("ohmyrasp-")
                         .and_then(|rest| rest.strip_suffix("-agent-start"))
                         .map(str::to_string)
@@ -345,11 +371,10 @@ impl AgentEvent {
             .unwrap_or_default();
         AgentInfo {
             line,
-            java_version: str_field(&self.raw, "java_version").unwrap_or_default(),
-            java_vendor: str_field(&self.raw, "java_vendor").unwrap_or_default(),
-            startup_mode: str_field(&self.raw, "startup_mode").filter(|s| !s.is_empty()),
-            startup_outside_request: str_field(&self.raw, "startup_outside_request")
-                .filter(|s| !s.is_empty()),
+            java_version: text("java_version").unwrap_or_default(),
+            java_vendor: text("java_vendor").unwrap_or_default(),
+            startup_mode: text("startup_mode").filter(|s| !s.is_empty()),
+            startup_outside_request: text("startup_outside_request").filter(|s| !s.is_empty()),
             seen_at: self.received_at.clone(),
         }
     }
@@ -370,30 +395,51 @@ impl AgentEvent {
         }
     }
 
-    /// Build the `/events/attack` request body, enriching the agent event with
-    /// the cloud identity owned by the daemon.
-    pub fn to_cloud_attack(&self, ident: &CloudIdentity) -> Value {
+    /// The attributes a detection is uploaded with: its action, confidence and latency, the
+    /// method, URI and query of the request it had (`request.<k>`), and each member of the
+    /// agent's `details` (`detail.<k>`). What the agent reported is kept whole or not at all:
+    /// a member that would take the event past the API's upload limits ([`MAX_UPLOAD_DEPTH`],
+    /// and [`MAX_UPLOAD_VALUES`] for a batch of it alone) is left out, the request's first, and
+    /// `attributes_omitted` counts what was.
+    fn detection_attributes(&self) -> Map<String, Value> {
         let mut attributes = Map::new();
         attributes.insert("action".into(), Value::String(self.action.clone()));
         attributes.insert("confidence".into(), json!(self.confidence));
         if let Some(latency) = self.latency_us {
             attributes.insert("latency_us".into(), json!(latency));
         }
-        // Flatten the agent's `details` map as `detail.<k>` attributes.
-        if let Some(details) = self.raw.get("details").and_then(Value::as_object) {
-            for (k, v) in details {
-                attributes.insert(format!("detail.{k}"), v.clone());
-            }
-        }
-        // Carry the request context, when the detection had an active request.
-        if let Some(request) = self.raw.get("request").and_then(Value::as_object) {
-            for key in ["method", "uri", "query"] {
-                if let Some(v) = request.get(key) {
-                    attributes.insert(format!("request.{key}"), v.clone());
+        let request = self.raw.get("request").and_then(Value::as_object);
+        let request = ["method", "uri", "query"]
+            .into_iter()
+            .filter_map(|key| Some((format!("request.{key}"), request?.get(key)?)));
+        let details = self
+            .raw
+            .get("details")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(key, value)| (format!("detail.{key}"), value));
+        let mut values_left = MAX_ATTRIBUTE_VALUES - attributes.len();
+        let mut omitted = 0;
+        for (name, value) in request.chain(details) {
+            match values_within(value, MAX_UPLOAD_DEPTH - ATTRIBUTE_DEPTH, values_left) {
+                Some(values) => {
+                    values_left -= values;
+                    attributes.insert(name, value.clone());
                 }
+                None => omitted += 1,
             }
         }
+        if omitted > 0 {
+            attributes.insert("attributes_omitted".into(), json!(omitted));
+        }
+        attributes
+    }
 
+    /// Build the `/events/attack` request body, enriching the agent event with
+    /// the cloud identity owned by the daemon.
+    pub fn to_cloud_attack(&self, ident: &CloudIdentity) -> Value {
+        let attributes = self.detection_attributes();
         let mut body = Map::new();
         body.insert("application_id".into(), Value::String(ident.app_id.clone()));
         body.insert(
@@ -480,24 +526,7 @@ impl AgentEvent {
 
         match self.class() {
             EventClass::Detection => {
-                let mut attributes = Map::new();
-                attributes.insert("action".into(), Value::String(self.action.clone()));
-                attributes.insert("confidence".into(), json!(self.confidence));
-                if let Some(latency) = self.latency_us {
-                    attributes.insert("latency_us".into(), json!(latency));
-                }
-                if let Some(details) = self.raw.get("details").and_then(Value::as_object) {
-                    for (k, v) in details {
-                        attributes.insert(format!("detail.{k}"), v.clone());
-                    }
-                }
-                if let Some(request) = self.raw.get("request").and_then(Value::as_object) {
-                    for key in ["method", "uri", "query"] {
-                        if let Some(v) = request.get(key) {
-                            attributes.insert(format!("request.{key}"), v.clone());
-                        }
-                    }
-                }
+                let attributes = self.detection_attributes();
                 Some(BatchEventItem {
                     client_event_id,
                     event_type: "attack".into(),
@@ -688,6 +717,31 @@ pub struct CloudIdentity {
 const HOOK_MISS_EVENT: &str = "ohmyrasp-hook-miss";
 /// The `event` of a backport agent's line saying that further hook-miss lines are suppressed.
 const HOOK_MISS_SUPPRESSED_EVENT: &str = "ohmyrasp-hook-miss-suppressed";
+
+/// The JSON values `value` holds, itself included.
+pub fn json_values(value: &Value) -> usize {
+    1 + match value {
+        Value::Array(items) => items.iter().map(json_values).sum(),
+        Value::Object(members) => members.values().map(json_values).sum(),
+        _ => 0,
+    }
+}
+
+/// The JSON values `value` holds, itself included, when they are at most `limit` and nest at
+/// most `depth` levels below it; `None` otherwise, found without counting past the limit.
+fn values_within(value: &Value, depth: usize, limit: usize) -> Option<usize> {
+    let mut used = 1;
+    let mut count = |child: &Value| {
+        used += values_within(child, depth.checked_sub(1)?, limit.checked_sub(used)?)?;
+        Some(())
+    };
+    match value {
+        Value::Array(items) => items.iter().try_for_each(&mut count)?,
+        Value::Object(members) => members.values().try_for_each(&mut count)?,
+        _ => {}
+    }
+    (used <= limit).then_some(used)
+}
 
 /// `text` cut to [`MAX_DIAGNOSTIC_CHARS`] characters, on a character boundary.
 fn truncate_chars(text: &str) -> String {
@@ -1149,6 +1203,27 @@ mod tests {
                 ev.to_cloud_batch_item(Some(&policy), "evt_skip").is_none(),
                 "{non_batch} must not produce a batch item"
             );
+        }
+    }
+
+    /// The heartbeat carries the agent's line and JVM version, and the API bounds its body, so
+    /// a start line's texts are kept to the characters a diagnostic's are, however long the
+    /// agent wrote them.
+    #[test]
+    fn a_start_lines_texts_are_cut_as_a_diagnostics_are() {
+        let long = "9".repeat(20_000);
+        let ev = parse(&format!(
+            r#"{{"event":"ohmyrasp-java17-agent-start","agent_line":"{long}","java_version":"{long}","java_vendor":"{long}","startup_mode":"{long}","startup_outside_request":"{long}"}}"#
+        ));
+        let info = ev.agent_info();
+        for text in [
+            &info.line,
+            &info.java_version,
+            &info.java_vendor,
+            info.startup_mode.as_ref().unwrap(),
+            info.startup_outside_request.as_ref().unwrap(),
+        ] {
+            assert_eq!(text, &"9".repeat(MAX_DIAGNOSTIC_CHARS));
         }
     }
 

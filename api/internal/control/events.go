@@ -26,8 +26,8 @@ var (
 
 // EventSeverityAliases maps a reported severity, lowercased and without
 // surrounding spaces, to the severity it reads as; anything else reads as
-// "unknown". Postgres renders the same table as SQL, so filters, counts and
-// responses agree in both stores.
+// "unknown". Postgres renders the same table as SQL, so filters and counts
+// agree with the severity a response shows.
 var EventSeverityAliases = map[string]string{
 	"critical": "critical", "fatal": "critical",
 	"high": "high", "error": "high",
@@ -57,38 +57,19 @@ func NormalizeEventSeverity(reported string) string {
 	return eventUnknown
 }
 
-var (
-	// eventTimeEarliest and eventTimeLatest bound the times an event can
-	// occur at as stores keep them: in UTC to the microsecond, after the zero
-	// time (which a report leaves for "now") and within the years RFC 3339
-	// writes.
-	eventTimeEarliest = time.Time{}.Add(time.Microsecond)
-	eventTimeLatest   = time.Date(9999, 12, 31, 23, 59, 59, 999_999_000, time.UTC)
-)
-
-// EventTimeOf is the time a store keeps for an event reported at reported:
-// now when none was reported, in UTC to the microsecond.
-func EventTimeOf(reported time.Time, now time.Time) (time.Time, error) {
-	if reported.IsZero() {
-		reported = now
-	}
-	at := reported.UTC().Truncate(time.Microsecond)
-	if at.Before(eventTimeEarliest) || at.After(eventTimeLatest) {
-		return time.Time{}, InvalidField("/occurred_at", FieldOutOfRange, "must be after 0001-01-01T00:00:00Z and before the year 10000")
-	}
-	return at, nil
-}
-
 // IngestedEvent is the event a store keeps for a reported one. It takes only
 // the members a report may set: the server's own (deletion, purge, agent
 // details) start empty. The severity is kept as reported and read once, into
-// the severity every reader uses; the time is EventTimeOf; attributes are
+// the severity every reader uses; the time is now when none was reported; attributes are
 // copied through JSON, as Postgres keeps them. ID is the reported one, for
 // the store to scope or replace.
 func IngestedEvent(reported SecurityEvent, now time.Time) (SecurityEvent, error) {
-	at, err := EventTimeOf(reported.OccurredAt, now)
-	if err != nil {
-		return SecurityEvent{}, err
+	at := reported.OccurredAt
+	if at.IsZero() {
+		var err error
+		if at, err = ReportedEventTime(&now); err != nil {
+			return SecurityEvent{}, err
+		}
 	}
 	attributes, err := canonicalEventAttributes(reported.Attributes)
 	if err != nil {
@@ -160,13 +141,6 @@ func EventConfidence(attributes map[string]any) (int, bool) {
 	return confidence, ok && confidence >= 0 && confidence <= 100
 }
 
-// EventLatencyMicros is the in-hook detection latency an agent reported, when
-// it is a whole number that is not negative.
-func EventLatencyMicros(attributes map[string]any) (int, bool) {
-	latency, ok := wholeNumber(attributes["latency_us"])
-	return latency, ok && latency >= 0
-}
-
 func wholeNumber(value any) (int, bool) {
 	switch number := value.(type) {
 	case float64:
@@ -211,9 +185,9 @@ type EventFilter struct {
 	Algorithm     string
 	// Search matches the message or the request URI, ignoring case.
 	Search string
-	// From and To bound occurred_at to [From, To); zero is unbounded.
-	From time.Time
-	To   time.Time
+	// From and To bound occurred_at to [From, To); unset is unbounded.
+	From EventTime
+	To   EventTime
 	// Deleted selects the recycle bin instead of the live list.
 	Deleted bool
 }
@@ -227,11 +201,8 @@ const (
 )
 
 // Normalize enforces the contract's limits on f and returns it in canonical
-// form (lists sorted without repeats, bounds in UTC ceiled to the microsecond
-// stored events keep), so equal filters select, compare and bind cursors
-// alike. Both bounds are ceiled: over microsecond timestamps, [from, to)
-// holds the same events whether a bound is written with its sub-microsecond
-// remainder or rounded up past it.
+// form (lists sorted without repeats), so equal filters select, compare and
+// bind cursors alike. Its bounds are event times already (EventBoundOf).
 func (f EventFilter) Normalize() (EventFilter, error) {
 	var fields []FieldError
 	f.Types, fields = vocabularyList(fields, "/type", f.Types, EventTypes)
@@ -246,40 +217,7 @@ func (f EventFilter) Normalize() (EventFilter, error) {
 		return EventFilter{}, ValidationError{Fields: fields}
 	}
 	f.Search = strings.TrimSpace(f.Search)
-	f.From, f.To = ceilToMicrosecond(f.From), ceilToMicrosecond(f.To)
-	for _, bound := range []struct {
-		path string
-		at   time.Time
-	}{{"/from", f.From}, {"/to", f.To}} {
-		if !bound.at.IsZero() && (bound.at.Before(eventBoundEarliest) || bound.at.After(eventBoundLatest)) {
-			fields = append(fields, FieldError{Path: bound.path, Code: FieldOutOfRange, Message: "must be from the year 0 to the start of the year 10000"})
-		}
-	}
-	if len(fields) > 0 {
-		return EventFilter{}, ValidationError{Fields: fields}
-	}
 	return f, nil
-}
-
-var (
-	// eventBoundEarliest and eventBoundLatest bound a list's time bounds,
-	// once in UTC and ceiled: wide enough for any RFC 3339 time in any
-	// offset, and so for every event time.
-	eventBoundEarliest = time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC)
-	eventBoundLatest   = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
-)
-
-// ceilToMicrosecond is at in UTC at the next whole microsecond, at itself if
-// it is on one; a zero time stays zero.
-func ceilToMicrosecond(at time.Time) time.Time {
-	if at.IsZero() {
-		return at
-	}
-	at = at.UTC()
-	if floor := at.Truncate(time.Microsecond); !floor.Equal(at) {
-		return floor.Add(time.Microsecond)
-	}
-	return at
 }
 
 // vocabularyList checks a multi-valued filter against the words the contract
@@ -333,7 +271,7 @@ func EventPageSize(limit *int) (int, error) {
 
 // EventCursor is a position in a list of events: the last event of a page.
 type EventCursor struct {
-	OccurredAt time.Time
+	OccurredAt EventTime
 	ID         string
 }
 
@@ -352,7 +290,7 @@ func (c EventCursor) Precedes(event SecurityEvent) bool {
 }
 
 // eventCursorToken is what an opaque cursor carries: its format version, the
-// position (occurred_at in Unix microseconds, the precision both stores keep)
+// position (occurred_at in Unix microseconds, the precision of EventTime)
 // and a digest of the filter it continues. Pointers tell a missing member
 // from a zero one.
 type eventCursorToken struct {
@@ -394,30 +332,33 @@ func DecodeEventCursor(cursor string, f EventFilter) (EventCursor, error) {
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&token) != nil || decoder.Decode(&struct{}{}) != io.EOF ||
 		token.Version == nil || *token.Version != eventCursorVersion ||
-		token.At == nil || *token.At < eventTimeEarliest.UnixMicro() || *token.At > eventTimeLatest.UnixMicro() ||
-		token.ID == nil || *token.ID == "" || !utf8.ValidString(*token.ID) || strings.ContainsRune(*token.ID, 0) ||
+		token.At == nil || token.ID == nil || *token.ID == "" || !utf8.ValidString(*token.ID) || strings.ContainsRune(*token.ID, 0) ||
 		token.Filter == nil {
 		return EventCursor{}, invalid
 	}
 	if *token.Filter != f.digest() {
 		return EventCursor{}, InvalidField("/cursor", FieldNotAllowed, "continues a list with other filters; start again from the first page")
 	}
-	return EventCursor{OccurredAt: time.UnixMicro(*token.At).UTC(), ID: *token.ID}, nil
+	at, ok := EventTimeFromUnixMicro(*token.At)
+	if !ok {
+		return EventCursor{}, invalid
+	}
+	return EventCursor{OccurredAt: at, ID: *token.ID}, nil
 }
 
 // digest identifies a normalized filter. Its bounds count in Unix
-// microseconds, which cover every bound Normalize accepts; text and integers
-// always marshal.
+// microseconds, absent when unset; text and integers always marshal.
 func (f EventFilter) digest() string {
 	type canonicalFilter struct {
 		EventFilter
-		From, To int64
+		From, To *int64
 	}
-	micros := func(at time.Time) int64 {
+	micros := func(at EventTime) *int64 {
 		if at.IsZero() {
-			return 0
+			return nil
 		}
-		return at.UnixMicro()
+		n := at.UnixMicro()
+		return &n
 	}
 	canonical, _ := json.Marshal(canonicalFilter{EventFilter: f, From: micros(f.From), To: micros(f.To)})
 	sum := sha256.Sum256(canonical)

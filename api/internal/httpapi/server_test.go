@@ -872,10 +872,17 @@ func newRecordingClient(t *testing.T, server *Server) (*testClient, *dispatchRec
 		}
 	}
 	strict := generated.NewStrictHandlerWithOptions(&strictServer{server: server}, []generated.StrictMiddlewareFunc{record, server.authorize}, generated.StrictHTTPServerOptions{
-		RequestErrorHandlerFunc:  server.writeRequestError,
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) { server.writeError(w, err) },
 	})
 	source := chi.NewRouter()
 	generated.HandlerWithOptions(strict, generated.ChiServerOptions{BaseRouter: source, ErrorHandlerFunc: server.writeParameterError})
 	return &testClient{handler: server.serve(source), store: server.store}, recorder
+}
+
+// editAgent updates the agent as the caller of ctx.
+func editAgent(ctx context.Context, store control.Store, agentID string, patch control.AgentPatch) (control.AgentView, error) {
+	if agent, err := store.GetAgent(ctx, agentID); err == nil {
+		patch.ExpectedRevision = agent.Revision
+	}
+	return store.UpdateAgent(ctx, agentID, patch)
 }

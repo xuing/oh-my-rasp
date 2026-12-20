@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -23,8 +24,8 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/plan"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
-	"golang.org/x/sync/semaphore"
 )
 
 type Server struct {
@@ -39,9 +40,7 @@ type Server struct {
 	metricsToken    string
 	metricsCacheTTL time.Duration
 	loginThrottle   *loginThrottle
-	// bodies counts the request body bytes held at once against
-	// inFlightBodyBytes.
-	bodies *semaphore.Weighted
+	bodies          *bodyAdmission
 	// webhook sends alert target tests the way the delivery worker sends.
 	webhook *alerting.Webhook
 }
@@ -61,7 +60,7 @@ func NewServer(store control.Store, logger *slog.Logger) *Server {
 		now:             time.Now,
 		metricsCacheTTL: 10 * time.Second,
 		loginThrottle:   newLoginThrottle(defaultLoginMaxFailures, defaultLoginLockout),
-		bodies:          semaphore.NewWeighted(inFlightBodyBytes),
+		bodies:          newBodyAdmission(),
 		webhook:         alerting.DefaultWebhook(),
 	}
 }
@@ -166,6 +165,51 @@ func (s *Server) Routes() http.Handler {
 	return s.serve(operationRoutes)
 }
 
+// closeUntilRead serves a request that declares a body on a connection
+// that closes after the answer, and reads no more of it, unless the body
+// has been read to its end. The server otherwise reads an unread body of
+// up to 256 KiB to reuse the connection, before the answer when the
+// connection is kept and after it when it closes, so a request refused
+// without reading its body (unauthenticated, undeclared, over its limits,
+// no room, not JSON) would keep its connection and a goroutine until the
+// client had sent what was refused. A read deadline already past makes
+// that read fail at once; a connection that takes no deadline is closed as
+// the server closes it.
+func closeUntilRead(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength == 0 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Connection", "close")
+		body := &readToEnd{ReadCloser: r.Body, header: w.Header()}
+		r.Body = body
+		defer func() {
+			if !body.ended {
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// readToEnd keeps the connection of a request once its body has been read
+// to its end (closeUntilRead).
+type readToEnd struct {
+	io.ReadCloser
+	header http.Header
+	ended  bool
+}
+
+func (b *readToEnd) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.ended = true
+		b.header.Del("Connection")
+	}
+	return n, err
+}
+
 // serve returns the handler that serves the routes of source, each behind
 // the edge of its operation, on a router it builds privately and returns as
 // a plain http.Handler, so nothing can add a route, a middleware or a
@@ -177,7 +221,7 @@ func (s *Server) Routes() http.Handler {
 // error shape.
 func (s *Server) serve(source chi.Routes) http.Handler {
 	router := chi.NewRouter()
-	router.Use(middleware.RequestID, s.logRequests, middleware.Recoverer)
+	router.Use(middleware.RequestID, s.logRequests, middleware.Recoverer, closeUntilRead)
 	router.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		writeErrorResponse(w, http.StatusNotFound, "not_found", "No operation is served at this path.", nil)
 	})
@@ -220,8 +264,8 @@ func (s *Server) serve(source chi.Routes) http.Handler {
 // pattern, behind its operation's checks, and names the operation, which it takes from the spec and
 // the registry when the route is registered. An endpoint it cannot name, one
 // that serves an operation other than the spec's for the route, an
-// operation without a registry entry, or one whose body budget does not
-// match its declared body panics, so the server never starts with a route
+// operation without a registry entry, or one the contract does not say how
+// to read (plan.Compile) panics, so the server never starts with a route
 // whose checks are unknown. Every request is canonical before any
 // check reads it (canonicalPath, canonicalInputs). Probes pass unchecked;
 // everything else is rate limited by client IP; every operation that serves
@@ -236,35 +280,38 @@ func (s *Server) edge(method string, pattern string, endpoint http.Handler) (str
 	if err != nil {
 		fail("%v", err)
 	}
-	contract, err := contractFor(method, pattern)
-	if err != nil {
-		fail("%v", err)
-	}
-	if contract.operation != name {
-		fail("the endpoint serves %s, the spec %s", name, contract.operation)
-	}
 	op, known := operations[name]
 	if !known {
 		fail("operation %s has no registry entry", name)
 	}
-	if (op.body != bodyBudget{}) != (contract.body != nil) {
-		fail("operation %s declares a body: %v, has a body budget: %v", name, contract.body != nil, op.body != bodyBudget{})
+	body, err := bodyType(name)
+	if err != nil {
+		fail("%v", err)
 	}
-	console := s.canonicalInputs(contract, op.body, true)
+	// Agents and daemons in the field send what the frozen agent contract
+	// let them: their requests are read by their shape alone.
+	read, err := plan.Compile(spec, method, pattern, body, op.principal != principalAgent)
+	if err != nil {
+		fail("%v", err)
+	}
+	if strictName(read.Name) != name {
+		fail("the endpoint serves %s, the spec %s", name, strictName(read.Name))
+	}
+	inputs := s.canonicalInputs(read)
 	var checked http.Handler
 	switch {
 	case name == "GetHealth" || name == "GetReadiness":
-		checked = console(endpoint)
+		checked = inputs(endpoint)
 	case name == "GetMetrics":
-		checked = s.limitByClientIP(s.authorizeMetrics(console(endpoint)))
+		checked = s.limitByClientIP(s.authorizeMetrics(inputs(endpoint)))
 	case name == "Login":
-		checked = s.limitByClientIP(console(s.throttleLogin(endpoint.ServeHTTP)))
+		checked = s.limitByClientIP(inputs(s.throttleLogin(endpoint.ServeHTTP)))
 	case op.principal == principalPublic:
-		checked = s.limitByClientIP(console(endpoint))
+		checked = s.limitByClientIP(inputs(endpoint))
 	case op.principal == principalAgent:
-		checked = s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(s.canonicalInputs(contract, op.body, false)(endpoint))))
+		checked = s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(inputs(endpoint))))
 	case op.principal == principalUser:
-		checked = s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(console(endpoint))))
+		checked = s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(inputs(endpoint))))
 	default:
 		fail("operation %s serves no known principal", name)
 	}

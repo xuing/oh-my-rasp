@@ -1,8 +1,6 @@
 package control
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
@@ -154,32 +152,13 @@ type DecisionModel struct {
 	URIExcludelist    []string `json:"uri_excludelist"`
 }
 
-// decisionModelInput is a decision model as a request sends it, member by
-// member: a member that is missing or did not decode is nil.
-type decisionModelInput struct {
-	Enabled           *bool
-	Provider          *string
-	Endpoint          *string
-	Model             *string
-	BlockThreshold    *float64
-	LogThreshold      *float64
-	TimeoutMs         *int
-	FailMode          *string
-	TriggerMode       *string
-	RequireSuspicious *bool
-	EnabledHooks      *[]string
-	URIAllowlist      *[]string
-	URIExcludelist    *[]string
-}
-
-// model is the decision model of an input every member of which decoded.
-func (f decisionModelInput) model() DecisionModel {
-	return DecisionModel{
-		Enabled: *f.Enabled, Provider: *f.Provider, Endpoint: *f.Endpoint, Model: *f.Model,
-		BlockThreshold: *f.BlockThreshold, LogThreshold: *f.LogThreshold, TimeoutMs: *f.TimeoutMs,
-		FailMode: *f.FailMode, TriggerMode: *f.TriggerMode, RequireSuspicious: *f.RequireSuspicious,
-		EnabledHooks: slices.Clone(*f.EnabledHooks), URIAllowlist: slices.Clone(*f.URIAllowlist), URIExcludelist: slices.Clone(*f.URIExcludelist),
-	}
+// DecisionModelInput is a decision model as a request sets it, whole.
+// APIKey is refused unless blank: upstream API keys are configured on each
+// host daemon, and a request that sends one is told so rather than having it
+// ignored.
+type DecisionModelInput struct {
+	DecisionModel
+	APIKey string
 }
 
 // DefaultDecisionModel is where a scope that configures no decision model
@@ -216,73 +195,53 @@ func cloneDecisionModel(m *DecisionModel) *DecisionModel {
 	return &copied
 }
 
+// validateDecisionModel checks a model against the rules every stored model
+// meets, reporting each member that breaks one. The log threshold is held
+// against the block threshold only when the block threshold is valid. Lengths
+// are of the values as given, before any trimming.
 func validateDecisionModel(m DecisionModel) fieldProblems {
-	m = m.clone()
-	return validateDecisionMembers(decisionModelInput{
-		Enabled: &m.Enabled, Provider: &m.Provider, Endpoint: &m.Endpoint, Model: &m.Model,
-		BlockThreshold: &m.BlockThreshold, LogThreshold: &m.LogThreshold, TimeoutMs: &m.TimeoutMs,
-		FailMode: &m.FailMode, TriggerMode: &m.TriggerMode, RequireSuspicious: &m.RequireSuspicious,
-		EnabledHooks: &m.EnabledHooks, URIAllowlist: &m.URIAllowlist, URIExcludelist: &m.URIExcludelist,
-	})
-}
-
-// validateDecisionMembers checks each member that is set, on its own, and the
-// rules that tie members together only when every member they need is set and
-// valid: a log threshold above the block threshold, an enabled model without
-// an endpoint. Lengths are of the values as sent, before any trimming.
-func validateDecisionMembers(f decisionModelInput) fieldProblems {
 	var problems fieldProblems
 	at := func(member string) string { return "/decision_model/" + member }
-	if f.Provider != nil && !slices.Contains(decisionModelProviders, *f.Provider) {
+	if !slices.Contains(decisionModelProviders, m.Provider) {
 		problems.add(at("provider"), FieldInvalidFormat, "must be one of "+strings.Join(decisionModelProviders, ", "))
 	}
-	if endpoint := f.Endpoint; endpoint != nil {
-		switch trimmed := strings.TrimSpace(*endpoint); {
-		case utf8.RuneCountInString(*endpoint) > MaxDecisionEndpointLength:
-			problems.add(at("endpoint"), FieldTooLong, fmt.Sprintf("must be at most %d characters", MaxDecisionEndpointLength))
-		case trimmed == "":
-			if f.Enabled != nil && *f.Enabled {
-				problems.add(at("endpoint"), FieldRequired, "is required when the decision model is enabled")
-			}
-		default:
-			if problem := endpointProblem(trimmed); problem != "" {
-				problems.add(at("endpoint"), FieldInvalidFormat, problem)
-			}
+	switch trimmed := strings.TrimSpace(m.Endpoint); {
+	case utf8.RuneCountInString(m.Endpoint) > MaxDecisionEndpointLength:
+		problems.add(at("endpoint"), FieldTooLong, fmt.Sprintf("must be at most %d characters", MaxDecisionEndpointLength))
+	case trimmed == "":
+		if m.Enabled {
+			problems.add(at("endpoint"), FieldRequired, "is required when the decision model is enabled")
+		}
+	default:
+		if problem := endpointProblem(trimmed); problem != "" {
+			problems.add(at("endpoint"), FieldInvalidFormat, problem)
 		}
 	}
-	if f.Model != nil && utf8.RuneCountInString(*f.Model) > MaxDecisionModelLength {
+	if utf8.RuneCountInString(m.Model) > MaxDecisionModelLength {
 		problems.add(at("model"), FieldTooLong, fmt.Sprintf("must be at most %d characters", MaxDecisionModelLength))
 	}
-	blockValid := f.BlockThreshold != nil && *f.BlockThreshold > 0 && *f.BlockThreshold <= 1
-	if f.BlockThreshold != nil && !blockValid {
+	blockValid := m.BlockThreshold > 0 && m.BlockThreshold <= 1
+	if !blockValid {
 		problems.add(at("block_threshold"), FieldOutOfRange, "must be greater than 0 and at most 1")
 	}
-	if f.LogThreshold != nil {
-		switch log := *f.LogThreshold; {
-		case !(log >= 0 && log <= 1):
-			problems.add(at("log_threshold"), FieldOutOfRange, "must be between 0 and 1")
-		case blockValid && log > *f.BlockThreshold:
-			problems.add(at("log_threshold"), FieldOutOfRange, "must not exceed block_threshold")
-		}
+	switch log := m.LogThreshold; {
+	case !(log >= 0 && log <= 1):
+		problems.add(at("log_threshold"), FieldOutOfRange, "must be between 0 and 1")
+	case blockValid && log > m.BlockThreshold:
+		problems.add(at("log_threshold"), FieldOutOfRange, "must not exceed block_threshold")
 	}
-	if f.TimeoutMs != nil && (*f.TimeoutMs < MinDecisionTimeoutMs || *f.TimeoutMs > MaxDecisionTimeoutMs) {
+	if m.TimeoutMs < MinDecisionTimeoutMs || m.TimeoutMs > MaxDecisionTimeoutMs {
 		problems.add(at("timeout_ms"), FieldOutOfRange, fmt.Sprintf("must be between %d and %d", MinDecisionTimeoutMs, MaxDecisionTimeoutMs))
 	}
-	if f.FailMode != nil && *f.FailMode != "open" && *f.FailMode != "closed" {
+	if m.FailMode != "open" && m.FailMode != "closed" {
 		problems.add(at("fail_mode"), FieldInvalidFormat, "must be open or closed")
 	}
-	if f.TriggerMode != nil && !slices.Contains(decisionTriggerModes, *f.TriggerMode) {
+	if !slices.Contains(decisionTriggerModes, m.TriggerMode) {
 		problems.add(at("trigger_mode"), FieldInvalidFormat, "must be one of "+strings.Join(decisionTriggerModes, ", "))
 	}
-	if f.EnabledHooks != nil {
-		problems = append(problems, validateHooks(*f.EnabledHooks)...)
-	}
-	if f.URIAllowlist != nil {
-		problems = append(problems, validatePatterns(at("uri_allowlist"), *f.URIAllowlist, MaxDecisionListEntries, MaxDecisionPatternBytes, false)...)
-	}
-	if f.URIExcludelist != nil {
-		problems = append(problems, validatePatterns(at("uri_excludelist"), *f.URIExcludelist, MaxDecisionListEntries, MaxDecisionPatternBytes, false)...)
-	}
+	problems = append(problems, validateHooks(m.EnabledHooks)...)
+	problems = append(problems, validatePatterns(at("uri_allowlist"), m.URIAllowlist, MaxDecisionListEntries, MaxDecisionPatternBytes, false)...)
+	problems = append(problems, validatePatterns(at("uri_excludelist"), m.URIExcludelist, MaxDecisionListEntries, MaxDecisionPatternBytes, false)...)
 	return problems
 }
 
@@ -331,73 +290,28 @@ func endpointProblem(endpoint string) string {
 	return ""
 }
 
-// parseDecisionModelInput reads a DecisionModelInput from its raw JSON. Every
-// member is decoded on its own, so one response reports everything wrong with
-// the request: members that are missing, members of the wrong type, and, for
-// the members that did decode, values that are not valid. Rules that tie
-// members together are applied only when the members they need decoded.
-// Values are checked as sent, so pointers index the client's own entries;
-// only a model with no problem is normalized: text trimmed, the endpoint
-// written canonically (see canonicalEndpoint), URI patterns without blanks or
-// repeats, hooks sorted. Nothing is filled in with a provider's defaults: an
-// enabled model names its endpoint, and a disabled one may leave endpoint and
-// model empty.
-func parseDecisionModelInput(raw json.RawMessage) (DecisionModel, fieldProblems) {
+// parse is the model an input sets, or everything wrong with it: an API key,
+// and every value a stored model may not hold. Values are checked as sent, so
+// pointers index the client's own entries; only a model with no problem is
+// normalized: text trimmed, the endpoint written canonically (see
+// canonicalEndpoint), URI patterns without blanks or repeats, hooks sorted.
+// Nothing is filled in with a provider's defaults: an enabled model names its
+// endpoint, and a disabled one may leave endpoint and model empty.
+func (in DecisionModelInput) parse() (DecisionModel, fieldProblems) {
 	var problems fieldProblems
-	var members map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &members); err != nil || members == nil {
-		problems.add("/decision_model", FieldInvalidType, "must be an object")
+	if strings.TrimSpace(in.APIKey) != "" {
+		problems.add("/decision_model/api_key", FieldNotAllowed, "must be configured on each host daemon (OHMYRASP_DECISION_MODEL_API_KEY), never here")
+	}
+	if problems = append(problems, validateDecisionModel(in.DecisionModel)...); len(problems) > 0 {
 		return DecisionModel{}, problems
 	}
-	at := func(member string) string { return "/decision_model/" + member }
-	if key, present := members["api_key"]; present {
-		var text *string
-		if json.Unmarshal(key, &text) != nil || (text != nil && strings.TrimSpace(*text) != "") {
-			problems.add(at("api_key"), FieldNotAllowed, "must be configured on each host daemon (OHMYRASP_DECISION_MODEL_API_KEY), never here")
-		}
-	}
-	var f decisionModelInput
-	f.Enabled = decodeMember[bool](members, "enabled", "true or false", &problems)
-	f.Provider = decodeMember[string](members, "provider", "a string", &problems)
-	f.Endpoint = decodeMember[string](members, "endpoint", "a string", &problems)
-	f.Model = decodeMember[string](members, "model", "a string", &problems)
-	f.BlockThreshold = decodeMember[float64](members, "block_threshold", "a number", &problems)
-	f.LogThreshold = decodeMember[float64](members, "log_threshold", "a number", &problems)
-	f.TimeoutMs = decodeMember[int](members, "timeout_ms", "an integer", &problems)
-	f.FailMode = decodeMember[string](members, "fail_mode", "a string", &problems)
-	f.TriggerMode = decodeMember[string](members, "trigger_mode", "a string", &problems)
-	f.RequireSuspicious = decodeMember[bool](members, "require_suspicious", "true or false", &problems)
-	f.EnabledHooks = decodeMember[[]string](members, "enabled_hooks", "an array of strings", &problems)
-	f.URIAllowlist = decodeMember[[]string](members, "uri_allowlist", "an array of strings", &problems)
-	f.URIExcludelist = decodeMember[[]string](members, "uri_excludelist", "an array of strings", &problems)
-	problems = append(problems, validateDecisionMembers(f)...)
-	if len(problems) > 0 {
-		return DecisionModel{}, problems
-	}
-	m := f.model()
+	m := in.clone()
 	m.Endpoint = canonicalEndpoint(m.Endpoint)
 	m.Model = strings.TrimSpace(m.Model)
 	slices.Sort(m.EnabledHooks)
 	m.URIAllowlist = normalizePatterns(m.URIAllowlist)
 	m.URIExcludelist = normalizePatterns(m.URIExcludelist)
 	return m, nil
-}
-
-// decodeMember decodes one member of the request, recording why it cannot be:
-// it is missing or null, or of the wrong type.
-func decodeMember[T any](members map[string]json.RawMessage, name, kind string, problems *fieldProblems) *T {
-	path := "/decision_model/" + name
-	raw, present := members[name]
-	if !present || bytes.Equal(raw, []byte("null")) {
-		problems.add(path, FieldRequired, "is required")
-		return nil
-	}
-	var value T
-	if json.Unmarshal(raw, &value) != nil {
-		problems.add(path, FieldInvalidType, "must be "+kind)
-		return nil
-	}
-	return &value
 }
 
 // canonicalEndpoint is the one spelling a valid endpoint is stored and

@@ -723,7 +723,7 @@ func TestDeliveryStatusFilterKnowsCancelledAndRefusesOtherValues(t *testing.T) {
 }
 
 // Filters are trimmed once, before the store and before the cursor binds them,
-// so both stores and every spelling of a filter see the same list.
+// so every spelling of a filter sees the same list.
 // An id filter is authorized as written and used as written. One with
 // whitespace in it names no id, so it is refused for every caller, before the
 // caller's scope is consulted, and a canonical filter pages on.

@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -213,11 +212,7 @@ func TestPulledSettingsAreOneSnapshotWithInheritance(t *testing.T) {
 	requireBlocked(t, f.store, "the pull", holder, puller, done)
 	put("", control.SettingsPatch{Hardening: &control.HardeningFields{Mode: &monitor, OutsideRequest: &block}})
 	put(f.env.ID, control.SettingsPatch{Clear: []string{"hardening.mode"}})
-	model, err := json.Marshal(control.DefaultDecisionModel())
-	if err != nil {
-		t.Fatal(err)
-	}
-	put(f.env.ID, control.SettingsPatch{DecisionModel: model})
+	put(f.env.ID, control.SettingsPatch{DecisionModel: &control.DecisionModelInput{DecisionModel: control.DefaultDecisionModel()}})
 	put("", control.SettingsPatch{Allowlist: &control.AllowlistFields{Enabled: &disabled, Entries: &[]string{}}})
 	holder.release(t)
 

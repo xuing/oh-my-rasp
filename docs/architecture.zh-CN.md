@@ -45,7 +45,7 @@ Go 后端（`cmd/ohmyrasp-api`）基于 `net/http`、`chi`、结构化 `slog` JS
 - 策略集全生命周期（草稿规则、校验、模拟、不可变版本发布、灰度放量、回滚），以及 Agent 注册、心跳与策略拉取。
 - 安全事件（含软删除/恢复/彻底清理回收站）、依赖清单、基线风险项与运行时开销报告的摄入与筛选查询。
 - 系统级与应用级设置、维护清理与告警规则评估。
-- 后台工作协程（`AlertDeliveryWorker` 与 `EventOutboxWorker`）以及 `/metrics` 上的 Prometheus 指标暴露（可选用 `OHMYRASP_METRICS_TOKEN` 保护）。
+- 后台工作协程（`AlertDeliveryWorker` 与 `EventProjectionWorker`）以及 `/metrics` 上的 Prometheus 指标暴露（可选用 `OHMYRASP_METRICS_TOKEN` 保护）。
 
 接口详情与运行时配置见 [API Reference](api-reference.md)（英文）。
 
@@ -71,7 +71,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
    - 由 `JsonEventLogger` 异步追加写入（NDJSON 格式）。
    - 每行字段及敏感请求头和参数的脱敏方式，见 [`java-agent/contracts/agent-daemon/events/`](../java-agent/contracts/agent-daemon/events/)（[`README.md`](../java-agent/contracts/agent-daemon/README.md#files)）中的示例文件；这些示例由 agent 测试生成，由 daemon 测试解析。回溯线写入的行比主线更精简：使用 `"event":"ohmyrasp-detection"` 和数字毫秒时间戳 `timestamp`（而不是 `kind` 和 ISO 字符串），并单独输出启动行。守护进程按 `kind` 分类，缺省时再按 `event` 及字段判断；只有检测事件会被记录、计数和上报，启动行只填充 `/api/stats` 的 `agent` 字段，其他类型计入忽略数。分类表见[契约夹具 README](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-reads-a-line)。
    - `telemetry` 行只喂给守护进程本地延迟分位数面板（`p50`/`p95`/`p99`/`max`/`avg`），绝不上报到控制平面。
-   - `tailer.rs` 在每次持久化 WAL 追加后，将 `(dev, ino, offset)` 游标原子持久化到 `<buffer.dir>/spool.cursor.json`，通过 inode 变化检测日志轮转（切换前排空旧文件描述符），并限制单次轮询读取量；首次启动无历史游标时默认从当前 EOF 开始读取，除非传入 `--from-start`。
+   - `tailer.rs` 为交出的每一行记录读取到该行之后的位置（`dev`、`ino`、`offset`、已读行数，以及该行末尾字节的起点与哈希）；持有该行的 WAL 记录就是它的接收凭据，`<buffer.dir>/spool.cursor.json` 只是最新位置的缓存。启动时按 outbox 自身恢复保留记录的同一规则，从所有状态目录中最新的凭据处继续，且仅当 spool 仍包含该位置之前的那一行时才从该处继续；通过 inode 变化检测日志轮转（切换前排空旧文件描述符），并限制单次轮询读取量；首次启动无历史游标时默认从当前 EOF 开始读取，除非传入 `--from-start`。
 2. **控制文件（`control.json`，默认 `/tmp/ohmyrasp-control.json`）**：
    - 由守护进程拥有并写入（`control.rs`），`AgentRuntime` 轮询读取，无需重启 JVM。
    - 文档是一个 JSON 对象，包含 `mode`、单算法开关（设为 `false` 禁用对应算法，缺省表示启用）、可选的热更新声明式规则数组 `custom_rules`（主线与回溯线均可评估）、可选的云端原始策略字符串 `policy`（守护进程撤回策略时省略该字段）、单调递增的 `revision` 与 `updated_at`。[`java-agent/contracts/agent-daemon/control/`](../java-agent/contracts/agent-daemon/control/)（[`README.md`](../java-agent/contracts/agent-daemon/README.md#files)）中的示例由守护进程的 `Controller` 生成并由 agent 生产轮询器解析；`control/rejected/` 存放 agent 必须忽略的非法文档。两条引擎通过共享的 [`ControlDocument`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/ControlDocument.java) 和 [`ControlSnapshot`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/ControlSnapshot.java) 读取 `mode`、`outside_request`、`algorithms`、`custom_rules` 和 `policy`，接受相同的模式拼写（含 `record`、`protect` 等别名，不区分大小写），并强制执行 [`control/limits.properties`](../java-agent/contracts/agent-daemon/control/limits.properties) 中的共享大小上限。遇到超限文档（如过大的云端策略或 `custom_rules`）时，守护进程拒绝写入，保留旧文档，记录实际大小与上限，并在 `/api/stats` 中上报 `control_status.write_refused`。启动时也会检查现有文件大小：若磁盘上存在被填充的超大文件而新文档未超限，则会替换之（`control_status.oversized_file_replaced`）；若新文档同样超限，则通过 `agents_apply_state` 为 `false` 标明 agent 当前未应用守护进程的内存状态。
@@ -79,7 +79,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 
 修改任一格式时，请按[契约夹具 README](../java-agent/contracts/agent-daemon/README.md) 重新生成示例文件并审查 diff，另一侧的测试会自动指出还需要同步修改的地方。
 
-当云端上行不可达或关闭时，`outbox.rs` 立即将检测结果持久化到权限 `0600` 的有界分段 WAL 文件（`<buffer.dir>/outbox/seg-*.ndjson`），附带原子确认检查点（`outbox.ack.json`）以及用于永久被拒载荷的有界 `deadletter.ndjson`，同时由独立的 HTTP 上报协程异步批量排空，不阻塞 spool 读取。即使守护进程不存在，agent 仍会继续保护 JVM 并将事件写入本地日志。
+当云端上行不可达或关闭时，`outbox.rs` 立即将检测结果持久化到权限 `0600` 的有界分段 WAL 文件（接收这些事件的部署的状态目录 `<buffer.dir>/deployments/<key>/`，或独立运行的守护进程的状态目录 `<buffer.dir>/standalone/` 下的 `outbox/seg-*.ndjson`），附带原子确认检查点（`outbox.ack.json`）以及用于永久被拒载荷的有界 `deadletter.ndjson`，同时由独立的 HTTP 上报协程异步批量排空，不阻塞 spool 读取。即使守护进程不存在，agent 仍会继续保护 JVM 并将事件写入本地日志。
 
 ## 存储边界
 
@@ -88,7 +88,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 | 存储 | 镜像 | 归属数据 | 持久性与故障行为 |
 |---|---|---|---|
 | **PostgreSQL** | `postgres` | 用户、哈希会话、应用与哈希密钥、环境、Agent、策略集与不可变发布版本、依赖清单、基线风险项、系统设置、告警规则/投递记录、审计日志与 `event_ingest_outbox`。 | 权威主库（`api/internal/storage/migrations/postgres/`）。 |
-| **ClickHouse** | `clickhouse/clickhouse-server` | 追加优化的安全事件、hook/性能/崩溃明细表、依赖观测记录以及规则开销汇总表（`api/internal/storage/migrations/clickhouse/`）。 | ClickHouse 暂时不可达时，API 会把传入事件写入 PostgreSQL 的 `event_ingest_outbox`，待 ClickHouse 恢复后由 `EventOutboxWorker` 异步排空补录。 |
+| **ClickHouse** | `clickhouse/clickhouse-server` | 安全事件与性能事件的投影（不含事件内容），按月从 PostgreSQL 重建；依赖观测记录以及规则开销汇总表（`api/internal/storage/migrations/clickhouse/`）。 | 事件只写入 PostgreSQL 的 `event_ingest_outbox`。ClickHouse 不可达期间，发生变化的月份保持待重建，恢复后由 `EventProjectionWorker` 重建（`ohmyrasp_event_projection_unprojected_months`）。 |
 | **Valkey** | `valkey/valkey` | 用户会话缓存（`ohmyrasp:session:*`）、原子固定窗口限流计数器（`ohmyrasp:ratelimit:*`，默认每 `1m` `600` 次请求）以及分布式登录节流状态（`ohmyrasp:login-throttle:*`）。 | 仅作易失缓存（`api/internal/storage/valkey/cache.go`）。可由 PostgreSQL 和实时流量重建。Agent 策略文档从不缓存：每次拉取都在同一个快照内由 PostgreSQL 构建，因此策略、分配或设置的变更会体现在下一次拉取中。 |
 
 ## RBAC 与审计边界

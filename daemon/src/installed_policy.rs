@@ -442,6 +442,34 @@ mod tests {
         );
     }
 
+    /// The control file holds the policy the cloud serves, but is larger than the agents read:
+    /// they ignore it. Serving that policy again does not install it, as nothing the agents read
+    /// holds it; it is installed once a file they read does.
+    #[test]
+    fn a_policy_in_a_file_the_agents_ignore_is_not_installed_by_serving_it_again() {
+        let daemon = Daemon::new();
+        let big = json!({
+            "policy_id": "a", "version": 1, "status": "active", "rules": [],
+            "pad": "x".repeat(crate::control::MAX_CONTROL_BYTES),
+        })
+        .to_string();
+        let file = json!({ "mode": "monitor", "policy": big, "revision": 1 }).to_string();
+        crate::util::atomic_write_file(
+            &daemon.dir.path().join("control.json"),
+            file.as_bytes(),
+            0o600,
+        )
+        .unwrap();
+        let controller = daemon.controller();
+        let installed = daemon.start(&controller);
+
+        let served = installed.install(&controller, document(big), &named("a", 1));
+
+        assert!(served.is_err(), "{served:?}");
+        assert_eq!(installed.current(), None);
+        assert_eq!(daemon.record(), Record::Absent);
+    }
+
     #[test]
     fn a_policy_that_cannot_be_recorded_is_not_installed() {
         let daemon = Daemon::new();

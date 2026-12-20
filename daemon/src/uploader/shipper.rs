@@ -9,7 +9,10 @@ use tokio::time::{MissedTickBehavior, interval};
 
 use crate::cloud::{BatchUploadResponse, CloudClient, UploadError};
 use crate::config::CloudConfig;
-use crate::model::{AgentEvent, BatchEventItem, CloudIdentity};
+use crate::model::{
+    AgentEvent, BATCH_ENVELOPE_VALUES, BatchEventItem, CloudIdentity, MAX_UPLOAD_VALUES,
+    json_values,
+};
 use crate::outbox::{AckItemMeta, Outbox, OutboxAck, PendingItem};
 use crate::util::now_rfc3339;
 
@@ -193,6 +196,9 @@ impl HttpShipperTask {
 
         let envelope_overhead = batch_envelope_overhead(ident);
         let mut payload_bytes = envelope_overhead;
+        // The API also refuses a batch of more than MAX_UPLOAD_VALUES JSON values. An item
+        // holds few enough that a batch of it alone is within them (detection_attributes).
+        let mut payload_values = BATCH_ENVELOPE_VALUES;
         let mut prepared: Vec<(PendingItem, BatchEventItem)> = Vec::with_capacity(items.len());
 
         for item in items {
@@ -227,8 +233,8 @@ impl HttpShipperTask {
                 let _ = self.outbox.advance_ack(item.next_ack, 1, item.record_bytes);
                 continue;
             };
-            let item_bytes = match serde_json::to_vec(&batch_item) {
-                Ok(v) => v.len(),
+            let (item_bytes, item_values) = match serde_json::to_value(&batch_item) {
+                Ok(v) => (v.to_string().len(), json_values(&v)),
                 Err(err) => {
                     if !prepared.is_empty() {
                         break;
@@ -269,12 +275,14 @@ impl HttpShipperTask {
             }
             let sep = usize::from(!prepared.is_empty());
             if !prepared.is_empty()
-                && payload_bytes.saturating_add(sep).saturating_add(item_bytes)
+                && (payload_bytes.saturating_add(sep).saturating_add(item_bytes)
                     > self.max_batch_payload_bytes
+                    || payload_values + item_values > MAX_UPLOAD_VALUES)
             {
                 break;
             }
             payload_bytes = payload_bytes.saturating_add(sep).saturating_add(item_bytes);
+            payload_values += item_values;
             prepared.push((item, batch_item));
         }
 
