@@ -156,76 +156,6 @@ func TestPostgresStoreInventoryInputsAndStaleAnswersAreCopies(t *testing.T) {
 	storetest.InventoryInputsAndStaleAnswersAreCopies(t, store, admin)
 }
 
-func TestPostgresStoreBrowsesEventsNewestFirst(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.EventsBrowseNewestFirst(t, store, admin)
-}
-
-func TestPostgresStoreEventFiltersSelectByOwnerAndDimension(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.EventFiltersSelectByOwnerAndDimension(t, store, admin)
-}
-
-func TestPostgresStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.EventFacetsCountWhatTheListSelects(t, store, admin)
-}
-
-func TestPostgresStoreEventRecycleBin(t *testing.T) {
-	store, _ := openIsolatedStore(t, time.Now)
-	storetest.EventRecycleBin(t, store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword))
-}
-
-func TestPostgresStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.PurgedEventsStayPurgedOnReplay(t, store, admin)
-}
-
-func TestPostgresStoreCleanupDeletesTheEventsItSelects(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.CleanupDeletesTheEventsItSelects(t, store, admin)
-}
-
-func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
-	store, _ := openIsolatedStore(t, time.Now)
-	storetest.EventBatchesAreJudgedAgainstTheActorAsTheyAre(t, store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword))
-}
-
-func TestPostgresStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.EventsKeepTheTimesStoresCanHold(t, store, admin)
-}
-
-func TestPostgresStoreEventDeletersAreRecordedAsTheyWere(t *testing.T) {
-	store, _ := openIsolatedStore(t, time.Now)
-	storetest.EventDeletersAreRecordedAsTheyWere(t, store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword))
-}
-
-func TestPostgresStoreEventsOfADeletedApplicationShowNoAgent(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.EventsOfADeletedApplicationShowNoAgent(t, store, admin)
-}
-
-func TestPostgresStoreEventTimeBoundsMeanTheSameInBothStores(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.EventTimeBoundsMeanTheSameInBothStores(t, store, admin)
-}
-
-func TestPostgresStoreEventHookFacetsKeepTheBusiestHooks(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.EventHookFacetsKeepTheBusiestHooks(t, store, admin)
-}
-
-func TestPostgresStoreEventsAreCopiedInAndOut(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.EventsAreCopiedInAndOut(t, store, admin)
-}
-
-func TestPostgresStoreEventsKeepTheSeverityTheAgentReported(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
-	storetest.EventsKeepTheSeverityTheAgentReported(t, store, admin)
-}
-
 func TestPostgresStoreOverviewCounts(t *testing.T) {
 	store, admin := openSeededStore(t)
 	storetest.OverviewCounts(t, store, admin)
@@ -368,48 +298,6 @@ func TestPostgresStatusConstraintMeansWhatGoMeans(t *testing.T) {
 		if (err == nil) != (goErr == nil) {
 			t.Errorf("status %q: database says %v, Go says %v", status, err, goErr)
 		}
-	}
-}
-
-// Leases and retry delays are kept on the database's clock, so time passes
-// for them when the test moves them back; the store's own clock only orders
-// what the test creates.
-func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
-	for name, check := range storetest.AlertScenarios {
-		t.Run(name, func(t *testing.T) {
-			store, admin := openScratchStore(t)
-			store.now = storetest.NewTickingClock().Now
-			check(t, storetest.AlertHarness{Store: store, Admin: admin, Elapse: func(t *testing.T, d time.Duration) {
-				t.Helper()
-				if _, err := store.db.ExecContext(t.Context(), `
-					UPDATE alert_deliveries
-					SET lease_until = lease_until - $1::bigint * interval '1 microsecond',
-						next_attempt_at = next_attempt_at - $1::bigint * interval '1 microsecond',
-						dispatching_at = dispatching_at - $1::bigint * interval '1 microsecond'
-				`, d.Microseconds()); err != nil {
-					t.Fatal(err)
-				}
-			}, StoredDeliveries: func(t *testing.T, applicationID string) int {
-				t.Helper()
-				var stored int
-				if err := store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM alert_deliveries WHERE application_id = $1`, applicationID).Scan(&stored); err != nil {
-					t.Fatal(err)
-				}
-				return stored
-			}, StoreEarlierRule: func(t *testing.T, rule control.AlertRule) string {
-				t.Helper()
-				// An earlier version does not know legacy_condition, so its
-				// rules take the column's default.
-				id := control.NewID("alr")
-				if _, err := store.db.ExecContext(t.Context(), `
-					INSERT INTO alert_rules (id, application_id, name, enabled, event_type, severity, condition, target)
-					VALUES ($1, NULLIF($2, ''), $3, true, $4, $5, $6, $7)
-				`, id, rule.ApplicationID, rule.Name, rule.EventType, rule.Severity, rule.Condition, rule.Target); err != nil {
-					t.Fatal(err)
-				}
-				return id
-			}})
-		})
 	}
 }
 

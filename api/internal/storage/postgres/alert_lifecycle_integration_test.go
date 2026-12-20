@@ -1,4 +1,4 @@
-package storetest
+package postgres
 
 import (
 	"context"
@@ -18,11 +18,11 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// AlertDispatchRefusesWhatCancellationTook checks that a worker which claimed
+// alertDispatchRefusesWhatCancellationTook checks that a worker which claimed
 // several deliveries may send one only while it is still queued: a delivery
 // cancelled after the claim refuses the send and every completion, a delivery
 // being sent is left to finish, and a send cannot begin twice.
-func AlertDispatchRefusesWhatCancellationTook(t *testing.T, h AlertHarness) {
+func alertDispatchRefusesWhatCancellationTook(t *testing.T, h alertHarness) {
 	t.Helper()
 	ctx := t.Context()
 	store := h.Store
@@ -71,11 +71,11 @@ func AlertDispatchRefusesWhatCancellationTook(t *testing.T, h AlertHarness) {
 	}
 }
 
-// AlertClaimHoldsUntilItsLeaseRunsOut checks that a claim belongs to its
+// alertClaimHoldsUntilItsLeaseRunsOut checks that a claim belongs to its
 // worker until the lease runs out on the store's clock, and then to the
 // worker that claims it next: the first worker can no longer send, and a
 // send that outlives its own lease cannot record an outcome.
-func AlertClaimHoldsUntilItsLeaseRunsOut(t *testing.T, h AlertHarness) {
+func alertClaimHoldsUntilItsLeaseRunsOut(t *testing.T, h alertHarness) {
 	t.Helper()
 	ctx := t.Context()
 	store := h.Store
@@ -108,12 +108,12 @@ func AlertClaimHoldsUntilItsLeaseRunsOut(t *testing.T, h AlertHarness) {
 	}
 }
 
-// AlertDispatchExtendsTheLeaseOverTheSend checks that a send's lease lasts
+// alertDispatchExtendsTheLeaseOverTheSend checks that a send's lease lasts
 // exactly as long as the worker asked for when the send began, however little
 // of the claim was left: a second before that it still holds, and a second
 // after it the send's outcome is refused and the delivery is claimed again.
 // Asking for less than the claim has left never shortens the claim.
-func AlertDispatchExtendsTheLeaseOverTheSend(t *testing.T, h AlertHarness) {
+func alertDispatchExtendsTheLeaseOverTheSend(t *testing.T, h alertHarness) {
 	t.Helper()
 	ctx := t.Context()
 	store := h.Store
@@ -163,9 +163,9 @@ func AlertDispatchExtendsTheLeaseOverTheSend(t *testing.T, h AlertHarness) {
 	}
 }
 
-// AlertRetryWaitsOnTheStoreClock checks that a retry becomes due when its
+// alertRetryWaitsOnTheStoreClock checks that a retry becomes due when its
 // delay has passed on the store's clock, and not before.
-func AlertRetryWaitsOnTheStoreClock(t *testing.T, h AlertHarness) {
+func alertRetryWaitsOnTheStoreClock(t *testing.T, h alertHarness) {
 	t.Helper()
 	store := h.Store
 	f := newAlertFixture(t, h)
@@ -188,12 +188,12 @@ func AlertRetryWaitsOnTheStoreClock(t *testing.T, h AlertHarness) {
 	}
 }
 
-// AlertSendThatFailsAfterItsActivationEndedIsCancelled checks the send that
+// alertSendThatFailsAfterItsActivationEndedIsCancelled checks the send that
 // was in flight when its rule was disabled: whether the worker asks for a
 // retry or gives up, the send ends cancelled with its attempt and its real
 // error, and nothing is sent once the rule is enabled again, even when the
 // rule was enabled again before the send ended.
-func AlertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h AlertHarness) {
+func alertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h alertHarness) {
 	t.Helper()
 	const reason = "the https target hooks.example.test did not answer in time"
 	store := h.Store
@@ -229,11 +229,11 @@ func AlertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h AlertH
 	}
 }
 
-// AlertClaimHandsOutTheOldestFirst checks that a claim returns its deliveries
+// alertClaimHandsOutTheOldestFirst checks that a claim returns its deliveries
 // in the order they were created, which the worker sends them in. Eight
 // deliveries with random IDs leave one chance in 40320 that another order
 // passes.
-func AlertClaimHandsOutTheOldestFirst(t *testing.T, h AlertHarness) {
+func alertClaimHandsOutTheOldestFirst(t *testing.T, h alertHarness) {
 	t.Helper()
 	f := newAlertFixture(t, h)
 	rule := f.rule(f.app.ID, "Ordered", "true")
@@ -258,10 +258,10 @@ func AlertClaimHandsOutTheOldestFirst(t *testing.T, h AlertHarness) {
 	}
 }
 
-// AlertCompletionRecordsTheWorkersErrorAsSanitized checks that an error
+// alertCompletionRecordsTheWorkersErrorAsSanitized checks that an error
 // recorded with a completion reads back as the worker's own wording, which
 // readers who may not see the target are shown, whatever the outcome.
-func AlertCompletionRecordsTheWorkersErrorAsSanitized(t *testing.T, h AlertHarness) {
+func alertCompletionRecordsTheWorkersErrorAsSanitized(t *testing.T, h alertHarness) {
 	t.Helper()
 	store := h.Store
 	f := newAlertFixture(t, h)
@@ -282,11 +282,11 @@ func AlertCompletionRecordsTheWorkersErrorAsSanitized(t *testing.T, h AlertHarne
 	}
 }
 
-// AlertWorkerFailureAfterADisableEndsCancelled runs the delivery worker
+// alertWorkerFailureAfterADisableEndsCancelled runs the delivery worker
 // against a webhook that answers only after the rule was disabled. A failure
 // the worker gives up on at once (HTTP 400) and one on the last attempt it
 // allows (HTTP 503) both end cancelled, with the attempt and its error.
-func AlertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h AlertHarness) {
+func alertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h alertHarness) {
 	t.Helper()
 	for name, answer := range map[string]int{"a permanent failure": http.StatusBadRequest, "the last allowed attempt": http.StatusServiceUnavailable} {
 		t.Run(name, func(t *testing.T) {
@@ -307,7 +307,7 @@ func AlertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h AlertHarness) 
 				t.Fatal(err)
 			}
 			f.fire("high")
-			worker := newWorker(t, h.Store, alerting.Options{AllowPrivateTargets: true, MaxAttempts: 1})
+			worker := newAlertWorker(t, h.Store, alerting.Options{AllowPrivateTargets: true, MaxAttempts: 1})
 			done := make(chan error, 1)
 			go func() {
 				_, err := worker.ProcessOnce(ctx)
@@ -332,10 +332,10 @@ func AlertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h AlertHarness) 
 	}
 }
 
-// AlertSendLostDuringADisableIsNotRepeatedAfterReenabling checks a worker that
+// alertSendLostDuringADisableIsNotRepeatedAfterReenabling checks a worker that
 // dies while sending, as its rule is disabled: once the lease runs out and the
 // rule is enabled again, the delivery is cancelled, not sent a second time.
-func AlertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, h AlertHarness) {
+func alertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, h alertHarness) {
 	t.Helper()
 	store := h.Store
 	f := newAlertFixture(t, h)
@@ -358,10 +358,10 @@ func AlertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, h Ale
 	}
 }
 
-// AlertDeliveriesAreCopiedOutOfTheStore checks that a caller changing the
+// alertDeliveriesAreCopiedOutOfTheStore checks that a caller changing the
 // times of a delivery the store returned changes nothing the store holds: a
 // claim's lease and a retry's delay stand whatever the caller does to its copy.
-func AlertDeliveriesAreCopiedOutOfTheStore(t *testing.T, h AlertHarness) {
+func alertDeliveriesAreCopiedOutOfTheStore(t *testing.T, h alertHarness) {
 	t.Helper()
 	store := h.Store
 	f := newAlertFixture(t, h)
@@ -396,11 +396,11 @@ func AlertDeliveriesAreCopiedOutOfTheStore(t *testing.T, h AlertHarness) {
 	}
 }
 
-// AlertCancelledDeliveryIsNeverSent runs the delivery worker against a webhook
+// alertCancelledDeliveryIsNeverSent runs the delivery worker against a webhook
 // that stalls: it claims both deliveries in one claim, oldest first, and while
 // it is blocked on the first target the rule of the second is deleted, so the
 // second target receives nothing.
-func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
+func alertCancelledDeliveryIsNeverSent(t *testing.T, h alertHarness) {
 	t.Helper()
 	ctx := t.Context()
 	f := newAlertFixture(t, h)
@@ -430,7 +430,7 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 	want := []string{f.delivery(rules["first"].ID).ID, f.delivery(rules["second"].ID).ID}
 
 	recorder := &claimRecorder{Store: h.Store}
-	worker := newWorker(t, recorder, alerting.Options{AllowPrivateTargets: true})
+	worker := newAlertWorker(t, recorder, alerting.Options{AllowPrivateTargets: true})
 	type outcome struct {
 		processed int
 		err       error
@@ -479,7 +479,7 @@ func AlertCancelledDeliveryIsNeverSent(t *testing.T, h AlertHarness) {
 	}
 }
 
-func newWorker(t *testing.T, store control.Store, opts alerting.Options) *alerting.Worker {
+func newAlertWorker(t *testing.T, store control.Store, opts alerting.Options) *alerting.Worker {
 	t.Helper()
 	worker, err := alerting.NewWorker(store, nil, opts)
 	if err != nil {
@@ -515,4 +515,44 @@ func (r *claimRecorder) ClaimAlertDeliveries(ctx context.Context, workerID strin
 	claimed, err := r.Store.ClaimAlertDeliveries(ctx, workerID, limit, leaseTTL)
 	r.claims = append(r.claims, recordedClaim{token: workerID, leaseTTL: leaseTTL, claimed: claimed})
 	return claimed, err
+}
+
+// Beginning a send checks that the delivery may still be sent rather than
+// trusting that whatever made it unsendable also cancelled it: each case
+// changes the database directly, so the refusal cannot depend on the writers
+// that normally cancel. A rule whose application is gone is
+// TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent.
+func TestPostgresDispatchRefusesAnUnsendableClaimLeftQueued(t *testing.T) {
+	for name, unsendable := range map[string]func(rule control.AlertRule, f postgresAlertFixture) (string, string){
+		"the rule's activation ended": func(rule control.AlertRule, _ postgresAlertFixture) (string, string) {
+			return `UPDATE alert_rules SET activation = activation + 1 WHERE id = $1`, rule.ID
+		},
+		"the delivery's application is gone": func(_ control.AlertRule, f postgresAlertFixture) (string, string) {
+			return `UPDATE applications SET deleted_at = now() WHERE id = $1`, f.app.ID
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, admin := openScratchStore(t)
+			ctx := t.Context()
+			f := newPostgresAlertFixture(t, store, admin)
+			// A rule of every application, so only the delivery's own
+			// application decides the second case.
+			rule, err := store.CreateAlertRule(admin.In(ctx), control.AlertRule{Name: "Everywhere", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.ingest()
+			claimed := claimOne(t, store, "worker-a")
+			statement, id := unsendable(rule, f)
+			if _, err := store.db.ExecContext(ctx, statement, id); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.BeginAlertDispatch(ctx, "worker-a", claimed, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
+				t.Fatalf("the send must be refused, got %v", err)
+			}
+			if got := queryLines(t, store.db, `SELECT status, claimed_by IS NULL FROM alert_deliveries WHERE id = $1`, claimed); !slices.Equal(got, []string{"cancelled true"}) {
+				t.Fatalf("the refused delivery is cancelled and unclaimed: %q", got)
+			}
+		})
+	}
 }
