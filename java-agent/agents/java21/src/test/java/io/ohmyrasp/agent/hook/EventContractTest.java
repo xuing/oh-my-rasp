@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.contract.ContractFiles;
-import io.ohmyrasp.agent.file.ModuleCache;
+import io.ohmyrasp.agent.detect.HostFileMutationDetector;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
@@ -54,9 +54,8 @@ final class EventContractTest {
     OhMyRaspHooks.reportTo(logger(log));
     String member = "org/example/extension/html/Report.class";
     String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
-    HookEmission.emit(java.util.Optional.of(Detection.log("writeFile", "writeFile_script", 90,
-        ModuleCache.MESSAGE, RequestContext.empty(), Map.of("decision_basis", "deployment_artifact",
-            "path", path, "member", member))));
+    Detection write = HostFileMutationDetector.detectFileWrite(path, RequestContext.empty()).orElseThrow();
+    HookEmission.emit(java.util.Optional.of(FileHooks.moduleWrite(write, path, member, true)));
     ContractFiles.assertGolden("events/primary/observation-module-cache.json", only(log));
   }
 
@@ -66,14 +65,23 @@ final class EventContractTest {
     String member = "org/example/extension/html/Report.class";
     String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
     OhMyRaspHooks.reportTo(logger(log));
-    HookEmission.emit(java.util.Optional.of(Detection.log("writeFile", "writeFile_script", 90,
-        ModuleCache.LOCAL_MESSAGE, RequestContext.empty(), Map.of("decision_basis", "deployment_artifact",
-            "path", path, "member", member, "file_operation", ModuleCache.LOCAL_OPERATION))));
+    Detection write = HostFileMutationDetector.detectFileWrite(path, RequestContext.empty()).orElseThrow();
+    HookEmission.emit(java.util.Optional.of(FileHooks.moduleWrite(write, path, member, false)));
     String line = only(log);
+    assertTrue(line.contains("\"path\":\"" + path + "\""), line);
+    assertTrue(line.contains("\"member\":\"" + member + "\""), line);
     assertTrue(line.contains("\"kind\":\"detection\""), line);
     assertTrue(line.contains("\"action\":\"log\""), line);
     assertTrue(line.contains("\"file_operation\":\"JarFile.getInputStream\""), line);
     assertTrue(line.contains("\"evidence_scope\":\"background\""), line);
+  }
+
+  @Test
+  void aDifferentCaseCannotIdentifyAnArchiveMember() {
+    String path = "/tmp/module-check/.example-lib-cache/reports/org/example/html/report.class";
+    Detection write = HostFileMutationDetector.detectFileWrite(path, RequestContext.empty()).orElseThrow();
+    org.junit.jupiter.api.Assertions.assertSame(write,
+        FileHooks.moduleWrite(write, path, "org/example/html/Report.class", true));
   }
 
   @Test

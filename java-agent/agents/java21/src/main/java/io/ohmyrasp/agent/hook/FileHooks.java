@@ -210,6 +210,17 @@ final class FileHooks {
     beforeFileWrite(path, stackClassNames, operand, false);
   }
 
+  static Detection moduleWrite(Detection event, String path, String member, boolean readOnlyStartup) {
+    // The detector normalizes paths for matching. The receiver verifies the exact, case-sensitive JAR entry.
+    if (!path.endsWith("/" + member)) return event;
+    var details = new LinkedHashMap<>(event.details());
+    details.put("path", path);
+    details.put("member", member);
+    if (!readOnlyStartup) details.put("file_operation", ModuleCache.LOCAL_OPERATION);
+    return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
+        readOnlyStartup ? ModuleCache.MESSAGE : ModuleCache.LOCAL_MESSAGE, event.request(), Map.copyOf(details));
+  }
+
   private static void beforeFileWrite(String path, List<String> stackClassNames, Object operand, boolean pathCopy) {
     ModuleCache cache = ModuleCache.take();
     if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
@@ -236,13 +247,7 @@ final class FileHooks {
           } else if (cache != null) {
             var origin = cache.origin(path);
             if (origin != null) {
-              var event = writeFinding.get();
-              var details = new LinkedHashMap<>(event.details());
-              details.put("member", origin.member);
-              if (!origin.readOnlyStartup) details.put("file_operation", ModuleCache.LOCAL_OPERATION);
-              writeFinding = Optional.of(new Detection(event.timestamp(), event.hook(), event.algorithm(),
-                  event.action(), event.confidence(), origin.readOnlyStartup ? ModuleCache.MESSAGE : ModuleCache.LOCAL_MESSAGE,
-                  request, Map.copyOf(details)));
+              writeFinding = Optional.of(moduleWrite(writeFinding.get(), path, origin.member, origin.readOnlyStartup));
             }
           }
         }

@@ -68,6 +68,24 @@ BASES = {
 }
 
 
+def primary_artifact(event, data):
+    """Recognize a background write attempt only. A JAR entry does not establish trusted content."""
+    path = data.get("path")
+    if (event.get("kind") != "detection" or "event" in event
+            or event.get("evidence_scope") != "background" or event.get("confidence") != 90
+            or event.get("request") != dict(method="", uri="", query="", parameters={}, headers={})
+            or not isinstance(path, str)):
+        return False
+    extra = data.keys() - {"path", "decision_basis"}
+    if not extra or (extra == {"file_operation"} and data["file_operation"] == "Files.copy"):
+        return True
+    member = data.get("member")
+    return (extra == {"member", "file_operation"} and data["file_operation"] == "JarFile.getInputStream"
+            and isinstance(member, str)
+            and re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*(?:/[A-Za-z_$][A-Za-z0-9_$]*)+\.class", member)
+            and path.endswith("/" + member))
+
+
 def operation(event):
     """Recognize only the recorded operation. Nothing here changes policy or marks an alert benign."""
     data = event.get("details")
@@ -94,7 +112,9 @@ def operation(event):
         name = data.get("lookup")
         if isinstance(name, str) and re.fullmatch(r"rmi://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?/jmxrmi", name):
             return "local-jmx"
-    if rule == "file_script_write" and hook == "FileOutputStream.open" and basis == "deployment_artifact":
+    if basis == "deployment_artifact" and (
+            (rule == "file_script_write" and hook == "FileOutputStream.open")
+            or (event["algorithm"] == "writeFile_script" and hook == "writeFile" and primary_artifact(event, data))):
         path = data.get("path")
         if isinstance(path, str):
             for extension in ("class", "war", "jar"):
@@ -151,7 +171,7 @@ def summarize(path, digest, rows, aliases):
             basis = event["details"].get("decision_basis")
             spec = BASES.get(basis) if isinstance(basis, str) else None
             if (spec and key[0] == spec.rule and kind in spec.operations
-                    and re.match(r"^java(?:8|11|17)_", row["rule"])):
+                    and (re.match(r"^java(?:8|11|17)_", row["rule"]) or row["rule"] == "writeFile_script")):
                 bases[key][basis] += 1
             if row["status"] == "one-output-location":
                 location, = row["locations"]

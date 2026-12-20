@@ -61,6 +61,39 @@ class ContextTest(unittest.TestCase):
                             ("test.zip", "deployment_artifact"), ("war", "deployment_artifact")):
             self.assertIsNone(alert_context.operation(dict(row, details=dict(path=name, decision_basis=basis))))
 
+    def test_primary_artifact_is_a_logged_attempt_with_no_inferred_origin(self):
+        member = "org/PRIVATE/html/Report.class"
+        details = dict(path="/cache/" + member, decision_basis="deployment_artifact",
+                       member=member, file_operation="JarFile.getInputStream")
+        event = dict(kind="detection", action="log", algorithm="writeFile_script", hook="writeFile",
+                     evidence_scope="background", confidence=90, details=details,
+                     request=dict(method="", uri="", query="", parameters={}, headers={}))
+        self.assertEqual(alert_context.operation(event), "class-file")
+        for extension in ("class", "jar", "war"):
+            for extra in ({}, dict(file_operation="Files.copy")):
+                plain = dict(path="Example." + extension, decision_basis="deployment_artifact", **extra)
+                self.assertEqual(alert_context.operation(dict(event, details=plain)), extension + "-file")
+
+        raw = json.dumps(event).encode()
+        row = dict(event_line=1, rule="writeFile_script", action="log", status="no-output-match")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "events.jsonl"
+            path.write_bytes(raw)
+            group, = alert_context.summarize(path, hashlib.sha256(raw).hexdigest(), [row],
+                                             {"writeFile_script": "writeFile_script"})
+        self.assertEqual(group, dict(rule="writeFile_script", operation="class-file", count=1,
+                                     located=0, suites=0, tests=0, bases={"deployment_artifact": 1}))
+        self.assertNotIn("PRIVATE", json.dumps(group))
+
+        for change in (dict(kind="observation"), dict(action="observe"), dict(action="block"), dict(confidence=1),
+                       dict(evidence_scope="request"), dict(evidence_scope=None), dict(hook="FileOutputStream.open"),
+                       dict(request=dict(event["request"], method="GET")), dict(algorithm="java17_writeFile_script")):
+            self.assertIsNone(alert_context.operation(dict(event, **change)))
+        for change in (dict(member=member.lower()), dict(path=details["path"].lower()), dict(member=None),
+                       dict(file_operation="Files.copy"), dict(file_operation="other"), dict(unknown=True),
+                       dict(decision_basis="module_cache_class")):
+            self.assertIsNone(alert_context.operation(dict(event, details=dict(details, **change))))
+
     def test_http_operation_is_known_without_claiming_a_request_or_test_owner(self):
         examples = [
             ("java8_request_default_credential", "HttpServlet.service",
