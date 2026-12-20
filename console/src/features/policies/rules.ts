@@ -29,27 +29,25 @@ export type DraftRule = { key: string; rule: RuleInput };
 const isDeclarative = (rule: RuleInput | Rule) => rule.type === "declarative" || (rule.when?.length ?? 0) > 0;
 
 /**
- * The canonical form of a rule: blank optional members dropped and the type spelled out, so a rule read back from
- * the server and the same rule after an edit that changed nothing compare equal.
+ * A rule's representation, not its text: empty optional members dropped, the type spelled out and members in one
+ * order, so a rule read back from the server and the same rule after an edit that changed nothing compare equal. What
+ * was written is kept as written; the server refuses what a rule may not hold, and rewrites nothing either.
  */
 export function normalizeRule(rule: RuleInput | Rule): RuleInput {
   const out: RuleInput = {
-    name: rule.name.trim(),
-    hook: rule.hook.trim(),
-    expression: rule.expression.trim(),
+    name: rule.name,
+    hook: rule.hook,
+    expression: rule.expression,
     type: isDeclarative(rule) ? "declarative" : "builtin",
   };
   if (rule.id) out.id = rule.id;
-  const algorithm = rule.algorithm?.trim();
-  if (algorithm) out.algorithm = algorithm;
+  if (rule.algorithm) out.algorithm = rule.algorithm;
   const action = ruleActions.find((candidate) => candidate === rule.action);
   if (action) out.action = action;
   if (rule.severity) out.severity = rule.severity;
-  const description = rule.description?.trim();
-  if (description) out.description = description;
-  const tags = rule.tags?.map((tag) => tag.trim()).filter(Boolean);
-  if (tags?.length) out.tags = tags;
-  if (rule.when?.length) out.when = rule.when.map(({ field, op, value }) => ({ field: field.trim(), op, value }));
+  if (rule.description) out.description = rule.description;
+  if (rule.tags?.length) out.tags = [...rule.tags];
+  if (rule.when?.length) out.when = rule.when.map(({ field, op, value }) => ({ field, op, value }));
   if (rule.outside_request !== undefined) out.outside_request = rule.outside_request;
   return out;
 }

@@ -108,6 +108,11 @@ func ValidateRule(rule Rule, at string) []FieldError {
 	if rule.Severity != "" && !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
 		add("severity", FieldInvalidFormat, "must be critical, high, medium, low or info")
 	}
+	for j, tag := range rule.Tags {
+		if strings.TrimSpace(tag) == "" {
+			add(fmt.Sprintf("tags/%d", j), FieldRequired, "is empty")
+		}
+	}
 	if len(rule.When) > declarative.MaxPredicates {
 		add("when", FieldTooLong, fmt.Sprintf("must hold at most %d predicates", declarative.MaxPredicates))
 	} else if _, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When); err != nil {
@@ -144,31 +149,20 @@ func CloneRules(rules []Rule) []Rule {
 	return cloned
 }
 
-// NormalizeRules returns rules as a version stores them: surrounding
-// whitespace trimmed and empty lists made canonical. Ids are kept as given;
+// NormalizeRules returns rules as a version stores them: empty lists made
+// canonical, text kept as written (whitespace in an expression changes what
+// it matches, so nothing is trimmed anywhere). Ids are kept as given;
 // MintRuleIDs then derives the blank ones from the content, before the digest
 // a version is found by, so the same rules submitted again find it.
 func NormalizeRules(rules []Rule) []Rule {
 	normalized := make([]Rule, len(rules))
 	for i, rule := range rules {
 		rule = rule.Clone()
-		rule.ID = strings.TrimSpace(rule.ID)
-		rule.Type = strings.TrimSpace(rule.Type)
-		rule.Name = strings.TrimSpace(rule.Name)
-		rule.Hook = strings.TrimSpace(rule.Hook)
-		rule.Algorithm = strings.TrimSpace(rule.Algorithm)
-		rule.Action = strings.TrimSpace(rule.Action)
-		rule.Severity = strings.TrimSpace(rule.Severity)
-		rule.Expression = strings.TrimSpace(rule.Expression)
-		rule.Description = strings.TrimSpace(rule.Description)
 		if rule.Tags == nil {
 			rule.Tags = []string{}
 		}
 		if len(rule.When) == 0 {
 			rule.When = nil
-		}
-		for j := range rule.When {
-			rule.When[j].Field, rule.When[j].Op = strings.TrimSpace(rule.When[j].Field), strings.TrimSpace(rule.When[j].Op)
 		}
 		normalized[i] = rule
 	}

@@ -100,14 +100,14 @@ function fromForm(form: RuleForm, id: string | undefined): RuleInput {
   const declarative = form.type === "declarative";
   return {
     ...(id ? { id } : {}),
-    name: form.name.trim(),
+    name: form.name,
     hook: form.hook,
     type: form.type,
-    expression: form.expression.trim(),
+    expression: form.expression,
     action: form.action,
     ...(form.algorithm ? { algorithm: form.algorithm } : {}),
     ...(form.severity !== hookDefault ? { severity: form.severity } : {}),
-    ...(form.description.trim() ? { description: form.description.trim() } : {}),
+    ...(form.description ? { description: form.description } : {}),
     ...(declarative && form.when.length
       ? {
           when: form.when.map((predicate) => ({

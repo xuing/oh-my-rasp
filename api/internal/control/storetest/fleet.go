@@ -198,9 +198,7 @@ func PolicyVersionsAreImmutableAndShared(t *testing.T, store control.Store, acto
 		t.Fatalf("version 1: %#v, %v", first, err)
 	}
 
-	spaced := logRule("first")
-	spaced.Name, spaced.Expression = " first ", " message contains first "
-	for label, rules := range map[string][]control.Rule{"same rules": {spaced}, "stored rules with their ids": first.Rules} {
+	for label, rules := range map[string][]control.Rule{"same rules": {logRule("first")}, "stored rules with their ids": first.Rules} {
 		again, created, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, rules, "again")
 		if err != nil || created || again.Version != 1 {
 			t.Fatalf("%s: expected version 1 again, got %d created=%v, %v", label, again.Version, created, err)

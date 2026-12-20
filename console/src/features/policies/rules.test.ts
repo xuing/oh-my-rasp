@@ -23,10 +23,10 @@ test("a rule read from the server round-trips through the editor unchanged", () 
   assert.equal(hasChanges(diff), false);
 });
 
-test("blank optional members and whitespace do not count as a change", () => {
+test("an empty optional member is the same as none, and whitespace is part of what was written", () => {
   const base = [rule()];
-  const edited = { ...normalizeRule(rule()), name: "  SQL injection ", description: "  ", tags: [" "], algorithm: "sql_injection " };
-  assert.equal(hasChanges(diffRules(base, [edited])), false);
+  assert.equal(hasChanges(diffRules(base, [{ ...normalizeRule(rule()), description: "", tags: [] }])), false);
+  assert.equal(hasChanges(diffRules(base, [{ ...normalizeRule(rule()), name: `${rule().name} ` }])), true);
 });
 
 test("an implicit builtin type equals an explicit one, and predicates make a rule declarative", () => {
@@ -108,5 +108,5 @@ test("JSON that would mean something else than it says is refused where it says 
 test("JSON that says exactly a rule reads as that rule", () => {
   const parsed = typed([{ name: " SQL ", hook: "sql", expression: "x", type: "declarative", when: [{ field: "arg", op: "contains", value: "x" }] }]);
   assert.ok("rules" in parsed);
-  assert.deepEqual(parsed.rules, [{ name: "SQL", hook: "sql", expression: "x", type: "declarative", when: [{ field: "arg", op: "contains", value: "x" }] }]);
+  assert.deepEqual(parsed.rules, [{ name: " SQL ", hook: "sql", expression: "x", type: "declarative", when: [{ field: "arg", op: "contains", value: "x" }] }]);
 });
