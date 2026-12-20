@@ -256,9 +256,9 @@ func (s *Store) namePolicies(ctx context.Context, scope tenancy.Scope, items []c
 	}
 	statement := `SELECT id, name FROM policies WHERE organization_id = $1 AND id = ANY($2::text[])`
 	args := []any{s.organizationID, ids}
-	if scope != nil {
+	if !scope.IsAll() {
 		statement += ` AND (application_id IS NULL OR application_id = ANY($3::text[]))`
-		args = append(args, []string(scope))
+		args = append(args, scope.IDs())
 	}
 	rows, err := s.db.QueryContext(ctx, statement, args...)
 	if err != nil {

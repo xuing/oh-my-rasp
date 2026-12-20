@@ -37,6 +37,7 @@ type Store struct {
 	bootstrapAppSecret  string
 	sessionTTL          time.Duration
 	agentOfflineTTL     time.Duration
+	lockWait            time.Duration
 	analytics           EventAnalytics
 	sessionCache        SessionCache
 	checkPassword       control.PasswordCheck
@@ -94,6 +95,13 @@ func (s *Store) WithAgentOfflineTTL(ttl time.Duration) *Store {
 	if ttl > 0 {
 		s.agentOfflineTTL = ttl
 	}
+	return s
+}
+
+// WithLockWait bounds how long a write waits for its turn before it answers
+// "unavailable" (defaultLockWait when not set).
+func (s *Store) WithLockWait(wait time.Duration) *Store {
+	s.lockWait = wait
 	return s
 }
 

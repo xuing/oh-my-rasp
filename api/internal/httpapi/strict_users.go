@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"slices"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
@@ -153,8 +152,8 @@ func openAPISession(session control.Session) generated.Session {
 // and users without an application list see every application.
 func openAPIUser(user control.User) generated.User {
 	access := generated.UserAccess{Mode: generated.All, ApplicationIds: []string{}}
-	if user.AllowedApplicationIDs != nil && !slices.Contains(user.Roles, control.RoleAdmin) {
-		access = generated.UserAccess{Mode: generated.Selected, ApplicationIds: append([]string{}, user.AllowedApplicationIDs...)}
+	if scope := user.EntitlementScope(); !scope.IsAll() {
+		access = generated.UserAccess{Mode: generated.Selected, ApplicationIds: append([]string{}, scope.IDs()...)}
 	}
 	return generated.User{
 		Id:          user.ID,

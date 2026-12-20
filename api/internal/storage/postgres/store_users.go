@@ -146,10 +146,10 @@ func (s *Store) UpdateUser(ctx context.Context, actor control.Actor, userID stri
 	}
 	// Access is rewritten when the patch names it, and for every administrator,
 	// who always sees every application whatever was stored before.
-	if patch.Access != nil || updated.AllowedApplicationIDs == nil && current.AllowedApplicationIDs != nil {
+	if patch.Access != nil || updated.Applications.IsAll() && !current.Applications.IsAll() {
 		access := control.UserAccess{Mode: control.AccessAll}
-		if updated.AllowedApplicationIDs != nil {
-			access = control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: updated.AllowedApplicationIDs}
+		if !updated.Applications.IsAll() {
+			access = control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: updated.Applications.IDs()}
 		}
 		if err := entitlements.Replace(ctx, tx, s.organizationID, userID, access); err != nil {
 			return control.User{}, err

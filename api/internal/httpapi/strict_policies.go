@@ -235,7 +235,7 @@ func (s *strictServer) CreatePolicyAssignment(ctx context.Context, request gener
 	caller := userFromContext(ctx)
 	row, err := s.server.store.ChangePolicyAssignment(ctx, caller.ID, draft, int64(body.ExpectedRevision))
 	switch {
-	case errors.Is(err, control.ErrAssignmentNotInScope) && entitlementScope(ctx) != nil:
+	case errors.Is(err, control.ErrAssignmentNotInScope) && !entitlementScope(ctx).IsAll():
 		// authorize records the refusal of an app-scoped caller.
 		return nil, control.ErrForbidden
 	case errors.Is(err, control.ErrAssignmentNotInScope):

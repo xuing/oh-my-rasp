@@ -57,8 +57,8 @@ func (s *Store) ListPolicies(ctx context.Context, query control.PolicyQuery) ([]
 	defer rollback(tx)
 	args := sqlArgs{s.organizationID, query.Archived}
 	visible, assignments := "", ""
-	if query.Scope != nil {
-		scope := args.add([]string(query.Scope))
+	if !query.Scope.IsAll() {
+		scope := args.add(query.Scope.IDs())
 		visible = ` AND (p.application_id IS NULL OR p.application_id = ANY(` + scope + `::text[]))`
 		assignments = ` AND (pa.application_id IS NULL OR pa.application_id = ANY(` + scope + `::text[]))`
 	}
@@ -571,8 +571,8 @@ func (s *Store) ListPolicyAssignments(ctx context.Context, query control.Assignm
 		return control.AssignmentList{}, err
 	}
 	clause, args := ` AND pa.superseded_at IS NULL`, sqlArgs{s.organizationID}
-	if query.Scope != nil {
-		clause += ` AND (pa.scope_kind = 'organization' OR pa.application_id = ANY(` + args.add([]string(query.Scope)) + `::text[]))`
+	if !query.Scope.IsAll() {
+		clause += ` AND (pa.scope_kind = 'organization' OR pa.application_id = ANY(` + args.add(query.Scope.IDs()) + `::text[]))`
 	}
 	if query.ApplicationID != "" {
 		clause += ` AND (pa.scope_kind = 'organization' OR pa.application_id = ` + args.add(query.ApplicationID) + `)`

@@ -19,25 +19,25 @@ const (
 )
 
 type User struct {
-	AllowedApplicationIDs tenancy.Scope `json:"allowed_application_ids,omitempty"`
-	ID                    string        `json:"id"`
-	Email                 string        `json:"email"`
-	Name                  string        `json:"name"`
-	PasswordHash          string        `json:"-"`
-	Roles                 []Role        `json:"roles"`
-	CreatedAt             time.Time     `json:"created_at"`
-	UpdatedAt             time.Time     `json:"updated_at"`
-	DisabledAt            *time.Time    `json:"disabled_at,omitempty"`
-	LastLoginAt           *time.Time    `json:"last_login_at,omitempty"`
+	Applications tenancy.Scope `json:"applications"`
+	ID           string        `json:"id"`
+	Email        string        `json:"email"`
+	Name         string        `json:"name"`
+	PasswordHash string        `json:"-"`
+	Roles        []Role        `json:"roles"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+	DisabledAt   *time.Time    `json:"disabled_at,omitempty"`
+	LastLoginAt  *time.Time    `json:"last_login_at,omitempty"`
 }
 
-// EntitlementScope is the set of applications the user may see; nil is every
-// application. Administrators always see every application.
+// EntitlementScope is the set of applications the user may see.
+// Administrators always see every application.
 func (u User) EntitlementScope() tenancy.Scope {
 	if slices.Contains(u.Roles, RoleAdmin) {
-		return nil
+		return tenancy.All()
 	}
-	return u.AllowedApplicationIDs
+	return u.Applications
 }
 
 // EventManagerRoles are the roles that may move events to the recycle bin,

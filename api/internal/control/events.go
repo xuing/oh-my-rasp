@@ -497,7 +497,7 @@ func JudgeEventBatch(actor User, eventIDs []string, owners map[string]string) er
 	scope := actor.EntitlementScope()
 	for i, id := range eventIDs {
 		owner, ok := owners[id]
-		if scope != nil && (!ok || !scope.Allows(owner)) {
+		if !scope.IsAll() && (!ok || !scope.Allows(owner)) {
 			return ErrForbidden
 		}
 		if !ok {

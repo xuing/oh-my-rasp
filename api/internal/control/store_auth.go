@@ -144,7 +144,6 @@ func normalizeAccountEmail(raw string) (string, []FieldError) {
 // mutate to change the stored account.
 func publicUser(user User) User {
 	user.PasswordHash = ""
-	user.AllowedApplicationIDs = slices.Clone(user.AllowedApplicationIDs)
 	user.Roles = slices.Clone(user.Roles)
 	user.DisabledAt = cloneTime(user.DisabledAt)
 	user.LastLoginAt = cloneTime(user.LastLoginAt)

@@ -184,12 +184,12 @@ func normalizeUserAccess(access UserAccess, administrator bool) (UserAccess, []F
 	return access, nil
 }
 
-// Scope is the application list the API enforces: nil is every application.
+// Scope is the access as the scope the API enforces.
 func (a UserAccess) Scope() tenancy.Scope {
 	if a.Mode != AccessSelected {
-		return nil
+		return tenancy.All()
 	}
-	return append(tenancy.Scope{}, a.ApplicationIDs...)
+	return tenancy.Only(a.ApplicationIDs...)
 }
 
 // UnknownApplications is the field error for application ids that do not name
@@ -251,7 +251,6 @@ func IsActiveAdmin(user User) bool {
 func ApplyUserPatch(current User, patch UserPatch, actorID string, now time.Time) (User, error) {
 	updated := current
 	updated.Roles = slices.Clone(current.Roles)
-	updated.AllowedApplicationIDs = slices.Clone(current.AllowedApplicationIDs)
 	if patch.Name != nil {
 		updated.Name = *patch.Name
 	}
@@ -277,10 +276,10 @@ func ApplyUserPatch(current User, patch UserPatch, actorID string, now time.Time
 		if self && patch.Access.Mode == AccessSelected {
 			return User{}, refusedUserChange("/access", "cannot be restricted on your own account", "You cannot restrict your own account.")
 		}
-		updated.AllowedApplicationIDs = patch.Access.Scope()
+		updated.Applications = patch.Access.Scope()
 	}
 	if slices.Contains(updated.Roles, RoleAdmin) {
-		updated.AllowedApplicationIDs = nil
+		updated.Applications = tenancy.All()
 	}
 	updated.UpdatedAt = now
 	return updated, nil

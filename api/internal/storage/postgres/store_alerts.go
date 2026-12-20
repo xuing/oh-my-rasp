@@ -20,8 +20,8 @@ import (
 func (s *Store) alertRuleReadSQL(scope tenancy.Scope, applicationID string) (string, []any) {
 	args := []any{s.organizationID}
 	deliveryFilter, ruleFilter := "", ""
-	if scope != nil {
-		args = append(args, []string(scope))
+	if !scope.IsAll() {
+		args = append(args, scope.IDs())
 		deliveryFilter = fmt.Sprintf(" AND d.application_id = ANY($%d::text[])", len(args))
 		ruleFilter = fmt.Sprintf(" AND (r.application_id IS NULL OR r.application_id = ANY($%d::text[]))", len(args))
 	}

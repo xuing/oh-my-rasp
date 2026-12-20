@@ -12,7 +12,7 @@ import (
 // The aggregate reads current entitlements with the user/session row. A restricted account
 // stays restricted when its last application disappears.
 const scopeColumn = `CASE WHEN u.scope_restricted THEN COALESCE((SELECT json_agg(sc.application_id ORDER BY sc.application_id)
-    FROM user_application_scopes sc JOIN applications a ON a.id=sc.application_id WHERE sc.user_id=u.id AND a.deleted_at IS NULL), '[]'::json)::text ELSE 'null' END`
+    FROM user_application_scopes sc JOIN applications a ON a.id=sc.application_id WHERE sc.user_id=u.id AND a.deleted_at IS NULL), '[]'::json)::text ELSE '"all"' END`
 const UserColumns = `u.id, u.email, u.name, u.password_hash, to_json(u.roles)::text, u.created_at, u.updated_at, u.disabled_at, u.last_login_at, ` + scopeColumn
 
 // Replace stores the user's access in the caller's user-write transaction:
@@ -96,7 +96,7 @@ func ScanUser(row interface{ Scan(...any) error }) (control.User, error) {
 	if err := json.Unmarshal([]byte(roles), &user.Roles); err != nil {
 		return control.User{}, err
 	}
-	if err := json.Unmarshal([]byte(scope), &user.AllowedApplicationIDs); err != nil {
+	if err := json.Unmarshal([]byte(scope), &user.Applications); err != nil {
 		return control.User{}, err
 	}
 	return user, nil

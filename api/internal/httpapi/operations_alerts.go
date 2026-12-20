@@ -12,7 +12,7 @@ import (
 // application, or access to every application for an organization rule.
 func alertRule[R any](id func(R) string) scopeRule {
 	return typedRule("alert_rule", func(ctx context.Context, a *access, request R) error {
-		if a.scope == nil {
+		if a.scope.IsAll() {
 			return nil
 		}
 		return a.visibleAlertRule(ctx, id(request))
@@ -20,7 +20,7 @@ func alertRule[R any](id func(R) string) scopeRule {
 }
 
 func (a *access) visibleAlertRule(ctx context.Context, alertRuleID string) error {
-	owners, err := a.store.ResourceOwners(ctx, control.ResourceAlertRule, []string{alertRuleID})
+	owners, err := a.owners(ctx, control.ResourceAlertRule, []string{alertRuleID})
 	if err != nil {
 		return err
 	}

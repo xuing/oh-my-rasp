@@ -37,7 +37,7 @@ func (s *Store) GetApplication(ctx context.Context, appID string) (control.Appli
 	if appID == "" {
 		return control.Application{}, control.ErrNotFound
 	}
-	apps, err := s.readApplicationsSnapshot(ctx, nil, appID)
+	apps, err := s.readApplicationsSnapshot(ctx, tenancy.All(), appID)
 	if err != nil {
 		return control.Application{}, err
 	}
@@ -62,7 +62,7 @@ func (s *Store) readApplicationsSnapshot(ctx context.Context, scope tenancy.Scop
 // readApplication reads one application inside the writer's own transaction,
 // which holds its row.
 func (s *Store) readApplication(ctx context.Context, q queryer, appID string) (control.Application, error) {
-	apps, err := s.readApplications(ctx, q, nil, appID)
+	apps, err := s.readApplications(ctx, q, tenancy.All(), appID)
 	if err != nil {
 		return control.Application{}, err
 	}
