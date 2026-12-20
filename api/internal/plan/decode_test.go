@@ -600,6 +600,10 @@ func TestAParameterIsHeldToItsSchemaAsText(t *testing.T) {
 			t.Errorf("%s %q: expected %v, got %v", tc.schema, tc.values, tc.want, fields)
 		}
 	}
+	// The edge reads a parameter from the path, the query and the headers.
+	if _, err := compileParameter(&openapi3.Parameter{Name: "p", In: openapi3.ParameterInCookie, Schema: openapi3.NewStringSchema().NewRef()}, true); err == nil {
+		t.Error("a parameter carried in a cookie compiles")
+	}
 }
 
 // A pointer names each member as RFC 6901 writes it, wherever it is.

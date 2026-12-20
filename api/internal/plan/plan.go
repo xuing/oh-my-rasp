@@ -23,11 +23,19 @@ type Operation struct {
 	Body *Body
 }
 
+// Where a request carries a parameter (Parameter.In). A parameter carried
+// anywhere else does not compile.
+const (
+	InPath   = "path"
+	InQuery  = "query"
+	InHeader = "header"
+)
+
 // Parameter is a path, query or header parameter an operation declares.
 // The generated router binds it; the plan holds its values to its schema.
 type Parameter struct {
 	Name string
-	// In is path, query or header (openapi3.ParameterIn*).
+	// In is InPath, InQuery or InHeader.
 	In       string
 	Required bool
 	// Takes is how many values a request may give it: 1, or the most
@@ -141,10 +149,13 @@ func Compile(doc *openapi3.T, method string, pattern string, body reflect.Type, 
 func compileParameter(parameter *openapi3.Parameter, strict bool) (*Parameter, error) {
 	where := "the parameter " + parameter.Name
 	p := &Parameter{Name: parameter.Name, In: parameter.In, Required: parameter.Required, Takes: 1, TooMany: "must be given once", Pointer: Pointer(parameter.Name)}
+	if p.In != InPath && p.In != InQuery && p.In != InHeader {
+		return nil, fmt.Errorf("%s: a request carries a parameter in its path, its query or a header, not in its %s", where, p.In)
+	}
 	schema := parameter.Schema.Value
 	if schema.Type.Is(openapi3.TypeArray) {
 		exploded := parameter.Explode == nil || *parameter.Explode
-		if parameter.In != openapi3.ParameterInQuery || !exploded || schema.MaxItems == nil || schema.Items == nil {
+		if p.In != InQuery || !exploded || schema.MaxItems == nil || schema.Items == nil {
 			return nil, fmt.Errorf("%s: an array must be a query parameter given as one value for each item, at most maxItems of them", where)
 		}
 		p.array, p.Takes, p.TooMany = true, int(*schema.MaxItems), "must have at most "+count(int(*schema.MaxItems), "item")

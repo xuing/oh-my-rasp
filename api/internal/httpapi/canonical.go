@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
@@ -89,9 +88,9 @@ func (s *Server) canonicalInputs(op *plan.Operation) func(http.Handler) http.Han
 			for _, parameter := range op.Parameters {
 				var values []string
 				switch parameter.In {
-				case openapi3.ParameterInQuery:
+				case plan.InQuery:
 					values = query[parameter.Name]
-				case openapi3.ParameterInHeader:
+				case plan.InHeader:
 					// A declared header is a scalar, given once, as the
 					// binder requires; the caller has authenticated with
 					// its first value.
@@ -99,7 +98,7 @@ func (s *Server) canonicalInputs(op *plan.Operation) func(http.Handler) http.Han
 						report.Add(parameter.Pointer, control.FieldInvalid, parameter.TooMany)
 						continue
 					}
-				case openapi3.ParameterInPath:
+				case plan.InPath:
 					if route != nil {
 						values = []string{route.URLParam(parameter.Name)}
 					}
@@ -161,7 +160,7 @@ func allStorable(values []string) bool {
 func canonicalQuery(r *http.Request, parameters []*plan.Parameter, report *plan.Report) (*http.Request, url.Values) {
 	declared := map[string]*plan.Parameter{}
 	for _, parameter := range parameters {
-		if parameter.In == openapi3.ParameterInQuery {
+		if parameter.In == plan.InQuery {
 			declared[parameter.Name] = parameter
 		}
 	}
