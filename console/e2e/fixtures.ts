@@ -5,7 +5,7 @@ import { en } from "../src/i18n/en";
 import { adminClient, type Client, signOut } from "./api";
 import { statePath } from "./env";
 import { recordCreation } from "./owned";
-import { reportAttack, type Seed } from "./seed";
+import { reportAttack, reportIn, type Seed } from "./seed";
 
 /**
  * A routed answer, checked against the operation's generated response schema before it is served: a fixture the console
@@ -42,7 +42,12 @@ export const test = base.extend<{ seed: Seed; attack: { message: string }; guard
     },
     { scope: "worker" },
   ],
-  seed: async ({}, use) => use(JSON.parse(readFileSync(statePath("seed.json"), "utf8")) as Seed),
+  /** The seeded application and its instance, which reports in as each test starts, as a running agent would. */
+  seed: async ({}, use) => {
+    const seed = JSON.parse(readFileSync(statePath("seed.json"), "utf8")) as Seed;
+    await reportIn(seed);
+    await use(seed);
+  },
   /** An attack only this test sees, for a test that moves, restores or otherwise changes one. */
   attack: async ({ seed }, use, testInfo) => use(await reportAttack(seed, `${seed.tag} attack ${testInfo.testId}`)),
   guard: [

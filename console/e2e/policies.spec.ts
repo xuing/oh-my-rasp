@@ -80,9 +80,10 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await expect(viewing).toBeVisible();
   await page.reload();
   await expect(viewing).toBeVisible();
-  await expect(page.getByRole("searchbox", { name: t.policies.filterRules })).toHaveValue(rule);
   await page.keyboard.press("Escape");
   await expect(viewing).toBeHidden();
+  // The open rule was modal; behind it, the filter came back with the page.
+  await expect(page.getByRole("searchbox", { name: t.policies.filterRules })).toHaveValue(rule);
   await expect(page).not.toHaveURL(/[?&]rule=/);
 });
 

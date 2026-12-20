@@ -183,6 +183,7 @@ test("leaving while a new secret is on its way or on screen asks first, and stay
   held?.();
   const { secret } = (await (await answer).json()) as { secret: string };
   const rotated = page.getByRole("dialog", { name: t.appSettings.rotatedTitle });
+  await expect(rotated).toBeVisible();
   await page.goBack();
   await expect(asked).toBeVisible();
   await asked.getByRole("button", { name: t.common.cancel }).click();
