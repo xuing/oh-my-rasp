@@ -375,16 +375,16 @@ func shouldRateLimit(path string) bool {
 }
 
 // authorizeMetrics gates /metrics. With a configured token only that token
-// scrapes, organization-wide. Without one, a session token scrapes the
-// caller's applications, and an anonymous scrape is allowed only while no
-// operator is restricted to some applications.
+// scrapes, installation-wide. Without one, a session token scrapes the
+// caller's applications, and an anonymous scrape is allowed, installation-wide,
+// only while no operator is restricted to some applications.
 func (s *Server) authorizeMetrics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		token := bearerToken(r)
 		switch {
 		case s.metricsToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.metricsToken)) == 1:
-			// The configured scraper is organization-wide.
+			ctx = tenancy.WithScope(ctx, tenancy.All())
 		case s.metricsToken != "":
 			s.refuseMetrics(w)
 			return
@@ -405,6 +405,7 @@ func (s *Server) authorizeMetrics(next http.Handler) http.Handler {
 				s.refuseMetrics(w)
 				return
 			}
+			ctx = tenancy.WithScope(ctx, tenancy.All())
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
