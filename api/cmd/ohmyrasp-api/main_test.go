@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	pgstore "github.com/ohmyrasp/control-plane/internal/storage/postgres"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 func TestBuildStoreRequiresExplicitMemoryModeWithoutPostgresDSN(t *testing.T) {
@@ -95,10 +95,7 @@ func TestBuildStoreRefusesABootstrapEmailNoAccountCanHold(t *testing.T) {
 // integration database, dropped when the test ends.
 func scratchPostgresDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
+	dsn := testenv.Require(t, testenv.PostgresDSN)
 	owner, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open postgres: %v", err)

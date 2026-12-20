@@ -15,6 +15,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 // scratchConn returns a connection whose search_path is a fresh schema of the
@@ -22,10 +23,7 @@ import (
 // public.
 func scratchConn(t *testing.T) *sql.Conn {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
+	dsn := testenv.Require(t, testenv.PostgresDSN)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open postgres: %v", err)

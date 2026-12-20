@@ -15,6 +15,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	chstore "github.com/ohmyrasp/control-plane/internal/storage/clickhouse"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 // The runbook's rebuild of the event projection is two SQL files; these tests
@@ -28,10 +29,7 @@ var eventProjectionTables = []string{"security_events", "hook_events", "performa
 // other packages share in the database the DSN names.
 func openRebuildClickHouse(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
-	}
+	dsn := testenv.Require(t, testenv.ClickHouseDSN)
 	parsed, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatalf("parse clickhouse dsn: %v", err)

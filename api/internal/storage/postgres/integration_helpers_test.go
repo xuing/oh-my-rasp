@@ -1,17 +1,14 @@
 package postgres
 
 import (
-	"context"
 	"database/sql"
-	"fmt"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 const integrationAdminPassword = "postgres-test-admin-password"
@@ -26,10 +23,7 @@ var connectionStrings sync.Map // *sql.DB -> string
 // database persists across runs, so tests must use fresh names.
 func openSeededStore(t *testing.T) (*Store, string) {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
+	dsn := testenv.Require(t, testenv.PostgresDSN)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open postgres: %v", err)
@@ -64,36 +58,8 @@ func openScratchDB(t *testing.T) *sql.DB {
 // when migrate is set, and returns the DSN that reaches it.
 func openScratchSchema(t *testing.T, migrate bool) (*sql.DB, string) {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
-	owner, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open postgres: %v", err)
-	}
-	if err := pgtest.EnsureCitext(t.Context(), owner, migrations.PostgresMigrationLockID); err != nil {
-		t.Fatalf("install citext: %v", err)
-	}
-	schema := fmt.Sprintf("scratch_%d", time.Now().UnixNano())
-	if _, err := owner.ExecContext(t.Context(), `CREATE SCHEMA `+schema); err != nil {
-		t.Fatalf("create schema: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = owner.ExecContext(context.Background(), `DROP SCHEMA `+schema+` CASCADE`)
-		_ = owner.Close()
-	})
-	separator := "?"
-	if strings.Contains(dsn, "?") {
-		separator = "&"
-	}
-	scratchDSN := dsn + separator + "search_path=" + schema + ",public"
-	db, err := sql.Open("pgx", scratchDSN)
-	if err != nil {
-		t.Fatalf("open scratch schema: %v", err)
-	}
+	db, scratchDSN := pgtest.Schema(t, migrations.PostgresMigrationLockID)
 	connectionStrings.Store(db, scratchDSN)
-	t.Cleanup(func() { _ = db.Close() })
 	if migrate {
 		if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
 			t.Fatalf("apply migrations: %v", err)

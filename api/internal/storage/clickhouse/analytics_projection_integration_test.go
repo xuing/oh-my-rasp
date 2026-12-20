@@ -16,14 +16,12 @@ import (
 	clickhousego "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 func openAnalyticsDB(t *testing.T) (context.Context, *sql.DB) {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
-	}
+	dsn := testenv.Require(t, testenv.ClickHouseDSN)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 	db, err := sql.Open("clickhouse", dsn)

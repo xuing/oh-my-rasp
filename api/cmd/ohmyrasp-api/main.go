@@ -226,7 +226,8 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		cleanup()
 		return nil, nil, func() {}, err
 	}
-	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
+	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)).
+		WithBootstrapApplicationSecret(os.Getenv("OHMYRASP_BOOTSTRAP_APP_SECRET"))
 	if valkeyCache != nil {
 		store.WithSessionCache(valkeyCache)
 		logger.Info("postgres store valkey session cache enabled")

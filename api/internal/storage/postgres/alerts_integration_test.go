@@ -18,6 +18,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 // Rules saved before conditions and targets were validated come back as
@@ -775,10 +776,7 @@ func queryLines(t *testing.T, db *sql.DB, query string, args ...any) []string {
 // migration run yet, dropped when the test ends.
 func emptyScratchDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
+	dsn := testenv.Require(t, testenv.PostgresDSN)
 	owner, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)

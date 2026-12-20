@@ -15,6 +15,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
@@ -383,10 +384,7 @@ func TestClickHouseRuleOverheadRowsAreOrderedCompletely(t *testing.T) {
 // when the test ends.
 func openScratchDatabase(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
-	}
+	dsn := testenv.Require(t, testenv.ClickHouseDSN)
 	options, err := clickhouse.ParseDSN(dsn)
 	if err != nil {
 		t.Fatalf("parse the test DSN: %v", err)

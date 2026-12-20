@@ -34,6 +34,7 @@ type Store struct {
 	bootstrapAdminEmail string
 	bootstrapAdminPass  string
 	bootstrapAdminName  string
+	bootstrapAppSecret  string
 	sessionTTL          time.Duration
 	agentOfflineTTL     time.Duration
 	analytics           EventAnalytics
@@ -133,6 +134,14 @@ func (s *Store) WithBootstrapAdmin(email string, password string, name string) (
 	return s, nil
 }
 
+// WithBootstrapApplicationSecret sets the agent secret EnsureSeedData gives the
+// seed application of an empty database; without one it generates a secret
+// nobody has seen, and an operator rotates it to connect the first agent.
+func (s *Store) WithBootstrapApplicationSecret(secret string) *Store {
+	s.bootstrapAppSecret = secret
+	return s
+}
+
 // EnsureSeedData creates the bootstrap organization, admin, default
 // application and environment the first time the database is initialized, and
 // Initialization is recorded in installation_state, so a bootstrap record deleted later is not
@@ -190,9 +199,11 @@ func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 	`, defaultAdminID, s.organizationID, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash)); err != nil {
 		return err
 	}
-	defaultAppSecret, err := generatedBootstrapSecret()
-	if err != nil {
-		return err
+	defaultAppSecret := s.bootstrapAppSecret
+	if defaultAppSecret == "" {
+		if defaultAppSecret, err = generatedBootstrapSecret(); err != nil {
+			return err
+		}
 	}
 	defaultAppPreview, _ := control.SecretPreview(defaultAppSecret)
 	if _, err := tx.ExecContext(ctx, `

@@ -8,13 +8,11 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 func TestCacheIntegrationValkeyWorkflow(t *testing.T) {
-	addr := os.Getenv("OHMYRASP_VALKEY_TEST_ADDR")
-	if addr == "" {
-		t.Skip("set OHMYRASP_VALKEY_TEST_ADDR to run valkey integration tests")
-	}
+	addr := testenv.Require(t, testenv.ValkeyAddr)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
