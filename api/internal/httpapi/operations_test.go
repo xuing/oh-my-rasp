@@ -533,18 +533,16 @@ func (f scopeFixture) deniedWrites(t *testing.T, operation string) int {
 
 // What a scoped caller gets: another application's resource is hidden from
 // a read and refused, audited, to a write. Anything in scope gets the
-// operation's own answer, named per case; notOnThisBranch is the answer of
-// operations whose handlers belong to slices not merged here.
+// operation's own answer, named per case.
 const (
-	hiddenRead      = http.StatusNotFound
-	refusedWrite    = http.StatusForbidden
-	notOnThisBranch = http.StatusNotImplemented
+	hiddenRead   = http.StatusNotFound
+	refusedWrite = http.StatusForbidden
 )
 
 // Each resolver kind hides another application's resource from a read with
 // 404 and refuses a write with 403 and an access.denied audit entry. In
 // scope, the request passes authorization and reaches the operation, which
-// gives its own answer, or 501 while its slice has not landed.
+// gives its own answer.
 func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 	f := newScopeFixture(t)
 	for _, tc := range []struct {
