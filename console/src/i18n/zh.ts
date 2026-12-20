@@ -941,8 +941,6 @@ export const zh: Catalog = {
     willInherit: "保存后改为继承",
     unsaved: "有未保存的修改",
     saved: "防护设置已保存",
-    stale: "你编辑期间有人修改了这些设置。重新加载以查看最新内容，你的修改将被丢弃。",
-    reload: "重新加载",
   },
   notFound: {
     title: "页面不存在",

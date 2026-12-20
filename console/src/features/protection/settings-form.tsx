@@ -1,9 +1,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { type ReactNode, useEffect, useEffectEvent, useId, useMemo, useState } from "react";
-import { type Control, Controller, get, useController, useForm, useFormState, useWatch } from "react-hook-form";
+import { type ReactNode, useId, useMemo } from "react";
+import { type Control, Controller, get, useController, useFormState, useWatch } from "react-hook-form";
 import { toast } from "@/ui/toaster";
 import { z } from "zod";
-import { isStale } from "@/api/errors";
 import { updateApplicationSettings, updateEnvironmentSettings } from "@/api/gen/sdk.gen";
 import type { DecisionModelInput, ScopeSettings, ScopeSettingsPatch, SettingSource } from "@/api/gen/types.gen";
 import { zAllowlistEntry, zDecisionModelInput, zHardeningMode, zOutsideRequestAction } from "@/api/gen/zod.gen";
@@ -21,7 +20,7 @@ import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { Notice } from "@/ui/states";
 import { errorPlacesFor, type Own, type ScopeLevel, type SettingsChange, type SettingsState, toPatch, toState } from "./settings-model";
-import { applyFieldErrors } from "@/lib/form";
+import { applyFieldErrors, useEditForm } from "@/lib/form";
 import { FormError } from "@/ui/form-error";
 
 const maxLines = 128;
@@ -125,38 +124,27 @@ type Scope = {
 
 /**
  * The scope's protection settings as one form with one save. Every field shows where its value comes from; changing
- * it sets it here, and "inherit" stops setting it here. The patch carries the revision the form was loaded at.
+ * it sets it here, and "inherit" stops setting it here. An edit session like every other form's: a change made
+ * elsewhere reaches the fields left alone, and a save is made against the revision the person last saw.
  */
 export function SettingsForm({
   settings,
+  fetchedAt,
   level,
   sourceNames,
   readOnly,
 }: {
   settings: ScopeSettings;
+  fetchedAt: number;
   level: ScopeLevel;
   sourceNames: Record<ScopeLevel, string>;
   readOnly: boolean;
 }) {
   const { t } = useI18n();
   const schema = useMemo(() => schemaFor(t), [t]);
-  const [base, setBase] = useState(settings);
-  const [stale, setStale] = useState(false);
-  const form = useForm<FormValues, unknown, FormOutput>({ resolver: zodResolver(schema), defaultValues: toValues(toState(settings, level)) });
-  const { isDirty } = form.formState;
-  const original = useMemo(() => toValues(toState(base, level)), [base, level]);
-
-  const load = (next: ScopeSettings) => {
-    setBase(next);
-    setStale(false);
-    form.reset(toValues(toState(next, level)));
-  };
-  const onRevision = useEffectEvent((next: ScopeSettings) => {
-    if (next.revision === base.revision) return;
-    if (isDirty) setStale(true);
-    else load(next);
-  });
-  useEffect(() => onRevision(settings), [settings]);
+  const original = toValues(toState(settings, level));
+  const { form, changed, incoming, submit: submitWith, saved, discard } = useEditForm(original, zodResolver(schema), fetchedAt, settings.revision);
+  const dirty = changed.size > 0;
 
   const save = useAction(
     {
@@ -168,26 +156,20 @@ export function SettingsForm({
         return result.data;
       },
       onSuccess: (next) => {
-        load(next);
+        saved(next);
         toast.success(t.protection.saved);
       },
-      onError: (error) => {
-        if (isStale(error)) {
-          setStale(true);
-          return;
-        }
-        applyFieldErrors(form, error, t, errorPlacesFor(form.getValues()));
-      },
+      onError: (error) => applyFieldErrors(form, error, t, errorPlacesFor(form.getValues())),
     },
     "inline",
   );
 
-  const submit = form.handleSubmit((state) => {
-    const patch = toPatch(base, level, state);
-    if (patch) save.run(patch);
-    else form.reset(original);
+  const submit = submitWith((state, _edits, revision) => {
+    const patch = toPatch(settings, level, state);
+    if (patch) save.run({ ...patch, expected_revision: revision });
+    else discard();
   });
-  const guard = useDiscardGuard(isDirty, { busy: save.isPending });
+  const guard = useDiscardGuard(dirty, { busy: save.isPending });
   const scope: Scope = {
     control: form.control,
     original,
@@ -195,27 +177,16 @@ export function SettingsForm({
     inheritLabel: level === "application" ? t.protection.useDefault : t.protection.inherit,
   };
   const sources: Record<OwnField, SettingSource> = {
-    ...base.hardening.sources,
-    allowlist_enabled: base.allowlist.sources.enabled,
-    allowlist_entries: base.allowlist.sources.entries,
+    ...settings.hardening.sources,
+    allowlist_enabled: settings.allowlist.sources.enabled,
+    allowlist_entries: settings.allowlist.sources.entries,
   };
 
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
       {/* Frozen while a save is out: its answer reloads the form, which would take an edit made meanwhile with it. */}
       <fieldset disabled={readOnly || save.isPending} className="grid min-w-0 gap-4">
-        {stale ? (
-          <Notice
-            tone="warn"
-            action={
-              <Button size="sm" onClick={() => load(settings)}>
-                {t.protection.reload}
-              </Button>
-            }
-          >
-            {t.protection.stale}
-          </Notice>
-        ) : null}
+        {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         <Panel title={t.protection.hardening} description={t.protection.hardeningHint}>
           <div className="grid divide-y">
             <OwnSetting scope={scope} name="mode" source={sources.mode} label={t.protection.mode} hint={t.protection.modeHint}>
@@ -280,19 +251,19 @@ export function SettingsForm({
         </Panel>
         <DecisionPanel
           scope={scope}
-          setting={base.decision_model}
+          setting={settings.decision_model}
           sourceNames={sourceNames}
           onHere={(here) => form.setValue("decision.here", here, { shouldDirty: true })}
         />
-        {isDirty || save.isPending ? (
+        {dirty || save.isPending ? (
           <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface px-4 py-3 shadow-pop">
             <span className="text-sm font-medium">{t.protection.unsaved}</span>
             <span className="flex flex-wrap items-center gap-2">
               <FormError form={form} inline />
-              <Button variant="ghost" disabled={save.isPending} onClick={() => guard.confirm(() => form.reset(original))}>
+              <Button variant="ghost" disabled={save.isPending} onClick={() => guard.confirm(discard)}>
                 {t.common.discard}
               </Button>
-              <Button type="submit" variant="primary" pending={save.isPending} disabled={stale}>
+              <Button type="submit" variant="primary" pending={save.isPending}>
                 {t.common.saveChanges}
               </Button>
             </span>

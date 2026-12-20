@@ -109,9 +109,18 @@ export function rebase<T extends object>(base: T, server: T, draft: T, previous:
  * is the server's revision of `base`, the one a save says it was made against; `clashes` are edited fields the server
  * also changed.
  */
-export type EditSync<T> = { seen: T; at: number; base: T; revision: number; clashes: ReadonlySet<keyof T> };
+/** A resource's revision: a number, or for settings composed from several scopes, an opaque string. */
+export type Revision = number | string;
 
-export const startSync = <T>(server: T, at: number, revision: number): EditSync<T> => ({ seen: server, at, base: server, revision, clashes: new Set() });
+export type EditSync<T, R extends Revision = number> = { seen: T; at: number; base: T; revision: R; clashes: ReadonlySet<keyof T> };
+
+export const startSync = <T, R extends Revision = number>(server: T, at: number, revision: R): EditSync<T, R> => ({
+  seen: server,
+  at,
+  base: server,
+  revision,
+  clashes: new Set(),
+});
 
 /**
  * Takes a server snapshot fetched at `at` in. A value other than the one last seen, or any fetch newer than it, is the
@@ -119,7 +128,7 @@ export const startSync = <T>(server: T, at: number, revision: number): EditSync<
  * changed. The draft is then measured against that snapshot, at its revision. Null when the snapshot is the one
  * already taken in.
  */
-export function reconcile<T extends object>(sync: EditSync<T>, server: T, at: number, revision: number, draft: T) {
+export function reconcile<T extends object, R extends Revision>(sync: EditSync<T, R>, server: T, at: number, revision: R, draft: T) {
   if (at === sync.at && sameValue(sync.seen, server)) return null;
   const moved = rebase(sync.base, server, draft, sync.clashes);
   return { sync: { seen: server, at, base: server, revision, clashes: moved.clashes }, draft: moved.draft };
@@ -129,7 +138,7 @@ export function reconcile<T extends object>(sync: EditSync<T>, server: T, at: nu
  * A save succeeded: what it carried becomes the base, at the revision the server answered with, so only what was typed
  * after submitting is still an edit and the next save is made against the revision this one produced.
  */
-export function acknowledge<T extends object>(sync: EditSync<T>, submitted: Partial<T>, revision: number): EditSync<T> {
+export function acknowledge<T extends object, R extends Revision>(sync: EditSync<T, R>, submitted: Partial<T>, revision: R): EditSync<T, R> {
   return { ...sync, base: { ...sync.base, ...submitted }, revision };
 }
 
@@ -148,11 +157,11 @@ export function acknowledge<T extends object>(sync: EditSync<T>, submitted: Part
  * when it answers with what was there before the save. react-hook-form's own dirty state follows touched fields and
  * misses a list removal, so nothing here reads it.
  */
-export function useEditForm<TInput extends FieldValues, TOutput>(
+export function useEditForm<TInput extends FieldValues, TOutput, TRevision extends Revision = number>(
   server: TInput,
   resolver: Resolver<TInput, unknown, TOutput>,
   fetchedAt: number,
-  revision = 0,
+  revision: TRevision = 0 as TRevision,
 ) {
   const form = useForm<TInput, unknown, TOutput>({ resolver, defaultValues: server as DefaultValues<TInput> });
   const values = form.watch();
@@ -169,7 +178,7 @@ export function useEditForm<TInput extends FieldValues, TOutput>(
   }, [form, server, fetchedAt, revision, sync]);
   const changed = changedFields(sync.base, values);
   const submit =
-    (onValid: (output: TOutput, edits: ReadonlySet<keyof TInput>, revision: number) => unknown) =>
+    (onValid: (output: TOutput, edits: ReadonlySet<keyof TInput>, revision: TRevision) => unknown) =>
     (event?: BaseSyntheticEvent): Promise<void> => {
       const draft = form.getValues();
       const edits = changedFields(sync.base, draft);
@@ -179,7 +188,7 @@ export function useEditForm<TInput extends FieldValues, TOutput>(
       })(event);
     };
   /** Call in the write's onSuccess with what it answered; a write that creates answers with no revision to keep. */
-  const saved = (answer?: { revision: number }) => {
+  const saved = (answer?: { revision: TRevision }) => {
     const acknowledged = submitted.current;
     submitted.current = null;
     if (acknowledged) setSync((previous) => acknowledge(previous, acknowledged, answer?.revision ?? previous.revision));

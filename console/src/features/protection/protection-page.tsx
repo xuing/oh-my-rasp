@@ -38,6 +38,7 @@ export function ProtectionPage() {
           <SettingsForm
             key={`settings:${app.id}:${environment?.id ?? ""}`}
             settings={settings.data}
+            fetchedAt={settings.dataUpdatedAt}
             level={environment ? "environment" : "application"}
             sourceNames={{ application: app.name, environment: environment?.name ?? "" }}
             readOnly={!can("settings:manage")}

@@ -1,6 +1,13 @@
-import { createApplication, createEnvironment, createPolicy, createPolicyAssignment, previewPolicyAssignment } from "../src/api/gen/sdk.gen";
+import {
+  createApplication,
+  createEnvironment,
+  createPolicy,
+  createPolicyAssignment,
+  getApplicationSettings,
+  previewPolicyAssignment,
+} from "../src/api/gen/sdk.gen";
 import { expect, refetchInBackground, t, test } from "./fixtures";
-import { changePolicy } from "./elsewhere";
+import { changeApplicationSettings, changePolicy } from "./elsewhere";
 
 test("the effective policy is the seeded one, assigned to the application", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/protection`);
@@ -42,6 +49,37 @@ test("a changed setting is saved, survives a reload, and is restored", async ({ 
 
   await flip(!original);
   await flip(original);
+});
+
+test("settings saved against a change made elsewhere are refused, keep the edit, and save once the change is seen", async ({ page, seed, api: client }) => {
+  const { data: created } = await createApplication({
+    client,
+    throwOnError: true,
+    body: { name: `${seed.tag} settings stale`, environments: [{ name: "production", kind: "production" }] },
+  });
+  const appID = created.application.id;
+  const { data: before } = await getApplicationSettings({ client, throwOnError: true, path: { appID } });
+  await page.clock.install();
+  await page.goto(`/apps/${appID}/protection`);
+  const reflection = page.getByRole("switch", { name: t.protection.reflection });
+  const process = page.getByRole("switch", { name: t.protection.process });
+  await expect(reflection).toBeChecked({ checked: before.hardening.effective.block_reflection_abuse });
+
+  const changedElsewhere = !before.hardening.effective.block_process_execution;
+  await changeApplicationSettings(client, appID, { hardening: { block_process_execution: changedElsewhere } });
+  await reflection.click();
+  await page.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect(page.getByText(t.errors.stale)).toBeVisible();
+  await expect(process).toBeChecked({ checked: changedElsewhere });
+  await expect(reflection).toBeChecked({ checked: !before.hardening.effective.block_reflection_abuse });
+
+  await page.getByRole("button", { name: t.common.saveChanges }).click();
+  await expect(page.getByText(t.protection.saved)).toBeVisible();
+  const { data: after } = await getApplicationSettings({ client, throwOnError: true, path: { appID } });
+  expect(after.hardening.effective).toMatchObject({
+    block_reflection_abuse: !before.hardening.effective.block_reflection_abuse,
+    block_process_execution: changedElsewhere,
+  });
 });
 
 test("history pages past its first twenty changes, and a failed page can be retried", async ({ page, seed, api: client }) => {

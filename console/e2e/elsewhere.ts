@@ -1,5 +1,15 @@
-import { getAlertRule, getApplication, getPolicy, updateAlertRule, updateApplication, updateEnvironment, updatePolicy } from "../src/api/gen/sdk.gen";
-import type { AlertRulePatch, ApplicationPatch, EnvironmentPatch, PolicyPatch } from "../src/api/gen/types.gen";
+import {
+  getAlertRule,
+  getApplication,
+  getApplicationSettings,
+  getPolicy,
+  updateAlertRule,
+  updateApplication,
+  updateApplicationSettings,
+  updateEnvironment,
+  updatePolicy,
+} from "../src/api/gen/sdk.gen";
+import type { AlertRulePatch, ApplicationPatch, EnvironmentPatch, PolicyPatch, ScopeSettingsPatch } from "../src/api/gen/types.gen";
 import type { Client } from "./api";
 
 /**
@@ -28,4 +38,9 @@ export async function changeAlertRule(client: Client, alertRuleID: string, patch
 export async function changePolicy(client: Client, policyID: string, patch: Change<PolicyPatch>) {
   const { data } = await getPolicy({ client, throwOnError: true, path: { policyID } });
   return updatePolicy({ client, throwOnError: true, path: { policyID }, body: { ...patch, expected_revision: data.revision } });
+}
+
+export async function changeApplicationSettings(client: Client, appID: string, patch: Change<ScopeSettingsPatch>) {
+  const { data } = await getApplicationSettings({ client, throwOnError: true, path: { appID } });
+  return updateApplicationSettings({ client, throwOnError: true, path: { appID }, body: { ...patch, expected_revision: data.revision } });
 }

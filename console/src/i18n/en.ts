@@ -948,8 +948,6 @@ export const en = {
     willInherit: "Inherits after you save",
     unsaved: "Unsaved changes",
     saved: "Protection settings saved",
-    stale: "Someone changed these settings while you were editing. Reload to see the latest; your edits will be discarded.",
-    reload: "Reload",
   },
   notFound: {
     title: "Page not found",

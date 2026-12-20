@@ -949,8 +949,6 @@ export const ja: Catalog = {
     willInherit: "保存後に継承します",
     unsaved: "未保存の変更があります",
     saved: "保護設定を保存しました",
-    stale: "編集中に誰かがこの設定を変更しました。最新の内容を読み込むと、あなたの変更は破棄されます。",
-    reload: "再読み込み",
   },
   notFound: {
     title: "ページが見つかりません",

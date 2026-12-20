@@ -48,7 +48,7 @@ test("fields are owned by the scope whose source matches", () => {
 test("setting an inherited field here sends it with the revision it was read at", () => {
   const state = toState(settings(), "environment");
   state.mode = { value: "enforce", here: true };
-  assert.deepEqual(toPatch(settings(), "environment", state), { expected_revision: "r7", hardening: { mode: "enforce" } });
+  assert.deepEqual(toPatch(settings(), "environment", state), { hardening: { mode: "enforce" } });
 });
 
 test("taking over an inherited value unchanged still sets it here", () => {
@@ -60,7 +60,7 @@ test("taking over an inherited value unchanged still sets it here", () => {
 test("a field set here that goes back to inheriting is cleared, not set", () => {
   const state = toState(settings(), "environment");
   state.outside_request = { value: "log", here: false };
-  assert.deepEqual(toPatch(settings(), "environment", state), { expected_revision: "r7", clear: ["hardening.outside_request"] });
+  assert.deepEqual(toPatch(settings(), "environment", state), { clear: ["hardening.outside_request"] });
 });
 
 test("allowlist entries compare as lists", () => {

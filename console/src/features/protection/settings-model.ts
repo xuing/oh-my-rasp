@@ -72,11 +72,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * The smallest patch that turns the stored settings into the form: fields this scope now sets and did not, or sets
  * to a new value, are sent; fields it set and now inherits are cleared. Null when nothing would change.
  */
-export function toPatch(settings: ScopeSettings, level: ScopeLevel, state: SettingsChange): ScopeSettingsPatch | null {
+/** What a save sends besides the revision it was made against; null when nothing changed. */
+export function toPatch(settings: ScopeSettings, level: ScopeLevel, state: SettingsChange): Omit<ScopeSettingsPatch, "expected_revision"> | null {
   const before = toState(settings, level);
   const changed = <T>(next: Own<T>, previous: Own<T>) => next.here && (!previous.here || !same(next.value, previous.value));
   const cleared = <T>(next: Own<T>, previous: Own<T>) => !next.here && previous.here;
-  const patch: ScopeSettingsPatch = { expected_revision: settings.revision };
+  const patch: Omit<ScopeSettingsPatch, "expected_revision"> = {};
   const clear: SettingField[] = [];
 
   const hardening: HardeningFields = {};
@@ -98,7 +99,7 @@ export function toPatch(settings: ScopeSettings, level: ScopeLevel, state: Setti
   if (!decision.here && before.decision.here) clear.push("decision_model");
 
   if (clear.length) patch.clear = clear;
-  return Object.keys(patch).length > 1 ? patch : null;
+  return Object.keys(patch).length > 0 ? patch : null;
 }
 
 /**
