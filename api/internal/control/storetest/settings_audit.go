@@ -28,14 +28,14 @@ func settingsAuditRows(t *testing.T, store control.Store, appID string) map[stri
 // read back cannot be used to change the one the store keeps. Details are
 // compared as JSON, which is how an audit log is shown and the one form the
 // stores share (one holds lists as []string, the other as []any).
-func SettingsWritesAreAudited(t *testing.T, store control.Store, actorID string) {
+func SettingsWritesAreAudited(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Audited " + control.NewID("aud")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Audited " + control.NewID("aud")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
@@ -77,9 +77,9 @@ func SettingsWritesAreAudited(t *testing.T, store control.Store, actorID string)
 		}
 		row := rows[0]
 		want := map[string]any{"environment_id": wantEnvironment, "set": wantSet, "clear": wantClear}
-		if row.Actor.ID != actorID || row.Resource != app.ID || asJSON(row.Details) != asJSON(want) {
+		if row.Actor.ID != admin.User.ID || row.Resource != app.ID || asJSON(row.Details) != asJSON(want) {
 			t.Fatalf("%s: expected the row {actor %s, resource %s, details %s}, got {actor %s, resource %s, details %s}",
-				step, actorID, app.ID, asJSON(want), row.Actor.ID, row.Resource, asJSON(row.Details))
+				step, admin.User.ID, app.ID, asJSON(want), row.Actor.ID, row.Resource, asJSON(row.Details))
 		}
 	}
 	requireNoRow := func(step string) {
@@ -89,7 +89,7 @@ func SettingsWritesAreAudited(t *testing.T, store control.Store, actorID string)
 		}
 	}
 
-	if _, err := store.UpdateScopeSettings(ctx, actorID, appScope, control.SettingsPatch{
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), appScope, control.SettingsPatch{
 		ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: text("enforce"), OutsideRequest: text("log")},
 		Allowlist: &control.AllowlistFields{Entries: &[]string{"/a"}},
 	}); err != nil {
@@ -97,14 +97,14 @@ func SettingsWritesAreAudited(t *testing.T, store control.Store, actorID string)
 	}
 	requireRow("application write", "", []string{"hardening.mode", "hardening.outside_request", "allowlist.entries"}, []string{})
 
-	if _, err := store.UpdateScopeSettings(ctx, actorID, envScope, control.SettingsPatch{
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), envScope, control.SettingsPatch{
 		ExpectedRevision: "1.0", Allowlist: &control.AllowlistFields{Enabled: flag(true)}, Clear: []string{"hardening.outside_request"},
 	}); err != nil {
 		t.Fatalf("write the environment: %v", err)
 	}
 	requireRow("environment write", env.ID, []string{"allowlist.enabled"}, []string{"hardening.outside_request"})
 
-	if _, err := store.UpdateScopeSettings(ctx, actorID, envScope, control.SettingsPatch{
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), envScope, control.SettingsPatch{
 		ExpectedRevision: "1.1", Clear: []string{"allowlist.enabled", "decision_model"},
 	}); err != nil {
 		t.Fatalf("clear at the environment: %v", err)
@@ -113,16 +113,16 @@ func SettingsWritesAreAudited(t *testing.T, store control.Store, actorID string)
 
 	// Writes that do not take effect leave no trace.
 	var conflict control.ConflictError
-	if _, err := store.UpdateScopeSettings(ctx, actorID, envScope, control.SettingsPatch{ExpectedRevision: "1.1", Hardening: &control.HardeningFields{Mode: text("monitor")}}); !errors.As(err, &conflict) {
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), envScope, control.SettingsPatch{ExpectedRevision: "1.1", Hardening: &control.HardeningFields{Mode: text("monitor")}}); !errors.As(err, &conflict) {
 		t.Fatalf("expected a stale revision, got %v", err)
 	}
 	requireNoRow("stale write")
 	var invalid control.ValidationError
-	if _, err := store.UpdateScopeSettings(ctx, actorID, envScope, control.SettingsPatch{ExpectedRevision: "1.2", Hardening: &control.HardeningFields{Mode: text("paranoid")}}); !errors.As(err, &invalid) {
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), envScope, control.SettingsPatch{ExpectedRevision: "1.2", Hardening: &control.HardeningFields{Mode: text("paranoid")}}); !errors.As(err, &invalid) {
 		t.Fatalf("expected an invalid write, got %v", err)
 	}
 	requireNoRow("invalid write")
-	if _, err := store.UpdateScopeSettings(ctx, actorID, appScope, control.SettingsPatch{ExpectedRevision: "1", Hardening: &control.HardeningFields{Mode: text("enforce")}}); !errors.As(err, &invalid) {
+	if _, err := store.UpdateScopeSettings(admin.In(ctx), appScope, control.SettingsPatch{ExpectedRevision: "1", Hardening: &control.HardeningFields{Mode: text("enforce")}}); !errors.As(err, &invalid) {
 		t.Fatalf("expected a write that changes nothing to be invalid, got %v", err)
 	}
 	requireNoRow("write that changes nothing")

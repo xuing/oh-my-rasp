@@ -113,14 +113,14 @@ func (s *strictServer) PurgeEvents(ctx context.Context, request generated.PurgeE
 // changeEvents validates a batch and reports the ids change changed. The
 // registry has already refused the whole batch if any id is outside the
 // caller's applications.
-func (s *strictServer) changeEvents(ctx context.Context, body *generated.IdList, change func(context.Context, string, []string) ([]string, error)) (generated.IdListReport, error) {
+func (s *strictServer) changeEvents(ctx context.Context, body *generated.IdList, change func(context.Context, []string) ([]string, error)) (generated.IdListReport, error) {
 	if body == nil {
 		return generated.IdListReport{}, control.InvalidField("", control.FieldRequired, "is required")
 	}
 	if err := control.ValidateEventIDs(body.Ids); err != nil {
 		return generated.IdListReport{}, err
 	}
-	changed, err := change(ctx, userFromContext(ctx).ID, body.Ids)
+	changed, err := change(ctx, body.Ids)
 	if err != nil {
 		return generated.IdListReport{}, err
 	}

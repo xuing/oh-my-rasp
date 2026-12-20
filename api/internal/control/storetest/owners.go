@@ -11,14 +11,14 @@ import (
 // resource to the application that owns it, "" for an organization-owned
 // policy or alert rule, and leaves out ids that do not exist or are of
 // another kind.
-func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, actorID string) {
+func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Owners " + control.NewID("app")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Owners " + control.NewID("app")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
@@ -32,21 +32,21 @@ func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, actorID strin
 	if err != nil {
 		t.Fatalf("ingest event: %v", err)
 	}
-	appPolicy, err := store.CreatePolicy(ctx, actorID, control.PolicyDraft{Name: "Owners " + control.NewID("pol"), ApplicationID: app.ID})
+	appPolicy, err := store.CreatePolicy(admin.In(ctx), control.PolicyDraft{Name: "Owners " + control.NewID("pol"), ApplicationID: app.ID})
 	if err != nil {
 		t.Fatalf("create application policy: %v", err)
 	}
-	orgPolicy, err := store.CreatePolicy(ctx, actorID, control.PolicyDraft{Name: "Owners " + control.NewID("pol")})
+	orgPolicy, err := store.CreatePolicy(admin.In(ctx), control.PolicyDraft{Name: "Owners " + control.NewID("pol")})
 	if err != nil {
 		t.Fatalf("create organization policy: %v", err)
 	}
 	rule := control.AlertRule{Name: "Owners", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/owners"}
-	orgRule, err := store.CreateAlertRule(ctx, actorID, rule)
+	orgRule, err := store.CreateAlertRule(admin.In(ctx), rule)
 	if err != nil {
 		t.Fatalf("create organization alert rule: %v", err)
 	}
 	rule.ApplicationID = app.ID
-	appRule, err := store.CreateAlertRule(ctx, actorID, rule)
+	appRule, err := store.CreateAlertRule(admin.In(ctx), rule)
 	if err != nil {
 		t.Fatalf("create application alert rule: %v", err)
 	}
@@ -72,13 +72,13 @@ func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, actorID strin
 			t.Fatalf("%s %v: expected %v, got %v", tc.kind, tc.ids, tc.want, got)
 		}
 	}
-	if _, err := store.ResourceOwners(ctx, control.ResourceKind("user"), []string{actorID}); err == nil {
+	if _, err := store.ResourceOwners(ctx, control.ResourceKind("user"), []string{admin.User.ID}); err == nil {
 		t.Fatal("an unknown resource kind must be an error, not an empty answer")
 	}
 
 	// A deleted application's environments, agents and alert rules are gone;
 	// its events stay resolvable in the recycle bin.
-	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
+	if err := store.DeleteApplication(admin.In(ctx), app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
 	for _, tc := range []struct {

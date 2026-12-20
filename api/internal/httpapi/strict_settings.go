@@ -19,7 +19,7 @@ func (s *strictServer) GetApplicationSettings(ctx context.Context, request gener
 
 func (s *strictServer) UpdateApplicationSettings(ctx context.Context, request generated.UpdateApplicationSettingsRequestObject) (generated.UpdateApplicationSettingsResponseObject, error) {
 	scope := control.SettingsScope{ApplicationID: request.AppID}
-	settings, err := s.server.store.UpdateScopeSettings(ctx, userFromContext(ctx).ID, scope, settingsPatchFromOpenAPI(request.Body))
+	settings, err := s.server.store.UpdateScopeSettings(ctx, scope, settingsPatchFromOpenAPI(request.Body))
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func (s *strictServer) GetEnvironmentSettings(ctx context.Context, request gener
 
 func (s *strictServer) UpdateEnvironmentSettings(ctx context.Context, request generated.UpdateEnvironmentSettingsRequestObject) (generated.UpdateEnvironmentSettingsResponseObject, error) {
 	scope := control.SettingsScope{ApplicationID: request.AppID, EnvironmentID: request.EnvID}
-	settings, err := s.server.store.UpdateScopeSettings(ctx, userFromContext(ctx).ID, scope, settingsPatchFromOpenAPI(request.Body))
+	settings, err := s.server.store.UpdateScopeSettings(ctx, scope, settingsPatchFromOpenAPI(request.Body))
 	if err != nil {
 		return nil, err
 	}

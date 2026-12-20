@@ -311,7 +311,7 @@ func scanAgentView(row interface{ Scan(...any) error }) (control.AgentView, bool
 
 // UpdateAgent changes an agent and the keys derived from its alias under the
 // agent row's lock, so the keys are computed from the row they are written to.
-func (s *Store) UpdateAgent(ctx context.Context, actorID string, agentID string, patch control.AgentPatch) (control.AgentView, error) {
+func (s *Store) UpdateAgent(ctx context.Context, agentID string, patch control.AgentPatch) (control.AgentView, error) {
 	patch = patch.Normalized()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -349,7 +349,7 @@ func (s *Store) UpdateAgent(ctx context.Context, actorID string, agentID string,
 	`, agentID, agent.Alias, control.AgentSearchKey(agent), control.AgentSortKey(agent), ignored, s.now().UTC()); err != nil {
 		return control.AgentView{}, mapConstraintError(err)
 	}
-	if err := s.audit(ctx, tx, actorID, "agent.update", agentID, details); err != nil {
+	if err := s.audit(ctx, tx, "agent.update", agentID, details); err != nil {
 		return control.AgentView{}, err
 	}
 	view, err := s.agentView(ctx, tx, agentID)
@@ -361,7 +361,7 @@ func (s *Store) UpdateAgent(ctx context.Context, actorID string, agentID string,
 
 // DeleteAgents deletes the agents of live applications among ids and reports
 // them, in the order asked.
-func (s *Store) DeleteAgents(ctx context.Context, actorID string, agentIDs []string) (control.AgentBatchOperationReport, error) {
+func (s *Store) DeleteAgents(ctx context.Context, agentIDs []string) (control.AgentBatchOperationReport, error) {
 	ids := control.NormalizeAgentIDs(agentIDs)
 	if len(ids) == 0 {
 		return control.AgentBatchOperationReport{}, control.InvalidField("/ids", control.FieldTooShort, "must name at least one agent")
@@ -395,7 +395,7 @@ func (s *Store) DeleteAgents(ctx context.Context, actorID string, agentIDs []str
 	}
 	deleted := slices.DeleteFunc(ids, func(id string) bool { return !gone[id] })
 	if len(deleted) > 0 {
-		if err := s.audit(ctx, tx, actorID, "agent.delete", "agents", map[string]any{"ids": deleted, "count": len(deleted)}); err != nil {
+		if err := s.audit(ctx, tx, "agent.delete", "agents", map[string]any{"ids": deleted, "count": len(deleted)}); err != nil {
 			return control.AgentBatchOperationReport{}, err
 		}
 	}

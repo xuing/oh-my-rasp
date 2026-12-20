@@ -57,7 +57,7 @@ func (s *strictServer) CreateAlertRule(ctx context.Context, request generated.Cr
 	if err := mergeFieldProblems(err, append(problems, conditionProblems...)); err != nil {
 		return nil, err
 	}
-	created, err := s.server.store.CreateAlertRule(ctx, userFromContext(ctx).ID, rule)
+	created, err := s.server.store.CreateAlertRule(ctx, rule)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.Up
 	if err := mergeFieldProblems(nil, append(patch.Check(), conditionProblems...)); err != nil {
 		return nil, err
 	}
-	updated, err := s.server.store.UpdateAlertRule(ctx, userFromContext(ctx).ID, request.AlertRuleID, patch)
+	updated, err := s.server.store.UpdateAlertRule(ctx, request.AlertRuleID, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (s *strictServer) UpdateAlertRule(ctx context.Context, request generated.Up
 }
 
 func (s *strictServer) DeleteAlertRule(ctx context.Context, request generated.DeleteAlertRuleRequestObject) (generated.DeleteAlertRuleResponseObject, error) {
-	if err := s.server.store.DeleteAlertRule(ctx, userFromContext(ctx).ID, request.AlertRuleID); err != nil {
+	if err := s.server.store.DeleteAlertRule(ctx, request.AlertRuleID); err != nil {
 		return nil, err
 	}
 	return generated.DeleteAlertRule204Response{}, nil
@@ -120,7 +120,7 @@ func (s *strictServer) TestAlertTarget(ctx context.Context, request generated.Te
 	if problems := control.CheckAlertTarget(target); len(problems) > 0 {
 		return nil, control.ValidationError{Fields: problems}
 	}
-	if err := s.server.store.RecordAuditLog(ctx, userFromContext(ctx).ID, "alert_target.test", redactWebhookTarget(target), nil); err != nil {
+	if err := s.server.store.RecordAuditLog(ctx, "alert_target.test", redactWebhookTarget(target), nil); err != nil {
 		return nil, err
 	}
 	started := time.Now()

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 type eventFixture struct {
@@ -16,14 +18,14 @@ type eventFixture struct {
 	agent control.Agent
 }
 
-func newEventFixture(t *testing.T, store *Store, actorID string) eventFixture {
+func newEventFixture(t *testing.T, store *Store, actor storetest.Actor) eventFixture {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Events " + control.NewID("app")})
+	app, err := store.CreateApplication(actor.In(ctx), control.Application{Name: "Events " + control.NewID("app")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "production", Kind: "production"})
+	env, err := store.CreateEnvironment(actor.In(ctx), app.ID, control.Environment{Name: "production", Kind: "production"})
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
@@ -84,8 +86,8 @@ func explain(t *testing.T, db *sql.DB, query string, args []any) string {
 // order, comparing ids bytewise, so a page is cut from the index without
 // sorting the application's events.
 func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	fixture := newEventFixture(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	fixture := newEventFixture(t, store, admin)
 	fixture.ingest(t, store, "indexed")
 	for name, want := range map[string]string{
 		"idx_event_ingest_outbox_browse":      `(application_id, occurred_at DESC, id COLLATE "C" DESC) WHERE (deleted_at IS NULL)`,
@@ -104,7 +106,7 @@ func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
 		"idx_event_ingest_outbox_browse":      {ApplicationID: fixture.app.ID},
 		"idx_event_ingest_outbox_recycle_bin": {ApplicationID: fixture.app.ID, Deleted: true},
 	} {
-		query, args := eventListSQL(nil, filter, cursor, control.DefaultEventPageSize+1)
+		query, args := eventListSQL(tenancy.All(), filter, cursor, control.DefaultEventPageSize+1)
 		plan := explain(t, store.db, query, args)
 		if !regexp.MustCompile(`Limit .*\n\s*->  Index Scan using ` + index + ` on event_ingest_outbox`).MatchString(plan) {
 			t.Fatalf("expected the page cut from %s in order, before any sort or join, got:\n%s", index, plan)
@@ -115,8 +117,8 @@ func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
 // Events of one microsecond are ordered by their ids' bytes, the order Go
 // compares them in, whatever the database's collation.
 func TestPostgresEventTiesCompareIdsBytewise(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	fixture := newEventFixture(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	fixture := newEventFixture(t, store, admin)
 	at := time.Date(2026, 6, 1, 12, 0, 0, 123_456_000, time.UTC)
 	suffix := strings.TrimPrefix(fixture.app.ID, "app_")
 	upper, lower := "evt_tie_"+suffix+"_B", "evt_tie_"+suffix+"_a"
@@ -148,20 +150,16 @@ func TestPostgresEventTiesCompareIdsBytewise(t *testing.T) {
 // openIsolatedStore seeds a fresh schema that is dropped when the test ends.
 // Event tests write many rows; in the shared database they would crowd out
 // the rows that tests on a fixed clock look for among the newest.
-func openIsolatedStore(t *testing.T, now func() time.Time) (*Store, string) {
+func openIsolatedStore(t *testing.T, now func() time.Time) (*Store, storetest.Actor) {
 	t.Helper()
 	return seedIsolatedStore(t, openScratchDB(t), now)
 }
 
-func seedIsolatedStore(t *testing.T, db *sql.DB, now func() time.Time) (*Store, string) {
+func seedIsolatedStore(t *testing.T, db *sql.DB, now func() time.Time) (*Store, storetest.Actor) {
 	t.Helper()
 	store := must(NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(t.Context()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	session, _, err := store.Login(t.Context(), "admin@ohmyrasp.local", integrationAdminPassword)
-	if err != nil {
-		t.Fatalf("login: %v", err)
-	}
-	return store, session.UserID
+	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 }

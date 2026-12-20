@@ -18,18 +18,18 @@ type inventoryFixture struct {
 	foreignAgent control.Agent
 }
 
-func newInventoryFixture(t *testing.T, store control.Store, actorID string) inventoryFixture {
+func newInventoryFixture(t *testing.T, store control.Store, admin Actor) inventoryFixture {
 	t.Helper()
 	ctx := t.Context()
 	var f inventoryFixture
 	var err error
-	if f.app, err = store.CreateApplication(ctx, actorID, control.Application{Name: "Inventory " + control.NewID("app")}); err != nil {
+	if f.app, err = store.CreateApplication(admin.In(ctx), control.Application{Name: "Inventory " + control.NewID("app")}); err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	if f.prod, err = store.CreateEnvironment(ctx, actorID, f.app.ID, control.Environment{Name: "production"}); err != nil {
+	if f.prod, err = store.CreateEnvironment(admin.In(ctx), f.app.ID, control.Environment{Name: "production"}); err != nil {
 		t.Fatalf("create production: %v", err)
 	}
-	if f.stage, err = store.CreateEnvironment(ctx, actorID, f.app.ID, control.Environment{Name: "staging"}); err != nil {
+	if f.stage, err = store.CreateEnvironment(admin.In(ctx), f.app.ID, control.Environment{Name: "staging"}); err != nil {
 		t.Fatalf("create staging: %v", err)
 	}
 	register := func(envID, hostname string) control.Agent {
@@ -89,10 +89,10 @@ func requireValidation(t *testing.T, what string, err error, path string, code s
 // package, version, ecosystem), the severity order of vulnerabilities, the
 // shared filter set of list, summary and stream, the list order and its
 // paging.
-func DependencyInventory(t *testing.T, store control.Store, actorID string) {
+func DependencyInventory(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	at := time.Now().UTC().Truncate(time.Second)
 	in := func(agent control.Agent, name string, vulnerabilities ...control.DependencyVulnerability) control.Dependency {
 		return ingestDependency(t, store, control.Dependency{
@@ -240,7 +240,7 @@ func DependencyInventory(t *testing.T, store control.Store, actorID string) {
 	}
 
 	// Each caller sees only its applications.
-	for name, scope := range map[string]tenancy.Scope{"another application": {"app_other"}, "none": {}} {
+	for name, scope := range map[string]tenancy.Scope{"another application": tenancy.Only("app_other"), "none": tenancy.Only()} {
 		scoped := tenancy.WithScope(ctx, scope)
 		page, err := store.ListDependencies(scoped, control.DependencyQuery{})
 		if err != nil || len(page.Items) != 0 || page.Total != 0 {
@@ -253,7 +253,7 @@ func DependencyInventory(t *testing.T, store control.Store, actorID string) {
 			t.Fatalf("%s: stream: %v", name, err)
 		}
 	}
-	own := tenancy.WithScope(ctx, tenancy.Scope{f.app.ID})
+	own := tenancy.WithScope(ctx, tenancy.Only(f.app.ID))
 	if page, err := store.ListDependencies(own, control.DependencyQuery{}); err != nil || page.Total != 8 {
 		t.Fatalf("own scope: %#v (%v)", page, err)
 	}
@@ -300,11 +300,11 @@ func repeatRune(r rune, n int) []rune {
 // BaselineFindings checks that re-reporting a finding keeps its row and id,
 // the list order, the filters, the paging total and the reporting agent's
 // display name.
-func BaselineFindings(t *testing.T, store control.Store, actorID string) {
+func BaselineFindings(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
-	if _, err := store.UpdateAgent(ctx, actorID, f.stageAgent.ID, control.AgentPatch{Alias: new("payments canary")}); err != nil {
+	f := newInventoryFixture(t, store, admin)
+	if _, err := store.UpdateAgent(admin.In(ctx), f.stageAgent.ID, control.AgentPatch{Alias: new("payments canary")}); err != nil {
 		t.Fatalf("alias: %v", err)
 	}
 	at := time.Now().UTC().Truncate(time.Second)
@@ -383,7 +383,7 @@ func BaselineFindings(t *testing.T, store control.Store, actorID string) {
 		}
 	}
 
-	scoped := tenancy.WithScope(ctx, tenancy.Scope{"app_other"})
+	scoped := tenancy.WithScope(ctx, tenancy.Only("app_other"))
 	if page, err := store.ListBaselineFindings(scoped, control.BaselineFindingQuery{}); err != nil || page.Total != 0 || len(page.Items) != 0 {
 		t.Fatalf("another application's findings are hidden: %#v (%v)", page, err)
 	}

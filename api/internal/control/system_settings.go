@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// SystemSettings are the organization-wide settings. A member is the empty
+// SystemSettings are the installation-wide settings. A member is the empty
 // string while it is not set.
 type SystemSettings struct {
 	// PublicURL is the address agents use to reach the API.

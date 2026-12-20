@@ -11,20 +11,19 @@ import (
 
 // createOperator creates a user who is not an administrator, entitled to the
 // applications named (every one when none is).
-func createOperator(t *testing.T, store *Store, name string, applicationIDs ...string) control.User {
+func createOperator(t *testing.T, store *Store, name string, applicationIDs ...string) storetest.Actor {
 	t.Helper()
 	access := control.UserAccess{Mode: control.AccessAll}
 	if len(applicationIDs) > 0 {
 		access = control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: applicationIDs}
 	}
 	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
-	user, err := store.CreateUser(t.Context(), admin, control.NewUser{
+	if _, err := store.CreateUser(admin.In(t.Context()), control.NewUser{
 		Email: name + "@example.test", Name: name, Password: "operator-password-1", Roles: []control.Role{control.RoleSecurityEngineer}, Access: access,
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("create %s: %v", name, err)
 	}
-	return user
+	return storetest.SignIn(t, store, name+"@example.test", "operator-password-1")
 }
 
 // insertEventRow stores an event under an id of the test's choosing.
@@ -52,8 +51,8 @@ func TestPostgresRestoreAndPurgeHaveOneCompleteWinner(t *testing.T) {
 		reversed := slices.Clone(ids)
 		slices.Reverse(reversed)
 		var restored, purged []string
-		restore := inBackground(func() (err error) { restored, err = restorer.RestoreEvents(ctx, r.adminID, ids); return })
-		purge := inBackground(func() (err error) { purged, err = purger.PurgeEvents(ctx, r.adminID, reversed); return })
+		restore := inBackground(func() (err error) { restored, err = restorer.RestoreEvents(r.admin.In(ctx), ids); return })
+		purge := inBackground(func() (err error) { purged, err = purger.PurgeEvents(r.admin.In(ctx), reversed); return })
 		awaitWaiting(t, store.db, holder.pid, []string{"restorer", "purger"}, restore, purge)
 		holder.commit(t)
 		if err := restore.wait(t); err != nil {
@@ -89,9 +88,9 @@ func TestPostgresBatchRefusedWhenAnApplicationIsDeletedUnderIt(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
 	store := r.plain
-	other := newEventFixture(t, store, r.adminID)
+	other := newEventFixture(t, store, r.admin)
 	own, foreign := r.fixture.ingest(t, store, "own"), other.ingest(t, store, "doomed")
-	if _, err := store.DeleteEvents(ctx, r.adminID, []string{own, foreign}); err != nil {
+	if _, err := store.DeleteEvents(r.admin.In(ctx), []string{own, foreign}); err != nil {
 		t.Fatal(err)
 	}
 	operator := createOperator(t, store, "scoped", r.fixture.app.ID, other.app.ID)
@@ -102,7 +101,10 @@ func TestPostgresBatchRefusedWhenAnApplicationIsDeletedUnderIt(t *testing.T) {
 	holder.exec(t, `UPDATE applications SET deleted_at = now() WHERE id = $1`, other.app.ID)
 	var purged []string
 	purger := r.named(t, "purger", false)
-	purge := inBackground(func() (err error) { purged, err = purger.PurgeEvents(ctx, operator.ID, []string{own, foreign}); return })
+	purge := inBackground(func() (err error) {
+		purged, err = purger.PurgeEvents(operator.In(ctx), []string{own, foreign})
+		return
+	})
 	awaitWaiting(t, store.db, holder.pid, []string{"purger"}, purge)
 	holder.commit(t)
 	if err := purge.wait(t); !errors.Is(err, control.ErrForbidden) || len(purged) != 0 {
@@ -130,7 +132,7 @@ func TestPostgresUserDeletionDuringABatchDoesNotDeadlock(t *testing.T) {
 	insertEventRow(t, store, r.fixture, first, `) VALUES ($1, 'hook', $2, $3, $4, 0, 'sql', '', 'low', 'x', '{}'::jsonb, now(), now()`)
 	insertEventRow(t, store, r.fixture, second, `) VALUES ($1, 'hook', $2, $3, $4, 0, 'sql', '', 'low', 'x', '{}'::jsonb, now(), now()`)
 	// The first event is already in the bin, put there by the operator.
-	if _, err := store.db.ExecContext(ctx, `UPDATE event_ingest_outbox SET deleted_at = now(), deleted_by = $2, deleted_by_email = $3 WHERE id = $1`, first, operator.ID, operator.Email); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE event_ingest_outbox SET deleted_at = now(), deleted_by = $2, deleted_by_email = $3 WHERE id = $1`, first, operator.User.ID, operator.User.Email); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,12 +140,12 @@ func TestPostgresUserDeletionDuringABatchDoesNotDeadlock(t *testing.T) {
 	holder.exec(t, `SELECT id FROM event_ingest_outbox WHERE id = $1 FOR UPDATE`, first)
 	batcher, deleter := r.named(t, "batcher", false), r.named(t, "user-deleter", false)
 	batch := inBackground(func() error {
-		_, err := batcher.DeleteEvents(ctx, operator.ID, []string{first, second})
+		_, err := batcher.DeleteEvents(operator.In(ctx), []string{first, second})
 		return err
 	})
 	awaitWaiting(t, store.db, holder.pid, []string{"batcher"}, batch)
 	leaving := inBackground(func() error {
-		_, err := deleter.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, operator.ID)
+		_, err := deleter.db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, operator.User.ID)
 		return err
 	})
 	awaitWaiting(t, store.db, holder.pid, []string{"user-deleter"}, leaving)
@@ -160,7 +162,7 @@ func TestPostgresUserDeletionDuringABatchDoesNotDeadlock(t *testing.T) {
 		if err := store.db.QueryRowContext(ctx, `SELECT deleted_by, COALESCE(deleted_by_email, '') FROM event_ingest_outbox WHERE id = $1`, id).Scan(&by, &email); err != nil {
 			t.Fatal(err)
 		}
-		if by == nil || *by != operator.ID || email != operator.Email {
+		if by == nil || *by != operator.User.ID || email != operator.User.Email {
 			t.Fatalf("expected %s to keep the deleter's id and email, got user %v email %q", id, by, email)
 		}
 	}
@@ -211,10 +213,10 @@ func TestPostgresBatchRefusedWhenTheActorIsDemotedUnderIt(t *testing.T) {
 	id := r.recycled(t, 1)[0]
 	operator := createOperator(t, store, "demoted")
 	demotion := beginEventLockHolder(t, store.db)
-	demotion.exec(t, `UPDATE users SET roles = '{viewer}' WHERE id = $1`, operator.ID)
+	demotion.exec(t, `UPDATE users SET roles = '{viewer}' WHERE id = $1`, operator.User.ID)
 	purger := r.named(t, "purger", false)
 	var purged []string
-	purge := inBackground(func() (err error) { purged, err = purger.PurgeEvents(ctx, operator.ID, []string{id}); return })
+	purge := inBackground(func() (err error) { purged, err = purger.PurgeEvents(operator.In(ctx), []string{id}); return })
 	awaitWaiting(t, store.db, demotion.pid, []string{"purger"}, purge)
 	demotion.commit(t)
 	if err := purge.wait(t); !errors.Is(err, control.ErrForbidden) || len(purged) != 0 {
@@ -232,15 +234,15 @@ func TestPostgresBatchRefusesAnEventUnderAnApplicationItDidNotLock(t *testing.T)
 	ctx := t.Context()
 	r := openEventReplicas(t)
 	store := r.plain
-	other := newEventFixture(t, store, r.adminID)
+	other := newEventFixture(t, store, r.admin)
 	existing := r.fixture.ingest(t, store, "existing")
 	late := "evt_late_" + control.NewID("t")
 	actorRow := beginEventLockHolder(t, store.db)
-	actorRow.exec(t, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, r.adminID)
+	actorRow.exec(t, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, r.admin)
 	batcher := r.named(t, "batcher", false)
 	var changed []string
 	batch := inBackground(func() (err error) {
-		changed, err = batcher.DeleteEvents(ctx, r.adminID, []string{existing, late})
+		changed, err = batcher.DeleteEvents(r.admin.In(ctx), []string{existing, late})
 		return
 	})
 	awaitWaiting(t, store.db, actorRow.pid, []string{"batcher"}, batch)

@@ -10,7 +10,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
+func (s *Store) MaintenanceCleanup(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
 	request, err := control.NormalizeMaintenanceCleanupRequest(request)
 	if err != nil {
 		return control.MaintenanceCleanupReport{}, err
@@ -89,7 +89,7 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request 
 		}
 	}
 	if !request.DryRun {
-		if err := s.audit(ctx, s.db, actorID, "maintenance.cleanup", "operational-data", map[string]any{
+		if err := s.audit(ctx, s.db, "maintenance.cleanup", "operational-data", map[string]any{
 			"application_id": request.ApplicationID,
 			"before":         request.Before.Format(time.RFC3339),
 			"counts":         report.Counts,

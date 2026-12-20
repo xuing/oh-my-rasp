@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
@@ -26,10 +27,7 @@ func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	_, admin, err := store.Login(ctx, "admin@ohmyrasp.local", integrationAdminPassword)
-	if err != nil {
-		t.Fatalf("bootstrap admin must sign in: %v", err)
-	}
+	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 	if n := countRows(t, store, `SELECT count(*) FROM applications WHERE id = $1 AND deleted_at IS NULL`, defaultAppID); n != 1 {
 		t.Fatalf("expected the default application, found %d", n)
 	}
@@ -40,7 +38,7 @@ func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
 	if len(rules) != 0 {
 		t.Fatalf("a fresh installation has no alert rules, got %#v", rules)
 	}
-	if err := store.DeleteApplication(ctx, admin.ID, defaultAppID); err != nil {
+	if err := store.DeleteApplication(admin.In(ctx), defaultAppID); err != nil {
 		t.Fatalf("delete default application: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, defaultAdminID); err != nil {

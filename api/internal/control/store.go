@@ -17,36 +17,36 @@ type Store interface {
 	OperatorStore
 	ListApplications(ctx context.Context, scope tenancy.Scope) ([]Application, error)
 	GetApplication(ctx context.Context, appID string) (Application, error)
-	CreateApplication(ctx context.Context, actorID string, input Application) (Application, error)
-	UpdateApplication(ctx context.Context, actorID string, appID string, patch ApplicationPatch) (Application, error)
-	DeleteApplication(ctx context.Context, actorID string, appID string) error
-	RotateApplicationSecret(ctx context.Context, actorID string, appID string, expectedVersion int64) (ApplicationSecret, error)
-	CreateEnvironment(ctx context.Context, actorID string, appID string, input Environment) (Environment, error)
-	UpdateEnvironment(ctx context.Context, actorID string, appID string, envID string, patch EnvironmentPatch) (Environment, error)
-	DeleteEnvironment(ctx context.Context, actorID string, appID string, envID string) error
+	CreateApplication(ctx context.Context, input Application) (Application, error)
+	UpdateApplication(ctx context.Context, appID string, patch ApplicationPatch) (Application, error)
+	DeleteApplication(ctx context.Context, appID string) error
+	RotateApplicationSecret(ctx context.Context, appID string, expectedVersion int64) (ApplicationSecret, error)
+	CreateEnvironment(ctx context.Context, appID string, input Environment) (Environment, error)
+	UpdateEnvironment(ctx context.Context, appID string, envID string, patch EnvironmentPatch) (Environment, error)
+	DeleteEnvironment(ctx context.Context, appID string, envID string) error
 	ListAgents(ctx context.Context, query AgentQuery) (AgentPage, error)
 	// FleetHealth summarizes every agent ListAgents lists for the query, on
 	// all its pages.
 	FleetHealth(ctx context.Context, query AgentQuery) (FleetHealth, error)
 	GetAgent(ctx context.Context, agentID string) (AgentView, error)
 	AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]AgentStatusGroup, error)
-	UpdateAgent(ctx context.Context, actorID string, agentID string, patch AgentPatch) (AgentView, error)
-	DeleteAgents(ctx context.Context, actorID string, agentIDs []string) (AgentBatchOperationReport, error)
+	UpdateAgent(ctx context.Context, agentID string, patch AgentPatch) (AgentView, error)
+	DeleteAgents(ctx context.Context, agentIDs []string) (AgentBatchOperationReport, error)
 	RegisterAgent(ctx context.Context, appID string, appSecret string, input Agent) (Agent, error)
 	AuthorizeAgent(ctx context.Context, appID string, appSecret string, environmentID string, agentID string) error
 	HeartbeatAgent(ctx context.Context, agentID string, status string, runtimeState ...*AgentRuntimeState) (Agent, error)
 	GetAgentPolicy(ctx context.Context, agentID string) (AgentPolicy, error)
 	ListPolicies(ctx context.Context, query PolicyQuery) ([]PolicySummary, error)
 	GetPolicy(ctx context.Context, policyID string) (Policy, error)
-	CreatePolicy(ctx context.Context, actorID string, draft PolicyDraft) (Policy, error)
-	UpdatePolicy(ctx context.Context, actorID string, policyID string, patch PolicyPatch) (Policy, error)
-	CreatePolicyVersion(ctx context.Context, actorID string, policyID string, rules []Rule, note string) (PolicyVersion, bool, error)
-	RestorePolicyDefaults(ctx context.Context, actorID string, policyID string) (PolicyVersion, bool, error)
+	CreatePolicy(ctx context.Context, draft PolicyDraft) (Policy, error)
+	UpdatePolicy(ctx context.Context, policyID string, patch PolicyPatch) (Policy, error)
+	CreatePolicyVersion(ctx context.Context, policyID string, rules []Rule, note string) (PolicyVersion, bool, error)
+	RestorePolicyDefaults(ctx context.Context, policyID string) (PolicyVersion, bool, error)
 	GetPolicyVersion(ctx context.Context, policyID string, version int) (PolicyVersion, error)
 	ListPolicyAssignments(ctx context.Context, query AssignmentQuery) (AssignmentList, error)
 	ListPolicyAssignmentHistory(ctx context.Context, query AssignmentHistoryQuery) (AssignmentPage, error)
 	PreviewPolicyAssignment(ctx context.Context, draft AssignmentDraft) (AssignmentPreview, error)
-	ChangePolicyAssignment(ctx context.Context, actorID string, draft AssignmentDraft, expectedRevision int64) (PolicyAssignment, error)
+	ChangePolicyAssignment(ctx context.Context, draft AssignmentDraft, expectedRevision int64) (PolicyAssignment, error)
 	IngestEvent(ctx context.Context, event SecurityEvent) (SecurityEvent, error)
 	IngestEventsBatch(ctx context.Context, events []SecurityEvent) (EventBatchIngestResult, error)
 	RecordRuleOverhead(ctx context.Context, samples []RuleOverheadSample) error
@@ -60,9 +60,9 @@ type Store interface {
 	EventFreshness(ctx context.Context) (map[string]time.Time, error)
 	// DeleteEvents, RestoreEvents and PurgeEvents return the ids they changed,
 	// in request order; ids already in the requested state are left out.
-	DeleteEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error)
-	RestoreEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error)
-	PurgeEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error)
+	DeleteEvents(ctx context.Context, eventIDs []string) ([]string, error)
+	RestoreEvents(ctx context.Context, eventIDs []string) ([]string, error)
+	PurgeEvents(ctx context.Context, eventIDs []string) ([]string, error)
 	ListDependencies(ctx context.Context, query DependencyQuery) (DependencyPage, error)
 	// StreamDependencies visits every dependency the query selects, in list
 	// order and without paging; an error from visit stops it.
@@ -72,19 +72,19 @@ type Store interface {
 	Overview(ctx context.Context, query OverviewQuery) (Overview, error)
 	EventTotals(ctx context.Context, scope tenancy.Scope) (EventTotals, error)
 	Observability(ctx context.Context, query ObservabilityQuery) (ObservabilityReport, error)
-	// GetSystemSettings is the one reader of the organization-wide settings:
+	// GetSystemSettings is the one reader of the installation-wide settings:
 	// the fleet's version status and the connect snippet read them here.
 	GetSystemSettings(ctx context.Context) (SystemSettings, error)
-	UpdateSystemSettings(ctx context.Context, actorID string, change SystemSettingsChange) (SystemSettings, error)
+	UpdateSystemSettings(ctx context.Context, change SystemSettingsChange) (SystemSettings, error)
 	ScopeSettings(ctx context.Context, scope SettingsScope) (ScopeSettings, error)
-	UpdateScopeSettings(ctx context.Context, actorID string, scope SettingsScope, patch SettingsPatch) (ScopeSettings, error)
+	UpdateScopeSettings(ctx context.Context, scope SettingsScope, patch SettingsPatch) (ScopeSettings, error)
 	ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (ApplicationConfig, error)
-	MaintenanceCleanup(ctx context.Context, actorID string, request MaintenanceCleanupRequest) (MaintenanceCleanupReport, error)
+	MaintenanceCleanup(ctx context.Context, request MaintenanceCleanupRequest) (MaintenanceCleanupReport, error)
 	ListAlertRules(ctx context.Context, queries ...AlertRuleQuery) ([]AlertRule, error)
 	GetAlertRule(ctx context.Context, alertRuleID string) (AlertRule, error)
-	CreateAlertRule(ctx context.Context, actorID string, input AlertRule) (AlertRule, error)
-	UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, patch AlertRulePatch) (AlertRule, error)
-	DeleteAlertRule(ctx context.Context, actorID string, alertRuleID string) error
+	CreateAlertRule(ctx context.Context, input AlertRule) (AlertRule, error)
+	UpdateAlertRule(ctx context.Context, alertRuleID string, patch AlertRulePatch) (AlertRule, error)
+	DeleteAlertRule(ctx context.Context, alertRuleID string) error
 	ListAlertDeliveries(ctx context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error)
 	// ClaimAlertDeliveries leases up to limit due deliveries to workerID, oldest
 	// first. A due delivery whose rule left the activation that queued it, or
@@ -106,7 +106,7 @@ type Store interface {
 	// error kept. lastError is the worker's own wording, shown to readers who
 	// may not see the target, and is recorded as sanitized.
 	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error)
-	RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error
+	RecordAuditLog(ctx context.Context, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context, filter AuditFilter, after *AuditCursor, limit int) (AuditPage, error)
 	GetAuditLog(ctx context.Context, auditLogID string) (AuditLog, error)
 	ExportAuditLogs(ctx context.Context, filter AuditFilter, limit int) (AuditExport, error)

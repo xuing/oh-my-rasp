@@ -21,12 +21,12 @@ import (
 type fleet struct {
 	t     *testing.T
 	store control.Store
-	actor string
+	actor Actor
 }
 
-func newFleet(t *testing.T, store control.Store, actorID string) fleet {
+func newFleet(t *testing.T, store control.Store, admin Actor) fleet {
 	t.Helper()
-	return fleet{t: t, store: store, actor: actorID}
+	return fleet{t: t, store: store, actor: admin}
 }
 
 func logRule(name string) control.Rule {
@@ -35,7 +35,7 @@ func logRule(name string) control.Rule {
 
 func (f fleet) application(name string) (control.Application, control.Environment) {
 	f.t.Helper()
-	app, err := f.store.CreateApplication(f.t.Context(), f.actor, control.Application{Name: name + " " + control.NewID("app")})
+	app, err := f.store.CreateApplication(f.actor.In(f.t.Context()), control.Application{Name: name + " " + control.NewID("app")})
 	if err != nil {
 		f.t.Fatalf("create application: %v", err)
 	}
@@ -44,7 +44,7 @@ func (f fleet) application(name string) (control.Application, control.Environmen
 
 func (f fleet) environment(app control.Application, name string) control.Environment {
 	f.t.Helper()
-	env, err := f.store.CreateEnvironment(f.t.Context(), f.actor, app.ID, control.Environment{Name: name + " " + control.NewID("env"), Kind: "production"})
+	env, err := f.store.CreateEnvironment(f.actor.In(f.t.Context()), app.ID, control.Environment{Name: name + " " + control.NewID("env"), Kind: "production"})
 	if err != nil {
 		f.t.Fatalf("create environment: %v", err)
 	}
@@ -56,7 +56,7 @@ func (f fleet) policy(name string, applicationID string, rules ...control.Rule) 
 	if len(rules) == 0 {
 		rules = []control.Rule{logRule(name)}
 	}
-	policy, err := f.store.CreatePolicy(f.t.Context(), f.actor, control.PolicyDraft{Name: name + " " + control.NewID("pol"), ApplicationID: applicationID, Rules: rules})
+	policy, err := f.store.CreatePolicy(f.actor.In(f.t.Context()), control.PolicyDraft{Name: name + " " + control.NewID("pol"), ApplicationID: applicationID, Rules: rules})
 	if err != nil {
 		f.t.Fatalf("create policy %s: %v", name, err)
 	}
@@ -65,7 +65,7 @@ func (f fleet) policy(name string, applicationID string, rules ...control.Rule) 
 
 func (f fleet) version(policyID string, rules ...control.Rule) control.PolicyVersion {
 	f.t.Helper()
-	version, created, err := f.store.CreatePolicyVersion(f.t.Context(), f.actor, policyID, rules, "")
+	version, created, err := f.store.CreatePolicyVersion(f.actor.In(f.t.Context()), policyID, rules, "")
 	if err != nil || !created {
 		f.t.Fatalf("create version: created %v, %v", created, err)
 	}
@@ -95,7 +95,7 @@ func (f fleet) change(draft control.AssignmentDraft) (control.PolicyAssignment, 
 	if err := draft.Validate(); err != nil {
 		f.t.Fatalf("draft %#v is malformed: %v", draft, err)
 	}
-	return f.store.ChangePolicyAssignment(f.t.Context(), f.actor, draft, f.revision())
+	return f.store.ChangePolicyAssignment(f.actor.In(f.t.Context()), draft, f.revision())
 }
 
 func (f fleet) assign(draft control.AssignmentDraft) control.PolicyAssignment {
@@ -117,7 +117,7 @@ func canary(scope control.PolicyScope, policyID string, version int, percent int
 	return draft
 }
 
-var organization = control.PolicyScope{Kind: control.ScopeOrganization}
+var organization = control.PolicyScope{Kind: control.ScopeInstallation}
 
 func applicationScope(app control.Application) control.PolicyScope {
 	return control.PolicyScope{Kind: control.ScopeApplication, ApplicationID: app.ID}
@@ -155,8 +155,8 @@ func requireField(t *testing.T, label string, err error, path string, code strin
 
 // AgentsOfDeletedApplicationsAreGone checks that deleting an application
 // takes its agents out of every agent read.
-func AgentsOfDeletedApplicationsAreGone(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func AgentsOfDeletedApplicationsAreGone(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Doomed")
 	agent := f.agent(app, env, "doomed-1")
@@ -164,7 +164,7 @@ func AgentsOfDeletedApplicationsAreGone(t *testing.T, store control.Store, actor
 	if err != nil || page.Total != 1 || page.Items[0].ID != agent.ID {
 		t.Fatalf("before deletion: %#v, %v", page, err)
 	}
-	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
+	if err := store.DeleteApplication(admin.In(ctx), app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
 	page, err = store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true})
@@ -177,7 +177,7 @@ func AgentsOfDeletedApplicationsAreGone(t *testing.T, store control.Store, actor
 	if _, err := store.GetAgent(ctx, agent.ID); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("get agent of a deleted application: expected ErrNotFound, got %v", err)
 	}
-	report, err := store.DeleteAgents(ctx, actorID, []string{agent.ID})
+	report, err := store.DeleteAgents(admin.In(ctx), []string{agent.ID})
 	if err != nil || len(report.IDs) != 0 {
 		t.Fatalf("deleting an agent of a deleted application reports %#v, %v", report, err)
 	}
@@ -186,22 +186,22 @@ func AgentsOfDeletedApplicationsAreGone(t *testing.T, store control.Store, actor
 // PolicyVersionsAreImmutableAndShared checks one allocation path: identical
 // normalized rules return the version that holds them, other rules make the
 // next version, and invalid or oversized rule lists are refused.
-func PolicyVersionsAreImmutableAndShared(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func PolicyVersionsAreImmutableAndShared(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	policy := f.policy("Versions", "", logRule("first"))
 	if len(policy.Versions) != 1 || policy.LatestVersion != 1 || policy.Versions[0].RuleCount != 1 {
 		t.Fatalf("a policy starts with one version: %#v", policy)
 	}
 	first, err := store.GetPolicyVersion(ctx, policy.ID, 1)
-	if err != nil || first.Rules[0].ID == "" || first.CreatedBy == nil || first.CreatedBy.ID != actorID {
+	if err != nil || first.Rules[0].ID == "" || first.CreatedBy == nil || first.CreatedBy.ID != admin.User.ID {
 		t.Fatalf("version 1: %#v, %v", first, err)
 	}
 
 	spaced := logRule("first")
 	spaced.Name, spaced.Expression = " first ", " message contains first "
 	for label, rules := range map[string][]control.Rule{"same rules": {spaced}, "stored rules with their ids": first.Rules} {
-		again, created, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, rules, "again")
+		again, created, err := store.CreatePolicyVersion(admin.In(ctx), policy.ID, rules, "again")
 		if err != nil || created || again.Version != 1 {
 			t.Fatalf("%s: expected version 1 again, got %d created=%v, %v", label, again.Version, created, err)
 		}
@@ -215,47 +215,47 @@ func PolicyVersionsAreImmutableAndShared(t *testing.T, store control.Store, acto
 		t.Fatalf("version 1 changed: %#v, %v", unchanged, err)
 	}
 
-	restored, created, err := store.RestorePolicyDefaults(ctx, actorID, policy.ID)
+	restored, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID)
 	if err != nil || !created || restored.Version != 3 || restored.RuleCount != len(control.DefaultPolicyRules()) {
 		t.Fatalf("restore defaults: %d created=%v, %v", restored.Version, created, err)
 	}
-	again, created, err := store.RestorePolicyDefaults(ctx, actorID, policy.ID)
+	again, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID)
 	if err != nil || created || again.Version != 3 {
 		t.Fatalf("restoring defaults again: %d created=%v, %v", again.Version, created, err)
 	}
 
-	_, _, err = store.CreatePolicyVersion(ctx, actorID, policy.ID, []control.Rule{}, "")
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{}, "")
 	requireField(t, "empty rules", err, "/rules", control.FieldTooShort)
 	big := logRule("big")
 	big.Description = strings.Repeat("x", control.MaxEncodedRulesBytes)
-	_, _, err = store.CreatePolicyVersion(ctx, actorID, policy.ID, []control.Rule{big}, "")
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{big}, "")
 	requireField(t, "oversized rules", err, "/rules", control.FieldTooLong)
 	bad := logRule("bad")
 	bad.Type, bad.When = "declarative", []declarative.Predicate{{Field: "arg", Op: "matches", Value: "("}}
-	_, _, err = store.CreatePolicyVersion(ctx, actorID, policy.ID, []control.Rule{logRule("ok"), bad}, "")
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{logRule("ok"), bad}, "")
 	requireField(t, "bad predicate", err, "/rules/1/when/0/value", control.FieldInvalidFormat)
 
-	if _, _, err := store.CreatePolicyVersion(ctx, actorID, "pol_missing", []control.Rule{logRule("x")}, ""); !errors.Is(err, control.ErrNotFound) {
+	if _, _, err := store.CreatePolicyVersion(admin.In(ctx), "pol_missing", []control.Rule{logRule("x")}, ""); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("version of a missing policy: %v", err)
 	}
 	archived := true
-	if _, err := store.UpdatePolicy(ctx, actorID, policy.ID, control.PolicyPatch{Archived: &archived}); err != nil {
+	if _, err := store.UpdatePolicy(admin.In(ctx), policy.ID, control.PolicyPatch{Archived: &archived}); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
-	_, _, err = store.CreatePolicyVersion(ctx, actorID, policy.ID, []control.Rule{logRule("late")}, "")
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{logRule("late")}, "")
 	requireAssignmentConflict(t, "version of an archived policy", err)
 }
 
 // ConcurrentIdenticalVersionsAllocateOnce checks that racing requests with
 // the same rules make one version and all return it.
-func ConcurrentIdenticalVersionsAllocateOnce(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func ConcurrentIdenticalVersionsAllocateOnce(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	policy := f.policy("Race", "")
 	versions, created := make([]int, 8), make([]bool, 8)
 	var wg sync.WaitGroup
 	for i := range versions {
 		wg.Go(func() {
-			version, made, err := store.CreatePolicyVersion(t.Context(), actorID, policy.ID, []control.Rule{logRule("raced")}, "")
+			version, made, err := store.CreatePolicyVersion(admin.In(t.Context()), policy.ID, []control.Rule{logRule("raced")}, "")
 			if err != nil {
 				t.Errorf("racer %d: %v", i, err)
 			}
@@ -275,8 +275,8 @@ func ConcurrentIdenticalVersionsAllocateOnce(t *testing.T, store control.Store, 
 // organization-wide policies and its applications' policies, with only the
 // assignments of scopes it sees, and that an assigned policy cannot be
 // archived.
-func PoliciesAreVisibleByScope(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func PoliciesAreVisibleByScope(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	appA, envA := f.application("Visible A")
 	appB, envB := f.application("Visible B")
@@ -285,7 +285,7 @@ func PoliciesAreVisibleByScope(t *testing.T, store control.Store, actorID string
 	f.assign(full(environmentScope(envB), shared.ID, 1))
 	f.assign(full(applicationScope(appA), ownA.ID, 1))
 	f.assign(full(environmentScope(envA), shared.ID, 1))
-	scopeA := tenancy.Scope{appA.ID}
+	scopeA := tenancy.Only(appA.ID)
 
 	summaries, err := store.ListPolicies(ctx, control.PolicyQuery{Scope: scopeA})
 	if err != nil {
@@ -310,9 +310,9 @@ func PoliciesAreVisibleByScope(t *testing.T, store control.Store, actorID string
 	}
 
 	archived := true
-	_, err = store.UpdatePolicy(ctx, actorID, shared.ID, control.PolicyPatch{Archived: &archived})
+	_, err = store.UpdatePolicy(admin.In(ctx), shared.ID, control.PolicyPatch{Archived: &archived})
 	requireAssignmentConflict(t, "archiving an assigned policy", err)
-	if _, err := store.UpdatePolicy(ctx, actorID, ownB.ID, control.PolicyPatch{Archived: &archived}); err != nil {
+	if _, err := store.UpdatePolicy(admin.In(ctx), ownB.ID, control.PolicyPatch{Archived: &archived}); err != nil {
 		t.Fatalf("archive an unassigned policy: %v", err)
 	}
 	live, _ := store.ListPolicies(ctx, control.PolicyQuery{})
@@ -321,7 +321,7 @@ func PoliciesAreVisibleByScope(t *testing.T, store control.Store, actorID string
 		t.Fatalf("archived filter: live %#v archived %#v", live, gone)
 	}
 	f.assign(control.AssignmentDraft{Scope: environmentScope(envB), Action: control.UnassignPolicy})
-	if _, err := store.UpdatePolicy(ctx, actorID, ownA.ID, control.PolicyPatch{Archived: &archived}); err == nil {
+	if _, err := store.UpdatePolicy(admin.In(ctx), ownA.ID, control.PolicyPatch{Archived: &archived}); err == nil {
 		t.Fatal("archived a policy application A still runs")
 	}
 }
@@ -329,8 +329,8 @@ func PoliciesAreVisibleByScope(t *testing.T, store control.Store, actorID string
 // AssignmentChangesSerializeOnOneRevision checks the organization revision:
 // every change raises it, and a change prepared against an older one is
 // refused on /expected_revision.
-func AssignmentChangesSerializeOnOneRevision(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func AssignmentChangesSerializeOnOneRevision(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, _ := f.application("Serial")
 	policy := f.policy("Serial", "")
@@ -339,7 +339,7 @@ func AssignmentChangesSerializeOnOneRevision(t *testing.T, store control.Store, 
 	if row.Revision != start+1 || f.revision() != start+1 {
 		t.Fatalf("revision after one change: row %d list %d, want %d", row.Revision, f.revision(), start+1)
 	}
-	_, err := store.ChangePolicyAssignment(ctx, actorID, full(applicationScope(app), policy.ID, 1), start)
+	_, err := store.ChangePolicyAssignment(admin.In(ctx), full(applicationScope(app), policy.ID, 1), start)
 	var conflict control.ConflictError
 	if !errors.As(err, &conflict) || conflict.Field != "/expected_revision" {
 		t.Fatalf("stale change: expected a conflict on /expected_revision, got %v", err)
@@ -349,7 +349,7 @@ func AssignmentChangesSerializeOnOneRevision(t *testing.T, store control.Store, 
 	var wg sync.WaitGroup
 	for i := range results {
 		wg.Go(func() {
-			_, results[i] = store.ChangePolicyAssignment(ctx, actorID, full(applicationScope(app), policy.ID, 1), start+1)
+			_, results[i] = store.ChangePolicyAssignment(admin.In(ctx), full(applicationScope(app), policy.ID, 1), start+1)
 		})
 	}
 	wg.Wait()
@@ -369,8 +369,8 @@ func AssignmentChangesSerializeOnOneRevision(t *testing.T, store control.Store, 
 
 // CanaryAssignmentsFollowTheTreeRules checks when a partial assignment may
 // start, what it falls back to, and that its baseline is captured once.
-func CanaryAssignmentsFollowTheTreeRules(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func CanaryAssignmentsFollowTheTreeRules(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	app, env := f.application("Canary")
 	base, next, other := f.policy("Base", ""), f.policy("Next", ""), f.policy("Other", "")
 	f.version(base.ID, logRule("base two"))
@@ -422,14 +422,14 @@ func CanaryAssignmentsFollowTheTreeRules(t *testing.T, store control.Store, acto
 
 // OnlyAssignablePoliciesAreAssigned checks the policy and version an
 // assignment names.
-func OnlyAssignablePoliciesAreAssigned(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func OnlyAssignablePoliciesAreAssigned(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	appA, _ := f.application("Assignable A")
 	appB, _ := f.application("Assignable B")
 	shared, ownA, retired := f.policy("Shared", ""), f.policy("Own A", appA.ID), f.policy("Retired", "")
 	archived := true
-	if _, err := store.UpdatePolicy(ctx, actorID, retired.ID, control.PolicyPatch{Archived: &archived}); err != nil {
+	if _, err := store.UpdatePolicy(admin.In(ctx), retired.ID, control.PolicyPatch{Archived: &archived}); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
 	for _, tc := range []struct {
@@ -455,8 +455,8 @@ func OnlyAssignablePoliciesAreAssigned(t *testing.T, store control.Store, actorI
 
 // PreviewCountsTheBlastRadius checks a preview's counts against the agents
 // it decides and the revision it was read at.
-func PreviewCountsTheBlastRadius(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func PreviewCountsTheBlastRadius(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Blast")
 	overridden := f.environment(app, "staging")
@@ -470,7 +470,7 @@ func PreviewCountsTheBlastRadius(t *testing.T, store control.Store, actorID stri
 	f.agent(app, overridden, "blast-staging")
 	ignored := f.agent(app, env, "blast-ignored")
 	yes := true
-	if _, err := store.UpdateAgent(ctx, actorID, ignored.ID, control.AgentPatch{Ignored: &yes}); err != nil {
+	if _, err := store.UpdateAgent(admin.In(ctx), ignored.ID, control.AgentPatch{Ignored: &yes}); err != nil {
 		t.Fatalf("ignore agent: %v", err)
 	}
 
@@ -508,8 +508,8 @@ func PreviewCountsTheBlastRadius(t *testing.T, store control.Store, actorID stri
 
 // AssignmentHistoryListsEveryChange checks a scope's history: newest first,
 // unassign rows included, superseded rows marked, restores linked.
-func AssignmentHistoryListsEveryChange(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func AssignmentHistoryListsEveryChange(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, _ := f.application("History")
 	policy := f.policy("History", "")
@@ -534,7 +534,7 @@ func AssignmentHistoryListsEveryChange(t *testing.T, store control.Store, actorI
 	if err != nil || len(rest.Items) != 1 || rest.Items[0].ID != first.ID || rest.Items[0].SupersededAt == nil || rest.NextCursor != "" {
 		t.Fatalf("second page: %#v, %v", rest, err)
 	}
-	if rest.Items[0].Scope.ApplicationName != app.Name || rest.Items[0].Target.PolicyName != policy.Name || rest.Items[0].CreatedBy.ID != actorID {
+	if rest.Items[0].Scope.ApplicationName != app.Name || rest.Items[0].Target.PolicyName != policy.Name || rest.Items[0].CreatedBy.ID != admin.User.ID {
 		t.Fatalf("history rows carry names: %#v", rest.Items[0])
 	}
 	if _, err := control.ParseHistoryCursor(organization, page.NextCursor); err == nil {
@@ -545,8 +545,8 @@ func AssignmentHistoryListsEveryChange(t *testing.T, store control.Store, actorI
 // AgentsResolveTheirAssignments checks what agents pull and report: nothing
 // assigned is an empty document, a canary splits agents by bucket, and the
 // views carry the effective policy and derived states.
-func AgentsResolveTheirAssignments(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func AgentsResolveTheirAssignments(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Resolve")
 	var agents []control.Agent
@@ -592,10 +592,10 @@ func AgentsResolveTheirAssignments(t *testing.T, store control.Store, actorID st
 // online, outdated, and drift or refused. Ignored agents count only when the
 // query includes them, and the query's filters narrow the counts as they
 // narrow the list.
-func FleetHealthSummarizesTheList(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func FleetHealthSummarizesTheList(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
-	setMinimumAgentVersion(t, store, actorID, "1.0.0")
+	setMinimumAgentVersion(t, store, admin, "1.0.0")
 	app, env := f.application("Health")
 	policy := f.policy("Health", "")
 	f.assign(full(applicationScope(app), policy.ID, 1))
@@ -614,7 +614,7 @@ func FleetHealthSummarizesTheList(t *testing.T, store control.Store, actorID str
 	register("drifted", "0.9.0", "degraded", &control.AgentRuntimeState{InstalledPolicyID: policy.ID, InstalledPolicyVersion: 7})
 	register("refused", "nightly", "offline", &control.AgentRuntimeState{ControlWriteRefused: &yes})
 	ignored := register("ignored", "0.9.0", "online", &control.AgentRuntimeState{ControlWriteRefused: &yes})
-	if _, err := store.UpdateAgent(ctx, actorID, ignored.ID, control.AgentPatch{Ignored: &yes}); err != nil {
+	if _, err := store.UpdateAgent(admin.In(ctx), ignored.ID, control.AgentPatch{Ignored: &yes}); err != nil {
 		t.Fatalf("ignore: %v", err)
 	}
 
@@ -650,10 +650,10 @@ func FleetHealthSummarizesTheList(t *testing.T, store control.Store, actorID str
 	}
 }
 
-func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
-	setMinimumAgentVersion(t, store, actorID, "1.0.0")
+	setMinimumAgentVersion(t, store, admin, "1.0.0")
 	app, env := f.application("Views")
 	policy := f.policy("Views", "")
 	f.assign(full(applicationScope(app), policy.ID, 1))
@@ -752,7 +752,7 @@ func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID stri
 	}
 
 	alias, no := "Primary", false
-	view, err := store.UpdateAgent(ctx, actorID, silent.ID, control.AgentPatch{Alias: &alias, Ignored: &yes})
+	view, err := store.UpdateAgent(admin.In(ctx), silent.ID, control.AgentPatch{Alias: &alias, Ignored: &yes})
 	if err != nil || view.Alias != "Primary" || view.IgnoredAt.IsZero() {
 		t.Fatalf("update agent: %#v, %v", view, err)
 	}
@@ -760,7 +760,7 @@ func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID stri
 	if page.Total != 3 {
 		t.Fatalf("ignored agents are left out by default: %d", page.Total)
 	}
-	if view, err = store.UpdateAgent(ctx, actorID, silent.ID, control.AgentPatch{Ignored: &no}); err != nil || !view.IgnoredAt.IsZero() {
+	if view, err = store.UpdateAgent(admin.In(ctx), silent.ID, control.AgentPatch{Ignored: &no}); err != nil || !view.IgnoredAt.IsZero() {
 		t.Fatalf("stop ignoring: %#v, %v", view, err)
 	}
 
@@ -776,8 +776,8 @@ func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID stri
 // as sent and derive the agent views' connectivity, the overview counts as
 // online exactly the agents the connectivity filter does, and an empty
 // report is recorded as online.
-func ReportedStatusesMeanOneThing(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func ReportedStatusesMeanOneThing(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Statuses")
 	want := map[string]struct{ recorded, connectivity string }{
@@ -827,8 +827,8 @@ type Corruption func(policyID string, version int)
 // is still recorded. A change that would copy the broken reference or make
 // it decide more agents is refused alike in preview and apply. A valid full
 // replacement, or unassigning the broken row, repairs it.
-func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, actorID string, corruptions map[string]Corruption) {
-	f := newFleet(t, store, actorID)
+func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, admin Actor, corruptions map[string]Corruption) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	seen, refused := 7, true
 	reported := &control.AgentRuntimeState{InstalledPolicyID: "pol_seen", InstalledPolicyVersion: seen, ControlWriteRefused: &refused}
@@ -860,7 +860,7 @@ func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, ac
 			// fails a read whatever page it would be on.
 			ignored := f.agent(app, canaryEnv, "ignored-"+kind)
 			yes := true
-			if _, err := store.UpdateAgent(ctx, actorID, ignored.ID, control.AgentPatch{Ignored: &yes}); err != nil {
+			if _, err := store.UpdateAgent(admin.In(ctx), ignored.ID, control.AgentPatch{Ignored: &yes}); err != nil {
 				t.Fatalf("%s: ignore: %v", what, err)
 			}
 			if side == "target" {
@@ -895,7 +895,7 @@ func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, ac
 				return len(logs)
 			}
 			before, alias := audits(), "renamed"
-			if _, err := store.UpdateAgent(ctx, actorID, inTarget.ID, control.AgentPatch{Alias: &alias}); !errors.Is(err, control.ErrInconsistentAssignment) || audits() != before {
+			if _, err := store.UpdateAgent(admin.In(ctx), inTarget.ID, control.AgentPatch{Alias: &alias}); !errors.Is(err, control.ErrInconsistentAssignment) || audits() != before {
 				t.Fatalf("%s: renaming an inconsistent agent must change and audit nothing: %v, %d audits after %d", what, err, audits(), before)
 			}
 			for _, agent := range []*control.Agent{inTarget, inBaseline} {
@@ -924,7 +924,7 @@ func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, ac
 			for label, draft := range refusals {
 				prepared := f.revision()
 				_, previewErr := store.PreviewPolicyAssignment(ctx, draft)
-				_, applyErr := store.ChangePolicyAssignment(ctx, actorID, draft, prepared)
+				_, applyErr := store.ChangePolicyAssignment(admin.In(ctx), draft, prepared)
 				if previewErr == nil || applyErr == nil || previewErr.Error() != applyErr.Error() || f.revision() != prepared {
 					t.Fatalf("%s: %s must be refused alike: preview %v, apply %v, revision %d after %d", what, label, previewErr, applyErr, f.revision(), prepared)
 				}
@@ -960,8 +960,8 @@ func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, ac
 
 // ArchivingAdvancesTheAssignmentRevision checks that archiving a policy
 // stales a change prepared before it, since it changes what may be assigned.
-func ArchivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func ArchivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	keep, retire := f.policy("Keep", ""), f.policy("Retire", "")
 	// The change is prepared as the console prepares it, from a preview of
@@ -975,7 +975,7 @@ func ArchivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, a
 	}
 	prepared := preview.Revision
 	archived := true
-	if _, err := store.UpdatePolicy(ctx, actorID, retire.ID, control.PolicyPatch{Archived: &archived}); err != nil {
+	if _, err := store.UpdatePolicy(admin.In(ctx), retire.ID, control.PolicyPatch{Archived: &archived}); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
 	if got := f.revision(); got != prepared+1 {
@@ -983,7 +983,7 @@ func ArchivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, a
 	}
 	var conflict control.ConflictError
 	for label, draft := range map[string]control.AssignmentDraft{"the archived policy": assignRetired, "another policy": full(organization, keep.ID, 1)} {
-		_, err = store.ChangePolicyAssignment(ctx, actorID, draft, prepared)
+		_, err = store.ChangePolicyAssignment(admin.In(ctx), draft, prepared)
 		if !errors.As(err, &conflict) || conflict.Field != "/expected_revision" {
 			t.Fatalf("assigning %s, prepared before the archive, must be stale, got %v", label, err)
 		}
@@ -991,10 +991,10 @@ func ArchivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, a
 	if _, err := store.PreviewPolicyAssignment(ctx, assignRetired); err == nil {
 		t.Fatal("a preview after the archive must refuse the archived policy")
 	}
-	if _, err := store.UpdatePolicy(ctx, actorID, retire.ID, control.PolicyPatch{Archived: &archived}); err != nil || f.revision() != prepared+1 {
+	if _, err := store.UpdatePolicy(admin.In(ctx), retire.ID, control.PolicyPatch{Archived: &archived}); err != nil || f.revision() != prepared+1 {
 		t.Fatalf("archiving an archived policy changes nothing: revision %d, %v", f.revision(), err)
 	}
-	if _, err := store.ChangePolicyAssignment(ctx, actorID, full(organization, keep.ID, 1), prepared+1); err != nil {
+	if _, err := store.ChangePolicyAssignment(admin.In(ctx), full(organization, keep.ID, 1), prepared+1); err != nil {
 		t.Fatalf("a change prepared after the archive: %v", err)
 	}
 }
@@ -1002,8 +1002,8 @@ func ArchivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, a
 // AgentsAreRegisteredAndDeletedWithTheirDefaults checks what registering fills
 // in, that an empty runtime report is none, and that deleting an agent leaves
 // no finding of it and no dependency that names it.
-func AgentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func AgentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Defaults")
 	policy := f.policy("Defaults", "")
@@ -1029,7 +1029,7 @@ func AgentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.
 	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{ApplicationID: app.ID, EnvironmentID: env.ID, AgentID: agent.ID, CheckID: "tls", Title: "TLS", Severity: "high", Status: "failed"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DeleteAgents(ctx, actorID, []string{agent.ID}); err != nil {
+	if _, err := store.DeleteAgents(admin.In(ctx), []string{agent.ID}); err != nil {
 		t.Fatalf("delete agent: %v", err)
 	}
 	dependencies, err := store.ListDependencies(ctx, control.DependencyQuery{ApplicationID: app.ID})
@@ -1044,8 +1044,8 @@ func AgentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.
 
 // RuleIDsAreCheckedAsStored checks that uniqueness and the size budget are
 // decided on the rules as stored, with their minted ids.
-func RuleIDsAreCheckedAsStored(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func RuleIDsAreCheckedAsStored(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	policy := f.policy("Minted", "", logRule("minted"))
 	minted := f.version(policy.ID, logRule("minted two"))
@@ -1054,7 +1054,7 @@ func RuleIDsAreCheckedAsStored(t *testing.T, store control.Store, actorID string
 	// has the same content at the same position.
 	explicit := logRule("explicit")
 	explicit.ID = minted.Rules[0].ID
-	_, _, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, []control.Rule{logRule("minted two"), explicit}, "")
+	_, _, err := store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{logRule("minted two"), explicit}, "")
 	requireField(t, "an explicit id equal to a minted one", err, "/rules/1/id", control.FieldConflict)
 	validation := control.ValidateRules([]control.Rule{explicit, explicit})
 	if validation.Valid || validation.Problems[0].Path != "/rules/1/id" {
@@ -1081,7 +1081,7 @@ func RuleIDsAreCheckedAsStored(t *testing.T, store control.Store, actorID string
 	}{"exactly the budget as stored": {0, true}, "over the budget only as stored": {1, false}, "under the budget as stored": {-1, true}} {
 		rules := withDescription(tc.over)
 		validation := control.ValidateRules(rules)
-		_, _, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, rules, label)
+		_, _, err := store.CreatePolicyVersion(admin.In(ctx), policy.ID, rules, label)
 		if validation.Valid != tc.valid || (err == nil) != tc.valid {
 			t.Fatalf("%s: validator says %v, store says %v", label, validation, err)
 		}
@@ -1096,8 +1096,8 @@ func RuleIDsAreCheckedAsStored(t *testing.T, store control.Store, actorID string
 // file as a JSON string, where each quote and backslash costs a byte more, and
 // the agents ignore a file over 1 MiB. The budget is decided on the rules as
 // stored, at the byte, and by what the rules cost there, not by their length.
-func RulesFitTheControlFileTheyAreInstalledIn(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func RulesFitTheControlFileTheyAreInstalledIn(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	policy := f.policy("Installed", "", logRule("installed"))
 
@@ -1129,7 +1129,7 @@ func RulesFitTheControlFileTheyAreInstalledIn(t *testing.T, store control.Store,
 			t.Fatalf("%s: the rules are over the length budget, which would refuse them for another reason", label)
 		}
 		validation := control.ValidateRules(rules)
-		_, _, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, rules, label)
+		_, _, err := store.CreatePolicyVersion(admin.In(ctx), policy.ID, rules, label)
 		if validation.Valid != valid || (err == nil) != valid {
 			t.Fatalf("%s: validator says %v, store says %v, want valid=%v", label, validation, err, valid)
 		}
@@ -1158,8 +1158,8 @@ func withDescription(rule control.Rule, description string) control.Rule {
 // StoredRulesAndMetadataAreNeverShared checks that nothing a caller submits or
 // receives aliases what the store holds: mutating either leaves the stored
 // rules, their digest and the metadata unchanged.
-func StoredRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func StoredRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Shared")
 	yes := true
@@ -1168,7 +1168,7 @@ func StoredRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, act
 	rule.Type, rule.When = "declarative", []declarative.Predicate{{Field: "arg", Op: "contains", Value: "x"}}
 	rule.Expression = ""
 	submitted := []control.Rule{rule}
-	policy, err := store.CreatePolicy(ctx, actorID, control.PolicyDraft{Name: "Shared " + control.NewID("pol"), ApplicationID: app.ID, Rules: submitted})
+	policy, err := store.CreatePolicy(admin.In(ctx), control.PolicyDraft{Name: "Shared " + control.NewID("pol"), ApplicationID: app.ID, Rules: submitted})
 	if err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
@@ -1191,7 +1191,7 @@ func StoredRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, act
 	mutate(stored.Rules)
 	again, _ := store.GetPolicyVersion(ctx, policy.ID, 1)
 	unchanged("after mutating a returned version", again.Rules)
-	existing, created, err := store.CreatePolicyVersion(ctx, actorID, policy.ID, again.Rules, "")
+	existing, created, err := store.CreatePolicyVersion(admin.In(ctx), policy.ID, again.Rules, "")
 	if err != nil || created || existing.Version != 1 {
 		t.Fatalf("the stored rules still digest to version 1: %d created=%v, %v", existing.Version, created, err)
 	}
@@ -1209,7 +1209,7 @@ func StoredRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, act
 	unchanged("pulled after mutating a pull", pulledAgain.Rules)
 
 	archived := true
-	archivedPolicy, err := store.UpdatePolicy(ctx, actorID, f.policy("To archive", "").ID, control.PolicyPatch{Archived: &archived})
+	archivedPolicy, err := store.UpdatePolicy(admin.In(ctx), f.policy("To archive", "").ID, control.PolicyPatch{Archived: &archived})
 	if err != nil || archivedPolicy.ArchivedAt == nil {
 		t.Fatalf("archive: %#v, %v", archivedPolicy, err)
 	}
@@ -1235,7 +1235,7 @@ func StoredRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, act
 }
 
 // Fleet holds the checks above by name; each needs a fresh store.
-var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
+var Fleet = map[string]func(t *testing.T, store control.Store, admin Actor){
 	"AgentsOfDeletedApplicationsAreGone":             AgentsOfDeletedApplicationsAreGone,
 	"PolicyVersionsAreImmutableAndShared":            PolicyVersionsAreImmutableAndShared,
 	"ConcurrentIdenticalVersionsAllocateOnce":        ConcurrentIdenticalVersionsAllocateOnce,
@@ -1263,9 +1263,9 @@ var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
 // setMinimumAgentVersion sets the version agents are compared with. An
 // installation has none until an administrator sets one, and then every
 // agent's version status is unknown.
-func setMinimumAgentVersion(t *testing.T, store control.Store, actorID string, version string) {
+func setMinimumAgentVersion(t *testing.T, store control.Store, admin Actor, version string) {
 	t.Helper()
-	if _, err := store.UpdateSystemSettings(t.Context(), actorID, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: &version}}); err != nil {
+	if _, err := store.UpdateSystemSettings(admin.In(t.Context()), control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: &version}}); err != nil {
 		t.Fatalf("minimum version: %v", err)
 	}
 }

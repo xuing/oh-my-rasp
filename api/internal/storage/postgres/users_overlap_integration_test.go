@@ -123,7 +123,7 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 
 		operations := []operation{
 			{"change own password", func(w worker) error {
-				return w.ChangeOwnPassword(ctx, own, storetest.InitialPassword, candidates["own"])
+				return w.ChangeOwnPassword(own.In(ctx), storetest.InitialPassword, candidates["own"])
 			}},
 			{"sign in", func(w worker) (err error) {
 				signedIn, _, err = w.Login(ctx, person.Email, storetest.InitialPassword)
@@ -133,22 +133,22 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 			// An administrator editing their own record, changing their own
 			// password and signing another session out: all on the same row.
 			{"rename self", func(w worker) error {
-				_, err := w.UpdateUser(ctx, bossActor, boss.ID, control.UserPatch{Name: &newName})
+				_, err := w.UpdateUser(bossActor.In(ctx), boss.ID, control.UserPatch{Name: &newName})
 				return err
 			}},
 			{"change own password as administrator", func(w worker) error {
-				return w.ChangeOwnPassword(ctx, bossActor, storetest.InitialPassword, storetest.InitialPassword)
+				return w.ChangeOwnPassword(bossActor.In(ctx), storetest.InitialPassword, storetest.InitialPassword)
 			}},
 			{"logout as administrator", func(w worker) error { return w.Logout(ctx, bossLeaving.SessionToken) }},
 		}
 		personOperations := []string{"change own password", "sign in", "logout"}
 		if withReset {
-			operations = append(operations, operation{"reset", func(w worker) error { return w.ResetUserPassword(ctx, admin, person.ID, candidates["reset"]) }})
+			operations = append(operations, operation{"reset", func(w worker) error { return w.ResetUserPassword(admin.In(ctx), person.ID, candidates["reset"]) }})
 			personOperations = append(personOperations, "reset")
 		}
 		if withDisable {
 			operations = append(operations, operation{"disable", func(w worker) error {
-				_, err := w.UpdateUser(ctx, admin, person.ID, control.UserPatch{Disabled: &yes})
+				_, err := w.UpdateUser(admin.In(ctx), person.ID, control.UserPatch{Disabled: &yes})
 				return err
 			}})
 			personOperations = append(personOperations, "disable")

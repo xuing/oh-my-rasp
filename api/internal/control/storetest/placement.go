@@ -15,8 +15,8 @@ import (
 // policy as withdrawn), and a heartbeat records nothing. Agents beside it are
 // unaffected, and moving the agent back repairs it. misplace stores the agent
 // under the environment, bypassing the store as only a database can.
-func MisplacedAgentsAreUnavailable(t *testing.T, store control.Store, actorID string, misplace func(agentID string, environmentID string)) {
-	f := newFleet(t, store, actorID)
+func MisplacedAgentsAreUnavailable(t *testing.T, store control.Store, admin Actor, misplace func(agentID string, environmentID string)) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Placed")
 	_, foreignEnv := f.application("Elsewhere")

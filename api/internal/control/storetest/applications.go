@@ -31,10 +31,10 @@ func listedApplication(t *testing.T, store control.Store, scope tenancy.Scope, i
 // environments by name with their kinds, fleet counts of agents that are not
 // ignored (online only while the agent reports online), the secret never, and
 // only the applications in the caller's scope.
-func ApplicationReads(t *testing.T, store control.Store, actorID string) {
+func ApplicationReads(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	created, err := store.CreateApplication(ctx, actorID, control.Application{
+	created, err := store.CreateApplication(admin.In(ctx), control.Application{
 		Name:        "Reads " + control.NewID("app"),
 		Description: "Shown in lists",
 		Environments: []control.Environment{
@@ -45,7 +45,7 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	other, err := store.CreateApplication(ctx, actorID, control.Application{
+	other, err := store.CreateApplication(admin.In(ctx), control.Application{
 		Name:         "Reads other " + control.NewID("app"),
 		Environments: []control.Environment{{Name: "b", Kind: "test"}, {Name: "B", Kind: "test"}, {Name: "a", Kind: "test"}},
 	})
@@ -113,10 +113,10 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 			t.Fatalf("heartbeat: %v", err)
 		}
 	}
-	if _, err := store.UpdateAgent(ctx, actorID, agents[3].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
+	if _, err := store.UpdateAgent(admin.In(ctx), agents[3].ID, control.AgentPatch{Ignored: new(true)}); err != nil {
 		t.Fatalf("ignore agent: %v", err)
 	}
-	listed, ok := listedApplication(t, store, nil, created.ID)
+	listed, ok := listedApplication(t, store, tenancy.All(), created.ID)
 	if !ok {
 		t.Fatal("the application is not listed")
 	}
@@ -127,13 +127,13 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 		t.Fatalf("list must carry environments and no secret, got %#v", listed)
 	}
 
-	if _, ok := listedApplication(t, store, tenancy.Scope{created.ID}, other.ID); ok {
+	if _, ok := listedApplication(t, store, tenancy.Only(created.ID), other.ID); ok {
 		t.Fatal("an application outside the scope was listed")
 	}
-	if _, ok := listedApplication(t, store, tenancy.Scope{created.ID}, created.ID); !ok {
+	if _, ok := listedApplication(t, store, tenancy.Only(created.ID), created.ID); !ok {
 		t.Fatal("an application inside the scope was not listed")
 	}
-	if _, ok := listedApplication(t, store, tenancy.Scope{}, created.ID); ok {
+	if _, ok := listedApplication(t, store, tenancy.Only(), created.ID); ok {
 		t.Fatal("an empty scope grants no application")
 	}
 }
@@ -142,15 +142,15 @@ func ApplicationReads(t *testing.T, store control.Store, actorID string) {
 // environments cannot all be stored is refused whole: two environments of one
 // name are a conflict on the environment's name, and nothing is left behind,
 // not even the application's own name.
-func ApplicationCreationIsAtomic(t *testing.T, store control.Store, actorID string) {
+func ApplicationCreationIsAtomic(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	name := "Atomic " + control.NewID("app")
-	_, err := store.CreateApplication(ctx, actorID, control.Application{Name: name, Environments: []control.Environment{
+	_, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name, Environments: []control.Environment{
 		{Name: "qa", Kind: "test"}, {Name: "qa", Kind: "staging"},
 	}})
 	requireConflict(t, "duplicate initial environments", err, control.ErrEnvironmentNameTaken)
-	apps, err := store.ListApplications(ctx, nil)
+	apps, err := store.ListApplications(ctx, tenancy.All())
 	if err != nil {
 		t.Fatalf("list applications: %v", err)
 	}
@@ -159,7 +159,7 @@ func ApplicationCreationIsAtomic(t *testing.T, store control.Store, actorID stri
 			t.Fatalf("the refused application was stored: %#v", app)
 		}
 	}
-	created, err := store.CreateApplication(ctx, actorID, control.Application{Name: name, Environments: []control.Environment{{Name: "qa", Kind: "test"}}})
+	created, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name, Environments: []control.Environment{{Name: "qa", Kind: "test"}}})
 	if err != nil || len(created.Environments) != 1 {
 		t.Fatalf("the name must be free after the refusal, got %#v (%v)", created, err)
 	}
@@ -169,23 +169,23 @@ func ApplicationCreationIsAtomic(t *testing.T, store control.Store, actorID stri
 // renaming, re-kinding and deleting its environments, with the shared
 // conflicts: names are unique among live applications and, per application,
 // among its environments; an environment with agents is not deleted.
-func ApplicationUpdates(t *testing.T, store control.Store, actorID string) {
+func ApplicationUpdates(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	suffix := control.NewID("upd")
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Update " + suffix, Environments: []control.Environment{
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Update " + suffix, Environments: []control.Environment{
 		{Name: "production", Kind: "production"}, {Name: "qa", Kind: "test"},
 	}})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	other, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Update other " + suffix})
+	other, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Update other " + suffix})
 	if err != nil {
 		t.Fatalf("create second application: %v", err)
 	}
 
 	name, description := "Renamed "+suffix, "Now described"
-	updated, err := store.UpdateApplication(ctx, actorID, app.ID, control.ApplicationPatch{Name: &name, Description: &description})
+	updated, err := store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Name: &name, Description: &description})
 	if err != nil {
 		t.Fatalf("update application: %v", err)
 	}
@@ -193,17 +193,17 @@ func ApplicationUpdates(t *testing.T, store control.Store, actorID string) {
 		t.Fatalf("unexpected updated application %#v", updated)
 	}
 	onlyDescription := "Only this"
-	updated, err = store.UpdateApplication(ctx, actorID, app.ID, control.ApplicationPatch{Description: &onlyDescription})
+	updated, err = store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Description: &onlyDescription})
 	if err != nil || updated.Name != name || updated.Description != onlyDescription {
 		t.Fatalf("a patch changes only the members it names, got %#v (%v)", updated, err)
 	}
-	if updated, err = store.UpdateApplication(ctx, actorID, app.ID, control.ApplicationPatch{Name: &name}); err != nil || updated.Name != name {
+	if updated, err = store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Name: &name}); err != nil || updated.Name != name {
 		t.Fatalf("renaming to the same name is not a conflict, got %#v (%v)", updated, err)
 	}
 	taken := other.Name
-	_, err = store.UpdateApplication(ctx, actorID, app.ID, control.ApplicationPatch{Name: &taken})
+	_, err = store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Name: &taken})
 	requireConflict(t, "rename to a taken application name", err, control.ErrApplicationNameTaken)
-	if _, err := store.UpdateApplication(ctx, actorID, "app_missing", control.ApplicationPatch{Name: &name}); !errors.Is(err, control.ErrNotFound) {
+	if _, err := store.UpdateApplication(admin.In(ctx), "app_missing", control.ApplicationPatch{Name: &name}); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("unknown application: expected ErrNotFound, got %v", err)
 	}
 
@@ -212,20 +212,20 @@ func ApplicationUpdates(t *testing.T, store control.Store, actorID string) {
 		production, qa = qa, production
 	}
 	rename := "production"
-	_, err = store.UpdateEnvironment(ctx, actorID, app.ID, qa.ID, control.EnvironmentPatch{Name: &rename})
+	_, err = store.UpdateEnvironment(admin.In(ctx), app.ID, qa.ID, control.EnvironmentPatch{Name: &rename})
 	requireConflict(t, "rename to a taken environment name", err, control.ErrEnvironmentNameTaken)
 	staging, kind, custom := "staging", "staging", "custom"
-	env, err := store.UpdateEnvironment(ctx, actorID, app.ID, qa.ID, control.EnvironmentPatch{Name: &staging, Kind: &kind})
+	env, err := store.UpdateEnvironment(admin.In(ctx), app.ID, qa.ID, control.EnvironmentPatch{Name: &staging, Kind: &kind})
 	if err != nil || env.Name != "staging" || env.Kind != "staging" || env.ID != qa.ID || env.ApplicationID != app.ID {
 		t.Fatalf("update environment: %#v (%v)", env, err)
 	}
-	if env, err = store.UpdateEnvironment(ctx, actorID, app.ID, qa.ID, control.EnvironmentPatch{Kind: &custom}); err != nil || env.Kind != "other" {
+	if env, err = store.UpdateEnvironment(admin.In(ctx), app.ID, qa.ID, control.EnvironmentPatch{Kind: &custom}); err != nil || env.Kind != "other" {
 		t.Fatalf("a kind outside the enum reads as other, got %#v (%v)", env, err)
 	}
-	if _, err := store.UpdateEnvironment(ctx, actorID, other.ID, qa.ID, control.EnvironmentPatch{Name: &staging}); !errors.Is(err, control.ErrNotFound) {
+	if _, err := store.UpdateEnvironment(admin.In(ctx), other.ID, qa.ID, control.EnvironmentPatch{Name: &staging}); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("an environment of another application: expected ErrNotFound, got %v", err)
 	}
-	if _, err := store.CreateEnvironment(ctx, actorID, other.ID, control.Environment{Name: "production", Kind: "production"}); err != nil {
+	if _, err := store.CreateEnvironment(admin.In(ctx), other.ID, control.Environment{Name: "production", Kind: "production"}); err != nil {
 		t.Fatalf("an environment name is scoped to its application: %v", err)
 	}
 
@@ -233,24 +233,24 @@ func ApplicationUpdates(t *testing.T, store control.Store, actorID string) {
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
-	err = store.DeleteEnvironment(ctx, actorID, app.ID, production.ID)
+	err = store.DeleteEnvironment(admin.In(ctx), app.ID, production.ID)
 	var conflict control.ConflictError
 	if !errors.As(err, &conflict) || !errors.Is(err, control.ErrConflict) || conflict != control.ErrEnvironmentInUse(1) || conflict.Field != "" {
 		t.Fatalf("an environment with agents: expected the in-use conflict naming 1 agent, got %#v", err)
 	}
-	if _, err := store.DeleteAgents(ctx, actorID, []string{agent.ID}); err != nil {
+	if _, err := store.DeleteAgents(admin.In(ctx), []string{agent.ID}); err != nil {
 		t.Fatalf("delete agent: %v", err)
 	}
-	if err := store.DeleteEnvironment(ctx, actorID, other.ID, production.ID); !errors.Is(err, control.ErrNotFound) {
+	if err := store.DeleteEnvironment(admin.In(ctx), other.ID, production.ID); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("an environment of another application: expected ErrNotFound, got %v", err)
 	}
-	if err := store.DeleteEnvironment(ctx, actorID, app.ID, production.ID); err != nil {
+	if err := store.DeleteEnvironment(admin.In(ctx), app.ID, production.ID); err != nil {
 		t.Fatalf("delete environment: %v", err)
 	}
-	if err := store.DeleteEnvironment(ctx, actorID, app.ID, production.ID); !errors.Is(err, control.ErrNotFound) {
+	if err := store.DeleteEnvironment(admin.In(ctx), app.ID, production.ID); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("deleting twice: expected ErrNotFound, got %v", err)
 	}
-	if _, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "production", Kind: "production"}); err != nil {
+	if _, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "production", Kind: "production"}); err != nil {
 		t.Fatalf("a deleted environment's name is free again: %v", err)
 	}
 	owners, err := store.ResourceOwners(ctx, control.ResourceEnvironment, []string{production.ID})
@@ -263,10 +263,10 @@ func ApplicationUpdates(t *testing.T, store control.Store, actorID string) {
 // secret stops working at once, the new one is shown once, a stale version is
 // the conflict on /expected_secret_version, and of several rotations racing
 // on one version exactly one wins.
-func SecretRotation(t *testing.T, store control.Store, actorID string) {
+func SecretRotation(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{
 		Name:         "Rotate " + control.NewID("app"),
 		Environments: []control.Environment{{Name: "production", Kind: "production"}},
 	})
@@ -275,7 +275,7 @@ func SecretRotation(t *testing.T, store control.Store, actorID string) {
 	}
 	envID := app.Environments[0].ID
 
-	rotated, err := store.RotateApplicationSecret(ctx, actorID, app.ID, 1)
+	rotated, err := store.RotateApplicationSecret(admin.In(ctx), app.ID, 1)
 	if err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
@@ -295,10 +295,10 @@ func SecretRotation(t *testing.T, store control.Store, actorID string) {
 
 	// Versions are not bounded by the database's int range.
 	for _, stale := range []int64{1, 3, 2147483648, 1 << 40} {
-		_, err = store.RotateApplicationSecret(ctx, actorID, app.ID, stale)
+		_, err = store.RotateApplicationSecret(admin.In(ctx), app.ID, stale)
 		requireConflict(t, "stale rotation", err, control.ErrSecretVersionStale)
 	}
-	if _, err := store.RotateApplicationSecret(ctx, actorID, "app_missing", 1); !errors.Is(err, control.ErrNotFound) {
+	if _, err := store.RotateApplicationSecret(admin.In(ctx), "app_missing", 1); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("unknown application: expected ErrNotFound, got %v", err)
 	}
 
@@ -317,7 +317,7 @@ func SecretRotation(t *testing.T, store control.Store, actorID string) {
 		go func() {
 			defer wg.Done()
 			<-start
-			secret, err := store.RotateApplicationSecret(ctx, actorID, app.ID, 2)
+			secret, err := store.RotateApplicationSecret(admin.In(ctx), app.ID, 2)
 			results <- outcome{secret, err}
 		}()
 	}
@@ -353,15 +353,15 @@ func SecretRotation(t *testing.T, store control.Store, actorID string) {
 // DeletedApplicationIsGone checks that nothing serves a deleted application's
 // environments, agents or settings and that every write aimed at them is not
 // found, while its name is free for a new application that starts empty.
-func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string) {
+func DeletedApplicationIsGone(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	name := "Gone " + control.NewID("app")
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: name, Environments: []control.Environment{{Name: "production", Kind: "production"}}})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name, Environments: []control.Environment{{Name: "production", Kind: "production"}}})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	survivor, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Survivor " + control.NewID("app")})
+	survivor, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Survivor " + control.NewID("app")})
 	if err != nil {
 		t.Fatalf("create second application: %v", err)
 	}
@@ -376,11 +376,11 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	if _, err := store.GetAgentPolicy(ctx, agent.ID); err != nil {
 		t.Fatalf("policy of a live application's agent: %v", err)
 	}
-	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
+	if err := store.DeleteApplication(admin.In(ctx), app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
 
-	if _, ok := listedApplication(t, store, nil, app.ID); ok {
+	if _, ok := listedApplication(t, store, tenancy.All(), app.ID); ok {
 		t.Fatal("a deleted application was listed")
 	}
 	notFound := func(what string, err error) {
@@ -392,16 +392,16 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	_, err = store.GetApplication(ctx, app.ID)
 	notFound("get application", err)
 	label := "x"
-	_, err = store.UpdateApplication(ctx, actorID, app.ID, control.ApplicationPatch{Description: &label})
+	_, err = store.UpdateApplication(admin.In(ctx), app.ID, control.ApplicationPatch{Description: &label})
 	notFound("update application", err)
-	_, err = store.RotateApplicationSecret(ctx, actorID, app.ID, 1)
+	_, err = store.RotateApplicationSecret(admin.In(ctx), app.ID, 1)
 	notFound("rotate secret", err)
-	notFound("delete application again", store.DeleteApplication(ctx, actorID, app.ID))
-	_, err = store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "late", Kind: "test"})
+	notFound("delete application again", store.DeleteApplication(admin.In(ctx), app.ID))
+	_, err = store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "late", Kind: "test"})
 	notFound("create environment", err)
-	_, err = store.UpdateEnvironment(ctx, actorID, app.ID, env.ID, control.EnvironmentPatch{Name: &label})
+	_, err = store.UpdateEnvironment(admin.In(ctx), app.ID, env.ID, control.EnvironmentPatch{Name: &label})
 	notFound("update environment", err)
-	notFound("delete environment", store.DeleteEnvironment(ctx, actorID, app.ID, env.ID))
+	notFound("delete environment", store.DeleteEnvironment(admin.In(ctx), app.ID, env.ID))
 	_, err = store.ScopeSettings(ctx, control.SettingsScope{ApplicationID: app.ID})
 	notFound("application settings", err)
 	_, err = store.ScopeSettings(ctx, control.SettingsScope{ApplicationID: app.ID, EnvironmentID: env.ID})
@@ -410,11 +410,11 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 	notFound("resolved config", err)
 	_, err = store.GetAgentPolicy(ctx, agent.ID)
 	notFound("agent policy", err)
-	_, err = store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Alias: new("alias")})
+	_, err = store.UpdateAgent(admin.In(ctx), agent.ID, control.AgentPatch{Alias: new("alias")})
 	notFound("agent alias", err)
-	_, err = store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Ignored: new(true)})
+	_, err = store.UpdateAgent(admin.In(ctx), agent.ID, control.AgentPatch{Ignored: new(true)})
 	notFound("agent ignore", err)
-	if report, err := store.DeleteAgents(ctx, actorID, []string{agent.ID}); err != nil || report.Count != 0 || len(report.IDs) != 0 {
+	if report, err := store.DeleteAgents(admin.In(ctx), []string{agent.ID}); err != nil || report.Count != 0 || len(report.IDs) != 0 {
 		t.Fatalf("a batch delete deletes no agent of a deleted application: %#v, %v", report, err)
 	}
 	if _, err := store.HeartbeatAgent(ctx, agent.ID, "online"); !errors.Is(err, control.ErrAgentNotFound) {
@@ -440,7 +440,7 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 			t.Fatalf("%s owners of a deleted application: %v (%v)", kind, owners, err)
 		}
 	}
-	for _, query := range []control.AgentQuery{{ApplicationID: app.ID}, {EnvironmentID: env.ID}, {Scope: tenancy.Scope{app.ID}}} {
+	for _, query := range []control.AgentQuery{{ApplicationID: app.ID}, {EnvironmentID: env.ID}, {Scope: tenancy.Only(app.ID)}} {
 		agents, err := store.ListAgents(ctx, query)
 		if err != nil || agents.Total != 0 || len(agents.Items) != 0 {
 			t.Fatalf("a deleted application has no agents for %#v, got %#v (%v)", query, agents, err)
@@ -454,7 +454,7 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 		t.Fatal("a deleted application's agent was listed")
 	}
 
-	reborn, err := store.CreateApplication(ctx, actorID, control.Application{Name: name})
+	reborn, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name})
 	if err != nil {
 		t.Fatalf("a deleted application's name must be reusable: %v", err)
 	}
@@ -473,10 +473,10 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, actorID string)
 // stays, and every registration succeeded and left its agent. The two serial
 // orders run with explicit sequencing, then the same checks hold while all of
 // them race.
-func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, actorID string) {
+func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Race " + control.NewID("app")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Race " + control.NewID("app")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
@@ -486,7 +486,7 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 		err   error
 	}
 	newEnvironment := func(t *testing.T, label string) control.Environment {
-		env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: label, Kind: "test"})
+		env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: label, Kind: "test"})
 		if err != nil {
 			t.Fatalf("%s: create environment: %v", label, err)
 		}
@@ -565,7 +565,7 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 
 	t.Run("deletion first", func(t *testing.T) {
 		env := newEnvironment(t, "deletion-first")
-		deleteErr := store.DeleteEnvironment(ctx, actorID, app.ID, env.ID)
+		deleteErr := store.DeleteEnvironment(admin.In(ctx), app.ID, env.ID)
 		start := make(chan struct{})
 		var wg sync.WaitGroup
 		results := registerAll(env, start, &wg)
@@ -583,7 +583,7 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 		results := registerAll(env, start, &wg)
 		close(start)
 		wg.Wait()
-		deleteErr := store.DeleteEnvironment(ctx, actorID, app.ID, env.ID)
+		deleteErr := store.DeleteEnvironment(admin.In(ctx), app.ID, env.ID)
 		if named := check(t, "registrations first", env, results, deleteErr); named != registrations {
 			t.Fatalf("the deletion after %d registrations must be refused naming %d agents, got %v", registrations, registrations, deleteErr)
 		}
@@ -600,7 +600,7 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 				go func() {
 					defer wg.Done()
 					<-start
-					deleteErr = store.DeleteEnvironment(ctx, actorID, app.ID, env.ID)
+					deleteErr = store.DeleteEnvironment(admin.In(ctx), app.ID, env.ID)
 				}()
 			}
 			if round%2 == 0 {
@@ -624,10 +624,10 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, act
 // application's own or in an unrestricted one, but stay until a cleanup
 // removes them, which counts them. It cleans up unrestricted, so the store
 // must belong to this test alone.
-func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, actorID string) {
+func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Inventory " + control.NewID("app"), Environments: []control.Environment{{Name: "production", Kind: "production"}}})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Inventory " + control.NewID("app"), Environments: []control.Environment{{Name: "production", Kind: "production"}}})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
@@ -676,7 +676,7 @@ func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, actorID
 		t.Fatalf("a live application's inventory must be served, got %d dependencies, %d summarized, %d exported, %d findings", dependencies, summarized, exported, findings)
 	}
 
-	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
+	if err := store.DeleteApplication(admin.In(ctx), app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
 	if dependencies, summarized, exported, findings := served(); dependencies != 0 || summarized != 0 || exported != 0 || findings != 0 {
@@ -689,7 +689,7 @@ func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, actorID
 		IncludeDependencies:     true,
 		IncludeBaselineFindings: true,
 	}
-	report, err := store.MaintenanceCleanup(ctx, actorID, cleanup)
+	report, err := store.MaintenanceCleanup(admin.In(ctx), cleanup)
 	if err != nil {
 		t.Fatalf("cleanup preview: %v", err)
 	}
@@ -697,11 +697,11 @@ func DeletedApplicationKeepsInventory(t *testing.T, store control.Store, actorID
 		t.Fatalf("the inventory must stay until a cleanup removes it, the preview counts %v", report.Counts)
 	}
 	cleanup.DryRun, cleanup.Confirmation = false, "CLEAR_OPERATIONAL_DATA"
-	if _, err := store.MaintenanceCleanup(ctx, actorID, cleanup); err != nil {
+	if _, err := store.MaintenanceCleanup(admin.In(ctx), cleanup); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
 	cleanup.DryRun = true
-	if report, err = store.MaintenanceCleanup(ctx, actorID, cleanup); err != nil || report.Counts["dependencies"] != 0 || report.Counts["baseline_findings"] != 0 {
+	if report, err = store.MaintenanceCleanup(admin.In(ctx), cleanup); err != nil || report.Counts["dependencies"] != 0 || report.Counts["baseline_findings"] != 0 {
 		t.Fatalf("a cleanup must remove the inventory, the next preview counts %v (%v)", report.Counts, err)
 	}
 }

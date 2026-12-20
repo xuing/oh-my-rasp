@@ -10,9 +10,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func createLoginTestUser(t *testing.T, store *Store, admin control.Actor) control.User {
+func createLoginTestUser(t *testing.T, store *Store, admin storetest.Actor) control.User {
 	t.Helper()
-	user, err := store.CreateUser(t.Context(), admin, control.NewUser{
+	user, err := store.CreateUser(admin.In(t.Context()), control.NewUser{
 		Name: "Analyst", Email: control.NewID("analyst") + "@example.test", Password: "analyst-password",
 		Roles: []control.Role{control.RoleViewer}, Access: control.UserAccess{Mode: control.AccessAll},
 	})
@@ -22,10 +22,10 @@ func createLoginTestUser(t *testing.T, store *Store, admin control.Actor) contro
 	return user
 }
 
-func disableUser(t *testing.T, store *Store, admin control.Actor, user control.User) {
+func disableUser(t *testing.T, store *Store, admin storetest.Actor, user control.User) {
 	t.Helper()
 	disabled := true
-	if _, err := store.UpdateUser(t.Context(), admin, user.ID, control.UserPatch{Disabled: &disabled}); err != nil {
+	if _, err := store.UpdateUser(admin.In(t.Context()), user.ID, control.UserPatch{Disabled: &disabled}); err != nil {
 		t.Fatalf("disable user: %v", err)
 	}
 }

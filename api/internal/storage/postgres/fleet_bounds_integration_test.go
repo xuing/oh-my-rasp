@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // The database buckets agents for the canary with a function of its own, so the
@@ -112,7 +113,7 @@ func TestAgentConnectivityAtTheThreshold(t *testing.T) {
 // versions, the breaking input of a filter decided in Go, page one row.
 func TestVersionStatusPagesReadOnePage(t *testing.T) {
 	f := newFleetFixture(t)
-	if _, err := f.store.UpdateSystemSettings(t.Context(), f.actor, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new("1.0.0")}}); err != nil {
+	if _, err := f.store.UpdateSystemSettings(f.actor.In(t.Context()), control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new("1.0.0")}}); err != nil {
 		t.Fatal(err)
 	}
 	const current = 300
@@ -201,7 +202,7 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	const environments = 60
 	var overridden []control.PolicyScope
 	for i := range environments {
-		env, err := f.store.CreateEnvironment(ctx, f.actor, f.app.ID, control.Environment{Name: fmt.Sprintf("env-%02d", i), Kind: "staging"})
+		env, err := f.store.CreateEnvironment(f.actor.In(ctx), f.app.ID, control.Environment{Name: fmt.Sprintf("env-%02d", i), Kind: "staging"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +216,7 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	for _, scope := range overridden {
 		f.assign(scope, f.policy.ID, 1)
 	}
-	other, err := f.store.CreateApplication(ctx, f.actor, control.Application{Name: "Elsewhere"})
+	other, err := f.store.CreateApplication(f.actor.In(ctx), control.Application{Name: "Elsewhere"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +224,7 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 
 	store, rows := countingRows(t, f.store)
 	version := 1
-	preview, err := store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeOrganization}, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
+	preview, err := store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeInstallation}, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
 	if err != nil || preview.AffectedAgents != environments-len(overridden) || preview.TargetAgents != environments-len(overridden) || len(preview.OverriddenScopes) != 4 {
 		t.Fatalf("organization preview: %+v (%v)", preview, err)
 	}
@@ -254,7 +255,7 @@ func TestAssignmentChangesReadNoDescendantOverrides(t *testing.T) {
 	ctx := t.Context()
 	const overrides = 120
 	for i := range overrides {
-		env, err := f.store.CreateEnvironment(ctx, f.actor, f.app.ID, control.Environment{Name: fmt.Sprintf("override-%03d", i), Kind: "staging"})
+		env, err := f.store.CreateEnvironment(f.actor.In(ctx), f.app.ID, control.Environment{Name: fmt.Sprintf("override-%03d", i), Kind: "staging"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -264,7 +265,7 @@ func TestAssignmentChangesReadNoDescendantOverrides(t *testing.T) {
 	change := func(what string, draft control.AssignmentDraft) control.PolicyAssignment {
 		t.Helper()
 		rows.reset()
-		row, err := store.ChangePolicyAssignment(ctx, f.actor, draft, f.revision())
+		row, err := store.ChangePolicyAssignment(f.actor.In(ctx), draft, f.revision())
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
@@ -273,7 +274,7 @@ func TestAssignmentChangesReadNoDescendantOverrides(t *testing.T) {
 		requireScanned(t, what+" among "+fmt.Sprint(overrides)+" overrides", rows, 8)
 		return row
 	}
-	organization := control.PolicyScope{Kind: control.ScopeOrganization}
+	organization := control.PolicyScope{Kind: control.ScopeInstallation}
 	change("a full organization assignment", control.AssignmentDraft{Scope: organization, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)})
 	change("a full application assignment", control.AssignmentDraft{Scope: f.applicationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)})
 	change("unassigning the application", control.AssignmentDraft{Scope: f.applicationScope(), Action: control.UnassignPolicy})
@@ -285,7 +286,7 @@ func TestAssignmentChangesReadNoDescendantOverrides(t *testing.T) {
 		t.Fatalf("the canary was stored as %d%%", canary.CanaryPercent)
 	}
 	rows.reset()
-	if _, err := store.ChangePolicyAssignment(ctx, f.actor, control.AssignmentDraft{Scope: f.applicationScope(), Action: control.AssignPolicy, PolicyID: new(second.ID), Version: new(1), CanaryPercent: new(20)}, f.revision()); err == nil {
+	if _, err := store.ChangePolicyAssignment(f.actor.In(ctx), control.AssignmentDraft{Scope: f.applicationScope(), Action: control.AssignPolicy, PolicyID: new(second.ID), Version: new(1), CanaryPercent: new(20)}, f.revision()); err == nil {
 		t.Fatal("a canary under a canary was accepted")
 	}
 	requireScanned(t, "a refused canary", rows, 8)
@@ -304,7 +305,7 @@ func TestAgentStatusGroupsAreAggregatedInSQL(t *testing.T) {
 		}
 	}
 	store, rows := countingRows(t, f.store)
-	groups, err := store.AgentStatusGroups(t.Context(), nil)
+	groups, err := store.AgentStatusGroups(t.Context(), tenancy.All())
 	if err != nil || len(groups) != 2 {
 		t.Fatalf("groups %+v (%v)", groups, err)
 	}
@@ -323,7 +324,7 @@ func TestEarlierVersionsAreDigestedInBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	store, rows := countingRows(t, f.store)
-	if _, _, err := store.CreatePolicyVersion(t.Context(), f.actor, f.policy.ID, []control.Rule{{Name: "new", Hook: "command", Action: "log", Severity: "high", Expression: "message contains new"}}, ""); err != nil {
+	if _, _, err := store.CreatePolicyVersion(f.actor.In(t.Context()), f.policy.ID, []control.Rule{{Name: "new", Hook: "command", Action: "log", Severity: "high", Expression: "message contains new"}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	var undigested int
@@ -354,7 +355,7 @@ func TestVersionsPastTheColumnNeverReachTheDatabase(t *testing.T) {
 	if _, err := store.PreviewPolicyAssignment(t.Context(), draft); !errors.As(err, &validation) || rows.statementCount() != 0 {
 		t.Fatalf("preview of a version past the column: %v", err)
 	}
-	if _, err := store.ChangePolicyAssignment(t.Context(), f.actor, draft, f.revision()); !errors.As(err, &validation) || rows.statementCount() != 0 {
+	if _, err := store.ChangePolicyAssignment(f.actor.In(t.Context()), draft, f.revision()); !errors.As(err, &validation) || rows.statementCount() != 0 {
 		t.Fatalf("assigning a version past the column: %v", err)
 	}
 }
@@ -366,11 +367,11 @@ func TestAgentKeyBackfillStaysInItsOrganization(t *testing.T) {
 	f := newFleetFixture(t)
 	ctx := t.Context()
 	other := inOrganization(t, f.store, "org_backfill_other")
-	foreign, err := other.CreateApplication(ctx, f.actor, control.Application{Name: "Foreign"})
+	foreign, err := other.CreateApplication(f.actor.In(ctx), control.Application{Name: "Foreign"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreignEnv, err := other.CreateEnvironment(ctx, f.actor, foreign.ID, control.Environment{Name: "production", Kind: "production"})
+	foreignEnv, err := other.CreateEnvironment(f.actor.In(ctx), foreign.ID, control.Environment{Name: "production", Kind: "production"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,13 +442,13 @@ func TestLegacyVersionNumbersAreNeverReusedOrBuiltOn(t *testing.T) {
 	if numbers, latest := listed(zero.ID); len(numbers) != 0 || latest != 0 {
 		t.Fatalf("a policy holding only version 0 lists %v, latest %d", numbers, latest)
 	}
-	if version, created, err := f.store.CreatePolicyVersion(ctx, f.actor, zero.ID, held.Rules, ""); err != nil || !created || version.Version != 1 {
+	if version, created, err := f.store.CreatePolicyVersion(f.actor.In(ctx), zero.ID, held.Rules, ""); err != nil || !created || version.Version != 1 {
 		t.Fatalf("the rules of version 0 are not found there: version %d created %v (%v)", version.Version, created, err)
 	}
 
 	negative := f.newPolicy("Negative")
 	renumber(negative.ID, -3)
-	if version, created, err := f.store.CreatePolicyVersion(ctx, f.actor, negative.ID, other, ""); err != nil || !created || version.Version != 1 {
+	if version, created, err := f.store.CreatePolicyVersion(f.actor.In(ctx), negative.ID, other, ""); err != nil || !created || version.Version != 1 {
 		t.Fatalf("the version after -3 is %d (created %v): %v", version.Version, created, err)
 	}
 	if numbers, latest := listed(negative.ID); !slices.Equal(numbers, []int{1}) || latest != 1 {
@@ -460,10 +461,10 @@ func TestLegacyVersionNumbersAreNeverReusedOrBuiltOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	renumber(highest.ID, control.MaxPolicyVersion)
-	if _, _, err := f.store.CreatePolicyVersion(ctx, f.actor, highest.ID, other, ""); !errors.Is(err, control.ErrPolicyVersionsExhausted) {
+	if _, _, err := f.store.CreatePolicyVersion(f.actor.In(ctx), highest.ID, other, ""); !errors.Is(err, control.ErrPolicyVersionsExhausted) {
 		t.Fatalf("a version after the highest number: %v", err)
 	}
-	if version, created, err := f.store.CreatePolicyVersion(ctx, f.actor, highest.ID, held.Rules, ""); err != nil || created || version.Version != control.MaxPolicyVersion {
+	if version, created, err := f.store.CreatePolicyVersion(f.actor.In(ctx), highest.ID, held.Rules, ""); err != nil || created || version.Version != control.MaxPolicyVersion {
 		t.Fatalf("the rules of the highest version are found there: version %d created %v (%v)", version.Version, created, err)
 	}
 	if numbers, latest := listed(highest.ID); !slices.Equal(numbers, []int{control.MaxPolicyVersion}) || latest != control.MaxPolicyVersion {

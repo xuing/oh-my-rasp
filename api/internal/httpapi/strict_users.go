@@ -37,7 +37,7 @@ func (s *strictServer) ChangeOwnPassword(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, bodyRequired()
 	}
-	if err := s.server.store.ChangeOwnPassword(ctx, userActor(ctx), request.Body.CurrentPassword, request.Body.NewPassword); err != nil {
+	if err := s.server.store.ChangeOwnPassword(ctx, request.Body.CurrentPassword, request.Body.NewPassword); err != nil {
 		return nil, err
 	}
 	return generated.ChangeOwnPassword204Response{}, nil
@@ -67,7 +67,7 @@ func (s *strictServer) CreateUser(ctx context.Context, request generated.CreateU
 		return nil, bodyRequired()
 	}
 	body := request.Body
-	created, err := s.server.store.CreateUser(ctx, userActor(ctx), control.NewUser{
+	created, err := s.server.store.CreateUser(ctx, control.NewUser{
 		Email:    string(body.Email),
 		Name:     body.Name,
 		Password: body.Password,
@@ -94,7 +94,7 @@ func (s *strictServer) UpdateUser(ctx context.Context, request generated.UpdateU
 		access := controlAccess(*body.Access)
 		patch.Access = &access
 	}
-	updated, err := s.server.store.UpdateUser(ctx, userActor(ctx), request.UserID, patch)
+	updated, err := s.server.store.UpdateUser(ctx, request.UserID, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (s *strictServer) UpdateUser(ctx context.Context, request generated.UpdateU
 }
 
 func (s *strictServer) DeleteUser(ctx context.Context, request generated.DeleteUserRequestObject) (generated.DeleteUserResponseObject, error) {
-	if err := s.server.store.DeleteUser(ctx, userActor(ctx), request.UserID); err != nil {
+	if err := s.server.store.DeleteUser(ctx, request.UserID); err != nil {
 		return nil, err
 	}
 	return generated.DeleteUser204Response{}, nil
@@ -112,16 +112,10 @@ func (s *strictServer) ResetUserPassword(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, bodyRequired()
 	}
-	if err := s.server.store.ResetUserPassword(ctx, userActor(ctx), request.UserID, request.Body.Password); err != nil {
+	if err := s.server.store.ResetUserPassword(ctx, request.UserID, request.Body.Password); err != nil {
 		return nil, err
 	}
 	return generated.ResetUserPassword204Response{}, nil
-}
-
-// userActor is the caller and the session the request presented, which the
-// store re-checks before it changes anything.
-func userActor(ctx context.Context) control.Actor {
-	return control.Actor{UserID: userFromContext(ctx).ID, SessionToken: sessionTokenFromContext(ctx)}
 }
 
 func bodyRequired() error {

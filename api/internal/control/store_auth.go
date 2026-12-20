@@ -17,11 +17,11 @@ type OperatorStore interface {
 	Logout(ctx context.Context, token string) error
 	UserForToken(ctx context.Context, token string) (User, error)
 	ListUsers(ctx context.Context, query UserQuery) ([]User, error)
-	CreateUser(ctx context.Context, actor Actor, input NewUser) (User, error)
-	UpdateUser(ctx context.Context, actor Actor, userID string, patch UserPatch) (User, error)
-	DeleteUser(ctx context.Context, actor Actor, userID string) error
-	ResetUserPassword(ctx context.Context, actor Actor, userID string, password string) error
-	ChangeOwnPassword(ctx context.Context, actor Actor, currentPassword string, newPassword string) error
+	CreateUser(ctx context.Context, input NewUser) (User, error)
+	UpdateUser(ctx context.Context, userID string, patch UserPatch) (User, error)
+	DeleteUser(ctx context.Context, userID string) error
+	ResetUserPassword(ctx context.Context, userID string, password string) error
+	ChangeOwnPassword(ctx context.Context, currentPassword string, newPassword string) error
 	HasRestrictedOperators(context.Context) (bool, error)
 }
 

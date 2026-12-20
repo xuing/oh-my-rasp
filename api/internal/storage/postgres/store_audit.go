@@ -27,15 +27,17 @@ func (s *Store) recordedActor(ctx context.Context, q queryer, actorID string) (c
 	return control.UserActor(actorID, email.String, name.String), nil
 }
 
-// audit records what actorID did, naming the actor as the account is now: the
-// entry keeps that email and name whatever happens to the account, and links
-// to nothing.
-func (s *Store) audit(ctx context.Context, q queryer, actorID string, action string, resource string, details map[string]any) error {
-	actor, err := s.recordedActor(ctx, q, actorID)
-	if err != nil {
-		return err
-	}
-	return s.auditAs(ctx, q, actor, action, resource, details)
+// audit records what the caller did (control.Caller), naming them as the
+// account is now: the entry keeps that email and name whatever happens to the
+// account, and links to nothing.
+func (s *Store) audit(ctx context.Context, q queryer, action string, resource string, details map[string]any) error {
+	return s.auditAs(ctx, q, callerActor(ctx), action, resource, details)
+}
+
+// callerActor is the caller as an audit entry and a *_by column record them.
+func callerActor(ctx context.Context) control.RecordedActor {
+	caller := control.Caller(ctx)
+	return control.UserActor(caller.ID, caller.Email, caller.Name)
 }
 
 // auditAs records what actor did, for a change that has already named its
@@ -59,8 +61,8 @@ func (s *Store) auditTime() time.Time {
 	return s.now().UTC().Truncate(time.Microsecond)
 }
 
-func (s *Store) RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error {
-	return s.audit(ctx, s.db, actorID, action, resource, details)
+func (s *Store) RecordAuditLog(ctx context.Context, action string, resource string, details map[string]any) error {
+	return s.audit(ctx, s.db, action, resource, details)
 }
 
 const auditColumns = `id, actor_kind, COALESCE(actor_id, ''), COALESCE(actor_email, ''), COALESCE(actor_name, ''), action, resource, details::text, created_at`

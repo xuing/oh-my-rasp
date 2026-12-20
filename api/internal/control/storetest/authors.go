@@ -13,17 +13,17 @@ import (
 // changes the account behind the store's back: the users area never changes
 // an email, which names the account, but what history records must not
 // depend on that.
-func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin control.Actor, changeEmail func(userID string, email string)) {
+func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin Actor, changeEmail func(userID string, email string)) {
 	ctx := t.Context()
 	email := "author-" + strings.ToLower(control.NewID("x")) + "@example.com"
-	author, err := store.CreateUser(ctx, admin, control.NewUser{
+	author, err := store.CreateUser(admin.In(ctx), control.NewUser{
 		Email: email, Name: "Author", Password: "correct-horse-battery-staple",
 		Roles: []control.Role{control.RoleAdmin}, Access: control.UserAccess{Mode: control.AccessAll},
 	})
 	if err != nil {
 		t.Fatalf("create author: %v", err)
 	}
-	writer := newFleet(t, store, author.ID)
+	writer := newFleet(t, store, SignIn(t, store, email, "correct-horse-battery-staple"))
 	policy := writer.policy("Authored", "")
 	writer.version(policy.ID, logRule("second"))
 	writer.assign(full(organization, policy.ID, 2))
@@ -60,7 +60,7 @@ func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin cont
 	check("as written")
 	changeEmail(author.ID, "renamed-"+email)
 	check("after the email changed")
-	if err := store.DeleteUser(ctx, admin, author.ID); err != nil {
+	if err := store.DeleteUser(admin.In(ctx), author.ID); err != nil {
 		t.Fatalf("delete author: %v", err)
 	}
 	check("after the account was deleted")

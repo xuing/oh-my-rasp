@@ -38,7 +38,7 @@ func (s *Store) applicationConfig(ctx context.Context, q queryer, appID string, 
 // environment's included: the revision a change is checked against spans the
 // application's row and the environment's, so it is read, checked and bumped
 // with no other writer in between.
-func (s *Store) UpdateScopeSettings(ctx context.Context, actorID string, scope control.SettingsScope, patch control.SettingsPatch) (control.ScopeSettings, error) {
+func (s *Store) UpdateScopeSettings(ctx context.Context, scope control.SettingsScope, patch control.SettingsPatch) (control.ScopeSettings, error) {
 	change, err := control.PrepareSettingsPatch(patch)
 	if err != nil {
 		return control.ScopeSettings{}, err
@@ -81,10 +81,10 @@ func (s *Store) UpdateScopeSettings(ctx context.Context, actorID string, scope c
 	if scope.EnvironmentID != "" {
 		stored = environment
 	}
-	if err := s.writeSettings(ctx, tx, actorID, scope, fields, stored.Revision); err != nil {
+	if err := s.writeSettings(ctx, tx, control.Caller(ctx).ID, scope, fields, stored.Revision); err != nil {
 		return control.ScopeSettings{}, err
 	}
-	if err := s.audit(ctx, tx, actorID, "settings.update", scope.ApplicationID, change.AuditDetails(scope)); err != nil {
+	if err := s.audit(ctx, tx, "settings.update", scope.ApplicationID, change.AuditDetails(scope)); err != nil {
 		return control.ScopeSettings{}, err
 	}
 	application, environment, err = s.storedSettings(ctx, tx, scope)

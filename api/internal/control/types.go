@@ -442,7 +442,7 @@ type AlertDelivery struct {
 	// flight under a live lease can no longer be cancelled.
 	DispatchingAt *time.Time `json:"-"`
 	// RuleApplicationID is the application of the rule that queued the
-	// delivery, as it was then: "" for an organization-wide rule, and for a
+	// delivery, as it was then: "" for an installation-wide rule, and for a
 	// delivery recorded before owners were kept, which counts as one.
 	RuleApplicationID string `json:"-"`
 	// RuleActivation is the rule's activation when it queued the delivery.

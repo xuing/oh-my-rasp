@@ -2,6 +2,7 @@ package alerting
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,9 +19,6 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
-	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
-	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
-	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
 )
 
@@ -42,7 +40,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	defer webhook.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "High attack webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -132,7 +130,7 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := postgrestest.Open(t, nil)
 			ctx := context.Background()
-			rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+			rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 				Name:      tc.name,
 				Enabled:   true,
 				EventType: "attack",
@@ -186,7 +184,7 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 	store := postgrestest.Open(t, nil)
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "DNS rebind rule",
 		Enabled:   true,
 		EventType: "attack",
@@ -250,7 +248,7 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 	defer redirectServer.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Redirect webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -294,7 +292,8 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 
 func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) {
 	var mu sync.Mutex
-	store, elapse := openStoreOnTheDatabaseClock(t)
+	store, db := postgrestest.OpenDB(t, nil)
+	elapse := elapser(t, db)
 
 	var transientCalls atomic.Int32
 	sentIDs := map[string][]string{}
@@ -315,7 +314,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	defer flakyServer.Close()
 
 	ctx := context.Background()
-	transientRule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	transientRule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Transient 503 webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -326,7 +325,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create transient alert rule: %v", err)
 	}
-	permanentRule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	permanentRule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Permanent 400 webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -414,23 +413,11 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	}
 }
 
-// openStoreOnTheDatabaseClock opens an installation as postgrestest.Open
-// does, and returns with it elapse, which lets d pass for the leases and retry
-// delays the store keeps on the database's clock.
-func openStoreOnTheDatabaseClock(t *testing.T) (*postgres.Store, func(d time.Duration)) {
+// elapser returns elapse, which lets d pass for the leases and retry delays
+// the store keeps on the database's clock.
+func elapser(t *testing.T, db *sql.DB) func(d time.Duration) {
 	t.Helper()
-	db, _ := pgtest.Schema(t, migrations.PostgresMigrationLockID)
-	if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
-	store, err := postgres.NewStore(db, nil).WithBootstrapAdmin(postgrestest.AdminEmail, postgrestest.AdminPassword, "Default Admin")
-	if err != nil {
-		t.Fatalf("bootstrap administrator: %v", err)
-	}
-	if err := store.WithBootstrapApplicationSecret(postgrestest.ApplicationSecret).EnsureSeedData(t.Context()); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	return store, func(d time.Duration) {
+	return func(d time.Duration) {
 		t.Helper()
 		if _, err := db.ExecContext(context.Background(), `
 			UPDATE alert_deliveries
@@ -478,7 +465,7 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 	defer webhook.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Concurrent webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -546,7 +533,8 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 
 func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	var mu sync.Mutex
-	store, elapse := openStoreOnTheDatabaseClock(t)
+	store, db := postgrestest.OpenDB(t, nil)
+	elapse := elapser(t, db)
 	var calls atomic.Int32
 	var sentIDs []string
 	firstStarted := make(chan struct{})
@@ -569,7 +557,7 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	defer webhook.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Lease expiry webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -667,7 +655,8 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 				defer mu.Unlock()
 				return currentTime
 			}
-			store, elapse := openStoreOnTheDatabaseClock(t)
+			store, db := postgrestest.OpenDB(t, nil)
+			elapse := elapser(t, db)
 			var sent []string
 			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var payload map[string]any
@@ -679,7 +668,7 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 			}))
 			defer webhook.Close()
 			ctx := context.Background()
-			rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{Name: "Late", Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL})
+			rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{Name: "Late", Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -778,7 +767,7 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 	defer malformedRedirect.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Malformed redirect rule",
 		Enabled:   true,
 		EventType: "attack",

@@ -9,9 +9,9 @@ import (
 // AlertRulesFireOnlyForTheirApplication checks that a rule of one application
 // queues a delivery for that application's event and none for the same event
 // of another application.
-func AlertRulesFireOnlyForTheirApplication(t *testing.T, store control.Store, actorID string) {
+func AlertRulesFireOnlyForTheirApplication(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	h := AlertHarness{Store: store, Actor: actorID}
+	h := AlertHarness{Store: store, Admin: admin}
 	a, b := newAlertFixture(t, h), newAlertFixture(t, h)
 	rule := a.rule(a.app.ID, "Application a only", "true")
 	a.fire("high")

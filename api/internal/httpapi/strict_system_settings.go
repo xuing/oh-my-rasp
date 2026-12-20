@@ -31,7 +31,7 @@ func (s *strictServer) UpdateSystemSettings(ctx context.Context, request generat
 			}
 		}
 	}
-	settings, err := s.server.store.UpdateSystemSettings(ctx, userFromContext(ctx).ID, change)
+	settings, err := s.server.store.UpdateSystemSettings(ctx, change)
 	if err != nil {
 		return nil, err
 	}

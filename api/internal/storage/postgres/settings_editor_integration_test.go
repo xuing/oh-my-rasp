@@ -40,11 +40,12 @@ func TestPostgresSettingsKeepTheEditorOfAChangedOrDeletedUser(t *testing.T) {
 func TestPostgresSettingsWriteDoesNotWaitForTheEditorsUserRow(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	editor, err := store.CreateUser(ctx, admin, control.NewUser{Email: control.NewID("lock") + "@example.com", Name: "Locked", Password: "editor-password", Roles: []control.Role{control.RoleAdmin}, Access: storetest.AllApplications})
+	editor, err := store.CreateUser(admin.In(ctx), control.NewUser{Email: control.NewID("lock") + "@example.com", Name: "Locked", Password: "editor-password", Roles: []control.Role{control.RoleAdmin}, Access: storetest.AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := store.CreateApplication(ctx, admin.UserID, control.Application{Name: "Lock " + control.NewID("app")})
+	editorActor := storetest.SignIn(t, store, editor.Email, "editor-password")
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Lock " + control.NewID("app")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +64,7 @@ func TestPostgresSettingsWriteDoesNotWaitForTheEditorsUserRow(t *testing.T) {
 	mode := "enforce"
 	done := make(chan error, 1)
 	go func() {
-		_, err := writer.UpdateScopeSettings(ctx, editor.ID, control.SettingsScope{ApplicationID: app.ID},
+		_, err := writer.UpdateScopeSettings(editorActor.In(ctx), control.SettingsScope{ApplicationID: app.ID},
 			control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: &mode}})
 		done <- err
 	}()

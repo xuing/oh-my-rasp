@@ -501,7 +501,7 @@ func assignment[R any](reference func(R) (generated.PolicyScope, *string)) scope
 func (a *access) assignmentScope(ctx context.Context, target generated.PolicyScope) error {
 	appID, envID := stringFromPointer(target.ApplicationId), stringFromPointer(target.EnvironmentId)
 	switch target.Kind {
-	case generated.ScopeKindOrganization:
+	case generated.ScopeKindInstallation:
 		return wholeInstallation.check(ctx, a, nil)
 	case generated.ScopeKindApplication:
 		if appID == "" {

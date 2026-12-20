@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 // The races below are decided by who queues first on a lock the test holds.
@@ -19,7 +20,7 @@ import (
 type fleetFixture struct {
 	t      *testing.T
 	store  *Store
-	actor  string
+	actor  storetest.Actor
 	app    control.Application
 	env    control.Environment
 	policy control.Policy
@@ -28,12 +29,12 @@ type fleetFixture struct {
 func newFleetFixture(t *testing.T) fleetFixture {
 	t.Helper()
 	store, admin := openScratchStore(t)
-	f := fleetFixture{t: t, store: store, actor: admin.UserID}
+	f := fleetFixture{t: t, store: store, actor: admin}
 	var err error
-	if f.app, err = store.CreateApplication(t.Context(), f.actor, control.Application{Name: "Races"}); err != nil {
+	if f.app, err = store.CreateApplication(f.actor.In(t.Context()), control.Application{Name: "Races"}); err != nil {
 		t.Fatal(err)
 	}
-	if f.env, err = store.CreateEnvironment(t.Context(), f.actor, f.app.ID, control.Environment{Name: "production", Kind: "production"}); err != nil {
+	if f.env, err = store.CreateEnvironment(f.actor.In(t.Context()), f.app.ID, control.Environment{Name: "production", Kind: "production"}); err != nil {
 		t.Fatal(err)
 	}
 	f.policy = f.newPolicy("Base")
@@ -42,7 +43,7 @@ func newFleetFixture(t *testing.T) fleetFixture {
 
 func (f fleetFixture) newPolicy(name string) control.Policy {
 	f.t.Helper()
-	policy, err := f.store.CreatePolicy(f.t.Context(), f.actor, control.PolicyDraft{
+	policy, err := f.store.CreatePolicy(f.actor.In(f.t.Context()), control.PolicyDraft{
 		Name:  name + " " + control.NewID("pol"),
 		Rules: []control.Rule{{Name: name, Hook: "command", Action: "log", Severity: "high", Expression: "message contains " + name}},
 	})
@@ -72,7 +73,7 @@ func (f fleetFixture) agent(hostname string) control.Agent {
 
 func (f fleetFixture) assign(scope control.PolicyScope, policyID string, version int) control.PolicyAssignment {
 	f.t.Helper()
-	row, err := f.store.ChangePolicyAssignment(f.t.Context(), f.actor, control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: new(policyID), Version: &version}, f.revision())
+	row, err := f.store.ChangePolicyAssignment(f.actor.In(f.t.Context()), control.AssignmentDraft{Scope: scope, Action: control.AssignPolicy, PolicyID: new(policyID), Version: &version}, f.revision())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func (f fleetFixture) holdOrganization(t *testing.T) heldLock {
 const organizationLock = "SELECT assignment_revision FROM organizations WHERE id = $1 FOR NO KEY UPDATE"
 
 func organizationScope() control.PolicyScope {
-	return control.PolicyScope{Kind: control.ScopeOrganization}
+	return control.PolicyScope{Kind: control.ScopeInstallation}
 }
 
 func (f fleetFixture) environmentScope() control.PolicyScope {
@@ -118,12 +119,12 @@ func TestAssignmentWritersAtOneRevisionSerializeAcrossScopes(t *testing.T) {
 	holder := f.holdOrganization(t)
 	org, env := newWorker(t, f.store), newWorker(t, f.store)
 	orgDone := pendingValue(func() (control.PolicyAssignment, error) {
-		return org.ChangePolicyAssignment(t.Context(), f.actor, draft(organizationScope()), revision)
+		return org.ChangePolicyAssignment(f.actor.In(t.Context()), draft(organizationScope()), revision)
 	})
 	requireBlocked(t, f.store, "the organization write", holder, org, orgDone)
 	requireWaitingIn(t, f.store, "the organization write", org, organizationLock)
 	envDone := pendingValue(func() (control.PolicyAssignment, error) {
-		return env.ChangePolicyAssignment(t.Context(), f.actor, draft(f.environmentScope()), revision)
+		return env.ChangePolicyAssignment(f.actor.In(t.Context()), draft(f.environmentScope()), revision)
 	})
 	requireBlocked(t, f.store, "the environment write", holder, env, envDone)
 	requireWaitingIn(t, f.store, "the environment write", env, organizationLock)
@@ -150,12 +151,12 @@ func TestIdenticalVersionCreationAndRestoreDefaultsAllocateOnce(t *testing.T) {
 		created bool
 	}
 	creatorDone := pendingValue(func() (result, error) {
-		version, created, err := creator.CreatePolicyVersion(t.Context(), f.actor, f.policy.ID, control.DefaultPolicyRules(), "")
+		version, created, err := creator.CreatePolicyVersion(f.actor.In(t.Context()), f.policy.ID, control.DefaultPolicyRules(), "")
 		return result{version, created}, err
 	})
 	requireBlocked(t, f.store, "version creation", holder, creator, creatorDone)
 	restorerDone := pendingValue(func() (result, error) {
-		version, created, err := restorer.RestorePolicyDefaults(t.Context(), f.actor, f.policy.ID)
+		version, created, err := restorer.RestorePolicyDefaults(f.actor.In(t.Context()), f.policy.ID)
 		return result{version, created}, err
 	})
 	requireBlocked(t, f.store, "restoring defaults", holder, restorer, restorerDone)
@@ -187,10 +188,10 @@ func TestArchiveAndAssignAreExclusive(t *testing.T) {
 			archiver, assigner := newWorker(t, f.store), newWorker(t, f.store)
 			archived := true
 			archive := func() (control.Policy, error) {
-				return archiver.UpdatePolicy(t.Context(), f.actor, f.policy.ID, control.PolicyPatch{Archived: &archived})
+				return archiver.UpdatePolicy(f.actor.In(t.Context()), f.policy.ID, control.PolicyPatch{Archived: &archived})
 			}
 			assign := func() (control.PolicyAssignment, error) {
-				return assigner.ChangePolicyAssignment(t.Context(), f.actor, control.AssignmentDraft{Scope: organizationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)}, revision)
+				return assigner.ChangePolicyAssignment(f.actor.In(t.Context()), control.AssignmentDraft{Scope: organizationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)}, revision)
 			}
 			var archiveDone chan outcome[control.Policy]
 			var assignDone chan outcome[control.PolicyAssignment]
@@ -291,7 +292,7 @@ func TestPulledSettingsAreOneSnapshotWithInheritance(t *testing.T) {
 			t.Fatal(err)
 		}
 		patch.ExpectedRevision = current.Revision
-		if _, err := f.store.UpdateScopeSettings(ctx, f.actor, scope, patch); err != nil {
+		if _, err := f.store.UpdateScopeSettings(f.actor.In(ctx), scope, patch); err != nil {
 			t.Fatalf("settings of %q: %v", environmentID, err)
 		}
 	}
@@ -341,7 +342,7 @@ func TestPreviewIsOneSnapshotOfAgentsAndAssignments(t *testing.T) {
 	f := newFleetFixture(t)
 	ctx := t.Context()
 	override := f.newPolicy("Override")
-	other, err := f.store.CreateEnvironment(ctx, f.actor, f.app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	other, err := f.store.CreateEnvironment(f.actor.In(ctx), f.app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +366,7 @@ func TestPreviewIsOneSnapshotOfAgentsAndAssignments(t *testing.T) {
 	previewer := newWorker(t, f.store)
 	done := pendingValue(func() (control.AssignmentPreview, error) { return previewer.PreviewPolicyAssignment(ctx, draft) })
 	requireBlocked(t, f.store, "the preview", holder, previewer, done)
-	if _, err := f.store.ChangePolicyAssignment(ctx, f.actor, control.AssignmentDraft{Scope: otherScope, Action: control.UnassignPolicy}, before.Revision); err != nil {
+	if _, err := f.store.ChangePolicyAssignment(f.actor.In(ctx), control.AssignmentDraft{Scope: otherScope, Action: control.UnassignPolicy}, before.Revision); err != nil {
 		t.Fatal(err)
 	}
 	holder.release(t)
@@ -478,7 +479,7 @@ func TestHeartbeatResolvesUnderTheAgentRowLock(t *testing.T) {
 	beat := pendingValue(func() (control.Agent, error) { return beater.HeartbeatAgent(t.Context(), agent.ID, "online") })
 	requireBlocked(t, f.store, "the heartbeat", holder, beater, beat)
 	deletion := pendingValue(func() (control.AgentBatchOperationReport, error) {
-		return deleter.DeleteAgents(t.Context(), f.actor, []string{agent.ID})
+		return deleter.DeleteAgents(f.actor.In(t.Context()), []string{agent.ID})
 	})
 	requireBlocked(t, f.store, "the deletion", heldLock{pid: beater.pid}, deleter, deletion)
 	holder.release(t)

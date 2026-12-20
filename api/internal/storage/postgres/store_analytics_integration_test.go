@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // observabilityStub answers Observability with a fixed report and records the
@@ -42,8 +44,8 @@ func TestPostgresObservabilityWithoutAnalyticsStorageIsUnavailableNotEmpty(t *te
 }
 
 func TestPostgresObservabilityNamesAttributedPoliciesAndPassesTheQueryOn(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	policy, err := store.CreatePolicy(t.Context(), adminID, control.PolicyDraft{Name: "Observed " + control.NewID("pol")})
+	store, admin := openSeededStore(t)
+	policy, err := store.CreatePolicy(admin.In(t.Context()), control.PolicyDraft{Name: "Observed " + control.NewID("pol")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +57,7 @@ func TestPostgresObservabilityNamesAttributedPoliciesAndPassesTheQueryOn(t *test
 	store.WithEventAnalytics(stub)
 	t.Cleanup(func() { store.WithEventAnalytics(nil) })
 
-	query := control.ObservabilityQuery{Scope: []string{"app_a"}, ApplicationID: "app_a", EnvironmentID: "env_a", From: time.Unix(100, 0), To: time.Unix(200, 0)}
+	query := control.ObservabilityQuery{Scope: tenancy.Only("app_a"), ApplicationID: "app_a", EnvironmentID: "env_a", From: time.Unix(100, 0), To: time.Unix(200, 0)}
 	report, err := store.Observability(t.Context(), query)
 	if err != nil {
 		t.Fatal(err)
@@ -89,8 +91,8 @@ func populatedReport(policyIDs ...string) control.ObservabilityReport {
 // Naming policies is an extra: an id the database cannot represent, or a lookup
 // that fails, leaves the names off and every dataset in the report.
 func TestPostgresObservabilityKeepsEveryDatasetWhenPolicyNamesCannotBeLookedUp(t *testing.T) {
-	policyName := func(store *Store, adminID string) control.Policy {
-		policy, err := store.CreatePolicy(t.Context(), adminID, control.PolicyDraft{Name: "Named " + control.NewID("pol")})
+	policyName := func(store *Store, admin storetest.Actor) control.Policy {
+		policy, err := store.CreatePolicy(admin.In(t.Context()), control.PolicyDraft{Name: "Named " + control.NewID("pol")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,8 +119,8 @@ func TestPostgresObservabilityKeepsEveryDatasetWhenPolicyNamesCannotBeLookedUp(t
 	}
 
 	t.Run("ids the database cannot store", func(t *testing.T) {
-		store, adminID := openSeededStore(t)
-		policy := policyName(store, adminID)
+		store, admin := openSeededStore(t)
+		policy := policyName(store, admin)
 		check(t, store, t.Context(), populatedReport("pol\x00nul", policy.ID, "pol\xffbytes"), map[string]string{policy.ID: policy.Name})
 	})
 	t.Run("a lookup that fails", func(t *testing.T) {
@@ -130,8 +132,8 @@ func TestPostgresObservabilityKeepsEveryDatasetWhenPolicyNamesCannotBeLookedUp(t
 		check(t, store, t.Context(), populatedReport("pol_a", "pol_b"), nil)
 	})
 	t.Run("a cancelled request still fails", func(t *testing.T) {
-		store, adminID := openSeededStore(t)
-		policy := policyName(store, adminID)
+		store, admin := openSeededStore(t)
+		policy := policyName(store, admin)
 		store.WithEventAnalytics(&observabilityStub{report: populatedReport(policy.ID)})
 		t.Cleanup(func() { store.WithEventAnalytics(nil) })
 		ctx, cancel := context.WithCancel(t.Context())
@@ -154,14 +156,14 @@ func policyIDs(report control.ObservabilityReport) []string {
 // window of two hours from which the tests below ask for an overview. The
 // returned function ingests one attack of the window through the store it is
 // given.
-func overviewFixture(t *testing.T, store *Store, adminID string) (control.OverviewQuery, func(on *Store, severity, hook, action string)) {
+func overviewFixture(t *testing.T, store *Store, admin storetest.Actor) (control.OverviewQuery, func(on *Store, severity, hook, action string)) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, adminID, control.Application{Name: "Snapshot " + control.NewID("app")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Snapshot " + control.NewID("app")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := store.CreateEnvironment(ctx, adminID, app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,8 +198,8 @@ func anotherStore(t *testing.T) *Store {
 }
 
 func TestPostgresOverviewReadsOneSnapshot(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	query, ingest := overviewFixture(t, store, adminID)
+	store, admin := openSeededStore(t)
+	query, ingest := overviewFixture(t, store, admin)
 	ingest(store, "high", "sql", "block")
 	ingest(store, "low", "sql", "log")
 
@@ -234,8 +236,8 @@ func TestPostgresOverviewReadsOneSnapshot(t *testing.T) {
 // Classes are folded in SQL, so a flood of distinct spellings in one bucket
 // costs the database a handful of rows, not one per spelling.
 func TestPostgresOverviewQueriesReturnBoundedRows(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	query, ingest := overviewFixture(t, store, adminID)
+	store, admin := openSeededStore(t)
+	query, ingest := overviewFixture(t, store, admin)
 	for i := range 60 {
 		ingest(store, fmt.Sprintf("sev%02d", i), fmt.Sprintf("hook%02d", i), fmt.Sprintf("act%02d", i))
 	}

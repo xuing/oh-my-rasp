@@ -15,21 +15,21 @@ import (
 
 // userChanges are the four writes that lock the organization and re-validate
 // who asks. Each takes the actor, the user it is about and what it needs.
-var userChanges = map[string]func(store *Store, actor control.Actor, target control.User) error{
-	"create": func(store *Store, actor control.Actor, _ control.User) error {
-		_, err := store.CreateUser(context.Background(), actor, control.NewUser{Email: control.NewID("l") + "@example.test", Name: "L", Password: storetest.InitialPassword, Roles: []control.Role{control.RoleViewer}, Access: storetest.AllApplications})
+var userChanges = map[string]func(store *Store, actor storetest.Actor, target control.User) error{
+	"create": func(store *Store, actor storetest.Actor, _ control.User) error {
+		_, err := store.CreateUser(actor.In(context.Background()), control.NewUser{Email: control.NewID("l") + "@example.test", Name: "L", Password: storetest.InitialPassword, Roles: []control.Role{control.RoleViewer}, Access: storetest.AllApplications})
 		return err
 	},
-	"update": func(store *Store, actor control.Actor, target control.User) error {
+	"update": func(store *Store, actor storetest.Actor, target control.User) error {
 		name := "Changed by a stale session"
-		_, err := store.UpdateUser(context.Background(), actor, target.ID, control.UserPatch{Name: &name})
+		_, err := store.UpdateUser(actor.In(context.Background()), target.ID, control.UserPatch{Name: &name})
 		return err
 	},
-	"reset": func(store *Store, actor control.Actor, target control.User) error {
-		return store.ResetUserPassword(context.Background(), actor, target.ID, "another-password")
+	"reset": func(store *Store, actor storetest.Actor, target control.User) error {
+		return store.ResetUserPassword(actor.In(context.Background()), target.ID, "another-password")
 	},
-	"delete": func(store *Store, actor control.Actor, target control.User) error {
-		return store.DeleteUser(context.Background(), actor, target.ID)
+	"delete": func(store *Store, actor storetest.Actor, target control.User) error {
+		return store.DeleteUser(actor.In(context.Background()), target.ID)
 	},
 }
 
@@ -51,7 +51,7 @@ func TestPostgresSessionRevokedWhileWaitingForTheActorRow(t *testing.T) {
 			}
 
 			worker := newWorker(t, store)
-			first := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, admin.UserID)
+			first := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, admin.User.ID)
 			request := pending(func() error { return change(worker.Store, stale, target) })
 			requireBlocked(t, store, "the request", first, worker, request)
 			first.exec(t, `UPDATE sessions SET revoked_at = now() WHERE token_hash = $1`, hashSecret(stale.SessionToken))
@@ -86,7 +86,7 @@ func TestPostgresLogoutWaitsForARequestOfTheSameUser(t *testing.T) {
 	resetter, loggingOut := newWorker(t, store), newWorker(t, store)
 	first := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, target.ID)
 	reset := pending(func() error {
-		return resetter.ResetUserPassword(context.Background(), admin, target.ID, "another-password")
+		return resetter.ResetUserPassword(admin.In(context.Background()), target.ID, "another-password")
 	})
 	requireBlocked(t, store, "the reset", first, resetter, reset)
 	logout := pending(func() error { return loggingOut.Logout(context.Background(), admin.SessionToken) })
@@ -141,7 +141,7 @@ func TestPostgresLogoutWaitsForTheOwnPasswordChange(t *testing.T) {
 	changer, loggingOut := newWorker(t, store), newWorker(t, store)
 	parked := beginLocked(t, store, `SELECT pg_advisory_xact_lock($1)`, barrier)
 	change := pending(func() error {
-		return changer.ChangeOwnPassword(context.Background(), here, storetest.InitialPassword, "brand-new-password")
+		return changer.ChangeOwnPassword(here.In(context.Background()), storetest.InitialPassword, "brand-new-password")
 	})
 	requireBlocked(t, store, "the password change", parked, changer, change)
 	logout := pending(func() error { return loggingOut.Logout(context.Background(), here.SessionToken) })
@@ -175,7 +175,7 @@ func TestPostgresUserWritesLockApplicationsBeforeUsers(t *testing.T) {
 	ctx := t.Context()
 	var apps []string
 	for range 2 {
-		app, err := store.CreateApplication(ctx, admin.UserID, control.Application{Name: "Locked " + control.NewID("a")})
+		app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Locked " + control.NewID("a")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,7 +185,7 @@ func TestPostgresUserWritesLockApplicationsBeforeUsers(t *testing.T) {
 	first, last := apps[0], apps[1]
 	target := storetest.NewUser(t, store, admin, []control.Role{control.RoleViewer}, storetest.AllApplications)
 	grant := func(store *Store) error {
-		_, err := store.UpdateUser(ctx, admin, target.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{last, first}}})
+		_, err := store.UpdateUser(admin.In(ctx), target.ID, control.UserPatch{Access: &control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{last, first}}})
 		return err
 	}
 
@@ -195,7 +195,7 @@ func TestPostgresUserWritesLockApplicationsBeforeUsers(t *testing.T) {
 		update := pending(func() error { return grant(worker.Store) })
 		requireBlocked(t, store, "the grant", settings, worker, update)
 
-		probe := beginLocked(t, store, `SELECT 1 FROM users WHERE id IN ($1, $2) FOR UPDATE NOWAIT`, admin.UserID, target.ID)
+		probe := beginLocked(t, store, `SELECT 1 FROM users WHERE id IN ($1, $2) FOR UPDATE NOWAIT`, admin.User.ID, target.ID)
 		_, err := probe.tx.ExecContext(ctx, `SELECT 1 FROM applications WHERE id = $1 FOR UPDATE NOWAIT`, first)
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {

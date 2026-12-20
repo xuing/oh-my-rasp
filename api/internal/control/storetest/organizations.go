@@ -17,7 +17,7 @@ import (
 // agent or credential of the other organization is unknown: authentication
 // fails, and a pull answers agent_not_found, never the plain not-found the
 // daemon reads as a withdrawn policy.
-func OrganizationsKeepTheirAgents(t *testing.T, own control.Store, other control.Store, actorID string) {
+func OrganizationsKeepTheirAgents(t *testing.T, own control.Store, other control.Store, admin Actor) {
 	type tenant struct {
 		fleet
 		app    control.Application
@@ -26,7 +26,7 @@ func OrganizationsKeepTheirAgents(t *testing.T, own control.Store, other control
 	}
 	tenants := [2]tenant{}
 	for i, store := range []control.Store{own, other} {
-		f := newFleet(t, store, actorID)
+		f := newFleet(t, store, admin)
 		app, env := f.application(fmt.Sprintf("Tenant %d", i))
 		policy := f.policy(fmt.Sprintf("Tenant %d", i), "")
 		f.assign(full(organization, policy.ID, 1))
@@ -100,7 +100,7 @@ func OrganizationsKeepTheirAgents(t *testing.T, own control.Store, other control
 	// from it.
 	gone, goneEnv := tenants[0].application("Gone")
 	tenants[0].agent(gone, goneEnv, "gone-1")
-	if err := own.DeleteApplication(ctx, actorID, gone.ID); err != nil {
+	if err := own.DeleteApplication(admin.In(ctx), gone.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
 	for i, store := range []control.Store{own, other} {
@@ -108,11 +108,11 @@ func OrganizationsKeepTheirAgents(t *testing.T, own control.Store, other control
 		if want := len(agents[i]); err != nil || health.Total != want || health.Online != want {
 			t.Fatalf("organization %d: fleet health counts %d agents, %d online, want %d of both: %v", i, health.Total, health.Online, want, err)
 		}
-		scoped, err := store.FleetHealth(ctx, control.AgentQuery{Scope: tenancy.Scope{tenants[i].app.ID}})
+		scoped, err := store.FleetHealth(ctx, control.AgentQuery{Scope: tenancy.Only(tenants[i].app.ID)})
 		if want := len(agents[i]); err != nil || scoped.Total != want {
 			t.Fatalf("organization %d: fleet health scoped to its application counts %d agents, want %d: %v", i, scoped.Total, want, err)
 		}
-		groups, err := store.AgentStatusGroups(ctx, nil)
+		groups, err := store.AgentStatusGroups(ctx, tenancy.All())
 		counted := 0
 		for _, group := range groups {
 			counted += group.Agents

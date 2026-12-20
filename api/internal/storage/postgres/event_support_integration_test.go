@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 // analyticsRow is one physical row of an analytics event table.
@@ -196,15 +197,15 @@ type eventReplicas struct {
 	plain     *Store
 	dsn       string
 	analytics *analyticsStore
-	adminID   string
+	admin     storetest.Actor
 	fixture   eventFixture
 }
 
 func openEventReplicas(t *testing.T) *eventReplicas {
 	t.Helper()
 	db, dsn := openScratchSchema(t, true)
-	plain, adminID := seedIsolatedStore(t, db, time.Now)
-	return &eventReplicas{plain: plain, dsn: dsn, analytics: newAnalyticsStore(), adminID: adminID, fixture: newEventFixture(t, plain, adminID)}
+	plain, admin := seedIsolatedStore(t, db, time.Now)
+	return &eventReplicas{plain: plain, dsn: dsn, analytics: newAnalyticsStore(), admin: admin, fixture: newEventFixture(t, plain, admin)}
 }
 
 // withAnalytics opens another replica that has the analytics connection.
@@ -242,7 +243,7 @@ func (r *eventReplicas) recycled(t *testing.T, count int) []string {
 	for i := range ids {
 		ids[i] = r.fixture.ingest(t, r.plain, "event")
 	}
-	if changed, err := r.plain.DeleteEvents(t.Context(), r.adminID, ids); err != nil || len(changed) != count {
+	if changed, err := r.plain.DeleteEvents(r.admin.In(t.Context()), ids); err != nil || len(changed) != count {
 		t.Fatalf("recycle: %v (%v)", changed, err)
 	}
 	return ids
@@ -259,7 +260,7 @@ func (r *eventReplicas) deliveredRecycled(t *testing.T, count int) []string {
 			t.Fatalf("expected %s to be delivered", ids[i])
 		}
 	}
-	if changed, err := r.plain.DeleteEvents(t.Context(), r.adminID, ids); err != nil || len(changed) != count {
+	if changed, err := r.plain.DeleteEvents(r.admin.In(t.Context()), ids); err != nil || len(changed) != count {
 		t.Fatalf("recycle: %v (%v)", changed, err)
 	}
 	return ids
@@ -268,7 +269,7 @@ func (r *eventReplicas) deliveredRecycled(t *testing.T, count int) []string {
 // purge purges events as a replica with analytics.
 func (r *eventReplicas) purge(t *testing.T, ids ...string) {
 	t.Helper()
-	if changed, err := r.withAnalytics().PurgeEvents(t.Context(), r.adminID, ids); err != nil || !slices.Equal(changed, ids) {
+	if changed, err := r.withAnalytics().PurgeEvents(r.admin.In(t.Context()), ids); err != nil || !slices.Equal(changed, ids) {
 		t.Fatalf("purge: %v (%v)", changed, err)
 	}
 }

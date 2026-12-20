@@ -17,15 +17,15 @@ import (
 // follows each step. Results must be copies, scopes outside the application
 // are not found, writes are audited, and deleting the application leaves
 // nothing readable.
-func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
+func ScopeSettingsLayering(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	suffix := control.NewID("set")
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Settings " + suffix})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Settings " + suffix})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
@@ -41,7 +41,7 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 	}
 	update := func(scope control.SettingsScope, patch control.SettingsPatch) control.ScopeSettings {
 		t.Helper()
-		settings, err := store.UpdateScopeSettings(ctx, actorID, scope, patch)
+		settings, err := store.UpdateScopeSettings(admin.In(ctx), scope, patch)
 		if err != nil {
 			t.Fatalf("update settings of %+v with %+v: %v", scope, patch, err)
 		}
@@ -60,7 +60,7 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 	}
 	requireStale := func(scope control.SettingsScope, patch control.SettingsPatch) {
 		t.Helper()
-		_, err := store.UpdateScopeSettings(ctx, actorID, scope, patch)
+		_, err := store.UpdateScopeSettings(admin.In(ctx), scope, patch)
 		var conflict control.ConflictError
 		if !errors.As(err, &conflict) || conflict.Field != "/expected_revision" {
 			t.Fatalf("expected revision %q to be stale, got %v", patch.ExpectedRevision, err)
@@ -79,8 +79,8 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 	}
 
 	appView := update(appScope, control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: text("enforce"), OutsideRequest: text("log")}})
-	if appView.Revision != "1" || appView.Sources.Mode != control.SourceApplication || appView.UpdatedBy == nil || appView.UpdatedBy.ID != actorID || appView.UpdatedBy.Email == "" {
-		t.Fatalf("expected the application's own mode at revision 1, edited by %s, got %+v", actorID, appView)
+	if appView.Revision != "1" || appView.Sources.Mode != control.SourceApplication || appView.UpdatedBy == nil || appView.UpdatedBy.ID != admin.User.ID || appView.UpdatedBy.Email == "" {
+		t.Fatalf("expected the application's own mode at revision 1, edited by %s, got %+v", admin.User.ID, appView)
 	}
 	if inherited := get(envScope); inherited.Revision != "1.0" || inherited.Sources.Mode != control.SourceApplication || inherited.Effective.Hardening.Mode != "enforce" {
 		t.Fatalf("expected the environment to inherit the application's mode, got %+v", inherited)
@@ -153,11 +153,11 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 		t.Fatalf("changing a result changed the store: %+v", again.Effective.Allowlist)
 	}
 
-	other, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Other settings " + suffix})
+	other, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Other settings " + suffix})
 	if err != nil {
 		t.Fatalf("create second application: %v", err)
 	}
-	otherEnv, err := store.CreateEnvironment(ctx, actorID, other.ID, control.Environment{Name: "production", Kind: "production"})
+	otherEnv, err := store.CreateEnvironment(admin.In(ctx), other.ID, control.Environment{Name: "production", Kind: "production"})
 	if err != nil {
 		t.Fatalf("create second environment: %v", err)
 	}
@@ -165,7 +165,7 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 		if _, err := store.ScopeSettings(ctx, scope); !errors.Is(err, control.ErrNotFound) {
 			t.Fatalf("expected %+v not found on read, got %v", scope, err)
 		}
-		if _, err := store.UpdateScopeSettings(ctx, actorID, scope, control.SettingsPatch{ExpectedRevision: "0.0", Hardening: &control.HardeningFields{Mode: text("enforce")}}); !errors.Is(err, control.ErrNotFound) {
+		if _, err := store.UpdateScopeSettings(admin.In(ctx), scope, control.SettingsPatch{ExpectedRevision: "0.0", Hardening: &control.HardeningFields{Mode: text("enforce")}}); !errors.Is(err, control.ErrNotFound) {
 			t.Fatalf("expected %+v not found on update, got %v", scope, err)
 		}
 		if _, err := store.ResolveApplicationConfig(ctx, scope.ApplicationID, scope.EnvironmentID); !errors.Is(err, control.ErrNotFound) {
@@ -180,7 +180,7 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 		t.Fatal("expected environment settings writes to be audited against the application")
 	}
 
-	if err := store.DeleteApplication(ctx, actorID, app.ID); err != nil {
+	if err := store.DeleteApplication(admin.In(ctx), app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
 	for _, scope := range []control.SettingsScope{appScope, envScope} {
@@ -193,10 +193,10 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 // ConcurrentSettingsWrites starts writers that all loaded the same revision:
 // exactly one succeeds, the others are refused as stale, and the stored
 // settings are the winner's.
-func ConcurrentSettingsWrites(t *testing.T, store control.Store, actorID string) {
+func ConcurrentSettingsWrites(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Concurrent settings " + control.NewID("set")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Concurrent settings " + control.NewID("set")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
@@ -212,7 +212,7 @@ func ConcurrentSettingsWrites(t *testing.T, store control.Store, actorID string)
 		go func() {
 			entry := "/writer/" + strconv.Itoa(i)
 			<-start
-			_, err := store.UpdateScopeSettings(ctx, actorID, scope, control.SettingsPatch{
+			_, err := store.UpdateScopeSettings(admin.In(ctx), scope, control.SettingsPatch{
 				ExpectedRevision: "0", Allowlist: &control.AllowlistFields{Entries: &[]string{entry}},
 			})
 			results <- result{entry, err}
@@ -247,22 +247,21 @@ func ConcurrentSettingsWrites(t *testing.T, store control.Store, actorID string)
 // disables that user: the scope keeps showing the id and email the write
 // recorded. It returns the editor's id and email for tests that go further
 // than the store interface (deleting the user).
-func SettingsEditorIsRecorded(t *testing.T, store control.Store, admin control.Actor) (scope control.SettingsScope, editor control.User) {
+func SettingsEditorIsRecorded(t *testing.T, store control.Store, admin Actor) (scope control.SettingsScope, editor control.User) {
 	t.Helper()
 	ctx := t.Context()
-	actorID := admin.UserID
 	suffix := control.NewID("ed")
-	editor, err := store.CreateUser(ctx, admin, control.NewUser{Email: suffix + "@example.com", Name: "Editor", Password: "editor-password", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
+	editor, err := store.CreateUser(admin.In(ctx), control.NewUser{Email: suffix + "@example.com", Name: "Editor", Password: "editor-password", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
 	if err != nil {
 		t.Fatalf("create the editor: %v", err)
 	}
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Edited " + suffix})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Edited " + suffix})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
 	scope = control.SettingsScope{ApplicationID: app.ID}
 	mode := "enforce"
-	if _, err := store.UpdateScopeSettings(ctx, editor.ID, scope, control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: &mode}}); err != nil {
+	if _, err := store.UpdateScopeSettings(SignIn(t, store, suffix+"@example.com", "editor-password").In(ctx), scope, control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: &mode}}); err != nil {
 		t.Fatalf("write settings as the editor: %v", err)
 	}
 	requireEditor := func(when string) {
@@ -277,12 +276,12 @@ func SettingsEditorIsRecorded(t *testing.T, store control.Store, admin control.A
 	}
 	requireEditor("after the write")
 	renamed, viewer := "Renamed Editor", []control.Role{control.RoleViewer}
-	if _, err := store.UpdateUser(ctx, admin, editor.ID, control.UserPatch{Name: &renamed, Roles: &viewer}); err != nil {
+	if _, err := store.UpdateUser(admin.In(ctx), editor.ID, control.UserPatch{Name: &renamed, Roles: &viewer}); err != nil {
 		t.Fatalf("rename the editor: %v", err)
 	}
 	requireEditor("after the user was renamed")
 	disabled := true
-	if _, err := store.UpdateUser(ctx, admin, editor.ID, control.UserPatch{Disabled: &disabled}); err != nil {
+	if _, err := store.UpdateUser(admin.In(ctx), editor.ID, control.UserPatch{Disabled: &disabled}); err != nil {
 		t.Fatalf("disable the editor: %v", err)
 	}
 	requireEditor("after the user was disabled")

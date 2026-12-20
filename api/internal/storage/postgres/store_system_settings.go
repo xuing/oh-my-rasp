@@ -48,7 +48,7 @@ func (s *Store) systemSettings(ctx context.Context, q queryer, lock string) (con
 // row is locked while it is read and written, so two administrators changing
 // different members both keep their change, and an audit entry says exactly
 // what each one changed.
-func (s *Store) UpdateSystemSettings(ctx context.Context, actorID string, change control.SystemSettingsChange) (control.SystemSettings, error) {
+func (s *Store) UpdateSystemSettings(ctx context.Context, change control.SystemSettingsChange) (control.SystemSettings, error) {
 	if err := change.Normalize(); err != nil {
 		return control.SystemSettings{}, err
 	}
@@ -71,10 +71,7 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, actorID string, change
 	}
 	// One identity for the whole change: the row and the audit entry both
 	// carry it, whatever happens to the account in between.
-	actor, err := s.recordedActor(ctx, tx, actorID)
-	if err != nil {
-		return control.SystemSettings{}, err
-	}
+	actor := callerActor(ctx)
 	updatedAt := s.auditTime()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE organization_settings

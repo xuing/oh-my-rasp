@@ -11,15 +11,15 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/storage/entitlements"
 )
 
-func (s *Store) DeleteEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
-	return s.changeEvents(ctx, actorID, "event.recycle.delete", eventIDs, func(ctx context.Context, tx *sql.Tx, actor control.User, now time.Time) ([]string, error) {
+func (s *Store) DeleteEvents(ctx context.Context, eventIDs []string) ([]string, error) {
+	return s.changeEvents(ctx, "event.recycle.delete", eventIDs, func(ctx context.Context, tx *sql.Tx, actor control.User, now time.Time) ([]string, error) {
 		return updateEvents(ctx, tx, eventIDs, `deleted_at = $2, deleted_by = $3, deleted_by_email = $4`,
 			`e.deleted_at IS NULL`, now, actor.ID, actor.Email)
 	})
 }
 
-func (s *Store) RestoreEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
-	return s.changeEvents(ctx, actorID, "event.recycle.restore", eventIDs, func(ctx context.Context, tx *sql.Tx, _ control.User, _ time.Time) ([]string, error) {
+func (s *Store) RestoreEvents(ctx context.Context, eventIDs []string) ([]string, error) {
+	return s.changeEvents(ctx, "event.recycle.restore", eventIDs, func(ctx context.Context, tx *sql.Tx, _ control.User, _ time.Time) ([]string, error) {
 		return updateEvents(ctx, tx, eventIDs, `deleted_at = NULL, deleted_by = NULL, deleted_by_email = NULL`,
 			`e.deleted_at IS NOT NULL AND e.purged_at IS NULL`)
 	})
@@ -29,9 +29,9 @@ func (s *Store) RestoreEvents(ctx context.Context, actorID string, eventIDs []st
 // every read at once, clears what they reported and queues the retraction of
 // their analytics copies (see markEventsPurged). A replica with analytics runs
 // the retractions right after commit; the outbox worker retries any that fail.
-func (s *Store) PurgeEvents(ctx context.Context, actorID string, eventIDs []string) ([]string, error) {
+func (s *Store) PurgeEvents(ctx context.Context, eventIDs []string) ([]string, error) {
 	var held claimedRetractions
-	purged, err := s.changeEvents(ctx, actorID, "event.recycle.purge", eventIDs, func(ctx context.Context, tx *sql.Tx, _ control.User, now time.Time) ([]string, error) {
+	purged, err := s.changeEvents(ctx, "event.recycle.purge", eventIDs, func(ctx context.Context, tx *sql.Tx, _ control.User, now time.Time) ([]string, error) {
 		var err error
 		var purged []string
 		purged, held, err = s.markEventsPurged(ctx, tx, eventIDs, now, true)
@@ -45,7 +45,7 @@ func (s *Store) PurgeEvents(ctx context.Context, actorID string, eventIDs []stri
 
 // changeEvents runs change in one transaction, after locking the batch, and
 // audits the ids it changed.
-func (s *Store) changeEvents(ctx context.Context, actorID string, action string, eventIDs []string, change func(context.Context, *sql.Tx, control.User, time.Time) ([]string, error)) ([]string, error) {
+func (s *Store) changeEvents(ctx context.Context, action string, eventIDs []string, change func(context.Context, *sql.Tx, control.User, time.Time) ([]string, error)) ([]string, error) {
 	if len(eventIDs) == 0 {
 		return []string{}, nil
 	}
@@ -54,7 +54,7 @@ func (s *Store) changeEvents(ctx context.Context, actorID string, action string,
 		return nil, err
 	}
 	defer rollback(tx)
-	actor, err := s.lockEventBatch(ctx, tx, actorID, eventIDs)
+	actor, err := s.lockEventBatch(ctx, tx, control.Caller(ctx).ID, eventIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (s *Store) changeEvents(ctx context.Context, actorID string, action string,
 		return nil, err
 	}
 	if len(changed) > 0 {
-		if err := s.audit(ctx, tx, actorID, action, "events", map[string]any{"ids": changed, "count": len(changed)}); err != nil {
+		if err := s.audit(ctx, tx, action, "events", map[string]any{"ids": changed, "count": len(changed)}); err != nil {
 			return nil, err
 		}
 	}

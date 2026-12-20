@@ -33,9 +33,9 @@ func vulnerabilityIDs(dep control.Dependency) []string {
 // DependencyObservationOrder checks that the newest observation of a package
 // decides its stored state whatever order the reports arrive in: an older
 // report changes nothing, and at the same instant the later arrival wins.
-func DependencyObservationOrder(t *testing.T, store control.Store, actorID string) {
+func DependencyObservationOrder(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	noon := time.Now().UTC().Truncate(time.Second)
 	report := func(name string, observed time.Time, path string, vulnerabilities ...control.DependencyVulnerability) control.Dependency {
 		return ingestDependency(t, store, control.Dependency{
@@ -99,10 +99,10 @@ func DependencyObservationOrder(t *testing.T, store control.Store, actorID strin
 }
 
 // BaselineObservationOrder is DependencyObservationOrder for findings.
-func BaselineObservationOrder(t *testing.T, store control.Store, actorID string) {
+func BaselineObservationOrder(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	noon := time.Now().UTC().Truncate(time.Second)
 	report := func(check string, observed time.Time, status, remediation string) control.BaselineFinding {
 		finding, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
@@ -177,11 +177,11 @@ func shuffled(n int) []int {
 // BaselineAgentNamesStayWithinTheirScope checks that a finding is labelled
 // only by an agent of its own application and environment, even when the
 // stored ids name an agent elsewhere.
-func BaselineAgentNamesStayWithinTheirScope(t *testing.T, store control.Store, actorID string) {
+func BaselineAgentNamesStayWithinTheirScope(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
-	other := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
+	other := newInventoryFixture(t, store, admin)
 	report := func(check string, agent control.Agent) {
 		if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
 			ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, AgentID: agent.ID, CheckID: check, Title: "Check " + check,
@@ -191,7 +191,7 @@ func BaselineAgentNamesStayWithinTheirScope(t *testing.T, store control.Store, a
 		}
 	}
 	for _, agent := range []control.Agent{f.prodAgent, f.stageAgent, other.prodAgent} {
-		if _, err := store.UpdateAgent(ctx, actorID, agent.ID, control.AgentPatch{Alias: new("alias of " + agent.Hostname)}); err != nil {
+		if _, err := store.UpdateAgent(admin.In(ctx), agent.ID, control.AgentPatch{Alias: new("alias of " + agent.Hostname)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -223,10 +223,10 @@ func BaselineAgentNamesStayWithinTheirScope(t *testing.T, store control.Store, a
 
 // InventoryAfterAgentDeletion checks that deleting an agent leaves its
 // dependencies without an agent and removes its baseline findings.
-func InventoryAfterAgentDeletion(t *testing.T, store control.Store, actorID string) {
+func InventoryAfterAgentDeletion(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "npm"})
 	for _, agent := range []control.Agent{f.prodAgent, f.stageAgent} {
 		env := f.prod
@@ -239,7 +239,7 @@ func InventoryAfterAgentDeletion(t *testing.T, store control.Store, actorID stri
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.DeleteAgents(ctx, actorID, []string{f.prodAgent.ID}); err != nil {
+	if _, err := store.DeleteAgents(admin.In(ctx), []string{f.prodAgent.ID}); err != nil {
 		t.Fatalf("delete agent: %v", err)
 	}
 	dep := dependencyByName(t, store, f.app.ID, "lib")
@@ -254,10 +254,10 @@ func InventoryAfterAgentDeletion(t *testing.T, store control.Store, actorID stri
 
 // InventoryResultsAreIndependentCopies checks that changing a value a store
 // returned, from ingest, list or stream, never changes what it holds.
-func InventoryResultsAreIndependentCopies(t *testing.T, store control.Store, actorID string) {
+func InventoryResultsAreIndependentCopies(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	query := control.DependencyQuery{ApplicationID: f.app.ID}
 	vandalize := func(dep control.Dependency) {
 		dep.Vulnerabilities[0].Severity = "low"
@@ -314,9 +314,9 @@ func InventoryResultsAreIndependentCopies(t *testing.T, store control.Store, act
 
 // DependencyKeepsEveryReportedVulnerability checks that ingest keeps the
 // records and scores exactly as reported.
-func DependencyKeepsEveryReportedVulnerability(t *testing.T, store control.Store, actorID string) {
+func DependencyKeepsEveryReportedVulnerability(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	ingestDependency(t, store, control.Dependency{
 		ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "zlib", Version: "1", Ecosystem: "maven",
 		Vulnerabilities: []control.DependencyVulnerability{
@@ -340,10 +340,10 @@ func DependencyKeepsEveryReportedVulnerability(t *testing.T, store control.Store
 // DependencyRiskAggregates checks the cross-vulnerability rules: the worst
 // severity and any known-exploited flag decide a dependency whatever their
 // position, and the summary counts dependencies, not vulnerabilities.
-func DependencyRiskAggregates(t *testing.T, store control.Store, actorID string) {
+func DependencyRiskAggregates(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	report := func(name string, vulnerabilities ...control.DependencyVulnerability) {
 		ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: name, Version: "1", Ecosystem: "maven", Vulnerabilities: vulnerabilities})
 	}
@@ -366,17 +366,17 @@ func DependencyRiskAggregates(t *testing.T, store control.Store, actorID string)
 	if err != nil || summary.KnownExploitedCount != 2 || summary.VulnerableCount != 3 {
 		t.Fatalf("the summary counts dependencies, not vulnerabilities: %#v (%v)", summary, err)
 	}
-	if _, err := store.DependencySummary(tenancy.WithScope(ctx, tenancy.Scope{f.app.ID}), control.DependencyQuery{}); err != nil {
+	if _, err := store.DependencySummary(tenancy.WithScope(ctx, tenancy.Only(f.app.ID)), control.DependencyQuery{}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // BaselineSearchMatchesEachField checks that q finds a finding by its check
 // id, its title or its resource on its own.
-func BaselineSearchMatchesEachField(t *testing.T, store control.Store, actorID string) {
+func BaselineSearchMatchesEachField(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	for _, finding := range []control.BaselineFinding{
 		{CheckID: "jvm.heap", Title: "Memory ceiling", Resource: "/proc/a"},
 		{CheckID: "net.tls", Title: "Certificate expiry", Resource: "/etc/ssl"},
@@ -400,9 +400,9 @@ func BaselineSearchMatchesEachField(t *testing.T, store control.Store, actorID s
 // package's unattributed row only when it is newer than that row, and
 // otherwise gets a row of its own. Two environments reporting the same
 // package in either order must end in the same state.
-func DependencyLegacyRowAdoption(t *testing.T, store control.Store, actorID string) {
+func DependencyLegacyRowAdoption(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	noon := time.Now().UTC().Truncate(time.Second)
 	at := func(minutes int) time.Time { return noon.Add(time.Duration(minutes) * time.Minute) }
 	environments := map[string]string{"": "unknown", f.prod.ID: "prod", f.stage.ID: "stage"}
@@ -453,10 +453,10 @@ func DependencyLegacyRowAdoption(t *testing.T, store control.Store, actorID stri
 // times are cut to the microsecond when a report arrives, so two instants that
 // differ below it are equal, the later arrival wins, and the answer to a
 // report is the value a later read returns. Postgres stores nothing finer.
-func ObservationTimesAreMicroseconds(t *testing.T, store control.Store, actorID string) {
+func ObservationTimesAreMicroseconds(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	later := time.Date(2026, 12, 19, 12, 0, 0, 123456900, time.UTC)
 	earlier := time.Date(2026, 12, 19, 12, 0, 0, 123456100, time.UTC)
 	wantStored := time.Date(2026, 12, 19, 12, 0, 0, 123456000, time.UTC)
@@ -501,10 +501,10 @@ func ObservationTimesAreMicroseconds(t *testing.T, store control.Store, actorID 
 // observation answers with what is stored and changes nothing. Agent reports
 // write no audit entry at all (AuditRecordsSignInsAndNotAgents), so the log
 // cannot describe a mutation that did not happen.
-func StaleReportsChangeNothing(t *testing.T, store control.Store, actorID string) {
+func StaleReportsChangeNothing(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	noon := time.Now().UTC().Truncate(time.Second)
 
 	finding := func(status string, observed time.Time) control.BaselineFinding {
@@ -526,14 +526,14 @@ func StaleReportsChangeNothing(t *testing.T, store control.Store, actorID string
 // ReportsAfterAgentDeletion checks the lifecycle invariant that deleting an
 // agent cannot be undone by a report that was authorized just before: the
 // store refuses it as it refuses any unknown agent and writes nothing.
-func ReportsAfterAgentDeletion(t *testing.T, store control.Store, actorID string) {
+func ReportsAfterAgentDeletion(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	if err := store.AuthorizeAgent(ctx, f.app.ID, f.app.Secret, f.prod.ID, f.prodAgent.ID); err != nil {
 		t.Fatalf("authorize: %v", err)
 	}
-	if _, err := store.DeleteAgents(ctx, actorID, []string{f.prodAgent.ID}); err != nil {
+	if _, err := store.DeleteAgents(admin.In(ctx), []string{f.prodAgent.ID}); err != nil {
 		t.Fatalf("delete agent: %v", err)
 	}
 	if _, err := store.IngestDependency(ctx, control.Dependency{ApplicationID: f.app.ID, AgentID: f.prodAgent.ID, Name: "lib", Version: "1", Ecosystem: "npm"}); !errors.Is(err, control.ErrAgentNotFound) {
@@ -557,11 +557,11 @@ func ReportsAfterAgentDeletion(t *testing.T, store control.Store, actorID string
 // alias are always read from the agent, never kept from an enriched finding a
 // caller ingests again: re-ingested under a scope the agent does not belong
 // to, the finding has no agent name.
-func BaselineReingestDropsDerivedAgentNames(t *testing.T, store control.Store, actorID string) {
+func BaselineReingestDropsDerivedAgentNames(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
-	if _, err := store.UpdateAgent(ctx, actorID, f.prodAgent.ID, control.AgentPatch{Alias: new("front door")}); err != nil {
+	f := newInventoryFixture(t, store, admin)
+	if _, err := store.UpdateAgent(admin.In(ctx), f.prodAgent.ID, control.AgentPatch{Alias: new("front door")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
@@ -590,10 +590,10 @@ func BaselineReingestDropsDerivedAgentNames(t *testing.T, store control.Store, a
 // InventoryInputsAndStaleAnswersAreCopies checks the two ways a caller could
 // still reach stored state: containers it passed in, of any JSON-compatible
 // type, and the answer to a report that was overtaken.
-func InventoryInputsAndStaleAnswersAreCopies(t *testing.T, store control.Store, actorID string) {
+func InventoryInputsAndStaleAnswersAreCopies(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	f := newInventoryFixture(t, store, admin)
 	noon := time.Now().UTC().Truncate(time.Second)
 	storedAttributes := func(check string) string {
 		page, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{ApplicationID: f.app.ID, Q: check})

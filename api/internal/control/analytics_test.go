@@ -189,16 +189,3 @@ func TestOverviewTallyRanksTopTenAndBreaksTiesByKey(t *testing.T) {
 		t.Fatalf("outside both windows: %+v", got)
 	}
 }
-
-func TestSummarizeFleetCountsTheStatesOfTheViews(t *testing.T) {
-	views := []control.AgentView{
-		{Connectivity: control.AgentOnline, VersionStatus: control.VersionCurrent, PolicyStatus: control.PolicyInSync},
-		{Connectivity: control.AgentOffline, VersionStatus: control.VersionOutdated, PolicyStatus: control.PolicyUnassigned},
-		{Connectivity: control.AgentOnline, VersionStatus: control.VersionUnknown, PolicyStatus: control.PolicyUnknown},
-		{Connectivity: control.AgentOnline, VersionStatus: control.VersionOutdated, PolicyStatus: control.PolicyDrift},
-		{Connectivity: control.AgentOnline, VersionStatus: control.VersionCurrent, PolicyStatus: control.PolicyRefused},
-	}
-	if got, want := control.SummarizeFleet(views), (control.FleetHealth{Total: 5, Online: 4, Offline: 1, Outdated: 2, Drift: 2}); got != want {
-		t.Fatalf("want %+v, got %+v", want, got)
-	}
-}

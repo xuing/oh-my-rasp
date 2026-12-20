@@ -12,10 +12,10 @@ import (
 // AgentRegistrationNeedsEnvironment checks that a registration without an
 // environment is invalid input naming /environment_id, while one naming an
 // environment that does not exist is not found.
-func AgentRegistrationNeedsEnvironment(t *testing.T, store control.Store, actorID string) {
+func AgentRegistrationNeedsEnvironment(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Registry " + control.NewID("app")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Registry " + control.NewID("app")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
@@ -43,8 +43,8 @@ func AgentRegistrationNeedsEnvironment(t *testing.T, store control.Store, actorI
 // everything else from the server, whatever the caller's value held, and that
 // the caller's value is never the stored one: a runtime state pointer the
 // caller keeps and changes afterwards reaches no agent.
-func RegistrationStoresOnlyWhatItRegisters(t *testing.T, store control.Store, actorID string) {
-	f := newFleet(t, store, actorID)
+func RegistrationStoresOnlyWhatItRegisters(t *testing.T, store control.Store, admin Actor) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Registered")
 	state := &control.AgentRuntimeState{InstalledPolicyID: "pol_caller"}

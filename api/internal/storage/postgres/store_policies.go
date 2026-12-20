@@ -131,7 +131,7 @@ func (s *Store) policyDetail(ctx context.Context, q queryer, policyID string) (c
 	return detail, nil
 }
 
-func (s *Store) CreatePolicy(ctx context.Context, actorID string, draft control.PolicyDraft) (control.Policy, error) {
+func (s *Store) CreatePolicy(ctx context.Context, draft control.PolicyDraft) (control.Policy, error) {
 	draft, err := control.NormalizePolicyDraft(draft)
 	if err != nil {
 		return control.Policy{}, err
@@ -153,10 +153,10 @@ func (s *Store) CreatePolicy(ctx context.Context, actorID string, draft control.
 	`, policyID, s.organizationID, draft.Name, draft.Description, draft.ApplicationID, now); err != nil {
 		return control.Policy{}, mapConstraintError(err)
 	}
-	if _, _, err := s.allocateVersion(ctx, tx, actorID, policyID, draft.Rules, draft.Note); err != nil {
+	if _, _, err := s.allocateVersion(ctx, tx, control.Caller(ctx).ID, policyID, draft.Rules, draft.Note); err != nil {
 		return control.Policy{}, err
 	}
-	if err := s.audit(ctx, tx, actorID, "policy.create", policyID, map[string]any{"name": draft.Name, "application_id": draft.ApplicationID}); err != nil {
+	if err := s.audit(ctx, tx, "policy.create", policyID, map[string]any{"name": draft.Name, "application_id": draft.ApplicationID}); err != nil {
 		return control.Policy{}, err
 	}
 	policy, err := s.policyDetail(ctx, tx, policyID)
@@ -192,7 +192,7 @@ func (s *Store) requireApplication(ctx context.Context, q queryer, appID string)
 // UpdatePolicy changes a policy. Archiving takes the organization lock that
 // assignment changes take, so no change can assign the policy while it is
 // archived.
-func (s *Store) UpdatePolicy(ctx context.Context, actorID string, policyID string, patch control.PolicyPatch) (control.Policy, error) {
+func (s *Store) UpdatePolicy(ctx context.Context, policyID string, patch control.PolicyPatch) (control.Policy, error) {
 	patch, err := control.NormalizePolicyPatch(patch)
 	if err != nil {
 		return control.Policy{}, err
@@ -239,7 +239,7 @@ func (s *Store) UpdatePolicy(ctx context.Context, actorID string, policyID strin
 	`, policyID, summary.Name, summary.Description, summary.ArchivedAt, now); err != nil {
 		return control.Policy{}, mapConstraintError(err)
 	}
-	if err := s.audit(ctx, tx, actorID, "policy.update", policyID, details); err != nil {
+	if err := s.audit(ctx, tx, "policy.update", policyID, details); err != nil {
 		return control.Policy{}, err
 	}
 	policy, err := s.policyDetail(ctx, tx, policyID)
@@ -249,19 +249,19 @@ func (s *Store) UpdatePolicy(ctx context.Context, actorID string, policyID strin
 	return policy, tx.Commit()
 }
 
-func (s *Store) CreatePolicyVersion(ctx context.Context, actorID string, policyID string, rules []control.Rule, note string) (control.PolicyVersion, bool, error) {
+func (s *Store) CreatePolicyVersion(ctx context.Context, policyID string, rules []control.Rule, note string) (control.PolicyVersion, bool, error) {
 	note, err := control.NormalizeVersionNote(note)
 	if err != nil {
 		return control.PolicyVersion{}, false, err
 	}
 	return s.inAllocation(ctx, func(tx *sql.Tx) (control.PolicyVersion, bool, error) {
-		return s.allocateVersion(ctx, tx, actorID, policyID, rules, note)
+		return s.allocateVersion(ctx, tx, control.Caller(ctx).ID, policyID, rules, note)
 	})
 }
 
-func (s *Store) RestorePolicyDefaults(ctx context.Context, actorID string, policyID string) (control.PolicyVersion, bool, error) {
+func (s *Store) RestorePolicyDefaults(ctx context.Context, policyID string) (control.PolicyVersion, bool, error) {
 	return s.inAllocation(ctx, func(tx *sql.Tx) (control.PolicyVersion, bool, error) {
-		return s.allocateVersion(ctx, tx, actorID, policyID, control.DefaultPolicyRules(), control.RestoredDefaultsNote)
+		return s.allocateVersion(ctx, tx, control.Caller(ctx).ID, policyID, control.DefaultPolicyRules(), control.RestoredDefaultsNote)
 	})
 }
 
@@ -338,7 +338,7 @@ func (s *Store) allocateVersion(ctx context.Context, tx *sql.Tx, actorID string,
 	if _, err := tx.ExecContext(ctx, `UPDATE policies SET updated_at = $2 WHERE id = $1`, policyID, now); err != nil {
 		return control.PolicyVersion{}, false, err
 	}
-	if err := s.audit(ctx, tx, actorID, "policy.version.create", policyID, map[string]any{"version": number, "rule_count": len(stored)}); err != nil {
+	if err := s.audit(ctx, tx, "policy.version.create", policyID, map[string]any{"version": number, "rule_count": len(stored)}); err != nil {
 		return control.PolicyVersion{}, false, err
 	}
 	version, err := s.policyVersion(ctx, tx, policyID, number)
@@ -525,7 +525,7 @@ func (s *Store) scopeChain(ctx context.Context, q queryer, scope control.PolicyS
 // strictly inside scope, with the arguments it takes.
 func insideScope(scope control.PolicyScope, args *sqlArgs) string {
 	switch scope.Kind {
-	case control.ScopeOrganization:
+	case control.ScopeInstallation:
 		return `pa.scope_kind <> 'organization'`
 	case control.ScopeApplication:
 		return `pa.scope_kind = 'environment' AND pa.application_id = ` + args.add(scope.ApplicationID)
@@ -634,7 +634,7 @@ func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.Assig
 	// current assignment of their own nearer than it; the canary's members by
 	// the bucket function agents resolve with.
 	nearer := map[control.ScopeKind]string{
-		control.ScopeOrganization: `'application:' || g.application_id, 'environment:' || g.environment_id`,
+		control.ScopeInstallation: `'application:' || g.application_id, 'environment:' || g.environment_id`,
 		control.ScopeApplication:  `'environment:' || g.environment_id`,
 	}[draft.Scope.Kind]
 	overridden := "false"
@@ -658,7 +658,7 @@ func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.Assig
 // ChangePolicyAssignment makes one assignment change under the organization
 // row lock: every change is decided against the state the previous one left
 // and raises the one organization revision.
-func (s *Store) ChangePolicyAssignment(ctx context.Context, actorID string, draft control.AssignmentDraft, expectedRevision int64) (control.PolicyAssignment, error) {
+func (s *Store) ChangePolicyAssignment(ctx context.Context, draft control.AssignmentDraft, expectedRevision int64) (control.PolicyAssignment, error) {
 	if err := draft.Validate(); err != nil {
 		return control.PolicyAssignment{}, err
 	}
@@ -699,13 +699,13 @@ func (s *Store) ChangePolicyAssignment(ctx context.Context, actorID string, draf
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, 0), NULLIF($10, 0),
 			NULLIF($11, ''), NULLIF($12, 0), NULLIF($13, ''), NULLIF($14, ''), (SELECT email::text FROM users WHERE id = $14), $15)
 	`, row.ID, s.organizationID, row.Revision, string(draft.Scope.Kind), draft.Scope.Key(), draft.Scope.ApplicationID, draft.Scope.EnvironmentID,
-		target.PolicyID, target.Version, row.CanaryPercent, baseline.PolicyID, baseline.Version, row.RestoredFrom, actorID, now); err != nil {
+		target.PolicyID, target.Version, row.CanaryPercent, baseline.PolicyID, baseline.Version, row.RestoredFrom, control.Caller(ctx).ID, now); err != nil {
 		return control.PolicyAssignment{}, mapConstraintError(err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE organizations SET assignment_revision = $2 WHERE id = $1`, s.organizationID, row.Revision); err != nil {
 		return control.PolicyAssignment{}, err
 	}
-	if err := s.audit(ctx, tx, actorID, "policy.assignment.change", row.ID, control.AssignmentAuditDetails(draft, row)); err != nil {
+	if err := s.audit(ctx, tx, "policy.assignment.change", row.ID, control.AssignmentAuditDetails(draft, row)); err != nil {
 		return control.PolicyAssignment{}, err
 	}
 	written, err := s.queryAssignments(ctx, tx, ` AND pa.id = $2`, row.ID)
@@ -765,7 +765,7 @@ func (s *Store) assignmentFacts(ctx context.Context, q queryer, draft control.As
 // scopeView names a scope, or reports which of its ids names nothing.
 func (s *Store) scopeView(ctx context.Context, q queryer, scope control.PolicyScope) (control.ScopeView, error) {
 	view := control.ScopeView{PolicyScope: scope}
-	if scope.Kind == control.ScopeOrganization {
+	if scope.Kind == control.ScopeInstallation {
 		return view, nil
 	}
 	err := q.QueryRowContext(ctx, `SELECT name FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`,

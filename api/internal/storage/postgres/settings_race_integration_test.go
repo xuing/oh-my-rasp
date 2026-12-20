@@ -31,15 +31,15 @@ type raceScopes struct {
 	env1, env2 control.SettingsScope
 }
 
-func newRaceScopes(t *testing.T, store control.Store, actorID string) raceScopes {
+func newRaceScopes(t *testing.T, store control.Store, actor storetest.Actor) raceScopes {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Settings race " + control.NewID("race")})
+	app, err := store.CreateApplication(actor.In(ctx), control.Application{Name: "Settings race " + control.NewID("race")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	env := func(name string) control.SettingsScope {
-		e, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: name, Kind: "staging"})
+		e, err := store.CreateEnvironment(actor.In(ctx), app.ID, control.Environment{Name: name, Kind: "staging"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -59,10 +59,10 @@ type raceWrite struct {
 	patch    control.SettingsPatch
 }
 
-func (w raceWrite) run(ctx context.Context, store control.Store, actorID string, scopes raceScopes) error {
+func (w raceWrite) run(ctx context.Context, store control.Store, actor storetest.Actor, scopes raceScopes) error {
 	patch := w.patch
 	patch.ExpectedRevision = w.revision
-	_, err := store.UpdateScopeSettings(ctx, actorID, w.scope(scopes), patch)
+	_, err := store.UpdateScopeSettings(actor.In(ctx), w.scope(scopes), patch)
 	return err
 }
 
@@ -123,10 +123,10 @@ func serialOutcomes(t *testing.T, writes [2]raceWrite) map[string]string {
 	outcomes := map[string]string{}
 	for _, order := range [][2]int{{0, 1}, {1, 0}} {
 		store, admin := openScratchStore(t)
-		scopes := newRaceScopes(t, store, admin.UserID)
+		scopes := newRaceScopes(t, store, admin)
 		var errs [2]error
 		for _, i := range order {
-			errs[i] = writes[i].run(t.Context(), store, admin.UserID, scopes)
+			errs[i] = writes[i].run(t.Context(), store, admin, scopes)
 		}
 		outcomes[fmt.Sprintf("%d then %d", order[0], order[1])] = raceOutcome(t, store, scopes, errs)
 	}
@@ -177,7 +177,7 @@ func openRaceGate(t *testing.T, dsn string) raceGate {
 // application locked, starts the second, waits until Postgres says the second
 // waits for the first, and only then opens the gate. The writes can only have
 // run first and second; nothing here depends on timing.
-func raceGated(t *testing.T, dsn, adminID string, scopes raceScopes, writes [2]raceWrite) [2]error {
+func raceGated(t *testing.T, dsn string, admin storetest.Actor, scopes raceScopes, writes [2]raceWrite) [2]error {
 	t.Helper()
 	base := openStoreOn(t, dsn)
 	first, firstPID := pinnedStore(t, base, time.Now)
@@ -195,7 +195,7 @@ func raceGated(t *testing.T, dsn, adminID string, scopes raceScopes, writes [2]r
 		done.Add(1)
 		go func() {
 			defer done.Done()
-			errs[i] = writes[i].run(t.Context(), store, adminID, scopes)
+			errs[i] = writes[i].run(t.Context(), store, admin, scopes)
 		}()
 	}
 	start(0, first)
@@ -252,12 +252,12 @@ func TestPostgresSettingsWritesOfOneApplicationRunOneAfterTheOther(t *testing.T)
 	writes := settingsRaceWrites()
 	for _, race := range settingsRaces {
 		t.Run(race.name, func(t *testing.T) {
-			dsn, adminID := seededScratchSchema(t)
+			dsn, admin := seededScratchSchema(t)
 			setup := openStoreOn(t, dsn)
-			scopes := newRaceScopes(t, setup, adminID)
+			scopes := newRaceScopes(t, setup, admin)
 			pair := [2]raceWrite{writes[race.first], writes[race.next]}
 
-			errs := raceGated(t, dsn, adminID, scopes, pair)
+			errs := raceGated(t, dsn, admin, scopes, pair)
 			got := raceOutcome(t, setup, scopes, errs)
 
 			serial := serialOutcomes(t, pair)
@@ -283,7 +283,7 @@ func TestPostgresSettingsWritesOfOneApplicationRunOneAfterTheOther(t *testing.T)
 // run may end any other way.
 func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *testing.T) {
 	writes := settingsRaceWrites()
-	dsn, adminID := seededScratchSchema(t)
+	dsn, admin := seededScratchSchema(t)
 	setup := openStoreOn(t, dsn)
 	for _, race := range settingsRaces {
 		t.Run(race.name, func(t *testing.T) {
@@ -293,7 +293,7 @@ func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *te
 			second, _ := pinnedStore(t, setup, time.Now)
 			seen := map[string]int{}
 			for range 25 {
-				scopes := newRaceScopes(t, setup, adminID)
+				scopes := newRaceScopes(t, setup, admin)
 				var errs [2]error
 				var ready, done sync.WaitGroup
 				release := make(chan struct{})
@@ -304,7 +304,7 @@ func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *te
 						defer done.Done()
 						ready.Done()
 						<-release
-						errs[i] = pair[i].run(t.Context(), store, adminID, scopes)
+						errs[i] = pair[i].run(t.Context(), store, admin, scopes)
 					}()
 				}
 				ready.Wait()

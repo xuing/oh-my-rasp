@@ -16,6 +16,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
@@ -26,11 +27,11 @@ import (
 func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, admin.UserID, control.Application{Name: "Legacy alerts " + control.NewID("app")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Legacy alerts " + control.NewID("app")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := store.CreateEnvironment(ctx, admin.UserID, app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 		t.Fatalf("a rule with an unreadable condition never fires: %v %v", got, err)
 	}
 	name := "Legacy, renamed"
-	updated, err := store.UpdateAlertRule(ctx, admin.UserID, id, control.AlertRulePatch{Name: &name})
+	updated, err := store.UpdateAlertRule(admin.In(ctx), id, control.AlertRulePatch{Name: &name})
 	if err != nil || updated.Condition != "colour == red" || updated.Target != "security-operations" {
 		t.Fatalf("a patch that leaves condition and target out keeps them: %#v %v", updated, err)
 	}
@@ -60,7 +61,7 @@ func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 		t.Fatal("the stored condition is still unreadable")
 	}
 	badTarget := "security-operations"
-	if _, err := store.UpdateAlertRule(ctx, admin.UserID, id, control.AlertRulePatch{Target: &badTarget}); !errors.Is(err, control.ErrInvalid) {
+	if _, err := store.UpdateAlertRule(admin.In(ctx), id, control.AlertRulePatch{Target: &badTarget}); !errors.Is(err, control.ErrInvalid) {
 		t.Fatalf("a submitted target is validated: %v", err)
 	}
 }
@@ -246,7 +247,7 @@ func TestPostgresDisablingARuleWaitsForAnIngestThatReadItAndCancelsWhatItQueued(
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
-			f := newPostgresAlertFixture(t, store, admin.UserID)
+			f := newPostgresAlertFixture(t, store, admin)
 			rule := f.rule("Race", "https://hooks.example.test/race")
 			hold := holdStatements(t, store.db, "BEFORE INSERT ON alert_deliveries FOR EACH ROW", "true")
 			ingester, ingesterPID := pinnedStore(t, store, time.Now)
@@ -257,7 +258,7 @@ func TestPostgresDisablingARuleWaitsForAnIngestThatReadItAndCancelsWhatItQueued(
 			hold.waitUntilHeld(t, ingesterPID, ingested)
 			go func() {
 				off := false
-				_, err := disabler.UpdateAlertRule(context.Background(), admin.UserID, rule.ID, control.AlertRulePatch{Enabled: &off})
+				_, err := disabler.UpdateAlertRule(admin.In(context.Background()), rule.ID, control.AlertRulePatch{Enabled: &off})
 				disabled <- err
 			}()
 			waitUntilBlocked(t, store.db, disablerPID, ingesterPID, disabled)
@@ -284,7 +285,7 @@ func TestPostgresDisablingARuleWaitsForAnIngestThatReadItAndCancelsWhatItQueued(
 func TestPostgresReclaimDuringADisableCannotSend(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin.UserID)
+	f := newPostgresAlertFixture(t, store, admin)
 	rule := f.rule("Paused mid-send", "https://hooks.example.test/paused")
 	f.ingest()
 	disabler, disablerPID := pinnedStore(t, store, time.Now)
@@ -331,12 +332,12 @@ func TestPostgresReclaimDuringADisableCannotSend(t *testing.T) {
 func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin.UserID)
-	owner, err := store.CreateApplication(ctx, admin.UserID, control.Application{Name: "Later owner"})
+	f := newPostgresAlertFixture(t, store, admin)
+	owner, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Later owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rule, err := store.CreateAlertRule(ctx, admin.UserID, control.AlertRule{Name: "Moved", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/moved"})
+	rule, err := store.CreateAlertRule(admin.In(ctx), control.AlertRule{Name: "Moved", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/moved"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +350,7 @@ func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T
 	if _, err := store.db.ExecContext(ctx, `UPDATE alert_rules SET application_id = $1 WHERE id = $2`, owner.ID, rule.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DeleteApplication(ctx, admin.UserID, owner.ID); err != nil {
+	if err := store.DeleteApplication(admin.In(ctx), owner.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -370,7 +371,7 @@ func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T
 // delivery without a deadlock and the dispatch refuses.
 func TestPostgresDisableAndDispatchTakeTheRuleFirst(t *testing.T) {
 	store, admin := openScratchStore(t)
-	f := newPostgresAlertFixture(t, store, admin.UserID)
+	f := newPostgresAlertFixture(t, store, admin)
 	rule := f.rule("Contended", "https://hooks.example.test/contended")
 	f.ingest()
 	worker, workerPID := pinnedStore(t, store, time.Now)
@@ -429,7 +430,7 @@ func TestPostgresLeaseThatRanOutDuringALockWaitIsRefused(t *testing.T) {
 			t.Run(operationName+"/"+holderName, func(t *testing.T) {
 				store, admin := openScratchStore(t)
 				ctx := t.Context()
-				f := newPostgresAlertFixture(t, store, admin.UserID)
+				f := newPostgresAlertFixture(t, store, admin)
 				f.rule("Waited", "https://hooks.example.test/waited")
 				f.ingest()
 				worker, workerPID := pinnedStore(t, store, time.Now)
@@ -486,7 +487,7 @@ func TestPostgresLeaseThatRanOutDuringALockWaitIsRefused(t *testing.T) {
 func TestPostgresDisableAndCompletionTakeTheRuleFirst(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin.UserID)
+	f := newPostgresAlertFixture(t, store, admin)
 	rule := f.rule("Contended completion", "https://hooks.example.test/contended")
 	f.ingest()
 	worker, workerPID := pinnedStore(t, store, time.Now)
@@ -530,7 +531,7 @@ func TestPostgresDisableAndCompletionTakeTheRuleFirst(t *testing.T) {
 func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin.UserID)
+	f := newPostgresAlertFixture(t, store, admin)
 	var hits atomic.Int32
 	reached, release := make(chan struct{}), make(chan struct{})
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -625,7 +626,7 @@ func TestAlertDeliveryChecksAreValidated(t *testing.T) {
 // in sanitized_last_error and empties last_error, so the next read trusts it.
 func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
 	store, admin := openScratchStore(t)
-	f := newPostgresAlertFixture(t, store, admin.UserID)
+	f := newPostgresAlertFixture(t, store, admin)
 	rule := f.rule("Upgraded", "https://hooks.example.test/SECRET")
 	f.ingest()
 	read := func() control.AlertDelivery {
@@ -667,20 +668,20 @@ func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
 type postgresAlertFixture struct {
 	t     *testing.T
 	store *Store
-	actor string
+	actor storetest.Actor
 	app   control.Application
 	env   control.Environment
 	agent control.Agent
 }
 
-func newPostgresAlertFixture(t *testing.T, store *Store, actorID string) postgresAlertFixture {
+func newPostgresAlertFixture(t *testing.T, store *Store, actor storetest.Actor) postgresAlertFixture {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Race alerts"})
+	app, err := store.CreateApplication(actor.In(ctx), control.Application{Name: "Race alerts"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(actor.In(ctx), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,12 +689,12 @@ func newPostgresAlertFixture(t *testing.T, store *Store, actorID string) postgre
 	if err != nil {
 		t.Fatal(err)
 	}
-	return postgresAlertFixture{t: t, store: store, actor: actorID, app: app, env: env, agent: agent}
+	return postgresAlertFixture{t: t, store: store, actor: actor, app: app, env: env, agent: agent}
 }
 
 func (f postgresAlertFixture) rule(name string, target string) control.AlertRule {
 	f.t.Helper()
-	rule, err := f.store.CreateAlertRule(f.t.Context(), f.actor, control.AlertRule{ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: target})
+	rule, err := f.store.CreateAlertRule(f.actor.In(f.t.Context()), control.AlertRule{ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: target})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -711,7 +712,7 @@ func (f postgresAlertFixture) ingest() {
 // of its own.
 func (f postgresAlertFixture) disableOn(store *Store, ruleID string) error {
 	off := false
-	_, err := store.UpdateAlertRule(context.Background(), f.actor, ruleID, control.AlertRulePatch{Enabled: &off})
+	_, err := store.UpdateAlertRule(f.actor.In(context.Background()), ruleID, control.AlertRulePatch{Enabled: &off})
 	return err
 }
 

@@ -151,10 +151,10 @@ func TestPostgresUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
 	store := inst.upgrade(t)
 	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 	renamed := "Renamed"
-	if _, err := store.UpdateUser(ctx, admin, operatorID, control.UserPatch{Name: &renamed}); err != nil {
+	if _, err := store.UpdateUser(admin.In(ctx), operatorID, control.UserPatch{Name: &renamed}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	if err := store.DeleteUser(ctx, admin, operatorID); err != nil {
+	if err := store.DeleteUser(admin.In(ctx), operatorID); err != nil {
 		t.Fatalf("delete user: %v", err)
 	}
 	event, err := store.GetEvent(ctx, "evt_recycled_before")

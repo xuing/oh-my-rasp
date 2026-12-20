@@ -85,7 +85,7 @@ func TestPostgresPurgeHidesTheEventInAnalyticsInEveryInterleaving(t *testing.T) 
 				t.Fatalf("expected the delivery to miss its acknowledgement, got %v", err)
 			}
 			r.analytics.set(func(a *analyticsStore) { a.loseAcknowledgement = false })
-			if changed, err := r.withoutAnalytics().PurgeEvents(ctx, r.adminID, []string{id}); err != nil || len(changed) != 1 {
+			if changed, err := r.withoutAnalytics().PurgeEvents(r.admin.In(ctx), []string{id}); err != nil || len(changed) != 1 {
 				t.Fatalf("purge: %v (%v)", changed, err)
 			}
 			if !r.analytics.has(id) || len(r.retractions(t)) != 1 {
@@ -158,10 +158,10 @@ func TestPostgresStaleRetractionCannotReachAReplayedEvent(t *testing.T) {
 	ingest()
 	id := control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
 	first := r.generation(t, id)
-	if _, err := r.plain.DeleteEvents(ctx, r.adminID, []string{id}); err != nil {
+	if _, err := r.plain.DeleteEvents(r.admin.In(ctx), []string{id}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.withoutAnalytics().PurgeEvents(ctx, r.adminID, []string{id}); err != nil {
+	if _, err := r.withoutAnalytics().PurgeEvents(r.admin.In(ctx), []string{id}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -175,7 +175,7 @@ func TestPostgresStaleRetractionCannotReachAReplayedEvent(t *testing.T) {
 		t.Fatalf("expected the takeover to end the retraction, ended %d (%v)", finished, err)
 	}
 	request := control.MaintenanceCleanupRequest{Before: time.Now().Add(time.Hour), IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"}
-	if _, err := r.plain.MaintenanceCleanup(ctx, r.adminID, request); err != nil {
+	if _, err := r.plain.MaintenanceCleanup(r.admin.In(ctx), request); err != nil {
 		t.Fatal(err)
 	}
 	if r.eventExists(t, id) {
@@ -206,7 +206,7 @@ func TestPostgresRetractionTakeoverKeepsTheNewerAttemptsClaim(t *testing.T) {
 		t.Run(outcome.name, func(t *testing.T) {
 			r := openEventReplicas(t)
 			id := r.deliveredRecycled(t, 1)[0]
-			if _, err := r.withoutAnalytics().PurgeEvents(ctx, r.adminID, []string{id}); err != nil {
+			if _, err := r.withoutAnalytics().PurgeEvents(r.admin.In(ctx), []string{id}); err != nil {
 				t.Fatal(err)
 			}
 			oldReached, oldRelease := r.analytics.holdNextRetraction()
@@ -285,7 +285,7 @@ func TestPostgresReplicaWithoutAnalyticsLeavesRetractionsPending(t *testing.T) {
 	r := openEventReplicas(t)
 	ids := r.deliveredRecycled(t, 2)
 	plain := r.withoutAnalytics()
-	if changed, err := plain.PurgeEvents(ctx, r.adminID, ids); err != nil || len(changed) != 2 {
+	if changed, err := plain.PurgeEvents(r.admin.In(ctx), ids); err != nil || len(changed) != 2 {
 		t.Fatalf("purge: %v (%v)", changed, err)
 	}
 	assertTombstones(t, r.plain.db, ids)
@@ -318,7 +318,7 @@ func TestPostgresRetractionRetriesUntilAcknowledged(t *testing.T) {
 	r.analytics.set(func(a *analyticsStore) { a.retractErr = errAnalyticsDown })
 	reached, release := r.analytics.holdNextRetraction()
 	purging := inBackground(func() error {
-		_, err := r.withAnalytics().PurgeEvents(ctx, r.adminID, []string{id})
+		_, err := r.withAnalytics().PurgeEvents(r.admin.In(ctx), []string{id})
 		return err
 	})
 	<-reached
@@ -448,21 +448,21 @@ func TestPostgresCleanupKeepsTombstonesWithARetractionOwed(t *testing.T) {
 	r := openEventReplicas(t)
 	ids := r.recycled(t, 2)
 	owed, free := ids[0], ids[1]
-	if _, err := r.withoutAnalytics().PurgeEvents(ctx, r.adminID, []string{owed}); err != nil {
+	if _, err := r.withoutAnalytics().PurgeEvents(r.admin.In(ctx), []string{owed}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.withAnalytics().PurgeEvents(ctx, r.adminID, []string{free}); err != nil {
+	if _, err := r.withAnalytics().PurgeEvents(r.admin.In(ctx), []string{free}); err != nil {
 		t.Fatal(err)
 	}
 	request := control.MaintenanceCleanupRequest{Before: time.Now().Add(time.Hour), IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"}
-	if _, err := r.plain.MaintenanceCleanup(ctx, r.adminID, request); err != nil {
+	if _, err := r.plain.MaintenanceCleanup(r.admin.In(ctx), request); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
 	if !r.eventExists(t, owed) || r.eventExists(t, free) {
 		t.Fatalf("expected only the tombstone with a retraction owed to stay: owed kept=%v free kept=%v", r.eventExists(t, owed), r.eventExists(t, free))
 	}
 	r.finishRetractions(t)
-	if _, err := r.plain.MaintenanceCleanup(ctx, r.adminID, request); err != nil {
+	if _, err := r.plain.MaintenanceCleanup(r.admin.In(ctx), request); err != nil {
 		t.Fatal(err)
 	}
 	if r.eventExists(t, owed) {
@@ -484,7 +484,7 @@ func TestPostgresCleanupWaitingBehindAPurgeKeepsItsTombstone(t *testing.T) {
 	cleaner := r.named(t, "cleaner", false)
 	var report control.MaintenanceCleanupReport
 	cleanup := inBackground(func() (err error) {
-		report, err = cleaner.MaintenanceCleanup(ctx, r.adminID, control.MaintenanceCleanupRequest{Before: time.Now().Add(time.Hour), IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"})
+		report, err = cleaner.MaintenanceCleanup(r.admin.In(ctx), control.MaintenanceCleanupRequest{Before: time.Now().Add(time.Hour), IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"})
 		return err
 	})
 	awaitWaiting(t, r.plain.db, purging.pid, []string{"cleaner"}, cleanup)

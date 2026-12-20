@@ -142,7 +142,7 @@ func (s *Store) readApplications(ctx context.Context, q queryer, scope tenancy.S
 // CreateApplication stores the application with the environments in
 // input.Environments in one transaction. The request's defaults and
 // validation belong to the caller.
-func (s *Store) CreateApplication(ctx context.Context, actorID string, input control.Application) (control.Application, error) {
+func (s *Store) CreateApplication(ctx context.Context, input control.Application) (control.Application, error) {
 	now := s.now().UTC()
 	secret := control.NewSecret()
 	preview, _ := control.SecretPreview(secret)
@@ -173,7 +173,7 @@ func (s *Store) CreateApplication(ctx context.Context, actorID string, input con
 		}
 		app.Environments = append(app.Environments, env)
 	}
-	if err := s.audit(ctx, tx, actorID, "application.create", app.ID, map[string]any{"name": app.Name}); err != nil {
+	if err := s.audit(ctx, tx, "application.create", app.ID, map[string]any{"name": app.Name}); err != nil {
 		return control.Application{}, mapConstraintError(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -184,7 +184,7 @@ func (s *Store) CreateApplication(ctx context.Context, actorID string, input con
 	return app, nil
 }
 
-func (s *Store) UpdateApplication(ctx context.Context, actorID string, appID string, patch control.ApplicationPatch) (control.Application, error) {
+func (s *Store) UpdateApplication(ctx context.Context, appID string, patch control.ApplicationPatch) (control.Application, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.Application{}, err
@@ -210,7 +210,7 @@ func (s *Store) UpdateApplication(ctx context.Context, actorID string, appID str
 	} else if n == 0 {
 		return control.Application{}, control.ErrNotFound
 	}
-	if err := s.audit(ctx, tx, actorID, "application.update", appID, changed); err != nil {
+	if err := s.audit(ctx, tx, "application.update", appID, changed); err != nil {
 		return control.Application{}, mapConstraintError(err)
 	}
 	app, err := s.readApplication(ctx, tx, appID)
@@ -225,7 +225,7 @@ func (s *Store) UpdateApplication(ctx context.Context, actorID string, appID str
 
 // RotateApplicationSecret replaces the secret and bumps its version in one
 // statement that applies only to the version the caller read.
-func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, appID string, expectedVersion int64) (control.ApplicationSecret, error) {
+func (s *Store) RotateApplicationSecret(ctx context.Context, appID string, expectedVersion int64) (control.ApplicationSecret, error) {
 	secret := control.NewSecret()
 	preview, _ := control.SecretPreview(secret)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -255,7 +255,7 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, app
 	if err != nil {
 		return control.ApplicationSecret{}, mapConstraintError(err)
 	}
-	if err := s.audit(ctx, tx, actorID, "application.secret.rotate", appID, map[string]any{"name": name}); err != nil {
+	if err := s.audit(ctx, tx, "application.secret.rotate", appID, map[string]any{"name": name}); err != nil {
 		return control.ApplicationSecret{}, mapConstraintError(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -267,7 +267,7 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, actorID string, app
 // DeleteApplication locks the organization row, then the application row (the
 // UPDATE), so it queues behind registrations and environment changes that
 // hold the application row and runs before any that start later.
-func (s *Store) DeleteApplication(ctx context.Context, actorID string, appID string) error {
+func (s *Store) DeleteApplication(ctx context.Context, appID string) error {
 	now := s.now().UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -292,7 +292,7 @@ func (s *Store) DeleteApplication(ctx context.Context, actorID string, appID str
 	if err := s.endApplicationAlerting(ctx, tx, appID); err != nil {
 		return err
 	}
-	if err := s.audit(ctx, tx, actorID, "application.delete", appID, map[string]any{"name": name}); err != nil {
+	if err := s.audit(ctx, tx, "application.delete", appID, map[string]any{"name": name}); err != nil {
 		return mapConstraintError(err)
 	}
 	return tx.Commit()
@@ -333,7 +333,7 @@ func (s *Store) insertEnvironment(ctx context.Context, tx *sql.Tx, appID string,
 	return env, nil
 }
 
-func (s *Store) CreateEnvironment(ctx context.Context, actorID string, appID string, input control.Environment) (control.Environment, error) {
+func (s *Store) CreateEnvironment(ctx context.Context, appID string, input control.Environment) (control.Environment, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.Environment{}, err
@@ -346,7 +346,7 @@ func (s *Store) CreateEnvironment(ctx context.Context, actorID string, appID str
 	if err != nil {
 		return control.Environment{}, err
 	}
-	if err := s.audit(ctx, tx, actorID, "environment.create", env.ID, map[string]any{"application_id": appID, "name": env.Name}); err != nil {
+	if err := s.audit(ctx, tx, "environment.create", env.ID, map[string]any{"application_id": appID, "name": env.Name}); err != nil {
 		return control.Environment{}, mapConstraintError(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -355,7 +355,7 @@ func (s *Store) CreateEnvironment(ctx context.Context, actorID string, appID str
 	return env, nil
 }
 
-func (s *Store) UpdateEnvironment(ctx context.Context, actorID string, appID string, envID string, patch control.EnvironmentPatch) (control.Environment, error) {
+func (s *Store) UpdateEnvironment(ctx context.Context, appID string, envID string, patch control.EnvironmentPatch) (control.Environment, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.Environment{}, err
@@ -387,7 +387,7 @@ func (s *Store) UpdateEnvironment(ctx context.Context, actorID string, appID str
 		return control.Environment{}, mapConstraintError(err)
 	}
 	env.Kind = control.NormalizeEnvironmentKind(env.Kind)
-	if err := s.audit(ctx, tx, actorID, "environment.update", envID, changed); err != nil {
+	if err := s.audit(ctx, tx, "environment.update", envID, changed); err != nil {
 		return control.Environment{}, mapConstraintError(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -402,7 +402,7 @@ func (s *Store) UpdateEnvironment(ctx context.Context, actorID string, appID str
 // itself. What it validated stays true until it commits: an assignment holding
 // the organization row has finished first. Settings of the environment go with
 // it by cascade.
-func (s *Store) DeleteEnvironment(ctx context.Context, actorID string, appID string, envID string) error {
+func (s *Store) DeleteEnvironment(ctx context.Context, appID string, envID string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -431,7 +431,7 @@ func (s *Store) DeleteEnvironment(ctx context.Context, actorID string, appID str
 	if _, err := tx.ExecContext(ctx, `DELETE FROM environments WHERE id = $1`, envID); err != nil {
 		return mapConstraintError(err)
 	}
-	if err := s.audit(ctx, tx, actorID, "environment.delete", envID, map[string]any{"application_id": appID, "name": name}); err != nil {
+	if err := s.audit(ctx, tx, "environment.delete", envID, map[string]any{"application_id": appID, "name": name}); err != nil {
 		return mapConstraintError(err)
 	}
 	return tx.Commit()

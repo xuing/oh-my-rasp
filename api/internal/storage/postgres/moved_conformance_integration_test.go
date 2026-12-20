@@ -13,7 +13,7 @@ import (
 
 func TestPostgresStoreAlertRulesFireOnlyForTheirApplication(t *testing.T) {
 	store, admin := openScratchStore(t)
-	storetest.AlertRulesFireOnlyForTheirApplication(t, store, admin.UserID)
+	storetest.AlertRulesFireOnlyForTheirApplication(t, store, admin)
 }
 
 // The bootstrap administrator's password and every created user's are stored
@@ -22,7 +22,7 @@ func TestPostgresStoreAlertRulesFireOnlyForTheirApplication(t *testing.T) {
 func TestPostgresStoresPasswordsAsHashes(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	analyst, err := store.CreateUser(ctx, admin, control.NewUser{
+	analyst, err := store.CreateUser(admin.In(ctx), control.NewUser{
 		Email: "analyst@example.test", Name: "Analyst", Password: "change-me-analyst",
 		Roles: []control.Role{control.RoleViewer}, Access: control.UserAccess{Mode: control.AccessAll},
 	})
@@ -79,10 +79,10 @@ func TestPostgresDispatchRefusesAnUnsendableClaimLeftQueued(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
 			ctx := t.Context()
-			f := newPostgresAlertFixture(t, store, admin.UserID)
+			f := newPostgresAlertFixture(t, store, admin)
 			// A rule of every application, so only the delivery's own
 			// application decides the second case.
-			rule, err := store.CreateAlertRule(ctx, admin.UserID, control.AlertRule{Name: "Everywhere", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/x"})
+			rule, err := store.CreateAlertRule(admin.In(ctx), control.AlertRule{Name: "Everywhere", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/x"})
 			if err != nil {
 				t.Fatal(err)
 			}

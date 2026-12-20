@@ -11,15 +11,6 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-// Actor is the signed-in user behind a request that changes users, with the
-// session token the request presented. Stores re-check both under the
-// organization lock, so a session or role revoked after the request was
-// authenticated cannot still change anything.
-type Actor struct {
-	UserID       string
-	SessionToken string
-}
-
 // Access modes of a user: every application, or only the listed ones.
 const (
 	AccessAll      = "all"
@@ -193,7 +184,7 @@ func (a UserAccess) Scope() tenancy.Scope {
 }
 
 // UnknownApplications is the field error for application ids that do not name
-// a visible application of the organization.
+// a visible application of the installation.
 func UnknownApplications() ValidationError {
 	return InvalidField("/access/application_ids", FieldNotFound, "must name existing applications")
 }
@@ -286,10 +277,10 @@ func ApplyUserPatch(current User, patch UserPatch, actorID string, now time.Time
 }
 
 // LastAdminRefusal is the conflict for a change that would leave the
-// organization without an active administrator; field names the member that
+// installation without an active administrator; field names the member that
 // causes it.
 func LastAdminRefusal(field string) ConflictError {
-	return refusedUserChange(field, "would leave the organization without an active administrator", "The organization needs at least one active administrator.")
+	return refusedUserChange(field, "would leave the installation without an active administrator", "The installation needs at least one active administrator.")
 }
 
 func refusedUserChange(field string, fieldMessage string, message string) ConflictError {

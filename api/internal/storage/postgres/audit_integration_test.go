@@ -24,25 +24,25 @@ func TestPostgresStoreAuditListFilters(t *testing.T) {
 }
 
 func TestPostgresStoreAuditPagesAreStableUnderInserts(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.AuditPagesAreStableUnderInserts(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.AuditPagesAreStableUnderInserts(t, store, admin)
 }
 
 func TestPostgresStoreAuditPagesBreakTiesById(t *testing.T) {
 	// A remainder below a microsecond is what the store drops on writing.
 	instant := time.Date(2026, 12, 19, 12, 0, 0, 123_456_789, time.UTC)
 	store, admin := openScratchStoreWith(t, func() time.Time { return instant }, integrationAdminPassword)
-	storetest.AuditPagesBreakTiesById(t, store, admin.UserID)
+	storetest.AuditPagesBreakTiesById(t, store, admin)
 }
 
 func TestPostgresStoreAuditExportHoldsTheNewestUpToItsLimit(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.AuditExportHoldsTheNewestUpToItsLimit(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.AuditExportHoldsTheNewestUpToItsLimit(t, store, admin)
 }
 
 func TestPostgresStoreAuditEntriesResolveById(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.AuditEntriesResolveById(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.AuditEntriesResolveById(t, store, admin)
 }
 
 func TestPostgresStoreAuditActorsAreRecordedAsTheyWere(t *testing.T) {
@@ -51,8 +51,8 @@ func TestPostgresStoreAuditActorsAreRecordedAsTheyWere(t *testing.T) {
 }
 
 func TestPostgresStoreAuditEntriesCarryNothingTheCallerCanChange(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.AuditEntriesCarryNothingTheCallerCanChange(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.AuditEntriesCarryNothingTheCallerCanChange(t, store, admin)
 }
 
 func TestPostgresStoreAuditRecordsSignInsAndNotAgents(t *testing.T) {
@@ -62,12 +62,12 @@ func TestPostgresStoreAuditRecordsSignInsAndNotAgents(t *testing.T) {
 
 func TestPostgresStoreSystemSettingsChangeOnlyWhatTheyName(t *testing.T) {
 	store, admin := openScratchStore(t)
-	storetest.SystemSettingsChangeOnlyWhatTheyName(t, store, admin.UserID)
+	storetest.SystemSettingsChangeOnlyWhatTheyName(t, store, admin)
 }
 
 func TestPostgresStoreSystemSettingsRefuseInvalidValues(t *testing.T) {
 	store, admin := openScratchStore(t)
-	storetest.SystemSettingsRefuseInvalidValues(t, store, admin.UserID)
+	storetest.SystemSettingsRefuseInvalidValues(t, store, admin)
 }
 
 func TestPostgresStoreSystemSettingsRecordWhoChangedThem(t *testing.T) {
@@ -81,11 +81,10 @@ func TestPostgresStoreSystemSettingsRecordWhoChangedThem(t *testing.T) {
 // records another entry on another connection, and then reads the rows.
 func TestPostgresStoreAuditExportCountsAndReadsOneSnapshot(t *testing.T) {
 	store, admin := openScratchStore(t)
-	adminID := admin.UserID
 	ctx := t.Context()
 	record := func(resource string) {
 		t.Helper()
-		if err := store.RecordAuditLog(ctx, adminID, "snapshot.test", resource, nil); err != nil {
+		if err := store.RecordAuditLog(admin.In(ctx), "snapshot.test", resource, nil); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Millisecond)
@@ -135,7 +134,7 @@ func TestPostgresStoreSystemSettingsNameOneActorPerChange(t *testing.T) {
 func TestPostgresStoreSystemSettingsAndTheirAuditEntryNameTheSameActor(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
-	ada, err := store.CreateUser(ctx, admin, control.NewUser{Name: "Ada", Email: "ada@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: storetest.AllApplications})
+	ada, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: "ada@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: storetest.AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +149,7 @@ func TestPostgresStoreSystemSettingsAndTheirAuditEntryNameTheSameActor(t *testin
 	url := "https://ada.example.test"
 	done := make(chan error, 1)
 	go func() {
-		_, err := store.UpdateSystemSettings(ctx, ada.ID, control.SystemSettingsChange{PublicURL: control.SettingChange{Set: &url}})
+		_, err := store.UpdateSystemSettings(storetest.SignIn(t, store, ada.Email, "settings-password-1").In(ctx), control.SystemSettingsChange{PublicURL: control.SettingChange{Set: &url}})
 		done <- err
 	}()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -196,10 +195,9 @@ func TestPostgresStoreSystemSettingsAndTheirAuditEntryNameTheSameActor(t *testin
 // wait in Postgres.
 func TestPostgresStoreSettingsMembersNeverLost(t *testing.T) {
 	store, admin := openScratchStore(t)
-	adminID := admin.UserID
 	ctx := t.Context()
 	set := func(value string) control.SettingChange { return control.SettingChange{Set: &value} }
-	if _, err := store.UpdateSystemSettings(ctx, adminID, control.SystemSettingsChange{PublicURL: set("https://first.example.test")}); err != nil {
+	if _, err := store.UpdateSystemSettings(admin.In(ctx), control.SystemSettingsChange{PublicURL: set("https://first.example.test")}); err != nil {
 		t.Fatal(err)
 	}
 	holder, err := store.db.BeginTx(ctx, nil)
@@ -216,7 +214,7 @@ func TestPostgresStoreSettingsMembersNeverLost(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		settings, err := store.UpdateSystemSettings(ctx, adminID, control.SystemSettingsChange{PublicURL: set("https://second.example.test")})
+		settings, err := store.UpdateSystemSettings(admin.In(ctx), control.SystemSettingsChange{PublicURL: set("https://second.example.test")})
 		done <- result{settings, err}
 	}()
 	// The second change is waiting on the lock the first one holds.
@@ -257,7 +255,6 @@ func TestPostgresStoreSettingsMembersNeverLost(t *testing.T) {
 // member ends as the later change and its entry says it replaced the earlier.
 func TestPostgresStoreFirstEverConcurrentSettingsChangesHaveSerialOutcomes(t *testing.T) {
 	store, admin := openScratchStore(t)
-	adminID := admin.UserID
 	ctx := t.Context()
 	set := func(value string) control.SettingChange { return control.SettingChange{Set: &value} }
 	run := func(a, b control.SystemSettingsChange) []control.AuditLog {
@@ -274,7 +271,7 @@ func TestPostgresStoreFirstEverConcurrentSettingsChangesHaveSerialOutcomes(t *te
 		for _, c := range []control.SystemSettingsChange{a, b} {
 			go func() {
 				<-start
-				_, err := store.UpdateSystemSettings(ctx, adminID, c)
+				_, err := store.UpdateSystemSettings(admin.In(ctx), c)
 				errs <- err
 			}()
 		}

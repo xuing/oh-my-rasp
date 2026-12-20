@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
@@ -19,9 +20,9 @@ const integrationAdminPassword = "postgres-test-admin-password"
 var connectionStrings sync.Map // *sql.DB -> string
 
 // openSeededStore connects to the shared integration database, migrates and
-// seeds it, and returns the store with the bootstrap admin's user ID. The
-// database persists across runs, so tests must use fresh names.
-func openSeededStore(t *testing.T) (*Store, string) {
+// seeds it, and returns the store with the bootstrap administrator signed in.
+// The database persists across runs, so tests must use fresh names.
+func openSeededStore(t *testing.T) (*Store, storetest.Actor) {
 	t.Helper()
 	dsn := testenv.Require(t, testenv.PostgresDSN)
 	db, err := sql.Open("pgx", dsn)
@@ -38,11 +39,7 @@ func openSeededStore(t *testing.T) (*Store, string) {
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	session, _, err := store.Login(ctx, "admin@ohmyrasp.local", integrationAdminPassword)
-	if err != nil {
-		t.Fatalf("login admin: %v", err)
-	}
-	return store, session.UserID
+	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 }
 
 // openScratchDB migrates a fresh schema of the integration database and drops

@@ -84,7 +84,7 @@ func (s *Store) readAlertRule(ctx context.Context, q queryer, alertRuleID string
 	return rule, err
 }
 
-func (s *Store) CreateAlertRule(ctx context.Context, actorID string, input control.AlertRule) (control.AlertRule, error) {
+func (s *Store) CreateAlertRule(ctx context.Context, input control.AlertRule) (control.AlertRule, error) {
 	rule, err := control.PrepareAlertRule(input, s.now().UTC())
 	if err != nil {
 		return control.AlertRule{}, err
@@ -114,10 +114,10 @@ func (s *Store) CreateAlertRule(ctx context.Context, actorID string, input contr
 			condition, legacy_condition, target, created_by, created_at, updated_at
 		)
 		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14)
-	`, rule.ID, s.organizationID, rule.ApplicationID, rule.Name, rule.Description, rule.Enabled, rule.EventType, rule.Severity, rule.Condition, rule.LegacyCondition, rule.Target, actorID, rule.CreatedAt.UTC(), rule.UpdatedAt.UTC()); err != nil {
+	`, rule.ID, s.organizationID, rule.ApplicationID, rule.Name, rule.Description, rule.Enabled, rule.EventType, rule.Severity, rule.Condition, rule.LegacyCondition, rule.Target, control.Caller(ctx).ID, rule.CreatedAt.UTC(), rule.UpdatedAt.UTC()); err != nil {
 		return control.AlertRule{}, err
 	}
-	if err := s.audit(ctx, tx, actorID, "alert_rule.create", rule.ID, map[string]any{"name": rule.Name, "severity": rule.Severity}); err != nil {
+	if err := s.audit(ctx, tx, "alert_rule.create", rule.ID, map[string]any{"name": rule.Name, "severity": rule.Severity}); err != nil {
 		return control.AlertRule{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -126,7 +126,7 @@ func (s *Store) CreateAlertRule(ctx context.Context, actorID string, input contr
 	return rule, nil
 }
 
-func (s *Store) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, patch control.AlertRulePatch) (control.AlertRule, error) {
+func (s *Store) UpdateAlertRule(ctx context.Context, alertRuleID string, patch control.AlertRulePatch) (control.AlertRule, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return control.AlertRule{}, err
@@ -156,7 +156,7 @@ func (s *Store) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID
 			return control.AlertRule{}, err
 		}
 	}
-	if err := s.audit(ctx, tx, actorID, "alert_rule.update", alertRuleID, map[string]any{"name": updated.Name, "enabled": updated.Enabled}); err != nil {
+	if err := s.audit(ctx, tx, "alert_rule.update", alertRuleID, map[string]any{"name": updated.Name, "enabled": updated.Enabled}); err != nil {
 		return control.AlertRule{}, err
 	}
 	result, err := s.readAlertRule(ctx, tx, alertRuleID, "")
@@ -170,7 +170,7 @@ func (s *Store) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID
 }
 
 // DeleteAlertRule keeps the row, so past deliveries still name their rule.
-func (s *Store) DeleteAlertRule(ctx context.Context, actorID string, alertRuleID string) error {
+func (s *Store) DeleteAlertRule(ctx context.Context, alertRuleID string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -189,7 +189,7 @@ func (s *Store) DeleteAlertRule(ctx context.Context, actorID string, alertRuleID
 	if err := s.cancelQueuedAlertDeliveries(ctx, tx, alertRuleID); err != nil {
 		return err
 	}
-	if err := s.audit(ctx, tx, actorID, "alert_rule.delete", alertRuleID, map[string]any{"name": current.Name}); err != nil {
+	if err := s.audit(ctx, tx, "alert_rule.delete", alertRuleID, map[string]any{"name": current.Name}); err != nil {
 		return err
 	}
 	return tx.Commit()

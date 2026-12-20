@@ -13,8 +13,8 @@ import (
 // by but its arrival, so the one that arrives last still replaces the status
 // and runtime state whole; only the time is held. setNow sets the store's
 // clock.
-func LastSeenNeverGoesBack(t *testing.T, store control.Store, actorID string, setNow func(time.Time)) {
-	f := newFleet(t, store, actorID)
+func LastSeenNeverGoesBack(t *testing.T, store control.Store, admin Actor, setNow func(time.Time)) {
+	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	start := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	setNow(start)

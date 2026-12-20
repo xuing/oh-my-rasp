@@ -86,7 +86,7 @@ func (s *Store) issueSession(ctx context.Context, verified control.User) (contro
 	if err != nil {
 		return control.Session{}, control.User{}, err
 	}
-	if err := s.audit(ctx, tx, user.ID, "auth.login", "session", map[string]any{"email": user.Email}); err != nil {
+	if err := s.auditAs(ctx, tx, control.UserActor(user.ID, user.Email, user.Name), "auth.login", "session", map[string]any{"email": user.Email}); err != nil {
 		return control.Session{}, control.User{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -132,7 +132,11 @@ func (s *Store) Logout(ctx context.Context, token string) error {
 			return err
 		}
 		if deleted > 0 {
-			if err := s.audit(ctx, tx, userID, "auth.logout", "session", nil); err != nil {
+			actor, err := s.recordedActor(ctx, tx, userID)
+			if err != nil {
+				return err
+			}
+			if err := s.auditAs(ctx, tx, actor, "auth.logout", "session", nil); err != nil {
 				return err
 			}
 		}

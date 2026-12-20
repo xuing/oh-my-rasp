@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
 
@@ -23,8 +24,8 @@ func onStore(t *testing.T, check func(t *testing.T, f edgeFixture)) {
 
 type edgeFixture struct {
 	handler       http.Handler
-	admin         control.Session
-	scoped        control.Session
+	admin         storetest.Actor
+	scoped        storetest.Actor
 	app           control.Application
 	environmentID string
 	agentID       string
@@ -35,28 +36,24 @@ func newEdgeFixture(t *testing.T, store control.Store) edgeFixture {
 	ctx := t.Context()
 	f := edgeFixture{handler: httpapi.NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil))).Routes()}
 	var err error
-	if f.admin, _, err = store.Login(ctx, "admin@ohmyrasp.local", integrationAdminPassword); err != nil {
-		t.Fatalf("login admin: %v", err)
-	}
-	if f.app, err = store.CreateApplication(ctx, f.admin.UserID, control.Application{Name: control.NewID("edge")}); err != nil {
+	f.admin = storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
+	if f.app, err = store.CreateApplication(f.admin.In(ctx), control.Application{Name: control.NewID("edge")}); err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	environment, err := store.CreateEnvironment(ctx, f.admin.UserID, f.app.ID, control.Environment{Name: "edge"})
+	environment, err := store.CreateEnvironment(f.admin.In(ctx), f.app.ID, control.Environment{Name: "edge"})
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
 	f.environmentID = environment.ID
 	password := "scoped-password"
-	scoped, err := store.CreateUser(ctx, control.Actor{UserID: f.admin.UserID, SessionToken: f.admin.Token}, control.NewUser{
+	scoped, err := store.CreateUser(f.admin.In(ctx), control.NewUser{
 		Name: "Scoped", Email: control.NewID("scoped") + "@example.test", Password: password,
 		Roles: []control.Role{control.RoleSecurityEngineer}, Access: control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{f.app.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create scoped user: %v", err)
 	}
-	if f.scoped, _, err = store.Login(ctx, scoped.Email, password); err != nil {
-		t.Fatalf("login scoped user: %v", err)
-	}
+	f.scoped = storetest.SignIn(t, store, scoped.Email, password)
 	registered := f.serve(http.MethodPost, "/api/v1/agents/register", f.agentHeaders(f.app.Secret), `{"environment_id":"`+f.environmentID+`","hostname":"edge","version":"1.0.0"}`)
 	var agent struct{ ID string }
 	if err := json.Unmarshal(registered.Body.Bytes(), &agent); registered.Code != http.StatusCreated || err != nil {
@@ -79,8 +76,8 @@ func (f edgeFixture) serve(method string, target string, headers map[string]stri
 	return rec
 }
 
-func session(s control.Session) map[string]string {
-	return map[string]string{"Authorization": "Bearer " + s.Token}
+func session(a storetest.Actor) map[string]string {
+	return map[string]string{"Authorization": "Bearer " + a.SessionToken}
 }
 
 func (f edgeFixture) agentHeaders(secret string) map[string]string {
@@ -226,7 +223,7 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"inventory: a severity in the wrong case", http.MethodGet, "/api/v1/dependencies?min_severity=HIGH", "", [][2]string{{"/min_severity", "invalid"}}},
 			{"inventory: a search over its limit before trimming", http.MethodGet, "/api/v1/dependencies?q=" + strings.Repeat("a", 200) + "%20", "", [][2]string{{"/q", "too_long"}}},
 			{"users: selected access without application ids", http.MethodPost, "/api/v1/users", `{` + user + `,"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
-			{"users: selected access without application ids, on update", http.MethodPatch, "/api/v1/users/" + f.admin.UserID, `{"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
+			{"users: selected access without application ids, on update", http.MethodPatch, "/api/v1/users/" + f.admin.User.ID, `{"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
 		} {
 			rec := f.serve(tc.method, tc.target, session(f.admin), tc.body)
 			if code, fields := decodeFields(rec.Body.Bytes()); rec.Code != http.StatusBadRequest || code != "invalid_request" || !reflect.DeepEqual(fields, tc.want) {

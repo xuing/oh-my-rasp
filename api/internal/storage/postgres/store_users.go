@@ -60,7 +60,8 @@ func (s *Store) ListUsers(ctx context.Context, query control.UserQuery) ([]contr
 	return users, rows.Err()
 }
 
-func (s *Store) CreateUser(ctx context.Context, actor control.Actor, input control.NewUser) (control.User, error) {
+func (s *Store) CreateUser(ctx context.Context, input control.NewUser) (control.User, error) {
+	actor, _ := control.AuthorizationFrom(ctx)
 	input, err := input.Normalize()
 	if err != nil {
 		return control.User{}, err
@@ -88,7 +89,7 @@ func (s *Store) CreateUser(ctx context.Context, actor control.Actor, input contr
 	if err := entitlements.Replace(ctx, tx, s.organizationID, id, input.Access); err != nil {
 		return control.User{}, err
 	}
-	if err := s.audit(ctx, tx, actor.UserID, "user.create", id, map[string]any{"email": input.Email, "roles": control.RoleStrings(input.Roles)}); err != nil {
+	if err := s.audit(ctx, tx, "user.create", id, map[string]any{"email": input.Email, "roles": control.RoleStrings(input.Roles)}); err != nil {
 		return control.User{}, err
 	}
 	created, err := s.userByID(ctx, tx, id)
@@ -101,7 +102,8 @@ func (s *Store) CreateUser(ctx context.Context, actor control.Actor, input contr
 	return publicUser(created), nil
 }
 
-func (s *Store) UpdateUser(ctx context.Context, actor control.Actor, userID string, patch control.UserPatch) (control.User, error) {
+func (s *Store) UpdateUser(ctx context.Context, userID string, patch control.UserPatch) (control.User, error) {
+	actor, _ := control.AuthorizationFrom(ctx)
 	patch, err := patch.Normalize()
 	if err != nil {
 		return control.User{}, err
@@ -122,7 +124,7 @@ func (s *Store) UpdateUser(ctx context.Context, actor control.Actor, userID stri
 	if err != nil {
 		return control.User{}, err
 	}
-	updated, err := control.ApplyUserPatch(current, patch, actor.UserID, s.now().UTC())
+	updated, err := control.ApplyUserPatch(current, patch, actor.User.ID, s.now().UTC())
 	if err != nil {
 		return control.User{}, err
 	}
@@ -161,7 +163,7 @@ func (s *Store) UpdateUser(ctx context.Context, actor control.Actor, userID stri
 			return control.User{}, err
 		}
 	}
-	if err := s.audit(ctx, tx, actor.UserID, "user.update", userID, map[string]any{"email": updated.Email, "roles": control.RoleStrings(updated.Roles), "disabled": updated.DisabledAt != nil}); err != nil {
+	if err := s.audit(ctx, tx, "user.update", userID, map[string]any{"email": updated.Email, "roles": control.RoleStrings(updated.Roles), "disabled": updated.DisabledAt != nil}); err != nil {
 		return control.User{}, err
 	}
 	result, err := s.userByID(ctx, tx, userID)
@@ -175,7 +177,8 @@ func (s *Store) UpdateUser(ctx context.Context, actor control.Actor, userID stri
 	return publicUser(result), nil
 }
 
-func (s *Store) DeleteUser(ctx context.Context, actor control.Actor, userID string) error {
+func (s *Store) DeleteUser(ctx context.Context, userID string) error {
+	actor, _ := control.AuthorizationFrom(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -184,7 +187,7 @@ func (s *Store) DeleteUser(ctx context.Context, actor control.Actor, userID stri
 	if err := s.lockAdminActor(ctx, tx, actor, userID, nil); err != nil {
 		return err
 	}
-	if userID == actor.UserID {
+	if userID == actor.User.ID {
 		return control.ErrDeleteSelf
 	}
 	user, err := s.lockUser(ctx, tx, userID)
@@ -205,7 +208,7 @@ func (s *Store) DeleteUser(ctx context.Context, actor control.Actor, userID stri
 		return err
 	}
 	// The audit row outlives the user, so it carries who they were.
-	if err := s.audit(ctx, tx, actor.UserID, "user.delete", userID, map[string]any{"email": user.Email, "name": user.Name, "roles": control.RoleStrings(user.Roles)}); err != nil {
+	if err := s.audit(ctx, tx, "user.delete", userID, map[string]any{"email": user.Email, "name": user.Name, "roles": control.RoleStrings(user.Roles)}); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID); err != nil {
@@ -218,7 +221,8 @@ func (s *Store) DeleteUser(ctx context.Context, actor control.Actor, userID stri
 	return nil
 }
 
-func (s *Store) ResetUserPassword(ctx context.Context, actor control.Actor, userID string, password string) error {
+func (s *Store) ResetUserPassword(ctx context.Context, userID string, password string) error {
+	actor, _ := control.AuthorizationFrom(ctx)
 	if fields := control.ValidatePassword("/password", password); len(fields) > 0 {
 		return control.ValidationError{Fields: fields}
 	}
@@ -234,7 +238,7 @@ func (s *Store) ResetUserPassword(ctx context.Context, actor control.Actor, user
 	if err := s.lockAdminActor(ctx, tx, actor, userID, nil); err != nil {
 		return err
 	}
-	if userID == actor.UserID {
+	if userID == actor.User.ID {
 		return control.ErrResetSelf
 	}
 	user, err := s.lockUser(ctx, tx, userID)
@@ -248,7 +252,7 @@ func (s *Store) ResetUserPassword(ctx context.Context, actor control.Actor, user
 	if err != nil {
 		return err
 	}
-	if err := s.audit(ctx, tx, actor.UserID, "user.password_reset", userID, map[string]any{"email": user.Email}); err != nil {
+	if err := s.audit(ctx, tx, "user.password_reset", userID, map[string]any{"email": user.Email}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -258,7 +262,8 @@ func (s *Store) ResetUserPassword(ctx context.Context, actor control.Actor, user
 	return nil
 }
 
-func (s *Store) ChangeOwnPassword(ctx context.Context, actor control.Actor, currentPassword string, newPassword string) error {
+func (s *Store) ChangeOwnPassword(ctx context.Context, currentPassword string, newPassword string) error {
+	actor, _ := control.AuthorizationFrom(ctx)
 	if fields := control.ValidatePassword("/new_password", newPassword); len(fields) > 0 {
 		return control.ValidationError{Fields: fields}
 	}
@@ -270,7 +275,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, actor control.Actor, curr
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.expires_at > $3
 			AND u.disabled_at IS NULL AND u.organization_id = $4
-	`, hashSecret(actor.SessionToken), actor.UserID, s.now().UTC(), s.organizationID).Scan(&verified)
+	`, hashSecret(actor.SessionToken), actor.User.ID, s.now().UTC(), s.organizationID).Scan(&verified)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.ErrUnauthorized
 	}
@@ -294,7 +299,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, actor control.Actor, curr
 		SELECT email, password_hash FROM users
 		WHERE id = $1 AND organization_id = $2 AND disabled_at IS NULL
 		FOR UPDATE
-	`, actor.UserID, s.organizationID).Scan(&email, &hash)
+	`, actor.User.ID, s.organizationID).Scan(&email, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.ErrUnauthorized
 	}
@@ -303,7 +308,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, actor control.Actor, curr
 	}
 	live, err := rowExists(ctx, tx, `
 		SELECT 1 FROM sessions WHERE token_hash = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > $3
-	`, hashSecret(actor.SessionToken), actor.UserID, s.now().UTC())
+	`, hashSecret(actor.SessionToken), actor.User.ID, s.now().UTC())
 	if err != nil {
 		return err
 	}
@@ -313,14 +318,14 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, actor control.Actor, curr
 	if hash != verified {
 		return control.WrongCurrentPassword()
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = $2, updated_at = $3 WHERE id = $1`, actor.UserID, string(passwordHash), s.now().UTC()); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = $2, updated_at = $3 WHERE id = $1`, actor.User.ID, string(passwordHash), s.now().UTC()); err != nil {
 		return err
 	}
-	revoked, err := s.revokeSessions(ctx, tx, actor.UserID, hashSecret(actor.SessionToken))
+	revoked, err := s.revokeSessions(ctx, tx, actor.User.ID, hashSecret(actor.SessionToken))
 	if err != nil {
 		return err
 	}
-	if err := s.audit(ctx, tx, actor.UserID, "user.password_change", actor.UserID, map[string]any{"email": email}); err != nil {
+	if err := s.audit(ctx, tx, "user.password_change", actor.User.ID, map[string]any{"email": email}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -340,7 +345,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, actor control.Actor, curr
 // session cannot be revoked before commit. Every change that removes an
 // administrator holds the organization lock, so the role check cannot go stale
 // either. target is the user the change is about, "" when it is about none.
-func (s *Store) lockAdminActor(ctx context.Context, tx *sql.Tx, actor control.Actor, target string, applicationIDs []string) error {
+func (s *Store) lockAdminActor(ctx context.Context, tx *sql.Tx, actor control.Authorization, target string, applicationIDs []string) error {
 	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, s.organizationID); err != nil {
 		return err
 	}
@@ -352,14 +357,14 @@ func (s *Store) lockAdminActor(ctx context.Context, tx *sql.Tx, actor control.Ac
 	// simplification: the organization lock already keeps two administrator
 	// changes apart, and PostgreSQL upgrades a lone holder's share lock itself.
 	mode := "SHARE"
-	if target == actor.UserID {
+	if target == actor.User.ID {
 		mode = "UPDATE"
 	}
 	var administrator bool
 	err = tx.QueryRowContext(ctx, `
 		SELECT 'admin' = ANY(roles) FROM users
 		WHERE id = $1 AND organization_id = $2 AND disabled_at IS NULL
-		FOR `+mode, actor.UserID, s.organizationID).Scan(&administrator)
+		FOR `+mode, actor.User.ID, s.organizationID).Scan(&administrator)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.ErrUnauthorized
 	}
@@ -368,7 +373,7 @@ func (s *Store) lockAdminActor(ctx context.Context, tx *sql.Tx, actor control.Ac
 	}
 	hasSession, err := rowExists(ctx, tx, `
 		SELECT 1 FROM sessions WHERE token_hash = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > $3
-	`, hashSecret(actor.SessionToken), actor.UserID, s.now().UTC())
+	`, hashSecret(actor.SessionToken), actor.User.ID, s.now().UTC())
 	if err != nil {
 		return err
 	}

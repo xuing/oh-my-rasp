@@ -15,6 +15,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
@@ -231,7 +232,7 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	// Scope applies without an application filter, to every dataset and to the
 	// maximum CPU, which is taken over the agents in scope only.
 	wide := control.ObservabilityQuery{From: now().Add(-time.Hour), To: now().Add(time.Hour)}
-	for name, scope := range map[string][]string{"unrelated": {"app_unrelated"}, "restricted to nothing": {}} {
+	for name, scope := range map[string]tenancy.Scope{"unrelated": tenancy.Only("app_unrelated"), "restricted to nothing": tenancy.Only()} {
 		wide.Scope = scope
 		hidden, err := analytics.Observability(ctx, wide)
 		if err != nil {
@@ -242,12 +243,12 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 			t.Fatalf("%s: scoped query leaked rows: %#v", name, hidden)
 		}
 	}
-	wide.Scope = []string{appID}
+	wide.Scope = tenancy.Only(appID)
 	if own, err := analytics.Observability(ctx, wide); err != nil || own.MaxAgentCPUOverheadPCT == nil || *own.MaxAgentCPUOverheadPCT != 1.75 ||
 		len(own.AgentOverhead.Items) != 1 || len(own.PolicyPerformance.Items) != 1 || len(own.RuleOverhead.Items) != 1 || len(own.DetectionLatency.Items) != 2 {
 		t.Fatalf("scoped to the application, the foreign telemetry stays out: %#v %v", own, err)
 	}
-	wide.Scope = []string{appID, foreignApp}
+	wide.Scope = tenancy.Only(appID, foreignApp)
 	if both, err := analytics.Observability(ctx, wide); err != nil || both.MaxAgentCPUOverheadPCT == nil || *both.MaxAgentCPUOverheadPCT != 99.5 ||
 		len(both.AgentOverhead.Items) != 2 || both.AgentOverhead.Items[0].AgentID != "agt_foreign" || len(both.RuleOverhead.Items) != 2 || len(both.DetectionLatency.Items) != 3 {
 		t.Fatalf("scoped to both applications: %#v %v", both, err)

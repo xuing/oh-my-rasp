@@ -200,10 +200,10 @@ func requireRowFree(t *testing.T, store *Store, table string, id string) {
 func TestRequireBlockedAttributesTheWaitToTheWorker(t *testing.T) {
 	store, admin := openScratchStore(t)
 	bystander, idle := newWorker(t, store), newWorker(t, store)
-	holder := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, admin.UserID)
+	holder := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, admin.User.ID)
 	t.Cleanup(func() { _ = holder.tx.Rollback() }) // before the workers' pools close
 	waiting := pending(func() error {
-		_, err := bystander.db.ExecContext(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, admin.UserID)
+		_, err := bystander.db.ExecContext(t.Context(), `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, admin.User.ID)
 		return err
 	})
 	requireBlocked(t, store, "the bystander", holder, bystander, waiting)

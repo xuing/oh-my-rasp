@@ -13,15 +13,15 @@ import (
 // them twice: the package ends as one row per environment, never a duplicate
 // and never a lost row.
 func TestConcurrentDependencyReportsKeepOneRowPerEnvironment(t *testing.T) {
-	store, adminID := openSeededStore(t)
+	store, admin := openSeededStore(t)
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, adminID, control.Application{Name: "Concurrent " + control.NewID("app")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Concurrent " + control.NewID("app")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var agents []control.Agent
 	for _, name := range []string{"production", "staging", "canary"} {
-		env, err := store.CreateEnvironment(ctx, adminID, app.ID, control.Environment{Name: name})
+		env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: name})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,13 +64,13 @@ func TestConcurrentDependencyReportsKeepOneRowPerEnvironment(t *testing.T) {
 // for the deletion and is then refused as for any unknown agent: it neither
 // fails on a foreign key nor writes a row without the agent.
 func TestReportsWaitForAnAgentDeletionInFlight(t *testing.T) {
-	store, adminID := openSeededStore(t)
+	store, admin := openSeededStore(t)
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, adminID, control.Application{Name: "Deleting " + control.NewID("app")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Deleting " + control.NewID("app")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := store.CreateEnvironment(ctx, adminID, app.ID, control.Environment{Name: "production"})
+	env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "production"})
 	if err != nil {
 		t.Fatal(err)
 	}

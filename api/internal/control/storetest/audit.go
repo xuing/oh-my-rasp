@@ -13,24 +13,24 @@ import (
 // store shared between tests lists only these.
 type auditSource struct {
 	store    control.Store
-	actorID  string
 	action   string
 	resource string
 }
 
-func newAuditSource(store control.Store, actorID string) auditSource {
+func newAuditSource(store control.Store) auditSource {
 	suffix := control.NewID("t")
-	return auditSource{store: store, actorID: actorID, action: "test.entry." + suffix, resource: "test-" + suffix + "-"}
+	return auditSource{store: store, action: "test.entry." + suffix, resource: "test-" + suffix + "-"}
 }
 
 func (a auditSource) filter() control.AuditFilter {
 	return control.AuditFilter{Action: a.action}
 }
 
-// record writes an entry for the source's action and returns it as listed.
-func (a auditSource) record(t *testing.T, actorID string, resource string) control.AuditLog {
+// record writes an entry for the source's action as actor and returns it as
+// listed.
+func (a auditSource) record(t *testing.T, actor Actor, resource string) control.AuditLog {
 	t.Helper()
-	if err := a.store.RecordAuditLog(t.Context(), actorID, a.action, a.resource+resource, map[string]any{"note": resource}); err != nil {
+	if err := a.store.RecordAuditLog(actor.In(t.Context()), a.action, a.resource+resource, map[string]any{"note": resource}); err != nil {
 		t.Fatalf("record %s: %v", resource, err)
 	}
 	page, err := a.store.ListAuditLogs(t.Context(), control.AuditFilter{Action: a.action, Resource: a.resource + resource}, nil, 1)
@@ -50,36 +50,37 @@ func resources(entries []control.AuditLog) []string {
 	return out
 }
 
-func newUser(t *testing.T, store control.Store, admin control.Actor, name string) control.User {
+// newUser creates a viewer and signs them in.
+func newUser(t *testing.T, store control.Store, admin Actor, name string) Actor {
 	t.Helper()
-	user, err := store.CreateUser(t.Context(), admin, control.NewUser{
-		Name: name, Email: control.NewID("audit") + "@example.test", Password: "audit-password-1",
+	email := control.NewID("audit") + "@example.test"
+	_, err := store.CreateUser(admin.In(t.Context()), control.NewUser{
+		Name: name, Email: email, Password: "audit-password-1",
 		Roles: []control.Role{control.RoleViewer}, Access: AllApplications,
 	})
 	if err != nil {
 		t.Fatalf("create user %s: %v", name, err)
 	}
-	return user
+	return SignIn(t, store, email, "audit-password-1")
 }
 
 // AuditListFilters checks that each filter narrows the list and that they
 // combine: the actor by id, the action by its exact name, the resource by its
 // start, and the time window as [from, to), newest first.
-func AuditListFilters(t *testing.T, store control.Store, admin control.Actor) {
-	actorID := admin.UserID
+func AuditListFilters(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	source := newAuditSource(store, actorID)
+	source := newAuditSource(store)
 	ada, grace := newUser(t, store, admin, "Ada"), newUser(t, store, admin, "Grace")
 	pause := func() { time.Sleep(3 * time.Millisecond) }
-	first := source.record(t, ada.ID, "alpha-1")
+	first := source.record(t, ada, "alpha-1")
 	pause()
-	second := source.record(t, grace.ID, "alpha-2")
+	second := source.record(t, grace, "alpha-2")
 	pause()
-	third := source.record(t, ada.ID, "beta-3")
+	third := source.record(t, ada, "beta-3")
 	pause()
 	other := control.NewID("other")
-	if err := store.RecordAuditLog(ctx, ada.ID, other, source.resource+"alpha-4", nil); err != nil {
+	if err := store.RecordAuditLog(ada.In(ctx), other, source.resource+"alpha-4", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -100,12 +101,12 @@ func AuditListFilters(t *testing.T, store control.Store, admin control.Actor) {
 		filter control.AuditFilter
 		want   []string
 	}{
-		"actor":             {control.AuditFilter{Resource: source.resource, ActorID: ada.ID}, []string{source.resource + "alpha-4", third.Resource, first.Resource}},
+		"actor":             {control.AuditFilter{Resource: source.resource, ActorID: ada.User.ID}, []string{source.resource + "alpha-4", third.Resource, first.Resource}},
 		"action is exact":   {control.AuditFilter{Action: source.action}, []string{third.Resource, second.Resource, first.Resource}},
 		"action prefix":     {control.AuditFilter{Action: "test.entry", Resource: source.resource}, nil},
 		"resource prefix":   {control.AuditFilter{Action: source.action, Resource: source.resource + "alpha"}, []string{second.Resource, first.Resource}},
 		"resource beyond":   {control.AuditFilter{Resource: source.resource + "alpha-11"}, nil},
-		"actor and action":  {control.AuditFilter{ActorID: grace.ID, Action: source.action}, []string{second.Resource}},
+		"actor and action":  {control.AuditFilter{ActorID: grace.User.ID, Action: source.action}, []string{second.Resource}},
 		"from is inclusive": {control.AuditFilter{Action: source.action, From: at(second.CreatedAt)}, []string{third.Resource, second.Resource}},
 		"to is exclusive":   {control.AuditFilter{Action: source.action, To: at(third.CreatedAt)}, []string{second.Resource, first.Resource}},
 		"a window":          {control.AuditFilter{Action: source.action, From: at(second.CreatedAt), To: at(third.CreatedAt)}, []string{second.Resource}},
@@ -138,13 +139,13 @@ func AuditListFilters(t *testing.T, store control.Store, admin control.Actor) {
 // AuditPagesAreStableUnderInserts checks that a cursor continues the list it
 // came from: entries recorded between two pages are not in the later pages,
 // and no entry that was there is repeated or skipped.
-func AuditPagesAreStableUnderInserts(t *testing.T, store control.Store, actorID string) {
+func AuditPagesAreStableUnderInserts(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	source := newAuditSource(store, actorID)
+	source := newAuditSource(store)
 	var recorded []control.AuditLog
 	for _, name := range []string{"1", "2", "3", "4", "5", "6", "7"} {
-		recorded = append(recorded, source.record(t, actorID, name))
+		recorded = append(recorded, source.record(t, admin, name))
 		time.Sleep(2 * time.Millisecond)
 	}
 	filter := source.filter()
@@ -152,7 +153,7 @@ func AuditPagesAreStableUnderInserts(t *testing.T, store control.Store, actorID 
 	if err != nil || len(first.Items) != 3 || first.Next == nil {
 		t.Fatalf("first page: %v (%v)", resources(first.Items), err)
 	}
-	newer := []control.AuditLog{source.record(t, actorID, "8"), source.record(t, actorID, "9")}
+	newer := []control.AuditLog{source.record(t, admin, "8"), source.record(t, admin, "9")}
 	var seen []control.AuditLog
 	seen = append(seen, first.Items...)
 	for cursor, pages := first.Next, 0; cursor != nil; pages++ {
@@ -185,13 +186,13 @@ func AuditPagesAreStableUnderInserts(t *testing.T, store control.Store, actorID 
 // through cursors as a client holds them, encoded and decoded. The store must
 // run on a clock that never moves and reads an instant with a remainder below
 // a microsecond, which the store keeps no finer than.
-func AuditPagesBreakTiesById(t *testing.T, store control.Store, actorID string) {
+func AuditPagesBreakTiesById(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	source := newAuditSource(store, actorID)
+	source := newAuditSource(store)
 	var recorded []control.AuditLog
 	for _, name := range []string{"1", "2", "3", "4", "5", "6", "7"} {
-		recorded = append(recorded, source.record(t, actorID, name))
+		recorded = append(recorded, source.record(t, admin, name))
 	}
 	for _, entry := range recorded {
 		if !entry.CreatedAt.Equal(recorded[0].CreatedAt) || entry.CreatedAt.Nanosecond()%1000 != 0 {
@@ -242,13 +243,13 @@ func AuditPagesBreakTiesById(t *testing.T, store control.Store, actorID string) 
 // newest entries the filter selects up to its limit and says whether it left
 // any out, and that it is a snapshot: entries recorded after it opened are
 // not in it.
-func AuditExportHoldsTheNewestUpToItsLimit(t *testing.T, store control.Store, actorID string) {
+func AuditExportHoldsTheNewestUpToItsLimit(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	source := newAuditSource(store, actorID)
+	source := newAuditSource(store)
 	var recorded []control.AuditLog
 	for _, name := range []string{"1", "2", "3", "4", "5"} {
-		recorded = append(recorded, source.record(t, actorID, name))
+		recorded = append(recorded, source.record(t, admin, name))
 		time.Sleep(2 * time.Millisecond)
 	}
 	read := func(limit int) ([]control.AuditLog, bool) {
@@ -288,7 +289,7 @@ func AuditExportHoldsTheNewestUpToItsLimit(t *testing.T, store control.Store, ac
 		t.Fatal(err)
 	}
 	defer export.Close()
-	source.record(t, actorID, "6")
+	source.record(t, admin, "6")
 	var count int
 	for _, err := range export.Entries() {
 		if err != nil {
@@ -303,11 +304,11 @@ func AuditExportHoldsTheNewestUpToItsLimit(t *testing.T, store control.Store, ac
 
 // AuditEntriesResolveById checks that an entry is read by its id exactly as
 // the list shows it, and that an id no entry has is not found.
-func AuditEntriesResolveById(t *testing.T, store control.Store, actorID string) {
+func AuditEntriesResolveById(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	source := newAuditSource(store, actorID)
-	entry := source.record(t, actorID, "one")
+	source := newAuditSource(store)
+	entry := source.record(t, admin, "one")
 	got, err := store.GetAuditLog(ctx, entry.ID)
 	if err != nil || got.ID != entry.ID || got.Action != entry.Action || got.Resource != entry.Resource || got.Actor != entry.Actor ||
 		!got.CreatedAt.Equal(entry.CreatedAt) || got.Details["note"] != "one" {
@@ -324,53 +325,51 @@ func AuditEntriesResolveById(t *testing.T, store control.Store, actorID string) 
 // the id, email and name recorded when the actor acted, which neither a
 // rename nor the user's deletion changes, and that the entry stays listed
 // under the actor's id. deleteUser removes the user from the store.
-func AuditActorsAreRecordedAsTheyWere(t *testing.T, store control.Store, admin control.Actor, deleteUser func(t *testing.T, userID string)) {
-	actorID := admin.UserID
+func AuditActorsAreRecordedAsTheyWere(t *testing.T, store control.Store, admin Actor, deleteUser func(t *testing.T, userID string)) {
 	t.Helper()
 	ctx := t.Context()
-	source := newAuditSource(store, actorID)
+	source := newAuditSource(store)
 	ada := newUser(t, store, admin, "Ada")
-	entry := source.record(t, ada.ID, "by-ada")
-	want := control.RecordedActor{Kind: control.ActorUser, ID: ada.ID, Email: ada.Email, Name: "Ada"}
+	entry := source.record(t, ada, "by-ada")
+	want := control.RecordedActor{Kind: control.ActorUser, ID: ada.User.ID, Email: ada.User.Email, Name: "Ada"}
 	if entry.Actor != want {
 		t.Fatalf("expected %+v, got %+v", want, entry.Actor)
 	}
-	if _, err := store.UpdateUser(ctx, admin, ada.ID, control.UserPatch{Name: new("Grace")}); err != nil {
+	if _, err := store.UpdateUser(admin.In(ctx), ada.User.ID, control.UserPatch{Name: new("Grace")}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	later := source.record(t, ada.ID, "by-grace")
+	later := source.record(t, ada, "by-grace")
 	if later.Actor.Name != "Grace" {
 		t.Fatalf("expected a later entry to name the user as they are then, got %+v", later.Actor)
 	}
-	deleteUser(t, ada.ID)
+	deleteUser(t, ada.User.ID)
 	for _, id := range []string{entry.ID, later.ID} {
 		got, err := store.GetAuditLog(ctx, id)
-		if err != nil || got.Actor.ID != ada.ID || got.Actor.Email != ada.Email || got.Actor.Kind != control.ActorUser {
+		if err != nil || got.Actor.ID != ada.User.ID || got.Actor.Email != ada.User.Email || got.Actor.Kind != control.ActorUser {
 			t.Fatalf("expected %s to keep its actor after the user's deletion, got %+v (%v)", id, got.Actor, err)
 		}
 	}
 	if got, _ := store.GetAuditLog(ctx, entry.ID); got.Actor.Name != "Ada" {
 		t.Fatalf("expected the entry to keep the name it was written with, got %q", got.Actor.Name)
 	}
-	page, err := store.ListAuditLogs(ctx, control.AuditFilter{ActorID: ada.ID, Action: source.action}, nil, 10)
+	page, err := store.ListAuditLogs(ctx, control.AuditFilter{ActorID: ada.User.ID, Action: source.action}, nil, 10)
 	if err != nil || len(page.Items) != 2 {
 		t.Fatalf("expected both entries listed under the deleted user's id, got %v (%v)", resources(page.Items), err)
 	}
-	// An actor that is not a user account is the system, with no id.
-	system := source.record(t, "", "by-nobody")
-	if system.Actor != (control.RecordedActor{Kind: control.ActorSystem}) {
-		t.Fatalf("expected the system, got %+v", system.Actor)
+	// An entry names the caller, so a request without a session records none.
+	if err := store.RecordAuditLog(ctx, source.action, source.resource+"by-nobody", nil); !errors.Is(err, control.ErrUnauthorized) {
+		t.Fatalf("expected a request without a session to be refused, got %v", err)
 	}
 }
 
 // AuditEntriesCarryNothingTheCallerCanChange checks that details are stored as
 // written and that changing a returned entry does not change the log.
-func AuditEntriesCarryNothingTheCallerCanChange(t *testing.T, store control.Store, actorID string) {
+func AuditEntriesCarryNothingTheCallerCanChange(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	source := newAuditSource(store, actorID)
+	source := newAuditSource(store)
 	details := map[string]any{"ids": []string{"a", "b"}, "count": 2, "nested": map[string]any{"ok": true}}
-	if err := store.RecordAuditLog(ctx, actorID, source.action, source.resource+"details", details); err != nil {
+	if err := store.RecordAuditLog(admin.In(ctx), source.action, source.resource+"details", details); err != nil {
 		t.Fatal(err)
 	}
 	details["count"] = 99
@@ -395,12 +394,11 @@ func AuditEntriesCarryNothingTheCallerCanChange(t *testing.T, store control.Stor
 // AuditRecordsSignInsAndNotAgents checks that a person's sign-in is audited
 // under their account and that an agent's registration, which is how it
 // authenticates, and what it ingests, are not.
-func AuditRecordsSignInsAndNotAgents(t *testing.T, store control.Store, admin control.Actor) {
-	actorID := admin.UserID
+func AuditRecordsSignInsAndNotAgents(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
 	password := "sign-in-password"
-	user, err := store.CreateUser(ctx, admin, control.NewUser{Name: "Signer", Email: control.NewID("signer") + "@example.test", Password: password, Roles: []control.Role{control.RoleViewer}, Access: AllApplications})
+	user, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Signer", Email: control.NewID("signer") + "@example.test", Password: password, Roles: []control.Role{control.RoleViewer}, Access: AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,11 +410,11 @@ func AuditRecordsSignInsAndNotAgents(t *testing.T, store control.Store, admin co
 		t.Fatalf("expected one sign-in entry naming the user, got %+v (%v)", page.Items, err)
 	}
 
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Agents " + control.NewID("app")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Agents " + control.NewID("app")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := store.CreateEnvironment(ctx, actorID, app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatal(err)
 	}

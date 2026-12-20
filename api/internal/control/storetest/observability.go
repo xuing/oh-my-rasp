@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // Telemetry is what the observability scenarios need of a store. The memory
@@ -55,7 +56,7 @@ func ObservabilityDatasets(t *testing.T, tel Telemetry) {
 	env := control.NewID("env")
 	at := func(offset time.Duration) time.Time { return telemetryEpoch.Add(offset) }
 	window := func(scope ...string) control.ObservabilityQuery {
-		return control.ObservabilityQuery{Scope: scope, From: at(-time.Hour), To: at(time.Hour)}
+		return control.ObservabilityQuery{Scope: tenancy.Only(scope...), From: at(-time.Hour), To: at(time.Hour)}
 	}
 
 	attack := func(app, hook string, latency int, offset time.Duration) {
@@ -246,7 +247,7 @@ func ObservabilityWindowsCutAtMilliseconds(t *testing.T, tel Telemetry) {
 		{"the end is exclusive to the millisecond", at(0), at(200 * time.Millisecond), nil},
 		{"both samples", at(0), at(2 * time.Second), []string{"early", "late"}},
 	} {
-		requireSamples(t, tc.name, tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: tc.from, To: tc.to}), tc.want...)
+		requireSamples(t, tc.name, tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: tc.from, To: tc.to}), tc.want...)
 	}
 }
 
@@ -263,8 +264,8 @@ func ObservabilityWindowsBeforeTheEpoch(t *testing.T, tel Telemetry) {
 	if err := tel.Record([]control.RuleOverheadSample{{BucketStart: at, ApplicationID: app, EnvironmentID: env, RuleID: "early_rule", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000}}); err != nil {
 		t.Fatalf("record rule overhead: %v", err)
 	}
-	requireSamples(t, "a window ending at the epoch", tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: epoch.Add(-time.Second), To: epoch}), "early")
-	requireSamples(t, "a window starting at the epoch", tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: epoch, To: epoch.Add(time.Second)}))
+	requireSamples(t, "a window ending at the epoch", tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: epoch.Add(-time.Second), To: epoch}), "early")
+	requireSamples(t, "a window starting at the epoch", tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: epoch, To: epoch.Add(time.Second)}))
 }
 
 // DetectionLatencyQuantiles holds the stores to ClickHouse's quantile on the
@@ -288,7 +289,7 @@ func DetectionLatencyQuantiles(t *testing.T, tel Telemetry) {
 			tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: hook, OccurredAt: telemetryEpoch.Add(time.Duration(i) * time.Millisecond), Attributes: map[string]any{"latency_us": latency}})
 		}
 	}
-	report := tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)})
+	report := tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)})
 	got := map[string]control.HookLatency{}
 	for _, item := range report.DetectionLatency.Items {
 		got[item.Hook] = item
@@ -323,7 +324,7 @@ func RuleOverheadRowsAreOrderedCompletely(t *testing.T, tel Telemetry) {
 		t.Fatalf("record rule overhead: %v", err)
 	}
 	for range 2 {
-		items := tel.report(t, control.ObservabilityQuery{Scope: []string{app}, From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)}).RuleOverhead.Items
+		items := tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)}).RuleOverhead.Items
 		if len(items) != 100 {
 			t.Fatalf("want the 100-row limit, got %d rows", len(items))
 		}
