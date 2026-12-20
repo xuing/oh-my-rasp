@@ -219,6 +219,10 @@ func TestOverviewAnalyticsCountsTheFleetThatIsNotIgnored(t *testing.T) {
 		}
 		return agent
 	}
+	// Versions are outdated only against a minimum an administrator set.
+	if _, err := client.store.UpdateSystemSettings(ctx, testAdminID, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new("1.0.0")}}); err != nil {
+		t.Fatal(err)
+	}
 	register("current", "1.4.0")
 	register("old", "0.9.0")
 	ignored := register("ignored", "0.1.0")

@@ -595,6 +595,7 @@ func AgentsResolveTheirAssignments(t *testing.T, store control.Store, actorID st
 func FleetHealthSummarizesTheList(t *testing.T, store control.Store, actorID string) {
 	f := newFleet(t, store, actorID)
 	ctx := t.Context()
+	setMinimumAgentVersion(t, store, actorID, "1.0.0")
 	app, env := f.application("Health")
 	policy := f.policy("Health", "")
 	f.assign(full(applicationScope(app), policy.ID, 1))
@@ -652,6 +653,7 @@ func FleetHealthSummarizesTheList(t *testing.T, store control.Store, actorID str
 func AgentViewsDeriveTheirStates(t *testing.T, store control.Store, actorID string) {
 	f := newFleet(t, store, actorID)
 	ctx := t.Context()
+	setMinimumAgentVersion(t, store, actorID, "1.0.0")
 	app, env := f.application("Views")
 	policy := f.policy("Views", "")
 	f.assign(full(applicationScope(app), policy.ID, 1))
@@ -1256,4 +1258,14 @@ var Fleet = map[string]func(t *testing.T, store control.Store, actorID string){
 	"AgentStatusGroupsCountTheViews":                 AgentStatusGroupsCountTheViews,
 	"FleetHealthSummarizesTheList":                   FleetHealthSummarizesTheList,
 	"RegistrationStoresOnlyWhatItRegisters":          RegistrationStoresOnlyWhatItRegisters,
+}
+
+// setMinimumAgentVersion sets the version agents are compared with. An
+// installation has none until an administrator sets one, and then every
+// agent's version status is unknown.
+func setMinimumAgentVersion(t *testing.T, store control.Store, actorID string, version string) {
+	t.Helper()
+	if _, err := store.UpdateSystemSettings(t.Context(), actorID, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: &version}}); err != nil {
+		t.Fatalf("minimum version: %v", err)
+	}
 }
