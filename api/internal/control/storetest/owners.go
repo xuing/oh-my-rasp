@@ -8,7 +8,7 @@ import (
 )
 
 // ResourceOwnersByPrimaryKey checks that ResourceOwners maps each existing
-// resource to the application that owns it, "" for an organization-owned
+// resource to the application that owns it, "" for an installation-owned
 // policy or alert rule, and leaves out ids that do not exist or are of
 // another kind.
 func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, admin Actor) {
@@ -38,12 +38,12 @@ func ResourceOwnersByPrimaryKey(t *testing.T, store control.Store, admin Actor) 
 	}
 	orgPolicy, err := store.CreatePolicy(admin.In(ctx), control.PolicyDraft{Name: "Owners " + control.NewID("pol")})
 	if err != nil {
-		t.Fatalf("create organization policy: %v", err)
+		t.Fatalf("create installation policy: %v", err)
 	}
 	rule := control.AlertRule{Name: "Owners", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/owners"}
 	orgRule, err := store.CreateAlertRule(admin.In(ctx), rule)
 	if err != nil {
-		t.Fatalf("create organization alert rule: %v", err)
+		t.Fatalf("create installation alert rule: %v", err)
 	}
 	rule.ApplicationID = app.ID
 	appRule, err := store.CreateAlertRule(admin.In(ctx), rule)

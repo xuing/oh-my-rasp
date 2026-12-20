@@ -440,13 +440,13 @@ func DeletedApplicationIsGone(t *testing.T, store control.Store, admin Actor) {
 			t.Fatalf("%s owners of a deleted application: %v (%v)", kind, owners, err)
 		}
 	}
-	for _, query := range []control.AgentQuery{{ApplicationID: app.ID}, {EnvironmentID: env.ID}, {Scope: tenancy.Only(app.ID)}} {
+	for _, query := range []control.AgentQuery{{ApplicationID: app.ID, Scope: tenancy.All()}, {EnvironmentID: env.ID, Scope: tenancy.All()}, {Scope: tenancy.Only(app.ID)}} {
 		agents, err := store.ListAgents(ctx, query)
 		if err != nil || agents.Total != 0 || len(agents.Items) != 0 {
 			t.Fatalf("a deleted application has no agents for %#v, got %#v (%v)", query, agents, err)
 		}
 	}
-	all, err := store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true})
+	all, err := store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true, Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -529,7 +529,7 @@ func RegistrationRacesEnvironmentDeletion(t *testing.T, store control.Store, adm
 				t.Fatalf("%s: a registration must succeed or find the environment gone, got %v", what, result.err)
 			}
 		}
-		agents, err := store.ListAgents(ctx, control.AgentQuery{EnvironmentID: env.ID})
+		agents, err := store.ListAgents(ctx, control.AgentQuery{EnvironmentID: env.ID, Scope: tenancy.All()})
 		if err != nil {
 			t.Fatalf("%s: list agents: %v", what, err)
 		}

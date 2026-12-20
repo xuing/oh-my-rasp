@@ -321,9 +321,9 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 	})
 }
 
-func TestPostgresStoreOrganizationsKeepTheirAgents(t *testing.T) {
+func TestPostgresStoreAgentsResolveTheInstallationPolicy(t *testing.T) {
 	store, admin := openScratchStore(t)
-	storetest.OrganizationsKeepTheirAgents(t, store, inOrganization(t, store, "org_other"), admin)
+	storetest.AgentsResolveTheInstallationPolicy(t, store, admin)
 }
 
 func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
