@@ -63,7 +63,7 @@ func openAPIPolicyVersionSummary(version control.PolicyVersionSummary) generated
 		Version:   version.Version,
 		RuleCount: version.RuleCount,
 		Note:      nonZero(version.Note),
-		CreatedBy: openAPIActor(version.CreatedBy),
+		CreatedBy: openAPIActorRef(version.CreatedBy),
 		CreatedAt: version.CreatedAt,
 	}
 }
@@ -81,11 +81,13 @@ func openAPIPolicyVersion(version control.PolicyVersion) generated.PolicyVersion
 	}
 }
 
-func openAPIActor(actor *control.RecordedActor) *generated.Actor {
+// openAPIActorRef is openAPIActor for a record that may name no actor.
+func openAPIActorRef(actor *control.RecordedActor) *generated.Actor {
 	if actor == nil {
 		return nil
 	}
-	return &generated.Actor{Kind: generated.ActorKind(actor.Kind), Id: nonZero(actor.ID), Email: nonZero(actor.Email)}
+	out := openAPIActor(*actor)
+	return &out
 }
 
 func openAPIPolicyRef(ref *control.PolicyRef) *generated.PolicyRef {
@@ -120,7 +122,7 @@ func openAPIAssignment(row control.PolicyAssignment) generated.PolicyAssignment 
 		Target:       openAPIPolicyRef(row.Target),
 		Baseline:     openAPIPolicyRef(row.Baseline),
 		RestoredFrom: nonZero(row.RestoredFrom),
-		CreatedBy:    openAPIActor(&row.CreatedBy),
+		CreatedBy:    openAPIActorRef(&row.CreatedBy),
 		CreatedAt:    row.CreatedAt,
 		SupersededAt: row.SupersededAt,
 	}

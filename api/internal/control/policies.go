@@ -103,25 +103,9 @@ func (r *PolicyRef) same(other *PolicyRef) bool {
 	return r != nil && other != nil && r.PolicyID == other.PolicyID && r.Version == other.Version
 }
 
-// ActorKind says what kind of party did something.
-type ActorKind string
-
-const (
-	ActorUser   ActorKind = "user"
-	ActorSystem ActorKind = "system"
-)
-
-// RecordedActor is who made a change, as recorded when it was made: a user
-// with the email the account had then, or the system for a change no user
-// made (the upgrade that converted earlier assignments). Changing or deleting
-// the account never changes it.
-type RecordedActor struct {
-	Kind  ActorKind
-	ID    string
-	Email string
-}
-
-// ActorFor records the user with the id, or the system when there is none.
+// ActorFor records the user with the id, or the system when there is none
+// (the upgrade that converted earlier assignments). A policy change records
+// the email the account had then, not its name.
 func ActorFor(userID string, email string) RecordedActor {
 	if userID == "" {
 		return RecordedActor{Kind: ActorSystem}

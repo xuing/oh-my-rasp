@@ -48,8 +48,7 @@ func openAPISystemSettings(settings control.SystemSettings) generated.SystemSett
 		out.AgentMinimumVersion = &settings.AgentMinimumVersion
 	}
 	if settings.UpdatedBy != nil {
-		by := openAPIActor(*settings.UpdatedBy)
-		out.UpdatedBy, out.UpdatedAt = &by, &settings.UpdatedAt
+		out.UpdatedBy, out.UpdatedAt = openAPIActorRef(settings.UpdatedBy), &settings.UpdatedAt
 	}
 	return out
 }

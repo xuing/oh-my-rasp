@@ -105,7 +105,7 @@ func (f AuditFilter) Normalize() (AuditFilter, error) {
 		}
 	}
 	supplied := f
-	f.From, f.To = ceilToMicrosecond(f.From), ceilToMicrosecond(f.To)
+	f.From, f.To = ceilBound(f.From), ceilBound(f.To)
 	for _, bound := range []struct {
 		path string
 		at   *time.Time
@@ -123,17 +123,13 @@ func (f AuditFilter) Normalize() (AuditFilter, error) {
 	return f, nil
 }
 
-// ceilToMicrosecond is the bound in UTC at the next whole microsecond, at
-// itself if it is on one; an absent bound stays absent. It returns a new
-// value and leaves the caller's alone.
-func ceilToMicrosecond(bound *time.Time) *time.Time {
+// ceilBound is ceilToMicrosecond for an optional bound: an absent bound stays
+// absent. It returns a new value and leaves the caller's alone.
+func ceilBound(bound *time.Time) *time.Time {
 	if bound == nil {
 		return nil
 	}
-	at := bound.UTC()
-	if floor := at.Truncate(time.Microsecond); !floor.Equal(at) {
-		at = floor.Add(time.Microsecond)
-	}
+	at := ceilToMicrosecond(*bound)
 	return &at
 }
 

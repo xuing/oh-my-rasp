@@ -3,7 +3,9 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // exportIdleTimeout is how long a client may take to accept the next chunk of
@@ -75,4 +77,29 @@ func (d *idleDeadlineWriter) finish() error {
 		return nil
 	}
 	return err
+}
+
+// csvText keeps a spreadsheet from running a stored or reported value as a formula. A
+// cell is read as one when its first character after any leading whitespace
+// and control characters is =, +, - or @ (importers strip those first), and a
+// cell that starts with a tab or a carriage return is refused outright. The
+// value is prefixed with an apostrophe, which spreadsheets show as plain
+// text, and is otherwise kept as it is.
+func csvText(value string) string {
+	if value == "" {
+		return value
+	}
+	if value[0] == '\t' || value[0] == '\r' {
+		return "'" + value
+	}
+	for _, r := range value {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			continue
+		}
+		if strings.ContainsRune("=+-@", r) {
+			return "'" + value
+		}
+		break
+	}
+	return value
 }

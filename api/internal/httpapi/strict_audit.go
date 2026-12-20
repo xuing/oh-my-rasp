@@ -8,9 +8,7 @@ import (
 	"iter"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
@@ -183,29 +181,4 @@ func auditCSVRow(entry control.AuditLog) []string {
 		csvText(entry.Actor.ID), csvText(entry.Actor.Name), csvText(entry.Actor.Email),
 		csvText(entry.Action), csvText(entry.Resource), csvText(details),
 	}
-}
-
-// csvText keeps a spreadsheet from running a stored value as a formula. A
-// cell is read as one when its first character after any leading whitespace
-// and control characters is =, +, - or @ (importers strip those first), and a
-// cell that starts with a tab or a carriage return is refused outright. The
-// value is prefixed with an apostrophe, which spreadsheets show as plain
-// text, and is otherwise kept as it is.
-func csvText(value string) string {
-	if value == "" {
-		return value
-	}
-	if value[0] == '\t' || value[0] == '\r' {
-		return "'" + value
-	}
-	for _, r := range value {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			continue
-		}
-		if strings.ContainsRune("=+-@", r) {
-			return "'" + value
-		}
-		break
-	}
-	return value
 }

@@ -275,13 +275,3 @@ func dependencyCSVRows(dep control.Dependency) [][]string {
 	}
 	return rows
 }
-
-// csvText keeps a spreadsheet from running a reported value as a formula: a
-// cell that starts with =, +, -, @, a tab or a carriage return is prefixed
-// with an apostrophe, which spreadsheets show as plain text.
-func csvText(value string) string {
-	if value != "" && strings.ContainsRune("=+-@\t\r", rune(value[0])) {
-		return "'" + value
-	}
-	return value
-}
