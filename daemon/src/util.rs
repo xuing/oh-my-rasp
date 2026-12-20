@@ -672,14 +672,14 @@ pub(crate) fn exists(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// [`ensure_private_dir`], and when it creates `path`, syncs the directory that holds it, so the
-/// new directory survives a power loss with what is put in it.
+/// [`ensure_private_dir`], then syncs the directory that holds `path`, whether this call created
+/// it or an earlier one did and was stopped before its sync: nothing put in `path` is depended on
+/// before its entry survives a power loss.
 pub(crate) fn create_private_dir(path: &Path, mode: u32) -> io::Result<()> {
-    let created = !exists(path)?;
     ensure_private_dir(path, mode)?;
     match path.parent() {
-        Some(parent) if created && !parent.as_os_str().is_empty() => sync_parent_dir(parent),
-        _ => Ok(()),
+        Some(parent) if !parent.as_os_str().is_empty() => sync_parent_dir(parent),
+        _ => sync_parent_dir(Path::new(".")),
     }
 }
 
@@ -710,7 +710,8 @@ pub fn sync_parent_dir(dir: &Path) -> io::Result<()> {
         let dir_fd = File::open(dir)?;
         match dir_fd.sync_all() {
             Ok(()) => Ok(()),
-            // Some virtual/network filesystems reject fsync on directory fds with EINVAL.
+            // Some virtual/network filesystems reject fsync on directory fds with EINVAL: entries
+            // there are as durable as the filesystem makes them, the one limit accepted here.
             Err(err) if err.kind() == io::ErrorKind::InvalidInput => Ok(()),
             Err(err) => Err(err),
         }

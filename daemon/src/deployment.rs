@@ -199,9 +199,11 @@ fn take_over_top_level_state(buffer: &BufferConfig, control_policy: Option<&str>
 }
 
 /// The outbox at the top of the buffer directory goes to `dir`: whole when `dir` has none, and
-/// otherwise its waiting records are moved into `dir`'s, and it is removed.
+/// otherwise its waiting records are moved into `dir`'s, none evicted, and it is renamed out of
+/// the way in one step before it is removed.
 fn take_over_outbox(buffer: &BufferConfig, dir: &Path) -> Result<()> {
     let top = &buffer.dir;
+    remove_retired_outbox(top)?;
     let names = ["outbox", "outbox.ndjson"];
     let (mut left, mut taken) = (false, false);
     for name in names {
@@ -231,11 +233,23 @@ fn take_over_outbox(buffer: &BufferConfig, dir: &Path) -> Result<()> {
         dir = %dir.display(),
         "moved the events an earlier daemon left waiting into this deployment's outbox"
     );
-    util::sync_parent_dir(dir)?;
-    for name in names {
-        if util::exists(&top.join(name))? {
-            util::remove_entry(&top.join(name))?;
-        }
+    // Removing a tree is many steps; a crash among them must not leave what looks like an outbox
+    // with its checkpoint gone. Renamed away in one step first, it is no outbox any more.
+    let retired = top.join(RETIRED_OUTBOX);
+    util::move_entry(&top.join("outbox"), &retired)?;
+    util::sync_parent_dir(top)?;
+    remove_retired_outbox(top)
+}
+
+/// Where an outbox whose records were all moved elsewhere waits to be removed.
+const RETIRED_OUTBOX: &str = "outbox.retired";
+
+/// Finishes removing the outbox retired under `top`, if a start was interrupted doing it.
+fn remove_retired_outbox(top: &Path) -> Result<()> {
+    let retired = top.join(RETIRED_OUTBOX);
+    if util::exists(&retired)? {
+        util::remove_entry(&retired)?;
+        util::sync_parent_dir(top)?;
     }
     Ok(())
 }
@@ -256,31 +270,45 @@ fn free_name(dir: &Path, name: &str) -> Result<PathBuf> {
     Ok(candidate)
 }
 
-fn deployment_dirs(buffer_dir: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(buffer_dir.join("deployments"))
-        .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
-        .unwrap_or_default()
+/// The directories under `buffer_dir/deployments`; none when there is no such directory.
+fn deployment_dirs(buffer_dir: &Path) -> Result<Vec<PathBuf>> {
+    let parent = buffer_dir.join("deployments");
+    let entries = match std::fs::read_dir(&parent) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err).with_context(|| format!("listing {}", parent.display())),
+    };
+    let mut dirs = Vec::new();
+    for entry in entries {
+        dirs.push(
+            entry
+                .with_context(|| format!("listing {}", parent.display()))?
+                .path(),
+        );
+    }
+    Ok(dirs)
 }
 
-/// The newest position in the spool a daemon recorded with a batch it received
-/// ([`crate::outbox::WalRecord::received_to`]), whichever directory under `buffer_dir` it
-/// received the batch in. A daemon from before per-deployment directories recorded none.
-pub(crate) fn newest_receipt(buffer_dir: &Path) -> Option<SpoolCursor> {
-    let mut dirs = deployment_dirs(buffer_dir);
+/// The newest position in the spool a daemon recorded with a line it received
+/// ([`crate::outbox::WalRecord::received_to`]), whichever owner under `buffer_dir` received it,
+/// read by the rule each outbox's own recovery keeps records by. An error when any owner's state
+/// cannot be read: a position it holds could be the newest, and reading the spool from an older
+/// one would receive its lines again, under another owner. A daemon from before per-deployment
+/// directories recorded none.
+pub(crate) fn newest_receipt(buffer_dir: &Path) -> Result<Option<SpoolCursor>> {
+    let mut dirs = deployment_dirs(buffer_dir)?;
     dirs.push(buffer_dir.join("standalone"));
-    dirs.iter()
-        .fold(None, |newest, dir| match outbox::newest_receipt(dir) {
-            Ok(found) => SpoolCursor::newer(newest, found),
-            Err(err) => {
-                tracing::warn!(
-                    err = format!("{err:#}"),
-                    dir = %dir.display(),
-                    "cannot read where the batches received here end; the spool cursor may be \
-                     behind them"
-                );
-                newest
-            }
-        })
+    let mut newest = None;
+    for dir in dirs {
+        let found = outbox::newest_receipt(&dir).with_context(|| {
+            format!(
+                "reading where the lines received in {} end; the spool is not read until it can be",
+                dir.display()
+            )
+        })?;
+        newest = SpoolCursor::newer(newest, found);
+    }
+    Ok(newest)
 }
 
 /// Events waiting in an outbox the daemon does not upload from.
@@ -299,7 +327,13 @@ pub struct HeldEvents {
 pub(crate) fn held_events(buffer_dir: &Path, own: &Path) -> Vec<HeldEvents> {
     let deployment = TopLevelIdentity::load(buffer_dir).map(|top| top.deployment());
     let mut others = vec![(deployment, buffer_dir.to_path_buf())];
-    for dir in deployment_dirs(buffer_dir) {
+    for dir in deployment_dirs(buffer_dir).unwrap_or_else(|err| {
+        tracing::warn!(
+            err = format!("{err:#}"),
+            "cannot list the deployments' directories"
+        );
+        Vec::new()
+    }) {
         if dir != own {
             let deployment = read_json(&dir.join("deployment.json")).ok().flatten();
             others.push((deployment, dir));
@@ -569,6 +603,9 @@ mod tests {
                     interrupted.is_err(),
                     "{setup}: step {cut} did not interrupt"
                 );
+                // Removing the retired outbox may have stopped part way, its checkpoint gone
+                // and a segment left: what is left is no outbox, and nothing in it is moved.
+                let _ = std::fs::remove_file(buffer.join("outbox.retired/outbox.ack.json"));
                 let a = open(
                     &buffer_at(&buffer),
                     &deployment("app_a"),
@@ -587,6 +624,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Moving the records waiting at the top into a deployment's outbox drops none of them, nor
+    /// any of the deployment's own, however small the bounds of the daemon that moves them.
+    #[test]
+    fn the_move_drops_no_waiting_event_whatever_the_bounds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let buffer = tmp.path().join("buffer");
+        fill_deployment_dir(&buffer, "app_a");
+        leave_top_level_state(&buffer, "app_a");
+        let tight = BufferConfig {
+            max_pending: 1,
+            max_pending_bytes: 4096,
+            ..buffer_at(&buffer)
+        };
+        let a = open(&tight, &deployment("app_b"), None)
+            .map(|_| dir_of(&buffer, &deployment("app_a")))
+            .unwrap();
+        assert_eq!(waiting(&a), ["own-0", "top-1", "top-2"]);
+    }
+
+    /// Where the lines were received to is read from every owner's outbox; one that cannot be
+    /// read is an error, not a position left out.
+    #[test]
+    fn an_owner_whose_outbox_cannot_be_read_stops_the_reading_of_the_spool() {
+        let tmp = tempfile::tempdir().unwrap();
+        let buffer = tmp.path().join("buffer");
+        let a = open(&buffer_at(&buffer), &deployment("app_a"), None).unwrap();
+        receive(&a, &["a-0"], 0);
+        assert!(newest_receipt(&buffer).is_ok());
+        let outbox = a.join("outbox");
+        std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let read = newest_receipt(&buffer);
+        std::fs::set_permissions(&outbox, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(read.is_err(), "{read:?}");
     }
 
     #[test]
@@ -639,8 +711,11 @@ mod tests {
         std::fs::create_dir_all(buffer.join("deployments")).unwrap();
         crash::fail_syncs_of(Some(&buffer.join("deployments")));
         let opened = open(&buffer_at(&buffer), &deployment("app_a"), None);
+        // The directory a failed start left is no more durable at the next.
+        let again = open(&buffer_at(&buffer), &deployment("app_a"), None);
         crash::fail_syncs_of(None);
         assert!(opened.is_err(), "{opened:?}");
+        assert!(again.is_err(), "{again:?}");
     }
 
     #[test]
