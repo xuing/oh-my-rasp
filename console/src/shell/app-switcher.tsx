@@ -47,9 +47,9 @@ export function AppSwitcher({ onNavigate }: { onNavigate?: (() => void) | undefi
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={t.shell.switchApplication}
           className="flex w-full items-center gap-2.5 rounded-lg border bg-surface-2/50 px-2 py-1.5 text-left transition-colors hover:bg-surface-2"
         >
+          <span className="sr-only">{t.shell.switchApplication}</span>
           {current ? <AppMonogram name={current.name} /> : <Boxes className="size-4 text-fg-subtle" />}
           <span className="grid min-w-0 flex-1">
             <span className="truncate text-sm font-medium text-fg">{current?.name ?? t.shell.allApplications}</span>

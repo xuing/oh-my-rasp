@@ -322,7 +322,7 @@ test("a check that fails after the save dialog opened holds its Save, and nothin
   await page.clock.fastForward("01:01");
   const expired = page.getByRole("dialog", { name: t.auth.expiredTitle });
   await expired.getByLabel(t.auth.password).fill(adminCredentials().password);
-  await expired.getByRole("button", { name: t.auth.signIn }).click();
+  await expired.getByRole("button", { name: t.auth.signIn, exact: true }).click();
   await expect(expired).toBeHidden();
   const renewed = await page.evaluate(() => (JSON.parse(localStorage.getItem("ohmyrasp.session") ?? "{}") as { token?: string }).token);
   try {

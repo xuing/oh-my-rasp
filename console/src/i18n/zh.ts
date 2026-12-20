@@ -144,7 +144,6 @@ export const zh: Catalog = {
     passwordTooLong: (bytes) => `最多 ${bytes} 字节（中文字符占用更多字节）。`,
     passwordsDiffer: "两次输入的密码不一致。",
     passwordChanged: "密码已修改，其他会话已退出登录。",
-    signedInAs: (name) => `当前登录：${name}`,
     instancesLink: "查看实例",
   },
   time: {

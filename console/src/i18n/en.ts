@@ -142,7 +142,6 @@ export const en = {
     passwordTooLong: (bytes: number) => `Use at most ${bytes} bytes (fewer for non-Latin characters).`,
     passwordsDiffer: "The passwords do not match.",
     passwordChanged: "Password changed. Your other sessions were signed out.",
-    signedInAs: (name: string) => `Signed in as ${name}`,
     instancesLink: "Open instances",
   },
   time: {

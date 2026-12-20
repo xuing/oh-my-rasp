@@ -14,13 +14,13 @@ test.describe("signed out", () => {
 
     await page.getByLabel(t.auth.email).fill(email);
     await page.getByLabel(t.auth.password).fill(`${password}-wrong`);
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     // The rejection belongs to the password: announced on it, focused, and gone once it is retyped.
     await expect(page.getByLabel(t.auth.password)).toHaveAccessibleDescription(t.errors.invalidCredentials);
     await expect(page.getByLabel(t.auth.password)).toBeFocused();
 
     await page.getByLabel(t.auth.password).fill(password);
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/apps/${seed.application.id}/threats`));
     await expect(page.getByRole("heading", { name: t.nav.threats })).toBeVisible();
   });
@@ -31,10 +31,10 @@ test.describe("signed out", () => {
     await page.goto("/login");
     await page.getByLabel(t.auth.email).fill("someone@example.com");
     const password = page.getByLabel(t.auth.password);
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     await expect(password).toHaveAccessibleDescription(t.auth.passwordRequired);
     await password.fill("x".repeat(73));
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     await expect(password).toHaveAccessibleDescription(t.validation.atMost(72));
     expect(signIns).toEqual([]);
   });
@@ -49,12 +49,12 @@ test.describe("signed in through the form", () => {
     await page.goto(`/apps/${seed.application.id}/settings`);
     await page.getByLabel(t.auth.email).fill(email);
     await page.getByLabel(t.auth.password).fill(password);
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     const description = page.getByLabel(t.applications.descriptionLabel);
     await description.fill(`${seed.tag} unsaved`);
 
     const signOut = async () => {
-      await page.getByRole("button", { name: new RegExp(`^${t.shell.signedInAs("")}`) }).click();
+      await page.getByRole("button", { name: new RegExp(`^${t.shell.account} `) }).click();
       await page.getByRole("menuitem", { name: t.auth.signOut }).click();
     };
     // Staying keeps the edit and the session: nothing has been revoked yet.
@@ -83,7 +83,7 @@ test.describe("a session the server no longer accepts", () => {
     await page.goto(target);
     await page.getByLabel(t.auth.email).fill(email);
     await page.getByLabel(t.auth.password).fill(password);
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     await expect(page.getByRole("heading", { name: t.nav.threats })).toBeVisible();
 
     const token = await page.evaluate(() => (JSON.parse(localStorage.getItem("ohmyrasp.session") ?? "{}") as { token?: string }).token);
@@ -95,7 +95,7 @@ test.describe("a session the server no longer accepts", () => {
     await expect(page.getByRole("heading", { name: t.auth.title })).toBeVisible();
     await page.getByLabel(t.auth.email).fill(email);
     await page.getByLabel(t.auth.password).fill(password);
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(target));
   });
 
@@ -123,7 +123,7 @@ test.describe("two tabs of one browser", () => {
     await page.goto(`/apps/${seed.application.id}/settings`);
     await page.getByLabel(t.auth.email).fill(admin.email);
     await page.getByLabel(t.auth.password).fill(admin.password);
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     const adminToken = await page.evaluate(() => (JSON.parse(localStorage.getItem("ohmyrasp.session") ?? "{}") as { token?: string }).token);
     try {
       const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
@@ -140,9 +140,9 @@ test.describe("two tabs of one browser", () => {
       // The second tab's form was already showing; it signs in as someone else while this tab holds the admin's draft.
       await second.getByLabel(t.auth.email).fill(other.email);
       await second.getByLabel(t.auth.password).fill(other.password);
-      await second.getByRole("button", { name: t.auth.signIn }).click();
+      await second.getByRole("button", { name: t.auth.signIn, exact: true }).click();
 
-      await expect(page.getByRole("button", { name: t.shell.signedInAs(other.name) })).toBeVisible();
+      await expect(page.getByRole("button", { name: `${t.shell.account} ${other.name}` })).toBeVisible();
       await expect(page.getByLabel(t.applications.descriptionLabel)).not.toHaveValue(`${seed.tag} unsaved`);
       await expect(sidebar.getByRole("link", { name: t.nav.users, exact: true })).toHaveCount(0);
       expect(prompts).toEqual([]);

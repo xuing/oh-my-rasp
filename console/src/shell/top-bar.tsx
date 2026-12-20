@@ -45,9 +45,9 @@ export function TopBar({ onOpenNav, onOpenCommand }: { onOpenNav: () => void; on
       <button
         type="button"
         onClick={onOpenCommand}
-        aria-label={t.shell.commandMenu}
         className="ml-auto flex h-8 w-9 items-center gap-2 rounded-md border bg-surface px-2.5 text-sm text-fg-subtle shadow-raise transition-colors hover:text-fg-muted sm:w-64"
       >
+        <span className="sr-only">{t.shell.commandMenu}</span>
         <Search className="size-4 shrink-0" />
         <span className="hidden flex-1 truncate text-left sm:inline">{t.shell.searchPlaceholder}</span>
         <span className="hidden sm:inline">

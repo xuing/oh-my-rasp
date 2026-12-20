@@ -53,9 +53,9 @@ export function UserMenu() {
         <MenuTrigger asChild>
           <button
             type="button"
-            aria-label={t.shell.signedInAs(user.name)}
             className="flex w-full items-center gap-2.5 rounded-md p-1.5 text-left transition-colors outline-none hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-ring/40"
           >
+            <span className="sr-only">{t.shell.account}</span>
             <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-accent-soft text-xs font-semibold text-accent-text">
               {initials(user.name)}
             </span>

@@ -61,7 +61,7 @@ test("switching the language relabels the sidebar, and switching back restores i
   const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
   await expect(sidebar.getByRole("link", { name: t.nav.policies, exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: new RegExp(`^${t.shell.signedInAs("")}`) }).click();
+  await page.getByRole("button", { name: new RegExp(`^${t.shell.account} `) }).click();
   await page.getByRole("menuitem", { name: t.shell.language }).click();
   await page.getByRole("menuitemradio", { name: "简体中文" }).click();
 
@@ -70,7 +70,7 @@ test("switching the language relabels the sidebar, and switching back restores i
   await expect(heading(page, zh.nav.overview)).toBeVisible();
   await expect(sidebar.getByRole("link", { name: t.nav.policies, exact: true })).toHaveCount(0);
 
-  await page.getByRole("button", { name: new RegExp(`^${zh.shell.signedInAs("")}`) }).click();
+  await page.getByRole("button", { name: new RegExp(`^${zh.shell.account} `) }).click();
   await page.getByRole("menuitem", { name: zh.shell.language }).click();
   await page.getByRole("menuitemradio", { name: "English" }).click();
 
@@ -81,7 +81,7 @@ test("switching the language relabels the sidebar, and switching back restores i
 test("switching the theme changes the document's theme class", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/overview`);
   const chooseTheme = async (name: string) => {
-    await page.getByRole("button", { name: new RegExp(`^${t.shell.signedInAs("")}`) }).click();
+    await page.getByRole("button", { name: new RegExp(`^${t.shell.account} `) }).click();
     await page.getByRole("menuitem", { name: t.shell.theme }).click();
     await page.getByRole("menuitemradio", { name, exact: true }).click();
   };
@@ -95,7 +95,7 @@ test("switching the theme changes the document's theme class", async ({ page, se
 
 test("in Japanese, enum labels, times and a failure all read in Japanese", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/threats`);
-  await page.getByRole("button", { name: new RegExp(`^${t.shell.signedInAs("")}`) }).click();
+  await page.getByRole("button", { name: new RegExp(`^${t.shell.account} `) }).click();
   await page.getByRole("menuitem", { name: t.shell.language }).click();
   await page.getByRole("menuitemradio", { name: "日本語" }).click();
 
@@ -152,7 +152,7 @@ test("an application deleted elsewhere while its page is open turns not found in
 test("the command menu is a modal surface: announced as modal, and Escape gives focus back to where it was", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/overview`);
   await expect(heading(page, t.nav.overview)).toBeVisible();
-  const search = page.getByRole("button", { name: t.shell.commandMenu, exact: true });
+  const search = page.getByRole("button", { name: new RegExp(`^${t.shell.commandMenu}`) });
   await search.click();
   const menu = page.getByRole("dialog", { name: t.shell.commandMenu });
   await expect(menu).toHaveAttribute("aria-modal", "true");

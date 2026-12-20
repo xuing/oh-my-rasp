@@ -11,14 +11,14 @@ test.describe("as a person of its own", () => {
     await page.goto("/login");
     await page.getByLabel(t.auth.email).fill(person.email);
     await page.getByLabel(t.auth.password).fill(person.password);
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
 
     const changes: string[] = [];
     page.on("request", (request) => {
       if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/me/password") changes.push(request.url());
     });
     const change = async (current: string, next: string) => {
-      await page.getByRole("button", { name: new RegExp(`^${t.shell.signedInAs("")}`) }).click();
+      await page.getByRole("button", { name: new RegExp(`^${t.shell.account} `) }).click();
       await page.getByRole("menuitem", { name: t.shell.changePassword }).click();
       const dialog = page.getByRole("dialog", { name: t.shell.changePassword });
       await dialog.getByLabel(t.shell.currentPassword).fill(current);

@@ -144,7 +144,6 @@ export const ja: Catalog = {
     passwordTooLong: (bytes) => `${bytes} バイト以内にしてください（日本語の文字はより多くのバイトを使います）。`,
     passwordsDiffer: "パスワードが一致しません。",
     passwordChanged: "パスワードを変更しました。他のセッションはサインアウトされました。",
-    signedInAs: (name) => `${name} としてサインイン中`,
     instancesLink: "インスタンスを開く",
   },
   time: {

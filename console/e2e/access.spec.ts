@@ -16,7 +16,7 @@ test.describe("signed in as a viewer", () => {
     await page.goto("/login");
     await page.getByLabel(t.auth.email).fill(email);
     await page.getByLabel(t.auth.password).fill(password);
-    await page.getByRole("button", { name: t.auth.signIn }).click();
+    await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/apps/${seed.application.id}/overview$`));
 
     const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
