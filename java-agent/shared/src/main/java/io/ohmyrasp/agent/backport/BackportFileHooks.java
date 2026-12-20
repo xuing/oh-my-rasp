@@ -278,12 +278,16 @@ final class BackportFileHooks {
     }
     if (cache != null && entry == null && finding != null && "deployment_artifact".equals(finding.decisionBasis)
         && defaultBackground()) {
-      String member = cache.member(rawPath);
-      if (member != null) {
+      ModuleCache.Origin origin = cache.origin(rawPath);
+      if (origin != null && !origin.readOnlyStartup) {
+        finding = new Finding(finding.algorithm, finding.confidence, ModuleCache.LOCAL_MESSAGE, finding.detailKey,
+            finding.detailValue, finding.decisionBasis, null,
+            new String[] {"member", origin.member, "file_operation", ModuleCache.LOCAL_OPERATION});
+      } else if (origin != null) {
         // A later independent write of the same name needs its own enforcement and report.
         LAST_LOGGED_FILE_WRITE.remove();
         finding = new Finding(finding.algorithm, finding.confidence, ModuleCache.MESSAGE, "path", rawPath,
-            finding.decisionBasis, null, new String[] {"member", member});
+            finding.decisionBasis, null, new String[] {"member", origin.member});
         emitFileFinding(finding, null, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
         return;
       }

@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.contract.ContractFiles;
 import io.ohmyrasp.agent.file.ModuleCache;
@@ -57,6 +58,22 @@ final class EventContractTest {
         ModuleCache.MESSAGE, RequestContext.empty(), Map.of("decision_basis", "deployment_artifact",
             "path", path, "member", member))));
     ContractFiles.assertGolden("events/primary/observation-module-cache.json", only(log));
+  }
+
+  @Test
+  void aTemporaryModuleArchiveKeepsItsBackgroundDetection(@TempDir Path dir) throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    String member = "org/example/extension/html/Report.class";
+    String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
+    OhMyRaspHooks.reportTo(logger(log));
+    HookEmission.emit(java.util.Optional.of(Detection.log("writeFile", "writeFile_script", 90,
+        ModuleCache.LOCAL_MESSAGE, RequestContext.empty(), Map.of("decision_basis", "deployment_artifact",
+            "path", path, "member", member, "file_operation", ModuleCache.LOCAL_OPERATION))));
+    String line = only(log);
+    assertTrue(line.contains("\"kind\":\"detection\""), line);
+    assertTrue(line.contains("\"action\":\"log\""), line);
+    assertTrue(line.contains("\"file_operation\":\"JarFile.getInputStream\""), line);
+    assertTrue(line.contains("\"evidence_scope\":\"background\""), line);
   }
 
   @Test

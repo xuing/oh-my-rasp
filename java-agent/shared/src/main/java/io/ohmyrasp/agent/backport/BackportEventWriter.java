@@ -417,8 +417,15 @@ final class BackportEventWriter {
         && MultipartFilename.HTML_NAME.equals(finding.decisionBasis) && control.usesDefaultRules());
     boolean copy = finding.extra != null && finding.extra.length == 2 && "file_operation".equals(finding.extra[0])
         && "Files.copy".equals(finding.extra[1]) && "path".equals(finding.detailKey);
+    // An unverified local archive still generates a detection. Its operation metadata
+    // describes a background file sink and must not turn it into a request finding.
+    boolean localArchive = ModuleCache.LOCAL_MESSAGE.equals(finding.message)
+        && "path".equals(finding.detailKey) && "deployment_artifact".equals(finding.decisionBasis)
+        && "file_script_write".equals(OutsideRequest.family(finding.algorithm))
+        && finding.extra != null && finding.extra.length == 4 && "member".equals(finding.extra[0])
+        && "file_operation".equals(finding.extra[2]) && ModuleCache.LOCAL_OPERATION.equals(finding.extra[3]);
     boolean background = BackgroundObservation.eligible(control,
-        outsideOrigin || (finding.extra != null && !copy) || DISPATCH.inRequest() || CURRENT_REQUEST.get() != null
+        outsideOrigin || (finding.extra != null && !copy && !localArchive) || DISPATCH.inRequest() || CURRENT_REQUEST.get() != null
             || CARRIED_BODY.get() != null || RequestBodyCapture.active(),
         action, finding.algorithm, finding.decisionBasis, finding.detailValue, argc);
     if (finding.extra != null) resolvedAddress = null; // derived from an operand a body may have supplied

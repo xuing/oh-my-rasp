@@ -87,6 +87,23 @@ final class Java8EventContractTest {
   }
 
   @Test
+  void aTemporaryModuleArchiveKeepsItsBackgroundDetection() throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    String member = "org/example/extension/html/Report.class";
+    String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    Finding finding = new Finding(BackportEventWriter.rule("file_script_write"), 90, ModuleCache.LOCAL_MESSAGE,
+        "path", path, "deployment_artifact", null,
+        new String[] {"member", member, "file_operation", ModuleCache.LOCAL_OPERATION});
+    BackportEventWriter.writeDetection(finding, "FileOutputStream.open", "log", null, -1);
+    String line = only(log, true);
+    assertTrue(line.contains("\"event\":\"ohmyrasp-detection\""), line);
+    assertTrue(line.contains("\"action\":\"log\""), line);
+    assertTrue(line.contains("\"file_operation\":\"JarFile.getInputStream\""), line);
+    assertTrue(line.contains("\"evidence_scope\":\"background\""), line);
+  }
+
+  @Test
   void aPlainHtmlNameIsRecordedSeparately() throws Exception {
     Path log = dir.resolve("events.jsonl");
     System.setProperty("ohmyrasp.java8.log", log.toString());

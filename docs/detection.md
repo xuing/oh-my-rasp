@@ -181,6 +181,11 @@ must be on the original class path and supply loaded code. The observation descr
 open operation. It makes no claim about the bytes eventually written or their execution.
 Deployment directories, links, existing destinations and subsequent copies retain detection.
 
+When the loader reads a temporary JAR beside its package tree, the agent keeps the alert.
+The details include the archive member and `file_operation=JarFile.getInputStream` to explain
+why the file was opened. The temporary copy has no verified startup origin. This metadata
+does not authorize a write or change the configured action.
+
 For other logged findings with no request evidence, the agent can mark specific operations as
 `background` under default rules. These include deployment artifacts, writes under a source
 `webapp` directory, Java compilation, local schema references, loopback JMX registry lookups

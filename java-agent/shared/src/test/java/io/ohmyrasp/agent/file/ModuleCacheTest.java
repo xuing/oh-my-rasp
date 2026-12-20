@@ -58,6 +58,17 @@ final class ModuleCacheTest {
     }
   }
 
+  @Test void aTemporaryArchiveMustBeBesideTheExactPackageTree(@TempDir Path directory) {
+    Path cache = directory.resolve("instance/.lib-cache/reports");
+    String path = cache.resolve(MEMBER).toString();
+    assertTrue(ModuleCache.besideMember(cache.resolve("reports.jar"), path, MEMBER));
+    for (Path archive : new Path[] {directory.resolve("reports.jar"), cache.resolve("other/reports.jar"),
+        cache.resolve("../reports/reports.jar"), cache.resolve("reports.zip")}) {
+      assertFalse(ModuleCache.besideMember(archive, path, MEMBER), archive.toString());
+    }
+    assertFalse(ModuleCache.besideMember(cache.resolve("reports.jar"), path, "html/Report.class"));
+  }
+
   @Test void aCallerProvidedEntryIsNeverQueried(@TempDir Path temp) throws Exception {
     boolean active = HookActivation.active();
     Path archive = temp.resolve("reports.jar");

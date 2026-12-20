@@ -234,12 +234,15 @@ final class FileHooks {
           if (JavacClassOutput.matches(operand)) {
             writeFinding = Optional.empty();
           } else if (cache != null) {
-            String member = cache.member(path);
-            if (member != null) {
+            var origin = cache.origin(path);
+            if (origin != null) {
               var event = writeFinding.get();
+              var details = new LinkedHashMap<>(event.details());
+              details.put("member", origin.member);
+              if (!origin.readOnlyStartup) details.put("file_operation", ModuleCache.LOCAL_OPERATION);
               writeFinding = Optional.of(new Detection(event.timestamp(), event.hook(), event.algorithm(),
-                  event.action(), event.confidence(), ModuleCache.MESSAGE, request,
-                  Map.of("path", path, "member", member, "decision_basis", "deployment_artifact")));
+                  event.action(), event.confidence(), origin.readOnlyStartup ? ModuleCache.MESSAGE : ModuleCache.LOCAL_MESSAGE,
+                  request, Map.copyOf(details)));
             }
           }
         }

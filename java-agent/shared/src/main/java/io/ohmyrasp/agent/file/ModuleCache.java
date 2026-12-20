@@ -20,6 +20,20 @@ import java.util.zip.ZipEntry;
 public final class ModuleCache {
   public static final String BASIS = "module_cache_class";
   public static final String MESSAGE = "Class loader opened a module cache destination";
+  public static final String LOCAL_MESSAGE = "Class loader opened a cache destination from an unverified local archive";
+  public static final String LOCAL_OPERATION = "JarFile.getInputStream";
+
+  /** Both cases identify the operation. Only a read-only startup origin qualifies for observation. */
+  public static final class Origin {
+    public final String member;
+    public final boolean readOnlyStartup;
+
+    private Origin(String member, boolean readOnlyStartup) {
+      this.member = member;
+      this.readOnlyStartup = readOnlyStartup;
+    }
+  }
+
   private static final ThreadLocal<ModuleCache> NEXT = new ThreadLocal<ModuleCache>();
   private static final ThreadLocal<Boolean> INSPECTING = new ThreadLocal<Boolean>();
   private final Object lifetime = HookActivation.lifetime();
@@ -85,7 +99,7 @@ public final class ModuleCache {
   }
 
   /** The same class-loader operation must still be live when the output stream opens. */
-  public String member(String path) {
+  public Origin origin(String path) {
     try {
       if (HookActivation.inactive() || lifetime != HookActivation.lifetime() || stream.get() == null
           || path == null || !path.endsWith(name)) return null;
@@ -103,15 +117,26 @@ public final class ModuleCache {
       if (root.getClass().getClassLoader() != null || !root.isAbsolute() || root.getParent() == null
           || !destination(root, path, name)) return null;
       Path source = Paths.get(jar.getName());
-      return source.isAbsolute() && !source.startsWith(root) && source.getParent().getParent() != null
-          && ScriptFileWrite.nonDeploymentRoot(source.toString())
-          && source.equals(source.toRealPath()) && Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)
-          && !Files.isWritable(source) && !Files.isWritable(source.getParent())
-          && SystemArchiveOrigins.startupDirectory(source.getParent())
-          ? name : null;
+      if (!source.isAbsolute() || source.getParent() == null || source.getParent().getParent() == null
+          || !ScriptFileWrite.nonDeploymentRoot(source.toString())) return null;
+      boolean local = source.startsWith(root);
+      if (local && !besideMember(source, path, name)) return null;
+      if (!source.equals(source.toRealPath()) || !Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) return null;
+      if (local) return new Origin(name, false);
+      if (Files.isWritable(source) || Files.isWritable(source.getParent())
+          || !SystemArchiveOrigins.startupDirectory(source.getParent())) return null;
+      return new Origin(name, true);
     } catch (Throwable unavailable) {
       return null;
     }
+  }
+
+  // A module loader may unpack a temporary copy next to the package tree.
+  // Even a byte-for-byte copy in that directory is not a trusted startup archive.
+  static boolean besideMember(Path archive, String path, String member) {
+    Path parent = archive.getParent();
+    return parent != null && archive.getFileName().toString().endsWith(".jar")
+        && archive.equals(archive.normalize()) && parent.resolve(member).toString().equals(path);
   }
 
   private static int frame(StackTraceElement[] trace, Class<?> caller, Class<?> loader) {
