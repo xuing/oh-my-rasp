@@ -499,6 +499,8 @@ fn expectations() -> Vec<Expect> {
     };
     let at = "2026-01-01T00:00:00Z";
     vec![
+        e("primary/observation-module-cache.json", "observation", "writeFile", "writeFile_script", "observe", 90, Some(1234), at, "low", Observation),
+        e("backport/observation-module-cache.json", "observation", "FileOutputStream.open", "java8_file_script_write", "observe", 90, None, at, "low", Observation),
         e("primary/observation-html.json", "observation", "fileUpload", "fileUpload_multipart_html", "observe", 90, Some(1234), at, "low", Observation),
         e("backport/observation-html.json", "observation", "MultipartUpload.filename", "fileUpload_multipart_html", "observe", 82, None, at, "low", Observation),
         e("primary/detection-background.json", "detection", "writeFile", "writeFile_script", "log", 90, Some(1234), at, "high", Detection),
@@ -546,7 +548,14 @@ fn golden_events() -> Vec<(String, String)> {
             let text = fs::read_to_string(path.join(&name)).unwrap();
             let line = text.strip_suffix('\n').unwrap_or(&text);
             assert!(!line.contains('\n'), "events/{dir}/{name} is one line");
-            found.push((format!("{dir}/{name}"), line.to_string()));
+            // The cache rule accepts only real backport lines. Use Java 8 for
+            // the shared routing/schema suite and exercise all lines below.
+            let example = if dir == "backport" && name == "observation-module-cache.json" {
+                line.replace("javaN_file_script_write", "java8_file_script_write")
+            } else {
+                line.to_owned()
+            };
+            found.push((format!("{dir}/{name}"), example));
         }
     }
     found
@@ -597,6 +606,33 @@ fn every_golden_event_line_parses_to_what_the_daemon_reads() {
             serde_json::from_str::<Value>(line).unwrap(),
             "{name} raw line kept verbatim"
         );
+    }
+}
+
+#[test]
+fn module_cache_audit_on_each_backport_line() {
+    let path = contracts().join("events/backport/observation-module-cache.json");
+    let template = fs::read_to_string(path).unwrap();
+    assert!(
+        AgentEvent::parse_line(7, RECEIVED_AT.into(), &template)
+            .unwrap()
+            .is_detection()
+    );
+    for line in ["java8", "java11", "java17"] {
+        let algorithm = format!("{line}_file_script_write");
+        let text = template.replace("javaN_file_script_write", &algorithm);
+        let event = AgentEvent::parse_line(7, RECEIVED_AT.into(), &text).unwrap();
+        assert_eq!(event.class(), EventClass::Observation);
+        let item = event.to_cloud_batch_item(&identity(), "cache").unwrap();
+        assert_eq!(item.algorithm, algorithm);
+        assert_eq!(item.event_type, "hook");
+        assert_eq!(item.severity, "low");
+        for field in ["path", "member", "decision_basis"] {
+            assert_eq!(
+                item.attributes[&format!("detail.{field}")],
+                event.raw["details"][field]
+            );
+        }
     }
 }
 

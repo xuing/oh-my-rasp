@@ -101,9 +101,12 @@ public final class HostFileMutationDetector {
                   "path", normalized,
                   "persistence", abbreviate(configPersistence.orElseThrow()))));
     }
-    // Outside a request every line decides with the script-write rule of the backports.
-    String protectedBasis = request.active() ? null : ScriptFileWrite.protectedWriteBasis(path);
-    if (request.active() ? SCRIPT_FILE.matcher(normalized).matches() : protectedBasis != null) {
+    // Use the same deployment-artifact destinations as the backports in both contexts.
+    // Keep the primary request script rule independent, including its original evidence shape.
+    boolean active = request.active();
+    String protectedBasis = !active || ScriptFileWrite.isDeploymentArtifactExtension(normalized)
+        ? ScriptFileWrite.protectedWriteBasis(path) : null;
+    if (protectedBasis != null || (active && SCRIPT_FILE.matcher(normalized).matches())) {
       return Optional.of(
           Detection.log(
               "writeFile",

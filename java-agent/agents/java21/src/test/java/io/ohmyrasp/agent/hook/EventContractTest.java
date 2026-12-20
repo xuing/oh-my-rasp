@@ -3,7 +3,10 @@ package io.ohmyrasp.agent.hook;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.ohmyrasp.agent.contract.ContractFiles;
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.model.Detection;
+import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.net.URL;
@@ -42,6 +45,18 @@ final class EventContractTest {
     assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeFileWrite(SCRIPT));
 
     ContractFiles.assertGolden("events/primary/detection-block-request.json", only(log));
+  }
+
+  @Test
+  void aVerifiedModuleCacheWriteIsAudited(@TempDir Path dir) throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    OhMyRaspHooks.reportTo(logger(log));
+    String member = "org/example/extension/html/Report.class";
+    String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
+    HookEmission.emit(java.util.Optional.of(Detection.log("writeFile", "writeFile_script", 90,
+        ModuleCache.MESSAGE, RequestContext.empty(), Map.of("decision_basis", "deployment_artifact",
+            "path", path, "member", member))));
+    ContractFiles.assertGolden("events/primary/observation-module-cache.json", only(log));
   }
 
   @Test

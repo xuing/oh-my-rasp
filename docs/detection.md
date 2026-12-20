@@ -165,6 +165,14 @@ javac must confirm the output root, binary name and file object. A manual copy t
 path still raises a finding. The agent also recognizes local schema catalog references when
 the resolver's base and the parser's document and destination prove the same classpath sibling.
 
+A module can contain a Java package named `html`. Outside a request under default rules,
+the agent records a hook observation when a system-loaded class loader and its helper open
+the corresponding class in a new private cache location under the JVM's startup temporary
+directory. The source archive and its directory must be read-only to the process. The directory
+must be on the original class path and supply loaded code. The observation describes the
+open operation. It makes no claim about the bytes eventually written or their execution.
+Deployment directories, links, existing destinations and subsequent copies retain detection.
+
 For other logged findings with no request evidence, the agent can mark specific operations as
 `background` under default rules. These include deployment artifacts, writes under a source
 `webapp` directory, Java compilation, local schema references, loopback JMX registry lookups

@@ -74,6 +74,10 @@ public final class ContainerDeployment {
     }
   }
 
+  static Class<?>[] callerClasses() {
+    return FRAMES == null ? null : FRAMES.classes();
+  }
+
   /** On entry to {@code ExpandWar.expand(host, war, pathname)}; {@code owner} is the instrumented class. */
   public static void enterWarExpand(Class<?> owner, Object host, String pathname) {
     if (HookActivation.inactive()) return;

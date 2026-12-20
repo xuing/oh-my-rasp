@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.file.EscapingPath;
 import io.ohmyrasp.agent.file.GeneratedScriptRules;
 import io.ohmyrasp.agent.file.HostReadPath;
 import io.ohmyrasp.agent.file.JavacClassOutput;
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
 import io.ohmyrasp.agent.file.HostDirectory;
 import io.ohmyrasp.agent.rules.RuleIds;
@@ -243,6 +244,7 @@ final class BackportFileHooks {
 
   static void beforeFileWrite(Object path) {
     if (inactive()) return;
+    ModuleCache cache = ModuleCache.take();
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O: before any application state
     if (RaspRuntime.detectionOff()) return;
     if (!ARCHIVE_ENTRY.hostDestination(path)) return;
@@ -259,6 +261,18 @@ final class BackportFileHooks {
     if (entry == null && finding != null && "deployment_artifact".equals(finding.decisionBasis)
         && defaultBackground() && JavacClassOutput.matches(path)) {
       finding = null;
+    }
+    if (cache != null && entry == null && finding != null && "deployment_artifact".equals(finding.decisionBasis)
+        && defaultBackground()) {
+      String member = cache.member(rawPath);
+      if (member != null) {
+        // A later independent write of the same name needs its own enforcement and report.
+        LAST_LOGGED_FILE_WRITE.remove();
+        finding = new Finding(finding.algorithm, finding.confidence, ModuleCache.MESSAGE, "path", rawPath,
+            finding.decisionBasis, null, new String[] {"member", member});
+        emitFileFinding(finding, null, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
+        return;
+      }
     }
     emitFileFinding(finding, LAST_LOGGED_FILE_WRITE, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
     if (finding == null) {
@@ -394,6 +408,7 @@ final class BackportFileHooks {
 
   static void afterArchiveEntryName(String name) {
     if (inactive()) return;
+    if (ModuleCache.inspecting()) return;
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O: before any bookkeeping of application state
     ARCHIVE_ENTRY.observe(name);
   }

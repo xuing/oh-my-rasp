@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.hookmiss.HookExpectations;
 import io.ohmyrasp.agent.hookmiss.HookMissSink;
 import io.ohmyrasp.agent.hookmiss.HookMissWatch;
@@ -71,6 +72,18 @@ final class Java8EventContractTest {
     }
 
     Java8ContractFiles.assertGolden("events/backport/detection-block-request.json", only(log, true));
+  }
+
+  @Test
+  void aVerifiedModuleCacheWriteIsAudited() throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    String member = "org/example/extension/html/Report.class";
+    String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
+    Finding finding = new Finding(BackportEventWriter.rule("file_script_write"), 90, ModuleCache.MESSAGE,
+        "path", path, "deployment_artifact", null, new String[] {"member", member});
+    BackportEventWriter.writeDetection(finding, "FileOutputStream.open", "log", null, -1);
+    Java8ContractFiles.assertGolden("events/backport/observation-module-cache.json", only(log, true));
   }
 
   @Test

@@ -239,6 +239,7 @@ public final class ServletDispatchScope<R, C> {
   }
 
   private void enter(Object servletRequest, boolean genericService, Object requestOwner) {
+    io.ohmyrasp.agent.file.ModuleCache.take();
     Saved<R, C> parent = active.get();
     Saved<R, C> next =
         parent == null
@@ -269,6 +270,7 @@ public final class ServletDispatchScope<R, C> {
   }
 
   public void exit() {
+    io.ohmyrasp.agent.file.ModuleCache.take();
     Saved<R, C> saved = active.get();
     if (saved == null || saved.parent == null) {
       active.remove();

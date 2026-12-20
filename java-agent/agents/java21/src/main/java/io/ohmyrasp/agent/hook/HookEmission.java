@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.decision.BackgroundObservation;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.http.MultipartFilename;
 import io.ohmyrasp.agent.http.RequestBody;
@@ -323,6 +324,13 @@ final class HookEmission {
           && adjudicated == null && control.usesDefaultRules()) {
         recorded = new Detection(event.timestamp(), event.hook(), event.algorithm(), "observe", event.confidence(),
             "HTML document name submitted", event.request(), event.details());
+      } else if ("writeFile_script".equals(event.algorithm()) && "log".equals(finalAction)
+          && ModuleCache.MESSAGE.equals(event.message()) && "deployment_artifact".equals(event.details().get("decision_basis"))
+          && event.details().containsKey("member") && !forceLogOnly && !policyEvaluation.controlled()
+          && !runtime.policy().loaded() && adjudicated == null && control.usesDefaultRules() && outsideRequest(event.request())) {
+        recorded = new Detection(event.timestamp(), event.hook(), event.algorithm(), "observe", event.confidence(),
+            event.message(), event.request(), Map.of("decision_basis", ModuleCache.BASIS,
+                "path", event.details().get("path"), "member", event.details().get("member")));
       }
       List<Object> admission = null;
       if ("request".equals(recorded.hook()) && RequestHooks.dispatch().inspectingRequest()) {

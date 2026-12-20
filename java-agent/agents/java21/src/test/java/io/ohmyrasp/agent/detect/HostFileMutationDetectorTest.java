@@ -33,6 +33,18 @@ final class HostFileMutationDetectorTest {
   }
 
   @Test
+  void keepsTheDeploymentDecisionInsideARequest() {
+    for (String extension : List.of("class", "jar", "war")) {
+      String file = "report." + extension;
+      var finding = HostFileMutationDetector.detectFileWrite("/srv/webapps/" + file, request()).orElseThrow();
+      assertEquals("deployment_artifact", finding.details().get("decision_basis"));
+      assertTrue(HostFileMutationDetector.detectFileWrite("/var/reports/" + file, request()).isEmpty());
+    }
+    assertTrue(HostFileMutationDetector.detectFileWrite(
+        "/srv/webapps/reports/WEB-INF/classes/org/example/Report.class", request()).isEmpty());
+  }
+
+  @Test
   void detectsScriptFileWrite() {
     var result = HostFileMutationDetector.detectFileWrite("/usr/local/tomcat/webapps/ROOT/shell.jsp", request());
 

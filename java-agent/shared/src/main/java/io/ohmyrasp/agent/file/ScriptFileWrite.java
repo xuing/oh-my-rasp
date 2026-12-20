@@ -74,7 +74,7 @@ public final class ScriptFileWrite {
     return "webroot_script";
   }
 
-  private static boolean isDeploymentArtifactExtension(String normalized) {
+  public static boolean isDeploymentArtifactExtension(String normalized) {
     String lower = normalized.toLowerCase(Locale.ROOT);
     return lower.endsWith(".war") || lower.endsWith(".jar") || lower.endsWith(".class");
   }
@@ -88,6 +88,10 @@ public final class ScriptFileWrite {
   static boolean buildRoot(String root) {
     return (root.endsWith("/target/classes") || root.endsWith("/target/test-classes"))
         && !WEBROOT_PATH.matcher(root).find() && !root.toLowerCase(Locale.ROOT).contains("/web-inf/");
+  }
+
+  static boolean nonDeploymentRoot(String root) {
+    return !WEBROOT_PATH.matcher(root).find() && !root.toLowerCase(Locale.ROOT).contains("/web-inf/");
   }
 
   private static boolean hasOnlySingularWebappSegment(String normalized) {

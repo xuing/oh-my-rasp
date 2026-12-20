@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.file.HostDirectory;
 import io.ohmyrasp.agent.file.HostFileSystem;
 import io.ohmyrasp.agent.file.HostReadPath;
 import io.ohmyrasp.agent.file.JavacClassOutput;
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.file.UnixDeleteVisitor;
 import io.ohmyrasp.agent.file.WindowsDataStream;
 import io.ohmyrasp.agent.http.ArchiveUploadPolicy;
@@ -206,6 +207,7 @@ final class FileHooks {
   }
 
   private static void beforeFileWrite(String path, List<String> stackClassNames, Object operand) {
+    ModuleCache cache = ModuleCache.take();
     if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
     if (HookEmission.detectionDisabled()) {
       return;
@@ -224,8 +226,18 @@ final class FileHooks {
         if (archiveEntry == null && writeFinding.isPresent()
             && "writeFile_script".equals(writeFinding.get().algorithm())
             && "deployment_artifact".equals(writeFinding.get().details().get("decision_basis"))
-            && HookEmission.defaultBackground(request) && JavacClassOutput.matches(operand)) {
-          writeFinding = Optional.empty();
+            && HookEmission.defaultBackground(request)) {
+          if (JavacClassOutput.matches(operand)) {
+            writeFinding = Optional.empty();
+          } else if (cache != null) {
+            String member = cache.member(path);
+            if (member != null) {
+              var event = writeFinding.get();
+              writeFinding = Optional.of(new Detection(event.timestamp(), event.hook(), event.algorithm(),
+                  event.action(), event.confidence(), ModuleCache.MESSAGE, request,
+                  Map.of("path", path, "member", member, "decision_basis", "deployment_artifact")));
+            }
+          }
         }
         HookEmission.emitTimed(writeFinding, ORD_WRITEFILE_SCRIPT, started);
         if (writeFinding.isEmpty() && SemanticHooks.isActive()) {

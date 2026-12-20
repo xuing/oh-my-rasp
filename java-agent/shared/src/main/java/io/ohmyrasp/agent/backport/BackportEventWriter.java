@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.decision.BackgroundObservation;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.http.ServletContracts;
@@ -408,8 +409,12 @@ final class BackportEventWriter {
     // matches the operand to the inputs as the application built it and replaces the detail with an allow-list;
     // BodyEvidence removes the credentials from the one name and value it shows, before it cuts them.
     finding = withoutUrlCredentials(publicFinding(finding, outsideOrigin));
-    boolean observation = "log".equals(action) && "fileUpload_multipart_html".equals(finding.algorithm)
-        && MultipartFilename.HTML_NAME.equals(finding.decisionBasis) && control.usesDefaultRules();
+    boolean module = "log".equals(action) && "deployment_artifact".equals(finding.decisionBasis)
+        && "file_script_write".equals(OutsideRequest.family(finding.algorithm)) && defaultBackground()
+        && finding.extra != null && finding.extra.length == 2 && "member".equals(finding.extra[0])
+        && "path".equals(finding.detailKey) && ModuleCache.MESSAGE.equals(finding.message);
+    boolean observation = module || ("log".equals(action) && "fileUpload_multipart_html".equals(finding.algorithm)
+        && MultipartFilename.HTML_NAME.equals(finding.decisionBasis) && control.usesDefaultRules());
     boolean background = BackgroundObservation.eligible(control,
         outsideOrigin || finding.extra != null || DISPATCH.inRequest() || CURRENT_REQUEST.get() != null
             || CARRIED_BODY.get() != null || RequestBodyCapture.active(),
@@ -449,7 +454,7 @@ final class BackportEventWriter {
             + (finding.policyDigest != null && DISPATCH.deliveredPart(MultipartFilename.receiver())
                 ? ",\"multipart_source\":\"active_request_lookup\"" : "")
             + (finding.policyDigest == null ? "" : ",\"archive_policy_sha256\":\"" + finding.policyDigest + "\"")
-            + (finding.decisionBasis == null ? "" : ",\"decision_basis\":\"" + json(finding.decisionBasis) + "\"")
+            + (finding.decisionBasis == null ? "" : ",\"decision_basis\":\"" + json(module ? ModuleCache.BASIS : finding.decisionBasis) + "\"")
             + "}"
             + "}";
     RaspRuntime.writeEvent(logPath, event);

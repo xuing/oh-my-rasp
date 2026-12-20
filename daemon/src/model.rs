@@ -40,7 +40,7 @@
 //! shape of a detection and a diagnostic marker is treated as a detection
 //! whatever else it says: a diagnostic is only a line the agent wrote as one, with no detection
 //! members, and a conflicting record is never allowed to take a detection out of the attack log and
-//! the upload. Only the two explicit HTML filename audit shapes become hook observations.
+//! the upload. Only explicit filename and module-cache audit shapes become hook observations.
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -51,7 +51,7 @@ use serde_json::{Map, Value, json};
 pub enum EventClass {
     /// A security detection: the attack log, the detection counters and the upload.
     Detection,
-    /// A filename-only multipart observation, forwarded as a hook and counted separately.
+    /// An explicit audit observation, forwarded as a hook and counted separately.
     Observation,
     /// A latency sample: the latency panel only.
     Telemetry,
@@ -139,7 +139,7 @@ pub struct AgentEvent {
     /// RFC3339 timestamp of when the daemon ingested the line.
     pub received_at: String,
     /// The line's `kind`; when it has none, the kind inferred from its `event` member and fields:
-    /// Includes `"observation"` only for a verified filename-only audit shape.
+    /// Includes `"observation"` only for a verified audit shape.
     pub kind: String,
     pub timestamp: String,
     pub hook: String,
@@ -550,7 +550,7 @@ impl AgentEvent {
 
     /// Build a `SecurityEventBatchItem` for `POST /api/v1/events/batch`.
     ///
-    /// - Security detections become `type: "attack"`. Filename observations become `type: "hook"`.
+    /// - Security detections become `type: "attack"`. Audit observations become `type: "hook"`.
     /// - Deduplicated `HookMiss` diagnostics become `type: "error"`, `hook: "diagnostic"`,
     ///   `algorithm: "hook_miss"` (never `type: "attack"`).
     /// - All other event classes (`Telemetry`, `Lifecycle`, `Ignored`, and
@@ -871,6 +871,134 @@ fn html_observation(raw: &Value, line: &str) -> bool {
     }
 }
 
+/// Check only the lexical evidence sent by the agent. The daemon may be on a
+/// different filesystem and must not resolve the supplied path or open it.
+fn module_cache_path(path: &str, member: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+
+    // Require at least one module directory between the cache and the member.
+    static CACHE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"/\.(?:[A-Za-z0-9_-]+-)?cache(?:/[A-Za-z0-9_-]+)+$")
+            .expect("valid cache segment")
+    });
+    static CLASS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[A-Za-z_$][A-Za-z0-9_$]*(?:/[A-Za-z_$][A-Za-z0-9_$]*)+\.class$")
+            .expect("valid class entry")
+    });
+    let Some(root) = path
+        .strip_suffix(member)
+        .and_then(|prefix| prefix.strip_suffix('/'))
+    else {
+        return false;
+    };
+    if !root.starts_with('/')
+        || path.encode_utf16().count() > 1024
+        || member.len() > 512
+        || root.contains(['\\', '%', ':'])
+        || root.chars().any(char::is_control)
+        || !CACHE.is_match(root)
+        || !CLASS.is_match(member)
+        || !member.contains("/html/")
+    {
+        return false;
+    }
+    // Exactly one html segment, already required inside the package. A
+    // deployment segment anywhere else (including before the cache) conflicts.
+    let mut html = false;
+    let Some(stem) = path[1..].strip_suffix(".class") else {
+        return false;
+    };
+    for part in stem.split('/') {
+        match part.to_ascii_lowercase().as_str() {
+            "html" if !html => html = true,
+            "" | "." | ".." | "webapp" | "webapps" | "webroot" | "root" | "www" | "wwwroot"
+            | "htdocs" | "html" | "public" | "static" | "upload" | "uploads" | "web-inf" => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    html
+}
+
+/// A separate typed decode rejects duplicate fields even when the last value
+/// would look eligible in the parsed map. Preserve the existing HTML contract.
+fn module_cache_observation(raw: &Value, line: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Audit {
+        kind: Option<String>,
+        event: Option<String>,
+        hook: String,
+        algorithm: String,
+        action: String,
+        confidence: i64,
+        details: Details,
+        request: Option<Request>,
+        #[serde(rename = "message")]
+        _message: Option<String>,
+        #[serde(rename = "timestamp")]
+        _timestamp: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "latency_us")]
+        _latency_us: Option<u64>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Details {
+        decision_basis: String,
+        path: String,
+        member: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        method: String,
+        uri: String,
+        query: String,
+        parameters: Map<String, Value>,
+        headers: Map<String, Value>,
+    }
+
+    let Ok(audit) = serde_json::from_str::<Audit>(line) else {
+        return false;
+    };
+    if audit.action != "observe"
+        || audit.confidence != 90
+        || audit.details.decision_basis != "module_cache_class"
+        || !module_cache_path(&audit.details.path, &audit.details.member)
+    {
+        return false;
+    }
+    match (audit.kind.as_deref(), audit.event.as_deref()) {
+        (Some("observation"), None) => {
+            raw.get("event").is_none()
+                && audit.hook == "writeFile"
+                && audit.algorithm == "writeFile_script"
+                && raw["request"].is_object()
+                && audit.request.is_some_and(|r| {
+                    r.method.is_empty()
+                        && r.uri.is_empty()
+                        && r.query.is_empty()
+                        && r.parameters.is_empty()
+                        && r.headers.is_empty()
+                })
+        }
+        (None, Some("ohmyrasp-observation")) => {
+            raw.get("kind").is_none()
+                && raw.get("request").is_none()
+                && audit.hook == "FileOutputStream.open"
+                && matches!(
+                    audit.algorithm.as_str(),
+                    "java8_file_script_write"
+                        | "java11_file_script_write"
+                        | "java17_file_script_write"
+                )
+        }
+        _ => false,
+    }
+}
+
 /// The `kind` as written, or inferred when the line has none. A `kind` that is present and not a
 /// string is a writer saying something the daemon cannot read: it is never inferred from the other
 /// members, which would let a malformed line pass as a detection. A `"kind":"diagnostic"` on a
@@ -878,12 +1006,12 @@ fn html_observation(raw: &Value, line: &str) -> bool {
 /// diagnostics carry no `algorithm` or `action`.
 fn kind_field(raw: &Value, line: &str) -> String {
     if observation_marker(raw) {
-        return if html_observation(raw, line) {
-            "observation"
-        } else {
-            "detection"
-        }
-        .into();
+        let valid = match raw["details"]["decision_basis"].as_str() {
+            Some("html_filename_only") => html_observation(raw, line),
+            Some("module_cache_class") => module_cache_observation(raw, line),
+            _ => false,
+        };
+        return if valid { "observation" } else { "detection" }.into();
     }
     match raw.get("kind") {
         Some(Value::String(kind)) if kind == "diagnostic" && detection_shaped(raw) => {
@@ -1025,6 +1153,142 @@ mod tests {
             assert!(event.is_detection());
             assert!(parse(&event.wal_payload().to_string()).is_detection());
         }
+    }
+
+    fn cache_event() -> Value {
+        json!({
+            "kind":"observation", "hook":"writeFile", "algorithm":"writeFile_script",
+            "action":"observe", "confidence":90,
+            "request":{"method":"","uri":"","query":"","headers":{},"parameters":{}},
+            "details":{"decision_basis":"module_cache_class",
+                "path":"/tmp/module-check/.example-lib-cache/reports/org/example/html/AdminList.class",
+                "member":"org/example/html/AdminList.class"}
+        })
+    }
+
+    fn assert_attack(line: &str) {
+        let event = parse(line);
+        assert!(event.is_detection(), "{line}");
+        assert!(parse(&event.wal_payload().to_string()).is_detection());
+    }
+
+    #[test]
+    fn module_cache_requires_an_exact_background_writer_and_empty_request() {
+        let primary = cache_event();
+        let backport = json!({
+            "event":"ohmyrasp-observation", "action":"observe", "confidence":90,
+            "hook":"FileOutputStream.open", "algorithm":"java11_file_script_write",
+            "details":primary["details"]
+        });
+        for valid in [&primary, &backport] {
+            let event = parse(&valid.to_string());
+            assert_eq!(event.class(), EventClass::Observation);
+            assert_eq!(event.wal_payload(), *valid);
+            for (key, value) in [
+                ("action", json!("block")),
+                ("confidence", json!(91)),
+                ("event", json!("ohmyrasp-detection")),
+                ("kind", json!("detection")),
+                ("hook", json!("other")),
+                ("request", json!(null)),
+                ("algorithm", json!("javaN_file_script_write")),
+                ("evidence_scope", json!("background")),
+            ] {
+                let mut invalid = valid.clone();
+                invalid[key] = value;
+                assert_attack(&invalid.to_string());
+            }
+            for (key, value) in [
+                ("decision_basis", "deployment_artifact"),
+                ("requestControlled", "true"),
+                ("member", "org/example/html/adminlist.class"),
+            ] {
+                let mut invalid = valid.clone();
+                invalid["details"][key] = json!(value);
+                assert_attack(&invalid.to_string());
+            }
+        }
+        for (source, key) in [(&primary, "uri"), (&backport, "method")] {
+            let mut invalid = source.clone();
+            invalid["request"][key] = json!("present");
+            assert_attack(&invalid.to_string());
+        }
+        let mut missing = primary.clone();
+        missing.as_object_mut().unwrap().remove("request");
+        assert_attack(&missing.to_string());
+        for field in ["path", "member", "method", "request", "action"] {
+            let key = format!(r#""{field}":"#);
+            let extra = format!(r#""{field}":"conflict",{key}"#);
+            assert_attack(&primary.to_string().replacen(&key, &extra, 1));
+        }
+    }
+
+    #[test]
+    fn module_cache_requires_complete_bounded_paths() {
+        let member = format!(
+            "org/html/{}.class",
+            "A".repeat(512 - "org/html/.class".len())
+        );
+        let base = "/tmp/.cache/";
+        let prefix = format!(
+            "{base}{}/",
+            "a".repeat(1024 - base.len() - member.len() - 1)
+        );
+        assert!(module_cache_path(&format!("{prefix}{member}"), &member));
+        assert!(!module_cache_path(&format!("/x{prefix}{member}"), &member));
+        let long = format!("a{member}");
+        assert!(!module_cache_path(&format!("{base}reports/{long}"), &long));
+    }
+
+    #[test]
+    fn module_cache_rejects_ambiguous_paths_and_deployment_segments() {
+        let valid =
+            |root: &str, member: &str| module_cache_path(&format!("{root}/{member}"), member);
+        let member = "org/example/html/Part$1.class";
+        let root = "/tmp/.cache/reports";
+        assert!(valid(root, member));
+        assert!(valid("/opt/.lib_A2-cache/reports", member));
+        for bad in [
+            "relative/.cache/reports",
+            "//tmp/.cache/reports",
+            "/tmp/.cache",
+            "/tmp/.cache/",
+            "/tmp/.cache/./abc",
+            "/tmp/.cache/../abc",
+            "/tmp/.cache/a%20b",
+            "/tmp/.cache/a:b",
+            "/tmp/.cache/a\\b",
+            "/tmp/.cache/a\nb",
+            "/tmp/.-cache/reports",
+            "/tmp/.a.b-cache/reports",
+        ] {
+            assert!(!valid(bad, member), "{bad}");
+        }
+        for seg in [
+            "webapp", "WebApps", "WEBROOT", "ROOT", "www", "wwwroot", "htdocs", "html", "public",
+            "static", "upload", "uploads", "WEB-INF",
+        ] {
+            assert!(!valid(&format!("/tmp/{seg}/.cache/reports"), member));
+            assert!(!valid(root, &format!("org/{seg}/html/X.class")));
+        }
+        for bad in [
+            "html/A.class",
+            "org/html.class",
+            "org/html/.class",
+            "org/html/9A.class",
+            "org/html/html.class",
+            "org/html/ROOT.class",
+            "org//html/A.class",
+            "/org/html/A.class",
+            "org/html/X.Y.class",
+            "org/é/html/A.class",
+            "org/html/A.CLASS",
+            "org/htmL/X.class",
+            "org/a-b/html/A.class",
+        ] {
+            assert!(!valid(root, bad), "{bad}");
+        }
+        assert!(!module_cache_path(&format!("{root}{member}"), member));
     }
 
     fn background_event(algorithm: &str, basis: Option<&str>) -> Value {

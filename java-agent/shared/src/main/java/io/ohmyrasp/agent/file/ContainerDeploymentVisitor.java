@@ -17,6 +17,7 @@ public final class ContainerDeploymentVisitor {
   public static final String EXPAND_WAR = "org/apache/catalina/startup/ExpandWar";
   public static final String COMPILER = "org/apache/jasper/compiler/Compiler";
   private static final String JAVAC_FILE = "com/sun/tools/javac/file/PathFileObject";
+  private static final String JAR_FILE = "java/util/jar/JarFile";
   private static final String MANAGER = "Lcom/sun/tools/javac/file/BaseFileManager;";
   private static final String EXPAND = "(Lorg/apache/catalina/Host;Ljava/net/URL;Ljava/lang/String;)Ljava/lang/String;";
   private static final String COMPILE = "(ZZ)V";
@@ -25,7 +26,7 @@ public final class ContainerDeploymentVisitor {
   private ContainerDeploymentVisitor() {}
 
   public static boolean matches(String owner) {
-    return EXPAND_WAR.equals(owner) || COMPILER.equals(owner) || JAVAC_FILE.equals(owner);
+    return EXPAND_WAR.equals(owner) || COMPILER.equals(owner) || JAVAC_FILE.equals(owner) || JAR_FILE.equals(owner);
   }
 
   public static MethodVisitor wrap(String owner, MethodVisitor visitor, int access, String name, String descriptor) {
@@ -33,6 +34,21 @@ public final class ContainerDeploymentVisitor {
       return visitor;
     }
     boolean isStatic = (access & Opcodes.ACC_STATIC) != 0;
+    if (JAR_FILE.equals(owner) && !isStatic && "getInputStream".equals(name)
+        && "(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;".equals(descriptor)) {
+      return new MethodVisitor(Opcodes.ASM9, visitor) {
+        @Override public void visitInsn(int op) {
+          if (op == Opcodes.ARETURN) {
+            super.visitInsn(Opcodes.DUP);
+            super.visitVarInsn(Opcodes.ALOAD, 0);
+            super.visitVarInsn(Opcodes.ALOAD, 1);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, Type.getInternalName(ModuleCache.class), "opened",
+                "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", false);
+          }
+          super.visitInsn(op);
+        }
+      };
+    }
     if (JAVAC_FILE.equals(owner) && !isStatic && "openOutputStream".equals(name)
         && "()Ljava/io/OutputStream;".equals(descriptor)) {
       return javacOutput(visitor, access, name, descriptor);
