@@ -2,21 +2,25 @@
 //!
 //! Follows the agent's NDJSON event file by polling an open `File` descriptor,
 //! tracking `(dev, ino, offset)` via `MetadataExt` and reading in bounded
-//! `64 KiB` chunks (capped at `4 MiB` per poll). Line scanning runs in `O(N)`
-//! with a single trailing `drain(..consumed)`.
-//!
-//! Cursor persistence (`<buffer_dir>/spool.cursor.json`, `0600`) is driven by an
-//! explicit [`Tailer::commit_cursor`] hook so the caller commits cursor state
-//! only *after* downstream WAL persistence succeeds. If a batch is not committed
-//! (e.g. WAL append failed), [`Tailer::poll_batch`] re-emits the same pending
-//! batch on the next poll instead of advancing or committing past it.
+//! `64 KiB` chunks (capped at `4 MiB` per poll).
 //!
 //! Where reading stands after a line ([`TailLine::end`]) is recorded with what is kept of the
-//! line, in the same write, by whoever receives it, so the cursor file is a cache of the newest
-//! of those receipts: a start resumes from a receipt newer than the file ([`Tailer::new`]), and a
-//! crash between an append and the cursor commit, or in the middle of an append, never has the
-//! next daemon, whichever deployment it runs for, receive a line again.
+//! line, in the same write, by whoever receives it, and a line is received once that write is
+//! durable. The cursor file (`<buffer_dir>/spool.cursor.json`, `0600`) is a cache of the newest
+//! position: a start resumes from the newer of it and the newest receipt ([`Tailer::new`]), so
+//! neither a crash between an append and the cursor commit, nor a failed cursor write, has a
+//! later daemon, whichever deployment it runs for, receive a line again.
+//!
+//! A position names a line by its content as well as its place: it holds the last bytes of the
+//! line it follows ([`LineAnchor`]), and reading goes on from it only where the file still holds
+//! them. A spool truncated and written again, or a new file on a reused inode, is read from its
+//! start, at a restart or between two polls. Two files with the same bytes up to a position
+//! cannot be told apart.
+//!
+//! A batch that [`Tailer::poll_batch`] returns is returned again until [`Tailer::commit_cursor`]
+//! says it was received, and lines read before a read fails are returned, not dropped.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::io::{self, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -35,14 +39,16 @@ pub const CHUNK_SIZE: usize = 64 * 1024;
 /// Maximum bytes read from the spool in a single poll (`4 MiB`), eliminating
 /// unbounded memory growth when catching up on large backlogs.
 pub const MAX_BYTES_PER_POLL: usize = 4 * 1024 * 1024;
-/// Guard against an unterminated line (`1 MiB`).
+/// A line longer than this (`1 MiB`), its newline included, is skipped, not returned.
 const MAX_LEFTOVER: usize = 1 << 20;
+/// The most bytes of a line a [`LineAnchor`] holds.
+const ANCHOR_BYTES: usize = 4096;
 /// Grace period before unlinking a renamed `.draining` spool so in-flight
 /// `O_APPEND` writes to the old inode finish cleanly.
 const DEFAULT_RECLAIM_GRACE: Duration = Duration::from_millis(500);
 
-/// Persisted cursor identifying the exact byte offset of the last committed
-/// complete line in a specific `(dev, ino)` spool file.
+/// Where reading stands in the spool: after the line that ends at `offset` in the file
+/// `(dev, ino)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpoolCursor {
     pub dev: u64,
@@ -52,6 +58,52 @@ pub struct SpoolCursor {
     /// positions, which the offset cannot, as a spool truncated in place restarts at 0 and an
     /// inode can be reused.
     pub seq: u64,
+    /// The line this position follows; none at the start of a file, and in a position an
+    /// earlier version kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<LineAnchor>,
+}
+
+/// The last bytes of a line, at most [`ANCHOR_BYTES`] of them and its newline included: where
+/// they start in the file, and their FNV-1a hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineAnchor {
+    pub start: u64,
+    pub hash: u64,
+}
+
+impl LineAnchor {
+    /// The anchor of the line that ends at `end` and ends with `line`.
+    fn of(end: u64, line: &[u8]) -> Self {
+        let last = &line[line.len().saturating_sub(ANCHOR_BYTES)..];
+        Self {
+            start: end - last.len() as u64,
+            hash: fnv1a(last),
+        }
+    }
+
+    /// Whether `file` holds this line, ending at `end`.
+    fn held_by(&self, file: &std::fs::File, end: u64) -> io::Result<bool> {
+        use std::os::unix::fs::FileExt;
+        let Some(len) = end
+            .checked_sub(self.start)
+            .filter(|&len| len <= ANCHOR_BYTES as u64)
+        else {
+            return Ok(false);
+        };
+        let mut bytes = vec![0; len as usize];
+        match file.read_exact_at(&mut bytes, self.start) {
+            Ok(()) => Ok(fnv1a(&bytes) == self.hash),
+            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &b| {
+        (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// The cursor file as this or an earlier version wrote it.
@@ -63,6 +115,8 @@ struct StoredCursor {
     /// None in a file written by a version that kept no count, and so no receipts: such a file
     /// is newer than every receipt there is.
     seq: Option<u64>,
+    #[serde(default)]
+    line: Option<LineAnchor>,
 }
 
 impl StoredCursor {
@@ -72,6 +126,7 @@ impl StoredCursor {
             ino: self.ino,
             offset: self.offset,
             seq,
+            line: self.line,
         }
     }
 }
@@ -120,15 +175,178 @@ pub struct PollBatch {
     pub drained_reclaim: Option<DrainedReclaim>,
 }
 
+/// A spool file just opened, before reading starts.
+struct Opened {
+    file: std::fs::File,
+    dev: u64,
+    ino: u64,
+    len: u64,
+}
+
+fn open_spool(path: &Path) -> io::Result<Opened> {
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    let (dev, ino) = dev_ino(&meta);
+    Ok(Opened {
+        file,
+        dev,
+        ino,
+        len: meta.len(),
+    })
+}
+
+impl Opened {
+    /// Whether reading this file can go on from `at`: `at` is in it, and the file still holds
+    /// the line `at` follows.
+    fn holds(&self, at: &SpoolCursor) -> io::Result<bool> {
+        if (at.dev, at.ino) != (self.dev, self.ino) || at.offset > self.len {
+            return Ok(false);
+        }
+        match at.line {
+            Some(line) => line.held_by(&self.file, at.offset),
+            None => Ok(true),
+        }
+    }
+
+    fn read_from(self, offset: u64, anchor: Option<LineAnchor>) -> io::Result<ActiveFile> {
+        let mut file = self.file;
+        std::io::Seek::seek(&mut file, SeekFrom::Start(offset))?;
+        Ok(ActiveFile {
+            probe: file.try_clone()?,
+            file: File::from_std(file),
+            dev: self.dev,
+            ino: self.ino,
+            read_offset: offset,
+            committed_offset: offset,
+            anchor,
+            partial: Vec::new(),
+            oversized: None,
+        })
+    }
+}
+
+/// The spool file being read, and where reading stands in it.
 struct ActiveFile {
     file: File,
+    /// The same open file, to read back the line a position follows without moving `file`.
+    probe: std::fs::File,
     dev: u64,
     ino: u64,
     /// Next byte position in `file` to read.
     read_offset: u64,
-    /// Byte position of the first uncommitted byte (`read_offset - leftover.len()`
-    /// while not dropping an oversized line). Persisted by `commit_cursor()`.
+    /// Where the last whole line read ends: what [`Tailer::commit_cursor`] stores.
     committed_offset: u64,
+    /// That line.
+    anchor: Option<LineAnchor>,
+    /// The bytes read since: a line not ended yet.
+    partial: Vec<u8>,
+    /// While a line longer than [`MAX_LEFTOVER`] is skipped: its length so far, and its last
+    /// bytes. Reading does not stand inside it until it ends, so a restart skips it again.
+    oversized: Option<(u64, Vec<u8>)>,
+}
+
+impl ActiveFile {
+    /// Splits `chunk`, the next bytes read, into the lines it ends.
+    fn consume(&mut self, chunk: &[u8], lines_read: &mut u64, lines: &mut Vec<TailLine>) {
+        self.read_offset += chunk.len() as u64;
+        let mut rest = chunk;
+        while let Some(newline) = rest.iter().position(|&b| b == b'\n') {
+            let (head, tail) = rest.split_at(newline + 1);
+            rest = tail;
+            let start = self.committed_offset;
+            *lines_read += 1;
+            if let Some((len, mut last)) = self.oversized.take() {
+                keep_last(&mut last, head);
+                self.committed_offset = start + len + head.len() as u64;
+                self.anchor = Some(LineAnchor::of(self.committed_offset, &last));
+                continue;
+            }
+            let line: Cow<[u8]> = if self.partial.is_empty() {
+                Cow::Borrowed(head)
+            } else {
+                self.partial.extend_from_slice(head);
+                Cow::Owned(std::mem::take(&mut self.partial))
+            };
+            self.committed_offset = start + line.len() as u64;
+            self.anchor = Some(LineAnchor::of(self.committed_offset, &line));
+            if line.len() > MAX_LEFTOVER {
+                // However it arrived, in one read or many.
+                continue;
+            }
+            let text = &line[..line.len() - 1];
+            let text = text.strip_suffix(b"\r").unwrap_or(text);
+            lines.push(TailLine {
+                dev: self.dev,
+                ino: self.ino,
+                line_offset: start,
+                text: String::from_utf8_lossy(text).into_owned(),
+                end: SpoolCursor {
+                    dev: self.dev,
+                    ino: self.ino,
+                    offset: self.committed_offset,
+                    seq: *lines_read,
+                    line: self.anchor,
+                },
+            });
+        }
+        match &mut self.oversized {
+            Some((len, last)) => {
+                *len += rest.len() as u64;
+                keep_last(last, rest);
+            }
+            None => {
+                self.partial.extend_from_slice(rest);
+                if self.partial.len() > MAX_LEFTOVER {
+                    tracing::warn!(
+                        bytes = self.partial.len(),
+                        "skipping a spool line longer than the daemon reads"
+                    );
+                    let mut last = std::mem::take(&mut self.partial);
+                    let len = last.len() as u64;
+                    keep_last(&mut last, &[]);
+                    self.oversized = Some((len, last));
+                }
+            }
+        }
+    }
+
+    /// Whether the file no longer holds what was read from it: truncated, or truncated and
+    /// written again. Told once there is more to read than was read.
+    fn rewritten(&self) -> io::Result<bool> {
+        let len = self.probe.metadata()?.len();
+        if len < self.read_offset {
+            return Ok(true);
+        }
+        if len == self.read_offset {
+            return Ok(false);
+        }
+        match self.anchor {
+            Some(line) => Ok(!line.held_by(&self.probe, self.committed_offset)?),
+            None => Ok(false),
+        }
+    }
+
+    async fn restart(&mut self) -> io::Result<()> {
+        self.file.seek(SeekFrom::Start(0)).await?;
+        self.read_offset = 0;
+        self.committed_offset = 0;
+        self.anchor = None;
+        self.partial.clear();
+        self.oversized = None;
+        Ok(())
+    }
+
+    fn mid_line(&self) -> bool {
+        !self.partial.is_empty() || self.oversized.is_some()
+    }
+}
+
+/// Appends `more` to `last`, keeping at most the last [`ANCHOR_BYTES`].
+fn keep_last(last: &mut Vec<u8>, more: &[u8]) {
+    last.extend_from_slice(more);
+    if last.len() > ANCHOR_BYTES {
+        last.drain(..last.len() - ANCHOR_BYTES);
+    }
 }
 
 struct DrainingReclaim {
@@ -143,8 +361,7 @@ pub struct Tailer {
     cfg: SpoolConfig,
     cursor_path: Option<PathBuf>,
     active: Option<ActiveFile>,
-    leftover: Vec<u8>,
-    dropping_oversized: bool,
+    /// Where to resume a spool that did not exist at start-up when it appears.
     saved_cursor: Option<SpoolCursor>,
     /// The newest position a receiver recorded, which the cursor file may not hold yet.
     received: Option<SpoolCursor>,
@@ -152,9 +369,8 @@ pub struct Tailer {
     lines_read: u64,
     initialized: bool,
     last_committed: Option<SpoolCursor>,
-    /// Uncommitted batch held until [`Tailer::commit_cursor`] succeeds. If WAL
-    /// append fails, the next `poll_batch()` returns this exact batch again
-    /// rather than advancing or committing past lost lines.
+    /// The batch last returned, returned again until [`Tailer::commit_cursor`] says it was
+    /// received.
     pending_batch: Option<PollBatch>,
     draining: Option<DrainingReclaim>,
     /// Extra renamed files preserved when an external rotator raced with
@@ -176,8 +392,6 @@ impl Tailer {
             cfg,
             cursor_path,
             active: None,
-            leftover: Vec::new(),
-            dropping_oversized: false,
             saved_cursor: None,
             received,
             lines_read: 0,
@@ -204,20 +418,22 @@ impl Tailer {
             ino: a.ino,
             offset: a.committed_offset,
             seq: self.lines_read,
+            line: a.anchor,
         })
     }
 
-    /// Atomically persist the current `(dev, ino, offset)` cursor (`0600`) and
-    /// release any pending uncommitted batch. Call this only *after* all lines
-    /// from the latest [`PollBatch`] have been durably appended to the WAL.
+    /// Releases the batch [`Tailer::poll_batch`] last returned, which its receiver has made
+    /// durable, and stores where reading stands in the cursor file. That file is a cache of the
+    /// receipts: an error writing it is returned for the caller to report, and the batch is
+    /// released all the same, as receiving it again would record its lines twice.
     pub fn commit_cursor(&mut self) -> io::Result<()> {
+        self.pending_batch = None;
         if let Some(cursor) = self.current_cursor()
             && self.last_committed != Some(cursor)
         {
             self.store_cursor(cursor)?;
             self.last_committed = Some(cursor);
         }
-        self.pending_batch = None;
         Ok(())
     }
 
@@ -288,329 +504,251 @@ impl Tailer {
     /// Perform one bounded poll (at most `4 MiB` in `64 KiB` chunks), returning
     /// every complete line discovered. Does not persist the cursor automatically.
     ///
-    /// If the previous batch was not committed via [`Tailer::commit_cursor`],
-    /// returns that exact pending batch again without reading or advancing.
+    /// If the previous batch was not committed via [`Tailer::commit_cursor`], returns that exact
+    /// pending batch again without reading or advancing. A read that fails after lines were read
+    /// returns those lines; the next poll tries again from there.
     pub async fn poll_batch(&mut self) -> io::Result<PollBatch> {
         if let Some(pending) = &self.pending_batch {
             return Ok(pending.clone());
         }
+        let mut batch = PollBatch::default();
+        let polled = self.poll_into(&mut batch).await;
+        if batch.lines.is_empty() && batch.drained_reclaim.is_none() {
+            return polled.map(|()| batch);
+        }
+        if let Err(err) = polled {
+            tracing::warn!(%err, "reading the spool failed; the lines read before are kept");
+        }
+        self.pending_batch = Some(batch.clone());
+        Ok(batch)
+    }
 
+    async fn poll_into(&mut self, batch: &mut PollBatch) -> io::Result<()> {
         if !self.initialized {
             self.init_active().await?;
         }
-
-        let mut lines = Vec::new();
         let mut budget = MAX_BYTES_PER_POLL;
-        let mut drained_reclaim = None;
+        let lines = &mut batch.lines;
 
-        // 1. If a spool reclamation (or startup-recovered `.draining` file) is
-        //    draining, keep reading the old inode until both EOF and deadline.
+        // 1. A `.draining` file (renamed by a reclamation, or left by a crash) is read to its
+        //    end, and past its grace period, before anything else.
         if self.draining.is_some() {
-            let hit_eof = self.read_from_active(&mut budget, &mut lines).await?;
-            let ready = self
-                .draining
-                .as_ref()
-                .is_some_and(|d| hit_eof && Instant::now() >= d.deadline);
-            if ready {
+            let hit_eof = self.read_from_active(&mut budget, lines).await?;
+            if hit_eof
+                && self
+                    .draining
+                    .as_ref()
+                    .is_some_and(|d| Instant::now() >= d.deadline)
+            {
                 let finished = self.draining.take().expect("draining present");
-                drained_reclaim = Some(DrainedReclaim {
+                batch.drained_reclaim = Some(DrainedReclaim {
                     path: finished.path,
                     dev: finished.dev,
                     ino: finished.ino,
                 });
-                self.reset_active();
-                if self.open_next_after_drain().await? && budget > 0 {
-                    let _ = self.read_from_active(&mut budget, &mut lines).await?;
+                self.active = None;
+                if self.open_next_after_drain()? && budget > 0 {
+                    self.read_from_active(&mut budget, lines).await?;
                 }
             }
-            let batch = PollBatch {
-                lines,
-                has_more: budget == 0,
-                drained_reclaim,
-            };
-            self.stash_pending_if_needed(&batch);
-            return Ok(batch);
+            batch.has_more = budget == 0;
+            return Ok(());
         }
 
-        // 2. If no file is open yet (spool did not exist at startup), check if
-        //    it has appeared now.
+        // 2. No file is open yet (the spool did not exist): it may have appeared.
         if self.active.is_none() {
-            if !self.try_open_late().await? {
-                return Ok(PollBatch::default());
+            if self.try_open_late()? {
+                self.read_from_active(&mut budget, lines).await?;
             }
-            let _ = self.read_from_active(&mut budget, &mut lines).await?;
-            let batch = PollBatch {
-                lines,
-                has_more: budget == 0,
-                drained_reclaim: None,
-            };
-            self.stash_pending_if_needed(&batch);
-            return Ok(batch);
+            batch.has_more = budget == 0;
+            return Ok(());
         }
 
-        // 3. Active file is open: check path metadata for rotation or truncation.
+        // 3. A file is open: the path may name another file now, or this one may have been
+        //    truncated or written again.
         let (active_dev, active_ino) = {
             let a = self.active.as_ref().expect("active file");
             (a.dev, a.ino)
         };
-
         match tokio::fs::metadata(&self.cfg.path).await {
-            Ok(path_meta) => {
-                let (path_dev, path_ino) = dev_ino(&path_meta);
-                if (path_dev, path_ino) != (active_dev, active_ino) {
-                    // Rotation detected via (dev, ino) change, even when the new
-                    // file already has len >= old offset. Drain the old open fd
-                    // completely before switching to the next inode at offset 0.
-                    let hit_eof = self.read_from_active(&mut budget, &mut lines).await?;
-                    if hit_eof {
-                        tracing::info!(
-                            path = %self.cfg.path.display(),
-                            old_dev = active_dev,
-                            old_ino = active_ino,
-                            new_dev = path_dev,
-                            new_ino = path_ino,
-                            "spool rotated; drained old inode and switching to new inode at offset 0"
-                        );
-                        self.reset_active();
-                        if self.open_next_after_drain().await? && budget > 0 {
-                            let _ = self.read_from_active(&mut budget, &mut lines).await?;
-                        }
-                    }
-                } else {
-                    // Same inode: check for in-place truncation.
-                    let fd_len = self
-                        .active
-                        .as_ref()
-                        .expect("active")
-                        .file
-                        .metadata()
-                        .await?
-                        .len();
-                    let active_read_offset = self.active.as_ref().expect("active").read_offset;
-                    if fd_len < active_read_offset {
-                        tracing::info!(
-                            path = %self.cfg.path.display(),
-                            old_offset = active_read_offset,
-                            new_len = fd_len,
-                            "spool truncated in place; resetting offset to 0"
-                        );
-                        let active = self.active.as_mut().expect("active");
-                        active.file.seek(SeekFrom::Start(0)).await?;
-                        active.read_offset = 0;
-                        active.committed_offset = 0;
-                        self.leftover.clear();
-                        self.dropping_oversized = false;
-                    }
-
-                    let hit_eof = self.read_from_active(&mut budget, &mut lines).await?;
-
-                    // Opt-in spool reclamation when caught up past max_bytes.
-                    let ready_to_reclaim = self.cfg.rotate
-                        && self.cfg.max_bytes > 0
-                        && hit_eof
-                        && budget > 0
-                        && self.leftover.is_empty()
-                        && !self.dropping_oversized
-                        && self
-                            .active
-                            .as_ref()
-                            .is_some_and(|a| a.read_offset >= self.cfg.max_bytes);
-                    if ready_to_reclaim {
-                        self.begin_reclaim().await;
+            Ok(path_meta) if dev_ino(&path_meta) != (active_dev, active_ino) => {
+                // Rotated: the old file is read to its end before the new one from its start.
+                let hit_eof = self.read_from_active(&mut budget, lines).await?;
+                if hit_eof {
+                    tracing::info!(
+                        path = %self.cfg.path.display(),
+                        old_ino = active_ino,
+                        new_ino = dev_ino(&path_meta).1,
+                        "spool rotated; read the old file to its end and reading the new one from its start"
+                    );
+                    self.active = None;
+                    if self.open_next_after_drain()? && budget > 0 {
+                        self.read_from_active(&mut budget, lines).await?;
                     }
                 }
             }
+            Ok(_) => {
+                let active = self.active.as_mut().expect("active");
+                if active.rewritten()? {
+                    tracing::info!(
+                        path = %self.cfg.path.display(),
+                        old_offset = active.read_offset,
+                        "the spool no longer holds what was read from it (truncated in place); \
+                         reading it from its start"
+                    );
+                    active.restart().await?;
+                }
+                let hit_eof = self.read_from_active(&mut budget, lines).await?;
+                let ready_to_reclaim = self.cfg.rotate
+                    && self.cfg.max_bytes > 0
+                    && hit_eof
+                    && budget > 0
+                    && self
+                        .active
+                        .as_ref()
+                        .is_some_and(|a| !a.mid_line() && a.read_offset >= self.cfg.max_bytes);
+                if ready_to_reclaim {
+                    self.begin_reclaim().await;
+                }
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                // Path was unlinked; keep draining any remaining bytes from the
-                // open fd until a new file appears at cfg.path.
-                let _ = self.read_from_active(&mut budget, &mut lines).await?;
+                // Unlinked: what the open file still holds is read until a new one appears.
+                self.read_from_active(&mut budget, lines).await?;
             }
             Err(err) => return Err(err),
         }
-
-        let batch = PollBatch {
-            lines,
-            has_more: budget == 0,
-            drained_reclaim,
-        };
-        self.stash_pending_if_needed(&batch);
-        Ok(batch)
+        batch.has_more = budget == 0;
+        Ok(())
     }
 
-    fn stash_pending_if_needed(&mut self, batch: &PollBatch) {
-        if !batch.lines.is_empty() || batch.drained_reclaim.is_some() {
-            self.pending_batch = Some(batch.clone());
-        }
-    }
-
-    async fn init_active(&mut self) -> io::Result<()> {
-        self.initialized = true;
+    /// Where reading stands at start-up: the newer of the cursor file and the newest receipt. A
+    /// cursor file an earlier version wrote, without a number, was written after every receipt
+    /// there is, and is numbered after them. What differs from the cursor file is stored before
+    /// any line is read, or nothing is read: a later start must not take the position for one
+    /// older than the receipts this daemon is about to record.
+    fn resume_position(&self) -> io::Result<Option<SpoolCursor>> {
         let stored = self.load_cursor();
         let numbered = stored
             .as_ref()
             .and_then(|stored| stored.seq.map(|seq| stored.numbered(seq)));
-        self.saved_cursor = match &stored {
+        let resumed = match &stored {
             Some(unnumbered @ StoredCursor { seq: None, .. }) => {
                 Some(unnumbered.numbered(self.received.map_or(0, |received| received.seq)))
             }
             _ => SpoolCursor::newer(numbered, self.received),
         };
-        if self.saved_cursor != numbered
-            && let Some(resumed) = self.saved_cursor
+        if resumed != numbered
+            && let Some(resumed) = resumed
         {
             tracing::info!(
                 ?numbered,
                 ?resumed,
                 "resuming the spool where the newest line recorded or the cursor file says"
             );
-            if let Err(err) = self.store_cursor(resumed) {
-                tracing::warn!(%err, "failed to persist spool cursor");
-            }
+            self.store_cursor(resumed)?;
         }
-        self.last_committed = self.saved_cursor;
-        self.lines_read = self.saved_cursor.map_or(0, |cursor| cursor.seq);
+        Ok(resumed)
+    }
 
-        // Recover any leftover `.draining` file left by a prior crash before
-        // opening the live spool, unless the persisted cursor has already
-        // advanced to the live spool's inode.
-        let leftover_drain = draining_path(&self.cfg.path);
-        if let Ok(drain_meta) = tokio::fs::symlink_metadata(&leftover_drain).await
-            && drain_meta.is_file()
-        {
-            let (drain_dev, drain_ino) = dev_ino(&drain_meta);
-            let live_matches_saved = if let Some(saved) = self.saved_cursor {
-                tokio::fs::metadata(&self.cfg.path)
-                    .await
-                    .ok()
-                    .is_some_and(|m| dev_ino(&m) == (saved.dev, saved.ino))
-            } else {
-                false
-            };
-
-            if live_matches_saved {
-                tracing::info!(
-                    path = %leftover_drain.display(),
-                    "removing already-drained leftover spool file on startup"
-                );
-                self.finalize_reclaim(&DrainedReclaim {
-                    path: leftover_drain,
-                    dev: drain_dev,
-                    ino: drain_ino,
-                });
-            } else if let Ok((mut file, dev, ino, len)) = open_spool_file(&leftover_drain).await {
-                let start_offset = if !self.cfg.from_start
-                    && let Some(saved) = self.saved_cursor
-                    && (saved.dev, saved.ino) == (dev, ino)
-                    && len >= saved.offset
-                {
-                    saved.offset
-                } else {
-                    0
-                };
-                if start_offset > 0 {
-                    file.seek(SeekFrom::Start(start_offset)).await?;
-                }
-                tracing::info!(
-                    path = %leftover_drain.display(),
-                    dev,
-                    ino,
-                    offset = start_offset,
-                    "recovering leftover draining spool file on startup"
-                );
-                self.active = Some(ActiveFile {
-                    file,
-                    dev,
-                    ino,
-                    read_offset: start_offset,
-                    committed_offset: start_offset,
-                });
-                self.draining = Some(DrainingReclaim {
-                    path: leftover_drain,
-                    dev,
-                    ino,
-                    deadline: Instant::now(),
-                });
-                self.saved_cursor = None;
-                return Ok(());
-            }
-        }
-
-        match open_spool_file(&self.cfg.path).await {
-            Ok((mut file, dev, ino, len)) => {
-                let start_offset = if self.cfg.from_start {
-                    0
-                } else if let Some(saved) = self.saved_cursor {
-                    if (saved.dev, saved.ino) == (dev, ino) && len >= saved.offset {
-                        saved.offset
-                    } else {
-                        tracing::info!(
-                            path = %self.cfg.path.display(),
-                            saved_dev = saved.dev,
-                            saved_ino = saved.ino,
-                            saved_offset = saved.offset,
-                            current_dev = dev,
-                            current_ino = ino,
-                            current_len = len,
-                            "spool changed since last cursor; starting at offset 0"
-                        );
-                        0
-                    }
-                } else {
-                    len
-                };
-                if start_offset > 0 {
-                    file.seek(SeekFrom::Start(start_offset)).await?;
-                }
-                self.active = Some(ActiveFile {
-                    file,
-                    dev,
-                    ino,
-                    read_offset: start_offset,
-                    committed_offset: start_offset,
-                });
-                self.saved_cursor = None;
+    /// Where to read `opened` from: from `saved` when the file still holds it, from its start
+    /// when it does not (it changed since), and from `unsaved` when nothing was saved.
+    fn start_of(
+        &self,
+        opened: &Opened,
+        saved: Option<SpoolCursor>,
+        unsaved: u64,
+    ) -> io::Result<(u64, Option<LineAnchor>)> {
+        Ok(match saved {
+            _ if self.cfg.from_start => (0, None),
+            Some(saved) if opened.holds(&saved)? => (saved.offset, saved.line),
+            Some(saved) => {
                 tracing::info!(
                     path = %self.cfg.path.display(),
-                    dev,
-                    ino,
-                    offset = start_offset,
+                    saved_ino = saved.ino,
+                    saved_offset = saved.offset,
+                    current_ino = opened.ino,
+                    current_len = opened.len,
+                    "the spool does not hold the line the saved position follows; reading it from \
+                     its start"
+                );
+                (0, None)
+            }
+            None => (unsaved, None),
+        })
+    }
+
+    async fn init_active(&mut self) -> io::Result<()> {
+        let saved = self.resume_position()?;
+        self.last_committed = saved;
+        self.lines_read = saved.map_or(0, |cursor| cursor.seq);
+
+        // A `.draining` file a crash left is read to its end first, unless reading moved on to
+        // another file: it does so only once a drain is read to its end.
+        let leftover_drain = draining_path(&self.cfg.path);
+        match open_spool(&leftover_drain) {
+            Ok(drain) => match saved {
+                Some(saved) if (saved.dev, saved.ino) != (drain.dev, drain.ino) => {
+                    tracing::info!(
+                        path = %leftover_drain.display(),
+                        "removing a leftover spool file read to its end before the restart"
+                    );
+                    self.finalize_reclaim(&DrainedReclaim {
+                        path: leftover_drain,
+                        dev: drain.dev,
+                        ino: drain.ino,
+                    });
+                }
+                _ => {
+                    let (dev, ino) = (drain.dev, drain.ino);
+                    let (offset, anchor) = self.start_of(&drain, saved, 0)?;
+                    tracing::info!(
+                        path = %leftover_drain.display(),
+                        offset,
+                        "recovering leftover draining spool file on startup"
+                    );
+                    self.active = Some(drain.read_from(offset, anchor)?);
+                    self.draining = Some(DrainingReclaim {
+                        path: leftover_drain,
+                        dev,
+                        ino,
+                        deadline: Instant::now() + self.reclaim_grace,
+                    });
+                    self.initialized = true;
+                    return Ok(());
+                }
+            },
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+
+        match open_spool(&self.cfg.path) {
+            Ok(opened) => {
+                let (offset, anchor) = self.start_of(&opened, saved, opened.len)?;
+                tracing::info!(
+                    path = %self.cfg.path.display(),
+                    offset,
                     "tailing agent spool"
                 );
-                Ok(())
+                self.active = Some(opened.read_from(offset, anchor)?);
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 tracing::info!(
                     path = %self.cfg.path.display(),
                     "agent spool not present yet; waiting for creation"
                 );
-                Ok(())
+                self.saved_cursor = saved;
             }
-            Err(err) => Err(err),
+            Err(err) => return Err(err),
         }
+        self.initialized = true;
+        Ok(())
     }
 
-    async fn try_open_late(&mut self) -> io::Result<bool> {
-        match open_spool_file(&self.cfg.path).await {
-            Ok((mut file, dev, ino, len)) => {
-                let start_offset = if !self.cfg.from_start
-                    && let Some(saved) = self.saved_cursor
-                    && (saved.dev, saved.ino) == (dev, ino)
-                    && len >= saved.offset
-                {
-                    saved.offset
-                } else {
-                    0
-                };
-                if start_offset > 0 {
-                    file.seek(SeekFrom::Start(start_offset)).await?;
-                }
-                self.active = Some(ActiveFile {
-                    file,
-                    dev,
-                    ino,
-                    read_offset: start_offset,
-                    committed_offset: start_offset,
-                });
+    fn try_open_late(&mut self) -> io::Result<bool> {
+        match open_spool(&self.cfg.path) {
+            Ok(opened) => {
+                let (offset, anchor) = self.start_of(&opened, self.saved_cursor, 0)?;
+                self.active = Some(opened.read_from(offset, anchor)?);
                 self.saved_cursor = None;
                 Ok(true)
             }
@@ -621,22 +759,17 @@ impl Tailer {
 
     /// After finishing a draining/rotated file, open any queued preserved drain
     /// file first, else open the live `self.cfg.path` at offset 0.
-    async fn open_next_after_drain(&mut self) -> io::Result<bool> {
+    fn open_next_after_drain(&mut self) -> io::Result<bool> {
         while let Some(queued) = self.queued_drains.pop_front() {
-            match open_spool_file(&queued).await {
-                Ok((file, dev, ino, _len)) => {
-                    self.active = Some(ActiveFile {
-                        file,
-                        dev,
-                        ino,
-                        read_offset: 0,
-                        committed_offset: 0,
-                    });
+            match open_spool(&queued) {
+                Ok(opened) => {
+                    let (dev, ino) = (opened.dev, opened.ino);
+                    self.active = Some(opened.read_from(0, None)?);
                     self.draining = Some(DrainingReclaim {
                         path: queued,
                         dev,
                         ino,
-                        deadline: Instant::now(),
+                        deadline: Instant::now() + self.reclaim_grace,
                     });
                     return Ok(true);
                 }
@@ -644,30 +777,14 @@ impl Tailer {
                 Err(err) => return Err(err),
             }
         }
-        self.try_open_at_zero().await
-    }
-
-    async fn try_open_at_zero(&mut self) -> io::Result<bool> {
-        match open_spool_file(&self.cfg.path).await {
-            Ok((file, dev, ino, _len)) => {
-                self.active = Some(ActiveFile {
-                    file,
-                    dev,
-                    ino,
-                    read_offset: 0,
-                    committed_offset: 0,
-                });
+        match open_spool(&self.cfg.path) {
+            Ok(opened) => {
+                self.active = Some(opened.read_from(0, None)?);
                 Ok(true)
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(err) => Err(err),
         }
-    }
-
-    fn reset_active(&mut self) {
-        self.active = None;
-        self.leftover.clear();
-        self.dropping_oversized = false;
     }
 
     async fn begin_reclaim(&mut self) {
@@ -771,21 +888,7 @@ impl Tailer {
                 return Ok(true);
             }
             *budget -= n;
-            active.read_offset += n as u64;
-            let read_before = lines.len();
-            consume_bytes(
-                &self.read_buf[..n],
-                active.dev,
-                active.ino,
-                &mut active.committed_offset,
-                &mut self.leftover,
-                &mut self.dropping_oversized,
-                lines,
-            );
-            for line in &mut lines[read_before..] {
-                self.lines_read += 1;
-                line.end.seq = self.lines_read;
-            }
+            active.consume(&self.read_buf[..n], &mut self.lines_read, lines);
         }
         Ok(false)
     }
@@ -817,13 +920,11 @@ impl Tailer {
     }
 }
 
-/// Drive a [`Tailer`] until `shutdown` flips to `true`, invoking `on_batch` for
-/// each batch of complete lines and committing the cursor (plus unlinking any
-/// drained reclaim file) only when `on_batch` succeeds. If `on_batch` returns
-/// `false`, the cursor is NOT advanced and the failed batch is retried on the
-/// next poll. `on_batch` records each line's [`TailLine::end`] with what it keeps of the line,
-/// and `received` is the newest end so recorded, wherever that is: reading resumes from it when
-/// the cursor file is older.
+/// Drive a [`Tailer`] until `shutdown` flips to `true`, handing each batch of complete lines to
+/// `on_batch`, which records each line's [`TailLine::end`] with what it keeps of the line and
+/// returns whether that is durable. A batch it refuses is handed to it again; one it takes is
+/// received, and the cursor file is updated after it. `received` is the newest end so recorded,
+/// wherever that is: reading resumes from it when the cursor file is older.
 pub async fn run<F>(
     cfg: SpoolConfig,
     cursor_path: Option<PathBuf>,
@@ -843,22 +944,12 @@ pub async fn run<F>(
         let mut has_more = false;
         match tailer.poll_batch().await {
             Ok(batch) => {
-                let ok = if batch.lines.is_empty() {
-                    true
-                } else {
-                    on_batch(&batch.lines)
-                };
-                if ok {
+                if batch.lines.is_empty() || on_batch(&batch.lines) {
                     has_more = batch.has_more;
-                    if let Err(err) = tailer.commit_cursor() {
-                        tracing::warn!(%err, "failed to persist spool cursor");
-                        has_more = false;
-                    } else if let Some(reclaim) = batch.drained_reclaim {
-                        tailer.finalize_reclaim(&reclaim);
-                    }
+                    tailer.received(batch.drained_reclaim.as_ref());
                 }
             }
-            Err(err) => tracing::debug!(%err, "spool poll error (will retry)"),
+            Err(err) => tracing::warn!(%err, "spool poll error (will retry)"),
         }
         if has_more {
             tokio::task::yield_now().await;
@@ -873,92 +964,25 @@ pub async fn run<F>(
     }
     // Best-effort final poll on shutdown so events already written to the spool
     // before SIGTERM are persisted to WAL before Task 2's final flush begins.
-    if let Ok(batch) = tailer.poll_batch().await {
-        let ok = if batch.lines.is_empty() {
-            true
-        } else {
-            on_batch(&batch.lines)
-        };
-        if ok
-            && tailer.commit_cursor().is_ok()
-            && let Some(reclaim) = batch.drained_reclaim
-        {
-            tailer.finalize_reclaim(&reclaim);
-        }
+    if let Ok(batch) = tailer.poll_batch().await
+        && (batch.lines.is_empty() || on_batch(&batch.lines))
+    {
+        tailer.received(batch.drained_reclaim.as_ref());
     }
     tracing::info!("spool tailer stopped");
 }
 
-/// `O(N)` line scanner over raw bytes with a single trailing `drain(..consumed)`.
-/// Preserves UTF-8 multibyte characters split across chunk boundaries and tracks
-/// exact starting byte offsets for each complete line.
-fn consume_bytes(
-    chunk: &[u8],
-    dev: u64,
-    ino: u64,
-    committed_offset: &mut u64,
-    leftover: &mut Vec<u8>,
-    dropping_oversized: &mut bool,
-    lines: &mut Vec<TailLine>,
-) {
-    let mut slice = chunk;
-    if *dropping_oversized {
-        if let Some(nl) = slice.iter().position(|&b| b == b'\n') {
-            *committed_offset += (nl + 1) as u64;
-            slice = &slice[nl + 1..];
-            *dropping_oversized = false;
-        } else {
-            *committed_offset += slice.len() as u64;
-            return;
+impl Tailer {
+    /// The batch last polled is received: commit the cursor, and unlink the file it finished
+    /// draining, which no position can name any more once its lines are received.
+    fn received(&mut self, drained: Option<&DrainedReclaim>) {
+        if let Err(err) = self.commit_cursor() {
+            tracing::warn!(%err, "failed to persist spool cursor");
+        }
+        if let Some(reclaim) = drained {
+            self.finalize_reclaim(reclaim);
         }
     }
-    if slice.is_empty() {
-        return;
-    }
-
-    leftover.extend_from_slice(slice);
-    let mut consumed = 0usize;
-    for (i, &b) in leftover.iter().enumerate() {
-        if b == b'\n' {
-            let raw = &leftover[consumed..i];
-            let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
-            let line_offset = *committed_offset + consumed as u64;
-            lines.push(TailLine {
-                dev,
-                ino,
-                line_offset,
-                text: String::from_utf8_lossy(raw).into_owned(),
-                // Numbered by the tailer.
-                end: SpoolCursor {
-                    dev,
-                    ino,
-                    offset: *committed_offset + i as u64 + 1,
-                    seq: 0,
-                },
-            });
-            consumed = i + 1;
-        }
-    }
-    if consumed > 0 {
-        leftover.drain(..consumed);
-        *committed_offset += consumed as u64;
-    }
-    if leftover.len() > MAX_LEFTOVER {
-        tracing::warn!(
-            bytes = leftover.len(),
-            "dropping oversized partial spool line"
-        );
-        *committed_offset += leftover.len() as u64;
-        leftover.clear();
-        *dropping_oversized = true;
-    }
-}
-
-async fn open_spool_file(path: &Path) -> io::Result<(File, u64, u64, u64)> {
-    let file = File::open(path).await?;
-    let meta = file.metadata().await?;
-    let (dev, ino) = dev_ino(&meta);
-    Ok((file, dev, ino, meta.len()))
 }
 
 fn draining_path(path: &Path) -> PathBuf {
@@ -992,6 +1016,210 @@ mod tests {
             from_start,
             rotate: false,
             max_bytes: crate::config::DEFAULT_SPOOL_MAX_BYTES,
+        }
+    }
+
+    fn texts(batch: &PollBatch) -> Vec<&str> {
+        batch.lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    /// The spool is truncated in place and written again past where reading stood, with other
+    /// lines: they are read from its start, between two polls and across a restart.
+    #[tokio::test]
+    async fn a_spool_truncated_and_written_again_past_the_position_is_read_from_its_start() {
+        for restart in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("events.jsonl");
+            let cursor_path = dir.path().join("spool.cursor.json");
+            std::fs::write(&path, b"{\"n\":1}\n").unwrap();
+            let start = || {
+                Tailer::new(
+                    test_cfg(path.clone(), false),
+                    Some(cursor_path.clone()),
+                    None,
+                )
+            };
+            let mut tailer = start();
+            assert!(tailer.poll_batch().await.unwrap().lines.is_empty());
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(b"{\"n\":2}\n")
+                .unwrap();
+            assert_eq!(texts(&tailer.poll_batch().await.unwrap()), ["{\"n\":2}"]);
+            tailer.commit_cursor().unwrap();
+
+            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_len(0).unwrap();
+            drop(file);
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(b"{\"m\":1}\n{\"m\":2}\n{\"m\":3}\n")
+                .unwrap();
+            if restart {
+                tailer = start();
+            }
+            assert_eq!(
+                texts(&tailer.poll_batch().await.unwrap()),
+                ["{\"m\":1}", "{\"m\":2}", "{\"m\":3}"],
+                "restart: {restart}"
+            );
+        }
+    }
+
+    /// The old file is read to its end and the next cannot be opened: the lines read are
+    /// returned, and the next poll goes on from there.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn lines_read_before_a_failed_open_are_returned() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        std::fs::write(&path, b"").unwrap();
+        let mut tailer = Tailer::new(test_cfg(path.clone(), true), None, None);
+        assert!(tailer.poll_batch().await.unwrap().lines.is_empty());
+        let rotated = dir.path().join("events.jsonl.1");
+        std::fs::rename(&path, &rotated).unwrap();
+        std::fs::write(&rotated, b"{\"old\":1}\n").unwrap_or(());
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&rotated)
+            .unwrap()
+            .write_all(b"{\"old\":2}\n")
+            .unwrap();
+        std::fs::write(&path, b"{\"new\":1}\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let batch = tailer.poll_batch().await.unwrap();
+        assert!(
+            texts(&batch).contains(&"{\"old\":2}"),
+            "{:?}",
+            texts(&batch)
+        );
+        tailer.commit_cursor().unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(texts(&tailer.poll_batch().await.unwrap()), ["{\"new\":1}"]);
+    }
+
+    /// The batch was received but the cursor file cannot be written: the batch is not returned
+    /// again, as receiving it again would record its lines twice.
+    #[tokio::test]
+    async fn a_batch_received_is_not_returned_again_when_the_cursor_cannot_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        std::fs::write(&path, b"{\"n\":1}\n").unwrap();
+        let blocked = dir.path().join("not-a-dir");
+        std::fs::write(&blocked, b"").unwrap();
+        let mut tailer = Tailer::new(
+            test_cfg(path.clone(), true),
+            Some(blocked.join("spool.cursor.json")),
+            None,
+        );
+        assert_eq!(texts(&tailer.poll_batch().await.unwrap()), ["{\"n\":1}"]);
+        assert!(tailer.commit_cursor().is_err());
+        assert!(tailer.poll_batch().await.unwrap().lines.is_empty());
+    }
+
+    /// A cursor file an earlier version wrote is numbered after the newest receipt, and that is
+    /// stored before anything is read: when it cannot be, nothing is.
+    #[tokio::test]
+    async fn nothing_is_read_until_the_position_resumed_from_is_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        std::fs::write(&path, b"{\"n\":1}\n{\"n\":2}\n").unwrap();
+        let (dev, ino) = dev_ino(&std::fs::metadata(&path).unwrap());
+        let state = dir.path().join("state");
+        std::fs::create_dir(&state).unwrap();
+        let cursor_path = state.join("spool.cursor.json");
+        let unnumbered = serde_json::json!({ "dev": dev, "ino": ino, "offset": 8 });
+        std::fs::write(&cursor_path, unnumbered.to_string()).unwrap();
+        let receipt = SpoolCursor {
+            dev,
+            ino,
+            offset: 0,
+            seq: 9,
+            line: None,
+        };
+        let start = || {
+            Tailer::new(
+                test_cfg(path.clone(), false),
+                Some(cursor_path.clone()),
+                Some(receipt),
+            )
+        };
+
+        crate::util::crash::plan(|_, _| crate::util::crash::Fate::Refused);
+        let mut tailer = start();
+        let refused = tailer.poll_batch().await;
+        crate::util::crash::allow_writes(None);
+        assert!(refused.is_err(), "{refused:?}");
+
+        let batch = tailer.poll_batch().await.unwrap();
+        assert_eq!(texts(&batch), ["{\"n\":2}"]);
+        assert_eq!(batch.lines[0].end.seq, 10);
+        let stored: SpoolCursor =
+            serde_json::from_slice(&std::fs::read(&cursor_path).unwrap()).unwrap();
+        assert_eq!(stored.seq, 9);
+    }
+
+    /// A `.draining` file a crash left: read on when reading stood in it, keeping its grace
+    /// period; removed unread when reading had moved on to another file, which it does only
+    /// once a drain is read to its end; and when it cannot be opened, nothing else is read.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_leftover_drain_is_read_on_removed_or_waited_for_by_where_reading_stood() {
+        use std::os::unix::fs::PermissionsExt;
+        for case in ["in it", "moved on", "unreadable"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("events.jsonl");
+            let drain = draining_path(&path);
+            let cursor_path = dir.path().join("spool.cursor.json");
+            std::fs::write(&drain, b"{\"d\":1}\n{\"d\":2}\n").unwrap();
+            let elsewhere = dir.path().join("events.jsonl.2");
+            std::fs::write(&elsewhere, b"").unwrap();
+            std::fs::write(&path, b"{\"live\":1}\n").unwrap();
+            let (dev, ino) = dev_ino(
+                &std::fs::metadata(match case {
+                    "moved on" => &elsewhere,
+                    _ => &drain,
+                })
+                .unwrap(),
+            );
+            let saved = SpoolCursor {
+                dev,
+                ino,
+                offset: if case == "moved on" { 0 } else { 8 },
+                seq: 1,
+                line: None,
+            };
+            std::fs::write(&cursor_path, serde_json::to_vec(&saved).unwrap()).unwrap();
+            if case == "unreadable" {
+                std::fs::set_permissions(&drain, std::fs::Permissions::from_mode(0o000)).unwrap();
+            }
+            let mut tailer = Tailer::new(test_cfg(path.clone(), false), Some(cursor_path), None)
+                .with_reclaim_grace(Duration::from_secs(60));
+            let batch = tailer.poll_batch().await;
+            match case {
+                "in it" => {
+                    let batch = batch.unwrap();
+                    assert_eq!(texts(&batch), ["{\"d\":2}"]);
+                    assert!(batch.drained_reclaim.is_none(), "within its grace period");
+                }
+                "moved on" => {
+                    assert!(!drain.exists());
+                    assert_eq!(texts(&batch.unwrap()), ["{\"live\":1}"]);
+                }
+                _ => {
+                    std::fs::set_permissions(&drain, std::fs::Permissions::from_mode(0o600))
+                        .unwrap();
+                    assert!(batch.is_err(), "{batch:?}");
+                    assert!(drain.exists());
+                    assert_eq!(texts(&tailer.poll_batch().await.unwrap()), ["{\"d\":2}"]);
+                }
+            }
         }
     }
 
@@ -1267,6 +1495,7 @@ mod tests {
             ino,
             offset: 8 * line,
             seq,
+            line: None,
         };
         let cursor_path = dir.path().join("spool.cursor.json");
         let cases = [
@@ -1319,7 +1548,14 @@ mod tests {
             let file: SpoolCursor =
                 serde_json::from_slice(&std::fs::read(&cursor_path).unwrap()).unwrap();
             assert_eq!(file, resumed_from, "{case}: the cursor file");
-            let ends: Vec<SpoolCursor> = batch.lines.iter().map(|line| line.end).collect();
+            let ends: Vec<SpoolCursor> = batch
+                .lines
+                .iter()
+                .map(|line| SpoolCursor {
+                    line: None,
+                    ..line.end
+                })
+                .collect();
             let expected: Vec<SpoolCursor> = (1..=read.len() as u64)
                 .map(|n| SpoolCursor {
                     offset: resumed_from.offset + 8 * n,
@@ -1367,17 +1603,42 @@ mod tests {
         assert_eq!(tailer.current_cursor().unwrap().offset, 8);
     }
 
+    /// A line longer than the daemon reads is skipped whole: reading stands before it until it
+    /// ends, so a restart in the middle skips it again rather than reading its end as a line,
+    /// and after it once it ends.
     #[tokio::test]
-    async fn drops_oversized_partial_line_and_recovers_next_line() {
+    async fn skips_an_oversized_line_whole_across_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.jsonl");
+        let cursor_path = dir.path().join("spool.cursor.json");
         let mut data = vec![b'a'; MAX_LEFTOVER + 16];
         std::fs::write(&path, &data).unwrap();
+        let start = || {
+            Tailer::new(
+                test_cfg(path.clone(), false),
+                Some(cursor_path.clone()),
+                None,
+            )
+        };
 
-        let mut tailer = Tailer::new(test_cfg(path.clone(), true), None, None);
+        // With no position the spool is tailed from its end: start from its beginning.
+        let (dev, ino) = dev_ino(&std::fs::metadata(&path).unwrap());
+        std::fs::write(
+            &cursor_path,
+            serde_json::to_vec(&serde_json::json!({
+                "dev": dev,
+                "ino": ino,
+                "offset": 0,
+                "seq": 0,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut tailer = start();
         let b1 = tailer.poll_batch().await.unwrap();
         assert!(b1.lines.is_empty(), "no complete line emitted");
-        assert_eq!(tailer.current_cursor().unwrap().offset, data.len() as u64);
+        assert_eq!(tailer.current_cursor().unwrap().offset, 0);
+        tailer.commit_cursor().unwrap();
 
         {
             let mut f = std::fs::OpenOptions::new()
@@ -1387,10 +1648,13 @@ mod tests {
             f.write_all(b"tail\n{\"ok\":true}\n").unwrap();
             data.extend_from_slice(b"tail\n");
         }
+        // Restarted mid-line: the oversized line is skipped again, its end included.
+        let mut tailer = start();
         let b2 = tailer.poll_batch().await.unwrap();
-        assert_eq!(b2.lines.len(), 1);
-        assert_eq!(b2.lines[0].text, "{\"ok\":true}");
+        let texts: Vec<&str> = b2.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["{\"ok\":true}"]);
         assert_eq!(b2.lines[0].line_offset, data.len() as u64);
+        assert_eq!(b2.lines[0].end.seq, 2, "the skipped line is counted");
     }
 
     #[tokio::test]
@@ -1516,6 +1780,7 @@ mod tests {
             ino: d_ino,
             offset: 10,
             seq: 1,
+            line: None,
         };
         std::fs::write(&cursor_path, serde_json::to_vec(&saved).unwrap()).unwrap();
 
@@ -1523,7 +1788,8 @@ mod tests {
             test_cfg(path.clone(), false),
             Some(cursor_path.clone()),
             None,
-        );
+        )
+        .with_reclaim_grace(Duration::ZERO);
         let b = tailer.poll_batch().await.unwrap();
         let texts: Vec<&str> = b.lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(

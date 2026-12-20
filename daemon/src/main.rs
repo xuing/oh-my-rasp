@@ -245,7 +245,7 @@ async fn main() -> Result<()> {
     let installed_for_tail = installed.clone();
     let spool_cfg = config.spool.clone();
     let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
-    let received = deployment::newest_receipt(&config.buffer.dir);
+    let received = persisted.received;
     let tail_shutdown = ingest_shutdown_rx.clone();
     let tailer_join = tokio::spawn(async move {
         let diag_tx = diag_tx;
@@ -494,6 +494,9 @@ struct Persisted {
     outbox: Arc<Outbox>,
     /// The events waiting in outboxes this daemon does not upload from.
     held: Vec<deployment::HeldEvents>,
+    /// The newest position in the spool any owner received a line to, read once every outbox is
+    /// recovered and before anything can upload from one.
+    received: Option<tailer::SpoolCursor>,
 }
 
 /// Opens what the daemon keeps for `deployment` (none: it runs standalone) under `buffer`, and
@@ -525,6 +528,7 @@ fn open_persisted(
         dir: dir.clone(),
         ..buffer.clone()
     })?;
+    let received = deployment::newest_receipt(&buffer.dir)?;
     let held = deployment::held_events(&buffer.dir, &dir);
     for held in &held {
         tracing::warn!(
@@ -540,6 +544,7 @@ fn open_persisted(
         installed: Arc::new(installed),
         outbox: Arc::new(outbox),
         held,
+        received,
     })
 }
 
@@ -970,9 +975,16 @@ mod tests {
     /// writes next.
     #[tokio::test]
     async fn lines_received_before_a_crash_are_not_received_again_for_another_deployment() {
-        for (case, kept_by_a, received_by_b) in [
-            ("both recorded", 2, vec!["b-1"]),
-            ("killed while appending", 1, vec!["a-2", "b-1"]),
+        for (case, kept_by_a, torn, received_by_b) in [
+            ("both recorded", 2, false, vec!["b-1"]),
+            ("killed while appending", 1, false, vec!["a-2", "b-1"]),
+            // The second record lacks only its newline: it is not kept, so not received.
+            (
+                "torn one byte before a newline",
+                1,
+                true,
+                vec!["a-2", "b-1"],
+            ),
         ] {
             let tmp = tempfile::tempdir().unwrap();
             let buffer = crate::config::BufferConfig {
@@ -1013,7 +1025,7 @@ mod tests {
                         max_bytes: crate::config::DEFAULT_SPOOL_MAX_BYTES,
                     },
                     Some(buffer.dir.join("spool.cursor.json")),
-                    deployment::newest_receipt(&buffer.dir),
+                    deployment::newest_receipt(&buffer.dir).unwrap(),
                 );
                 (tailer, outbox)
             };
@@ -1058,9 +1070,10 @@ mod tests {
             let wal = std::fs::read(&segment).unwrap();
             let kept: usize = wal
                 .split_inclusive(|&b| b == b'\n')
-                .take(kept_by_a)
+                .take(kept_by_a + usize::from(torn))
                 .map(<[u8]>::len)
-                .sum();
+                .sum::<usize>()
+                - usize::from(torn);
             std::fs::write(&segment, &wal[..kept]).unwrap();
 
             let (mut tailer, outbox_b) = start("app_b");
@@ -1169,6 +1182,7 @@ mod tests {
                 ino: 2,
                 offset: offset + 1,
                 seq: 0,
+                line: None,
             },
         };
 
@@ -1295,6 +1309,7 @@ mod tests {
                 ino: 2,
                 offset: offset + 1,
                 seq: 0,
+                line: None,
             },
         };
         let batch = vec![
@@ -1358,6 +1373,7 @@ mod tests {
                 ino: 2,
                 offset: offset + 1,
                 seq: 0,
+                line: None,
             },
         };
 
