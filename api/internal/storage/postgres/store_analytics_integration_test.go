@@ -168,6 +168,7 @@ func overviewFixture(t *testing.T, store *Store, admin storetest.Actor) (control
 		t.Fatal(err)
 	}
 	from := time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
+	reporting := storetest.AsAgentOf(t, store, app)
 	t.Cleanup(func() {
 		for _, statement := range []string{`DELETE FROM alert_deliveries WHERE application_id = $1`, `DELETE FROM event_ingest_outbox WHERE application_id = $1`} {
 			if _, err := store.db.ExecContext(context.Background(), statement, app.ID); err != nil {
@@ -177,12 +178,12 @@ func overviewFixture(t *testing.T, store *Store, admin storetest.Actor) (control
 	})
 	ingest := func(on *Store, severity, hook, action string) {
 		t.Helper()
-		if _, err := on.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env.ID, Severity: severity, Hook: hook,
+		if _, err := on.IngestEvent(reporting, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env.ID, Severity: severity, Hook: hook,
 			Message: "m", Attributes: map[string]any{"action": action}, OccurredAt: from.Add(time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return control.OverviewQuery{ApplicationID: app.ID, Window: control.AnalyticsWindow{From: from, To: from.Add(2 * time.Hour), Bucket: control.BucketHour}}, ingest
+	return control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: control.AnalyticsWindow{From: from, To: from.Add(2 * time.Hour), Bucket: control.BucketHour}}, ingest
 }
 
 // anotherStore is a store of its own over a pool of its own, as a second server

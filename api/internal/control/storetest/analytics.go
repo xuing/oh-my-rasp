@@ -29,6 +29,7 @@ func OverviewCounts(t *testing.T, store control.Store, admin Actor) {
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
+	reporting := AsAgentOf(t, store, app)
 
 	from := time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
 	window := control.AnalyticsWindow{From: from, To: from.Add(6 * time.Hour), Bucket: control.BucketHour}
@@ -39,7 +40,7 @@ func OverviewCounts(t *testing.T, store control.Store, admin Actor) {
 		if action != "" {
 			attributes["action"] = action
 		}
-		event, err := store.IngestEvent(ctx, control.SecurityEvent{
+		event, err := store.IngestEvent(reporting, control.SecurityEvent{
 			Type: eventType, ApplicationID: app.ID, EnvironmentID: environmentID, Severity: severity,
 			Hook: hook, Algorithm: algorithm, Message: "m", Attributes: attributes, OccurredAt: at,
 		})
@@ -70,7 +71,7 @@ func OverviewCounts(t *testing.T, store control.Store, admin Actor) {
 		t.Fatalf("recycle: %v", err)
 	}
 
-	overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, EnvironmentID: prod.ID, Window: window})
+	overview, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, EnvironmentID: prod.ID, Window: window})
 	if err != nil {
 		t.Fatalf("overview: %v", err)
 	}
@@ -107,7 +108,7 @@ func OverviewCounts(t *testing.T, store control.Store, admin Actor) {
 	}
 
 	// Without the environment filter the staging attack counts too.
-	whole, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, Window: window})
+	whole, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
 	if err != nil {
 		t.Fatalf("overview of the application: %v", err)
 	}
@@ -147,9 +148,10 @@ func OverviewFoldsSpellings(t *testing.T, store control.Store, admin Actor) (app
 	t.Helper()
 	ctx := t.Context()
 	app, prod, window := overviewApplication(t, store, admin, "Spellings")
+	reporting := AsAgentOf(t, store, app)
 	ingest := func(severity, hook, algorithm, action string) {
 		t.Helper()
-		if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+		if _, err := store.IngestEvent(reporting, control.SecurityEvent{
 			Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: severity, Hook: hook,
 			Algorithm: algorithm, Message: "m", Attributes: map[string]any{"action": action}, OccurredAt: window.From.Add(time.Minute),
 		}); err != nil {
@@ -168,7 +170,7 @@ func OverviewFoldsSpellings(t *testing.T, store control.Store, admin Actor) (app
 		ingest(severity, "", "", "")
 	}
 
-	overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, Window: window})
+	overview, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
 	if err != nil {
 		t.Fatalf("overview: %v", err)
 	}
@@ -204,13 +206,14 @@ func OverviewCountsEventsUntilTheyArePurged(t *testing.T, store control.Store, a
 	t.Helper()
 	ctx := t.Context()
 	app, prod, window := overviewApplication(t, store, admin, "Lifecycle")
+	reporting := AsAgentOf(t, store, app)
 	var ids []string
 	for _, event := range []control.SecurityEvent{
 		{Type: "attack", Severity: "high", Hook: "sql", Algorithm: "sql_userinput", Attributes: map[string]any{"action": "block", "latency_us": 640}},
 		{Type: "performance", Severity: "low", AgentID: "agt_lifecycle", Attributes: map[string]any{"cpu_overhead_pct": 2.5}},
 	} {
 		event.ApplicationID, event.EnvironmentID, event.Message, event.OccurredAt = app.ID, prod.ID, "m", window.From.Add(time.Minute)
-		ingested, err := store.IngestEvent(ctx, event)
+		ingested, err := store.IngestEvent(reporting, event)
 		if err != nil {
 			t.Fatalf("ingest %s: %v", event.Type, err)
 		}
@@ -218,7 +221,7 @@ func OverviewCountsEventsUntilTheyArePurged(t *testing.T, store control.Store, a
 	}
 	counted := func(stage string, want int) {
 		t.Helper()
-		overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, Window: window})
+		overview, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
 		if err != nil {
 			t.Fatalf("%s: overview: %v", stage, err)
 		}
@@ -237,7 +240,7 @@ func OverviewCountsEventsUntilTheyArePurged(t *testing.T, store control.Store, a
 		if totals.ByType["attack"] != want || totals.ByType["performance"] != want || totals.BySeverity["high"] != want || totals.BySeverity["low"] != want {
 			t.Errorf("%s: expected the totals to count %d of each event, got %+v", stage, want, totals)
 		}
-		report, err := store.Observability(ctx, control.ObservabilityQuery{ApplicationID: app.ID, From: window.From, To: window.To})
+		report, err := store.Observability(ctx, control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: app.ID, From: window.From, To: window.To})
 		if err != nil {
 			t.Fatalf("%s: observability: %v", stage, err)
 		}
@@ -291,9 +294,10 @@ func overviewApplication(t *testing.T, store control.Store, admin Actor, label s
 func OverviewFoldsActionPadding(t *testing.T, store control.Store, admin Actor) (applicationID string) {
 	t.Helper()
 	app, prod, window := overviewApplication(t, store, admin, "Padding")
+	reporting := AsAgentOf(t, store, app)
 	ingest := func(action string, at time.Time) {
 		t.Helper()
-		if _, err := store.IngestEvent(t.Context(), control.SecurityEvent{
+		if _, err := store.IngestEvent(reporting, control.SecurityEvent{
 			Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: "low", Message: "m",
 			Attributes: map[string]any{"action": action}, OccurredAt: at,
 		}); err != nil {
@@ -313,7 +317,7 @@ func OverviewFoldsActionPadding(t *testing.T, store control.Store, admin Actor) 
 	}
 	ingest("\u00a0BLOCK\u00a0", window.From.Add(-time.Minute))
 
-	overview, err := store.Overview(t.Context(), control.OverviewQuery{ApplicationID: app.ID, Window: window})
+	overview, err := store.Overview(t.Context(), control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
 	if err != nil {
 		t.Fatalf("overview: %v", err)
 	}
@@ -337,10 +341,11 @@ func OverviewFoldsAlgorithmAliases(t *testing.T, store control.Store, admin Acto
 		t.Fatalf("%s is no longer an alias of %s", alias, canonical)
 	}
 	app, prod, window := overviewApplication(t, store, admin, "Aliases")
+	reporting := AsAgentOf(t, store, app)
 	ingest := func(algorithm string, count int) {
 		t.Helper()
 		for range count {
-			if _, err := store.IngestEvent(t.Context(), control.SecurityEvent{
+			if _, err := store.IngestEvent(reporting, control.SecurityEvent{
 				Type: "attack", ApplicationID: app.ID, EnvironmentID: prod.ID, Severity: "low", Algorithm: algorithm, Message: "m", OccurredAt: window.From.Add(time.Minute),
 			}); err != nil {
 				t.Fatalf("ingest %s: %v", algorithm, err)
@@ -353,7 +358,7 @@ func OverviewFoldsAlgorithmAliases(t *testing.T, store control.Store, admin Acto
 	ingest(alias, 2)
 	ingest(canonical, 2)
 
-	overview, err := store.Overview(t.Context(), control.OverviewQuery{ApplicationID: app.ID, Window: window})
+	overview, err := store.Overview(t.Context(), control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
 	if err != nil {
 		t.Fatalf("overview: %v", err)
 	}

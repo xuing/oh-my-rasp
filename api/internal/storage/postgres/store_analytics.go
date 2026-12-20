@@ -73,119 +73,115 @@ func (s *Store) Overview(ctx context.Context, query control.OverviewQuery) (cont
 // returned, so a test can commit an event between two queries and see that no
 // query returns more rows than its class, bucket or rank count.
 func (s *Store) overview(ctx context.Context, query control.OverviewQuery, afterQuery func(name string, rows int)) (control.Overview, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return control.Overview{}, err
-	}
-	defer tx.Rollback()
-
-	window := query.Window
-	tally := control.NewOverviewTally(window)
-	run := func(name, statement string, args argList, scan func(*sql.Rows) error) error {
-		rows, err := tx.QueryContext(ctx, statement, args...)
-		if err != nil {
-			return err
-		}
-		returned := 0
-		for rows.Next() {
-			returned++
-			if err := scan(rows); err != nil {
-				rows.Close()
+	return within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) (control.Overview, error) {
+		window := query.Window
+		tally := control.NewOverviewTally(window)
+		run := func(name, statement string, args argList, scan func(*sql.Rows) error) error {
+			rows, err := tx.QueryContext(ctx, statement, args...)
+			if err != nil {
 				return err
 			}
-		}
-		if err := closeRows(rows); err != nil {
-			return err
-		}
-		if afterQuery != nil {
-			afterQuery(name, returned)
-		}
-		return nil
-	}
-	// Attacks of the window and of the one before, per bucket and action class.
-	var args argList
-	step := args.add(int64(window.Bucket.Width() / time.Second))
-	where := args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.Previous().From), "occurred_at < "+args.add(window.To))
-	err = run("trend", fmt.Sprintf(`
-		SELECT to_timestamp((floor(extract(epoch FROM occurred_at) / %[1]s::bigint) * %[1]s::bigint)::double precision), %[2]s, COUNT(*)
-		FROM event_ingest_outbox e%[3]s
-		GROUP BY 1, 2`, step, eventActionSQL, where), args, func(rows *sql.Rows) error {
-		var bucket time.Time
-		var class string
-		var count int
-		if err := rows.Scan(&bucket, &class, &count); err != nil {
-			return err
-		}
-		tally.AddAttack(bucket.UTC(), class, count)
-		return nil
-	})
-	if err != nil {
-		return control.Overview{}, err
-	}
-
-	// The rest describe the attacks of the window itself.
-	inWindow := func(args *argList) string {
-		return args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
-	}
-	scanNamed := func(add func(string, int)) func(*sql.Rows) error {
-		return func(rows *sql.Rows) error {
-			var name string
-			var count int
-			if err := rows.Scan(&name, &count); err != nil {
+			returned := 0
+			for rows.Next() {
+				returned++
+				if err := scan(rows); err != nil {
+					rows.Close()
+					return err
+				}
+			}
+			if err := closeRows(rows); err != nil {
 				return err
 			}
-			add(name, count)
+			if afterQuery != nil {
+				afterQuery(name, returned)
+			}
 			return nil
 		}
-	}
-
-	args = nil
-	err = run("severity", `SELECT severity, COUNT(*) FROM event_ingest_outbox`+inWindow(&args)+` GROUP BY 1`, args, scanNamed(tally.AddSeverity))
-	if err != nil {
-		return control.Overview{}, err
-	}
-
-	// Rankings group first and cut afterwards; ties break by bytes, as in Go.
-	args = nil
-	err = run("hooks", fmt.Sprintf(`
-		SELECT name, count FROM (
-			SELECT name, COUNT(*) AS count
-			FROM (SELECT %s AS name FROM event_ingest_outbox%s) a
-			WHERE name <> ''
-			GROUP BY name
-		) ranked
-		ORDER BY count DESC, name COLLATE "C" ASC LIMIT %d`, asciiLowerTrimSQL("hook"), inWindow(&args), control.OverviewTopCount), args, scanNamed(tally.AddHook))
-	if err != nil {
-		return control.Overview{}, err
-	}
-	args = nil
-	join := args.joinSpellings(control.AlgorithmSpellings())
-	err = run("algorithms", fmt.Sprintf(`
-		SELECT name, count FROM (
-			SELECT COALESCE(m.class, a.name) AS name, COUNT(*) AS count
-			FROM (SELECT %s AS name FROM event_ingest_outbox%s) a %s
-			WHERE a.name <> ''
-			GROUP BY 1
-		) ranked
-		ORDER BY count DESC, name COLLATE "C" ASC LIMIT %d`, asciiLowerTrimSQL("algorithm"), inWindow(&args), join, control.OverviewTopCount), args, scanNamed(tally.AddAlgorithm))
-	if err != nil {
-		return control.Overview{}, err
-	}
-
-	args = nil
-	where = args.where(query, "type = 'error'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
-	err = run("errors", `SELECT COUNT(*) FROM event_ingest_outbox`+where, args, func(rows *sql.Rows) error {
-		var count int
-		if err := rows.Scan(&count); err != nil {
-			return err
+		// Attacks of the window and of the one before, per bucket and action class.
+		var args argList
+		step := args.add(int64(window.Bucket.Width() / time.Second))
+		where := args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.Previous().From), "occurred_at < "+args.add(window.To))
+		err := run("trend", fmt.Sprintf(`
+			SELECT to_timestamp((floor(extract(epoch FROM occurred_at) / %[1]s::bigint) * %[1]s::bigint)::double precision), %[2]s, COUNT(*)
+			FROM event_ingest_outbox e%[3]s
+			GROUP BY 1, 2`, step, eventActionSQL, where), args, func(rows *sql.Rows) error {
+			var bucket time.Time
+			var class string
+			var count int
+			if err := rows.Scan(&bucket, &class, &count); err != nil {
+				return err
+			}
+			tally.AddAttack(bucket.UTC(), class, count)
+			return nil
+		})
+		if err != nil {
+			return control.Overview{}, err
 		}
-		tally.AddErrors(count)
-		return nil
+
+		// The rest describe the attacks of the window itself.
+		inWindow := func(args *argList) string {
+			return args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
+		}
+		scanNamed := func(add func(string, int)) func(*sql.Rows) error {
+			return func(rows *sql.Rows) error {
+				var name string
+				var count int
+				if err := rows.Scan(&name, &count); err != nil {
+					return err
+				}
+				add(name, count)
+				return nil
+			}
+		}
+
+		args = nil
+		err = run("severity", `SELECT severity, COUNT(*) FROM event_ingest_outbox`+inWindow(&args)+` GROUP BY 1`, args, scanNamed(tally.AddSeverity))
+		if err != nil {
+			return control.Overview{}, err
+		}
+
+		// Rankings group first and cut afterwards; ties break by bytes, as in Go.
+		args = nil
+		err = run("hooks", fmt.Sprintf(`
+			SELECT name, count FROM (
+				SELECT name, COUNT(*) AS count
+				FROM (SELECT %s AS name FROM event_ingest_outbox%s) a
+				WHERE name <> ''
+				GROUP BY name
+			) ranked
+			ORDER BY count DESC, name COLLATE "C" ASC LIMIT %d`, asciiLowerTrimSQL("hook"), inWindow(&args), control.OverviewTopCount), args, scanNamed(tally.AddHook))
+		if err != nil {
+			return control.Overview{}, err
+		}
+		args = nil
+		join := args.joinSpellings(control.AlgorithmSpellings())
+		err = run("algorithms", fmt.Sprintf(`
+			SELECT name, count FROM (
+				SELECT COALESCE(m.class, a.name) AS name, COUNT(*) AS count
+				FROM (SELECT %s AS name FROM event_ingest_outbox%s) a %s
+				WHERE a.name <> ''
+				GROUP BY 1
+			) ranked
+			ORDER BY count DESC, name COLLATE "C" ASC LIMIT %d`, asciiLowerTrimSQL("algorithm"), inWindow(&args), join, control.OverviewTopCount), args, scanNamed(tally.AddAlgorithm))
+		if err != nil {
+			return control.Overview{}, err
+		}
+
+		args = nil
+		where = args.where(query, "type = 'error'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
+		err = run("errors", `SELECT COUNT(*) FROM event_ingest_outbox`+where, args, func(rows *sql.Rows) error {
+			var count int
+			if err := rows.Scan(&count); err != nil {
+				return err
+			}
+			tally.AddErrors(count)
+			return nil
+		})
+		if err != nil {
+			return control.Overview{}, err
+		}
+		return tally.Overview(), nil
 	})
-	if err != nil {
-		return control.Overview{}, err
-	}
-	return tally.Overview(), nil
 }
 
 func closeRows(rows interface {
@@ -200,22 +196,24 @@ func closeRows(rows interface {
 }
 
 // EventTotals counts the caller's applications and every event that is not
-// purged, by type and by severity.
+// purged, by type and by severity, in one snapshot.
 func (s *Store) EventTotals(ctx context.Context, scope tenancy.Scope) (control.EventTotals, error) {
-	totals := control.EventTotals{ByType: map[string]int{}, BySeverity: map[string]int{}}
-	appFilters, appArgs := scope.PostgreSQL("id", []string{"organization_id = $1", "deleted_at IS NULL"}, []any{s.organizationID})
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM applications WHERE `+strings.Join(appFilters, " AND "), appArgs...).Scan(&totals.ApplicationCount); err != nil {
-		return control.EventTotals{}, err
-	}
+	appFilters, appArgs := scope.PostgreSQL("id", []string{"deleted_at IS NULL"}, nil)
 	filters, args := scope.PostgreSQL("application_id", []string{"purged_at IS NULL"}, nil)
 	where := " WHERE " + strings.Join(filters, " AND ")
-	if err := scanCounts(ctx, s.db, `SELECT type, COUNT(*) FROM event_ingest_outbox`+where+` GROUP BY type`, totals.ByType, args...); err != nil {
-		return control.EventTotals{}, err
-	}
-	if err := scanCounts(ctx, s.db, `SELECT severity, COUNT(*) FROM event_ingest_outbox`+where+` GROUP BY severity`, totals.BySeverity, args...); err != nil {
-		return control.EventTotals{}, err
-	}
-	return totals, nil
+	return within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) (control.EventTotals, error) {
+		totals := control.EventTotals{ByType: map[string]int{}, BySeverity: map[string]int{}}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM applications WHERE `+strings.Join(appFilters, " AND "), appArgs...).Scan(&totals.ApplicationCount); err != nil {
+			return control.EventTotals{}, err
+		}
+		if err := scanCounts(ctx, tx, `SELECT type, COUNT(*) FROM event_ingest_outbox`+where+` GROUP BY type`, totals.ByType, args...); err != nil {
+			return control.EventTotals{}, err
+		}
+		if err := scanCounts(ctx, tx, `SELECT severity, COUNT(*) FROM event_ingest_outbox`+where+` GROUP BY severity`, totals.BySeverity, args...); err != nil {
+			return control.EventTotals{}, err
+		}
+		return totals, nil
+	})
 }
 
 // Observability reads runtime cost from analytics storage. Without it, or when
@@ -254,13 +252,13 @@ func (s *Store) namePolicies(ctx context.Context, scope tenancy.Scope, items []c
 	if len(ids) == 0 {
 		return nil
 	}
-	statement := `SELECT id, name FROM policies WHERE organization_id = $1 AND id = ANY($2::text[])`
-	args := []any{s.organizationID, ids}
+	statement := `SELECT id, name FROM policies WHERE id = ANY($1::text[])`
+	args := []any{ids}
 	if !scope.IsAll() {
-		statement += ` AND (application_id IS NULL OR application_id = ANY($3::text[]))`
+		statement += ` AND (application_id IS NULL OR application_id = ANY($2::text[]))`
 		args = append(args, scope.IDs())
 	}
-	rows, err := s.db.QueryContext(ctx, statement, args...)
+	rows, err := s.one().QueryContext(ctx, statement, args...)
 	if err != nil {
 		return err
 	}
