@@ -975,9 +975,16 @@ mod tests {
     /// writes next.
     #[tokio::test]
     async fn lines_received_before_a_crash_are_not_received_again_for_another_deployment() {
-        for (case, kept_by_a, received_by_b) in [
-            ("both recorded", 2, vec!["b-1"]),
-            ("killed while appending", 1, vec!["a-2", "b-1"]),
+        for (case, kept_by_a, torn, received_by_b) in [
+            ("both recorded", 2, false, vec!["b-1"]),
+            ("killed while appending", 1, false, vec!["a-2", "b-1"]),
+            // The second record lacks only its newline: it is not kept, so not received.
+            (
+                "torn one byte before a newline",
+                1,
+                true,
+                vec!["a-2", "b-1"],
+            ),
         ] {
             let tmp = tempfile::tempdir().unwrap();
             let buffer = crate::config::BufferConfig {
@@ -1063,9 +1070,10 @@ mod tests {
             let wal = std::fs::read(&segment).unwrap();
             let kept: usize = wal
                 .split_inclusive(|&b| b == b'\n')
-                .take(kept_by_a)
+                .take(kept_by_a + usize::from(torn))
                 .map(<[u8]>::len)
-                .sum();
+                .sum::<usize>()
+                - usize::from(torn);
             std::fs::write(&segment, &wal[..kept]).unwrap();
 
             let (mut tailer, outbox_b) = start("app_b");
@@ -1174,6 +1182,7 @@ mod tests {
                 ino: 2,
                 offset: offset + 1,
                 seq: 0,
+                line: None,
             },
         };
 
@@ -1300,6 +1309,7 @@ mod tests {
                 ino: 2,
                 offset: offset + 1,
                 seq: 0,
+                line: None,
             },
         };
         let batch = vec![
@@ -1363,6 +1373,7 @@ mod tests {
                 ino: 2,
                 offset: offset + 1,
                 seq: 0,
+                line: None,
             },
         };
 

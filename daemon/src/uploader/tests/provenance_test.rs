@@ -356,6 +356,7 @@ fn receive(outbox: &crate::outbox::Outbox, installed: &InstalledPolicy, offset: 
             ino: 2,
             offset: offset + 1,
             seq: 0,
+            line: None,
         },
     };
     assert!(crate::ingest_tail_lines(

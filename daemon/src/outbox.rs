@@ -1255,6 +1255,7 @@ mod tests {
             ino: 2,
             offset: 300,
             seq: 7,
+            line: None,
         };
         let outbox = Outbox::open_with_options(dir.path(), opts).unwrap();
         let received = WalRecord {
@@ -1288,6 +1289,7 @@ mod tests {
                 ino: 2,
                 offset: 100 * receipt,
                 seq: receipt,
+                line: None,
             }),
             ..wal_record(seq)
         }
