@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 var analyticsNow = time.Date(2026, 3, 10, 10, 30, 0, 0, time.UTC)
@@ -27,15 +28,16 @@ func analyticsClient(t *testing.T, store control.Store) *testClient {
 }
 
 func newAnalyticsClient(t *testing.T) *testClient {
-	return analyticsClient(t, testMemoryStore(func() time.Time { return analyticsNow }))
+	return analyticsClient(t, testStore(t, func() time.Time { return analyticsNow }))
 }
 
-func ingestEvent(t *testing.T, store control.Store, event control.SecurityEvent) string {
+// ingestEvent stores the event as an agent of its application reports it.
+func (c *testClient) ingestEvent(t *testing.T, event control.SecurityEvent) string {
 	t.Helper()
 	if event.Message == "" {
 		event.Message = "m"
 	}
-	stored, err := store.IngestEvent(t.Context(), event)
+	stored, err := c.store.IngestEvent(c.agentOf(t, event.ApplicationID), event)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +70,7 @@ func asList(t *testing.T, value any) []any {
 func TestOverviewAnalyticsDefaultsToTheLastDayByHour(t *testing.T) {
 	client := newAnalyticsClient(t)
 	token := client.login(t)
-	ingestEvent(t, client.store, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "sql", Severity: "high", OccurredAt: analyticsNow.Add(-time.Hour), Attributes: map[string]any{"action": "block"}})
+	client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "sql", Severity: "high", OccurredAt: analyticsNow.Add(-time.Hour), Attributes: map[string]any{"action": "block"}})
 
 	overview := client.get(t, "/api/v1/analytics/overview", token)
 	window := asMap(t, overview["window"])
@@ -113,7 +115,7 @@ func TestOverviewAnalyticsComparesThePeriodWithThePreviousOne(t *testing.T) {
 		if action != "" {
 			attributes["action"] = action
 		}
-		ingestEvent(t, store, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "sql", Algorithm: "sql_userinput", Severity: severity, OccurredAt: at(when), Attributes: attributes})
+		client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "sql", Algorithm: "sql_userinput", Severity: severity, OccurredAt: at(when), Attributes: attributes})
 	}
 	attack("2026-03-09T00:00:00Z", "critical", "block") // first instant of the window
 	attack("2026-03-09T12:00:00Z", "weird", "log")
@@ -122,8 +124,8 @@ func TestOverviewAnalyticsComparesThePeriodWithThePreviousOne(t *testing.T) {
 	attack("2026-03-08T23:59:59Z", "high", "log")       // last second before
 	attack("2026-03-08T00:00:00Z", "high", "block")     // first instant before
 	attack("2026-03-07T23:59:59Z", "high", "block")     // too old
-	binned := ingestEvent(t, store, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "command", Severity: "medium", OccurredAt: at("2026-03-09T14:00:00Z"), Attributes: map[string]any{"action": "block"}})
-	if _, err := store.DeleteEvents(t.Context(), testAdminID, []string{binned}); err != nil {
+	binned := client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", Hook: "command", Severity: "medium", OccurredAt: at("2026-03-09T14:00:00Z"), Attributes: map[string]any{"action": "block"}})
+	if _, err := store.DeleteEvents(client.adminActor(t).In(t.Context()), []string{binned}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -189,12 +191,12 @@ func TestOverviewAnalyticsFiltersByEnvironment(t *testing.T) {
 	client := newAnalyticsClient(t)
 	token := client.login(t)
 	app, otherEnv := client.createApplication(t, "Two environments")
-	staging, err := client.store.CreateEnvironment(t.Context(), testAdminID, app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	staging, err := client.store.CreateEnvironment(client.adminActor(t).In(t.Context()), app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, env := range []string{otherEnv, otherEnv, staging.ID} {
-		ingestEvent(t, client.store, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env, Hook: "sql", Severity: "high", OccurredAt: analyticsNow.Add(-time.Minute)})
+		client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env, Hook: "sql", Severity: "high", OccurredAt: analyticsNow.Add(-time.Minute)})
 	}
 	for env, want := range map[string]float64{"": 3, otherEnv: 2, staging.ID: 1} {
 		query := "/api/v1/analytics/overview?application_id=" + app.ID
@@ -213,20 +215,20 @@ func TestOverviewAnalyticsCountsTheFleetThatIsNotIgnored(t *testing.T) {
 	token := client.login(t)
 	ctx := t.Context()
 	register := func(host, version string) control.Agent {
-		agent, err := client.store.RegisterAgent(ctx, "app_default", "dev-app-secret", control.Agent{EnvironmentID: "env_default", Hostname: host, Runtime: "java", Version: version})
+		agent, err := storetest.RegisterAgent(ctx, client.store, "app_default", "dev-app-secret", control.Agent{EnvironmentID: "env_default", Hostname: host, Runtime: "java", Version: version})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return agent
 	}
 	// Versions are outdated only against a minimum an administrator set.
-	if _, err := client.store.UpdateSystemSettings(ctx, testAdminID, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new("1.0.0")}}); err != nil {
+	if _, err := storetest.EditSystemSettings(client.adminActor(t).In(ctx), client.store, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new("1.0.0")}}); err != nil {
 		t.Fatal(err)
 	}
 	register("current", "1.4.0")
 	register("old", "0.9.0")
 	ignored := register("ignored", "0.1.0")
-	if _, err := client.store.UpdateAgent(ctx, testAdminID, ignored.ID, control.AgentPatch{Ignored: new(true)}); err != nil {
+	if _, err := storetest.EditAgent(client.adminActor(t).In(ctx), client.store, ignored.ID, control.AgentPatch{Ignored: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	fleet := asMap(t, client.get(t, "/api/v1/analytics/overview?application_id=app_default", token)["fleet"])
@@ -238,7 +240,7 @@ func TestOverviewAnalyticsCountsTheFleetThatIsNotIgnored(t *testing.T) {
 func TestAnalyticsOfAppScopedUsersCoverOnlyTheirApplications(t *testing.T) {
 	f := newScopeFixture(t)
 	ingest := func(appID, envID string, severity string) {
-		ingestEvent(t, f.client.store, control.SecurityEvent{Type: "attack", ApplicationID: appID, EnvironmentID: envID, Hook: "sql", Severity: severity, OccurredAt: time.Now().Add(-time.Minute), Attributes: map[string]any{"latency_us": 10}})
+		f.client.ingestEvent(t, control.SecurityEvent{Type: "attack", ApplicationID: appID, EnvironmentID: envID, Hook: "sql", Severity: severity, OccurredAt: time.Now().Add(-time.Minute)})
 	}
 	ingest("app_default", "env_default", "high")
 	ingest(f.app, f.env, "critical")
@@ -253,12 +255,16 @@ func TestAnalyticsOfAppScopedUsersCoverOnlyTheirApplications(t *testing.T) {
 	if hooks := asList(t, scoped["attacks_by_hook"]); len(hooks) != 1 || asMap(t, hooks[0])["count"] != 1.0 {
 		t.Fatalf("scoped hooks: %v", hooks)
 	}
-	if latency := asList(t, asMap(t, f.client.get(t, "/api/v1/analytics/observability", f.token)["detection_latency"])["items"]); len(latency) != 1 || asMap(t, latency[0])["samples"] != 1.0 {
+	observed := newTestClientWithServer(t, NewServer(telemetry{Store: f.client.store, rows: []telemetryRow{
+		{applicationID: "app_default", environmentID: "env_default", at: time.Now().Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 1}},
+		{applicationID: f.app, environmentID: f.env, at: time.Now().Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 2}},
+	}}, discardLogger()))
+	if latency := asList(t, asMap(t, observed.get(t, "/api/v1/analytics/observability", f.token)["detection_latency"])["items"]); len(latency) != 1 || asMap(t, latency[0])["samples"] != 1.0 {
 		t.Fatalf("scoped observability counted another application: %v", latency)
 	}
 	// The administrator's unfiltered numbers cover both.
 	if total := asMap(t, f.client.get(t, "/api/v1/analytics/overview", admin)["attacks"])["total"]; total != 3.0 {
-		t.Fatalf("organization overview: %v", total)
+		t.Fatalf("installation-wide overview: %v", total)
 	}
 	// Naming another application is hidden like the application itself.
 	for _, path := range []string{"/api/v1/analytics/overview?application_id=" + f.app, "/api/v1/analytics/observability?application_id=" + f.app, "/api/v1/analytics/overview?application_id=" + f.app + "&environment_id=" + f.env} {
@@ -267,22 +273,19 @@ func TestAnalyticsOfAppScopedUsersCoverOnlyTheirApplications(t *testing.T) {
 }
 
 func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
-	client := newAnalyticsClient(t)
+	tel := &telemetry{Store: testStore(t, func() time.Time { return analyticsNow })}
+	client := analyticsClient(t, tel)
 	token := client.login(t)
-	ctx := t.Context()
 	app, prodEnv := client.createApplication(t, "Observed")
-	staging, err := client.store.CreateEnvironment(ctx, testAdminID, app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	staging, err := client.store.CreateEnvironment(client.adminActor(t).In(t.Context()), app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.store.RecordRuleOverhead(ctx, []control.RuleOverheadSample{
-		{BucketStart: analyticsNow.Add(-time.Hour), ApplicationID: app.ID, EnvironmentID: prodEnv, RuleID: "sql_userinput", Hook: "sql", Executions: 10, Blocked: 2, TotalNS: 50_000, MaxNS: 9_000},
-		{BucketStart: analyticsNow.Add(-time.Hour), ApplicationID: app.ID, EnvironmentID: staging.ID, RuleID: "cmd_userinput", Hook: "command", Executions: 4, TotalNS: 8_000, MaxNS: 3_000},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for _, env := range []string{prodEnv, staging.ID} {
-		ingestEvent(t, client.store, control.SecurityEvent{Type: "attack", ApplicationID: app.ID, EnvironmentID: env, Hook: "sql", Severity: "low", OccurredAt: analyticsNow.Add(-time.Minute), Attributes: map[string]any{"latency_us": 120}})
+	tel.rows = []telemetryRow{
+		{applicationID: app.ID, environmentID: prodEnv, at: analyticsNow.Add(-time.Hour), rule: &control.RuleOverhead{Hook: "sql", Algorithm: "sql_userinput", Executions: 10, Blocked: 2, AverageLatencyUS: 5, MaxLatencyUS: 9}},
+		{applicationID: app.ID, environmentID: staging.ID, at: analyticsNow.Add(-time.Hour), rule: &control.RuleOverhead{Hook: "command", Algorithm: "cmd_userinput", Executions: 4, AverageLatencyUS: 2, MaxLatencyUS: 3}},
+		{applicationID: app.ID, environmentID: prodEnv, at: analyticsNow.Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 1, AverageLatencyUS: 120, P50LatencyUS: 120, P95LatencyUS: 120, MaxLatencyUS: 120}},
+		{applicationID: app.ID, environmentID: staging.ID, at: analyticsNow.Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 2, AverageLatencyUS: 120, P50LatencyUS: 120, P95LatencyUS: 120, MaxLatencyUS: 120}},
 	}
 
 	report := client.get(t, "/api/v1/analytics/observability?application_id="+app.ID+"&environment_id="+prodEnv, token)
@@ -304,7 +307,7 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 		}
 	}
 	latency := asMap(t, report["detection_latency"])
-	if samples := asMap(t, asList(t, latency["items"])[0])["samples"]; latency["available"] != true || samples != 1.0 {
+	if hooks := asList(t, latency["items"]); latency["available"] != true || len(hooks) != 1 || asMap(t, hooks[0])["samples"] != 1.0 {
 		t.Fatalf("environment_id narrows detection latency: %v", latency)
 	}
 	// A window with nothing in it is available and empty.
@@ -317,9 +320,53 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 	}
 }
 
+// telemetry answers observability from the rows it holds, filtered the way the
+// analytics store filters them: by the query's scope, application and
+// environment, and by its window, unbounded on a side left zero. Computing the
+// numbers is the analytics store's work (storetest.ObservabilityDatasets holds
+// ClickHouse to it); these tests check what the API asks for and how it answers.
+type telemetry struct {
+	control.Store
+	rows []telemetryRow
+}
+
+type telemetryRow struct {
+	applicationID, environmentID string
+	at                           time.Time
+	rule                         *control.RuleOverhead
+	latency                      *control.HookLatency
+	agent                        *control.AgentOverhead
+}
+
+func (tel telemetry) Observability(_ context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
+	report := control.NewObservabilityReport()
+	report.RuleOverhead.Available, report.DetectionLatency.Available = true, true
+	report.AgentOverhead.Available, report.PolicyPerformance.Available = true, true
+	for _, row := range tel.rows {
+		if !query.Scope.Matches(row.applicationID, query.ApplicationID) ||
+			(query.EnvironmentID != "" && query.EnvironmentID != row.environmentID) ||
+			(!query.From.IsZero() && row.at.Before(query.From)) || (!query.To.IsZero() && !row.at.Before(query.To)) {
+			continue
+		}
+		if row.rule != nil {
+			report.RuleOverhead.Items = append(report.RuleOverhead.Items, *row.rule)
+		}
+		if row.latency != nil {
+			report.DetectionLatency.Items = append(report.DetectionLatency.Items, *row.latency)
+		}
+		if row.agent != nil {
+			report.AgentOverhead.Items = append(report.AgentOverhead.Items, *row.agent)
+			if report.MaxAgentCPUOverheadPCT == nil || *report.MaxAgentCPUOverheadPCT < row.agent.CPUOverheadPCT {
+				report.MaxAgentCPUOverheadPCT = &row.agent.CPUOverheadPCT
+			}
+		}
+	}
+	return report, nil
+}
+
 // preciseTelemetry answers with averages that a 32-bit float cannot hold:
 // 16777217 is the first integer above 2^24.
-type preciseTelemetry struct{ *control.MemoryStore }
+type preciseTelemetry struct{ control.Store }
 
 func (preciseTelemetry) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
 	report := control.NewObservabilityReport()
@@ -332,7 +379,7 @@ func (preciseTelemetry) Observability(context.Context, control.ObservabilityQuer
 }
 
 func TestObservabilityAnalyticsKeepsTheStoresDoublePrecision(t *testing.T) {
-	client := analyticsClient(t, preciseTelemetry{testMemoryStore(func() time.Time { return analyticsNow })})
+	client := analyticsClient(t, preciseTelemetry{testStore(t, func() time.Time { return analyticsNow })})
 	report := client.get(t, "/api/v1/analytics/observability", client.login(t))
 	for dataset, member := range map[string]string{
 		"rule_overhead": "average_latency_us", "detection_latency": "average_latency_us",
@@ -350,14 +397,14 @@ func TestObservabilityAnalyticsKeepsTheStoresDoublePrecision(t *testing.T) {
 }
 
 // unavailableTelemetry is a store whose telemetry storage is down.
-type unavailableTelemetry struct{ *control.MemoryStore }
+type unavailableTelemetry struct{ control.Store }
 
 func (unavailableTelemetry) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
 	return control.NewObservabilityReport(), nil
 }
 
 func TestObservabilityAnalyticsSaysWhichDatasetsAreUnavailable(t *testing.T) {
-	client := analyticsClient(t, unavailableTelemetry{testMemoryStore(func() time.Time { return analyticsNow })})
+	client := analyticsClient(t, unavailableTelemetry{testStore(t, func() time.Time { return analyticsNow })})
 	report := client.get(t, "/api/v1/analytics/observability", client.login(t))
 	for _, dataset := range []string{"rule_overhead", "detection_latency", "agent_overhead", "policy_performance"} {
 		got := asMap(t, report[dataset])
@@ -370,7 +417,7 @@ func TestObservabilityAnalyticsSaysWhichDatasetsAreUnavailable(t *testing.T) {
 
 // mixedTelemetry answers with one dataset down and three holding rows.
 type mixedTelemetry struct {
-	*control.MemoryStore
+	control.Store
 	down string
 }
 
@@ -393,9 +440,10 @@ func (m mixedTelemetry) Observability(context.Context, control.ObservabilityQuer
 
 func TestObservabilityAnalyticsDatasetsAreAvailableIndependently(t *testing.T) {
 	rows := map[string]string{"rule_overhead": "rule_row", "detection_latency": "latency_row", "agent_overhead": "agent_row", "policy_performance": "policy_row"}
+	store := testStore(t, func() time.Time { return analyticsNow })
 	for down := range rows {
 		t.Run(down, func(t *testing.T) {
-			client := analyticsClient(t, mixedTelemetry{testMemoryStore(func() time.Time { return analyticsNow }), down})
+			client := analyticsClient(t, mixedTelemetry{store, down})
 			report := client.get(t, "/api/v1/analytics/observability", client.login(t))
 			for dataset, row := range rows {
 				got := asMap(t, report[dataset])

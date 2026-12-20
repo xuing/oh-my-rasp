@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
-import { createAlertRule, createApplication, createPolicy, createUser, deleteEnvironment, updateApplication, updateEnvironment } from "../src/api/gen/sdk.gen";
+import { createAlertRule, createApplication, createPolicy, createUser, deleteEnvironment } from "../src/api/gen/sdk.gen";
 import { expect, refetchInBackground, t, test } from "./fixtures";
+import { changeApplication, changeEnvironment } from "./elsewhere";
 
 test.describe("as a person of its own", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
@@ -228,7 +229,7 @@ test.describe("an open form follows the server as it is now", () => {
     await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
     await expect.poll(() => held.length).toBeGreaterThan(0);
 
-    await updateApplication({ client, throwOnError: true, path: { appID }, body: { name } });
+    await changeApplication(client, appID, { name });
     held.splice(0).forEach((release) => release());
     await expect(field).toHaveValue(name);
     await expect(page.getByRole("button", { name: t.common.saveChanges })).toBeDisabled();
@@ -255,7 +256,7 @@ test.describe("an open form follows the server as it is now", () => {
     await page.getByRole("menuitem", { name: t.appSettings.editEnvironment }).click();
     const dialog = page.getByRole("dialog", { name: t.appSettings.editEnvironment });
 
-    await updateEnvironment({ client, throwOnError: true, path: { appID, envID: qa.id }, body: { name: "staging" } });
+    await changeEnvironment(client, appID, qa.id, { name: "staging" });
     await refetchInBackground(page);
     await expect(dialog.getByLabel(t.applications.envName, { exact: true })).toHaveValue("staging");
 

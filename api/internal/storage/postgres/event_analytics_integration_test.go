@@ -56,10 +56,10 @@ func (e *rebuildEnv) generationOf(t *testing.T, id string) int64 {
 
 func (e *rebuildEnv) recycleAndPurge(t *testing.T, store *Store, ids ...string) {
 	t.Helper()
-	if changed, err := store.DeleteEvents(t.Context(), e.adminID, ids); err != nil || len(changed) != len(ids) {
+	if changed, err := store.DeleteEvents(e.admin.In(t.Context()), ids); err != nil || len(changed) != len(ids) {
 		t.Fatalf("recycle: %v (%v)", changed, err)
 	}
-	if changed, err := store.PurgeEvents(t.Context(), e.adminID, ids); err != nil || len(changed) != len(ids) {
+	if changed, err := store.PurgeEvents(e.admin.In(t.Context()), ids); err != nil || len(changed) != len(ids) {
 		t.Fatalf("purge: %v (%v)", changed, err)
 	}
 }
@@ -80,7 +80,7 @@ func TestPostgresCleanupBetweenARetractionAndALateDeliveryKeepsItHidden(t *testi
 	if owed := e.retractions(t); len(owed) != 0 {
 		t.Fatalf("expected the purge to have retracted the event, owed %+v", owed)
 	}
-	if _, err := e.store.MaintenanceCleanup(ctx, e.adminID, cleanupBefore(time.Now().Add(time.Hour))); err != nil {
+	if _, err := e.store.MaintenanceCleanup(e.admin.In(ctx), cleanupBefore(time.Now().Add(time.Hour))); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
 	e.awaitMutations(t)
@@ -120,7 +120,7 @@ func TestPostgresReplayBetweenACleanupsTwoStoresSurvivesIt(t *testing.T) {
 	event.ID = "client-replayed"
 	event.OccurredAt = time.Now().UTC().AddDate(0, -2, 0)
 	batch := []control.SecurityEvent{event}
-	if result, err := e.store.IngestEventsBatch(ctx, batch); err != nil || result.Accepted != 1 {
+	if result, err := e.store.IngestEventsBatch(e.fixture.asAgent(t, e.store), batch); err != nil || result.Accepted != 1 {
 		t.Fatalf("ingest: %+v (%v)", result, err)
 	}
 	id := control.ScopedBatchEventID(event.ApplicationID, event.EnvironmentID, event.AgentID, event.ID)
@@ -134,10 +134,10 @@ func TestPostgresReplayBetweenACleanupsTwoStoresSurvivesIt(t *testing.T) {
 	}
 	replayed := false
 	cleaner := NewStore(e.plain.db, time.Now).WithEventAnalytics(sweepingFirst{Analytics: e.clickhouse, between: func() {
-		result, err := e.store.IngestEventsBatch(ctx, batch)
+		result, err := e.store.IngestEventsBatch(e.fixture.asAgent(t, e.store), batch)
 		replayed = err == nil && result.Accepted == 1
 	}})
-	if _, err := cleaner.MaintenanceCleanup(ctx, e.adminID, cleanupBefore(time.Now().Add(time.Hour))); err != nil {
+	if _, err := cleaner.MaintenanceCleanup(e.admin.In(ctx), cleanupBefore(time.Now().Add(time.Hour))); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
 	e.awaitMutations(t)
@@ -164,7 +164,7 @@ func TestPostgresDeliversMoreMonthsThanAnInsertMaySpan(t *testing.T) {
 	for i := range 101 {
 		event := e.fixture.event("month")
 		event.OccurredAt = start.AddDate(0, i, 0)
-		if _, err := e.plain.IngestEvent(ctx, event); err != nil {
+		if _, err := e.plain.IngestEvent(e.fixture.asAgent(t, e.plain), event); err != nil {
 			t.Fatal(err)
 		}
 	}

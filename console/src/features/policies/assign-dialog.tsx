@@ -14,7 +14,7 @@ import { Notice } from "@/ui/states";
 import { ChangePreview, useAssignmentChange } from "./assignment-change";
 import { scopeName } from "./presentation";
 
-/** Policies a scope may run: organization-wide ones everywhere, and an application's own inside that application. */
+/** Policies a scope may run: ones for all applications everywhere, and an application's own inside that application. */
 export const assignableTo = (scope: PolicyScope) => (policy: PolicySummary) =>
   !policy.archived_at && policy.latest_version !== undefined && (!policy.application_id || policy.application_id === scope.application_id);
 

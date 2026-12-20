@@ -6,7 +6,7 @@ import { Badge, type BadgeTone } from "@/ui/badge";
 export const eventTypeLabel = (t: Catalog, type: AlertEventType) => (type === "dependency" ? t.alerts.dependencyEvent : t.events.type[type]);
 
 export const scopeLabel = (t: Catalog, applications: readonly Application[], rule: Pick<AlertRule, "application_id">) =>
-  rule.application_id ? (applications.find((app) => app.id === rule.application_id)?.name ?? rule.application_id) : t.alerts.organizationWide;
+  rule.application_id ? (applications.find((app) => app.id === rule.application_id)?.name ?? rule.application_id) : t.alerts.allApplications;
 
 const deliveryTones: Record<AlertDeliveryStatus, BadgeTone> = { queued: "neutral", delivered: "accent", failed: "danger", cancelled: "outline" };
 

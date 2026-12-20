@@ -44,7 +44,7 @@ function ResetPasswordForm({ user, close }: { user: User; close: () => void }) {
     "inline",
   );
 
-  const submit = form.handleSubmit(({ password }) => reset.run({ path: { userID: user.id }, body: { password } }));
+  const submit = form.handleSubmit(({ password }) => reset.run({ path: { userID: user.id }, body: { password, expected_revision: user.revision } }));
   const { errors } = form.formState;
   const id = `reset-password-${user.id}`;
   return (

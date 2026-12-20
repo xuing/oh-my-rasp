@@ -10,18 +10,18 @@ import (
 )
 
 func TestPostgresStoreRejectsDuplicateNames(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.UniqueNames(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.UniqueNames(t, store, admin)
 }
 
 func TestPostgresStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.AgentRegistrationNeedsEnvironment(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.AgentRegistrationNeedsEnvironment(t, store, admin)
 }
 
 func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.ResourceOwnersByPrimaryKey(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.ResourceOwnersByPrimaryKey(t, store, admin)
 }
 
 func TestPostgresStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
@@ -42,133 +42,133 @@ func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
 }
 
 func TestPostgresStoreReadsApplications(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.ApplicationReads(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.ApplicationReads(t, store, admin)
 }
 
 func TestPostgresStoreUpdatesApplicationsAndEnvironments(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.ApplicationUpdates(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.ApplicationUpdates(t, store, admin)
 }
 
 func TestPostgresStoreRotatesSecretsByVersion(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.SecretRotation(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.SecretRotation(t, store, admin)
 }
 
 func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.DeletedApplicationIsGone(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.DeletedApplicationIsGone(t, store, admin)
 }
 
 func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.RegistrationRacesEnvironmentDeletion(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.RegistrationRacesEnvironmentDeletion(t, store, admin)
 }
 
 func TestPostgresStoreCreatesApplicationsAtomically(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.ApplicationCreationIsAtomic(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.ApplicationCreationIsAtomic(t, store, admin)
 }
 
 func TestPostgresStoreKeepsADeletedApplicationsInventoryUntilCleanup(t *testing.T) {
 	store, admin := openScratchStore(t)
-	storetest.DeletedApplicationKeepsInventory(t, store, admin.UserID)
+	storetest.DeletedApplicationKeepsInventory(t, store, admin)
 }
 
 func TestPostgresStoreDependencyInventory(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.DependencyInventory(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.DependencyInventory(t, store, admin)
 }
 
 func TestPostgresStoreBaselineFindings(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.BaselineFindings(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.BaselineFindings(t, store, admin)
 }
 
 func TestPostgresStoreDependencyObservationOrder(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.DependencyObservationOrder(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.DependencyObservationOrder(t, store, admin)
 }
 
 func TestPostgresStoreBaselineObservationOrder(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.BaselineObservationOrder(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.BaselineObservationOrder(t, store, admin)
 }
 
 func TestPostgresStoreBaselineAgentNamesStayWithinTheirScope(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.BaselineAgentNamesStayWithinTheirScope(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.BaselineAgentNamesStayWithinTheirScope(t, store, admin)
 }
 
 func TestPostgresStoreInventoryAfterAgentDeletion(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.InventoryAfterAgentDeletion(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.InventoryAfterAgentDeletion(t, store, admin)
 }
 
 func TestPostgresStoreInventoryResultsAreIndependentCopies(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.InventoryResultsAreIndependentCopies(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.InventoryResultsAreIndependentCopies(t, store, admin)
 }
 
 func TestPostgresStoreDependencyKeepsEveryReportedVulnerability(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.DependencyKeepsEveryReportedVulnerability(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.DependencyKeepsEveryReportedVulnerability(t, store, admin)
 }
 
 func TestPostgresStoreDependencyRiskAggregates(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.DependencyRiskAggregates(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.DependencyRiskAggregates(t, store, admin)
 }
 
 func TestPostgresStoreBaselineSearchMatchesEachField(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.BaselineSearchMatchesEachField(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.BaselineSearchMatchesEachField(t, store, admin)
 }
 
 func TestPostgresStoreDependencyLegacyRowAdoption(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.DependencyLegacyRowAdoption(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.DependencyLegacyRowAdoption(t, store, admin)
 }
 
 func TestPostgresStoreObservationTimesAreMicroseconds(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.ObservationTimesAreMicroseconds(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.ObservationTimesAreMicroseconds(t, store, admin)
 }
 
 func TestPostgresStoreStaleReportsChangeNothing(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.StaleReportsChangeNothing(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.StaleReportsChangeNothing(t, store, admin)
 }
 
 func TestPostgresStoreReportsAfterAgentDeletion(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.ReportsAfterAgentDeletion(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.ReportsAfterAgentDeletion(t, store, admin)
 }
 
 func TestPostgresStoreBaselineReingestDropsDerivedAgentNames(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.BaselineReingestDropsDerivedAgentNames(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.BaselineReingestDropsDerivedAgentNames(t, store, admin)
 }
 
 func TestPostgresStoreInventoryInputsAndStaleAnswersAreCopies(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.InventoryInputsAndStaleAnswersAreCopies(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.InventoryInputsAndStaleAnswersAreCopies(t, store, admin)
 }
 
 func TestPostgresStoreBrowsesEventsNewestFirst(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventsBrowseNewestFirst(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.EventsBrowseNewestFirst(t, store, admin)
 }
 
 func TestPostgresStoreEventFiltersSelectByOwnerAndDimension(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventFiltersSelectByOwnerAndDimension(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.EventFiltersSelectByOwnerAndDimension(t, store, admin)
 }
 
 func TestPostgresStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventFacetsCountWhatTheListSelects(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.EventFacetsCountWhatTheListSelects(t, store, admin)
 }
 
 func TestPostgresStoreEventRecycleBin(t *testing.T) {
@@ -177,13 +177,13 @@ func TestPostgresStoreEventRecycleBin(t *testing.T) {
 }
 
 func TestPostgresStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.PurgedEventsStayPurgedOnReplay(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.PurgedEventsStayPurgedOnReplay(t, store, admin)
 }
 
 func TestPostgresStoreCleanupWithoutAnalyticsKeepsWhatItPurges(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.CleanupWithoutAnalyticsKeepsWhatItPurges(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.CleanupWithoutAnalyticsKeepsWhatItPurges(t, store, admin)
 }
 
 func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
@@ -192,8 +192,8 @@ func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T
 }
 
 func TestPostgresStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventsKeepTheTimesStoresCanHold(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.EventsKeepTheTimesStoresCanHold(t, store, admin)
 }
 
 func TestPostgresStoreEventDeletersAreRecordedAsTheyWere(t *testing.T) {
@@ -202,33 +202,33 @@ func TestPostgresStoreEventDeletersAreRecordedAsTheyWere(t *testing.T) {
 }
 
 func TestPostgresStoreEventsOfADeletedApplicationShowNoAgent(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventsOfADeletedApplicationShowNoAgent(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.EventsOfADeletedApplicationShowNoAgent(t, store, admin)
 }
 
 func TestPostgresStoreEventTimeBoundsMeanTheSameInBothStores(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventTimeBoundsMeanTheSameInBothStores(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.EventTimeBoundsMeanTheSameInBothStores(t, store, admin)
 }
 
 func TestPostgresStoreEventHookFacetsKeepTheBusiestHooks(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventHookFacetsKeepTheBusiestHooks(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.EventHookFacetsKeepTheBusiestHooks(t, store, admin)
 }
 
 func TestPostgresStoreEventsAreCopiedInAndOut(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventsAreCopiedInAndOut(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.EventsAreCopiedInAndOut(t, store, admin)
 }
 
 func TestPostgresStoreEventsKeepTheSeverityTheAgentReported(t *testing.T) {
-	store, adminID := openIsolatedStore(t, time.Now)
-	storetest.EventsKeepTheSeverityTheAgentReported(t, store, adminID)
+	store, admin := openIsolatedStore(t, time.Now)
+	storetest.EventsKeepTheSeverityTheAgentReported(t, store, admin)
 }
 
 func TestPostgresStoreOverviewCounts(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.OverviewCounts(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.OverviewCounts(t, store, admin)
 }
 
 // withOutboxCleanup removes the events of the application a scenario ingested
@@ -252,31 +252,31 @@ func withOutboxCleanup(t *testing.T, store *Store, scenario func() (applicationI
 }
 
 func TestPostgresStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	withOutboxCleanup(t, store, func() string { return storetest.OverviewCountsEventsUntilTheyArePurged(t, store, adminID) })
+	store, admin := openSeededStore(t)
+	withOutboxCleanup(t, store, func() string { return storetest.OverviewCountsEventsUntilTheyArePurged(t, store, admin) })
 }
 
 func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	withOutboxCleanup(t, store, func() string { return storetest.OverviewFoldsSpellings(t, store, adminID) })
+	store, admin := openSeededStore(t)
+	withOutboxCleanup(t, store, func() string { return storetest.OverviewFoldsSpellings(t, store, admin) })
 }
 
 func TestPostgresStoreOverviewFoldsActionPadding(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	withOutboxCleanup(t, store, func() string { return storetest.OverviewFoldsActionPadding(t, store, adminID) })
+	store, admin := openSeededStore(t)
+	withOutboxCleanup(t, store, func() string { return storetest.OverviewFoldsActionPadding(t, store, admin) })
 }
 
 func TestPostgresStoreOverviewFoldsAlgorithmAliases(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	withOutboxCleanup(t, store, func() string { return storetest.OverviewFoldsAlgorithmAliases(t, store, adminID) })
+	store, admin := openSeededStore(t)
+	withOutboxCleanup(t, store, func() string { return storetest.OverviewFoldsAlgorithmAliases(t, store, admin) })
 }
 
 func TestPostgresStoreRuleOverheadNamesOnlyVisiblePolicies(t *testing.T) {
-	store, adminID := openSeededStore(t)
+	store, admin := openSeededStore(t)
 	stub := &observabilityStub{report: control.NewObservabilityReport()}
 	store.WithEventAnalytics(stub)
 	t.Cleanup(func() { store.WithEventAnalytics(nil) })
-	storetest.RuleOverheadPolicyNames(t, store, adminID, func(_ string, policyIDs []string) {
+	storetest.RuleOverheadPolicyNames(t, store, admin, func(_ string, policyIDs []string) {
 		items := make([]control.RuleOverhead, len(policyIDs))
 		for i, id := range policyIDs {
 			items[i] = control.RuleOverhead{Algorithm: "rule", Hook: "sql", PolicyID: id, PolicyVersion: 1}
@@ -289,7 +289,7 @@ func TestPostgresStoreFleet(t *testing.T) {
 	for name, check := range storetest.Fleet {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
-			check(t, store, admin.UserID)
+			check(t, store, admin)
 		})
 	}
 }
@@ -311,7 +311,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 			EXECUTE format('ALTER TABLE policy_assignments DROP CONSTRAINT %I', fk.conname);
 		END LOOP;
 	END $$`)
-	storetest.InconsistentAssignmentsAreUnavailable(t, store, admin.UserID, map[string]storetest.Corruption{
+	storetest.InconsistentAssignmentsAreUnavailable(t, store, admin, map[string]storetest.Corruption{
 		"emptied": func(policyID string, version int) {
 			exec(`UPDATE policy_versions SET rules = '[]', rule_count = 0 WHERE policy_id = $1 AND version = $2`, policyID, version)
 		},
@@ -321,16 +321,16 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 	})
 }
 
-func TestPostgresStoreOrganizationsKeepTheirAgents(t *testing.T) {
+func TestPostgresStoreAgentsResolveTheInstallationPolicy(t *testing.T) {
 	store, admin := openScratchStore(t)
-	storetest.OrganizationsKeepTheirAgents(t, store, inOrganization(t, store, "org_other"), admin.UserID)
+	storetest.AgentsResolveTheInstallationPolicy(t, store, admin)
 }
 
 func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
 	store, admin := openScratchStore(t)
 	// Both foreign keys hold: the agents table was created with one to the
 	// application and one to the environment, and none that ties them together.
-	storetest.MisplacedAgentsAreUnavailable(t, store, admin.UserID, func(agentID string, environmentID string) {
+	storetest.MisplacedAgentsAreUnavailable(t, store, admin, func(agentID string, environmentID string) {
 		if _, err := store.db.ExecContext(t.Context(), `UPDATE agents SET environment_id = $2 WHERE id = $1`, agentID, environmentID); err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +339,7 @@ func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
 
 func TestPostgresStoreLastSeenNeverGoesBack(t *testing.T) {
 	store, admin := openScratchStore(t)
-	storetest.LastSeenNeverGoesBack(t, store, admin.UserID, func(at time.Time) { store.now = func() time.Time { return at } })
+	storetest.LastSeenNeverGoesBack(t, store, admin, func(at time.Time) { store.now = func() time.Time { return at } })
 }
 
 func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
@@ -380,7 +380,7 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
 			store.now = storetest.NewTickingClock().Now
-			check(t, storetest.AlertHarness{Store: store, Actor: admin.UserID, Elapse: func(t *testing.T, d time.Duration) {
+			check(t, storetest.AlertHarness{Store: store, Admin: admin, Elapse: func(t *testing.T, d time.Duration) {
 				t.Helper()
 				if _, err := store.db.ExecContext(t.Context(), `
 					UPDATE alert_deliveries
@@ -403,9 +403,9 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 				// rules take the column's default.
 				id := control.NewID("alr")
 				if _, err := store.db.ExecContext(t.Context(), `
-					INSERT INTO alert_rules (id, organization_id, application_id, name, enabled, event_type, severity, condition, target)
-					VALUES ($1, $2, NULLIF($3, ''), $4, true, $5, $6, $7, $8)
-				`, id, store.organizationID, rule.ApplicationID, rule.Name, rule.EventType, rule.Severity, rule.Condition, rule.Target); err != nil {
+					INSERT INTO alert_rules (id, application_id, name, enabled, event_type, severity, condition, target)
+					VALUES ($1, NULLIF($2, ''), $3, true, $4, $5, $6, $7)
+				`, id, rule.ApplicationID, rule.Name, rule.EventType, rule.Severity, rule.Condition, rule.Target); err != nil {
 					t.Fatal(err)
 				}
 				return id
@@ -415,21 +415,21 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 }
 
 func TestPostgresStoreLayersScopeSettings(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.ScopeSettingsLayering(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.ScopeSettingsLayering(t, store, admin)
 }
 
 func TestPostgresStoreSerializesConcurrentSettingsWrites(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.ConcurrentSettingsWrites(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.ConcurrentSettingsWrites(t, store, admin)
 }
 
 func TestPostgresStoreKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.SettingsEndpointIsCanonical(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.SettingsEndpointIsCanonical(t, store, admin)
 }
 
 func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
-	store, adminID := openSeededStore(t)
-	storetest.SettingsWritesAreAudited(t, store, adminID)
+	store, admin := openSeededStore(t)
+	storetest.SettingsWritesAreAudited(t, store, admin)
 }

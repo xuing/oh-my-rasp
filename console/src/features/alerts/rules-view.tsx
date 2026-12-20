@@ -16,7 +16,7 @@ import { SeverityBadge } from "../events/presentation";
 import { ConditionSummary, DeliveryStatus, eventTypeLabel, scopeLabel } from "./presentation";
 import { targetHost } from "./target";
 import { RuleSheet } from "./rule-sheet";
-import { type AlertsSearch, organizationScope } from "./search";
+import { type AlertsSearch, installationScope } from "./search";
 
 const route = getRouteApi("/_app/alerts/");
 const allScopes = "*";
@@ -41,7 +41,7 @@ export function RulesView() {
   );
 
   const visible = (rules.data?.items ?? []).filter((rule) =>
-    search.scope === undefined ? true : search.scope === organizationScope ? !rule.application_id : rule.application_id === search.scope,
+    search.scope === undefined ? true : search.scope === installationScope ? !rule.application_id : rule.application_id === search.scope,
   );
   const selected = rules.data?.items.find((rule) => rule.id === search.rule);
   const columns: Column<AlertRule>[] = [
@@ -108,7 +108,7 @@ export function RulesView() {
           checked={rule.enabled}
           disabled={!manage || toggle.isPending}
           onClick={(event) => event.stopPropagation()}
-          onCheckedChange={(enabled) => toggle.run({ path: { alertRuleID: rule.id }, body: { enabled } })}
+          onCheckedChange={(enabled) => toggle.run({ path: { alertRuleID: rule.id }, body: { enabled, expected_revision: rule.revision } })}
         />
       ),
     },
@@ -123,7 +123,7 @@ export function RulesView() {
           onValueChange={(scope) => setSearch({ scope: scope === allScopes ? undefined : scope })}
           options={[
             { value: allScopes, label: t.alerts.allScopes },
-            { value: organizationScope, label: t.alerts.organizationWide },
+            { value: installationScope, label: t.alerts.allApplications },
             ...applications.map((app) => ({ value: app.id, label: app.name })),
           ]}
           className="w-56"

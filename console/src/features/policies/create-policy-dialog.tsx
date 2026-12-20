@@ -30,7 +30,7 @@ const errorPlaces: ErrorPlaces = {
   "/application_id": "owner",
 };
 
-const organization = "*";
+const everyApplication = "*";
 /** The copy's source was archived or deleted between the pick and the read. */
 const sourceGone = new Error("the policy to copy is gone");
 
@@ -70,7 +70,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
     [t, sources],
   );
   type Values = z.input<typeof schema>;
-  const defaults: Values = { name: "", description: "", owner: organization, start: "defaults", copyFrom: "" };
+  const defaults: Values = { name: "", description: "", owner: everyApplication, start: "defaults", copyFrom: "" };
   const { form, changed, submit, saved } = useEditForm(defaults, zodResolver(schema), 0);
   // Leaving the page mid-copy (the operator confirmed it) abandons the copy: a read still waiting is cancelled,
   // nothing is created once they have gone, and a create already sent does not pull them back to its policy.
@@ -99,7 +99,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
           body: {
             name: values.name,
             description: values.description || undefined,
-            application_id: values.owner === organization ? undefined : values.owner,
+            application_id: values.owner === everyApplication ? undefined : values.owner,
             rules: version?.rules.map((rule) => {
               const { id: _id, ...copy } = normalizeRule(rule);
               return copy;
@@ -168,7 +168,10 @@ function CreatePolicyForm({ close }: { close: () => void }) {
                     {...control}
                     value={field.value}
                     onValueChange={field.onChange}
-                    options={[{ value: organization, label: t.policies.organizationWide }, ...applications.map((app) => ({ value: app.id, label: app.name }))]}
+                    options={[
+                      { value: everyApplication, label: t.policies.allApplications },
+                      ...applications.map((app) => ({ value: app.id, label: app.name })),
+                    ]}
                   />
                 )}
               />

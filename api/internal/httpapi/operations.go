@@ -134,14 +134,15 @@ var operations = map[string]operation{
 	"Logout":            userOp(permissionReadProfile, unscoped),
 	"GetMe":             userOp(permissionReadProfile, unscoped),
 	"ChangeOwnPassword": userOp(permissionReadProfile, unscoped).takes(smallForm),
-	"ListUsers":         userOp(permissionReadUsers, wholeOrganization),
-	"CreateUser":        userOp(permissionManageUsers, wholeOrganization).takes(form),
+	"ListUsers":         userOp(permissionReadUsers, wholeInstallation),
+	"GetUser":           userOp(permissionReadUsers, wholeInstallation),
+	"CreateUser":        userOp(permissionManageUsers, wholeInstallation).takes(form),
 	"UpdateUser":        userOp(permissionManageUsers, administrators).takes(form),
 	"DeleteUser":        userOp(permissionManageUsers, administrators),
 	"ResetUserPassword": userOp(permissionManageUsers, administrators).takes(smallForm),
 
 	"ListApplications":        userOp(permissionReadApplications, unscoped),
-	"CreateApplication":       userOp(permissionManageApplications, wholeOrganization).takes(smallForm),
+	"CreateApplication":       userOp(permissionManageApplications, wholeInstallation).takes(smallForm),
 	"GetApplication":          userOp(permissionReadApplications, application(func(r generated.GetApplicationRequestObject) string { return r.AppID })),
 	"UpdateApplication":       userOp(permissionManageApplications, application(func(r generated.UpdateApplicationRequestObject) string { return r.AppID })).takes(smallForm),
 	"DeleteApplication":       userOp(permissionManageApplications, application(func(r generated.DeleteApplicationRequestObject) string { return r.AppID })),
@@ -179,7 +180,7 @@ var operations = map[string]operation{
 	"GetPolicyVersion":      userOp(permissionReadPolicies, policy(func(r generated.GetPolicyVersionRequestObject) string { return r.PolicyID })),
 	"UpdatePolicy":          userOp(permissionManagePolicies, policy(func(r generated.UpdatePolicyRequestObject) string { return r.PolicyID })).takes(smallForm),
 	"CreatePolicyVersion":   userOp(permissionManagePolicies, policy(func(r generated.CreatePolicyVersionRequestObject) string { return r.PolicyID })).takes(rules),
-	"RestorePolicyDefaults": userOp(permissionManagePolicies, policy(func(r generated.RestorePolicyDefaultsRequestObject) string { return r.PolicyID })),
+	"RestorePolicyDefaults": userOp(permissionManagePolicies, policy(func(r generated.RestorePolicyDefaultsRequestObject) string { return r.PolicyID })).takes(smallForm),
 	"CreatePolicy": userOp(permissionManagePolicies, application(func(r generated.CreatePolicyRequestObject) string {
 		return stringFromPointer(r.Body.ApplicationId)
 	})).takes(rules),
@@ -257,19 +258,21 @@ var operations = map[string]operation{
 	})),
 
 	"GetSystemSettings":      userOp(permissionReadProfile, unscoped),
-	"UpdateSystemSettings":   userOp(permissionManageSystem, wholeOrganization).takes(form),
+	"UpdateSystemSettings":   userOp(permissionManageSystem, wholeInstallation).takes(form),
 	"GetSystemVersion":       userOp(permissionReadSettings, unscoped),
-	"CleanupOperationalData": userOp(permissionManageSystem, wholeOrganization).takes(smallForm),
-	"ListAuditLogs":          userOp(permissionReadAuditLogs, wholeOrganization),
-	"ExportAuditLogs":        userOp(permissionReadAuditLogs, wholeOrganization),
-	"GetAuditLog":            userOp(permissionReadAuditLogs, wholeOrganization),
+	"CleanupOperationalData": userOp(permissionManageSystem, wholeInstallation).takes(smallForm),
+	"ListAuditLogs":          userOp(permissionReadAuditLogs, wholeInstallation),
+	"ExportAuditLogs":        userOp(permissionReadAuditLogs, wholeInstallation),
+	"GetAuditLog":            userOp(permissionReadAuditLogs, wholeInstallation),
 }
 
 // authorize enforces the registry entry of each strict operation before its
-// handler runs. A resource outside an app-scoped user's applications answers
-// 404 to a read, so its existence stays hidden, and 403 to a write. A write
-// refused for either reason, scope or a missing capability, is also recorded
-// as an access.denied audit entry.
+// handler runs, and hands the store the rule it enforced, so a write asks it
+// again inside its transaction (control.Authorization). A resource outside an
+// app-scoped user's applications answers 404 to a read, so its existence
+// stays hidden, and 403 to a write. A write refused for either reason, scope
+// or a missing capability, here or by the store, is also recorded as an
+// access.denied audit entry.
 func (s *Server) authorize(next generated.StrictHandlerFunc, name string) generated.StrictHandlerFunc {
 	op, known := operations[name]
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
@@ -288,54 +291,66 @@ func (s *Server) authorize(next generated.StrictHandlerFunc, name string) genera
 		if caller.ID == "" {
 			return nil, control.ErrForbidden
 		}
-		a := &access{store: s.store, user: caller, scope: entitlementScope(ctx), read: r.Method == http.MethodGet || op.reads}
-		if !userHasPermission(caller, op.permission) {
-			if a.read {
-				return nil, control.ErrForbidden
+		read := r.Method == http.MethodGet || op.reads
+		session := control.Authorization{SessionToken: sessionTokenFromContext(ctx), User: caller}
+		rule := func(ctx context.Context, user control.User, owners control.Owners) error {
+			if !userHasPermission(user, op.permission) {
+				return control.ErrForbidden
 			}
-			return nil, s.denyWrite(ctx, caller, name)
+			a := &access{owners: owners, user: user, scope: user.EntitlementScope(), read: read}
+			return op.scope.check(tenancy.WithScope(ctx, a.scope), a, request)
 		}
-		if a.scope != nil {
-			ctx = tenancy.WithScope(ctx, a.scope)
+		ctx = tenancy.WithScope(ctx, caller.EntitlementScope())
+		switch err := rule(ctx, caller, s.store.ResourceOwners); {
+		case err == nil:
+		case errors.Is(err, errOutOfScope) && read:
+			return nil, control.ErrNotFound
+		case errors.Is(err, control.ErrForbidden) && read:
+			return nil, control.ErrForbidden
+		case errors.Is(err, errOutOfScope) || errors.Is(err, control.ErrForbidden):
+			return nil, s.denyWrite(control.WithAuthorization(ctx, session), name)
+		default:
+			return nil, err
 		}
-		if err := op.scope.check(ctx, a, request); err != nil {
-			if !errors.Is(err, errOutOfScope) {
-				return nil, err
+		authorized := session
+		authorized.Allows = func(ctx context.Context, user control.User, owners control.Owners) error {
+			err := rule(ctx, user, owners)
+			if errors.Is(err, errOutOfScope) {
+				return control.ErrForbidden
 			}
-			if a.read {
-				return nil, control.ErrNotFound
-			}
-			return nil, s.denyWrite(ctx, caller, name)
+			return err
 		}
-		response, err := next(ctx, w, r, request)
-		// Stores refuse some writes on their own (a rule moved to another
+		response, err := next(control.WithAuthorization(ctx, authorized), w, r, request)
+		// The store refuses a write whose rule stopped holding before its
+		// transaction, and some on its own (a rule moved to another
 		// application); those are audited like a refusal here.
-		if !a.read && a.scope != nil && errors.Is(err, control.ErrForbidden) {
-			return nil, s.denyWrite(ctx, caller, name)
+		if !read && errors.Is(err, control.ErrForbidden) {
+			return nil, s.denyWrite(control.WithAuthorization(ctx, session), name)
 		}
-		return response, err
+		return response, answerCurrent(ctx, err)
 	}
 }
 
-func (s *Server) denyWrite(ctx context.Context, caller control.User, operation string) error {
-	if err := s.store.RecordAuditLog(ctx, caller.ID, "access.denied", operation, nil); err != nil {
+// denyWrite records the refusal under the caller's session alone: the entry
+// is theirs to leave whatever they may not do.
+func (s *Server) denyWrite(ctx context.Context, operation string) error {
+	if err := s.store.RecordAuditLog(ctx, "access.denied", operation, nil); err != nil {
 		return err
 	}
 	return control.ErrForbidden
 }
 
-// entitlementScope is the set of applications a user may see; nil is every
-// application. Administrators always see every application.
+// entitlementScope is the set of applications the signed-in user may see.
 func entitlementScope(ctx context.Context) tenancy.Scope {
 	return userFromContext(ctx).EntitlementScope()
 }
 
 // access is the caller as the scope rules see it.
 type access struct {
-	store control.Store
-	user  control.User
-	scope tenancy.Scope // nil: every application
-	read  bool
+	owners control.Owners
+	user   control.User
+	scope  tenancy.Scope
+	read   bool
 }
 
 // errOutOfScope reports a resource outside the caller's applications. It
@@ -363,10 +378,10 @@ var (
 	// application-specific at all.
 	unscoped = scopeRule{name: "unscoped", check: func(context.Context, *access, any) error { return nil }}
 
-	// wholeOrganization operations act on the organization itself and need
+	// wholeInstallation operations act on the organization itself and need
 	// access to every application.
-	wholeOrganization = scopeRule{name: "organization", check: func(_ context.Context, a *access, _ any) error {
-		if a.scope != nil {
+	wholeInstallation = scopeRule{name: "installation", check: func(_ context.Context, a *access, _ any) error {
+		if !a.scope.IsAll() {
 			return errOutOfScope
 		}
 		return nil
@@ -412,7 +427,7 @@ func filters[R any](named func(R) filterSet) scopeRule {
 		if err := a.environmentReference(ctx, stringFromPointer(f.application), stringFromPointer(f.environment), "/application_id", "/environment_id"); err != nil {
 			return err
 		}
-		if a.scope == nil {
+		if a.scope.IsAll() {
 			return nil
 		}
 		if err := a.ownedByScope(ctx, control.ResourceAgent, optionalID(stringFromPointer(f.agent))); err != nil {
@@ -456,7 +471,7 @@ func environment[R any](ids func(R) (string, string)) scopeRule {
 		if !a.scope.Allows(appID) {
 			return errOutOfScope
 		}
-		owners, err := a.store.ResourceOwners(ctx, control.ResourceEnvironment, []string{envID})
+		owners, err := a.owners(ctx, control.ResourceEnvironment, []string{envID})
 		if err != nil {
 			return err
 		}
@@ -476,7 +491,7 @@ func assignment[R any](reference func(R) (generated.PolicyScope, *string)) scope
 		if err := a.assignmentScope(ctx, target); err != nil {
 			return err
 		}
-		if id := stringFromPointer(policyID); id != "" && a.scope != nil {
+		if id := stringFromPointer(policyID); id != "" && !a.scope.IsAll() {
 			_, err := a.visiblePolicy(ctx, id)
 			return err
 		}
@@ -487,8 +502,8 @@ func assignment[R any](reference func(R) (generated.PolicyScope, *string)) scope
 func (a *access) assignmentScope(ctx context.Context, target generated.PolicyScope) error {
 	appID, envID := stringFromPointer(target.ApplicationId), stringFromPointer(target.EnvironmentId)
 	switch target.Kind {
-	case generated.ScopeKindOrganization:
-		return wholeOrganization.check(ctx, a, nil)
+	case generated.ScopeKindInstallation:
+		return wholeInstallation.check(ctx, a, nil)
 	case generated.ScopeKindApplication:
 		if appID == "" {
 			return control.InvalidField("/scope/application_id", control.FieldRequired, "is required")
@@ -509,7 +524,7 @@ func (a *access) assignmentScope(ctx context.Context, target generated.PolicySco
 // access to every application.
 func owned[R any](kind control.ResourceKind, ids func(R) []string) scopeRule {
 	return typedRule(string(kind), func(ctx context.Context, a *access, request R) error {
-		if a.scope == nil {
+		if a.scope.IsAll() {
 			return nil
 		}
 		return a.ownedByScope(ctx, kind, ids(request))
@@ -520,7 +535,7 @@ func owned[R any](kind control.ResourceKind, ids func(R) []string) scopeRule {
 // every user and changed only by users with access to every application.
 func policy[R any](id func(R) string) scopeRule {
 	return typedRule("policy", func(ctx context.Context, a *access, request R) error {
-		if a.scope == nil {
+		if a.scope.IsAll() {
 			return nil
 		}
 		owner, err := a.visiblePolicy(ctx, id(request))
@@ -539,7 +554,7 @@ func policy[R any](id func(R) string) scopeRule {
 // users of that application. It returns the owning application, "" for the
 // organization.
 func (a *access) visiblePolicy(ctx context.Context, policyID string) (string, error) {
-	owners, err := a.store.ResourceOwners(ctx, control.ResourcePolicy, []string{policyID})
+	owners, err := a.owners(ctx, control.ResourcePolicy, []string{policyID})
 	if err != nil {
 		return "", err
 	}
@@ -554,7 +569,7 @@ func (a *access) ownedByScope(ctx context.Context, kind control.ResourceKind, id
 	if len(ids) == 0 {
 		return nil
 	}
-	owners, err := a.store.ResourceOwners(ctx, kind, ids)
+	owners, err := a.owners(ctx, kind, ids)
 	if err != nil {
 		return err
 	}
@@ -580,7 +595,7 @@ func (a *access) environmentReference(ctx context.Context, appID string, envID s
 	if envID == "" {
 		return nil
 	}
-	owners, err := a.store.ResourceOwners(ctx, control.ResourceEnvironment, []string{envID})
+	owners, err := a.owners(ctx, control.ResourceEnvironment, []string{envID})
 	if err != nil {
 		return err
 	}

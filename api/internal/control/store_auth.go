@@ -17,11 +17,12 @@ type OperatorStore interface {
 	Logout(ctx context.Context, token string) error
 	UserForToken(ctx context.Context, token string) (User, error)
 	ListUsers(ctx context.Context, query UserQuery) ([]User, error)
-	CreateUser(ctx context.Context, actor Actor, input NewUser) (User, error)
-	UpdateUser(ctx context.Context, actor Actor, userID string, patch UserPatch) (User, error)
-	DeleteUser(ctx context.Context, actor Actor, userID string) error
-	ResetUserPassword(ctx context.Context, actor Actor, userID string, password string) error
-	ChangeOwnPassword(ctx context.Context, actor Actor, currentPassword string, newPassword string) error
+	GetUser(ctx context.Context, userID string) (User, error)
+	CreateUser(ctx context.Context, input NewUser) (User, error)
+	UpdateUser(ctx context.Context, userID string, patch UserPatch) (User, error)
+	DeleteUser(ctx context.Context, userID string) error
+	ResetUserPassword(ctx context.Context, userID string, password string, expectedRevision int64) (User, error)
+	ChangeOwnPassword(ctx context.Context, currentPassword string, newPassword string) error
 	HasRestrictedOperators(context.Context) (bool, error)
 }
 
@@ -107,84 +108,6 @@ func bcryptPasswordCheck(hash string, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
-func (s *MemoryStore) WithPasswordCheck(check PasswordCheck) *MemoryStore {
-	s.checkPassword = check
-	return s
-}
-
-func (s *MemoryStore) Login(_ context.Context, email string, password string) (Session, User, error) {
-	verified, err := SignIn(email, password, s.checkPassword, func(key string) (User, bool, error) {
-		s.mu.RLock()
-		defer s.mu.RUnlock()
-		for _, user := range s.users {
-			if user.Email == key && user.DisabledAt == nil {
-				return user, true, nil
-			}
-		}
-		return User{}, false, nil
-	})
-	if err != nil {
-		return Session{}, User{}, err
-	}
-	return s.issueSession(verified)
-}
-
-// issueSession mints a session for a user whose password was checked against
-// verified.PasswordHash outside the lock. A password change or disable that
-// landed since then wins. The recorded sign-in time never moves backwards,
-// matching the database store, and the session expires a TTL after it.
-func (s *MemoryStore) issueSession(verified User) (Session, User, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	current, ok := s.users[verified.ID]
-	if !ok || current.PasswordHash != verified.PasswordHash || current.DisabledAt != nil {
-		return Session{}, User{}, ErrInvalidCredentials
-	}
-	signedInAt := s.now()
-	if last := current.LastLoginAt; last != nil && last.After(signedInAt) {
-		signedInAt = *last
-	}
-	session := Session{
-		Token:     newID("ses"),
-		UserID:    current.ID,
-		ExpiresAt: signedInAt.Add(SessionTTL),
-	}
-	s.sessions[session.Token] = session
-	current.LastLoginAt = &signedInAt
-	s.users[current.ID] = current
-	s.audit(current.ID, "auth.login", "session", map[string]any{"email": current.Email})
-	return session, publicUser(current), nil
-}
-
-func (s *MemoryStore) Logout(_ context.Context, token string) error {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return ErrUnauthorized
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	session, ok := s.sessions[token]
-	if ok {
-		delete(s.sessions, token)
-		s.audit(session.UserID, "auth.logout", "session", nil)
-	}
-	return nil
-}
-
-func (s *MemoryStore) UserForToken(_ context.Context, token string) (User, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	session, ok := s.sessions[token]
-	if !ok || !s.now().Before(session.ExpiresAt) {
-		return User{}, ErrUnauthorized
-	}
-	user, ok := s.users[session.UserID]
-	if !ok || user.DisabledAt != nil {
-		return User{}, ErrUnauthorized
-	}
-	return publicUser(user), nil
-}
-
 // NormalizeAccountEmail is the email an account is stored with, the
 // bootstrap administrator's included: its AccountKey once trimmed, so every
 // account signs in with its email as given. It is checked as given first, so
@@ -222,7 +145,6 @@ func normalizeAccountEmail(raw string) (string, []FieldError) {
 // mutate to change the stored account.
 func publicUser(user User) User {
 	user.PasswordHash = ""
-	user.AllowedApplicationIDs = slices.Clone(user.AllowedApplicationIDs)
 	user.Roles = slices.Clone(user.Roles)
 	user.DisabledAt = cloneTime(user.DisabledAt)
 	user.LastLoginAt = cloneTime(user.LastLoginAt)
@@ -237,37 +159,10 @@ func cloneTime(at *time.Time) *time.Time {
 	return &copied
 }
 
-func mustHashMemoryPassword(password string) string {
-	hash, err := hashMemoryPassword(password)
-	if err != nil {
-		panic(err)
-	}
-	return hash
-}
-
-func hashMemoryPassword(password string) (string, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return "", err
-	}
-	return string(hash), nil
-}
-
 func RoleStrings(roles []Role) []string {
 	out := make([]string, 0, len(roles))
 	for _, role := range roles {
 		out = append(out, string(role))
 	}
 	return out
-}
-
-func (s *MemoryStore) HasRestrictedOperators(context.Context) (bool, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, u := range s.users {
-		if u.AllowedApplicationIDs != nil {
-			return true, nil
-		}
-	}
-	return false, nil
 }

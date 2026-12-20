@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func TestEventsBatchIdempotencyPartialRejectAndLimits(t *testing.T) {
@@ -248,7 +249,7 @@ func TestHeartbeatPersistsRuntimeState(t *testing.T) {
 		"status": "online",
 	})
 
-	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{ApplicationID: "app_default"})
+	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: "app_default"})
 	if err != nil || len(agents.Items) != 1 {
 		t.Fatalf("expected 1 agent, got %#v (%v)", agents, err)
 	}
@@ -305,7 +306,7 @@ func TestTelemetryRuleOverheadEndpoint(t *testing.T) {
 	}
 
 	// Telemetry bypasses security event outbox completely.
-	events, err := client.store.ListEvents(t.Context(), control.EventFilter{Types: []string{"performance"}}, nil, 10)
+	events, err := client.store.ListEvents(tenancy.WithScope(t.Context(), tenancy.All()), control.EventFilter{Types: []string{"performance"}}, nil, 10)
 	if err != nil || len(events.Items) != 0 {
 		t.Fatalf("expected rule-overhead telemetry to bypass events outbox, got %#v (%v)", events.Items, err)
 	}

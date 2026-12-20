@@ -14,10 +14,10 @@ import (
 // case and the host as sent. Sending the same model again in a different
 // spelling is then a write that changes nothing, refused as one and not
 // audited, and a different spelling of another host is a change.
-func SettingsEndpointIsCanonical(t *testing.T, store control.Store, actorID string) {
+func SettingsEndpointIsCanonical(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	app, err := store.CreateApplication(ctx, actorID, control.Application{Name: "Canonical " + control.NewID("can")})
+	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Canonical " + control.NewID("can")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
@@ -34,7 +34,7 @@ func SettingsEndpointIsCanonical(t *testing.T, store control.Store, actorID stri
 		return raw
 	}
 	write := func(revision, endpoint string) (control.ScopeSettings, error) {
-		return store.UpdateScopeSettings(ctx, actorID, scope, control.SettingsPatch{ExpectedRevision: revision, DecisionModel: model(endpoint)})
+		return store.UpdateScopeSettings(admin.In(ctx), scope, control.SettingsPatch{ExpectedRevision: revision, DecisionModel: model(endpoint)})
 	}
 	first, err := write("0", "  HTTPS://Scorer.Example.com/v1/Score ")
 	if err != nil {

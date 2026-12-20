@@ -375,16 +375,16 @@ func shouldRateLimit(path string) bool {
 }
 
 // authorizeMetrics gates /metrics. With a configured token only that token
-// scrapes, organization-wide. Without one, a session token scrapes the
-// caller's applications, and an anonymous scrape is allowed only while no
-// operator is restricted to some applications.
+// scrapes, installation-wide. Without one, a session token scrapes the
+// caller's applications, and an anonymous scrape is allowed, installation-wide,
+// only while no operator is restricted to some applications.
 func (s *Server) authorizeMetrics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		token := bearerToken(r)
 		switch {
 		case s.metricsToken != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.metricsToken)) == 1:
-			// The configured scraper is organization-wide.
+			ctx = tenancy.WithScope(ctx, tenancy.All())
 		case s.metricsToken != "":
 			s.refuseMetrics(w)
 			return
@@ -405,6 +405,7 @@ func (s *Server) authorizeMetrics(next http.Handler) http.Handler {
 				s.refuseMetrics(w)
 				return
 			}
+			ctx = tenancy.WithScope(ctx, tenancy.All())
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -470,9 +471,11 @@ func (s *Server) authenticateUser(next http.Handler) http.Handler {
 }
 
 // authenticateAgent checks the application credentials and, on routes that
-// name an agent, that the agent belongs to the application. Ids no store can
-// hold never reach the store: such an application id is unknown, and such an
-// agent id names no agent of an application that authenticates.
+// name an agent, that the agent belongs to the application, and puts the
+// credential it matched in the context: every write of the request confirms
+// it again. Ids no store can hold never reach the store: such an application
+// id is unknown, and such an agent id names no agent of an application that
+// authenticates.
 func (s *Server) authenticateAgent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		appID, appSecret := r.Header.Get(appIDHeader), r.Header.Get(appSecretHeader)
@@ -482,18 +485,19 @@ func (s *Server) authenticateAgent(next http.Handler) http.Handler {
 			return
 		}
 		if !control.StorableText(agentID) {
-			if err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", ""); err != nil {
+			if _, err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", ""); err != nil {
 				s.writeError(w, err)
 				return
 			}
 			s.writeError(w, control.ErrAgentNotFound)
 			return
 		}
-		if err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", agentID); err != nil {
+		credential, err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", agentID)
+		if err != nil {
 			s.writeError(w, err)
 			return
 		}
-		ctx := withAgentClient(r.Context())
+		ctx := control.WithAgentCredential(withAgentClient(r.Context()), credential)
 		if agentID != "" {
 			ctx = withAuthenticatedAgent(ctx, appID, agentID)
 		}

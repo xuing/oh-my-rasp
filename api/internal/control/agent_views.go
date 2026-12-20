@@ -300,8 +300,10 @@ func (a Agent) DisplayName() string {
 
 // AgentPatch changes the members that are set. An empty alias removes it.
 type AgentPatch struct {
-	Alias   *string
-	Ignored *bool
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision int64
+	Alias            *string
+	Ignored          *bool
 }
 
 // Normalized is the patch as stores apply it: the alias trimmed.

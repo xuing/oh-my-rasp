@@ -37,12 +37,12 @@ export function OwnerLabel({ policy }: { policy: Pick<PolicySummary, "applicatio
   return policy.application_id ? (
     <span className="truncate">{policy.application_name ?? policy.application_id}</span>
   ) : (
-    <span className="text-fg-muted">{t.policies.organizationWide}</span>
+    <span className="text-fg-muted">{t.policies.allApplications}</span>
   );
 }
 
 export function scopeName(t: Catalog, scope: PolicyScopeView): string {
-  if (scope.kind === "organization") return t.policies.scopeOrganization;
+  if (scope.kind === "installation") return t.policies.scopeInstallation;
   const application = scope.application_name ?? scope.application_id ?? "";
   return scope.kind === "application" ? application : `${application} · ${scope.environment_name ?? scope.environment_id ?? ""}`;
 }

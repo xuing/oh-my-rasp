@@ -44,12 +44,12 @@ function PolicyDetails({ policy, fetchedAt, close }: { policy: Policy; fetchedAt
   const schema = useMemo(() => z.object({ name: nameSchema(t), description: textSchema(t, 500) }), [t]);
   type Values = z.input<typeof schema>;
   const server: Values = { name: policy.name, description: policy.description };
-  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema), fetchedAt);
+  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema), fetchedAt, policy.revision);
   const save = useAction(
     {
       ...updatePolicyMutation(),
       onSuccess: (updated) => {
-        saved();
+        saved(updated);
         toast.success(t.policies.detailsSaved(updated.name));
         return guard.leave(close);
       },
@@ -58,12 +58,12 @@ function PolicyDetails({ policy, fetchedAt, close }: { policy: Policy; fetchedAt
     "inline",
   );
   const guard = useDiscardGuard(changed.size > 0, { busy: save.isPending });
-  const onSubmit = submit((next, edits) => {
-    const body: PolicyPatch = {};
+  const onSubmit = submit((next, edits, revision) => {
+    const body: Omit<PolicyPatch, "expected_revision"> = {};
     if (edits.has("name")) body.name = next.name;
     if (edits.has("description")) body.description = next.description;
     if (Object.keys(body).length === 0) return close();
-    save.run({ path: { policyID: policy.id }, body });
+    save.run({ path: { policyID: policy.id }, body: { ...body, expected_revision: revision } });
   });
   const { errors } = form.formState;
 

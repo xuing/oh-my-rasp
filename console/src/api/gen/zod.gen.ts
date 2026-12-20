@@ -2,6 +2,21 @@
 
 import * as z from 'zod';
 
+/**
+ * Advances with every edit of this resource; send it back as `expected_revision`
+ */
+export const zRevision = z.coerce.bigint().gte(BigInt(1)).max(BigInt('9223372036854775807'), { error: 'Invalid value: Expected int64 to be <= 9223372036854775807' });
+
+/**
+ * The `revision` of the resource this edit was prepared against. When the resource has moved on since, the edit is refused with 409 (`conflict`, field `/expected_revision`) and the answer's `current` is the resource as it is now.
+ */
+export const zExpectedRevision = z.coerce.bigint().gte(BigInt(1)).max(BigInt('9223372036854775807'), { error: 'Invalid value: Expected int64 to be <= 9223372036854775807' });
+
+/**
+ * The policy's `latest_version` when the draft was started, 0 for a policy with no version. The console captures it when editing begins and never refreshes it: once another version has been created, the draft is refused with 409 (`conflict`, field `/based_on_latest`) and the answer's `current` is the policy as it is now.
+ */
+export const zBasedOnLatest = z.int().gte(0);
+
 export const zFieldError = z.object({
     path: z.string(),
     code: z.enum([
@@ -572,6 +587,7 @@ export const zUserAccess = z.object({
 });
 
 export const zUser = z.object({
+    revision: zRevision,
     id: z.string(),
     email: z.string(),
     name: z.string(),
@@ -582,6 +598,10 @@ export const zUser = z.object({
     disabled_at: z.iso.datetime({ offset: true }).optional(),
     last_login_at: z.iso.datetime({ offset: true }).optional()
 });
+
+export const zUserConflict = zError.and(z.object({
+    current: zUser.optional()
+}));
 
 export const zLoginResponse = z.object({
     session: zSession,
@@ -606,9 +626,10 @@ export const zUserCreate = z.object({
 });
 
 /**
- * Only the fields sent change.
+ * `expected_revision` and at least one member to change. Only the members sent change.
  */
 export const zUserPatch = z.object({
+    expected_revision: zExpectedRevision,
     name: z.string().min(1).max(120).optional(),
     roles: z.array(zRole).min(1).optional(),
     disabled: z.boolean().optional(),
@@ -616,6 +637,7 @@ export const zUserPatch = z.object({
 });
 
 export const zPasswordReset = z.object({
+    expected_revision: zExpectedRevision,
     password: zPassword
 });
 
@@ -638,12 +660,17 @@ export const zEnvironmentKind = z.enum([
 ]);
 
 export const zEnvironment = z.object({
+    revision: zRevision,
     id: z.string(),
     application_id: z.string(),
     name: z.string(),
     kind: zEnvironmentKind,
     created_at: z.iso.datetime({ offset: true })
 });
+
+export const zEnvironmentConflict = zError.and(z.object({
+    current: zEnvironment.optional()
+}));
 
 /**
  * Agents that are not ignored.
@@ -654,6 +681,7 @@ export const zFleetCounts = z.object({
 });
 
 export const zApplication = z.object({
+    revision: zRevision,
     id: z.string(),
     name: z.string(),
     description: z.string(),
@@ -663,6 +691,10 @@ export const zApplication = z.object({
     fleet: zFleetCounts,
     secret_version: z.coerce.bigint().gte(BigInt(1)).max(BigInt('9223372036854775807'), { error: 'Invalid value: Expected int64 to be <= 9223372036854775807' })
 });
+
+export const zApplicationConflict = zError.and(z.object({
+    current: zApplication.optional()
+}));
 
 export const zApplicationList = z.object({
     items: z.array(zApplication)
@@ -678,6 +710,7 @@ export const zEnvironmentCreate = z.object({
 });
 
 export const zEnvironmentPatch = z.object({
+    expected_revision: zExpectedRevision,
     name: zEnvironmentName.optional(),
     kind: zEnvironmentKind.optional()
 });
@@ -689,6 +722,7 @@ export const zApplicationCreate = z.object({
 });
 
 export const zApplicationPatch = z.object({
+    expected_revision: zExpectedRevision,
     name: zApplicationName.optional(),
     description: z.string().max(500).optional()
 });
@@ -823,12 +857,13 @@ export const zAgentPolicyStatus = z.enum([
 ]);
 
 export const zAgentPatch = z.object({
+    expected_revision: zExpectedRevision,
     alias: z.string().max(80).optional(),
     ignored: z.boolean().optional()
 });
 
 export const zScopeKind = z.enum([
-    'organization',
+    'installation',
     'application',
     'environment'
 ]);
@@ -847,6 +882,7 @@ export const zEffectivePolicy = z.object({
 });
 
 export const zAgent = z.object({
+    revision: zRevision,
     id: z.string(),
     application_id: z.string(),
     environment_id: z.string(),
@@ -866,13 +902,17 @@ export const zAgent = z.object({
     reported_status: z.string().optional()
 });
 
+export const zAgentConflict = zError.and(z.object({
+    current: zAgent.optional()
+}));
+
 export const zAgentList = z.object({
     items: z.array(zAgent),
     total: z.int()
 });
 
 /**
- * organization: no ids. application: application_id. environment: application_id and environment_id (which must belong to it).
+ * installation: no ids. application: application_id. environment: application_id and environment_id (which must belong to it).
  */
 export const zPolicyScope = z.object({
     kind: zScopeKind,
@@ -917,6 +957,7 @@ export const zPolicyAssignmentPage = z.object({
 });
 
 export const zPolicySummary = z.object({
+    revision: zRevision,
     id: z.string(),
     name: z.string(),
     description: z.string(),
@@ -951,6 +992,10 @@ export const zPolicy = zPolicySummary.and(z.object({
     assignments: z.array(zPolicyAssignment)
 }));
 
+export const zPolicyConflict = zError.and(z.object({
+    current: zPolicy.optional()
+}));
+
 export const zPolicyName = z.string().min(1).max(80).regex(/^\S(.*\S)?$/);
 
 export const zPolicyCreate = z.object({
@@ -962,14 +1007,20 @@ export const zPolicyCreate = z.object({
 });
 
 export const zPolicyPatch = z.object({
+    expected_revision: zExpectedRevision,
     name: zPolicyName.optional(),
     description: z.string().max(500).optional(),
     archived: z.boolean().optional()
 });
 
 export const zPolicyVersionCreate = z.object({
+    based_on_latest: zBasedOnLatest,
     rules: z.array(zRuleInput).min(1).max(500),
     note: z.string().max(200).optional()
+});
+
+export const zPolicyRestore = z.object({
+    based_on_latest: zBasedOnLatest
 });
 
 export const zEventType = z.enum([
@@ -1203,6 +1254,7 @@ export const zAlertDeliveryStatus = z.enum([
 ]);
 
 export const zAlertRule = z.object({
+    revision: zRevision,
     id: z.string(),
     application_id: z.string().optional(),
     name: z.string(),
@@ -1222,6 +1274,10 @@ export const zAlertRule = z.object({
     updated_at: z.iso.datetime({ offset: true }),
     raw_condition: z.string().optional()
 });
+
+export const zAlertRuleConflict = zError.and(z.object({
+    current: zAlertRule.optional()
+}));
 
 export const zAlertRuleList = z.object({
     items: z.array(zAlertRule)
@@ -1261,16 +1317,22 @@ export const zAuditLogPage = z.object({
  * A member is absent while it is not set. `updated_at` and `updated_by` say who last changed any of them, and are absent until someone has.
  */
 export const zSystemSettings = z.object({
+    revision: zRevision,
     public_url: z.string().optional(),
     agent_minimum_version: z.string().optional(),
     updated_at: z.iso.datetime({ offset: true }).optional(),
     updated_by: zActor.optional()
 });
 
+export const zSystemSettingsConflict = zError.and(z.object({
+    current: zSystemSettings.optional()
+}));
+
 /**
  * A field may not be both set and cleared.
  */
 export const zSystemSettingsPatch = z.object({
+    expected_revision: zExpectedRevision,
     public_url: z.url().max(2048).regex(/^https?:\/\//).optional(),
     agent_minimum_version: z.string().max(40).regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/).optional(),
     clear: z.array(z.enum(['public_url', 'agent_minimum_version'])).min(1).optional()
@@ -1440,6 +1502,7 @@ export const zAlertRuleCreate = z.object({
  * application_id cannot change. Omitting conditions keeps the stored condition, even one that cannot be parsed.
  */
 export const zAlertRulePatch = z.object({
+    expected_revision: zExpectedRevision,
     name: z.string().min(1).max(120).optional(),
     description: z.string().max(500).optional(),
     enabled: z.boolean().optional(),
@@ -1458,7 +1521,7 @@ export const zCleanupClass = z.enum([
 
 export const zCleanupRequest = z.object({
     before: z.iso.datetime({ offset: true }),
-    scope: z.enum(['organization', 'application']),
+    scope: z.enum(['installation', 'application']),
     application_id: z.string().optional(),
     classes: z.array(zCleanupClass).min(1),
     dry_run: z.boolean(),
@@ -1842,6 +1905,8 @@ export const zCreatePolicyResponse = zPolicy;
  */
 export const zListPolicyAlgorithmsResponse = zPolicyAlgorithmCatalog;
 
+export const zRestorePolicyDefaultsBody = zPolicyRestore;
+
 export const zRestorePolicyDefaultsPath = z.object({
     policyID: z.string()
 });
@@ -2093,7 +2158,7 @@ export const zGetObservabilityAnalyticsQuery = z.object({
 export const zGetObservabilityAnalyticsResponse = zObservabilityReport;
 
 /**
- * Organization-wide settings
+ * Installation-wide settings
  */
 export const zGetSystemSettingsResponse = zSystemSettings;
 
@@ -2185,6 +2250,15 @@ export const zDeleteUserPath = z.object({
  */
 export const zDeleteUserResponse = z.void();
 
+export const zGetUserPath = z.object({
+    userID: z.string()
+});
+
+/**
+ * User
+ */
+export const zGetUserResponse = zUser;
+
 export const zUpdateUserBody = zUserPatch;
 
 export const zUpdateUserPath = z.object({
@@ -2203,9 +2277,9 @@ export const zResetUserPasswordPath = z.object({
 });
 
 /**
- * Password set
+ * Password set; the user with its new revision
  */
-export const zResetUserPasswordResponse = z.void();
+export const zResetUserPasswordResponse = zUser;
 
 export const zDeleteEnvironmentPath = z.object({
     appID: z.string(),

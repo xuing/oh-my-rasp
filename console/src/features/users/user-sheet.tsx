@@ -90,7 +90,7 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
     mode: user?.access.mode ?? "selected",
     application_ids: applications.filter((app) => user?.access.application_ids.includes(app.id)).map((app) => app.id),
   };
-  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema), fetchedAt);
+  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema), fetchedAt, user?.revision);
   const { errors } = form.formState;
   const role = useWatch({ control: form.control, name: "role" });
   const [dialog, setDialog] = useState<"reset" | "disable" | "delete" | null>(null);
@@ -113,7 +113,7 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
     {
       ...updateUserMutation(),
       onSuccess: (user) => {
-        saved();
+        saved(user);
         return finish(t.users.saved(user.name));
       },
       onError: (error) => applyFieldErrors(form, error, t, errorPlaces(!user, form.getValues()), lastAdmin(t)),
@@ -134,7 +134,7 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
   const busy = saving || status.isPending || remove.isPending;
   const guard = useDiscardGuard(changed.size > 0, { busy: saving });
 
-  const onSubmit = submit((values, edits) => {
+  const onSubmit = submit((values, edits, revision) => {
     const access =
       values.role === "admin"
         ? { mode: "all" as const, application_ids: [] }
@@ -143,14 +143,14 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
       create.run({ body: { name: values.name, email: values.email, password: values.password, roles: [values.role], access } });
       return;
     }
-    const patch: UserPatch = {};
+    const patch: Omit<UserPatch, "expected_revision"> = {};
     if (edits.has("name")) patch.name = values.name;
     if (edits.has("role")) patch.roles = [values.role];
     // Leaving admin is the one role change that needs an access decision; the form shows the access it will get.
     const demoted = server.role === "admin" && values.role !== "admin";
     if (values.role !== "admin" && (edits.has("mode") || edits.has("application_ids") || demoted)) patch.access = access;
     if (Object.keys(patch).length === 0) return onClose();
-    update.run({ path: { userID: user.id }, body: patch });
+    update.run({ path: { userID: user.id }, body: { ...patch, expected_revision: revision } });
   });
 
   return (
@@ -196,7 +196,7 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
                   variant="ghost"
                   pending={status.isPending}
                   disabled={busy}
-                  onClick={() => status.run({ path: { userID: user.id }, body: { disabled: false } })}
+                  onClick={() => status.run({ path: { userID: user.id }, body: { disabled: false, expected_revision: user.revision } })}
                 >
                   <UserCheck />
                   {t.users.enable}
@@ -236,7 +236,7 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
             description={t.users.disableBody}
             confirmLabel={t.users.disable}
             errors={lastAdmin(t)}
-            onConfirm={() => status.runAsync({ path: { userID: user.id }, body: { disabled: true } })}
+            onConfirm={() => status.runAsync({ path: { userID: user.id }, body: { disabled: true, expected_revision: user.revision } })}
           />
           <ConfirmDialog
             open={dialog === "delete"}

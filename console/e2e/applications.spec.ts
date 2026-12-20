@@ -1,6 +1,7 @@
 import type { Response } from "@playwright/test";
-import { createApplication, rotateApplicationSecret, updateApplication } from "../src/api/gen/sdk.gen";
+import { createApplication, rotateApplicationSecret } from "../src/api/gen/sdk.gen";
 import { expect, expectServerError, refetchInBackground, t, test } from "./fixtures";
+import { changeApplication } from "./elsewhere";
 
 const isRequest = (method: string, suffix: string) => (response: Response) =>
   response.request().method() === method && new URL(response.url()).pathname.endsWith(suffix);
@@ -94,7 +95,7 @@ test("a saved name follows a later rename elsewhere, and the next save carries o
   await page.getByRole("button", { name: t.common.saveChanges }).click();
   await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
 
-  await updateApplication({ ...options, path: { appID }, body: { name: `${name} C` } });
+  await changeApplication(client, appID, { name: `${name} C` });
   await refetchInBackground(page);
   await expect(nameField).toHaveValue(`${name} C`);
   await expect(page.getByText(t.common.changedElsewhere)).toHaveCount(0);

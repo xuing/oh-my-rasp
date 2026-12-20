@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func decodeObject(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
@@ -56,11 +58,11 @@ func TestRequestHelpersSerializeAnEmptySelectionAsAnArray(t *testing.T) {
 func TestListUsersReportsRolesAccessAndDisabledState(t *testing.T) {
 	c := newTestClient(t)
 	token := c.login(t)
-	nobody, _ := c.createUser(t, "nobody@example.test", []control.Role{control.RoleViewer}, []string{})
-	scoped, _ := c.createUser(t, "scoped@example.test", []control.Role{control.RoleSecurityEngineer, control.RoleViewer}, []string{"app_default"})
-	disabled, _ := c.createUser(t, "gone@example.test", []control.Role{control.RoleViewer}, nil)
+	nobody, _ := c.createUser(t, "nobody@example.test", []control.Role{control.RoleViewer}, tenancy.Only())
+	scoped, _ := c.createUser(t, "scoped@example.test", []control.Role{control.RoleSecurityEngineer, control.RoleViewer}, tenancy.Only("app_default"))
+	disabled, _ := c.createUser(t, "gone@example.test", []control.Role{control.RoleViewer}, tenancy.All())
 	yes := true
-	if _, err := c.store.UpdateUser(t.Context(), c.adminActor(t), disabled.ID, control.UserPatch{Disabled: &yes}); err != nil {
+	if _, err := storetest.EditUser(c.adminActor(t).In(t.Context()), c.store, disabled.ID, control.UserPatch{Disabled: &yes}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -151,6 +153,25 @@ func toStrings(value any) []string {
 
 var forbidden = map[string]any{"error": "forbidden", "message": "You do not have permission to do this."}
 
+// One user reads as the list shows them; reading users is an
+// administrator's, like listing them.
+func TestGetUserAnswersTheUserAsListed(t *testing.T) {
+	c := newTestClient(t)
+	token := c.login(t)
+	scoped, scopedToken := c.createUser(t, "scoped@example.test", []control.Role{control.RoleSecurityEngineer, control.RoleViewer}, tenancy.Only("app_default"))
+	var listed map[string]any
+	for _, item := range arrayValue(t, c.request(t, http.MethodGet, "/api/v1/users?q=scoped", token, nil), "items") {
+		if user := item.(map[string]any); user["id"] == scoped.ID {
+			listed = user
+		}
+	}
+	if got := c.request(t, http.MethodGet, "/api/v1/users/"+scoped.ID, token, nil); listed == nil || !reflect.DeepEqual(got, listed) {
+		t.Fatalf("expected the user as listed\n got: %v\nwant: %v", got, listed)
+	}
+	assertErrorBody(t, c.raw(t, http.MethodGet, "/api/v1/users/usr_missing", token, nil, nil), http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
+	assertErrorBody(t, c.raw(t, http.MethodGet, "/api/v1/users/"+testAdminID, scopedToken, nil, nil), http.StatusForbidden, map[string]any{"error": "forbidden", "message": "You do not have permission to do this."})
+}
+
 func TestCreateUser(t *testing.T) {
 	c := newTestClient(t)
 	token := c.login(t)
@@ -211,10 +232,10 @@ func TestCreateUser(t *testing.T) {
 func TestUpdateUser(t *testing.T) {
 	c := newTestClient(t)
 	token := c.login(t)
-	person, personToken := c.createUser(t, "person@example.test", []control.Role{control.RoleViewer}, []string{})
+	person, personToken := c.createUser(t, "person@example.test", []control.Role{control.RoleViewer}, tenancy.Only())
 	path := "/api/v1/users/" + person.ID
 
-	rec := c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"name": "Renamed", "access": accessSelected("app_default")})
+	rec := c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"expected_revision": 1, "name": "Renamed", "access": accessSelected("app_default")})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("patch: %d %s", rec.Code, rec.Body.String())
 	}
@@ -226,20 +247,21 @@ func TestUpdateUser(t *testing.T) {
 		t.Fatalf("a rename or access change must not sign the user out: %d", rec.Code)
 	}
 
-	assertErrorBody(t, c.raw(t, http.MethodPatch, path, token, nil, map[string]any{}), http.StatusBadRequest, map[string]any{
-		"error": "invalid_request", "message": "Request body must have at least 1 member.", "fields": fieldError("", "too_short", "must have at least 1 member"),
+	// The revision alone changes nothing.
+	assertErrorBody(t, c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"expected_revision": 2}), http.StatusBadRequest, map[string]any{
+		"error": "invalid_request", "message": "Request body must have at least 2 members.", "fields": fieldError("", "too_short", "must have at least 2 members"),
 	})
-	assertErrorBody(t, c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"access": accessSelected("app_nowhere")}), http.StatusBadRequest, map[string]any{
+	assertErrorBody(t, c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"expected_revision": 2, "access": accessSelected("app_nowhere")}), http.StatusBadRequest, map[string]any{
 		"error": "invalid_request", "message": "access.application_ids must name existing applications.", "fields": fieldError("/access/application_ids", "not_found", "must name existing applications"),
 	})
-	assertErrorBody(t, c.raw(t, http.MethodPatch, "/api/v1/users/usr_missing", token, nil, map[string]any{"name": "X"}), http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
+	assertErrorBody(t, c.raw(t, http.MethodPatch, "/api/v1/users/usr_missing", token, nil, map[string]any{"expected_revision": 1, "name": "X"}), http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
 
-	rec = c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"disabled": true})
+	rec = c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"expected_revision": 2, "disabled": true})
 	if rec.Code != http.StatusOK || decodeObject(t, rec)["disabled_at"] == nil {
 		t.Fatalf("disable: %d %s", rec.Code, rec.Body.String())
 	}
 	assertErrorBody(t, c.raw(t, http.MethodGet, "/api/v1/me", personToken, nil, nil), http.StatusUnauthorized, map[string]any{"error": "unauthorized", "message": "Authentication is required."})
-	rec = c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"disabled": false, "roles": []string{"security_engineer", "viewer"}})
+	rec = c.raw(t, http.MethodPatch, path, token, nil, map[string]any{"expected_revision": 3, "disabled": false, "roles": []string{"security_engineer", "viewer"}})
 	if rec.Code != http.StatusOK || decodeObject(t, rec)["disabled_at"] != nil {
 		t.Fatalf("enable: %d %s", rec.Code, rec.Body.String())
 	}
@@ -256,14 +278,14 @@ func TestCallersCannotHarmTheirOwnAccount(t *testing.T) {
 		}
 		return body
 	}
-	assertErrorBody(t, c.raw(t, http.MethodPatch, self, token, nil, map[string]any{"disabled": true}), http.StatusConflict,
+	assertErrorBody(t, c.raw(t, http.MethodPatch, self, token, nil, map[string]any{"expected_revision": 1, "disabled": true}), http.StatusConflict,
 		conflict("You cannot disable your own account.", fieldError("/disabled", "conflict", "cannot be set on your own account")))
-	assertErrorBody(t, c.raw(t, http.MethodPatch, self, token, nil, map[string]any{"roles": []string{"viewer"}}), http.StatusConflict,
+	assertErrorBody(t, c.raw(t, http.MethodPatch, self, token, nil, map[string]any{"expected_revision": 1, "roles": []string{"viewer"}}), http.StatusConflict,
 		conflict("You cannot remove the administrator role from your own account.", fieldError("/roles", "conflict", "cannot remove the administrator role from your own account")))
-	assertErrorBody(t, c.raw(t, http.MethodPatch, self, token, nil, map[string]any{"access": accessSelected()}), http.StatusConflict,
+	assertErrorBody(t, c.raw(t, http.MethodPatch, self, token, nil, map[string]any{"expected_revision": 1, "access": accessSelected()}), http.StatusConflict,
 		conflict("You cannot restrict your own account.", fieldError("/access", "conflict", "cannot be restricted on your own account")))
 	assertErrorBody(t, c.raw(t, http.MethodDelete, self, token, nil, nil), http.StatusConflict, conflict("You cannot delete your own account.", nil))
-	assertErrorBody(t, c.raw(t, http.MethodPut, self+"/password", token, nil, map[string]any{"password": "another-password"}), http.StatusConflict,
+	assertErrorBody(t, c.raw(t, http.MethodPut, self+"/password", token, nil, map[string]any{"expected_revision": 1, "password": "another-password"}), http.StatusConflict,
 		conflict("Use the change password form for your own account.", nil))
 	if rec := c.raw(t, http.MethodGet, "/api/v1/me", token, nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("refused changes must leave the session alone: %d", rec.Code)
@@ -273,7 +295,7 @@ func TestCallersCannotHarmTheirOwnAccount(t *testing.T) {
 func TestDeleteUser(t *testing.T) {
 	c := newTestClient(t)
 	token := c.login(t)
-	person, personToken := c.createUser(t, "leaving@example.test", []control.Role{control.RoleViewer}, nil)
+	person, personToken := c.createUser(t, "leaving@example.test", []control.Role{control.RoleViewer}, tenancy.All())
 	if rec := c.raw(t, http.MethodDelete, "/api/v1/users/"+person.ID, token, nil, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
 	}
@@ -289,7 +311,7 @@ func TestDeleteUser(t *testing.T) {
 
 func TestChangeOwnPassword(t *testing.T) {
 	c := newTestClient(t)
-	person, here := c.createUser(t, "changer@example.test", []control.Role{control.RoleViewer}, []string{"app_default"})
+	person, here := c.createUser(t, "changer@example.test", []control.Role{control.RoleViewer}, tenancy.Only("app_default"))
 	elsewhere := c.loginAs(t, person.Email)
 	change := func(current string, next string) *httptest.ResponseRecorder {
 		return c.raw(t, http.MethodPost, "/api/v1/me/password", here, nil, map[string]any{"current_password": current, "new_password": next})
@@ -322,19 +344,20 @@ func TestChangeOwnPassword(t *testing.T) {
 func TestResetUserPassword(t *testing.T) {
 	c := newTestClient(t)
 	token := c.login(t)
-	person, personToken := c.createUser(t, "forgetful@example.test", []control.Role{control.RoleViewer}, nil)
+	person, personToken := c.createUser(t, "forgetful@example.test", []control.Role{control.RoleViewer}, tenancy.All())
 	path := "/api/v1/users/" + person.ID + "/password"
-	assertErrorBody(t, c.raw(t, http.MethodPut, path, token, nil, map[string]any{"password": "short"}), http.StatusBadRequest, map[string]any{
+	assertErrorBody(t, c.raw(t, http.MethodPut, path, token, nil, map[string]any{"expected_revision": 1, "password": "short"}), http.StatusBadRequest, map[string]any{
 		"error": "invalid_request", "message": "password must be at least 8 characters.", "fields": fieldError("/password", "too_short", "must be at least 8 characters"),
 	})
-	if rec := c.raw(t, http.MethodPut, path, token, nil, map[string]any{"password": "reset-by-admin"}); rec.Code != http.StatusNoContent {
+	// The reset is an edit of the user: it answers the user at its next revision.
+	if rec := c.raw(t, http.MethodPut, path, token, nil, map[string]any{"expected_revision": 1, "password": "reset-by-admin"}); rec.Code != http.StatusOK || decodeObject(t, rec)["revision"] != float64(2) {
 		t.Fatalf("reset: %d %s", rec.Code, rec.Body.String())
 	}
 	assertErrorBody(t, c.raw(t, http.MethodGet, "/api/v1/me", personToken, nil, nil), http.StatusUnauthorized, map[string]any{"error": "unauthorized", "message": "Authentication is required."})
 	if rec := c.raw(t, http.MethodPost, "/api/v1/auth/login", "", nil, map[string]any{"email": person.Email, "password": "reset-by-admin"}); rec.Code != http.StatusOK {
 		t.Fatalf("the new password must work: %d", rec.Code)
 	}
-	assertErrorBody(t, c.raw(t, http.MethodPut, "/api/v1/users/usr_missing/password", token, nil, map[string]any{"password": "reset-by-admin"}), http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
+	assertErrorBody(t, c.raw(t, http.MethodPut, "/api/v1/users/usr_missing/password", token, nil, map[string]any{"expected_revision": 1, "password": "reset-by-admin"}), http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
 }
 
 // An application-scoped user may change their own password and nothing else
@@ -350,7 +373,7 @@ func TestScopedUsersOnlyChangeTheirOwnPassword(t *testing.T) {
 		{http.MethodPut, "/api/v1/users/" + testAdminID + "/password", "ResetUserPassword"},
 	} {
 		before := f.deniedWrites(t, tc.operation)
-		body := map[string]any{"name": "x", "password": "another-password"}
+		body := map[string]any{"expected_revision": 1, "name": "x", "password": "another-password"}
 		if tc.method == http.MethodPost {
 			body = newUserBody("intruder@example.test", accessAll)
 		}

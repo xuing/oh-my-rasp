@@ -2,9 +2,9 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -24,26 +24,56 @@ import (
 // itself right after commit.
 const inlineDeliveryLease = 60 * time.Second
 
-// insertEventSQL inserts one event row, as control.IngestedEvent builds it,
-// claimed by $16 until the lease ($17 seconds) when $16 is not NULL.
-const insertEventSQL = `
+// insertEventsSQL inserts the events eventColumns holds ($1 to $14), in id
+// order, ingested at $15 and claimed by $16 until the lease ($17 seconds)
+// when $16 is not NULL. It returns the id and generation of each row it
+// stored.
+const insertEventsSQL = `
 	INSERT INTO event_ingest_outbox (
 		id, type, application_id, environment_id, agent_id, policy_id, policy_version,
 		hook, algorithm, severity, reported_severity, message, attributes, occurred_at, ingested_at, claimed_by, lease_until
 	)
-	VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16::text,
-		CASE WHEN $16::text IS NULL THEN NULL ELSE clock_timestamp() + make_interval(secs => $17::float8) END)`
+	SELECT r.id, r.type, r.application_id, r.environment_id, r.agent_id, NULLIF(r.policy_id, ''), r.policy_version,
+		r.hook, r.algorithm, r.severity, r.reported_severity, r.message, r.attributes::jsonb, r.occurred_at, $15, $16::text,
+		CASE WHEN $16::text IS NULL THEN NULL ELSE clock_timestamp() + make_interval(secs => $17::float8) END
+	FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::integer[],
+		$8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::timestamptz[])
+		AS r(id, type, application_id, environment_id, agent_id, policy_id, policy_version,
+			hook, algorithm, severity, reported_severity, message, attributes, occurred_at)
+	ORDER BY r.id COLLATE "C"
+	ON CONFLICT (id) DO NOTHING
+	RETURNING id, generation`
 
-func eventInsertArgs(event control.SecurityEvent, attributes string, ingestedAt time.Time, claim string) []any {
-	var claimedBy any
-	if claim != "" {
-		claimedBy = claim
+// eventColumns holds events as the columns of insertEventsSQL, one array per
+// column.
+type eventColumns struct {
+	ids, types, applications, environments, agents, policies []string
+	policyVersions                                           []int64
+	hooks, algorithms, severities, reportedSeverities        []string
+	messages, attributes                                     []string
+	occurredAt                                               []time.Time
+}
+
+func (c *eventColumns) add(event control.SecurityEvent) error {
+	attributes, err := json.Marshal(event.Attributes)
+	if err != nil {
+		return err
 	}
-	return []any{
-		event.ID, event.Type, event.ApplicationID, event.EnvironmentID, event.AgentID, event.PolicyID, event.PolicyVersion,
-		event.Hook, event.Algorithm, event.Severity, event.ReportedSeverity, event.Message, attributes,
-		event.OccurredAt.UTC(), ingestedAt, claimedBy, inlineDeliveryLease.Seconds(),
-	}
+	c.ids, c.types = append(c.ids, event.ID), append(c.types, event.Type)
+	c.applications, c.environments = append(c.applications, event.ApplicationID), append(c.environments, event.EnvironmentID)
+	c.agents, c.policies = append(c.agents, event.AgentID), append(c.policies, event.PolicyID)
+	c.policyVersions = append(c.policyVersions, int64(event.PolicyVersion))
+	c.hooks, c.algorithms = append(c.hooks, event.Hook), append(c.algorithms, event.Algorithm)
+	c.severities, c.reportedSeverities = append(c.severities, event.Severity), append(c.reportedSeverities, event.ReportedSeverity)
+	c.messages, c.attributes = append(c.messages, event.Message), append(c.attributes, string(attributes))
+	c.occurredAt = append(c.occurredAt, event.OccurredAt.UTC())
+	return nil
+}
+
+// args are $1 to $14 of insertEventsSQL.
+func (c *eventColumns) args() []any {
+	return []any{c.ids, c.types, c.applications, c.environments, c.agents, c.policies, c.policyVersions,
+		c.hooks, c.algorithms, c.severities, c.reportedSeverities, c.messages, c.attributes, c.occurredAt}
 }
 
 // DrainEventOutbox projects events that were stored but not yet projected
@@ -120,13 +150,15 @@ func (s *Store) deliverClaimed(ctx context.Context, claim string, events []claim
 		},
 		settle: func(part []claimedEvent) error { return s.CompleteEventOutboxDelivery(ctx, claim, claimedIDs(part)) },
 		fail: func(e claimedEvent) error {
-			_, err := s.db.ExecContext(ctx, `
-				UPDATE event_ingest_outbox
-				SET projection_attempts = projection_attempts + 1,
-					lease_until = GREATEST(lease_until, clock_timestamp() + make_interval(secs => $3::float8))
-				WHERE id = $1 AND claimed_by = $2 AND projected_at IS NULL
-			`, e.ID, claim, analyticsRetryDelay(e.attempts+1).Seconds())
-			return err
+			return s.transact(ctx, eventProjectionJob, func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `
+					UPDATE event_ingest_outbox
+					SET projection_attempts = projection_attempts + 1,
+						lease_until = GREATEST(lease_until, clock_timestamp() + make_interval(secs => $3::float8))
+					WHERE id = $1 AND claimed_by = $2 AND projected_at IS NULL
+				`, e.ID, claim, analyticsRetryDelay(e.attempts+1).Seconds())
+				return err
+			})
 		},
 	})
 }
@@ -155,52 +187,53 @@ func (s *Store) claimEventOutbox(ctx context.Context, claim string, limit int, l
 	if leaseTTL <= 0 {
 		leaseTTL = 60 * time.Second
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		WITH candidates AS (
-			SELECT id
-			FROM event_ingest_outbox
-			WHERE projected_at IS NULL
-				AND purged_at IS NULL
-				AND (lease_until IS NULL OR lease_until <= clock_timestamp())
-			ORDER BY ingested_at ASC, id ASC
-			LIMIT $1
-			FOR UPDATE SKIP LOCKED
-		)
-		UPDATE event_ingest_outbox AS e
-		SET claimed_by = $2,
-			lease_until = clock_timestamp() + make_interval(secs => $3::float8)
-		FROM candidates
-		WHERE e.id = candidates.id
-		RETURNING e.generation, e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
-			e.hook, e.algorithm, e.severity, e.message, e.attributes::text, e.occurred_at, e.projection_attempts
-	`, limit, claim, leaseTTL.Seconds())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	events := make([]claimedEvent, 0, limit)
-	for rows.Next() {
-		var event claimedEvent
-		var attributes string
-		if err := rows.Scan(
-			&event.Generation, &event.ID, &event.Type, &event.ApplicationID, &event.EnvironmentID, &event.AgentID, &event.PolicyID, &event.PolicyVersion,
-			&event.Hook, &event.Algorithm, &event.Severity, &event.Message, &attributes, &event.OccurredAt, &event.attempts,
-		); err != nil {
+	return within(ctx, s, eventProjectionJob, func(ctx context.Context, tx *sql.Tx) ([]claimedEvent, error) {
+		rows, err := tx.QueryContext(ctx, `
+			WITH candidates AS (
+				SELECT id
+				FROM event_ingest_outbox
+				WHERE projected_at IS NULL
+					AND purged_at IS NULL
+					AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+				ORDER BY ingested_at ASC, id ASC
+				LIMIT $1
+				FOR UPDATE SKIP LOCKED
+			)
+			UPDATE event_ingest_outbox AS e
+			SET claimed_by = $2,
+				lease_until = clock_timestamp() + make_interval(secs => $3::float8)
+			FROM candidates
+			WHERE e.id = candidates.id
+			RETURNING e.generation, e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
+				e.hook, e.algorithm, e.severity, e.message, e.attributes::text, e.occurred_at, e.projection_attempts
+		`, limit, claim, leaseTTL.Seconds())
+		if err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(attributes), &event.Attributes); err != nil {
-			return nil, err
+		defer rows.Close()
+		events := make([]claimedEvent, 0, limit)
+		for rows.Next() {
+			var event claimedEvent
+			var attributes string
+			if err := rows.Scan(
+				&event.Generation, &event.ID, &event.Type, &event.ApplicationID, &event.EnvironmentID, &event.AgentID, &event.PolicyID, &event.PolicyVersion,
+				&event.Hook, &event.Algorithm, &event.Severity, &event.Message, &attributes, &event.OccurredAt, &event.attempts,
+			); err != nil {
+				return nil, err
+			}
+			if err := json.Unmarshal([]byte(attributes), &event.Attributes); err != nil {
+				return nil, err
+			}
+			events = append(events, event)
 		}
-		events = append(events, event)
-	}
-	return events, rows.Err()
+		return events, rows.Err()
+	})
 }
 
 // CompleteEventOutboxDelivery marks claimed events projected and clears their
 // lease when claim still owns every row in eventIDs; otherwise it returns
 // control.ErrLeaseLost, and the rows another attempt holds are left to it
-// (projecting them twice leaves one copy). The rows are locked in id order,
-// as every writer of several events does.
+// (projecting them twice leaves one copy).
 func (s *Store) CompleteEventOutboxDelivery(ctx context.Context, claim string, eventIDs []string) error {
 	if len(eventIDs) == 0 {
 		return nil
@@ -209,27 +242,21 @@ func (s *Store) CompleteEventOutboxDelivery(ctx context.Context, claim string, e
 	if claim == "" {
 		return fmt.Errorf("%w: worker_id is required", control.ErrInvalid)
 	}
-	res, err := s.db.ExecContext(ctx, `
-		WITH locked AS (
-			SELECT id FROM event_ingest_outbox WHERE id = ANY($2::text[]) ORDER BY id COLLATE "C" FOR UPDATE
-		)
-		UPDATE event_ingest_outbox AS e
-		SET projected_at = clock_timestamp(),
-			claimed_by = NULL,
-			lease_until = NULL
-		FROM locked
-		WHERE e.id = locked.id
-			AND e.projected_at IS NULL
-			AND e.claimed_by = $1
-	`, claim, slices.Clone(eventIDs))
+	completed, err := within(ctx, s, eventProjectionJob, func(ctx context.Context, tx *sql.Tx) (int64, error) {
+		result, err := tx.ExecContext(ctx, `
+			UPDATE event_ingest_outbox
+			SET projected_at = clock_timestamp(), claimed_by = NULL, lease_until = NULL
+			WHERE id = ANY($2::text[]) AND projected_at IS NULL AND claimed_by = $1
+		`, claim, eventIDs)
+		if err != nil {
+			return 0, err
+		}
+		return result.RowsAffected()
+	})
 	if err != nil {
 		return err
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected != int64(len(eventIDs)) {
+	if completed != int64(len(eventIDs)) {
 		return control.ErrLeaseLost
 	}
 	return nil

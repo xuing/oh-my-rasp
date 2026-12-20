@@ -179,7 +179,12 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => Pro
         <Pencil />
         <span className="max-sm:sr-only">{t.instances.rename}</span>
       </Button>
-      <Button size="sm" variant="ghost" pending={ignore.isPending} onClick={() => ignore.run({ path, body: { ignored: !agent.ignored_at } })}>
+      <Button
+        size="sm"
+        variant="ghost"
+        pending={ignore.isPending}
+        onClick={() => ignore.run({ path, body: { ignored: !agent.ignored_at, expected_revision: agent.revision } })}
+      >
         {agent.ignored_at ? <Eye /> : <EyeOff />}
         <span className="max-sm:sr-only">{agent.ignored_at ? t.instances.unignore : t.instances.ignore}</span>
       </Button>
@@ -209,7 +214,10 @@ function RenameDialog({ agent, open, onOpenChange }: { agent: Agent; open: boole
 
 function Rename({ agent, close }: { agent: Agent; close: () => void }) {
   const { t } = useI18n();
-  const [alias, setAlias] = useState(agent.alias ?? "");
+  // The agent as the dialog opened on it: the alias starts from it and the rename is made against its revision, so a
+  // rename someone else made meanwhile is refused instead of overwritten.
+  const [opened] = useState(agent);
+  const [alias, setAlias] = useState(opened.alias ?? "");
   const save = useAction(
     {
       ...updateAgentMutation(),
@@ -222,7 +230,7 @@ function Rename({ agent, close }: { agent: Agent; close: () => void }) {
   );
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    save.run({ path: { agentID: agent.id }, body: { alias: alias.trim() } });
+    save.run({ path: { agentID: agent.id }, body: { alias: alias.trim(), expected_revision: opened.revision } });
   };
 
   return (

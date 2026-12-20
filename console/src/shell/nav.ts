@@ -39,7 +39,7 @@ export const appPages = [
 
 export type AppPagePath = (typeof appPages)[number]["to"];
 
-export const organizationPages = [
+export const installationPages = [
   { to: "/policies", label: (t) => t.nav.policies, icon: FileCode2, capability: "policies:read" },
   { to: "/alerts", label: (t) => t.nav.alerts, icon: Bell, capability: "alert_rules:read" },
   { to: "/applications", label: (t) => t.nav.applications, icon: Boxes, capability: "applications:read" },
@@ -51,11 +51,11 @@ export const adminPages = [
   { to: "/admin/system", label: (t) => t.nav.system, icon: SlidersHorizontal, capability: "system:manage" },
 ] as const satisfies readonly Page<`/admin/${string}`>[];
 
-type OrgPagePath = (typeof organizationPages)[number]["to"] | (typeof adminPages)[number]["to"];
-export type PagePath = AppPagePath | OrgPagePath;
+type InstallationPagePath = (typeof installationPages)[number]["to"] | (typeof adminPages)[number]["to"];
+export type PagePath = AppPagePath | InstallationPagePath;
 
 // Built from the same lists PagePath is, so every path has its entry.
-const capabilityOf = Object.fromEntries([...appPages, ...organizationPages, ...adminPages].map((page) => [page.to, page.capability])) as Record<
+const capabilityOf = Object.fromEntries([...appPages, ...installationPages, ...adminPages].map((page) => [page.to, page.capability])) as Record<
   PagePath,
   Capability
 >;
@@ -72,7 +72,7 @@ export const firstAppPage = (capabilities: readonly Capability[]): AppPagePath =
 export const requirePage = (queryClient: QueryClient, path: PagePath) => requireCapability(queryClient, capabilityOf[path]);
 
 /** Paths of the previous console, each sent once to its new home. */
-export const legacyPaths: Record<string, { app: AppPagePath } | { org: OrgPagePath }> = {
+export const legacyPaths: Record<string, { app: AppPagePath } | { org: InstallationPagePath }> = {
   overview: { app: "/apps/$appId/overview" },
   threats: { app: "/apps/$appId/threats" },
   instances: { app: "/apps/$appId/instances" },

@@ -1,5 +1,6 @@
-import { createApplication, createEnvironment, createPolicy, createPolicyAssignment, previewPolicyAssignment, updatePolicy } from "../src/api/gen/sdk.gen";
+import { createApplication, createEnvironment, createPolicy, createPolicyAssignment, previewPolicyAssignment } from "../src/api/gen/sdk.gen";
 import { expect, refetchInBackground, t, test } from "./fixtures";
+import { changePolicy } from "./elsewhere";
 
 test("the effective policy is the seeded one, assigned to the application", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/protection`);
@@ -141,7 +142,7 @@ test("a policy chosen in the assign dialog and archived elsewhere is not replace
   await page.getByRole("option", { name: new RegExp(policy.name) }).click();
   await expect(choice).toContainText(policy.name);
 
-  await updatePolicy({ client, throwOnError: true, path: { policyID: policy.id }, body: { archived: true } });
+  await changePolicy(client, policy.id, { archived: true });
   await refetchInBackground(page);
   await expect(dialog.getByText(t.policies.assignPolicyGone)).toBeVisible();
   await expect(choice).toContainText(t.common.choose);

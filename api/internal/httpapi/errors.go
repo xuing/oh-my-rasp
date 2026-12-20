@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -54,7 +55,15 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 		if conflict.Field != "" {
 			fields = []control.FieldError{{Path: conflict.Field, Code: control.FieldConflict, Message: cmp.Or(conflict.FieldMessage, "is already in use")}}
 		}
-		writeErrorResponse(w, http.StatusConflict, "conflict", conflict.Message, fields)
+		body := errorBody("conflict", conflict.Message, fields)
+		if current, ok := conflict.Current.(currentBody); ok {
+			writeJSON(w, http.StatusConflict, struct {
+				generated.Error
+				Current any `json:"current"`
+			}{body, current.body})
+			return
+		}
+		writeJSON(w, http.StatusConflict, body)
 		return
 	}
 	for _, class := range errorClasses {
@@ -68,6 +77,49 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 		s.logger.Error("internal server error", "error", err.Error())
 	}
 	writeErrorResponse(w, http.StatusInternalServerError, "internal_error", "The server could not complete the request.", nil)
+}
+
+// currentBody is the resource a stale edit collided with, in the body a GET
+// of it answers the caller. writeError sends a conflict's current only in
+// this form, so a domain value never reaches the wire as it is.
+type currentBody struct{ body any }
+
+// answerCurrent puts the resource of a stale edit's conflict into the body
+// the caller of ctx is answered with: the operation's own context, the one
+// its success path encodes with.
+func answerCurrent(ctx context.Context, err error) error {
+	var conflict control.ConflictError
+	if !errors.As(err, &conflict) || conflict.Current == nil {
+		return err
+	}
+	body := resourceBody(ctx, conflict.Current)
+	conflict.Current = nil
+	if body != nil {
+		conflict.Current = currentBody{body}
+	}
+	return conflict
+}
+
+// resourceBody is the one map from a resource the console edits to its
+// response body, as the operation that edits it answers on success.
+func resourceBody(ctx context.Context, resource any) any {
+	switch resource := resource.(type) {
+	case control.User:
+		return openAPIUser(resource)
+	case control.Application:
+		return openAPIApplication(resource)
+	case control.Environment:
+		return openAPIEnvironment(resource)
+	case control.AgentView:
+		return openAPIAgent(resource)
+	case control.Policy:
+		return policyBody(ctx, resource)
+	case control.AlertRule:
+		return alertRuleBody(ctx, resource)
+	case control.SystemSettings:
+		return openAPISystemSettings(resource)
+	}
+	return nil
 }
 
 // writeRequestError answers a request whose body the edge could not read as

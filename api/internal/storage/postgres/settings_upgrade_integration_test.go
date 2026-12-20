@@ -17,6 +17,10 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations/legacysettings"
 )
 
+// legacyOrganizationID is the one organization a schema held before the
+// installation became the tenant (migration 051).
+const legacyOrganizationID = "org_default"
+
 // legacySettings is a scratch schema migrated by the runner up to just before
 // the conversion of application_settings, with an organization and a user,
 // for tests that write legacy rows and then convert them.
@@ -42,8 +46,8 @@ func newLegacySettings(t *testing.T, session string) *legacySettings {
 		t.Fatalf("migrate up to the settings conversion: %v", err)
 	}
 	l := &legacySettings{t: t, db: db, dsn: dsn}
-	l.exec(`INSERT INTO organizations (id, name) VALUES ($1, 'Upgrade')`, defaultOrganizationID)
-	l.exec(`INSERT INTO users (id, organization_id, email, name, password_hash) VALUES ('usr_upgrade', $1, 'upgrade@example.com', 'Upgrade', 'x')`, defaultOrganizationID)
+	l.exec(`INSERT INTO organizations (id, name) VALUES ($1, 'Upgrade')`, legacyOrganizationID)
+	l.exec(`INSERT INTO users (id, organization_id, email, name, password_hash) VALUES ('usr_upgrade', $1, 'upgrade@example.com', 'Upgrade', 'x')`, legacyOrganizationID)
 	return l
 }
 
@@ -74,7 +78,7 @@ func (l *legacySettings) exec(query string, args ...any) {
 // addApplication creates an application with one environment, id and envID.
 func (l *legacySettings) addApplication(id, envID string) {
 	l.t.Helper()
-	l.exec(`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ($1, $2, $1, 'x', 'x')`, id, defaultOrganizationID)
+	l.exec(`INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES ($1, $2, $1, 'x', 'x')`, id, legacyOrganizationID)
 	l.exec(`INSERT INTO environments (id, application_id, name, kind) VALUES ($1, $2, 'production', 'production')`, envID, id)
 }
 
@@ -251,7 +255,98 @@ func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session str
 		t.Fatal(err)
 	}
 	legacy.convert()
+	// The case the review named, in plain terms: the Java agent matches a
+	// request for /p/8080.0 against an allowlist entry that was the number
+	// 8080, and does not match /p/8080.
+	i := slices.IndexFunc(cases, func(c settingsUpgradeCase) bool { return c.Name == "allowlist entries of other JSON types" })
+	if probes := cases[i].Agents["application"].Java.Allowlisted; !probes["/p/8080.0"] || probes["/p/8080"] {
+		t.Errorf("the Java agent no longer matches the number 8080 the way the golden file says: %v", probes)
+	}
+	// And the endpoints of the review's sanitizer table, as url.Parse
+	// re-spelled them for agents.
+	for name, endpoint := range map[string]string{
+		"endpoint with a space in its path (agents received it escaped)":          "https://scorer.example.com/a%20b",
+		"endpoint with a host outside ASCII (agents received it percent-encoded)": "https://%E4%BE%8B%E3%81%88.example/score",
+		"endpoint with an escaped slash and a space in its path":                  "https://scorer.example.com/a/b/c%20d",
+		"endpoint with an escaped slash in its path":                              "https://scorer.example.com/a%2Fb/c",
+		"endpoint with a port past 65535":                                         "https://scorer.example.com:65536/score",
+	} {
+		i := slices.IndexFunc(cases, func(c settingsUpgradeCase) bool { return c.Name == name })
+		if i < 0 {
+			t.Fatalf("no case %q", name)
+		}
+		if got := legacy.scalar(`SELECT decision_model ->> 'endpoint' FROM protection_settings WHERE application_id = $1 AND environment_id IS NULL`, ids[i][0]); got != endpoint {
+			t.Errorf("%s: the stored endpoint is %q, expected %q", name, got, endpoint)
+		}
+	}
 
+	// Every row left out is in the audit log once, with where it was and why,
+	// and nothing it held; so are the system settings removed.
+	var want, got []string
+	for i, c := range cases {
+		for _, skipped := range c.Skipped {
+			scope, key, _ := strings.Cut(skipped, "/")
+			at := ids[i][0] + "/" + scope
+			if scope == "environment" {
+				at += "/" + ids[i][1]
+			}
+			want = append(want, at+"/"+key)
+		}
+	}
+	want = append(want, " Protection.Hardening /system/ Protection.Hardening ", "protection.decision_model/system/protection.decision_model")
+	for _, row := range legacy.skippedRows() {
+		got = append(got, row.key)
+	}
+	if missing, unexpected := setDifference(want, got), setDifference(got, want); len(missing)+len(unexpected) > 0 || len(want) != len(got) {
+		t.Errorf("audit rows for the rows left out: %d expected, %d logged\nmissing %q\nunexpected %q", len(want), len(got), missing, unexpected)
+	}
+	// The preview listed exactly these rows, for the same reasons.
+	var previewed, logged []string
+	for _, row := range preview {
+		at := row.ApplicationID + "/" + row.Scope
+		if row.Scope == "system" {
+			at = row.Setting + "/" + row.Scope
+		}
+		if row.Scope == "environment" {
+			at += "/" + row.EnvironmentID
+		}
+		previewed = append(previewed, at+"/"+row.Setting+": "+row.Reason)
+	}
+	for _, row := range legacy.skippedRows() {
+		logged = append(logged, row.key+": "+row.reason)
+	}
+	if missing, unexpected := setDifference(logged, previewed), setDifference(previewed, logged); len(missing)+len(unexpected) > 0 || len(previewed) != len(logged) {
+		t.Errorf("the preview differs from the audit log\nnot previewed %q\nnot logged %q", missing, unexpected)
+	}
+	if len(want) < 70 {
+		t.Errorf("only %d rows are left out", len(want))
+	}
+	if left := legacy.scalar(`SELECT string_agg(key, ',' ORDER BY key) FROM system_settings`); left != "server.public_url" {
+		t.Errorf("system settings after the upgrade: %s", left)
+	}
+
+	// No credential anywhere: the legacy table is kept for replicas of an
+	// older release, so its decision models are scrubbed too.
+	for _, table := range []string{"application_settings", "system_settings", "protection_settings", "audit_logs"} {
+		if leaked := legacy.scalar(`SELECT count(*)::text FROM `+table+` AS t WHERE t::text ~* $1`, credentialCanaries); leaked != "0" {
+			t.Errorf("%s rows of %s still hold a credential", leaked, table)
+		}
+	}
+	if leaked := legacy.scalar(`SELECT count(*)::text FROM protection_settings WHERE decision_model ->> 'endpoint' ~ '[@?#]'`); leaked != "0" {
+		t.Errorf("%s stored endpoints hold userinfo, a query or a fragment", leaked)
+	}
+
+	// The editor of the legacy rows is kept.
+	if unattributed := legacy.scalar(`SELECT count(*)::text FROM protection_settings WHERE updated_by IS DISTINCT FROM 'usr_upgrade' OR updated_by_email IS DISTINCT FROM 'upgrade@example.com'`); unattributed != "0" {
+		t.Errorf("%s converted rows lost their editor", unattributed)
+	}
+
+	// What agents receive is read through the store, which runs on a schema
+	// migrated all the way: what the conversion wrote must reach them through
+	// every migration after it.
+	if err := migrations.Apply(t.Context(), legacy.db, migrations.Postgres); err != nil {
+		t.Fatalf("migrate past the conversion: %v", err)
+	}
 	store := NewStore(legacy.db, time.Now)
 	for i, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
@@ -341,92 +436,6 @@ func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session str
 				}
 			}
 		})
-	}
-
-	// The case the review named, in plain terms: the Java agent matches a
-	// request for /p/8080.0 against an allowlist entry that was the number
-	// 8080, and does not match /p/8080.
-	i := slices.IndexFunc(cases, func(c settingsUpgradeCase) bool { return c.Name == "allowlist entries of other JSON types" })
-	if probes := cases[i].Agents["application"].Java.Allowlisted; !probes["/p/8080.0"] || probes["/p/8080"] {
-		t.Errorf("the Java agent no longer matches the number 8080 the way the golden file says: %v", probes)
-	}
-	// And the endpoints of the review's sanitizer table, as url.Parse
-	// re-spelled them for agents.
-	for name, endpoint := range map[string]string{
-		"endpoint with a space in its path (agents received it escaped)":          "https://scorer.example.com/a%20b",
-		"endpoint with a host outside ASCII (agents received it percent-encoded)": "https://%E4%BE%8B%E3%81%88.example/score",
-		"endpoint with an escaped slash and a space in its path":                  "https://scorer.example.com/a/b/c%20d",
-		"endpoint with an escaped slash in its path":                              "https://scorer.example.com/a%2Fb/c",
-		"endpoint with a port past 65535":                                         "https://scorer.example.com:65536/score",
-	} {
-		i := slices.IndexFunc(cases, func(c settingsUpgradeCase) bool { return c.Name == name })
-		if i < 0 {
-			t.Fatalf("no case %q", name)
-		}
-		if got := legacy.scalar(`SELECT decision_model ->> 'endpoint' FROM protection_settings WHERE application_id = $1 AND environment_id IS NULL`, ids[i][0]); got != endpoint {
-			t.Errorf("%s: the stored endpoint is %q, expected %q", name, got, endpoint)
-		}
-	}
-
-	// Every row left out is in the audit log once, with where it was and why,
-	// and nothing it held; so are the system settings removed.
-	var want, got []string
-	for i, c := range cases {
-		for _, skipped := range c.Skipped {
-			scope, key, _ := strings.Cut(skipped, "/")
-			at := ids[i][0] + "/" + scope
-			if scope == "environment" {
-				at += "/" + ids[i][1]
-			}
-			want = append(want, at+"/"+key)
-		}
-	}
-	want = append(want, " Protection.Hardening /system/ Protection.Hardening ", "protection.decision_model/system/protection.decision_model")
-	for _, row := range legacy.skippedRows() {
-		got = append(got, row.key)
-	}
-	if missing, unexpected := setDifference(want, got), setDifference(got, want); len(missing)+len(unexpected) > 0 || len(want) != len(got) {
-		t.Errorf("audit rows for the rows left out: %d expected, %d logged\nmissing %q\nunexpected %q", len(want), len(got), missing, unexpected)
-	}
-	// The preview listed exactly these rows, for the same reasons.
-	var previewed, logged []string
-	for _, row := range preview {
-		at := row.ApplicationID + "/" + row.Scope
-		if row.Scope == "system" {
-			at = row.Setting + "/" + row.Scope
-		}
-		if row.Scope == "environment" {
-			at += "/" + row.EnvironmentID
-		}
-		previewed = append(previewed, at+"/"+row.Setting+": "+row.Reason)
-	}
-	for _, row := range legacy.skippedRows() {
-		logged = append(logged, row.key+": "+row.reason)
-	}
-	if missing, unexpected := setDifference(logged, previewed), setDifference(previewed, logged); len(missing)+len(unexpected) > 0 || len(previewed) != len(logged) {
-		t.Errorf("the preview differs from the audit log\nnot previewed %q\nnot logged %q", missing, unexpected)
-	}
-	if len(want) < 70 {
-		t.Errorf("only %d rows are left out", len(want))
-	}
-	if left := legacy.scalar(`SELECT string_agg(key, ',' ORDER BY key) FROM system_settings`); left != "server.public_url" {
-		t.Errorf("system settings after the upgrade: %s", left)
-	}
-
-	// No credential anywhere: the legacy table is kept for replicas of an
-	// older release, so its decision models are scrubbed too.
-	for _, table := range []string{"application_settings", "system_settings", "protection_settings", "audit_logs"} {
-		if leaked := legacy.scalar(`SELECT count(*)::text FROM `+table+` AS t WHERE t::text ~* $1`, credentialCanaries); leaked != "0" {
-			t.Errorf("%s rows of %s still hold a credential", leaked, table)
-		}
-	}
-	if leaked := legacy.scalar(`SELECT count(*)::text FROM protection_settings WHERE decision_model ->> 'endpoint' ~ '[@?#]'`); leaked != "0" {
-		t.Errorf("%s stored endpoints hold userinfo, a query or a fragment", leaked)
-	}
-
-	// The editor of the legacy rows is kept.
-	if unattributed := legacy.scalar(`SELECT count(*)::text FROM protection_settings WHERE updated_by IS DISTINCT FROM 'usr_upgrade' OR updated_by_email IS DISTINCT FROM 'upgrade@example.com'`); unattributed != "0" {
-		t.Errorf("%s converted rows lost their editor", unattributed)
 	}
 }
 

@@ -3,7 +3,7 @@ import { createApplication, deleteApplication } from "../src/api/gen/sdk.gen";
 import { ja } from "../src/i18n/ja";
 import { zh } from "../src/i18n/zh";
 import { pagePaths, pages } from "./pages";
-import { adminPages, appPages, organizationPages } from "../src/shell/nav";
+import { adminPages, appPages, installationPages } from "../src/shell/nav";
 import { expect, expectServerError, t, test } from "./fixtures";
 
 const heading = (page: Page, name: string) => page.getByRole("heading", { level: 1, name, exact: true });
@@ -33,7 +33,7 @@ test("every page in the sidebar opens with its heading", async ({ page, seed }) 
   await page.goto(`/apps/${seed.application.id}/overview`);
   const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
   // The expected pages are listed independently of the navigation table, so removing one from both fails here.
-  expect([...appPages, ...organizationPages, ...adminPages].map(({ to }) => to).sort()).toEqual([...pagePaths].sort());
+  expect([...appPages, ...installationPages, ...adminPages].map(({ to }) => to).sort()).toEqual([...pagePaths].sort());
   for (const { path, name } of pages(seed.application.id)) {
     await sidebar.getByRole("link", { name, exact: true }).click();
     await expect(page).toHaveURL((url) => url.pathname === path);

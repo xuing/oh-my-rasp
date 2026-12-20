@@ -105,31 +105,40 @@ export function rebase<T extends object>(base: T, server: T, draft: T, previous:
 
 /**
  * Where a draft stands against the server: `seen` is the snapshot last taken in and `at` when it was fetched; `base` is
- * what the draft is measured against, which runs ahead of `seen` between a save's success and its refetch; `clashes`
- * are edited fields the server also changed.
+ * what the draft is measured against, which runs ahead of `seen` between a save's success and its refetch; `revision`
+ * is the server's revision of `base`, the one a save says it was made against; `clashes` are edited fields the server
+ * also changed.
  */
-export type EditSync<T> = { seen: T; at: number; base: T; clashes: ReadonlySet<keyof T> };
+export type EditSync<T> = { seen: T; at: number; base: T; revision: number; clashes: ReadonlySet<keyof T> };
 
-export const startSync = <T>(server: T, at: number): EditSync<T> => ({ seen: server, at, base: server, clashes: new Set() });
+export const startSync = <T>(server: T, at: number, revision: number): EditSync<T> => ({ seen: server, at, base: server, revision, clashes: new Set() });
 
 /**
  * Takes a server snapshot fetched at `at` in. A value other than the one last seen, or any fetch newer than it, is the
  * server's word: after a save, a refetch that answers with the old value means someone restored it, not that nothing
- * changed. Null when the snapshot is the one already taken in.
+ * changed. The draft is then measured against that snapshot, at its revision. Null when the snapshot is the one
+ * already taken in.
  */
-export function reconcile<T extends object>(sync: EditSync<T>, server: T, at: number, draft: T) {
+export function reconcile<T extends object>(sync: EditSync<T>, server: T, at: number, revision: number, draft: T) {
   if (at === sync.at && sameValue(sync.seen, server)) return null;
   const moved = rebase(sync.base, server, draft, sync.clashes);
-  return { sync: { seen: server, at, base: server, clashes: moved.clashes }, draft: moved.draft };
-}
-
-/** A save succeeded: what it carried becomes the base, so only what was typed after submitting is still an edit. */
-export function acknowledge<T extends object>(sync: EditSync<T>, submitted: Partial<T>): EditSync<T> {
-  return { ...sync, base: { ...sync.base, ...submitted } };
+  return { sync: { seen: server, at, base: server, revision, clashes: moved.clashes }, draft: moved.draft };
 }
 
 /**
- * A form that edits what the server holds, read at `fetchedAt` (the query's dataUpdatedAt; 0 for a form that creates).
+ * A save succeeded: what it carried becomes the base, at the revision the server answered with, so only what was typed
+ * after submitting is still an edit and the next save is made against the revision this one produced.
+ */
+export function acknowledge<T extends object>(sync: EditSync<T>, submitted: Partial<T>, revision: number): EditSync<T> {
+  return { ...sync, base: { ...sync.base, ...submitted }, revision };
+}
+
+/**
+ * A form that edits what the server holds, read at `fetchedAt` (the query's dataUpdatedAt; 0 for a form that creates)
+ * and at `revision` (the resource's; 0 for a form that creates). The submit handler receives the revision the edits
+ * were made against, the `expected_revision` a save sends: a save the server refuses as stale refetches, and the
+ * latest lands here like any refetch, so the fields someone else also changed show as `incoming` and the next save is
+ * made against what the person has now seen.
  * When the server changes, each field the operator has not edited takes the new value and each edited field keeps
  * the edit (a list is one value, so a removed condition stays removed). `changed` names the edited fields: what a
  * PATCH carries and what the discard guard protects. `incoming` is on while the server changed a field the operator
@@ -139,35 +148,41 @@ export function acknowledge<T extends object>(sync: EditSync<T>, submitted: Part
  * when it answers with what was there before the save. react-hook-form's own dirty state follows touched fields and
  * misses a list removal, so nothing here reads it.
  */
-export function useEditForm<TInput extends FieldValues, TOutput>(server: TInput, resolver: Resolver<TInput, unknown, TOutput>, fetchedAt: number) {
+export function useEditForm<TInput extends FieldValues, TOutput>(
+  server: TInput,
+  resolver: Resolver<TInput, unknown, TOutput>,
+  fetchedAt: number,
+  revision = 0,
+) {
   const form = useForm<TInput, unknown, TOutput>({ resolver, defaultValues: server as DefaultValues<TInput> });
   const values = form.watch();
-  const [sync, setSync] = useState(() => startSync(server, fetchedAt));
+  const [sync, setSync] = useState(() => startSync(server, fetchedAt, revision));
   const submitted = useRef<Partial<TInput> | null>(null);
   // Before paint, so no frame shows a draft measured against a server it has not been reconciled with. A newer fetch
   // that moves nothing leaves the inputs untouched, so a background refresh never disturbs typing.
   useLayoutEffect(() => {
     const draft = form.getValues();
-    const next = reconcile(sync, server, fetchedAt, draft);
+    const next = reconcile(sync, server, fetchedAt, revision, draft);
     if (!next) return;
     if (!sameValue(next.draft, draft)) form.reset(next.draft, { keepErrors: true, keepTouched: true, keepIsSubmitted: true, keepSubmitCount: true });
     setSync(next.sync);
-  }, [form, server, fetchedAt, sync]);
+  }, [form, server, fetchedAt, revision, sync]);
   const changed = changedFields(sync.base, values);
   const submit =
-    (onValid: (output: TOutput, edits: ReadonlySet<keyof TInput>) => unknown) =>
+    (onValid: (output: TOutput, edits: ReadonlySet<keyof TInput>, revision: number) => unknown) =>
     (event?: BaseSyntheticEvent): Promise<void> => {
       const draft = form.getValues();
       const edits = changedFields(sync.base, draft);
       return form.handleSubmit(async (output) => {
         submitted.current = Object.fromEntries([...edits].map((key) => [key, draft[key]])) as Partial<TInput>;
-        await onValid(output, edits);
+        await onValid(output, edits, sync.revision);
       })(event);
     };
-  const saved = () => {
+  /** Call in the write's onSuccess with what it answered; a write that creates answers with no revision to keep. */
+  const saved = (answer?: { revision: number }) => {
     const acknowledged = submitted.current;
     submitted.current = null;
-    if (acknowledged) setSync((previous) => acknowledge(previous, acknowledged));
+    if (acknowledged) setSync((previous) => acknowledge(previous, acknowledged, answer?.revision ?? previous.revision));
   };
   const discard = () => form.reset(sync.base, { keepDefaultValues: true });
   return { form, changed, incoming: [...sync.clashes].some((key) => changed.has(key)), submit, saved, discard };

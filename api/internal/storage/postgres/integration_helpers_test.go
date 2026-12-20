@@ -1,17 +1,15 @@
 package postgres
 
 import (
-	"context"
 	"database/sql"
-	"fmt"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 const integrationAdminPassword = "postgres-test-admin-password"
@@ -22,14 +20,11 @@ const integrationAdminPassword = "postgres-test-admin-password"
 var connectionStrings sync.Map // *sql.DB -> string
 
 // openSeededStore connects to the shared integration database, migrates and
-// seeds it, and returns the store with the bootstrap admin's user ID. The
-// database persists across runs, so tests must use fresh names.
-func openSeededStore(t *testing.T) (*Store, string) {
+// seeds it, and returns the store with the bootstrap administrator signed in.
+// The database persists across runs, so tests must use fresh names.
+func openSeededStore(t *testing.T) (*Store, storetest.Actor) {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
+	dsn := testenv.Require(t, testenv.PostgresDSN)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open postgres: %v", err)
@@ -44,11 +39,7 @@ func openSeededStore(t *testing.T) (*Store, string) {
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	session, _, err := store.Login(ctx, "admin@ohmyrasp.local", integrationAdminPassword)
-	if err != nil {
-		t.Fatalf("login admin: %v", err)
-	}
-	return store, session.UserID
+	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 }
 
 // openScratchDB migrates a fresh schema of the integration database and drops
@@ -64,36 +55,8 @@ func openScratchDB(t *testing.T) *sql.DB {
 // when migrate is set, and returns the DSN that reaches it.
 func openScratchSchema(t *testing.T, migrate bool) (*sql.DB, string) {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_POSTGRES_TEST_DSN to run postgres integration tests")
-	}
-	owner, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open postgres: %v", err)
-	}
-	if err := pgtest.EnsureCitext(t.Context(), owner, migrations.PostgresMigrationLockID); err != nil {
-		t.Fatalf("install citext: %v", err)
-	}
-	schema := fmt.Sprintf("scratch_%d", time.Now().UnixNano())
-	if _, err := owner.ExecContext(t.Context(), `CREATE SCHEMA `+schema); err != nil {
-		t.Fatalf("create schema: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = owner.ExecContext(context.Background(), `DROP SCHEMA `+schema+` CASCADE`)
-		_ = owner.Close()
-	})
-	separator := "?"
-	if strings.Contains(dsn, "?") {
-		separator = "&"
-	}
-	scratchDSN := dsn + separator + "search_path=" + schema + ",public"
-	db, err := sql.Open("pgx", scratchDSN)
-	if err != nil {
-		t.Fatalf("open scratch schema: %v", err)
-	}
+	db, scratchDSN := pgtest.Schema(t, migrations.PostgresMigrationLockID)
 	connectionStrings.Store(db, scratchDSN)
-	t.Cleanup(func() { _ = db.Close() })
 	if migrate {
 		if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
 			t.Fatalf("apply migrations: %v", err)
@@ -111,14 +74,6 @@ func must[T any](value T, err error) T {
 	return value
 }
 
-// inOrganization returns a store of a second organization in store's
-// database, the state a multi-organization installation is in.
-func inOrganization(t *testing.T, store *Store, organizationID string) *Store {
-	t.Helper()
-	if _, err := store.db.ExecContext(t.Context(), `INSERT INTO organizations (id, name) VALUES ($1, $1)`, organizationID); err != nil {
-		t.Fatalf("create organization: %v", err)
-	}
-	other := *store
-	other.organizationID = organizationID
-	return &other
+func rollback(tx *sql.Tx) {
+	_ = tx.Rollback()
 }

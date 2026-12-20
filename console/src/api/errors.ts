@@ -72,12 +72,16 @@ export function isApiError(error: unknown, code?: string): error is ApiError {
   return error instanceof ApiError && (code === undefined || error.code === code);
 }
 
+/** The members a write names the state it was prepared against by; a conflict on one of them means that state left. */
+const concurrencyTokens = ["/expected_", "/based_on_latest"];
+
 /**
- * A write that lost an optimistic-concurrency race: the server names the `expected_…` token it rejected. The caller
- * refetches and asks the person to review the latest state, instead of reporting a rule violation.
+ * A write that lost an optimistic-concurrency race: the server names the token it rejected (`expected_revision`,
+ * `based_on_latest`). The refetch every conflict triggers brings the latest state, and the person reviews it, instead
+ * of reading a rule violation.
  */
 export function isStale(error: unknown): error is ApiError {
-  return isApiError(error, "conflict") && error.fields.some((field) => field.path.startsWith("/expected_"));
+  return isApiError(error, "conflict") && error.fields.some((field) => concurrencyTokens.some((token) => field.path.startsWith(token)));
 }
 
 /** Sentences a call site knows better than the generic ones, keyed by error code (e.g. `conflict` on delete). */
@@ -104,7 +108,7 @@ export function errorMessage(error: unknown, t: Catalog, overrides?: ErrorOverri
     case "not_found":
       return t.errors.notFound;
     case "conflict":
-      return t.errors.conflict;
+      return isStale(error) ? t.errors.stale : t.errors.conflict;
     case "invalid_request":
     case "invalid_json":
       return error.fields.length > 0 ? t.errors.invalidFields(error.fields.length) : t.errors.invalid;

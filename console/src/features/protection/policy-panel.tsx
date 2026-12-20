@@ -20,13 +20,13 @@ const sameScope = (a: PolicyScope, b: PolicyScope) =>
   a.kind === b.kind && (a.application_id ?? "") === (b.application_id ?? "") && (a.environment_id ?? "") === (b.environment_id ?? "");
 
 /**
- * What a scope runs: its own assignment, or the nearest enclosing one (environment → application → organization).
+ * What a scope runs: its own assignment, or the nearest enclosing one (environment → application → installation).
  * A current row without a target means the scope was unassigned and inherits.
  */
 function resolve(items: readonly PolicyAssignment[], scope: PolicyScope) {
   const chain: PolicyScope[] = [scope];
   if (scope.kind === "environment") chain.push({ kind: "application", application_id: scope.application_id });
-  if (scope.kind !== "organization") chain.push({ kind: "organization" });
+  if (scope.kind !== "installation") chain.push({ kind: "installation" });
   const own = items.find((item) => sameScope(item.scope, scope));
   for (const candidate of chain) {
     const row = items.find((item) => sameScope(item.scope, candidate) && item.target);

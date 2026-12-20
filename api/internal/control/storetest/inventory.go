@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -16,24 +17,27 @@ type inventoryFixture struct {
 	prodAgent    control.Agent
 	stageAgent   control.Agent
 	foreignAgent control.Agent
+	// reporting is a request of an agent of app.
+	reporting context.Context
 }
 
-func newInventoryFixture(t *testing.T, store control.Store, actorID string) inventoryFixture {
+func newInventoryFixture(t *testing.T, store control.Store, admin Actor) inventoryFixture {
 	t.Helper()
 	ctx := t.Context()
 	var f inventoryFixture
 	var err error
-	if f.app, err = store.CreateApplication(ctx, actorID, control.Application{Name: "Inventory " + control.NewID("app")}); err != nil {
+	if f.app, err = store.CreateApplication(admin.In(ctx), control.Application{Name: "Inventory " + control.NewID("app")}); err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	if f.prod, err = store.CreateEnvironment(ctx, actorID, f.app.ID, control.Environment{Name: "production"}); err != nil {
+	if f.prod, err = store.CreateEnvironment(admin.In(ctx), f.app.ID, control.Environment{Name: "production"}); err != nil {
 		t.Fatalf("create production: %v", err)
 	}
-	if f.stage, err = store.CreateEnvironment(ctx, actorID, f.app.ID, control.Environment{Name: "staging"}); err != nil {
+	if f.stage, err = store.CreateEnvironment(admin.In(ctx), f.app.ID, control.Environment{Name: "staging"}); err != nil {
 		t.Fatalf("create staging: %v", err)
 	}
+	f.reporting = AsAgentOf(t, store, f.app)
 	register := func(envID, hostname string) control.Agent {
-		agent, err := store.RegisterAgent(ctx, f.app.ID, f.app.Secret, control.Agent{EnvironmentID: envID, Hostname: hostname, Version: "1.0.0", Runtime: "java"})
+		agent, err := store.RegisterAgent(f.reporting, control.Agent{EnvironmentID: envID, Hostname: hostname, Version: "1.0.0", Runtime: "java"})
 		if err != nil {
 			t.Fatalf("register %s: %v", hostname, err)
 		}
@@ -44,9 +48,9 @@ func newInventoryFixture(t *testing.T, store control.Store, actorID string) inve
 	return f
 }
 
-func ingestDependency(t *testing.T, store control.Store, dep control.Dependency) control.Dependency {
+func (f inventoryFixture) ingestDependency(t *testing.T, store control.Store, dep control.Dependency) control.Dependency {
 	t.Helper()
-	stored, err := store.IngestDependency(t.Context(), dep)
+	stored, err := store.IngestDependency(f.reporting, dep)
 	if err != nil {
 		t.Fatalf("ingest %s: %v", dep.Name, err)
 	}
@@ -63,7 +67,7 @@ func dependencyNames(page control.DependencyPage) []string {
 
 func listDependencies(t *testing.T, store control.Store, query control.DependencyQuery) control.DependencyPage {
 	t.Helper()
-	page, err := store.ListDependencies(t.Context(), query)
+	page, err := store.ListDependencies(tenancy.WithScope(t.Context(), tenancy.All()), query)
 	if err != nil {
 		t.Fatalf("list dependencies %+v: %v", query, err)
 	}
@@ -89,13 +93,13 @@ func requireValidation(t *testing.T, what string, err error, path string, code s
 // package, version, ecosystem), the severity order of vulnerabilities, the
 // shared filter set of list, summary and stream, the list order and its
 // paging.
-func DependencyInventory(t *testing.T, store control.Store, actorID string) {
+func DependencyInventory(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
+	ctx := admin.In(t.Context())
+	f := newInventoryFixture(t, store, admin)
 	at := time.Now().UTC().Truncate(time.Second)
 	in := func(agent control.Agent, name string, vulnerabilities ...control.DependencyVulnerability) control.Dependency {
-		return ingestDependency(t, store, control.Dependency{
+		return f.ingestDependency(t, store, control.Dependency{
 			ApplicationID: f.app.ID, AgentID: agent.ID, Name: name, Version: "1.0.0", Ecosystem: "Maven",
 			Licenses: []string{"Apache-2.0"}, Vulnerabilities: vulnerabilities, ObservedAt: at,
 		})
@@ -170,14 +174,14 @@ func DependencyInventory(t *testing.T, store control.Store, actorID string) {
 
 	// A report no agent stands behind has no environment; the first
 	// environment to report the package later takes the row over.
-	unattributed := ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, Name: "orphan-lib", Version: "2.0", Ecosystem: "npm", ObservedAt: at})
+	unattributed := f.ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, Name: "orphan-lib", Version: "2.0", Ecosystem: "npm", ObservedAt: at})
 	if unattributed.EnvironmentID != "" {
 		t.Fatalf("an unattributed report has no environment: %#v", unattributed)
 	}
 	if hidden := listDependencies(t, store, control.DependencyQuery{ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, Q: "orphan"}); hidden.Total != 0 {
 		t.Fatalf("an unknown environment matches no environment filter: %#v", hidden)
 	}
-	claimed := ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.stageAgent.ID, Name: "orphan-lib", Version: "2.0", Ecosystem: "npm", ObservedAt: at.Add(time.Second)})
+	claimed := f.ingestDependency(t, store, control.Dependency{ApplicationID: f.app.ID, AgentID: f.stageAgent.ID, Name: "orphan-lib", Version: "2.0", Ecosystem: "npm", ObservedAt: at.Add(time.Second)})
 	if claimed.ID != unattributed.ID || claimed.EnvironmentID != f.stage.ID {
 		t.Fatalf("expected the unknown row to be claimed by staging: %#v then %#v", unattributed, claimed)
 	}
@@ -240,7 +244,7 @@ func DependencyInventory(t *testing.T, store control.Store, actorID string) {
 	}
 
 	// Each caller sees only its applications.
-	for name, scope := range map[string]tenancy.Scope{"another application": {"app_other"}, "none": {}} {
+	for name, scope := range map[string]tenancy.Scope{"another application": tenancy.Only("app_other"), "none": tenancy.Only()} {
 		scoped := tenancy.WithScope(ctx, scope)
 		page, err := store.ListDependencies(scoped, control.DependencyQuery{})
 		if err != nil || len(page.Items) != 0 || page.Total != 0 {
@@ -253,7 +257,7 @@ func DependencyInventory(t *testing.T, store control.Store, actorID string) {
 			t.Fatalf("%s: stream: %v", name, err)
 		}
 	}
-	own := tenancy.WithScope(ctx, tenancy.Scope{f.app.ID})
+	own := tenancy.WithScope(ctx, tenancy.Only(f.app.ID))
 	if page, err := store.ListDependencies(own, control.DependencyQuery{}); err != nil || page.Total != 8 {
 		t.Fatalf("own scope: %#v (%v)", page, err)
 	}
@@ -284,7 +288,7 @@ func DependencyInventory(t *testing.T, store control.Store, actorID string) {
 		err = store.StreamDependencies(ctx, c.query, func(control.Dependency) error { return nil })
 		requireValidation(t, "stream "+c.path, err, c.path, c.code)
 	}
-	if _, err := store.IngestDependency(ctx, control.Dependency{ApplicationID: f.app.ID, Name: "  "}); !errors.Is(err, control.ErrInvalid) {
+	if _, err := store.IngestDependency(f.reporting, control.Dependency{ApplicationID: f.app.ID, Name: "  "}); !errors.Is(err, control.ErrInvalid) {
 		t.Fatalf("a dependency needs a name: %v", err)
 	}
 }
@@ -300,16 +304,16 @@ func repeatRune(r rune, n int) []rune {
 // BaselineFindings checks that re-reporting a finding keeps its row and id,
 // the list order, the filters, the paging total and the reporting agent's
 // display name.
-func BaselineFindings(t *testing.T, store control.Store, actorID string) {
+func BaselineFindings(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
-	ctx := t.Context()
-	f := newInventoryFixture(t, store, actorID)
-	if _, err := store.UpdateAgent(ctx, actorID, f.stageAgent.ID, control.AgentPatch{Alias: new("payments canary")}); err != nil {
+	ctx := admin.In(t.Context())
+	f := newInventoryFixture(t, store, admin)
+	if _, err := store.UpdateAgent(ctx, f.stageAgent.ID, control.AgentPatch{ExpectedRevision: f.stageAgent.Revision, Alias: new("payments canary")}); err != nil {
 		t.Fatalf("alias: %v", err)
 	}
 	at := time.Now().UTC().Truncate(time.Second)
 	report := func(agent control.Agent, env control.Environment, check, resource, severity, status string) control.BaselineFinding {
-		finding, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{
+		finding, err := store.IngestBaselineFinding(f.reporting, control.BaselineFinding{
 			ApplicationID: f.app.ID, EnvironmentID: env.ID, AgentID: agent.ID, CheckID: check, Title: "Check " + check,
 			Severity: severity, Status: status, Resource: resource, ObservedAt: at,
 		})
@@ -383,7 +387,7 @@ func BaselineFindings(t *testing.T, store control.Store, actorID string) {
 		}
 	}
 
-	scoped := tenancy.WithScope(ctx, tenancy.Scope{"app_other"})
+	scoped := tenancy.WithScope(ctx, tenancy.Only("app_other"))
 	if page, err := store.ListBaselineFindings(scoped, control.BaselineFindingQuery{}); err != nil || page.Total != 0 || len(page.Items) != 0 {
 		t.Fatalf("another application's findings are hidden: %#v (%v)", page, err)
 	}
@@ -400,7 +404,7 @@ func BaselineFindings(t *testing.T, store control.Store, actorID string) {
 		_, err := store.ListBaselineFindings(ctx, c.query)
 		requireValidation(t, "baseline "+c.path, err, c.path, c.code)
 	}
-	if _, err := store.IngestBaselineFinding(ctx, control.BaselineFinding{ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, AgentID: f.prodAgent.ID, CheckID: "x", Title: "x", Severity: "severe", Status: "failed"}); !errors.Is(err, control.ErrInvalid) {
+	if _, err := store.IngestBaselineFinding(f.reporting, control.BaselineFinding{ApplicationID: f.app.ID, EnvironmentID: f.prod.ID, AgentID: f.prodAgent.ID, CheckID: "x", Title: "x", Severity: "severe", Status: "failed"}); !errors.Is(err, control.ErrInvalid) {
 		t.Fatalf("an unknown severity is invalid: %v", err)
 	}
 }

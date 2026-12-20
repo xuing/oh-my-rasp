@@ -1,11 +1,9 @@
 package control
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/declarative"
 )
@@ -195,125 +193,4 @@ func TestRuleTestRequiresAllConditions(t *testing.T) {
 	if result.Matched || result.Confidence != 0 {
 		t.Fatalf("expected no match, got %#v", result)
 	}
-}
-
-func TestMemoryStoreHashesPasswords(t *testing.T) {
-	ctx := context.Background()
-	now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
-	store := must(NewMemoryStoreWithSeed(now, MemorySeed{
-		AdminEmail:    "admin@example.test",
-		AdminPassword: "change-me-admin",
-		AdminName:     "Default Admin",
-	}))
-
-	admin := store.users["usr_admin"]
-	if admin.PasswordHash == "change-me-admin" {
-		t.Fatal("bootstrap admin password was stored as plaintext")
-	}
-	if !strings.HasPrefix(admin.PasswordHash, "$2") {
-		t.Fatalf("expected bcrypt hash for bootstrap admin, got %q", admin.PasswordHash)
-	}
-	if _, _, err := store.Login(ctx, admin.Email, "change-me-admin"); err != nil {
-		t.Fatalf("expected bootstrap admin login with original password: %v", err)
-	}
-	if _, _, err := store.Login(ctx, admin.Email, admin.PasswordHash); err == nil {
-		t.Fatal("stored password hash should not authenticate as the plaintext password")
-	}
-
-	session, _, err := store.Login(ctx, admin.Email, "change-me-admin")
-	if err != nil {
-		t.Fatalf("sign in: %v", err)
-	}
-	created, err := store.CreateUser(ctx, Actor{UserID: session.UserID, SessionToken: session.Token}, NewUser{
-		Email:    "analyst@example.test",
-		Name:     "Analyst",
-		Password: "change-me-analyst",
-		Roles:    []Role{RoleViewer},
-		Access:   UserAccess{Mode: AccessAll},
-	})
-	if err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	if created.PasswordHash != "" {
-		t.Fatalf("public user leaked password hash: %#v", created)
-	}
-	stored := store.users[created.ID]
-	if stored.PasswordHash == "change-me-analyst" {
-		t.Fatal("created user password was stored as plaintext")
-	}
-	if _, _, err := store.Login(ctx, created.Email, "change-me-analyst"); err != nil {
-		t.Fatalf("expected created user login with original password: %v", err)
-	}
-	if _, _, err := store.Login(ctx, created.Email, stored.PasswordHash); err == nil {
-		t.Fatal("stored password hash should not authenticate as the created user's plaintext password")
-	}
-}
-
-func TestMemoryStoreAlertRulesAreApplicationScoped(t *testing.T) {
-	ctx := context.Background()
-	now := func() time.Time { return time.Unix(1700000000, 0).UTC() }
-	store := must(NewMemoryStoreWithSeed(now, MemorySeed{}))
-	appB, err := store.CreateApplication(ctx, "usr_admin", Application{Name: "Second App"})
-	if err != nil {
-		t.Fatalf("create second app: %v", err)
-	}
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", AlertRule{
-		ApplicationID: "app_default",
-		Name:          "App A critical attack",
-		Enabled:       true,
-		EventType:     "attack",
-		Severity:      "critical",
-		Condition:     "severity == critical",
-		Target:        "https://hooks.example.test/secops",
-	})
-	if err != nil {
-		t.Fatalf("create alert rule: %v", err)
-	}
-	if rule.ApplicationID != "app_default" {
-		t.Fatalf("expected app-scoped rule, got %#v", rule)
-	}
-	for _, event := range []SecurityEvent{
-		{ID: "evt_a", Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", AgentID: "agt_a", Severity: "critical", Message: "A"},
-		{ID: "evt_b", Type: "attack", ApplicationID: appB.ID, EnvironmentID: "env_b", AgentID: "agt_b", Severity: "critical", Message: "B"},
-	} {
-		if _, err := store.IngestEvent(ctx, event); err != nil {
-			t.Fatalf("ingest event %s: %v", event.ID, err)
-		}
-	}
-	aDeliveries, err := store.ListAlertDeliveries(ctx, AlertDeliveryQuery{ApplicationID: "app_default"})
-	if err != nil {
-		t.Fatalf("list A deliveries: %v", err)
-	}
-	bDeliveries, err := store.ListAlertDeliveries(ctx, AlertDeliveryQuery{ApplicationID: appB.ID})
-	if err != nil {
-		t.Fatalf("list B deliveries: %v", err)
-	}
-	if got := countDeliveriesForRule(aDeliveries, rule.ID); got != 1 {
-		t.Fatalf("expected one A delivery for scoped rule, got %d in %#v", got, aDeliveries)
-	}
-	if got := countDeliveriesForRule(bDeliveries, rule.ID); got != 0 {
-		t.Fatalf("expected no B deliveries from A rule, got %d in %#v", got, bDeliveries)
-	}
-}
-
-func countDeliveriesForRule(deliveries []AlertDelivery, ruleID string) int {
-	var count int
-	for _, delivery := range deliveries {
-		if delivery.AlertRuleID == ruleID {
-			count++
-		}
-	}
-	return count
-}
-
-// An environment's protection.hardening says which members it inherits from the application, so the
-// console can tell an inherited outside_request from one the environment's row sets. The marker is
-// metadata of the setting: the config the hosts download carries the value alone.
-// must is value, or panics with err: for constructors whose input a test
-// knows to be valid.
-func must[T any](value T, err error) T {
-	if err != nil {
-		panic(err)
-	}
-	return value
 }

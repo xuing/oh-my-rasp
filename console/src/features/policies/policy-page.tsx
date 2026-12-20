@@ -81,7 +81,9 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
     enabled: selected !== undefined,
     placeholderData: keepPreviousData,
   });
-  const [draft, setDraft] = useState<{ base: PolicyVersion; rules: DraftRule[] } | null>(null);
+  // A draft is made against the latest version there was when editing began (`basedOnLatest`): if another is created
+  // meanwhile, the save is refused rather than silently replacing it.
+  const [draft, setDraft] = useState<{ base: PolicyVersion; basedOnLatest: number; rules: DraftRule[] } | null>(null);
   const [dialog, setDialog] = useState<"details" | "restore" | "archive" | null>(null);
   const editable = can("policies:manage") && !policy.archived_at;
   const shown = version.isPlaceholderData ? undefined : version.data;
@@ -154,6 +156,7 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
             <DraftEditor
               policy={policy}
               base={draft.base}
+              basedOnLatest={draft.basedOnLatest}
               rules={draft.rules}
               onChange={(rules) => setDraft({ ...draft, rules })}
               onDone={(saved) => {
@@ -167,7 +170,7 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
             <RulesView
               version={version.data}
               loading={version.isPending || version.isPlaceholderData}
-              onEdit={editable && shown ? () => setDraft({ base: shown, rules: toDraft(shown.rules) }) : undefined}
+              onEdit={editable && shown ? () => setDraft({ base: shown, basedOnLatest: policy.latest_version ?? 0, rules: toDraft(shown.rules) }) : undefined}
             />
           )}
           <WhereItRuns policy={policy} />
@@ -182,7 +185,7 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
         confirmLabel={t.policies.restoreDefaults}
         tone="primary"
         onConfirm={async () => {
-          const result = await restore.runAsync({ path: { policyID: policy.id } });
+          const result = await restore.runAsync({ path: { policyID: policy.id }, body: { based_on_latest: policy.latest_version ?? 0 } });
           toast.success(latest !== undefined && result.version <= latest ? t.policies.restoredSame(result.version) : t.policies.restoredNew(result.version));
           select(result.version);
         }}
@@ -197,7 +200,7 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
         errors={{ conflict: t.policies.archiveBlocked }}
         onConfirm={async () => {
           const next = !policy.archived_at;
-          await archive.runAsync({ path: { policyID: policy.id }, body: { archived: next } });
+          await archive.runAsync({ path: { policyID: policy.id }, body: { archived: next, expected_revision: policy.revision } });
           toast.success(next ? t.policies.archivedToast(policy.name) : t.policies.unarchivedToast(policy.name));
         }}
       />
@@ -365,12 +368,14 @@ type Verdict =
 function DraftEditor({
   policy,
   base,
+  basedOnLatest,
   rules,
   onChange,
   onDone,
 }: {
   policy: Policy;
   base: PolicyVersion;
+  basedOnLatest: number;
   rules: DraftRule[];
   onChange: (rules: DraftRule[]) => void;
   onDone: (savedVersion?: number) => unknown;
@@ -580,6 +585,7 @@ function DraftEditor({
         open={saving}
         onOpenChange={setSaving}
         policy={policy}
+        basedOnLatest={basedOnLatest}
         rules={inputs}
         diff={diff}
         eligible={canSave}

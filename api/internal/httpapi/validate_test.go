@@ -120,7 +120,7 @@ func TestAnEngineFaultIsNotAFieldError(t *testing.T) {
 	broken := openapi3.NewObjectSchema().WithProperty("name", openapi3.NewStringSchema().WithPattern("("))
 	contract := routeContract{method: http.MethodPost, pattern: "/broken", operation: "Broken", body: broken, bodyRequired: true}
 	reached := false
-	edge := NewServer(testMemoryStore(time.Now), discardLogger()).canonicalInputs(contract, smallForm, true)
+	edge := NewServer(testStore(t, time.Now), discardLogger()).canonicalInputs(contract, smallForm, true)
 	handler := edge(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	request := httptest.NewRequest(http.MethodPost, "/broken", strings.NewReader(`{"name":"x"}`))
 	request.Header.Set("Content-Type", "application/json")
@@ -184,7 +184,7 @@ func TestEveryURIIsAnHTTPURL(t *testing.T) {
 // number no double holds are refused at their pointers, and a number that
 // is not an integer is the wrong type, all before any handler.
 func TestIntegersBindAsTheIntegersTheyAre(t *testing.T) {
-	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
 	token := client.login(t)
 	for _, written := range []string{"1", "1.0", "1e0", "10e-1", "0.001e3"} {
 		rec := client.rawBody(t, http.MethodPost, "/api/v1/applications/app_default/secret/rotate", token, nil, `{"expected_secret_version":`+written+`}`)
@@ -252,7 +252,7 @@ func TestExactIntegerReadsTheTextAlone(t *testing.T) {
 // value the edge validated, it fails with errBindingFallback, a server
 // fault, and never decodes the body a second time without the edge.
 func TestABoundConsoleDocumentIsNeverDecodedAgain(t *testing.T) {
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testStore(t, time.Now), discardLogger())
 	contract, err := contractFor(http.MethodPost, "/api/v1/applications/{appID}/secret/rotate")
 	if err != nil {
 		t.Fatal(err)

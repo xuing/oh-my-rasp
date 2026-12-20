@@ -85,7 +85,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules, or return the existing one that holds them (`200`) |
 | `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rule syntax (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates) |
 | `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event |
-| `GET` | `/api/v1/policy-assignments` | Bearer | List the current assignments and the organization's assignment revision |
+| `GET` | `/api/v1/policy-assignments` | Bearer | List the current assignments and the installation's assignment revision |
 | `GET` | `/api/v1/policy-assignments/history` | Bearer | Page one scope's assignment history |
 | `POST` | `/api/v1/policy-assignments/preview` | Bearer | Count the agents a change would affect, at the current revision |
 | `POST` | `/api/v1/policy-assignments` | Bearer (`admin`, `security_engineer`) | Assign, unassign or restore at `expected_revision`; a stale revision is `409` |
@@ -145,30 +145,32 @@ All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept opt
 | `GET` | `/api/v1/alert-deliveries` | Bearer | List alert delivery history (`application_id` filter) |
 | `GET` | `/api/v1/audit-logs` | Bearer | List operation audit logs |
 
-## Storage Modes
+## Running the API
 
-PostgreSQL mode (default; `OHMYRASP_STORE=postgres` or unset with `OHMYRASP_POSTGRES_DSN` set):
+The API keeps its state in PostgreSQL, so `OHMYRASP_POSTGRES_DSN` is required. The Compose stack starts the API with PostgreSQL, ClickHouse and Valkey in one command, once `.env` is set up as in [Getting Started](getting-started.md#configure-environment):
 
 ```bash
-OHMYRASP_POSTGRES_DSN='postgres://ohmyrasp:ohmyrasp@localhost:15432/ohmyrasp?sslmode=disable' \
-OHMYRASP_CLICKHOUSE_DSN='clickhouse://ohmyrasp:ohmyrasp@localhost:19000?database=ohmyrasp' \
-OHMYRASP_VALKEY_ADDR='localhost:16379' \
-OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD='change-me' \
+docker compose --env-file .env -f docker-compose.yml up -d --build api
+```
+
+To run the API from source instead, start only the stack's data services and point the API at their ports. Run from the repository root; `.env` supplies the credentials, ports and bootstrap settings:
+
+```bash
+docker compose --env-file .env -f docker-compose.yml up -d --wait postgres clickhouse valkey
+set -a; . ./.env; set +a
+cd api
+OHMYRASP_POSTGRES_DSN="postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$POSTGRES_PORT/$POSTGRES_DB?sslmode=disable" \
+OHMYRASP_CLICKHOUSE_DSN="clickhouse://$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD@localhost:$CLICKHOUSE_NATIVE_PORT?database=$CLICKHOUSE_DB" \
+OHMYRASP_VALKEY_ADDR="localhost:$VALKEY_PORT" OHMYRASP_VALKEY_PASSWORD="$VALKEY_PASSWORD" \
+OHMYRASP_AUTO_MIGRATE=true OHMYRASP_API_ADDR=127.0.0.1:8080 \
 go run ./cmd/ohmyrasp-api
 ```
 
-- `OHMYRASP_POSTGRES_DSN`: required in PostgreSQL mode for control-plane state, RBAC, policies, settings, audit logs, and event outbox.
+- `OHMYRASP_POSTGRES_DSN`: required; holds control-plane state, RBAC, policies, settings, audit logs, and the event outbox.
 - `OHMYRASP_CLICKHOUSE_DSN`: optional; enables ClickHouse event queries, detail tables, and overhead/latency analytics.
 - `OHMYRASP_VALKEY_ADDR`: optional for local experiments, recommended in production for session caching, agent policy caching, and API rate limiting.
-- `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`: required in memory mode. In PostgreSQL mode it is required only on the first start, which initializes the database (organization, admin and default application); a database that is already initialized starts without it.
-
-In-memory mode (`OHMYRASP_STORE=memory`, for isolated local experiments only):
-
-```bash
-OHMYRASP_STORE=memory \
-OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD='change-me' \
-go run ./cmd/ohmyrasp-api
-```
+- `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`: required only on the first start, which initializes an empty database (admin and default application); a database that is already initialized starts without it.
+- `OHMYRASP_BOOTSTRAP_APP_SECRET`: optional agent secret of that default application, read only when an empty database is initialized; when it is unset, the API generates a random one.
 
 ## Migrations
 
@@ -203,49 +205,4 @@ docker run --rm -v "$PWD":/src -w /src "$GO_IMAGE" go generate ./...
 
 ## Local and Integration Tests
 
-Run unit and contract tests from `api/`:
-
-```bash
-GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)"   # run from api/
-docker run --rm -v "$PWD":/src -w /src "$GO_IMAGE" go test ./...
-```
-
-The integration tests use the PostgreSQL, ClickHouse, and Valkey service containers from [`deploy/docker-compose.ci-services.yml`](../deploy/docker-compose.ci-services.yml) (images pinned there; host ports `55432`, `59000`, and `56379`, with the credentials defined in that file). The commands below run from `api/`.
-
-PostgreSQL integration test:
-
-```bash
-GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)"   # run from api/
-docker compose -f ../deploy/docker-compose.ci-services.yml up -d --wait postgres
-
-docker run --rm --network host \
-  -e OHMYRASP_POSTGRES_TEST_DSN='postgres://ohmyrasp:ohmyrasp@localhost:55432/ohmyrasp?sslmode=disable' \
-  -v "$PWD":/src -w /src "$GO_IMAGE" \
-  go test ./internal/storage/postgres -run TestStoreIntegrationPostgresWorkflow -count=1 -v
-```
-
-ClickHouse integration test:
-
-```bash
-GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)"   # run from api/
-docker compose -f ../deploy/docker-compose.ci-services.yml up -d --wait clickhouse
-
-docker run --rm --network host \
-  -e OHMYRASP_CLICKHOUSE_TEST_DSN='clickhouse://ohmyrasp:ohmyrasp@localhost:59000?database=default' \
-  -v "$PWD":/src -w /src "$GO_IMAGE" \
-  go test ./internal/storage/clickhouse -run TestAnalyticsIntegrationClickHouseWorkflow -count=1 -v
-```
-
-Valkey integration test:
-
-```bash
-GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)"   # run from api/
-docker compose -f ../deploy/docker-compose.ci-services.yml up -d --wait valkey
-
-docker run --rm --network host \
-  -e OHMYRASP_VALKEY_TEST_ADDR='localhost:56379' \
-  -v "$PWD":/src -w /src "$GO_IMAGE" \
-  go test ./internal/storage/valkey -run TestCacheIntegrationValkeyWorkflow -count=1 -v
-```
-
-Stop the service containers afterwards with `docker compose -f ../deploy/docker-compose.ci-services.yml down`.
+The tests run against PostgreSQL, ClickHouse and Valkey, and a test whose service variable is unset fails. [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api) in `CONTRIBUTING.md` shows how to start the services and run the suite or one package.

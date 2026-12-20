@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func TestEventSeverityAndActionReadAliasesAndUnknown(t *testing.T) {
@@ -180,11 +181,11 @@ func TestEventFilterRoundsTimeBoundsUpToTheMicrosecond(t *testing.T) {
 
 	event := control.SecurityEvent{ID: "evt_1", OccurredAt: at, Type: "hook"}
 	justAfter, _ := control.EventFilter{From: at.Add(500)}.Normalize()
-	if justAfter.Matches(nil, event) {
+	if justAfter.Matches(tenancy.All(), event) {
 		t.Fatal("expected a lower bound just after the event to exclude it")
 	}
 	upper, _ := control.EventFilter{To: at.Add(500)}.Normalize()
-	if !upper.Matches(nil, event) {
+	if !upper.Matches(tenancy.All(), event) {
 		t.Fatal("expected an upper bound just after the event to include it")
 	}
 

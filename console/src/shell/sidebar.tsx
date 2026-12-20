@@ -6,7 +6,7 @@ import { StatusDot } from "@/ui/badge";
 import { AppSwitcher } from "./app-switcher";
 import { Brand } from "./brand";
 import { useCurrentApp } from "./app-scope";
-import { adminPages, appPages, organizationPages, visiblePages } from "./nav";
+import { adminPages, appPages, installationPages, visiblePages } from "./nav";
 import { UserMenu } from "./user-menu";
 
 const navItem =
@@ -88,8 +88,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             ))}
           </NavSection>
         ) : null}
-        <NavSection label={t.nav.sectionOrganization}>
-          {visiblePages(organizationPages, can).map(({ to, label, icon: Icon }) => (
+        <NavSection label={t.nav.sectionInstallation}>
+          {visiblePages(installationPages, can).map(({ to, label, icon: Icon }) => (
             <Link key={to} to={to} activeOptions={{ includeSearch: false }} onClick={onNavigate} className={navItem}>
               <Icon />
               {label(t)}

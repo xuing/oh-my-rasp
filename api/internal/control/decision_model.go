@@ -331,11 +331,6 @@ func endpointProblem(endpoint string) string {
 	return ""
 }
 
-// decisionModelMembers are the members a decision model must set when it is
-// written: the API replaces the whole model, so none is left to a default.
-var decisionModelMembers = []string{"enabled", "provider", "endpoint", "model", "block_threshold", "log_threshold", "timeout_ms",
-	"fail_mode", "trigger_mode", "require_suspicious", "enabled_hooks", "uri_allowlist", "uri_excludelist"}
-
 // parseDecisionModelInput reads a DecisionModelInput from its raw JSON. Every
 // member is decoded on its own, so one response reports everything wrong with
 // the request: members that are missing, members of the wrong type, and, for

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 func decodeBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
@@ -60,19 +61,19 @@ func TestPolicyVersionsAnswerCreatedOrExisting(t *testing.T) {
 	}
 	path := "/api/v1/policies/" + policyID
 
-	same := requireStatus(t, "same rules", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"rules": []any{logRuleBody}}), http.StatusOK)
+	same := requireStatus(t, "same rules", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"based_on_latest": 1, "rules": []any{logRuleBody}}), http.StatusOK)
 	if same["version"].(float64) != 1 || same["policy_id"] != policyID {
 		t.Fatalf("same rules answer the existing version: %#v", same)
 	}
 	other := map[string]any{"name": "Block exec", "hook": "command", "action": "block", "expression": "message contains exec"}
-	next := requireStatus(t, "other rules", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"rules": []any{other}}), http.StatusCreated)
+	next := requireStatus(t, "other rules", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"based_on_latest": 1, "rules": []any{other}}), http.StatusCreated)
 	if next["version"].(float64) != 2 || next["created_by"].(map[string]any)["kind"] != "user" {
 		t.Fatalf("other rules make version 2: %#v", next)
 	}
-	empty := requireStatus(t, "empty rules", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"rules": []any{}}), http.StatusBadRequest)
+	empty := requireStatus(t, "empty rules", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"based_on_latest": 2, "rules": []any{}}), http.StatusBadRequest)
 	requireFields(t, "empty rules", empty, "/rules too_short")
 	bad := map[string]any{"name": "Bad", "hook": "command", "type": "declarative", "action": "block", "expression": "", "when": []any{map[string]any{"field": "arg", "op": "matches", "value": "("}}}
-	invalid := requireStatus(t, "bad predicate", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"rules": []any{logRuleBody, bad}}), http.StatusBadRequest)
+	invalid := requireStatus(t, "bad predicate", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"based_on_latest": 2, "rules": []any{logRuleBody, bad}}), http.StatusBadRequest)
 	requireFields(t, "bad predicate", invalid, "/rules/1/when/0/value invalid_format")
 
 	validation := requireStatus(t, "validate", client.raw(t, http.MethodPost, "/api/v1/policies/validate", token, nil, map[string]any{"rules": []any{logRuleBody, bad}}), http.StatusOK)
@@ -81,8 +82,8 @@ func TestPolicyVersionsAnswerCreatedOrExisting(t *testing.T) {
 		t.Fatalf("validation reports the same problem as version creation: %#v", validation)
 	}
 
-	requireStatus(t, "restore defaults", client.raw(t, http.MethodPost, path+"/restore-default", token, nil, nil), http.StatusCreated)
-	again := requireStatus(t, "restore defaults again", client.raw(t, http.MethodPost, path+"/restore-default", token, nil, nil), http.StatusOK)
+	requireStatus(t, "restore defaults", client.raw(t, http.MethodPost, path+"/restore-default", token, nil, map[string]any{"based_on_latest": 2}), http.StatusCreated)
+	again := requireStatus(t, "restore defaults again", client.raw(t, http.MethodPost, path+"/restore-default", token, nil, map[string]any{"based_on_latest": 3}), http.StatusOK)
 	if again["version"].(float64) != 3 {
 		t.Fatalf("restoring defaults again answers version 3: %#v", again)
 	}
@@ -131,7 +132,7 @@ func TestAssignmentConflictsNameOnlyStaleness(t *testing.T) {
 	oversized := requireStatus(t, "a version past the contract", change(map[string]any{"scope": appScope, "action": "assign", "policy_id": policyID, "version": 2147483648, "expected_revision": 1}), http.StatusBadRequest)
 	requireFields(t, "a version past the contract", oversized, "/version out_of_range")
 
-	archive := requireStatus(t, "archive assigned", client.raw(t, http.MethodPatch, "/api/v1/policies/"+policyID, token, nil, map[string]any{"archived": true}), http.StatusConflict)
+	archive := requireStatus(t, "archive assigned", client.raw(t, http.MethodPatch, "/api/v1/policies/"+policyID, token, nil, map[string]any{"expected_revision": client.revisionAt(t, "/api/v1/policies/"+policyID, token), "archived": true}), http.StatusConflict)
 	requireFields(t, "archive assigned", archive)
 
 	list := requireStatus(t, "list", client.raw(t, http.MethodGet, "/api/v1/policy-assignments?application_id=app_default", token, nil, nil), http.StatusOK)
@@ -150,13 +151,13 @@ func TestRestoringAnotherScopesAssignmentIsRefused(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
 	policyID := client.createPolicy(t, "Elsewhere", []control.Rule{{Name: "Log", Hook: "command", Action: "log", Expression: "x"}})
-	organizationRow := client.assign(t, organizationScope, policyID, 1)
-	draft := map[string]any{"scope": map[string]any{"kind": "application", "application_id": "app_default"}, "action": "restore", "assignment_id": organizationRow.ID}
+	installationRow := client.assign(t, installationScope, policyID, 1)
+	draft := map[string]any{"scope": map[string]any{"kind": "application", "application_id": "app_default"}, "action": "restore", "assignment_id": installationRow.ID}
 
 	requireStatus(t, "preview", client.raw(t, http.MethodPost, "/api/v1/policy-assignments/preview", token, nil, draft), http.StatusNotFound)
 	for _, revision := range []int{1, 0} {
 		draft["expected_revision"] = revision
-		draft["assignment_id"] = organizationRow.ID
+		draft["assignment_id"] = installationRow.ID
 		requireStatus(t, fmt.Sprintf("foreign source at revision %d", revision), client.raw(t, http.MethodPost, "/api/v1/policy-assignments", token, nil, draft), http.StatusForbidden)
 		draft["assignment_id"] = "pas_missing"
 		requireStatus(t, fmt.Sprintf("missing source at revision %d", revision), client.raw(t, http.MethodPost, "/api/v1/policy-assignments", token, nil, draft), http.StatusForbidden)
@@ -182,7 +183,7 @@ func TestAssignmentHistoryPagesByCursor(t *testing.T) {
 	if items := rest["items"].([]any); len(items) != 1 || items[0].(map[string]any)["superseded_at"] == nil || rest["next_cursor"] != nil {
 		t.Fatalf("second page: %#v", rest)
 	}
-	foreign := requireStatus(t, "foreign cursor", client.raw(t, http.MethodGet, "/api/v1/policy-assignments/history?scope_kind=organization&cursor="+url.QueryEscape(cursor), token, nil, nil), http.StatusBadRequest)
+	foreign := requireStatus(t, "foreign cursor", client.raw(t, http.MethodGet, "/api/v1/policy-assignments/history?scope_kind=installation&cursor="+url.QueryEscape(cursor), token, nil, nil), http.StatusBadRequest)
 	requireFields(t, "foreign cursor", foreign, "/cursor invalid_format")
 	missing := requireStatus(t, "missing application", client.raw(t, http.MethodGet, "/api/v1/policy-assignments/history?scope_kind=application", token, nil, nil), http.StatusBadRequest)
 	requireFields(t, "missing application", missing, "/application_id required")
@@ -235,7 +236,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 	}
 
 	// Versions against the minimum: each alternative binds, outdated does not.
-	if _, err := client.store.UpdateSystemSettings(t.Context(), testAdminID, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new("1.0.0")}}); err != nil {
+	if _, err := storetest.EditSystemSettings(client.adminActor(t).In(t.Context()), client.store, control.SystemSettingsChange{AgentMinimumVersion: control.SettingChange{Set: new("1.0.0")}}); err != nil {
 		t.Fatal(err)
 	}
 	for name, version := range map[string]string{"nightly": "nightly", "old": "0.9.0"} {
@@ -257,7 +258,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 	heartbeat := requireStatus(t, "unknown heartbeat status", client.raw(t, http.MethodPost, "/api/v1/agents/"+plain+"/heartbeat", "", app, map[string]any{"status": "asleep"}), http.StatusBadRequest)
 	requireFields(t, "unknown heartbeat status", heartbeat, "/status invalid_format")
 
-	renamed := requireStatus(t, "alias", client.raw(t, http.MethodPatch, "/api/v1/agents/"+plain, token, nil, map[string]any{"alias": "Primary"}), http.StatusOK)
+	renamed := requireStatus(t, "alias", client.raw(t, http.MethodPatch, "/api/v1/agents/"+plain, token, nil, map[string]any{"expected_revision": 1, "alias": "Primary"}), http.StatusOK)
 	if renamed["display_name"] != "Primary" {
 		t.Fatalf("alias: %#v", renamed)
 	}
@@ -275,7 +276,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 
 // failingPullStore answers every pull with err.
 type failingPullStore struct {
-	*control.MemoryStore
+	control.Store
 	err error
 }
 
@@ -295,7 +296,7 @@ func TestAgentPolicyPullFailsInsteadOfWithdrawing(t *testing.T) {
 		"a bare not-found":         fmt.Errorf("resolve configuration: %w", control.ErrNotFound),
 	} {
 		t.Run(name, func(t *testing.T) {
-			store := failingPullStore{testMemoryStore(nil), storeErr}
+			store := failingPullStore{testStore(t, nil), storeErr}
 			client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 			agentID := client.registerAgent(t, defaultAppHeaders(), "env_default", "broken-1")
 			rec := client.raw(t, http.MethodGet, "/api/v1/agents/"+agentID+"/policy", "", defaultAppHeaders(), nil)
@@ -353,15 +354,15 @@ func TestFieldsAreCheckedAsSubmitted(t *testing.T) {
 		"overlong description": {http.MethodPost, "/api/v1/policies", map[string]any{"name": "Long description", "description": padded(499), "rules": []any{logRuleBody}},
 			"/description too_long"},
 		"overlong note":  {http.MethodPost, "/api/v1/policies", map[string]any{"name": "Long note", "note": padded(199), "rules": []any{logRuleBody}}, "/note too_long"},
-		"overlong alias": {http.MethodPatch, "/api/v1/agents/" + agentID, map[string]any{"alias": padded(79)}, "/alias too_long"},
+		"overlong alias": {http.MethodPatch, "/api/v1/agents/" + agentID, map[string]any{"expected_revision": 1, "alias": padded(79)}, "/alias too_long"},
 	} {
 		requireFields(t, label, requireStatus(t, label, client.raw(t, tc.method, tc.path, token, nil, tc.body), http.StatusBadRequest), tc.want)
 	}
 	requireFields(t, "overlong query", requireStatus(t, "overlong query", client.raw(t, http.MethodGet, "/api/v1/agents?q="+url.QueryEscape(padded(199)), token, nil, nil), http.StatusBadRequest), "/q too_long")
 
 	policyID := client.createPolicy(t, "Raw", []control.Rule{{Name: "Log", Hook: "command", Action: "log", Expression: "x"}})
-	client.assign(t, organizationScope, policyID, 1)
-	unassign := map[string]any{"scope": map[string]any{"kind": "organization"}, "action": "unassign", "version": 1, "expected_revision": 1}
+	client.assign(t, installationScope, policyID, 1)
+	unassign := map[string]any{"scope": map[string]any{"kind": "installation"}, "action": "unassign", "version": 1, "expected_revision": 1}
 	requireFields(t, "unassign naming a version", requireStatus(t, "unassign", client.raw(t, http.MethodPost, "/api/v1/policy-assignments", token, nil, unassign), http.StatusBadRequest), "/version not_allowed")
 
 	event := func(members map[string]any) map[string]any {

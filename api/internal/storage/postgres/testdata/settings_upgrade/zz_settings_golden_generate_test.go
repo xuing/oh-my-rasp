@@ -48,11 +48,11 @@ func TestGenerateSettingsUpgradeGolden(t *testing.T) {
 	var policies []string
 	for i := range cases {
 		c := &cases[i]
-		app, err := store.CreateApplication(ctx, session.UserID, control.Application{Name: fmt.Sprintf("golden %d", i)})
+		app, err := store.CreateApplication(session.UserID.In(ctx), control.Application{Name: fmt.Sprintf("golden %d", i)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		env, err := store.CreateEnvironment(ctx, session.UserID, app.ID, control.Environment{Name: "env", Kind: "test"})
+		env, err := store.CreateEnvironment(session.UserID.In(ctx), app.ID, control.Environment{Name: "env", Kind: "test"})
 		if err != nil {
 			t.Fatal(err)
 		}

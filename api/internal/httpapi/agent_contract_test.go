@@ -22,7 +22,7 @@ import (
 // change to them, not a fixture to refresh.
 func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
-	client := newTestClientWithServer(t, NewServer(testMemoryStore(now), discardLogger()))
+	client := newTestClientWithServer(t, NewServer(testStore(t, now), discardLogger()))
 	app := defaultAppHeaders()
 
 	register := client.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
@@ -82,7 +82,7 @@ func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 		"environment_id": "env_default", "hostname": "checkout-1", "version": "1.4.0",
 	}))
 
-	limited := newTestClientWithServer(t, NewServer(testMemoryStore(now), discardLogger()).
+	limited := newTestClientWithServer(t, NewServer(testStore(t, now), discardLogger()).
 		WithRateLimiter(staticLimiter{allowed: false}, 1, 30*time.Second))
 	rateLimited := limited.raw(t, http.MethodPost, "/api/v1/agents/register", "", app, map[string]any{
 		"environment_id": "env_default", "hostname": "checkout-1", "version": "1.4.0",
@@ -98,7 +98,7 @@ func TestAgentContractResponsesMatchGoldenFiles(t *testing.T) {
 // an agent that silently loses them stops applying its policy.
 func TestAgentContractAssignedAgentResponsesMatchGoldenFiles(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
-	client := newTestClientWithServer(t, NewServer(testMemoryStore(now), discardLogger()))
+	client := newTestClientWithServer(t, NewServer(testStore(t, now), discardLogger()))
 	app := defaultAppHeaders()
 
 	policyID := client.createPolicy(t, "Checkout protection", []control.Rule{{

@@ -9,7 +9,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { AppMonogram, useSwitchApp } from "./app-switcher";
 import { ChangePasswordDialog } from "./change-password-dialog";
 import { useCurrentApp } from "./app-scope";
-import { adminPages, appPages, organizationPages, visiblePages } from "./nav";
+import { adminPages, appPages, installationPages, visiblePages } from "./nav";
 import { themeIcons, useThemeOptions } from "./preferences";
 import { useSignOut } from "./user-menu";
 
@@ -29,7 +29,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
     onOpenChange(false);
     action();
   };
-  const orgPages = visiblePages([...organizationPages, ...adminPages], can);
+  const shared = visiblePages([...installationPages, ...adminPages], can);
 
   return (
     <>
@@ -57,7 +57,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                         </CommandItem>
                       ))
                     : null}
-                  {orgPages.map(({ to, label, icon: Icon }) => (
+                  {shared.map(({ to, label, icon: Icon }) => (
                     <CommandItem key={to} value={label(t)} onSelect={run(() => void navigate({ to }))}>
                       <Icon />
                       {label(t)}

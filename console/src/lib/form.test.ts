@@ -107,28 +107,41 @@ test("a clash lasts while its edit does, and ends when the draft agrees with the
 
 test("a save the server's refetch undoes is shown undone: someone restored the old value meanwhile", () => {
   type Values = { name: string; description: string };
-  let sync = startSync<Values>({ name: "A", description: "" }, 1);
+  let sync = startSync<Values>({ name: "A", description: "" }, 1, 5);
   // The operator renames A to B and saves; the save succeeds before its refetch lands.
-  sync = acknowledge(sync, { name: "B" });
+  sync = acknowledge(sync, { name: "B" }, 6);
   const draft = { name: "B", description: "" };
   // Renders before the refetch still carry the read of time 1: nothing moves.
-  assert.equal(reconcile(sync, { name: "A", description: "" }, 1, draft), null);
+  assert.equal(reconcile(sync, { name: "A", description: "" }, 1, 5, draft), null);
   // The refetch answers A: another administrator restored it after the save.
-  const restored = reconcile(sync, { name: "A", description: "" }, 2, draft);
+  const restored = reconcile(sync, { name: "A", description: "" }, 2, 7, draft);
   assert.deepEqual(restored?.draft, { name: "A", description: "" });
   assert.deepEqual(changedFields(restored!.sync.base, restored!.draft), new Set());
 });
 
 test("a refetch that confirms the save leaves an edit typed after submitting as the only change", () => {
   type Values = { name: string; description: string };
-  let sync = startSync<Values>({ name: "A", description: "" }, 1);
-  sync = acknowledge(sync, { name: "B" });
+  let sync = startSync<Values>({ name: "A", description: "" }, 1, 5);
+  sync = acknowledge(sync, { name: "B" }, 6);
   const draft = { name: "B", description: "typed after submitting" };
-  const confirmed = reconcile(sync, { name: "B", description: "" }, 2, draft);
+  const confirmed = reconcile(sync, { name: "B", description: "" }, 2, 7, draft);
   assert.deepEqual(confirmed?.draft, draft);
   assert.deepEqual(changedFields(confirmed!.sync.base, confirmed!.draft), new Set(["description"]));
   // A later poll with the same answer moves nothing.
-  assert.equal(reconcile(confirmed!.sync, { name: "B", description: "" }, 2, draft), null);
+  assert.equal(reconcile(confirmed!.sync, { name: "B", description: "" }, 2, 7, draft), null);
+});
+
+test("a save is made against the revision of what the person last saw", () => {
+  type Values = { name: string; description: string };
+  let sync = startSync<Values>({ name: "A", description: "" }, 1, 5);
+  // The save answers revision 6; until its refetch lands, the read of time 1 (revision 5) still renders.
+  sync = acknowledge(sync, { name: "B" }, 6);
+  assert.equal(reconcile(sync, { name: "A", description: "" }, 1, 5, { name: "B", description: "" }), null);
+  assert.equal(sync.revision, 6);
+  // Someone else's change lands, at revision 8: the next save is made against it.
+  const moved = reconcile(sync, { name: "B", description: "theirs" }, 2, 8, { name: "B", description: "" });
+  assert.equal(moved?.sync.revision, 8);
+  assert.deepEqual(moved?.draft, { name: "B", description: "theirs" });
 });
 
 test("an error for a row the form no longer has is said at the form level", () => {

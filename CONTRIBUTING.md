@@ -76,17 +76,30 @@ python3 scripts/gates.py list             # every gate with its paths and comman
 
 ### Go control-plane API
 
+The tests run against PostgreSQL, ClickHouse and Valkey, started from [`deploy/docker-compose.ci-services.yml`](deploy/docker-compose.ci-services.yml) (images and credentials pinned there) and named by the same three variables the `backend` job of [`control.yml`](.github/workflows/control.yml) sets. A test whose service variable is unset fails instead of skipping, so `go test ./...` without the services fails. `python3 scripts/gates.py run api` runs every step below in one command.
+
 ```bash
+# Start the integration services and point the tests at them:
+docker compose -f deploy/docker-compose.ci-services.yml up -d --wait
+export OHMYRASP_POSTGRES_TEST_DSN='postgres://ohmyrasp:ohmyrasp@localhost:55432/ohmyrasp?sslmode=disable'
+export OHMYRASP_CLICKHOUSE_TEST_DSN='clickhouse://ohmyrasp:ohmyrasp@localhost:59000?database=default'
+export OHMYRASP_VALKEY_TEST_ADDR='localhost:56379'
+
 # Via Docker (no local Go required):
 GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' api/Dockerfile)"
 docker run --rm -v "$PWD/api":/src -w /src "$GO_IMAGE" go generate ./...
-docker run --rm -v "$PWD/api":/src -w /src "$GO_IMAGE" go test ./...
+docker run --rm --network host \
+  -e OHMYRASP_POSTGRES_TEST_DSN -e OHMYRASP_CLICKHOUSE_TEST_DSN -e OHMYRASP_VALKEY_TEST_ADDR \
+  -v "$PWD/api":/src -w /src "$GO_IMAGE" go test ./...
 
 # Or with a local Go matching api/go.mod:
-cd api
-go generate ./...
-go test ./...
+(cd api && go generate ./... && go test ./...)
+
+# Stop the services and remove their data:
+docker compose -f deploy/docker-compose.ci-services.yml down -v
 ```
+
+One package needs only the services its tests use: `go test ./internal/storage/valkey` needs Valkey and `OHMYRASP_VALKEY_TEST_ADDR`.
 
 ### React console
 

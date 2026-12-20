@@ -44,12 +44,12 @@ func generationsOf(retractions []heldRetraction) []int64 {
 // deduplicating replayed batches), removes the alert deliveries they fired,
 // and queues the retraction of their generations, whatever their delivery
 // markers say, since an earlier delivery may have landed without its
-// acknowledgement. It returns the purged ids in request order. The caller
-// holds the events' locks, so an event is always taken before its deliveries.
+// acknowledgement. It returns the purged ids in request order. Its callers are
+// console changes, so no worker writes the events or deliveries meanwhile.
 //
 // A user's purge (fromRecycleBin) takes only events in the recycle bin, and a
 // replica with analytics claims their retractions to run them right after
-// commit; any other leaves them for one that has analytics. Maintenance takes
+// commit; any other leaves them for one that has analytics. A cleanup takes
 // any event it selected that is not purged yet, takes it out of the recycle
 // bin's and the browser's view, and leaves every retraction to the worker.
 func (s *Store) markEventsPurged(ctx context.Context, tx *sql.Tx, eventIDs []string, now time.Time, fromRecycleBin bool) ([]string, claimedRetractions, error) {
@@ -117,33 +117,35 @@ func (s *Store) ProcessEventRetractions(ctx context.Context, workerID string, li
 
 // claimEventRetractions claims up to limit due retractions, oldest first.
 func (s *Store) claimEventRetractions(ctx context.Context, claim string, limit int, leaseTTL time.Duration) (claimedRetractions, error) {
-	held := claimedRetractions{claim: claim}
-	rows, err := s.db.QueryContext(ctx, `
-		WITH due AS (
-			SELECT generation FROM event_retractions
-			WHERE due_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())
-			ORDER BY due_at, generation
-			LIMIT $3
-			FOR UPDATE SKIP LOCKED
-		)
-		UPDATE event_retractions r SET claimed_by = $1, lease_until = clock_timestamp() + make_interval(secs => $2::float8)
-		FROM due
-		WHERE r.generation = due.generation
-		RETURNING r.generation, r.event_id, r.type, r.application_id, r.environment_id, r.occurred_at, r.attempts
-	`, claim, leaseTTL.Seconds(), max(limit, 1))
-	if err != nil {
-		return held, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var r heldRetraction
-		if err := rows.Scan(&r.Generation, &r.ID, &r.Type, &r.ApplicationID, &r.EnvironmentID, &r.OccurredAt, &r.attempts); err != nil {
+	return within(ctx, s, eventRetractionJob, func(ctx context.Context, tx *sql.Tx) (claimedRetractions, error) {
+		held := claimedRetractions{claim: claim}
+		rows, err := tx.QueryContext(ctx, `
+			WITH due AS (
+				SELECT generation FROM event_retractions
+				WHERE due_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+				ORDER BY due_at, generation
+				LIMIT $3
+				FOR UPDATE SKIP LOCKED
+			)
+			UPDATE event_retractions r SET claimed_by = $1, lease_until = clock_timestamp() + make_interval(secs => $2::float8)
+			FROM due
+			WHERE r.generation = due.generation
+			RETURNING r.generation, r.event_id, r.type, r.application_id, r.environment_id, r.occurred_at, r.attempts
+		`, claim, leaseTTL.Seconds(), max(limit, 1))
+		if err != nil {
 			return held, err
 		}
-		r.OccurredAt = r.OccurredAt.UTC()
-		held.retractions = append(held.retractions, r)
-	}
-	return held, rows.Err()
+		defer rows.Close()
+		for rows.Next() {
+			var r heldRetraction
+			if err := rows.Scan(&r.Generation, &r.ID, &r.Type, &r.ApplicationID, &r.EnvironmentID, &r.OccurredAt, &r.attempts); err != nil {
+				return held, err
+			}
+			r.OccurredAt = r.OccurredAt.UTC()
+			held.retractions = append(held.retractions, r)
+		}
+		return held, rows.Err()
+	})
 }
 
 // runEventRetractions retracts the held generations from analytics and ends
@@ -165,22 +167,26 @@ func (s *Store) runEventRetractions(ctx context.Context, held claimedRetractions
 			return s.analytics.RetractEvents(ctx, retractions)
 		},
 		settle: func(part []heldRetraction) error {
-			result, err := s.db.ExecContext(ctx, `DELETE FROM event_retractions WHERE generation = ANY($1::bigint[]) AND claimed_by = $2`, generationsOf(part), held.claim)
-			if err != nil {
-				return err
-			}
-			count, err := result.RowsAffected()
+			count, err := within(ctx, s, eventRetractionJob, func(ctx context.Context, tx *sql.Tx) (int64, error) {
+				result, err := tx.ExecContext(ctx, `DELETE FROM event_retractions WHERE generation = ANY($1::bigint[]) AND claimed_by = $2`, generationsOf(part), held.claim)
+				if err != nil {
+					return 0, err
+				}
+				return result.RowsAffected()
+			})
 			ended += int(count)
 			return err
 		},
 		fail: func(r heldRetraction) error {
-			_, err := s.db.ExecContext(ctx, `
-				UPDATE event_retractions
-				SET claimed_by = NULL, lease_until = NULL, attempts = attempts + 1,
-					due_at = clock_timestamp() + make_interval(secs => $3::float8)
-				WHERE generation = $1 AND claimed_by = $2
-			`, r.Generation, held.claim, analyticsRetryDelay(r.attempts+1).Seconds())
-			return err
+			return s.transact(ctx, eventRetractionJob, func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `
+					UPDATE event_retractions
+					SET claimed_by = NULL, lease_until = NULL, attempts = attempts + 1,
+						due_at = clock_timestamp() + make_interval(secs => $3::float8)
+					WHERE generation = $1 AND claimed_by = $2
+				`, r.Generation, held.claim, analyticsRetryDelay(r.attempts+1).Seconds())
+				return err
+			})
 		},
 	})
 	return ended, err
@@ -199,7 +205,7 @@ func scanRetraction(rows *sql.Rows) (control.EventRetraction, error) {
 // one snapshot.
 func (s *Store) EventAnalyticsBacklog(ctx context.Context) (control.EventAnalyticsBacklog, error) {
 	var backlog control.EventAnalyticsBacklog
-	err := s.db.QueryRowContext(ctx, `
+	err := s.one().QueryRowContext(ctx, `
 		SELECT
 			(SELECT COUNT(*) FROM event_ingest_outbox WHERE projected_at IS NULL AND purged_at IS NULL),
 			(SELECT COUNT(*) FROM event_ingest_outbox WHERE projected_at IS NULL AND purged_at IS NULL AND projection_attempts >= $1),

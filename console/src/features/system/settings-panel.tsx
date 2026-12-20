@@ -59,14 +59,14 @@ export function SettingsPanel({ settings, fetchedAt }: { settings: SystemSetting
   const { t, fmt } = useI18n();
   const schema = useMemo(() => schemaFor(t), [t]);
   const server = toForm(settings);
-  const { form, changed, incoming, submit, saved, discard } = useEditForm(server, zodResolver(schema), fetchedAt);
+  const { form, changed, incoming, submit, saved, discard } = useEditForm(server, zodResolver(schema), fetchedAt, settings.revision);
   const { errors } = form.formState;
   const dirty = changed.size > 0;
   const save = useAction(
     {
       ...updateSystemSettingsMutation(),
-      onSuccess: () => {
-        saved();
+      onSuccess: (updated) => {
+        saved(updated);
         toast.success(t.system.saved);
       },
       onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
@@ -75,8 +75,8 @@ export function SettingsPanel({ settings, fetchedAt }: { settings: SystemSetting
   );
   const guard = useDiscardGuard(dirty, { busy: save.isPending });
 
-  const onSubmit = submit((values, edits) => {
-    const patch: SystemSettingsPatch = {};
+  const onSubmit = submit((values, edits, revision) => {
+    const patch: Omit<SystemSettingsPatch, "expected_revision"> = {};
     const clear: Key[] = [];
     for (const key of keys) {
       if (!edits.has(key)) continue;
@@ -84,7 +84,7 @@ export function SettingsPanel({ settings, fetchedAt }: { settings: SystemSetting
       else if (settings[key]) clear.push(key);
     }
     if (clear.length) patch.clear = clear;
-    if (Object.keys(patch).length > 0) save.run({ body: patch });
+    if (Object.keys(patch).length > 0) save.run({ body: { ...patch, expected_revision: revision } });
   });
 
   const by = settings.updated_by && actorName(settings.updated_by, "");

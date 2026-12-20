@@ -10,31 +10,22 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
 )
 
-// onBothStores runs check against the Postgres store and the memory store,
-// each behind its own server, so the edge is seen to answer alike whichever
-// store is behind it. Without a Postgres DSN only the memory store runs.
-func onBothStores(t *testing.T, check func(t *testing.T, f edgeFixture)) {
-	t.Run("postgres", func(t *testing.T) {
-		store, _ := openSeededStore(t)
-		check(t, newEdgeFixture(t, store))
-	})
-	t.Run("memory", func(t *testing.T) {
-		check(t, newEdgeFixture(t, must(control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
-			AdminEmail: "admin@ohmyrasp.local", AdminPassword: integrationAdminPassword, AdminName: "Default Admin",
-		}))))
-	})
+// onStore runs check against the store behind its own server.
+func onStore(t *testing.T, check func(t *testing.T, f edgeFixture)) {
+	store, _ := openSeededStore(t)
+	check(t, newEdgeFixture(t, store))
 }
 
 type edgeFixture struct {
 	handler       http.Handler
-	admin         control.Session
-	scoped        control.Session
+	admin         storetest.Actor
+	scoped        storetest.Actor
 	app           control.Application
 	environmentID string
 	agentID       string
@@ -45,28 +36,24 @@ func newEdgeFixture(t *testing.T, store control.Store) edgeFixture {
 	ctx := t.Context()
 	f := edgeFixture{handler: httpapi.NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil))).Routes()}
 	var err error
-	if f.admin, _, err = store.Login(ctx, "admin@ohmyrasp.local", integrationAdminPassword); err != nil {
-		t.Fatalf("login admin: %v", err)
-	}
-	if f.app, err = store.CreateApplication(ctx, f.admin.UserID, control.Application{Name: control.NewID("edge")}); err != nil {
+	f.admin = storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
+	if f.app, err = store.CreateApplication(f.admin.In(ctx), control.Application{Name: control.NewID("edge")}); err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	environment, err := store.CreateEnvironment(ctx, f.admin.UserID, f.app.ID, control.Environment{Name: "edge"})
+	environment, err := store.CreateEnvironment(f.admin.In(ctx), f.app.ID, control.Environment{Name: "edge"})
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
 	f.environmentID = environment.ID
 	password := "scoped-password"
-	scoped, err := store.CreateUser(ctx, control.Actor{UserID: f.admin.UserID, SessionToken: f.admin.Token}, control.NewUser{
+	scoped, err := store.CreateUser(f.admin.In(ctx), control.NewUser{
 		Name: "Scoped", Email: control.NewID("scoped") + "@example.test", Password: password,
 		Roles: []control.Role{control.RoleSecurityEngineer}, Access: control.UserAccess{Mode: control.AccessSelected, ApplicationIDs: []string{f.app.ID}},
 	})
 	if err != nil {
 		t.Fatalf("create scoped user: %v", err)
 	}
-	if f.scoped, _, err = store.Login(ctx, scoped.Email, password); err != nil {
-		t.Fatalf("login scoped user: %v", err)
-	}
+	f.scoped = storetest.SignIn(t, store, scoped.Email, password)
 	registered := f.serve(http.MethodPost, "/api/v1/agents/register", f.agentHeaders(f.app.Secret), `{"environment_id":"`+f.environmentID+`","hostname":"edge","version":"1.0.0"}`)
 	var agent struct{ ID string }
 	if err := json.Unmarshal(registered.Body.Bytes(), &agent); registered.Code != http.StatusCreated || err != nil {
@@ -89,8 +76,8 @@ func (f edgeFixture) serve(method string, target string, headers map[string]stri
 	return rec
 }
 
-func session(s control.Session) map[string]string {
-	return map[string]string{"Authorization": "Bearer " + s.Token}
+func session(a storetest.Actor) map[string]string {
+	return map[string]string{"Authorization": "Bearer " + a.SessionToken}
 }
 
 func (f edgeFixture) agentHeaders(secret string) map[string]string {
@@ -113,7 +100,7 @@ func unstorableField(envelope string, pointer string) map[string]any {
 // store: in a path it names nothing, in a query or a body it is a field
 // error, for the console and for agents alike.
 func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
-	onBothStores(t, func(t *testing.T, f edgeFixture) {
+	onStore(t, func(t *testing.T, f edgeFixture) {
 		notFound := map[string]any{"error": "not_found", "message": "The requested resource does not exist."}
 		attack := func(attributes string) string {
 			return `{"application_id":"` + f.app.ID + `","environment_id":"` + f.environmentID + `","agent_id":"` + f.agentID + `","severity":"high","message":"m","attributes":` + attributes + `}`
@@ -188,7 +175,7 @@ func TestTextNoStoreCanHoldNeverReachesTheStore(t *testing.T) {
 // handlers is shown where dispatch can be observed, in httpapi
 // (TestRequestsAtTheContractsEdgesReachTheirHandlers).
 func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
-	onBothStores(t, func(t *testing.T, f edgeFixture) {
+	onStore(t, func(t *testing.T, f edgeFixture) {
 		ids := make([]string, 501)
 		for i := range ids {
 			ids[i] = `"agt_` + strconv.Itoa(i) + `"`
@@ -203,7 +190,7 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"required", http.MethodPost, "/api/v1/agents/batch-delete", `{}`, [][2]string{{"/ids", "required"}}},
 			{"required, every member, by pointer", http.MethodPost, "/api/v1/users", `{}`,
 				[][2]string{{"/access", "required"}, {"/email", "required"}, {"/name", "required"}, {"/password", "required"}, {"/roles", "required"}}},
-			{"required, in an allOf", http.MethodPost, "/api/v1/policy-assignments", `{"action":"assign","scope":{"kind":"organization"}}`, [][2]string{{"/expected_revision", "required"}}},
+			{"required, in an allOf", http.MethodPost, "/api/v1/policy-assignments", `{"action":"assign","scope":{"kind":"installation"}}`, [][2]string{{"/expected_revision", "required"}}},
 			{"type", http.MethodPost, "/api/v1/applications", `{"name":5}`, [][2]string{{"/name", "invalid_type"}}},
 			{"type, of the whole body", http.MethodPost, "/api/v1/applications", `[1]`, [][2]string{{"", "invalid_type"}}},
 			{"type, of a query parameter", http.MethodGet, "/api/v1/agents?limit=abc", "", [][2]string{{"/limit", "invalid_type"}}},
@@ -212,7 +199,7 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"minLength", http.MethodPost, "/api/v1/agents/batch-delete", `{"ids":[""]}`, [][2]string{{"/ids/0", "too_short"}}},
 			{"maxItems", http.MethodPost, "/api/v1/agents/batch-delete", `{"ids":[` + strings.Join(ids, ",") + `]}`, [][2]string{{"/ids", "too_long"}}},
 			{"minItems", http.MethodPost, "/api/v1/agents/batch-delete", `{"ids":[]}`, [][2]string{{"/ids", "too_short"}}},
-			{"minProperties", http.MethodPatch, "/api/v1/agents/" + f.agentID, `{}`, [][2]string{{"", "too_short"}}},
+			{"minProperties", http.MethodPatch, "/api/v1/agents/" + f.agentID, `{"expected_revision":1}`, [][2]string{{"", "too_short"}}},
 			{"minimum, of a body member", http.MethodPost, "/api/v1/applications/" + f.app.ID + "/secret/rotate", `{"expected_secret_version":0}`, [][2]string{{"/expected_secret_version", "out_of_range"}}},
 			{"minimum, of a path parameter", http.MethodGet, "/api/v1/policies/pol_edge/versions/0", "", [][2]string{{"/version", "out_of_range"}}},
 			{"maximum, of a query parameter", http.MethodGet, "/api/v1/agents?limit=501", "", [][2]string{{"/limit", "out_of_range"}}},
@@ -225,10 +212,10 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"enum, a value of another type is of the wrong type", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, `"attack"`, `5`, 1) + `}`, [][2]string{{"/event_type", "invalid_type"}}},
 			{"format, a URL with a user name and password", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, "https://example.test/hook", "https://user:password@example.test/hook", 1) + `}`, [][2]string{{"/target", "invalid_format"}}},
 			{"format, a URL without a host", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, "https://example.test/hook", "https:///hook", 1) + `}`, [][2]string{{"/target", "invalid_format"}}},
-			{"format, a public URL with a user name", http.MethodPatch, "/api/v1/system-settings", `{"public_url":"https://operator@console.example.test"}`, [][2]string{{"/public_url", "invalid_format"}}},
+			{"format, a public URL with a user name", http.MethodPatch, "/api/v1/system-settings", `{"expected_revision":1,"public_url":"https://operator@console.example.test"}`, [][2]string{{"/public_url", "invalid_format"}}},
 			{"uniqueItems", http.MethodPost, "/api/v1/agents/batch-delete", `{"ids":["agt_a","agt_a"]}`, [][2]string{{"/ids", "invalid"}}},
 
-			{"apps: an explicit null name is not an omitted one", http.MethodPatch, "/api/v1/applications/" + f.app.ID, `{"name":null}`, [][2]string{{"/name", "invalid_type"}}},
+			{"apps: an explicit null name is not an omitted one", http.MethodPatch, "/api/v1/applications/" + f.app.ID, `{"expected_revision":1,"name":null}`, [][2]string{{"/name", "invalid_type"}}},
 			{"apps: explicit null environments are not omitted ones", http.MethodPost, "/api/v1/applications", `{"name":"nulls","environments":null}`, [][2]string{{"/environments", "invalid_type"}}},
 			{"alerts: enabled left out", http.MethodPost, "/api/v1/alert-rules", `{` + alertRule + `}`, [][2]string{{"/enabled", "required"}}},
 			{"alerts: an event type in the wrong case", http.MethodPost, "/api/v1/alert-rules", `{"enabled":true,` + strings.Replace(alertRule, `"attack"`, `"ATTACK"`, 1) + `}`, [][2]string{{"/event_type", "invalid"}}},
@@ -236,7 +223,7 @@ func TestTheEdgeRefusesWhatTheContractRefuses(t *testing.T) {
 			{"inventory: a severity in the wrong case", http.MethodGet, "/api/v1/dependencies?min_severity=HIGH", "", [][2]string{{"/min_severity", "invalid"}}},
 			{"inventory: a search over its limit before trimming", http.MethodGet, "/api/v1/dependencies?q=" + strings.Repeat("a", 200) + "%20", "", [][2]string{{"/q", "too_long"}}},
 			{"users: selected access without application ids", http.MethodPost, "/api/v1/users", `{` + user + `,"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
-			{"users: selected access without application ids, on update", http.MethodPatch, "/api/v1/users/" + f.admin.UserID, `{"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
+			{"users: selected access without application ids, on update", http.MethodPatch, "/api/v1/users/" + f.admin.User.ID, `{"expected_revision":1,"access":{"mode":"selected"}}`, [][2]string{{"/access/application_ids", "required"}}},
 		} {
 			rec := f.serve(tc.method, tc.target, session(f.admin), tc.body)
 			if code, fields := decodeFields(rec.Body.Bytes()); rec.Code != http.StatusBadRequest || code != "invalid_request" || !reflect.DeepEqual(fields, tc.want) {
@@ -273,7 +260,7 @@ func decodeFields(body []byte) (string, [][2]string) {
 // a field error, a batch rejects the item and keeps the others, and a rule
 // overhead report refuses the sample. The largest INTEGER is stored.
 func TestAgentPolicyVersionsFitTheirStorage(t *testing.T) {
-	onBothStores(t, func(t *testing.T, f edgeFixture) {
+	onStore(t, func(t *testing.T, f edgeFixture) {
 		ids := `"application_id":"` + f.app.ID + `","environment_id":"` + f.environmentID + `","agent_id":"` + f.agentID + `"`
 		event := func(version string) string {
 			return `{` + ids + `,"severity":"high","message":"m","policy_version":` + version + `}`

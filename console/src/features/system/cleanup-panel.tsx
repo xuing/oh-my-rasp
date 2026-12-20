@@ -25,7 +25,7 @@ export function CleanupPanel() {
   const applications = useApplications();
   const [choice, setChoice] = useState<CleanupChoice>(() => ({
     before: daysBefore(new Date(), 90),
-    scope: "organization",
+    scope: "installation",
     applicationId: undefined,
     classes: cleanupClasses,
   }));
@@ -85,7 +85,7 @@ export function CleanupPanel() {
                 value={choice.scope}
                 onValueChange={(scope) => change({ scope })}
                 options={[
-                  { value: "organization", label: t.system.scopes.organization },
+                  { value: "installation", label: t.system.scopes.installation },
                   { value: "application", label: t.system.scopes.application },
                 ]}
               />

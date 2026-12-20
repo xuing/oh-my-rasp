@@ -337,17 +337,17 @@ test("a check that fails after the save dialog opened holds its Save, and nothin
   }
 });
 
-test("an earlier organization default is listed and restoring it asks first", async ({ page, seed }) => {
-  // The organization default reaches every instance of the shared stack, so this test reads a routed history and
+test("an earlier default for all applications is listed and restoring it asks first", async ({ page, seed }) => {
+  // The default for all applications reaches every instance of the shared stack, so this test reads a routed history and
   // cancels the restore instead of changing it.
   const target = { policy_id: seed.policy.id, policy_name: seed.policy.name, version: 1 };
-  const organization = { kind: "organization" };
-  await page.route(/\/policy-assignments\/history\?.*scope_kind=organization/, (route) =>
+  const installation = { kind: "installation" };
+  await page.route(/\/policy-assignments\/history\?.*scope_kind=installation/, (route) =>
     route.fulfill({
       json: contract(zListPolicyAssignmentHistoryResponse, {
         items: [
-          { id: "pa_current", scope: organization, created_at: "2026-12-18T09:00:00Z" },
-          { id: "pa_earlier", scope: organization, target, canary_percent: 100, created_at: "2026-12-17T09:00:00Z", superseded_at: "2026-12-18T09:00:00Z" },
+          { id: "pa_current", scope: installation, created_at: "2026-12-18T09:00:00Z" },
+          { id: "pa_earlier", scope: installation, target, canary_percent: 100, created_at: "2026-12-17T09:00:00Z", superseded_at: "2026-12-18T09:00:00Z" },
         ],
       }),
     }),
@@ -369,7 +369,7 @@ test("an earlier organization default is listed and restoring it asks first", as
   page.on("request", (request) => request.method() === "POST" && /\/policy-assignments$/.test(request.url()) && changes.push(request.url()));
 
   await page.goto("/policies");
-  const panel = page.getByRole("region", { name: t.policies.orgDefault });
+  const panel = page.getByRole("region", { name: t.policies.installationDefault });
   await panel.getByRole("button", { name: t.protection.history }).click();
   const history = panel.getByRole("list", { name: t.protection.history });
   await expect(history.getByRole("listitem")).toHaveCount(2);

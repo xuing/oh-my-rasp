@@ -36,7 +36,7 @@ func (s *strictServer) CreateApplication(ctx context.Context, request generated.
 	if err := control.ValidateApplicationCreate(input.Name, input.Description, input.Environments); err != nil {
 		return nil, err
 	}
-	created, err := s.server.store.CreateApplication(ctx, userFromContext(ctx).ID, input)
+	created, err := s.server.store.CreateApplication(ctx, input)
 	if err != nil {
 		return nil, err
 	}
@@ -55,11 +55,11 @@ func (s *strictServer) UpdateApplication(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, control.InvalidField("", control.FieldRequired, "is required")
 	}
-	patch := control.ApplicationPatch{Name: request.Body.Name, Description: request.Body.Description}
+	patch := control.ApplicationPatch{ExpectedRevision: request.Body.ExpectedRevision, Name: request.Body.Name, Description: request.Body.Description}
 	if err := control.ValidateApplicationPatch(patch); err != nil {
 		return nil, err
 	}
-	app, err := s.server.store.UpdateApplication(ctx, userFromContext(ctx).ID, request.AppID, patch)
+	app, err := s.server.store.UpdateApplication(ctx, request.AppID, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (s *strictServer) UpdateApplication(ctx context.Context, request generated.
 }
 
 func (s *strictServer) DeleteApplication(ctx context.Context, request generated.DeleteApplicationRequestObject) (generated.DeleteApplicationResponseObject, error) {
-	if err := s.server.store.DeleteApplication(ctx, userFromContext(ctx).ID, request.AppID); err != nil {
+	if err := s.server.store.DeleteApplication(ctx, request.AppID); err != nil {
 		return nil, err
 	}
 	return generated.DeleteApplication204Response{}, nil
@@ -80,7 +80,7 @@ func (s *strictServer) RotateApplicationSecret(ctx context.Context, request gene
 	if request.Body.ExpectedSecretVersion < 1 {
 		return nil, control.InvalidField("/expected_secret_version", control.FieldOutOfRange, "must be at least 1")
 	}
-	rotated, err := s.server.store.RotateApplicationSecret(ctx, userFromContext(ctx).ID, request.AppID, request.Body.ExpectedSecretVersion)
+	rotated, err := s.server.store.RotateApplicationSecret(ctx, request.AppID, request.Body.ExpectedSecretVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func (s *strictServer) CreateEnvironment(ctx context.Context, request generated.
 	if err := control.ValidateEnvironmentCreate(input); err != nil {
 		return nil, err
 	}
-	env, err := s.server.store.CreateEnvironment(ctx, userFromContext(ctx).ID, request.AppID, input)
+	env, err := s.server.store.CreateEnvironment(ctx, request.AppID, input)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func (s *strictServer) UpdateEnvironment(ctx context.Context, request generated.
 	if request.Body == nil {
 		return nil, control.InvalidField("", control.FieldRequired, "is required")
 	}
-	patch := control.EnvironmentPatch{Name: request.Body.Name}
+	patch := control.EnvironmentPatch{ExpectedRevision: request.Body.ExpectedRevision, Name: request.Body.Name}
 	if request.Body.Kind != nil {
 		kind := string(*request.Body.Kind)
 		patch.Kind = &kind
@@ -114,7 +114,7 @@ func (s *strictServer) UpdateEnvironment(ctx context.Context, request generated.
 	if err := control.ValidateEnvironmentPatch(patch); err != nil {
 		return nil, err
 	}
-	env, err := s.server.store.UpdateEnvironment(ctx, userFromContext(ctx).ID, request.AppID, request.EnvID, patch)
+	env, err := s.server.store.UpdateEnvironment(ctx, request.AppID, request.EnvID, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +122,7 @@ func (s *strictServer) UpdateEnvironment(ctx context.Context, request generated.
 }
 
 func (s *strictServer) DeleteEnvironment(ctx context.Context, request generated.DeleteEnvironmentRequestObject) (generated.DeleteEnvironmentResponseObject, error) {
-	if err := s.server.store.DeleteEnvironment(ctx, userFromContext(ctx).ID, request.AppID, request.EnvID); err != nil {
+	if err := s.server.store.DeleteEnvironment(ctx, request.AppID, request.EnvID); err != nil {
 		return nil, err
 	}
 	return generated.DeleteEnvironment204Response{}, nil
@@ -134,6 +134,7 @@ func openAPIApplication(app control.Application) generated.Application {
 		environments = append(environments, openAPIEnvironment(env))
 	}
 	view := generated.Application{
+		Revision:      app.Revision,
 		Id:            app.ID,
 		Name:          app.Name,
 		Description:   app.Description,
@@ -150,6 +151,7 @@ func openAPIApplication(app control.Application) generated.Application {
 
 func openAPIEnvironment(env control.Environment) generated.Environment {
 	return generated.Environment{
+		Revision:      env.Revision,
 		Id:            env.ID,
 		ApplicationId: env.ApplicationID,
 		Name:          env.Name,
@@ -190,7 +192,7 @@ func (s *strictServer) UpdateAgent(ctx context.Context, request generated.Update
 	if err != nil {
 		return nil, err
 	}
-	view, err := s.server.store.UpdateAgent(ctx, userFromContext(ctx).ID, request.AgentID, patch)
+	view, err := s.server.store.UpdateAgent(ctx, request.AgentID, patch)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +200,7 @@ func (s *strictServer) UpdateAgent(ctx context.Context, request generated.Update
 }
 
 func (s *strictServer) DeleteAgent(ctx context.Context, request generated.DeleteAgentRequestObject) (generated.DeleteAgentResponseObject, error) {
-	report, err := s.server.store.DeleteAgents(ctx, userFromContext(ctx).ID, []string{request.AgentID})
+	report, err := s.server.store.DeleteAgents(ctx, []string{request.AgentID})
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +217,7 @@ func (s *strictServer) DeleteAgents(ctx context.Context, request generated.Delet
 	if err := checkIDList(request.Body.Ids); err != nil {
 		return nil, err
 	}
-	report, err := s.server.store.DeleteAgents(ctx, userFromContext(ctx).ID, request.Body.Ids)
+	report, err := s.server.store.DeleteAgents(ctx, request.Body.Ids)
 	if err != nil {
 		return nil, err
 	}

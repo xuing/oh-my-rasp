@@ -147,7 +147,7 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
   const existing = useLastShown(current) ?? null;
   const gone = environment !== "new" && current === undefined;
   const server: { name: string; kind: EnvironmentKind } = existing ? { name: existing.name, kind: existing.kind } : { name: "", kind: "production" };
-  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema), useApplicationsFetchedAt());
+  const { form, changed, submit, saved } = useEditForm(server, zodResolver(schema), useApplicationsFetchedAt(), existing?.revision);
   const done = (message: string) => {
     toast.success(message);
     return guard.leave(close);
@@ -164,7 +164,7 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
     {
       ...updateEnvironmentMutation(),
       onSuccess: (environment) => {
-        saved();
+        saved(environment);
         return done(t.appSettings.envSaved(environment.name));
       },
       onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
@@ -174,12 +174,12 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
   const action = existing ? update : create;
   const guard = useDiscardGuard(changed.size > 0, { busy: action.isPending });
 
-  const onSubmit = submit((next, edits) => {
+  const onSubmit = submit((next, edits, revision) => {
     if (gone) return;
     if (!existing) return create.run({ path: { appID: app.id }, body: next });
     const body = { ...(edits.has("name") ? { name: next.name } : {}), ...(edits.has("kind") ? { kind: next.kind } : {}) };
     if (Object.keys(body).length === 0) return close();
-    update.run({ path: { appID: app.id, envID: existing.id }, body });
+    update.run({ path: { appID: app.id, envID: existing.id }, body: { ...body, expected_revision: revision } });
   });
   const { errors } = form.formState;
 

@@ -21,30 +21,24 @@ import (
 var ErrBootstrapPasswordRequired = errors.New("bootstrap admin password is required to initialize the database")
 
 const (
-	defaultOrganizationID = "org_default"
-	defaultAdminID        = "usr_admin"
-	defaultAppID          = "app_default"
-	defaultEnvironmentID  = "env_default"
+	defaultAdminID       = "usr_admin"
+	defaultAppID         = "app_default"
+	defaultEnvironmentID = "env_default"
 )
 
 type Store struct {
 	db                  *sql.DB
 	now                 func() time.Time
-	organizationID      string
 	bootstrapAdminEmail string
 	bootstrapAdminPass  string
 	bootstrapAdminName  string
+	bootstrapAppSecret  string
 	sessionTTL          time.Duration
 	agentOfflineTTL     time.Duration
+	lockWait            time.Duration
 	analytics           EventAnalytics
 	sessionCache        SessionCache
 	checkPassword       control.PasswordCheck
-}
-
-type queryer interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 type EventAnalytics interface {
@@ -81,7 +75,6 @@ func NewStore(db *sql.DB, now func() time.Time) *Store {
 	return &Store{
 		db:                  db,
 		now:                 now,
-		organizationID:      defaultOrganizationID,
 		bootstrapAdminEmail: "admin@ohmyrasp.local",
 		bootstrapAdminName:  "Default Admin",
 		sessionTTL:          control.SessionTTL,
@@ -93,6 +86,13 @@ func (s *Store) WithAgentOfflineTTL(ttl time.Duration) *Store {
 	if ttl > 0 {
 		s.agentOfflineTTL = ttl
 	}
+	return s
+}
+
+// WithLockWait bounds how long a write waits for its turn before it answers
+// "unavailable" (defaultLockWait when not set).
+func (s *Store) WithLockWait(wait time.Duration) *Store {
+	s.lockWait = wait
 	return s
 }
 
@@ -133,39 +133,35 @@ func (s *Store) WithBootstrapAdmin(email string, password string, name string) (
 	return s, nil
 }
 
-// EnsureSeedData creates the bootstrap organization, admin, default
-// application and environment the first time the database is initialized, and
-// Initialization is recorded in installation_state, so a bootstrap record deleted later is not
-// created again.
+// WithBootstrapApplicationSecret sets the agent secret EnsureSeedData gives the
+// seed application of an empty database; without one it generates a secret
+// nobody has seen, and an operator rotates it to connect the first agent.
+func (s *Store) WithBootstrapApplicationSecret(secret string) *Store {
+	s.bootstrapAppSecret = secret
+	return s
+}
+
+// EnsureSeedData creates the bootstrap administrator, the default
+// application and its environment the first time the database is
+// initialized. Initialization is recorded in installation_state, so a
+// bootstrap record deleted later is not created again.
 func (s *Store) EnsureSeedData(ctx context.Context) error {
-	if s.db == nil {
-		return errors.New("database is required")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer rollback(tx)
-	// Replicas starting together queue on this row; only the one whose insert
-	// lands seeds, and the others see the bootstrap records once it commits.
-	claim, err := tx.ExecContext(ctx, `INSERT INTO installation_state (id) VALUES (TRUE) ON CONFLICT (id) DO NOTHING`)
-	if err != nil {
-		return err
-	}
-	claimed, err := claim.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if claimed == 1 {
-		if err := s.seedInstallation(ctx, tx); err != nil {
+	// Replicas starting together queue on the installation lock; the first
+	// records the initialization and seeds, the others find it recorded.
+	err := s.transact(ctx, seedJob, func(ctx context.Context, tx *sql.Tx) error {
+		claim, err := tx.ExecContext(ctx, `INSERT INTO installation_state (id) VALUES (TRUE) ON CONFLICT (id) DO NOTHING`)
+		if err != nil {
 			return err
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		if claimed, err := claim.RowsAffected(); err != nil || claimed == 0 {
+			return err
+		}
+		return s.seedInstallation(ctx, tx)
+	})
+	if err != nil {
 		return err
 	}
 	return s.keyAgents(ctx)
-
 }
 
 func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
@@ -177,29 +173,24 @@ func (s *Store) seedInstallation(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO organizations (id, name)
-		VALUES ($1, $2)
-		ON CONFLICT (id) DO NOTHING
-	`, s.organizationID, "Default Organization"); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO users (id, organization_id, email, name, password_hash, roles)
-		VALUES ($1, $2, $3, $4, $5, ARRAY['admin', 'security_engineer'])
+		INSERT INTO users (id, email, name, password_hash, roles)
+		VALUES ($1, $2, $3, $4, ARRAY['admin', 'security_engineer'])
 		ON CONFLICT (email) DO NOTHING
-	`, defaultAdminID, s.organizationID, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash)); err != nil {
+	`, defaultAdminID, s.bootstrapAdminEmail, s.bootstrapAdminName, string(passwordHash)); err != nil {
 		return err
 	}
-	defaultAppSecret, err := generatedBootstrapSecret()
-	if err != nil {
-		return err
+	defaultAppSecret := s.bootstrapAppSecret
+	if defaultAppSecret == "" {
+		if defaultAppSecret, err = generatedBootstrapSecret(); err != nil {
+			return err
+		}
 	}
 	defaultAppPreview, _ := control.SecretPreview(defaultAppSecret)
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO applications (id, organization_id, name, description, secret_hash, secret_preview)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO applications (id, name, description, secret_hash, secret_preview)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (id) DO NOTHING
-	`, defaultAppID, s.organizationID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), defaultAppPreview); err != nil {
+	`, defaultAppID, "Demo Java Service", "Seed application for local development", hashSecret(defaultAppSecret), defaultAppPreview); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -228,7 +219,7 @@ func first[T any](items []T) T {
 	return items[0]
 }
 
-func scanCounts(ctx context.Context, q queryer, query string, target map[string]int, args ...any) error {
+func scanCounts(ctx context.Context, q reader, query string, target map[string]int, args ...any) error {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -252,10 +243,8 @@ type pinger interface {
 // CheckReadiness pings the required Postgres dependency (and any wired cache /
 // analytics backends that expose a cheap Ping) so /readyz reflects real health.
 func (s *Store) CheckReadiness(ctx context.Context) error {
-	if s.db != nil {
-		if err := s.db.PingContext(ctx); err != nil {
-			return fmt.Errorf("postgres: %w", err)
-		}
+	if err := s.ping(ctx); err != nil {
+		return fmt.Errorf("postgres: %w", err)
 	}
 	if p, ok := s.sessionCache.(pinger); ok {
 		if err := p.Ping(ctx); err != nil {
@@ -277,7 +266,7 @@ func whereClauseWith(where string, clause string) string {
 	return where + " AND " + clause
 }
 
-func rowExists(ctx context.Context, q queryer, query string, args ...any) (bool, error) {
+func rowExists(ctx context.Context, q reader, query string, args ...any) (bool, error) {
 	var value int
 	err := q.QueryRowContext(ctx, query, args...).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -311,13 +300,12 @@ const (
 	checkViolation      = "23514"
 )
 
-// uniqueConflicts names the conflict each unique constraint reports, matching
-// what the memory store says for the same duplicate.
+// uniqueConflicts names the conflict each unique constraint reports.
 var uniqueConflicts = map[string]control.ConflictError{
-	"idx_applications_organization_name_active": control.ErrApplicationNameTaken,
-	"environments_application_id_name_key":      control.ErrEnvironmentNameTaken,
-	"policies_organization_id_name_key":         control.ErrPolicyNameTaken,
-	"users_email_key":                           control.ErrUserEmailTaken,
+	"idx_applications_name_active":         control.ErrApplicationNameTaken,
+	"environments_application_id_name_key": control.ErrEnvironmentNameTaken,
+	"policies_name_key":                    control.ErrPolicyNameTaken,
+	"users_email_key":                      control.ErrUserEmailTaken,
 }
 
 // checkRefusals are the field errors of check constraints that guard a
@@ -351,12 +339,8 @@ func mapConstraintError(err error) error {
 	return err
 }
 
-func rollback(tx *sql.Tx) {
-	_ = tx.Rollback()
-}
-
 // queryStrings returns the single text column of every row query selects.
-func queryStrings(ctx context.Context, q queryer, query string, args ...any) ([]string, error) {
+func queryStrings(ctx context.Context, q reader, query string, args ...any) ([]string, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

@@ -7,6 +7,7 @@ import {
   deleteApplication,
   deleteEvents,
   deleteUser,
+  getPolicy,
   previewPolicyAssignment,
   purgeEvents,
   updatePolicy,
@@ -169,7 +170,11 @@ export async function removeOwned(client: Client) {
     if (!purged) remaining.push(...events.map((id) => ({ kind: "event" as const, id })));
   }
   await each("application", (id) => deleteApplication({ client, throwOnError: false, path: { appID: id } }));
-  await each("policy", (id) => updatePolicy({ client, throwOnError: false, path: { policyID: id }, body: { archived: true } }));
+  await each("policy", async (id) => {
+    const read = await getPolicy({ client, throwOnError: false, path: { policyID: id } });
+    if (!read.data) return read;
+    return updatePolicy({ client, throwOnError: false, path: { policyID: id }, body: { archived: true, expected_revision: read.data.revision } });
+  });
   await each("user", (id) => deleteUser({ client, throwOnError: false, path: { userID: id } }));
   keepOwned(remaining);
   if (problems.length > 0) throw new Error(`Could not confirm the removal of: ${problems.join("; ")}`);

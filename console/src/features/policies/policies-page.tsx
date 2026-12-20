@@ -89,7 +89,7 @@ export function PoliciesPage() {
           ) : null
         }
       />
-      <OrganizationDefault />
+      <InstallationDefault />
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
           label={t.common.filter}
@@ -136,20 +136,20 @@ export function PoliciesPage() {
   );
 }
 
-const organization: PolicyScope = { kind: "organization" };
+const installation: PolicyScope = { kind: "installation" };
 
-function OrganizationDefault() {
+function InstallationDefault() {
   const { t } = useI18n();
   const { can } = useMe();
   const [assigning, setAssigning] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const assignments = useQuery(listPolicyAssignmentsOptions());
-  const current = assignments.data?.items.find((assignment) => assignment.scope.kind === "organization");
+  const current = assignments.data?.items.find((assignment) => assignment.scope.kind === "installation");
   const target = current?.target;
   return (
     <Panel
-      title={t.policies.orgDefault}
-      description={t.policies.orgDefaultHint}
+      title={t.policies.installationDefault}
+      description={t.policies.installationDefaultHint}
       actions={
         <>
           <Button size="sm" variant="ghost" onClick={() => setShowHistory((shown) => !shown)} aria-expanded={showHistory}>
@@ -181,10 +181,10 @@ function OrganizationDefault() {
           <span className="text-fg-muted">{rolloutText(t, current)}</span>
         </p>
       ) : (
-        <p className="text-sm text-fg-muted">{t.policies.orgNone}</p>
+        <p className="text-sm text-fg-muted">{t.policies.installationNone}</p>
       )}
-      {showHistory ? <AssignmentHistory scope={organization} label={t.policies.scopeOrganization} /> : null}
-      <AssignDialog scope={organization} current={current} open={assigning} onOpenChange={setAssigning} />
+      {showHistory ? <AssignmentHistory scope={installation} label={t.policies.scopeInstallation} /> : null}
+      <AssignDialog scope={installation} current={current} open={assigning} onOpenChange={setAssigning} />
     </Panel>
   );
 }

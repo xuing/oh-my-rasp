@@ -44,7 +44,7 @@ const errorPlaces: ErrorPlaces = {
   "/conditions/#/value": "conditions.#.value",
 };
 
-const organization = "*";
+const everyApplication = "*";
 
 function schemaFor(t: Catalog) {
   return z.object({
@@ -77,7 +77,7 @@ function toForm(rule: AlertRule | undefined, defaultScope: string): FormValues {
   return {
     name: rule?.name ?? "",
     description: rule?.description ?? "",
-    scope: rule ? (rule.application_id ?? organization) : defaultScope,
+    scope: rule ? (rule.application_id ?? everyApplication) : defaultScope,
     enabled: rule?.enabled ?? true,
     event_type: rule?.event_type ?? "attack",
     severity: rule?.severity ?? "high",
@@ -109,8 +109,8 @@ function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; f
   const manage = can("alert_rules:manage");
   const everyApp = user.access.mode === "all";
   const schema = useMemo(() => schemaFor(t), [t]);
-  const server = toForm(rule, everyApp ? organization : (applications[0]?.id ?? organization));
-  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema), fetchedAt);
+  const server = toForm(rule, everyApp ? everyApplication : (applications[0]?.id ?? everyApplication));
+  const { form, changed, incoming, submit, saved } = useEditForm(server, zodResolver(schema), fetchedAt, rule?.revision);
   const { errors } = form.formState;
   const [replacing, setReplacing] = useState(false);
   const unreadable = Boolean(rule?.condition_error) && !replacing;
@@ -138,7 +138,7 @@ function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; f
     {
       ...updateAlertRuleMutation(),
       onSuccess: (updated) => {
-        saved();
+        saved(updated);
         return finish(t.alerts.saved(updated.name));
       },
       onError: (error) => applyFieldErrors(form, error, t, errorPlaces),
@@ -148,7 +148,7 @@ function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; f
   const remove = useAction({ ...deleteAlertRuleMutation(), onSuccess: () => rule && finish(t.alerts.deleted(rule.name)) }, "inline");
   const test = useAction({ ...testAlertTargetMutation(), meta: { invalidates: false } }, "inline");
   // A test's outcome speaks for the target and scope it was sent with; after either changes it is no longer shown.
-  const tested = { target: target.trim(), application_id: scope === organization ? undefined : scope };
+  const tested = { target: target.trim(), application_id: scope === everyApplication ? undefined : scope };
   const testedNow = test.variables !== undefined && JSON.stringify(test.variables.body) === JSON.stringify(tested);
   const saving = create.isPending || update.isPending;
   // One write at a time, with nothing editable meanwhile: a save's answer closes the sheet, which would take an edit made
@@ -156,13 +156,13 @@ function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; f
   const busy = saving || remove.isPending;
   const guard = useDiscardGuard(changed.size > 0 || replacing, { busy: saving });
 
-  const onSubmit = submit((values, edits) => {
+  const onSubmit = submit((values, edits, revision) => {
     const { scope: chosen, description, ...rest } = values;
     if (!rule) {
-      create.run({ body: { ...rest, description: description || undefined, application_id: chosen === organization ? undefined : chosen } });
+      create.run({ body: { ...rest, description: description || undefined, application_id: chosen === everyApplication ? undefined : chosen } });
       return;
     }
-    const patch: AlertRulePatch = {};
+    const patch: Omit<AlertRulePatch, "expected_revision"> = {};
     if (edits.has("name")) patch.name = values.name;
     if (edits.has("description")) patch.description = values.description;
     if (edits.has("enabled")) patch.enabled = values.enabled;
@@ -171,11 +171,11 @@ function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; f
     if (edits.has("conditions") || replacing) patch.conditions = values.conditions;
     if (edits.has("target")) patch.target = values.target;
     if (Object.keys(patch).length === 0) return onClose();
-    update.run({ path: { alertRuleID: rule.id }, body: patch });
+    update.run({ path: { alertRuleID: rule.id }, body: { ...patch, expected_revision: revision } });
   });
 
   const scopeOptions = [
-    ...(everyApp ? [{ value: organization, label: t.alerts.organizationWide }] : []),
+    ...(everyApp ? [{ value: everyApplication, label: t.alerts.allApplications }] : []),
     ...applications.map((app) => ({ value: app.id, label: app.name })),
   ];
 

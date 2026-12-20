@@ -4,6 +4,49 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type UserConflict = Error & {
+    current?: User;
+};
+
+export type ApplicationConflict = Error & {
+    current?: Application;
+};
+
+export type EnvironmentConflict = Error & {
+    current?: Environment;
+};
+
+export type AgentConflict = Error & {
+    current?: Agent;
+};
+
+export type PolicyConflict = Error & {
+    current?: Policy;
+};
+
+export type AlertRuleConflict = Error & {
+    current?: AlertRule;
+};
+
+export type SystemSettingsConflict = Error & {
+    current?: SystemSettings;
+};
+
+/**
+ * Advances with every edit of this resource; send it back as `expected_revision`
+ */
+export type Revision = number;
+
+/**
+ * The `revision` of the resource this edit was prepared against. When the resource has moved on since, the edit is refused with 409 (`conflict`, field `/expected_revision`) and the answer's `current` is the resource as it is now.
+ */
+export type ExpectedRevision = number;
+
+/**
+ * The policy's `latest_version` when the draft was started, 0 for a policy with no version. The console captures it when editing begins and never refreshes it: once another version has been created, the draft is refused with 409 (`conflict`, field `/based_on_latest`) and the answer's `current` is the policy as it is now.
+ */
+export type BasedOnLatest = number;
+
 /**
  * Body of every error response.
  */
@@ -73,6 +116,7 @@ export type UserList = {
 };
 
 export type User = {
+    revision: Revision;
     id: string;
     email: string;
     name: string;
@@ -100,6 +144,7 @@ export type ApplicationList = {
 };
 
 export type Application = {
+    revision: Revision;
     id: string;
     name: string;
     description: string;
@@ -117,6 +162,7 @@ export type Application = {
 };
 
 export type Environment = {
+    revision: Revision;
     id: string;
     application_id: string;
     name: string;
@@ -130,6 +176,7 @@ export type AgentList = {
 };
 
 export type Agent = {
+    revision: Revision;
     id: string;
     application_id: string;
     environment_id: string;
@@ -611,9 +658,10 @@ export type AlertRuleList = {
 };
 
 export type AlertRule = {
+    revision: Revision;
     id: string;
     /**
-     * Absent for organization-wide rules
+     * Absent for installation-wide rules
      */
     application_id?: string;
     name: string;
@@ -633,7 +681,7 @@ export type AlertRule = {
      */
     condition_error?: string;
     /**
-     * Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes this rule's application (an organization-wide rule therefore needs access to every application). Everyone else gets scheme://host/….
+     * Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes this rule's application (an installation-wide rule therefore needs access to every application). Everyone else gets scheme://host/….
      */
     target: string;
     /**
@@ -670,7 +718,7 @@ export type AlertDelivery = {
     event_type: AlertEventType;
     severity: VulnerabilitySeverity;
     /**
-     * Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an organization-wide rule needs access to every application). Everyone else gets scheme://host/….
+     * Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an installation-wide rule needs access to every application). Everyone else gets scheme://host/….
      */
     target: string;
     status: AlertDeliveryStatus;
@@ -909,9 +957,10 @@ export type UserAccess = {
 export type Password = string;
 
 /**
- * Only the fields sent change.
+ * `expected_revision` and at least one member to change. Only the members sent change.
  */
 export type UserPatch = {
+    expected_revision: ExpectedRevision;
     name?: string;
     roles?: Array<Role>;
     disabled?: boolean;
@@ -919,6 +968,7 @@ export type UserPatch = {
 };
 
 export type PasswordReset = {
+    expected_revision: ExpectedRevision;
     password: Password;
 };
 
@@ -955,6 +1005,7 @@ export type EnvironmentCreate = {
 };
 
 export type EnvironmentPatch = {
+    expected_revision: ExpectedRevision;
     name?: EnvironmentName;
     kind?: EnvironmentKind;
 };
@@ -969,6 +1020,7 @@ export type ApplicationCreate = {
 };
 
 export type ApplicationPatch = {
+    expected_revision: ExpectedRevision;
     name?: ApplicationName;
     description?: string;
 };
@@ -1129,6 +1181,7 @@ export type EffectivePolicy = {
 };
 
 export type AgentPatch = {
+    expected_revision: ExpectedRevision;
     /**
      * Empty string removes the alias
      */
@@ -1139,10 +1192,10 @@ export type AgentPatch = {
     ignored?: boolean;
 };
 
-export type ScopeKind = 'organization' | 'application' | 'environment';
+export type ScopeKind = 'installation' | 'application' | 'environment';
 
 /**
- * organization: no ids. application: application_id. environment: application_id and environment_id (which must belong to it).
+ * installation: no ids. application: application_id. environment: application_id and environment_id (which must belong to it).
  */
 export type PolicyScope = {
     kind: ScopeKind;
@@ -1185,7 +1238,7 @@ export type PolicyAssignmentList = {
      */
     items: Array<PolicyAssignment>;
     /**
-     * Increases with every assignment change in the organization
+     * Increases with every assignment change in the installation
      */
     revision: number;
 };
@@ -1203,6 +1256,7 @@ export type PolicyAssignmentChange = PolicyAssignmentDraft & {
 };
 
 export type PolicySummary = {
+    revision: Revision;
     id: string;
     name: string;
     description: string;
@@ -1253,7 +1307,7 @@ export type PolicyCreate = {
     name: PolicyName;
     description?: string;
     /**
-     * Omit for an organization-wide policy
+     * Omit for an installation-wide policy
      */
     application_id?: string;
     /**
@@ -1264,17 +1318,23 @@ export type PolicyCreate = {
 };
 
 export type PolicyPatch = {
+    expected_revision: ExpectedRevision;
     name?: PolicyName;
     description?: string;
     archived?: boolean;
 };
 
 export type PolicyVersionCreate = {
+    based_on_latest: BasedOnLatest;
     /**
      * Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
      */
     rules: Array<RuleInput>;
     note?: string;
+};
+
+export type PolicyRestore = {
+    based_on_latest: BasedOnLatest;
 };
 
 export type EventType = 'attack' | 'hook' | 'performance' | 'crash' | 'error';
@@ -1407,6 +1467,7 @@ export type AlertRuleCreate = {
  * application_id cannot change. Omitting conditions keeps the stored condition, even one that cannot be parsed.
  */
 export type AlertRulePatch = {
+    expected_revision: ExpectedRevision;
     name?: string;
     description?: string;
     enabled?: boolean;
@@ -1450,6 +1511,7 @@ export type AuditLogPage = {
  * A member is absent while it is not set. `updated_at` and `updated_by` say who last changed any of them, and are absent until someone has.
  */
 export type SystemSettings = {
+    revision: Revision;
     /**
      * Address agents use to reach the API; the console's agent setup shows it
      */
@@ -1466,6 +1528,7 @@ export type SystemSettings = {
  * A field may not be both set and cleared.
  */
 export type SystemSettingsPatch = {
+    expected_revision: ExpectedRevision;
     /**
      * An absolute http or https URL naming a host, with no user name, password, query or fragment
      */
@@ -1479,7 +1542,7 @@ export type SystemSettingsPatch = {
 
 export type CleanupRequest = {
     before: string;
-    scope: 'organization' | 'application';
+    scope: 'installation' | 'application';
     /**
      * Required with scope application; may name a deleted application
      */
@@ -2218,9 +2281,9 @@ export type UpdateApplicationErrors = {
      */
     404: Error;
     /**
-     * The request conflicts with existing state, such as a name already in use (`conflict`).
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the application has left also carries `current`: the application as a GET answers it now.
      */
-    409: Error;
+    409: ApplicationConflict;
     /**
      * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
      */
@@ -2773,6 +2836,10 @@ export type UpdateAgentErrors = {
      */
     404: Error;
     /**
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the agent has left also carries `current`: the agent as a GET answers it now.
+     */
+    409: AgentConflict;
+    /**
      * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
      */
     415: Error;
@@ -3082,7 +3149,7 @@ export type ListPolicyAlgorithmsResponses = {
 export type ListPolicyAlgorithmsResponse = ListPolicyAlgorithmsResponses[keyof ListPolicyAlgorithmsResponses];
 
 export type RestorePolicyDefaultsData = {
-    body?: never;
+    body: PolicyRestore;
     path: {
         policyID: string;
     };
@@ -3091,6 +3158,10 @@ export type RestorePolicyDefaultsData = {
 };
 
 export type RestorePolicyDefaultsErrors = {
+    /**
+     * The request body or a parameter is invalid (`invalid_request`, `invalid_json`, `batch_too_large`).
+     */
+    400: Error;
     /**
      * Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
      */
@@ -3104,9 +3175,13 @@ export type RestorePolicyDefaultsErrors = {
      */
     404: Error;
     /**
-     * The request conflicts with existing state, such as a name already in use (`conflict`).
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the policy has left also carries `current`: the policy as a GET answers it now.
      */
-    409: Error;
+    409: PolicyConflict;
+    /**
+     * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
+     */
+    415: Error;
     /**
      * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
      */
@@ -3159,9 +3234,9 @@ export type CreatePolicyVersionErrors = {
      */
     404: Error;
     /**
-     * The request conflicts with existing state, such as a name already in use (`conflict`).
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the policy has left also carries `current`: the policy as a GET answers it now.
      */
-    409: Error;
+    409: PolicyConflict;
     /**
      * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
      */
@@ -4242,7 +4317,7 @@ export type GetSystemSettingsError = GetSystemSettingsErrors[keyof GetSystemSett
 
 export type GetSystemSettingsResponses = {
     /**
-     * Organization-wide settings
+     * Installation-wide settings
      */
     200: SystemSettings;
 };
@@ -4269,6 +4344,10 @@ export type UpdateSystemSettingsErrors = {
      * The caller may not perform this operation on this resource (`forbidden`).
      */
     403: Error;
+    /**
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the system settings has left also carries `current`: the system settings as a GET answers it now.
+     */
+    409: SystemSettingsConflict;
     /**
      * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
      */
@@ -4718,6 +4797,49 @@ export type DeleteUserResponses = {
 
 export type DeleteUserResponse = DeleteUserResponses[keyof DeleteUserResponses];
 
+export type GetUserData = {
+    body?: never;
+    path: {
+        userID: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{userID}';
+};
+
+export type GetUserErrors = {
+    /**
+     * Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
+     */
+    401: Error;
+    /**
+     * The caller may not perform this operation on this resource (`forbidden`).
+     */
+    403: Error;
+    /**
+     * A referenced resource does not exist (`not_found`, `agent_not_found`).
+     */
+    404: Error;
+    /**
+     * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
+     */
+    429: Error;
+    /**
+     * The server failed to process the request (`internal_error`).
+     */
+    500: Error;
+};
+
+export type GetUserError = GetUserErrors[keyof GetUserErrors];
+
+export type GetUserResponses = {
+    /**
+     * User
+     */
+    200: User;
+};
+
+export type GetUserResponse = GetUserResponses[keyof GetUserResponses];
+
 export type UpdateUserData = {
     body: UserPatch;
     path: {
@@ -4745,9 +4867,9 @@ export type UpdateUserErrors = {
      */
     404: Error;
     /**
-     * The request conflicts with existing state, such as a name already in use (`conflict`).
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the user has left also carries `current`: the user as a GET answers it now.
      */
-    409: Error;
+    409: UserConflict;
     /**
      * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
      */
@@ -4800,9 +4922,9 @@ export type ResetUserPasswordErrors = {
      */
     404: Error;
     /**
-     * The request conflicts with existing state, such as a name already in use (`conflict`).
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the user has left also carries `current`: the user as a GET answers it now.
      */
-    409: Error;
+    409: UserConflict;
     /**
      * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
      */
@@ -4821,9 +4943,9 @@ export type ResetUserPasswordError = ResetUserPasswordErrors[keyof ResetUserPass
 
 export type ResetUserPasswordResponses = {
     /**
-     * Password set
+     * Password set; the user with its new revision
      */
-    204: void;
+    200: User;
 };
 
 export type ResetUserPasswordResponse = ResetUserPasswordResponses[keyof ResetUserPasswordResponses];
@@ -4904,9 +5026,9 @@ export type UpdateEnvironmentErrors = {
      */
     404: Error;
     /**
-     * The request conflicts with existing state, such as a name already in use (`conflict`).
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the environment has left also carries `current`: the environment as a GET answers it now.
      */
-    409: Error;
+    409: EnvironmentConflict;
     /**
      * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
      */
@@ -5002,9 +5124,9 @@ export type UpdatePolicyErrors = {
      */
     404: Error;
     /**
-     * The request conflicts with existing state, such as a name already in use (`conflict`).
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the policy has left also carries `current`: the policy as a GET answers it now.
      */
-    409: Error;
+    409: PolicyConflict;
     /**
      * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
      */
@@ -5627,6 +5749,10 @@ export type UpdateAlertRuleErrors = {
      * A referenced resource does not exist (`not_found`, `agent_not_found`).
      */
     404: Error;
+    /**
+     * The request conflicts with stored state (`conflict`). An edit prepared against a revision the alert rule has left also carries `current`: the alert rule as a GET answers it now.
+     */
+    409: AlertRuleConflict;
     /**
      * The request has a body that is not declared application/json, with no charset or the charset utf-8 (`unsupported_media_type`).
      */

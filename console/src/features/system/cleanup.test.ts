@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CleanupChoice, cleanupRequest, daysBefore, previewKey } from "./cleanup.ts";
 
-const choice: CleanupChoice = { before: "2026-09-01", scope: "organization", applicationId: undefined, classes: ["alert_deliveries", "events"] };
+const choice: CleanupChoice = { before: "2026-09-01", scope: "installation", applicationId: undefined, classes: ["alert_deliveries", "events"] };
 const now = new Date(2026, 11, 19, 12);
 const request = (picked: CleanupChoice, dryRun: boolean) => {
   const made = cleanupRequest(picked, dryRun, now);
@@ -23,7 +23,7 @@ test("changing anything after a preview changes the key", () => {
   assert.notEqual(previewKey(choice, now), previewKey({ ...choice, classes: ["events"] }, now));
 });
 
-test("an application picked before switching back to the whole organization is not sent", () => {
+test("an application picked before switching back to all applications is not sent", () => {
   assert.equal(request({ ...choice, applicationId: "app-1" }, true).application_id, undefined);
   assert.equal(previewKey({ ...choice, applicationId: "app-1" }, now), previewKey(choice, now));
 });

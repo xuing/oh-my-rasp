@@ -18,7 +18,7 @@ Specific bullet-point summary of observable changes.
 
 <!--
 List executed commands and outcomes for every touched component:
-  api/            go test ./...
+  api/            python3 scripts/gates.py run api   (go test ./... with its integration services)
   console/        npm run build && npm test
   java-agent/     gradle --no-daemon :agents:java21:check
                   bash scripts/check-detector-parity.sh

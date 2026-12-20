@@ -41,11 +41,11 @@ func (s *strictServer) CreatePolicy(ctx context.Context, request generated.Creat
 	if request.Body.Rules != nil {
 		draft.Rules = controlRules(*request.Body.Rules)
 	}
-	policy, err := s.server.store.CreatePolicy(ctx, userFromContext(ctx).ID, draft)
+	policy, err := s.server.store.CreatePolicy(ctx, draft)
 	if err != nil {
 		return nil, err
 	}
-	return generated.CreatePolicy201JSONResponse(openAPIPolicy(policy.VisibleTo(tenancy.FromContext(ctx)))), nil
+	return generated.CreatePolicy201JSONResponse(policyBody(ctx, policy)), nil
 }
 
 func (s *strictServer) GetPolicy(ctx context.Context, request generated.GetPolicyRequestObject) (generated.GetPolicyResponseObject, error) {
@@ -53,19 +53,19 @@ func (s *strictServer) GetPolicy(ctx context.Context, request generated.GetPolic
 	if err != nil {
 		return nil, err
 	}
-	return generated.GetPolicy200JSONResponse(openAPIPolicy(policy.VisibleTo(tenancy.FromContext(ctx)))), nil
+	return generated.GetPolicy200JSONResponse(policyBody(ctx, policy)), nil
 }
 
 func (s *strictServer) UpdatePolicy(ctx context.Context, request generated.UpdatePolicyRequestObject) (generated.UpdatePolicyResponseObject, error) {
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
-	patch := control.PolicyPatch{Name: request.Body.Name, Description: request.Body.Description, Archived: request.Body.Archived}
-	policy, err := s.server.store.UpdatePolicy(ctx, userFromContext(ctx).ID, request.PolicyID, patch)
+	patch := control.PolicyPatch{ExpectedRevision: request.Body.ExpectedRevision, Name: request.Body.Name, Description: request.Body.Description, Archived: request.Body.Archived}
+	policy, err := s.server.store.UpdatePolicy(ctx, request.PolicyID, patch)
 	if err != nil {
 		return nil, err
 	}
-	return generated.UpdatePolicy200JSONResponse(openAPIPolicy(policy.VisibleTo(tenancy.FromContext(ctx)))), nil
+	return generated.UpdatePolicy200JSONResponse(policyBody(ctx, policy)), nil
 }
 
 // CreatePolicyVersion answers 201 with a new version, or 200 with the
@@ -74,7 +74,7 @@ func (s *strictServer) CreatePolicyVersion(ctx context.Context, request generate
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
-	version, created, err := s.server.store.CreatePolicyVersion(ctx, userFromContext(ctx).ID, request.PolicyID, controlRules(request.Body.Rules), stringFromPointer(request.Body.Note))
+	version, created, err := s.server.store.CreatePolicyVersion(ctx, request.PolicyID, controlRules(request.Body.Rules), stringFromPointer(request.Body.Note), request.Body.BasedOnLatest)
 	switch {
 	case err != nil:
 		return nil, err
@@ -96,7 +96,10 @@ func (s *strictServer) GetPolicyVersion(ctx context.Context, request generated.G
 }
 
 func (s *strictServer) RestorePolicyDefaults(ctx context.Context, request generated.RestorePolicyDefaultsRequestObject) (generated.RestorePolicyDefaultsResponseObject, error) {
-	version, created, err := s.server.store.RestorePolicyDefaults(ctx, userFromContext(ctx).ID, request.PolicyID)
+	if request.Body == nil {
+		return nil, control.ErrInvalid
+	}
+	version, created, err := s.server.store.RestorePolicyDefaults(ctx, request.PolicyID, request.Body.BasedOnLatest)
 	switch {
 	case err != nil:
 		return nil, err
@@ -232,14 +235,13 @@ func (s *strictServer) CreatePolicyAssignment(ctx context.Context, request gener
 	if body.ExpectedRevision < 0 {
 		return nil, control.InvalidField("/expected_revision", control.FieldOutOfRange, "must be at least 0")
 	}
-	caller := userFromContext(ctx)
-	row, err := s.server.store.ChangePolicyAssignment(ctx, caller.ID, draft, int64(body.ExpectedRevision))
+	row, err := s.server.store.ChangePolicyAssignment(ctx, draft, int64(body.ExpectedRevision))
 	switch {
-	case errors.Is(err, control.ErrAssignmentNotInScope) && entitlementScope(ctx) != nil:
+	case errors.Is(err, control.ErrAssignmentNotInScope) && !entitlementScope(ctx).IsAll():
 		// authorize records the refusal of an app-scoped caller.
 		return nil, control.ErrForbidden
 	case errors.Is(err, control.ErrAssignmentNotInScope):
-		return nil, s.server.denyWrite(ctx, caller, "CreatePolicyAssignment")
+		return nil, s.server.denyWrite(ctx, "CreatePolicyAssignment")
 	case err != nil:
 		return nil, err
 	}

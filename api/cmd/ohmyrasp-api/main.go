@@ -127,13 +127,12 @@ func env(name string, fallback string) string {
 }
 
 func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpapi.RateLimiter, func(), error) {
-	// Either store creates the first administrator with this email, held to
-	// the invariant every account email holds.
+	// The store creates the first administrator with this email, held to the
+	// invariant every account email holds.
 	adminEmail, err := control.NormalizeAccountEmail(env("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", "admin@ohmyrasp.local"))
 	if err != nil {
 		return nil, nil, func() {}, fmt.Errorf("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL must be an email address of at most %d characters without control characters or U+FFFD: %w", control.MaxAccountEmailLength, err)
 	}
-	mode := env("OHMYRASP_STORE", "")
 	postgresDSN := env("OHMYRASP_POSTGRES_DSN", "")
 	clickHouseDSN := env("OHMYRASP_CLICKHOUSE_DSN", "")
 	valkeyAddr := env("OHMYRASP_VALKEY_ADDR", "")
@@ -158,35 +157,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		cleanup = func() { cache.Close() }
 		logger.Info("valkey cache enabled", "addr", valkeyAddr)
 	}
-	if mode != "" && mode != "memory" && mode != "postgres" {
-		cleanup()
-		return nil, nil, func() {}, errors.New("OHMYRASP_STORE must be 'postgres' or 'memory'")
-	}
-	if mode == "memory" {
-		bootstrapPassword := os.Getenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD")
-		if bootstrapPassword == "" {
-			cleanup()
-			return nil, nil, func() {}, errors.New("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD is required for memory store bootstrap")
-		}
-		logger.Info("using in-memory store", "reason", memoryReason(mode, postgresDSN))
-		store, err := control.NewMemoryStoreWithSeed(time.Now, control.MemorySeed{
-			AdminEmail:        adminEmail,
-			AdminPassword:     bootstrapPassword,
-			AdminName:         env("OHMYRASP_BOOTSTRAP_ADMIN_NAME", "Default Admin"),
-			ApplicationSecret: os.Getenv("OHMYRASP_BOOTSTRAP_APP_SECRET"),
-			ApplicationName:   env("OHMYRASP_BOOTSTRAP_APP_NAME", "Local Java Service"),
-			EnvironmentName:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_NAME", "production"),
-			EnvironmentKind:   env("OHMYRASP_BOOTSTRAP_ENVIRONMENT_KIND", "production"),
-		})
-		if err != nil {
-			cleanup()
-			return nil, nil, func() {}, err
-		}
-		return store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)), limiter, cleanup, nil
-	}
 	if postgresDSN == "" {
 		cleanup()
-		return nil, nil, func() {}, errors.New("OHMYRASP_POSTGRES_DSN is required unless OHMYRASP_STORE=memory")
+		return nil, nil, func() {}, errors.New("OHMYRASP_POSTGRES_DSN is required")
 	}
 
 	db, err := sql.Open("pgx", postgresDSN)
@@ -226,7 +199,8 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		cleanup()
 		return nil, nil, func() {}, err
 	}
-	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL))
+	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)).
+		WithBootstrapApplicationSecret(os.Getenv("OHMYRASP_BOOTSTRAP_APP_SECRET"))
 	if valkeyCache != nil {
 		store.WithSessionCache(valkeyCache)
 		logger.Info("postgres store valkey session cache enabled")
@@ -351,14 +325,4 @@ func envDuration(name string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return parsed
-}
-
-func memoryReason(mode string, postgresDSN string) string {
-	if mode == "memory" {
-		return "explicit"
-	}
-	if postgresDSN == "" {
-		return "missing_postgres_dsn"
-	}
-	return "fallback"
 }

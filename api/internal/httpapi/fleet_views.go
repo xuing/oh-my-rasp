@@ -23,6 +23,7 @@ func nonZero[T comparable](value T) *T {
 
 func openAPIPolicySummary(policy control.PolicySummary) generated.PolicySummary {
 	return generated.PolicySummary{
+		Revision:        policy.Revision,
 		Id:              policy.ID,
 		Name:            policy.Name,
 		Description:     policy.Description,
@@ -36,6 +37,12 @@ func openAPIPolicySummary(policy control.PolicySummary) generated.PolicySummary 
 	}
 }
 
+// policyBody is the policy as the caller of ctx sees it: only the
+// assignments in their scope.
+func policyBody(ctx context.Context, policy control.Policy) generated.Policy {
+	return openAPIPolicy(policy.VisibleTo(tenancy.FromContext(ctx)))
+}
+
 func openAPIPolicy(policy control.Policy) generated.Policy {
 	summary := openAPIPolicySummary(policy.PolicySummary)
 	versions := make([]generated.PolicyVersionSummary, len(policy.Versions))
@@ -43,6 +50,7 @@ func openAPIPolicy(policy control.Policy) generated.Policy {
 		versions[i] = openAPIPolicyVersionSummary(version)
 	}
 	return generated.Policy{
+		Revision:        summary.Revision,
 		Id:              summary.Id,
 		Name:            summary.Name,
 		Description:     summary.Description,
@@ -211,6 +219,7 @@ func controlRule(input generated.RuleInput) control.Rule {
 
 func openAPIAgent(view control.AgentView) generated.Agent {
 	agent := generated.Agent{
+		Revision:       view.Revision,
 		Id:             view.ID,
 		ApplicationId:  view.ApplicationID,
 		EnvironmentId:  view.EnvironmentID,
@@ -323,7 +332,7 @@ func controlAgentPatch(body generated.AgentPatch) (control.AgentPatch, error) {
 	case body.Alias != nil && utf8.RuneCountInString(*body.Alias) > 80:
 		return control.AgentPatch{}, control.InvalidField("/alias", control.FieldTooLong, "must be at most 80 characters")
 	}
-	return control.AgentPatch{Alias: body.Alias, Ignored: body.Ignored}, nil
+	return control.AgentPatch{ExpectedRevision: body.ExpectedRevision, Alias: body.Alias, Ignored: body.Ignored}, nil
 }
 
 // checkIDList checks an id list body: 1 to 500 distinct, non-empty ids.

@@ -69,7 +69,7 @@ func TestOperationsWithoutABodyNeverReadOne(t *testing.T) {
 }
 
 // Every body an operation declares is bounded by its operation's budget,
-// all 41 of them: a body over its bytes is refused before it is read,
+// all 42 of them: a body over its bytes is refused before it is read,
 // whether its length is declared or it is chunked, and one at its bytes is
 // read; a document with one value too many, or nested one level too deep,
 // is refused once, without the rest of it parsed.
@@ -138,8 +138,8 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 			}
 		}
 	}
-	if bodies != 41 {
-		t.Errorf("expected the 41 bodies the contract declares, found %d", bodies)
+	if bodies != 42 {
+		t.Errorf("expected the 42 bodies the contract declares, found %d", bodies)
 	}
 }
 
@@ -208,13 +208,13 @@ func TestJSONBodiesAreOneCanonicalDocument(t *testing.T) {
 		{"an escaped NUL beside an unrepresentable number", "/api/v1/agents/batch-delete", authHeaders(token), `{"ids":["agt\u0000"],"extra":1e999}`,
 			fields("invalid_format", "invalid_request", "/ids/0", unstorable)},
 		{"a member given twice", "/api/v1/policy-assignments/preview", authHeaders(token),
-			`{"action":"unassign","scope":{"kind":"environment","environment_id":"env\u0000"},"scope":{"kind":"organization"}}`,
+			`{"action":"unassign","scope":{"kind":"environment","environment_id":"env\u0000"},"scope":{"kind":"installation"}}`,
 			map[string]any{"error": "invalid_request", "message": "scope is given more than once; scope.environment_id " + unstorable + ".", "fields": []any{
 				map[string]any{"path": "/scope", "code": "invalid", "message": "is given more than once"},
 				map[string]any{"path": "/scope/environment_id", "code": "invalid_format", "message": unstorable},
 			}}},
 		{"a nested member given twice", "/api/v1/policy-assignments/preview", authHeaders(token),
-			`{"action":"unassign","scope":{"kind":"organization","kind":"application"}}`,
+			`{"action":"unassign","scope":{"kind":"installation","kind":"application"}}`,
 			fields("invalid", "invalid_request", "/scope/kind", "is given more than once")},
 		{"raw bytes that are not UTF-8", "/api/v1/applications", authHeaders(token), "{\"name\":\"bad\xff\"}", fields("invalid_format", "invalid_request", "/name", unstorable)},
 		{"a high surrogate alone", "/api/v1/applications", authHeaders(token), `{"name":"bad\ud800"}`, fields("invalid_format", "invalid_request", "/name", unstorable)},
@@ -258,11 +258,11 @@ type idRecorder struct {
 	ids []string
 }
 
-func (s *idRecorder) DeleteApplication(ctx context.Context, actorID string, appID string) error {
+func (s *idRecorder) DeleteApplication(ctx context.Context, appID string) error {
 	s.mu.Lock()
 	s.ids = append(s.ids, appID)
 	s.mu.Unlock()
-	return s.Store.DeleteApplication(ctx, actorID, appID)
+	return s.Store.DeleteApplication(ctx, appID)
 }
 
 // A path parameter is checked as the generated binder binds it: unescaped
@@ -270,7 +270,7 @@ func (s *idRecorder) DeleteApplication(ctx context.Context, actorID string, appI
 // escape cannot carry a NUL past the edge, and a literal percent sign is not
 // decoded twice.
 func TestPathParametersAreCheckedAsTheHandlerReceivesThem(t *testing.T) {
-	store := &idRecorder{Store: testMemoryStore(time.Now)}
+	store := &idRecorder{Store: testStore(t, time.Now)}
 	client := newTestClientWithServer(t, NewServer(store, discardLogger()))
 	token := client.login(t)
 	for _, tc := range []struct {
@@ -343,7 +343,7 @@ func TestUndeclaredQueryParametersAreIgnored(t *testing.T) {
 // a decoy: "EMAIL" sorts before "email", and "emaİl" after it, which
 // strings.ToLower makes "email" (Go's own decoder does not fold U+0130).
 func TestSignInThrottleCountsTheAccountSignInChecks(t *testing.T) {
-	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
 	for i := range defaultLoginMaxFailures {
 		decoy := "decoy-" + string(rune('a'+i))
 		body := `{"EMAIL":"` + decoy + `-before@example.test","email":"admin@ohmyrasp.local","emaİl":"` + decoy + `-after@example.test","password":"wrong-password"}`
@@ -366,7 +366,7 @@ func TestSignInThrottleCountsTheAccountSignInChecks(t *testing.T) {
 func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 	defer func(timeout time.Duration) { bodyReadTimeout = timeout }(bodyReadTimeout)
 	bodyReadTimeout = 200 * time.Millisecond
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testStore(t, time.Now), discardLogger())
 	listener := httptest.NewServer(server.Routes())
 	defer listener.Close()
 	conn, err := net.Dial("tcp", listener.Listener.Addr().String())
@@ -407,7 +407,7 @@ func TestABodyThatTricklesIsCutOffAtItsDeadline(t *testing.T) {
 func TestBodiesWaitForRoomAmongTheBytesHeld(t *testing.T) {
 	defer func(wait time.Duration) { bodyAdmissionWait = wait }(bodyAdmissionWait)
 	bodyAdmissionWait = 50 * time.Millisecond
-	server := NewServer(testMemoryStore(time.Now), discardLogger())
+	server := NewServer(testStore(t, time.Now), discardLogger())
 	client := newTestClientWithServer(t, server)
 	credentials := `{"email":"admin@ohmyrasp.local","password":"change-me"}`
 	signIn := func(chunked bool) *httptest.ResponseRecorder {
@@ -499,12 +499,12 @@ func TestEveryBrokenMemberIsReportedOnce(t *testing.T) {
 		want                       []any
 	}{
 		{"stored text and the contract, in one body", http.MethodPatch, "/api/v1/applications/app_default",
-			`{"name":"\u0000` + strings.Repeat("a", 80) + ` ","description":5}`, []any{
+			`{"expected_revision":1,"name":"\u0000` + strings.Repeat("a", 80) + ` ","description":5}`, []any{
 				map[string]any{"path": "/description", "code": "invalid_type", "message": "must be a string"},
 				map[string]any{"path": "/name", "code": "invalid_format", "message": "must be UTF-8 text without NUL characters"},
 			}},
 		{"too long before the wrong format", http.MethodPatch, "/api/v1/applications/app_default",
-			`{"name":"` + strings.Repeat("a", 80) + ` "}`, []any{
+			`{"expected_revision":1,"name":"` + strings.Repeat("a", 80) + ` "}`, []any{
 				map[string]any{"path": "/name", "code": "too_long", "message": "must be at most 80 characters"},
 			}},
 		{"stored text and the contract, in a query", http.MethodGet, "/api/v1/events?q=%00&limit=0&from=yesterday", "", []any{
@@ -522,7 +522,7 @@ func TestEveryBrokenMemberIsReportedOnce(t *testing.T) {
 }
 
 // A body is read only as the JSON it is declared to be, on every operation
-// that declares one, all 41: one declared otherwise, or not at all, is
+// that declares one, all 42: one declared otherwise, or not at all, is
 // refused 415 before a byte of it is read, after the caller is
 // authenticated; application/json with no charset or charset utf-8, in
 // any case, is read, and a request without a body is answered as missing
@@ -585,8 +585,8 @@ func TestEveryBodyMustBeDeclaredJSON(t *testing.T) {
 			}
 		}
 	}
-	if bodies != 41 {
-		t.Errorf("expected the 41 bodies the contract declares, found %d", bodies)
+	if bodies != 42 {
+		t.Errorf("expected the 42 bodies the contract declares, found %d", bodies)
 	}
 	rec := httptest.NewRecorder()
 	client.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil))
@@ -599,7 +599,7 @@ func TestEveryBodyMustBeDeclaredJSON(t *testing.T) {
 // a lone empty value the contract refuses never reach the handler;
 // undeclared parameters are ignored, however they are written.
 func TestTheHandlerReceivesTheQueryTheEdgeRead(t *testing.T) {
-	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
 	token := client.login(t)
 	from, to := "2026-05-01T00:00:00Z", "2026-05-02T00:00:00Z"
 	for _, tc := range []struct {
@@ -664,7 +664,7 @@ func TestBothPathAccessorsReadTheCanonicalParameter(t *testing.T) {
 // date-time with fractional seconds and an offset, and a condition value
 // that holds a single &.
 func TestRequestsAtTheContractsEdgesReachTheirHandlers(t *testing.T) {
-	client, dispatched := newRecordingClient(t, NewServer(testMemoryStore(time.Now), discardLogger()))
+	client, dispatched := newRecordingClient(t, NewServer(testStore(t, time.Now), discardLogger()))
 	token := client.login(t)
 	alertRule := map[string]any{"enabled": true, "name": "r", "event_type": "attack", "severity": "high", "target": "https://example.test/hook",
 		"conditions": []any{map[string]any{"field": "hook", "operator": "contains", "value": "a&b&"}}}

@@ -15,6 +15,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	chstore "github.com/ohmyrasp/control-plane/internal/storage/clickhouse"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 // The runbook's rebuild of the event projection is two SQL files; these tests
@@ -28,10 +29,7 @@ var eventProjectionTables = []string{"security_events", "hook_events", "performa
 // other packages share in the database the DSN names.
 func openRebuildClickHouse(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("OHMYRASP_CLICKHOUSE_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set OHMYRASP_CLICKHOUSE_TEST_DSN to run clickhouse integration tests")
-	}
+	dsn := testenv.Require(t, testenv.ClickHouseDSN)
 	parsed, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatalf("parse clickhouse dsn: %v", err)
@@ -112,7 +110,7 @@ func (e *rebuildEnv) ingestAs(t *testing.T, eventType string, message string) st
 	if eventType != "hook" {
 		event.Hook = ""
 	}
-	stored, err := e.store.IngestEvent(t.Context(), event)
+	stored, err := e.store.IngestEvent(e.fixture.asAgent(t, e.store), event)
 	if err != nil {
 		t.Fatalf("ingest %s: %v", eventType, err)
 	}
@@ -262,10 +260,10 @@ func TestPostgresRebuildProjectsExactlyTheUnpurgedEventsAfterAnInconsistentResto
 	lost := e.ingestAs(t, "hook", "settled but missing from the restored clickhouse")
 	types[lost] = "hook"
 	purged := e.ingestAs(t, "crash", "purged before the restore point")
-	if changed, err := e.store.DeleteEvents(ctx, e.adminID, []string{purged}); err != nil || len(changed) != 1 {
+	if changed, err := e.store.DeleteEvents(e.admin.In(ctx), []string{purged}); err != nil || len(changed) != 1 {
 		t.Fatalf("recycle: %v (%v)", changed, err)
 	}
-	if changed, err := e.store.PurgeEvents(ctx, e.adminID, []string{purged}); err != nil || len(changed) != 1 {
+	if changed, err := e.store.PurgeEvents(e.admin.In(ctx), []string{purged}); err != nil || len(changed) != 1 {
 		t.Fatalf("purge: %v (%v)", changed, err)
 	}
 	// An event whose delivery is claimed by a replica that is gone, with a
@@ -352,10 +350,10 @@ func TestPostgresRebuildProjectsExactlyTheUnpurgedEventsAfterAnInconsistentResto
 	if generation := e.unpurged(t)[again]; generation <= purgedGeneration {
 		t.Fatalf("expected a generation beyond the purged event's, got %d", generation)
 	}
-	if changed, err := e.store.DeleteEvents(ctx, e.adminID, []string{again}); err != nil || len(changed) != 1 {
+	if changed, err := e.store.DeleteEvents(e.admin.In(ctx), []string{again}); err != nil || len(changed) != 1 {
 		t.Fatalf("recycle: %v (%v)", changed, err)
 	}
-	if changed, err := e.store.PurgeEvents(ctx, e.adminID, []string{again}); err != nil || len(changed) != 1 {
+	if changed, err := e.store.PurgeEvents(e.admin.In(ctx), []string{again}); err != nil || len(changed) != 1 {
 		t.Fatalf("purge: %v (%v)", changed, err)
 	}
 	e.assertProjectionIsExactly(t, e.unpurged(t), types)

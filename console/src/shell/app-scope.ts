@@ -39,7 +39,7 @@ export function withEnvironment(previous: Record<string, unknown>, env: string |
   return { ...Object.fromEntries(Object.entries(previous).filter(([key]) => !scopeBound.includes(key))), env };
 }
 
-/** For the shell, which also renders on organization pages: there it keeps the last application so navigation stays put. */
+/** For the shell, which also renders on pages for all applications: there it keeps the last application so navigation stays put. */
 export function useCurrentApp(): { app: Application | undefined; inAppRoute: boolean; env: string | undefined } {
   const apps = useApplications();
   const { appId } = useParams({ strict: false });

@@ -346,13 +346,7 @@ If your host Go is older than the version in `api/go.mod`, add `GOTOOLCHAIN=auto
 
 ### Run tests
 
-Backend (`api/`):
-
-```bash
-cd api
-go generate ./...
-go test ./...
-```
+Backend (`api/`): the tests run against PostgreSQL, ClickHouse and Valkey and fail without them. [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api) in `CONTRIBUTING.md` shows how to start the services and run `go generate ./...` and `go test ./...`.
 
 Console (`console/`):
 

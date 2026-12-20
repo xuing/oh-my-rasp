@@ -8,27 +8,27 @@ import (
 )
 
 // AuthorsAreRecordedAtWriteTime checks that a version's author and an
-// assignment's actor are the user id and the email the account had when they
-// wrote, through an email change and the account's deletion. changeEmail
+// assignment's actor are the user id, email and name the account had when
+// they wrote, through an email change and the account's deletion. changeEmail
 // changes the account behind the store's back: the users area never changes
 // an email, which names the account, but what history records must not
 // depend on that.
-func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin control.Actor, changeEmail func(userID string, email string)) {
+func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin Actor, changeEmail func(userID string, email string)) {
 	ctx := t.Context()
 	email := "author-" + strings.ToLower(control.NewID("x")) + "@example.com"
-	author, err := store.CreateUser(ctx, admin, control.NewUser{
+	author, err := store.CreateUser(admin.In(ctx), control.NewUser{
 		Email: email, Name: "Author", Password: "correct-horse-battery-staple",
 		Roles: []control.Role{control.RoleAdmin}, Access: control.UserAccess{Mode: control.AccessAll},
 	})
 	if err != nil {
 		t.Fatalf("create author: %v", err)
 	}
-	writer := newFleet(t, store, author.ID)
+	writer := newFleet(t, store, SignIn(t, store, email, "correct-horse-battery-staple"))
 	policy := writer.policy("Authored", "")
 	writer.version(policy.ID, logRule("second"))
-	writer.assign(full(organization, policy.ID, 2))
+	writer.assign(full(installation, policy.ID, 2))
 
-	want := control.RecordedActor{Kind: control.ActorUser, ID: author.ID, Email: email}
+	want := control.UserActor(author.ID, email, "Author")
 	check := func(stage string) {
 		t.Helper()
 		detail, err := store.GetPolicy(ctx, policy.ID)
@@ -46,7 +46,7 @@ func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin cont
 			t.Fatalf("%s: assignments: %#v, %v", stage, list, err)
 		}
 		got["current assignment"] = list.Items[0].CreatedBy
-		history, err := store.ListPolicyAssignmentHistory(ctx, control.AssignmentHistoryQuery{Scope: organization, Limit: 5})
+		history, err := store.ListPolicyAssignmentHistory(ctx, control.AssignmentHistoryQuery{Scope: installation, Limit: 5})
 		if err != nil || len(history.Items) != 1 {
 			t.Fatalf("%s: history: %#v, %v", stage, history, err)
 		}
@@ -60,7 +60,7 @@ func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin cont
 	check("as written")
 	changeEmail(author.ID, "renamed-"+email)
 	check("after the email changed")
-	if err := store.DeleteUser(ctx, admin, author.ID); err != nil {
+	if err := store.DeleteUser(admin.In(ctx), author.ID); err != nil {
 		t.Fatalf("delete author: %v", err)
 	}
 	check("after the account was deleted")

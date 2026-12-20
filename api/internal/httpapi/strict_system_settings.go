@@ -18,6 +18,7 @@ func (s *strictServer) GetSystemSettings(ctx context.Context, _ generated.GetSys
 func (s *strictServer) UpdateSystemSettings(ctx context.Context, request generated.UpdateSystemSettingsRequestObject) (generated.UpdateSystemSettingsResponseObject, error) {
 	body := request.Body
 	change := control.SystemSettingsChange{
+		ExpectedRevision:    body.ExpectedRevision,
 		PublicURL:           control.SettingChange{Set: body.PublicUrl},
 		AgentMinimumVersion: control.SettingChange{Set: body.AgentMinimumVersion},
 	}
@@ -31,7 +32,7 @@ func (s *strictServer) UpdateSystemSettings(ctx context.Context, request generat
 			}
 		}
 	}
-	settings, err := s.server.store.UpdateSystemSettings(ctx, userFromContext(ctx).ID, change)
+	settings, err := s.server.store.UpdateSystemSettings(ctx, change)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +41,7 @@ func (s *strictServer) UpdateSystemSettings(ctx context.Context, request generat
 
 // openAPISystemSettings leaves out what is not set.
 func openAPISystemSettings(settings control.SystemSettings) generated.SystemSettings {
-	var out generated.SystemSettings
+	out := generated.SystemSettings{Revision: settings.Revision}
 	if settings.PublicURL != "" {
 		out.PublicUrl = &settings.PublicURL
 	}

@@ -2,6 +2,7 @@ package alerting
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,17 +19,12 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
-	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	}))
+	store := postgrestest.Open(t, nil)
 	var received map[string]any
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -45,7 +41,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	defer webhook.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "High attack webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -56,7 +52,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	event, err := store.IngestEvent(ctx, control.SecurityEvent{
+	event, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -81,7 +77,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	if received["alert_rule_id"] != rule.ID || received["event_id"] != event.ID || received["severity"] != "high" {
 		t.Fatalf("unexpected webhook payload: %#v", received)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
@@ -97,7 +93,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 // Rules saved before targets were validated can still hold one that is not a
 // web address; its deliveries fail at once, whatever the retry budget.
 func TestAlertDeliveryWorkerFailsUnsupportedTargets(t *testing.T) {
-	worker := newTestWorker(t, control.NewMemoryStore(time.Now), Options{})
+	worker := newTestWorker(t, nil, Options{})
 	for _, target := range []string{"webhook://security-operations", "security-operations", "ftp://hooks.example.test/a"} {
 		status, lastError, retryAfter := worker.deliver(context.Background(), control.AlertDelivery{ID: "adl_1", Target: target})
 		if status != "failed" || lastError == "" || retryAfter != 0 {
@@ -131,18 +127,11 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 		{"multicast", "http://224.0.0.1/hook"},
 	}
 
-	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
 	for _, tc := range blockedTargets {
 		t.Run(tc.name, func(t *testing.T) {
-			store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-				AdminEmail:        "admin@ohmyrasp.local",
-				AdminPassword:     "change-me",
-				ApplicationSecret: "app-secret",
-				EnvironmentName:   "production",
-				EnvironmentKind:   "production",
-			}))
+			store := postgrestest.Open(t, nil)
 			ctx := context.Background()
-			rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+			rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 				Name:      tc.name,
 				Enabled:   true,
 				EventType: "attack",
@@ -153,7 +142,7 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create alert rule: %v", err)
 			}
-			if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+			if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 				Type:          "attack",
 				ApplicationID: "app_default",
 				EnvironmentID: "env_default",
@@ -175,12 +164,12 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 			if processed != 1 {
 				t.Fatalf("expected 1 processed delivery, got %d", processed)
 			}
-			deliveries, err := store.ListAlertDeliveries(ctx)
+			deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 			if err != nil {
 				t.Fatalf("list deliveries: %v", err)
 			}
 			delivery := alertDeliveryForRule(t, deliveries, rule.ID)
-			if delivery.Status != "failed" || delivery.Attempts != 1 || delivery.NextAttemptAt != nil {
+			if delivery.Status != "failed" || delivery.Attempts != 1 {
 				t.Fatalf("expected immediate permanent failure for %s, got %#v", tc.target, delivery)
 			}
 			if !strings.Contains(delivery.LastError, "blocked") {
@@ -194,16 +183,9 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 }
 
 func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
-	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	}))
+	store := postgrestest.Open(t, nil)
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "DNS rebind rule",
 		Enabled:   true,
 		EventType: "attack",
@@ -214,7 +196,7 @@ func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -236,7 +218,7 @@ func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 	if err != nil || processed != 1 {
 		t.Fatalf("process once: processed=%d err=%v", processed, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
@@ -254,14 +236,7 @@ func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 }
 
 func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
-	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	}))
+	store := postgrestest.Open(t, nil)
 	var targetHits atomic.Int32
 	redirectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/final" {
@@ -274,7 +249,7 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 	defer redirectServer.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Redirect webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -285,7 +260,7 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -306,7 +281,7 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 	if targetHits.Load() != 0 {
 		t.Fatalf("expected redirect target to receive 0 hits, got %d", targetHits.Load())
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
@@ -318,25 +293,8 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 
 func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) {
 	var mu sync.Mutex
-	currentTime := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	now := func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		return currentTime
-	}
-	advance := func(d time.Duration) {
-		mu.Lock()
-		currentTime = currentTime.Add(d)
-		mu.Unlock()
-	}
-
-	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	}))
+	store, db := postgrestest.OpenDB(t, nil)
+	elapse := elapser(t, db)
 
 	var transientCalls atomic.Int32
 	sentIDs := map[string][]string{}
@@ -357,7 +315,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	defer flakyServer.Close()
 
 	ctx := context.Background()
-	transientRule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	transientRule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Transient 503 webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -368,7 +326,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create transient alert rule: %v", err)
 	}
-	permanentRule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	permanentRule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Permanent 400 webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -379,7 +337,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create permanent alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -402,48 +360,45 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	if err != nil || processed != 2 {
 		t.Fatalf("attempt 1: processed=%d err=%v", processed, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
 	perm := alertDeliveryForRule(t, deliveries, permanentRule.ID)
-	if perm.Status != "failed" || perm.Attempts != 1 || perm.NextAttemptAt != nil {
+	if perm.Status != "failed" || perm.Attempts != 1 {
 		t.Fatalf("expected 400 to fail immediately on attempt 1, got %#v", perm)
 	}
 
 	expectedDelays := []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second}
 	for i, delay := range expectedDelays {
-		deliveries, err = store.ListAlertDeliveries(ctx)
+		deliveries, err = store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 		if err != nil {
 			t.Fatalf("list deliveries: %v", err)
 		}
 		tr := alertDeliveryForRule(t, deliveries, transientRule.ID)
-		if tr.Status != "queued" || tr.Attempts != i+1 || tr.NextAttemptAt == nil {
-			t.Fatalf("attempt %d: expected queued with retry schedule, got %#v", i+1, tr)
+		if tr.Status != "queued" || tr.Attempts != i+1 {
+			t.Fatalf("attempt %d: expected queued for a retry, got %#v", i+1, tr)
 		}
-		wantNext := now().Add(delay)
-		if !tr.NextAttemptAt.Equal(wantNext) {
-			t.Fatalf("attempt %d: expected next_attempt_at=%v, got %v", i+1, wantNext, *tr.NextAttemptAt)
-		}
-		// Before backoff elapses, worker must NOT claim or retry the delivery.
-		advance(delay - time.Second)
+		// The retry is due its delay after the failed attempt: a second
+		// short of it, the worker must NOT claim or retry the delivery.
+		elapse(delay - time.Second)
 		if p, err := worker.ProcessOnce(ctx); err != nil || p != 0 {
 			t.Fatalf("attempt %d before backoff: expected 0 processed, got %d (err=%v)", i+1, p, err)
 		}
-		// Advance to exact next_attempt_at so next attempt runs.
-		advance(time.Second)
+		// Advance to next_attempt_at so the next attempt runs.
+		elapse(time.Second)
 		if p, err := worker.ProcessOnce(ctx); err != nil || p != 1 {
 			t.Fatalf("attempt %d after backoff: expected 1 processed, got %d (err=%v)", i+2, p, err)
 		}
 	}
 
 	// After 5 total attempts, transient delivery must transition to permanent failed.
-	deliveries, err = store.ListAlertDeliveries(ctx)
+	deliveries, err = store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
 	tr := alertDeliveryForRule(t, deliveries, transientRule.ID)
-	if tr.Status != "failed" || tr.Attempts != 5 || tr.NextAttemptAt != nil {
+	if tr.Status != "failed" || tr.Attempts != 5 {
 		t.Fatalf("expected failed after 5 attempts, got %#v", tr)
 	}
 	if transientCalls.Load() != 5 {
@@ -459,7 +414,35 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	}
 }
 
+// elapser returns elapse, which lets d pass for the leases and retry delays
+// the store keeps on the database's clock.
+func elapser(t *testing.T, db *sql.DB) func(d time.Duration) {
+	t.Helper()
+	return func(d time.Duration) {
+		t.Helper()
+		if _, err := db.ExecContext(context.Background(), `
+			UPDATE alert_deliveries
+			SET lease_until = lease_until - $1::bigint * interval '1 microsecond',
+				next_attempt_at = next_attempt_at - $1::bigint * interval '1 microsecond',
+				dispatching_at = dispatching_at - $1::bigint * interval '1 microsecond'
+		`, d.Microseconds()); err != nil {
+			t.Fatalf("let %s pass: %v", d, err)
+		}
+	}
+}
+
 // newTestWorker is a worker with options a test means to be valid.
+// agentContext is ctx as the edge hands it to the store for a request of an
+// agent of the default application.
+func agentContext(t *testing.T, store control.Store, ctx context.Context) context.Context {
+	t.Helper()
+	credential, err := store.AuthorizeAgent(ctx, "app_default", postgrestest.ApplicationSecret, "", "")
+	if err != nil {
+		t.Fatalf("authorize an agent of the default application: %v", err)
+	}
+	return control.WithAgentCredential(ctx, credential)
+}
+
 func newTestWorker(t *testing.T, store control.Store, opts Options) *Worker {
 	t.Helper()
 	worker, err := NewWorker(store, discardLogger(), opts)
@@ -481,14 +464,7 @@ func alertDeliveryForRule(t *testing.T, deliveries []control.AlertDelivery, rule
 }
 
 func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
-	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	}))
+	store := postgrestest.Open(t, nil)
 	var deliveredCount atomic.Int32
 	inFlight := make(chan struct{}, 2)
 	release := make(chan struct{})
@@ -501,7 +477,7 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 	defer webhook.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Concurrent webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -512,7 +488,7 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -557,7 +533,7 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 	if got := deliveredCount.Load(); got != 1 {
 		t.Fatalf("expected exactly one webhook POST across two workers, got %d", got)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
@@ -569,25 +545,8 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 
 func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	var mu sync.Mutex
-	currentTime := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	now := func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		return currentTime
-	}
-	advance := func(d time.Duration) {
-		mu.Lock()
-		currentTime = currentTime.Add(d)
-		mu.Unlock()
-	}
-
-	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	}))
+	store, db := postgrestest.OpenDB(t, nil)
+	elapse := elapser(t, db)
 	var calls atomic.Int32
 	var sentIDs []string
 	firstStarted := make(chan struct{})
@@ -610,7 +569,7 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	defer webhook.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Lease expiry webhook",
 		Enabled:   true,
 		EventType: "attack",
@@ -621,7 +580,7 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -653,7 +612,7 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	}()
 
 	<-firstStarted
-	advance(15 * time.Second)
+	elapse(15 * time.Second)
 	processedB, errB := workerB.ProcessOnce(ctx)
 	if errB != nil || processedB != 1 {
 		t.Fatalf("expected worker B to reclaim and process 1 delivery, got processed=%d err=%v", processedB, errB)
@@ -668,7 +627,7 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		t.Fatalf("expected stale worker A to report 0 completed deliveries, got %d", processedA)
 	}
 
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
@@ -708,7 +667,8 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 				defer mu.Unlock()
 				return currentTime
 			}
-			store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{ApplicationID: "app_default"}))
+			store, db := postgrestest.OpenDB(t, nil)
+			elapse := elapser(t, db)
 			var sent []string
 			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var payload map[string]any
@@ -720,11 +680,11 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 			}))
 			defer webhook.Close()
 			ctx := context.Background()
-			rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{Name: "Late", Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL})
+			rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{Name: "Late", Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := store.IngestEvent(ctx, control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "m"}); err != nil {
+			if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "m"}); err != nil {
 				t.Fatal(err)
 			}
 			options := func(id string) Options {
@@ -734,6 +694,7 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 				mu.Lock()
 				currentTime = currentTime.Add(tc.late)
 				mu.Unlock()
+				elapse(tc.late)
 				if tc.reclaimed {
 					if n, err := newTestWorker(t, store, options("worker-b")).ProcessOnce(ctx); err != nil || n != 1 {
 						t.Errorf("worker-b reclaims and sends the delivery: %d %v", n, err)
@@ -748,7 +709,7 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 			if want := requestTimeout + 2*dispatchMargin; late.sendWithin != want {
 				t.Errorf("the worker reserves one request and two margins, %s, got %s", want, late.sendWithin)
 			}
-			deliveries, err := store.ListAlertDeliveries(ctx)
+			deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -787,16 +748,7 @@ func (s *lateDispatch) BeginAlertDispatch(ctx context.Context, workerID string, 
 }
 
 func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
-	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	}))
-
-	defaultWorker := newTestWorker(t, store, Options{})
+	defaultWorker := newTestWorker(t, nil, Options{})
 	if defaultWorker.opts.BatchSize != defaultOptions.BatchSize {
 		t.Fatalf("expected default BatchSize=%d, got %d", defaultOptions.BatchSize, defaultWorker.opts.BatchSize)
 	}
@@ -805,7 +757,7 @@ func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
 			time.Duration(defaultWorker.opts.BatchSize)*defaultWorker.opts.RequestTimeout, defaultWorker.opts.LeaseTTL)
 	}
 
-	cappedWorker := newTestWorker(t, store, Options{
+	cappedWorker := newTestWorker(t, nil, Options{
 		BatchSize:      50,
 		RequestTimeout: 5 * time.Second,
 		LeaseTTL:       60 * time.Second,
@@ -817,14 +769,7 @@ func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
 }
 
 func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) {
-	now := func() time.Time { return time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC) }
-	store := must(control.NewMemoryStoreWithSeed(now, control.MemorySeed{
-		AdminEmail:        "admin@ohmyrasp.local",
-		AdminPassword:     "change-me",
-		ApplicationSecret: "app-secret",
-		EnvironmentName:   "production",
-		EnvironmentKind:   "production",
-	}))
+	store := postgrestest.Open(t, nil)
 	var hits atomic.Int32
 	malformedRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -834,7 +779,7 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 	defer malformedRedirect.Close()
 
 	ctx := context.Background()
-	rule, err := store.CreateAlertRule(ctx, "usr_admin", control.AlertRule{
+	rule, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{
 		Name:      "Malformed redirect rule",
 		Enabled:   true,
 		EventType: "attack",
@@ -845,7 +790,7 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create alert rule: %v", err)
 	}
-	if _, err := store.IngestEvent(ctx, control.SecurityEvent{
+	if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{
 		Type:          "attack",
 		ApplicationID: "app_default",
 		EnvironmentID: "env_default",
@@ -864,12 +809,12 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 	if err != nil || processed != 1 {
 		t.Fatalf("process once: processed=%d err=%v", processed, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx)
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 	if err != nil {
 		t.Fatalf("list deliveries: %v", err)
 	}
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
-	if delivery.Status != "failed" || delivery.Attempts != 1 || delivery.NextAttemptAt != nil || !strings.Contains(delivery.LastError, "redirect") {
+	if delivery.Status != "failed" || delivery.Attempts != 1 || !strings.Contains(delivery.LastError, "redirect") {
 		t.Fatalf("expected malformed 3xx Location to fail permanently on attempt 1 without retry, got %#v", delivery)
 	}
 	if hits.Load() != 1 {
@@ -901,9 +846,8 @@ func TestDeliveryErrorsNameTheTargetByOriginOnly(t *testing.T) {
 		return strings.Replace(base, "http://", "http://user:SECRET@", 1) + secret
 	}
 
-	store := control.NewMemoryStore(time.Now)
-	open := newTestWorker(t, store, Options{AllowPrivateTargets: true, RequestTimeout: 200 * time.Millisecond})
-	guarded := newTestWorker(t, store, Options{})
+	open := newTestWorker(t, nil, Options{AllowPrivateTargets: true, RequestTimeout: 200 * time.Millisecond})
+	guarded := newTestWorker(t, nil, Options{})
 	guarded.lookupIPAddr = func(_ context.Context, name string) ([]net.IPAddr, error) {
 		if name == "metadata.example.test" {
 			return []net.IPAddr{{IP: net.ParseIP("169.254.169.254")}}, nil
@@ -931,13 +875,6 @@ func TestDeliveryErrorsNameTheTargetByOriginOnly(t *testing.T) {
 			t.Errorf("%s:\n got %s %q\nwant %s %q", tc.target, status, lastError, tc.status, tc.lastError)
 		}
 	}
-}
-
-func must[T any](value T, err error) T {
-	if err != nil {
-		panic(err)
-	}
-	return value
 }
 
 func discardLogger() *slog.Logger {
