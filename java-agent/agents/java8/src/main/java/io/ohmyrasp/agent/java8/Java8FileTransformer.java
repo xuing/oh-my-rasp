@@ -149,11 +149,14 @@ public final class Java8FileTransformer implements ClassFileTransformer {
         };
       }
       if (isNioPathSecondWrite(name, descriptor)) {
+        final boolean pathCopy = "copy".equals(name);
         return new AdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {
           @Override
           protected void onMethodEnter() {
+            if (pathCopy) loadArg(0);
             loadArg(1);
-            invokeStatic(HOOKS, BEFORE_NIO_FILE_WRITE);
+            if (pathCopy) invokeStatic(HOOKS, Method.getMethod("void beforePathCopy(Object, Object)"));
+            else invokeStatic(HOOKS, BEFORE_NIO_FILE_WRITE);
           }
         };
       }

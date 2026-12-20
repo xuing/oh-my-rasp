@@ -415,8 +415,10 @@ final class BackportEventWriter {
         && "path".equals(finding.detailKey) && ModuleCache.MESSAGE.equals(finding.message);
     boolean observation = module || ("log".equals(action) && "fileUpload_multipart_html".equals(finding.algorithm)
         && MultipartFilename.HTML_NAME.equals(finding.decisionBasis) && control.usesDefaultRules());
+    boolean copy = finding.extra != null && finding.extra.length == 2 && "file_operation".equals(finding.extra[0])
+        && "Files.copy".equals(finding.extra[1]) && "path".equals(finding.detailKey);
     boolean background = BackgroundObservation.eligible(control,
-        outsideOrigin || finding.extra != null || DISPATCH.inRequest() || CURRENT_REQUEST.get() != null
+        outsideOrigin || (finding.extra != null && !copy) || DISPATCH.inRequest() || CURRENT_REQUEST.get() != null
             || CARRIED_BODY.get() != null || RequestBodyCapture.active(),
         action, finding.algorithm, finding.decisionBasis, finding.detailValue, argc);
     if (finding.extra != null) resolvedAddress = null; // derived from an operand a body may have supplied

@@ -94,13 +94,17 @@ final class FileHookModule implements HookModule {
 
   private MethodVisitor nioFilesMethod(
       MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
+    boolean pathCopy = descriptor.equals(
+        "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;");
     if (methodName.equals("copy")
-        && descriptor.startsWith("(Ljava/io/InputStream;Ljava/nio/file/Path;")) {
+        && (pathCopy || descriptor.startsWith("(Ljava/io/InputStream;Ljava/nio/file/Path;"))) {
       return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
         @Override
         protected void onMethodEnter() {
+          if (pathCopy) loadArg(0);
           loadArg(1);
-          invokeHook("beforePathWrite", "(Ljava/lang/Object;)V");
+          if (pathCopy) invokeHook("beforePathCopy", "(Ljava/lang/Object;Ljava/lang/Object;)V");
+          else invokeHook("beforePathWrite", "(Ljava/lang/Object;)V");
         }
       };
     }

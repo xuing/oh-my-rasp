@@ -263,6 +263,8 @@ public final class Java17RaspHooks {
     BackportHooks.beforeNioFileRead(path);
   }
 
+  public static void beforePathCopy(Object from, Object to) { BackportHooks.beforePathCopy(from, to); }
+
   public static void beforeNioFileWrite(Object path) {
     BackportHooks.beforeNioFileWrite(path);
   }

@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.backport;
 import io.ohmyrasp.agent.file.EscapingPath;
 import io.ohmyrasp.agent.file.GeneratedScriptRules;
 import io.ohmyrasp.agent.file.HostReadPath;
+import io.ohmyrasp.agent.file.HostFileSystem;
 import io.ohmyrasp.agent.file.JavacClassOutput;
 import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
@@ -244,6 +245,19 @@ final class BackportFileHooks {
 
   static void beforeFileWrite(Object path) {
     if (inactive()) return;
+    inspectFileWrite(path, false);
+  }
+
+  static void beforePathCopy(Object from, Object to) {
+    if (inactive() || RaspRuntime.inOwnIo() || RaspRuntime.detectionOff()) return;
+    if (from == null || to == null || HostFileSystem.selfCopy(from, to)) {
+      ARCHIVE_ENTRY.remove();
+      return;
+    }
+    inspectFileWrite(to, true);
+  }
+
+  private static void inspectFileWrite(Object path, boolean pathCopy) {
     ModuleCache cache = ModuleCache.take();
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O: before any application state
     if (RaspRuntime.detectionOff()) return;
@@ -273,6 +287,10 @@ final class BackportFileHooks {
         emitFileFinding(finding, null, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
         return;
       }
+    }
+    if (pathCopy && finding != null) {
+      finding = new Finding(finding.algorithm, finding.confidence, finding.message, finding.detailKey,
+          finding.detailValue, finding.decisionBasis, null, new String[]{"file_operation", "Files.copy"});
     }
     emitFileFinding(finding, LAST_LOGGED_FILE_WRITE, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
     if (finding == null) {

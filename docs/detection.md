@@ -157,6 +157,14 @@ ambiguous characters keep the usual checks. This observation says nothing about 
 When the caller only tests whether a name is present or immediately extracts the final component
 using both separators, the agent can verify that use without changing the application's return
 value. It still checks the final component and any independent read of the original name.
+This includes the null check in a servlet's `getParts()` loop. The check applies to that
+one getter invocation. Storing the name, reading it again, or entering an exception handler
+does not carry that permission forward.
+
+For a path-to-path `Files.copy`, both agent families inspect the destination before copying.
+The event can carry `file_operation=Files.copy` alongside the existing hook label. This records
+an attempted copy and gives no assurance that it succeeded or was authorized. A self-copy of
+the same regular file and copies into a ZIP filesystem do not count as host writes.
 
 Outside a request, default rules recognize the JDK's own local JMX registry lookup, specific
 Git metadata queries by JGit and Gradle, and standard Maven compilation of project sources.

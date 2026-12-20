@@ -280,6 +280,7 @@ public final class OhMyRaspHooks {
   public static Object beginNioRead(Object path) { if (inactive()) return null; return FileHooks.beginNioRead(path); }
   public static void beforePathRead(Object path) { if (inactive()) return; FileHooks.beforePathRead(path); }
   public static void beforePathWrite(Object path) { if (inactive()) return; FileHooks.beforePathWrite(path); }
+  public static void beforePathCopy(Object from, Object to) { if (inactive()) return; FileHooks.beforePathCopy(from, to); }
   public static void beforePathWrite(Object path, List<String> stackClassNames) { if (inactive()) return; FileHooks.beforePathWrite(path, stackClassNames); }
   public static GeneratedLineWrite beginGeneratedLines(Object target) { if (inactive()) return null; return FileHooks.beginGeneratedLines(target); }
   public static void beforeGeneratedLine(String line, GeneratedLineWrite output) { if (inactive()) return; FileHooks.beforeGeneratedLine(line, output); }

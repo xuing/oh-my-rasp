@@ -172,6 +172,7 @@ public final class BackportHooks {
   public static Object beginNioChannel(Object path, Object options) { if (inactive()) return null; return BackportFileHooks.beginNioChannel(path, options); }
   public static void beforeNioFileRead(Object path) { if (inactive()) return; BackportFileHooks.beforeNioFileRead(path); }
   public static void beforeNioFileWrite(Object path) { if (inactive()) return; BackportFileHooks.beforeNioFileWrite(path); }
+  public static void beforePathCopy(Object from, Object to) { if (inactive()) return; BackportFileHooks.beforePathCopy(from, to); }
   public static void beforeGeneratedScriptFileWrite(Object path, Object content) { if (inactive()) return; BackportFileHooks.beforeGeneratedScriptFileWrite(path, content); }
   public static void beforeXPathExpression(String expression) { if (inactive()) return; BackportDeserExpressionHooks.beforeXPathExpression(expression); }
   public static void beforeNioByteChannelOpen(Object path, Object options) { if (inactive()) return; BackportFileHooks.beforeNioByteChannelOpen(path, options); }

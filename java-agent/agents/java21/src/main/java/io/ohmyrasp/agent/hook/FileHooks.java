@@ -207,6 +207,10 @@ final class FileHooks {
   }
 
   private static void beforeFileWrite(String path, List<String> stackClassNames, Object operand) {
+    beforeFileWrite(path, stackClassNames, operand, false);
+  }
+
+  private static void beforeFileWrite(String path, List<String> stackClassNames, Object operand, boolean pathCopy) {
     ModuleCache cache = ModuleCache.take();
     if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
     if (HookEmission.detectionDisabled()) {
@@ -238,6 +242,13 @@ final class FileHooks {
                   Map.of("path", path, "member", member, "decision_basis", "deployment_artifact")));
             }
           }
+        }
+        if (pathCopy && writeFinding.isPresent()) {
+          var event = writeFinding.get();
+          var details = new LinkedHashMap<>(event.details());
+          details.put("file_operation", "Files.copy");
+          writeFinding = Optional.of(new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(),
+              event.confidence(), event.message(), event.request(), details));
         }
         HookEmission.emitTimed(writeFinding, ORD_WRITEFILE_SCRIPT, started);
         if (writeFinding.isEmpty() && SemanticHooks.isActive()) {
@@ -659,6 +670,17 @@ final class FileHooks {
     }
     if (HostReadPath.isHostPath(path)) {
       inspectFileRead(HookSupport.pathFrom(path), HostReadPath.OpenPolicy.PATH_ONLY, null);
+    }
+  }
+
+  static void beforePathCopy(Object from, Object to) {
+    if (AgentOwnIo.active() || HookEmission.detectionDisabled()) return;
+    if (from == null || to == null || HostFileSystem.selfCopy(from, to)) {
+      HookSupport.ARCHIVE_ENTRY.remove();
+      return;
+    }
+    if (HookSupport.ARCHIVE_ENTRY.hostDestination(to)) {
+      beforeFileWrite(HookSupport.pathFrom(to), HookSupport.stackTraceClassNames(), to, true);
     }
   }
 

@@ -34,6 +34,7 @@ public class MultipartProjectionTest {
   private int reads;
   private int projected;
   private boolean fail;
+  private boolean failBeforeGetter;
 
   private static final class Loader extends ClassLoader {
     Loader() { super(MultipartProjectionTest.class.getClassLoader()); }
@@ -57,6 +58,10 @@ public class MultipartProjectionTest {
     api.visitMethod(ACC_PUBLIC | ACC_ABSTRACT, GET, "()" + STRING, null, null).visitEnd();
     part = loader.define(api);
     receiver = Proxy.newProxyInstance(loader, new Class<?>[] {part}, (self, method, args) -> {
+      if (failBeforeGetter) {
+        failBeforeGetter = false;
+        throw new IllegalStateException("not instrumented");
+      }
       Object token = MultipartFilename.enter(self, MultipartFilename.PART);
       try {
         reads++;
@@ -163,6 +168,70 @@ public class MultipartProjectionTest {
     assertEquals(1, projected);
     assertSame(RAW, part.getMethod(GET).invoke(receiver));
     assertEquals(1, projected);
+  }
+
+  // A collection method with an internal exception handler and two independent
+  // reads. Only the first read is eligible, and only when it goes directly to IFNONNULL.
+  private void collectionRead(boolean store) throws Exception {
+    ClassWriter input = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
+    input.visit(V1_8, ACC_PUBLIC, "example/Parts", null, "java/lang/Object", null);
+    input.visitField(ACC_PUBLIC | ACC_STATIC, "part", "L" + PART + ";", null, null).visitEnd();
+    MethodVisitor m = input.visitMethod(ACC_PUBLIC | ACC_STATIC, "getParts", "()Ljava/util/Collection;", null, null);
+    org.objectweb.asm.Label start = new org.objectweb.asm.Label();
+    org.objectweb.asm.Label end = new org.objectweb.asm.Label();
+    org.objectweb.asm.Label handler = new org.objectweb.asm.Label();
+    org.objectweb.asm.Label second = new org.objectweb.asm.Label();
+    m.visitCode();
+    m.visitTryCatchBlock(start, end, handler, "java/lang/IllegalStateException");
+    m.visitFieldInsn(GETSTATIC, "example/Parts", "part", "L" + PART + ";");
+    m.visitVarInsn(ASTORE, 14);
+    m.visitLabel(start);
+    m.visitVarInsn(ALOAD, 14);
+    m.visitMethodInsn(INVOKEINTERFACE, PART, GET, "()" + STRING, true);
+    if (store) {
+      m.visitInsn(DUP);
+      m.visitVarInsn(ASTORE, 15);
+    }
+    m.visitJumpInsn(IFNONNULL, second);
+    m.visitLabel(end);
+    m.visitInsn(ACONST_NULL);
+    m.visitInsn(ARETURN);
+    m.visitLabel(handler);
+    m.visitInsn(POP);
+    m.visitLabel(second);
+    m.visitVarInsn(ALOAD, 14);
+    m.visitMethodInsn(INVOKEINTERFACE, PART, GET, "()" + STRING, true);
+    m.visitMethodInsn(INVOKESTATIC, "java/util/Collections", "singletonList",
+        "(Ljava/lang/Object;)Ljava/util/List;", false);
+    m.visitInsn(ARETURN);
+    m.visitMaxs(0, 0);
+    m.visitEnd();
+    ClassReader reader = new ClassReader(input.toByteArray());
+    ClassWriter out = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+    reader.accept(new MultipartCollectionVisitor(out, Type.getType(MultipartProjectionTest.class)), ClassReader.EXPAND_FRAMES);
+    Class<?> type = loader.define(out);
+    type.getField("part").set(null, receiver);
+    assertEquals(Collections.singletonList(RAW), type.getMethod("getParts").invoke(null));
+    assertEquals(0, MultipartFilename.kind());
+  }
+
+  @Test void collectionPresenceDoesNotAuthorizeARawReadOfTheSamePart() throws Exception {
+    collectionRead(false);
+    assertEquals(2, reads);
+    assertEquals(1, projected);
+  }
+
+  @Test void collectionThatRetainsACopyGetsNoPresenceAllowance() throws Exception {
+    collectionRead(true);
+    assertEquals(2, reads);
+    assertEquals(0, projected);
+  }
+
+  @Test void internallyCaughtExceptionCannotCarryAPendingReceiver() throws Exception {
+    failBeforeGetter = true;
+    collectionRead(false);
+    assertEquals(1, reads);
+    assertEquals(0, projected);
   }
 
   @Test void verifiedProjectionLeavesApplicationResultUntouched() throws Exception {

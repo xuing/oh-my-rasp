@@ -13,6 +13,7 @@ import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TryCatchBlockNode;
 
 /** Propagate a multipart collection through the element accesses the application itself performs. */
 public final class MultipartCollectionVisitor extends ClassVisitor {
@@ -49,13 +50,44 @@ public final class MultipartCollectionVisitor extends ClassVisitor {
         mv.visitMethodInsn(Opcodes.INVOKESTATIC, hooks, "afterMultipartAccess", "(Ljava/lang/Object;Ljava/lang/Object;Z)V", false);
       }
     };
-    if ((!desc.endsWith(")Z") && !desc.endsWith(")Ljava/lang/String;"))
+    boolean parts = "getParts".equals(name) && "()Ljava/util/Collection;".equals(desc);
+    if ((!parts && !desc.endsWith(")Z") && !desc.endsWith(")Ljava/lang/String;"))
         || (access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) return accesses;
     return new MethodNode(Opcodes.ASM9, access, name, desc, sig, exceptions) {
       @Override public void visitEnd() {
-        accept(projection(this, accesses));
+        accept(parts ? collectionPresence(this, accesses) : projection(this, accesses));
       }
     };
+  }
+
+  private static boolean submittedName(AbstractInsnNode call) {
+    String desc = "()Ljava/lang/String;";
+    return call != null && call.getOpcode() == Opcodes.INVOKEINTERFACE
+        && (calls(call, "jakarta/servlet/http/Part", "getSubmittedFileName", desc)
+            || calls(call, "javax/servlet/http/Part", "getSubmittedFileName", desc));
+  }
+
+  private static boolean nullTest(AbstractInsnNode use) {
+    return use != null && (use.getOpcode() == Opcodes.IFNULL || use.getOpcode() == Opcodes.IFNONNULL);
+  }
+
+  /** A multipart parser distinguishes fields from files inside a loop. The null
+   *  branch consumes the entire result. A later read of the same Part is independent. */
+  private MethodVisitor collectionPresence(MethodNode method, MethodVisitor next) {
+    boolean found = false;
+    for (AbstractInsnNode call : method.instructions.toArray()) {
+      if (!submittedName(call) || !nullTest(code(call.getNext()))) continue;
+      bind(method, call);
+      found = true;
+    }
+    if (!found) return next;
+    // An uninstrumented getter can throw without consuming the receiver. Clear
+    // it before the handler has a chance to issue a different read.
+    for (TryCatchBlockNode handler : method.tryCatchBlocks) {
+      AbstractInsnNode start = code(handler.handler);
+      if (start != null) method.instructions.insertBefore(start, clearReceiver());
+    }
+    return scope(method, next, true);
   }
 
   private static AbstractInsnNode code(AbstractInsnNode n) {
@@ -87,13 +119,10 @@ public final class MultipartCollectionVisitor extends ClassVisitor {
     if (!method.tryCatchBlocks.isEmpty()) return next;
     AbstractInsnNode call = after(code(method.instructions.getFirst()), Opcodes.ALOAD);
     if (call != null && call.getOpcode() == Opcodes.GETFIELD) call = code(call.getNext());
-    String desc = "()Ljava/lang/String;";
-    if ((!calls(call, "jakarta/servlet/http/Part", "getSubmittedFileName", desc)
-        && !calls(call, "javax/servlet/http/Part", "getSubmittedFileName", desc))
-        || call.getOpcode() != Opcodes.INVOKEINTERFACE) return next;
+    if (!submittedName(call)) return next;
     AbstractInsnNode use = code(call.getNext());
     if (use == null) return next;
-    final boolean presence = use.getOpcode() == Opcodes.IFNULL || use.getOpcode() == Opcodes.IFNONNULL;
+    final boolean presence = nullTest(use);
     final Type scope = Type.getType(MultipartFilename.class);
     if (!presence) {
       if (use.getOpcode() == Opcodes.DUP) {
@@ -116,15 +145,30 @@ public final class MultipartCollectionVisitor extends ClassVisitor {
       verify.add(new MethodInsnNode(Opcodes.INVOKESTATIC, hooks, "beforeFileUpload", "(Ljava/lang/String;)V", false));
       method.instructions.insert(second, verify);
     }
+    bind(method, call);
+    return scope(method, next, presence);
+  }
+
+  private static void bind(MethodNode method, AbstractInsnNode call) {
+    Type scope = Type.getType(MultipartFilename.class);
     InsnList bind = new InsnList();
     bind.add(new InsnNode(Opcodes.DUP));
     bind.add(new MethodInsnNode(Opcodes.INVOKESTATIC, scope.getInternalName(), "expectPart", "(Ljava/lang/Object;)V", false));
     method.instructions.insertBefore(call, bind);
     // An implementation not instrumented at the getter must not authorize a later read.
+    method.instructions.insert(call, clearReceiver());
+  }
+
+  private static InsnList clearReceiver() {
     InsnList clear = new InsnList();
     clear.add(new InsnNode(Opcodes.ACONST_NULL));
-    clear.add(new MethodInsnNode(Opcodes.INVOKESTATIC, scope.getInternalName(), "expectPart", "(Ljava/lang/Object;)V", false));
-    method.instructions.insert(call, clear);
+    clear.add(new MethodInsnNode(Opcodes.INVOKESTATIC, Type.getInternalName(MultipartFilename.class),
+        "expectPart", "(Ljava/lang/Object;)V", false));
+    return clear;
+  }
+
+  private MethodVisitor scope(MethodNode method, MethodVisitor next, final boolean presence) {
+    final Type scope = Type.getType(MultipartFilename.class);
     changed = true;
     return new ScopedMethodAdvice(Opcodes.ASM9, next, method.access, method.name, method.desc, true) {
       @Override protected void enterDispatch() {
