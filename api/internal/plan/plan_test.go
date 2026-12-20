@@ -96,3 +96,44 @@ func TestEveryOperationOfTheContractCompiles(t *testing.T) {
 		t.Errorf("%d operations take a body, the contract declares 41", bodies)
 	}
 }
+
+// A body's limits are declared beside its schema, and the two must agree:
+// limits that refuse a body the schema allows would turn a valid request
+// into "too large". So the server does not start unless each limit holds
+// the largest body the schema's own bounds allow, or with no limits at all.
+func TestABodysLimitsMustHoldTheLargestBodyItsSchemaAllows(t *testing.T) {
+	const method, pattern = "POST", "/api/v1/applications"
+	compileWith := func(limits any) error {
+		doc := contract(t)
+		request := doc.Paths.Value(pattern).GetOperation(method).RequestBody.Value
+		if limits == nil {
+			delete(request.Extensions, LimitsExtension)
+		} else {
+			request.Extensions[LimitsExtension] = limits
+		}
+		_, err := Compile(doc, method, pattern, reflect.TypeFor[generated.CreateApplicationJSONRequestBody](), true)
+		return err
+	}
+	op, err := Compile(contract(t), method, pattern, reflect.TypeFor[generated.CreateApplicationJSONRequestBody](), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	largest := op.Body.root.largest(0)
+	if largest.Bytes < 1000 || largest.Values < 10 || largest.Depth < 3 {
+		t.Fatalf("the schema's largest body is %+v: expected one with members, a list and text", largest)
+	}
+	if err := compileWith(largest); err != nil {
+		t.Errorf("limits of exactly the largest body, %+v: %v", largest, err)
+	}
+	for name, limits := range map[string]any{
+		"a byte short":  Limits{largest.Bytes - 1, largest.Values, largest.Depth},
+		"a value short": Limits{largest.Bytes, largest.Values - 1, largest.Depth},
+		"a level short": Limits{largest.Bytes, largest.Values, largest.Depth - 1},
+		"no limits":     nil,
+		"no depth":      map[string]any{"bytes": largest.Bytes, "values": largest.Values},
+	} {
+		if err := compileWith(limits); err == nil {
+			t.Errorf("%s: the operation compiles", name)
+		}
+	}
+}
