@@ -144,6 +144,12 @@ func TestPostgresBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
 // and an account an older release inserted since. From then on the key alone
 // names an account, in sign-in and creation. An email that names no account
 // keeps no key.
+//
+// The key follows the email on every start, not only the first: an account
+// inserted without a key that shares the key of one already keyed stops the
+// start too, and the administrator may give either of them another email.
+// Given to the keyed one, its key becomes the one its new email names, and
+// the other takes the key it gave up.
 func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	ctx := t.Context()
 	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
@@ -256,5 +262,36 @@ func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 		if !errors.Is(err, control.ErrUserEmailTaken) {
 			t.Errorf("create %q: expected %v, got %v", email, control.ErrUserEmailTaken, err)
 		}
+	}
+
+	insert("usr_newcomer", "ÄDMIN@example.test")
+	err = start()
+	if want := `"ädmin@example.test" is the key of usr_admin <Ädmin@Example.Test>, usr_newcomer <ÄDMIN@example.test>;`; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "usr_twin") {
+		t.Fatalf("start with an unkeyed account of a keyed account's key: expected an error naming them, %s, and no other, got %v", want, err)
+	}
+	want["usr_newcomer"] = "(none)"
+	if got := keys(); !maps.Equal(got, want) {
+		t.Fatalf("a refused start must change no key: expected %v, got %v", want, got)
+	}
+	if _, err := db.ExecContext(ctx, `
+		UPDATE users SET email = 'Root@Example.Test' WHERE id = 'usr_admin';
+		UPDATE users SET email = 'unit-b.example.test' WHERE id = 'usr_twin_b';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := start(); err != nil {
+		t.Fatalf("start once the keyed account has another email: %v", err)
+	}
+	want["usr_admin"], want["usr_newcomer"], want["usr_twin_b"] = "root@example.test", "ädmin@example.test", "(none)"
+	if got := keys(); !maps.Equal(got, want) {
+		t.Fatalf("expected every key to follow its account's email, %v, got %v", want, got)
+	}
+	for email, id := range map[string]string{"ROOT@example.test": "usr_admin", "Ädmin@example.test": "usr_newcomer"} {
+		if _, user, err := store.Login(ctx, email, integrationAdminPassword); err != nil || user.ID != id {
+			t.Errorf("sign-in with %q: expected %s, got %q, %v", email, id, user.ID, err)
+		}
+	}
+	if _, _, err := store.Login(ctx, "unit-b@example.test", integrationAdminPassword); !errors.Is(err, control.ErrInvalidCredentials) {
+		t.Errorf("sign-in with the email an account no longer has: expected %v, got %v", control.ErrInvalidCredentials, err)
 	}
 }

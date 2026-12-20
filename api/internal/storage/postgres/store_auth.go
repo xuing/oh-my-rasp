@@ -348,88 +348,78 @@ func (s *Store) userByAccountKey(ctx context.Context, key string) (control.User,
 	`, key))
 }
 
-// keyAccounts stores the account key of every account that has none: those
-// stored before keys were (migration store_account_keys), and any a release
-// from before then has inserted since. The key is control's, which SQL does
-// not compute, so the store keys accounts when it starts, not the migration.
-// Accounts that would share a key are refused, named, and the start fails
-// with none of them keyed: which of them is the account is not the store's to
-// guess. An account whose email names no account keeps no key and cannot sign
-// in.
+// keyAccounts gives every account the key its email names
+// (control.AccountKey). The key is control's, which SQL does not compute, so
+// the store keys accounts when it starts, not a migration. That reaches the
+// accounts stored before keys were (migration store_account_keys), any a
+// release from before then has inserted since, and any whose email an
+// administrator has changed in the database, which is how accounts that
+// share a key are told apart: the email is what is changed, and the key
+// follows it here. Accounts whose emails name one key are refused, named,
+// and the start fails with no key changed: which of them is the account is
+// not the store's to guess. An account whose email names no account has no
+// key and cannot sign in.
 func keyAccounts(ctx context.Context, tx *sql.Tx) error {
-	unkeyed, err := unkeyedAccounts(ctx, tx)
-	if err != nil || len(unkeyed) == 0 {
+	if ids, _, _, err := misKeyedAccounts(ctx, tx); err != nil || len(ids) == 0 {
 		return err
 	}
-	// Writers of users wait from here until the keys commit, so the check
-	// below sees every account that holds, or is about to hold, each key.
+	// Writers of users wait from here until the keys commit, so the
+	// accounts read below are every one that holds, or is about to hold, a
+	// key.
 	if _, err := tx.ExecContext(ctx, `LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return err
 	}
-	if unkeyed, err = unkeyedAccounts(ctx, tx); err != nil {
-		return err
-	}
-	ids, keys := make([]string, len(unkeyed)), make([]string, len(unkeyed))
-	holders := map[string][]string{}
-	for i, account := range unkeyed {
-		ids[i], keys[i] = account.id, account.key
-		holders[account.key] = append(holders[account.key], account.id+" <"+account.email+">")
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, email, account_key FROM users WHERE account_key = ANY($1::text[]) ORDER BY id`, keys)
+	ids, keys, shared, err := misKeyedAccounts(ctx, tx)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, email, key string
-		if err := rows.Scan(&id, &email, &key); err != nil {
-			return err
-		}
-		holders[key] = append(holders[key], id+" <"+email+">")
+	if len(shared) > 0 {
+		return fmt.Errorf("accounts share an account key, so no account was keyed: %s; give all but one of each another email (UPDATE users SET email = ... WHERE id = ...), or delete them, and start again", strings.Join(shared, "; "))
 	}
-	if err := rows.Err(); err != nil {
+	// The keys are cleared before they are set: an account may take the
+	// key another gives up.
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET account_key = NULL WHERE id = ANY($1::text[])`, ids); err != nil {
 		return err
 	}
-	var shared []string
+	_, err = tx.ExecContext(ctx, `
+		UPDATE users AS u SET account_key = k.key
+		FROM unnest($1::text[], $2::text[]) AS k(id, key)
+		WHERE u.id = k.id AND k.key <> ''
+	`, ids, keys)
+	return err
+}
+
+// misKeyedAccounts lists the accounts whose key is not the one their email
+// names, each id with that key ("" when the email names no account), and,
+// of those keys, each that the emails of more than one account name, with
+// the accounts.
+func misKeyedAccounts(ctx context.Context, tx *sql.Tx) (ids []string, keys []string, shared []string, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, email, coalesce(account_key, '') FROM users ORDER BY id`)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer rows.Close()
+	holders := map[string][]string{}
+	for rows.Next() {
+		var id, email, stored string
+		if err := rows.Scan(&id, &email, &stored); err != nil {
+			return nil, nil, nil, err
+		}
+		key, named := control.AccountKey(email)
+		if named {
+			holders[key] = append(holders[key], id+" <"+email+">")
+		}
+		if key != stored {
+			ids, keys = append(ids, id), append(keys, key)
+		}
+	}
 	for _, key := range keys {
 		if len(holders[key]) > 1 {
 			shared = append(shared, fmt.Sprintf("%q is the key of %s", key, strings.Join(holders[key], ", ")))
 			delete(holders, key)
 		}
 	}
-	if len(shared) > 0 {
-		return fmt.Errorf("accounts share an account key, so no account was keyed: %s; give all but one of each another email, or delete them, and start again", strings.Join(shared, "; "))
-	}
-	_, err = tx.ExecContext(ctx, `
-		UPDATE users AS u SET account_key = k.key
-		FROM unnest($1::text[], $2::text[]) AS k(id, key)
-		WHERE u.id = k.id
-	`, ids, keys)
-	return err
-}
-
-type unkeyedAccount struct{ id, email, key string }
-
-// unkeyedAccounts lists the accounts without a key whose email names an
-// account, with the key it names.
-func unkeyedAccounts(ctx context.Context, tx *sql.Tx) ([]unkeyedAccount, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, email FROM users WHERE account_key IS NULL ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var accounts []unkeyedAccount
-	for rows.Next() {
-		var account unkeyedAccount
-		if err := rows.Scan(&account.id, &account.email); err != nil {
-			return nil, err
-		}
-		if key, ok := control.AccountKey(account.email); ok {
-			account.key = key
-			accounts = append(accounts, account)
-		}
-	}
-	return accounts, rows.Err()
+	return ids, keys, shared, rows.Err()
 }
 
 func publicUser(user control.User) control.User {

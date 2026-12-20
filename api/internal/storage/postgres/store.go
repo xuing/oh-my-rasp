@@ -153,7 +153,7 @@ func (s *Store) WithBootstrapAdmin(email string, password string, name string) (
 
 // EnsureSeedData creates the bootstrap organization, admin, default
 // application and environment the first time the database is initialized, and
-// on every start keys the accounts that have no key (keyAccounts) and adds
+// on every start gives each account the key its email names (keyAccounts) and adds
 // default system settings missing from it. Initialization is recorded in
 // installation_state, so a bootstrap record deleted later is not created
 // again.
