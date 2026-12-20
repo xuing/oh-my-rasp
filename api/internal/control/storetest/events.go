@@ -727,10 +727,7 @@ func EventsAreCopiedInAndOut(t *testing.T, store control.Store, actorID string) 
 	changed[0] = "evt_forged"
 	recycleIDs := func() []any {
 		t.Helper()
-		logs, err := store.ListAuditLogs(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		logs := AuditLogs(t, store, control.AuditFilter{})
 		for _, entry := range logs {
 			if entry.Action == "event.recycle.delete" {
 				if ids, ok := entry.Details["ids"].([]any); ok && len(ids) == 1 && ids[0] == ingested.ID {

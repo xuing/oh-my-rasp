@@ -889,10 +889,7 @@ func InconsistentAssignmentsAreUnavailable(t *testing.T, store control.Store, ac
 				}
 			}
 			audits := func() int {
-				logs, err := store.ListAuditLogs(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
+				logs := AuditLogs(t, store, control.AuditFilter{})
 				return len(logs)
 			}
 			before, alias := audits(), "renamed"

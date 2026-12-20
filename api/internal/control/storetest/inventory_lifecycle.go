@@ -506,10 +506,7 @@ func StaleReportsAreNotAudited(t *testing.T, store control.Store, actorID string
 	f := newInventoryFixture(t, store, actorID)
 	noon := time.Now().UTC().Truncate(time.Second)
 	audited := func(action, resource string) int {
-		logs, err := store.ListAuditLogs(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		logs := AuditLogs(t, store, control.AuditFilter{})
 		return len(slices.DeleteFunc(logs, func(entry control.AuditLog) bool { return entry.Action != action || entry.Resource != resource }))
 	}
 

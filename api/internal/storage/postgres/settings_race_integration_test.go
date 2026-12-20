@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 // Two settings writes that run at the same time must end as one of the two
@@ -103,10 +104,7 @@ func raceOutcome(t *testing.T, store control.Store, scopes raceScopes, errs [2]e
 		}
 		out += fmt.Sprintf("\n  revision %s own %v effective %s", settings.Revision, settings.Own.Names(), effective)
 	}
-	logs, err := store.ListAuditLogs(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	logs := storetest.AuditLogs(t, store, control.AuditFilter{})
 	var audited []string
 	for _, log := range logs {
 		if log.Action == "settings.update" && log.Resource == scopes.appID {

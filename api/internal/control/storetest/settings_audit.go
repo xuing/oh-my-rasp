@@ -11,10 +11,7 @@ import (
 // settingsAuditRows is the settings.update rows of one application, by id.
 func settingsAuditRows(t *testing.T, store control.Store, appID string) map[string]control.AuditLog {
 	t.Helper()
-	logs, err := store.ListAuditLogs(t.Context())
-	if err != nil {
-		t.Fatalf("list audit logs: %v", err)
-	}
+	logs := AuditLogs(t, store, control.AuditFilter{})
 	rows := map[string]control.AuditLog{}
 	for _, log := range logs {
 		if log.Action == "settings.update" && log.Resource == appID {
@@ -80,9 +77,9 @@ func SettingsWritesAreAudited(t *testing.T, store control.Store, actorID string)
 		}
 		row := rows[0]
 		want := map[string]any{"environment_id": wantEnvironment, "set": wantSet, "clear": wantClear}
-		if row.ActorID != actorID || row.Resource != app.ID || asJSON(row.Details) != asJSON(want) {
+		if row.Actor.ID != actorID || row.Resource != app.ID || asJSON(row.Details) != asJSON(want) {
 			t.Fatalf("%s: expected the row {actor %s, resource %s, details %s}, got {actor %s, resource %s, details %s}",
-				step, actorID, app.ID, asJSON(want), row.ActorID, row.Resource, asJSON(row.Details))
+				step, actorID, app.ID, asJSON(want), row.Actor.ID, row.Resource, asJSON(row.Details))
 		}
 	}
 	requireNoRow := func(step string) {
@@ -131,10 +128,7 @@ func SettingsWritesAreAudited(t *testing.T, store control.Store, actorID string)
 	requireNoRow("write that changes nothing")
 
 	// What a caller gets back is its own.
-	logs, err := store.ListAuditLogs(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	logs := AuditLogs(t, store, control.AuditFilter{})
 	for _, log := range logs {
 		if log.Resource != app.ID || log.Action != "settings.update" {
 			continue

@@ -15,6 +15,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
@@ -326,10 +327,7 @@ func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNoDelivery(t *testing.T
 		t.Fatalf("a test is not a delivery: %v %v", deliveries, err)
 	}
 	// The test is audited, with the scheme and host of the target only.
-	logs, err := client.store.ListAuditLogs(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	logs := storetest.AuditLogs(t, client.store, control.AuditFilter{})
 	var audited []string
 	for _, entry := range logs {
 		if entry.Action == "alert_target.test" {

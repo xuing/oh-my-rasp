@@ -50,11 +50,12 @@ func resources(entries []control.AuditLog) []string {
 	return out
 }
 
-func newUser(t *testing.T, store control.Store, actorID string, name string) control.User {
+func newUser(t *testing.T, store control.Store, admin control.Actor, name string) control.User {
 	t.Helper()
-	user, err := store.CreateUser(t.Context(), actorID, control.User{
-		Name: name, Email: control.NewID("audit") + "@example.test", Roles: []control.Role{control.RoleViewer},
-	}, "audit-password-1")
+	user, err := store.CreateUser(t.Context(), admin, control.NewUser{
+		Name: name, Email: control.NewID("audit") + "@example.test", Password: "audit-password-1",
+		Roles: []control.Role{control.RoleViewer}, Access: AllApplications,
+	})
 	if err != nil {
 		t.Fatalf("create user %s: %v", name, err)
 	}
@@ -64,11 +65,12 @@ func newUser(t *testing.T, store control.Store, actorID string, name string) con
 // AuditListFilters checks that each filter narrows the list and that they
 // combine: the actor by id, the action by its exact name, the resource by its
 // start, and the time window as [from, to), newest first.
-func AuditListFilters(t *testing.T, store control.Store, actorID string) {
+func AuditListFilters(t *testing.T, store control.Store, admin control.Actor) {
+	actorID := admin.UserID
 	t.Helper()
 	ctx := t.Context()
 	source := newAuditSource(store, actorID)
-	ada, grace := newUser(t, store, actorID, "Ada"), newUser(t, store, actorID, "Grace")
+	ada, grace := newUser(t, store, admin, "Ada"), newUser(t, store, admin, "Grace")
 	pause := func() { time.Sleep(3 * time.Millisecond) }
 	first := source.record(t, ada.ID, "alpha-1")
 	pause()
@@ -322,17 +324,18 @@ func AuditEntriesResolveById(t *testing.T, store control.Store, actorID string) 
 // the id, email and name recorded when the actor acted, which neither a
 // rename nor the user's deletion changes, and that the entry stays listed
 // under the actor's id. deleteUser removes the user from the store.
-func AuditActorsAreRecordedAsTheyWere(t *testing.T, store control.Store, actorID string, deleteUser func(t *testing.T, userID string)) {
+func AuditActorsAreRecordedAsTheyWere(t *testing.T, store control.Store, admin control.Actor, deleteUser func(t *testing.T, userID string)) {
+	actorID := admin.UserID
 	t.Helper()
 	ctx := t.Context()
 	source := newAuditSource(store, actorID)
-	ada := newUser(t, store, actorID, "Ada")
+	ada := newUser(t, store, admin, "Ada")
 	entry := source.record(t, ada.ID, "by-ada")
 	want := control.RecordedActor{Kind: control.ActorUser, ID: ada.ID, Email: ada.Email, Name: "Ada"}
 	if entry.Actor != want {
 		t.Fatalf("expected %+v, got %+v", want, entry.Actor)
 	}
-	if _, err := store.UpdateUser(ctx, actorID, ada.ID, control.User{Name: "Grace", Roles: ada.Roles}); err != nil {
+	if _, err := store.UpdateUser(ctx, admin, ada.ID, control.UserPatch{Name: new("Grace")}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	later := source.record(t, ada.ID, "by-grace")
@@ -392,11 +395,12 @@ func AuditEntriesCarryNothingTheCallerCanChange(t *testing.T, store control.Stor
 // AuditRecordsSignInsAndNotAgents checks that a person's sign-in is audited
 // under their account and that an agent's registration, which is how it
 // authenticates, and what it ingests, are not.
-func AuditRecordsSignInsAndNotAgents(t *testing.T, store control.Store, actorID string) {
+func AuditRecordsSignInsAndNotAgents(t *testing.T, store control.Store, admin control.Actor) {
+	actorID := admin.UserID
 	t.Helper()
 	ctx := t.Context()
 	password := "sign-in-password"
-	user, err := store.CreateUser(ctx, actorID, control.User{Name: "Signer", Email: control.NewID("signer") + "@example.test", Roles: []control.Role{control.RoleViewer}}, password)
+	user, err := store.CreateUser(ctx, admin, control.NewUser{Name: "Signer", Email: control.NewID("signer") + "@example.test", Password: password, Roles: []control.Role{control.RoleViewer}, Access: AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}

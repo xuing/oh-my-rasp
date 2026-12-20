@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 func decodeObject(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
@@ -278,10 +279,7 @@ func TestDeleteUser(t *testing.T) {
 	}
 	assertErrorBody(t, c.raw(t, http.MethodGet, "/api/v1/me", personToken, nil, nil), http.StatusUnauthorized, map[string]any{"error": "unauthorized", "message": "Authentication is required."})
 	assertErrorBody(t, c.raw(t, http.MethodDelete, "/api/v1/users/"+person.ID, token, nil, nil), http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
-	logs, err := c.store.ListAuditLogs(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	logs := storetest.AuditLogs(t, c.store, control.AuditFilter{})
 	if !slices.ContainsFunc(logs, func(l control.AuditLog) bool {
 		return l.Action == "user.delete" && l.Resource == person.ID && l.Details["email"] == person.Email
 	}) {

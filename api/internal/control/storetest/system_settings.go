@@ -180,10 +180,10 @@ func ptr[T any](value T) *T { return &value }
 // SystemSettingsRecordWhoChangedThem checks that the settings name the user
 // who last changed them as they were then, which neither a rename nor the
 // user's deletion changes. deleteUser removes the user from the store.
-func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, adminID string, deleteUser func(t *testing.T, userID string)) {
+func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin control.Actor, deleteUser func(t *testing.T, userID string)) {
 	t.Helper()
 	ctx := t.Context()
-	engineer, err := store.CreateUser(ctx, adminID, control.User{Name: "Ada", Email: control.NewID("ada") + "@example.test", Roles: []control.Role{control.RoleAdmin}}, "settings-password-1")
+	engineer, err := store.CreateUser(ctx, admin, control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin
 		t.Fatal(err)
 	}
 	want := control.RecordedActor{Kind: control.ActorUser, ID: engineer.ID, Email: engineer.Email, Name: "Ada"}
-	if _, err := store.UpdateUser(ctx, adminID, engineer.ID, control.User{Name: "Grace", Roles: engineer.Roles}); err != nil {
+	if _, err := store.UpdateUser(ctx, admin, engineer.ID, control.UserPatch{Name: new("Grace")}); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	deleteUser(t, engineer.ID)
@@ -206,10 +206,10 @@ func SystemSettingsRecordWhoChangedThem(t *testing.T, store control.Store, admin
 // person, for a person whose account is gone, and for the system, which has no
 // id (an empty actor is the system in every store, alike in the row and in
 // the log).
-func SystemSettingsNameOneActorPerChange(t *testing.T, store control.Store, adminID string, deleteUser func(t *testing.T, userID string)) {
+func SystemSettingsNameOneActorPerChange(t *testing.T, store control.Store, admin control.Actor, deleteUser func(t *testing.T, userID string)) {
 	t.Helper()
 	ctx := t.Context()
-	ada, err := store.CreateUser(ctx, adminID, control.User{Name: "Ada", Email: control.NewID("ada") + "@example.test", Roles: []control.Role{control.RoleAdmin}}, "settings-password-1")
+	ada, err := store.CreateUser(ctx, admin, control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: AllApplications})
 	if err != nil {
 		t.Fatal(err)
 	}

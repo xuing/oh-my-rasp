@@ -173,10 +173,7 @@ func ScopeSettingsLayering(t *testing.T, store control.Store, actorID string) {
 		}
 	}
 
-	logs, err := store.ListAuditLogs(ctx)
-	if err != nil {
-		t.Fatalf("list audit logs: %v", err)
-	}
+	logs := AuditLogs(t, store, control.AuditFilter{})
 	if !slices.ContainsFunc(logs, func(log control.AuditLog) bool {
 		return log.Action == "settings.update" && log.Resource == app.ID && log.Details["environment_id"] == env.ID
 	}) {

