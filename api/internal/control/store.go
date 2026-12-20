@@ -40,8 +40,10 @@ type Store interface {
 	GetPolicy(ctx context.Context, policyID string) (Policy, error)
 	CreatePolicy(ctx context.Context, draft PolicyDraft) (Policy, error)
 	UpdatePolicy(ctx context.Context, policyID string, patch PolicyPatch) (Policy, error)
-	CreatePolicyVersion(ctx context.Context, policyID string, rules []Rule, note string) (PolicyVersion, bool, error)
-	RestorePolicyDefaults(ctx context.Context, policyID string) (PolicyVersion, bool, error)
+	// CreatePolicyVersion and RestorePolicyDefaults make a version drafted
+	// when basedOnLatest was the policy's latest version number.
+	CreatePolicyVersion(ctx context.Context, policyID string, rules []Rule, note string, basedOnLatest int) (PolicyVersion, bool, error)
+	RestorePolicyDefaults(ctx context.Context, policyID string, basedOnLatest int) (PolicyVersion, bool, error)
 	GetPolicyVersion(ctx context.Context, policyID string, version int) (PolicyVersion, error)
 	ListPolicyAssignments(ctx context.Context, query AssignmentQuery) (AssignmentList, error)
 	ListPolicyAssignmentHistory(ctx context.Context, query AssignmentHistoryQuery) (AssignmentPage, error)

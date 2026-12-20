@@ -150,11 +150,11 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		Action:     "log",
 		Severity:   "medium",
 		Expression: "sh",
-	}}, "")
+	}}, "", 1)
 	if err != nil || !created || v2.Version != 2 {
 		t.Fatalf("add policy v2: version=%d created=%v err=%v", v2.Version, created, err)
 	}
-	if again, created, err := store.CreatePolicyVersion(adminActor.In(ctx), policy.ID, v1.Rules, ""); err != nil || created || again.Version != 1 {
+	if again, created, err := store.CreatePolicyVersion(adminActor.In(ctx), policy.ID, v1.Rules, "", 2); err != nil || created || again.Version != 1 {
 		t.Fatalf("resubmitting v1's rules must answer v1, got version=%d created=%v err=%v", again.Version, created, err)
 	}
 	policies, err := store.ListPolicies(ctx, control.PolicyQuery{})

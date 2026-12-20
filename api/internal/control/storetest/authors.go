@@ -8,8 +8,8 @@ import (
 )
 
 // AuthorsAreRecordedAtWriteTime checks that a version's author and an
-// assignment's actor are the user id and the email the account had when they
-// wrote, through an email change and the account's deletion. changeEmail
+// assignment's actor are the user id, email and name the account had when
+// they wrote, through an email change and the account's deletion. changeEmail
 // changes the account behind the store's back: the users area never changes
 // an email, which names the account, but what history records must not
 // depend on that.
@@ -26,9 +26,9 @@ func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin Acto
 	writer := newFleet(t, store, SignIn(t, store, email, "correct-horse-battery-staple"))
 	policy := writer.policy("Authored", "")
 	writer.version(policy.ID, logRule("second"))
-	writer.assign(full(organization, policy.ID, 2))
+	writer.assign(full(installation, policy.ID, 2))
 
-	want := control.RecordedActor{Kind: control.ActorUser, ID: author.ID, Email: email}
+	want := control.UserActor(author.ID, email, "Author")
 	check := func(stage string) {
 		t.Helper()
 		detail, err := store.GetPolicy(ctx, policy.ID)
@@ -46,7 +46,7 @@ func AuthorsAreRecordedAtWriteTime(t *testing.T, store control.Store, admin Acto
 			t.Fatalf("%s: assignments: %#v, %v", stage, list, err)
 		}
 		got["current assignment"] = list.Items[0].CreatedBy
-		history, err := store.ListPolicyAssignmentHistory(ctx, control.AssignmentHistoryQuery{Scope: organization, Limit: 5})
+		history, err := store.ListPolicyAssignmentHistory(ctx, control.AssignmentHistoryQuery{Scope: installation, Limit: 5})
 		if err != nil || len(history.Items) != 1 {
 			t.Fatalf("%s: history: %#v, %v", stage, history, err)
 		}

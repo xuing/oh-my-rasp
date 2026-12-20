@@ -21,7 +21,7 @@ func MisplacedAgentsAreUnavailable(t *testing.T, store control.Store, admin Acto
 	app, env := f.application("Placed")
 	_, foreignEnv := f.application("Elsewhere")
 	policy := f.policy("Placed", "")
-	f.assign(full(organization, policy.ID, 1))
+	f.assign(full(installation, policy.ID, 1))
 	agent, neighbour := f.agent(app, env, "misplaced"), f.agent(app, env, "neighbour")
 	reporting := AsAgentOf(t, store, app)
 

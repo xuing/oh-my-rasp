@@ -98,16 +98,6 @@ func (r *PolicyRef) same(other *PolicyRef) bool {
 	return r != nil && other != nil && r.PolicyID == other.PolicyID && r.Version == other.Version
 }
 
-// ActorFor records the user with the id, or the system when there is none
-// (the upgrade that converted earlier assignments). A policy change records
-// the email the account had then, not its name.
-func ActorFor(userID string, email string) RecordedActor {
-	if userID == "" {
-		return RecordedActor{Kind: ActorSystem}
-	}
-	return RecordedActor{Kind: ActorUser, ID: userID, Email: email}
-}
-
 // PolicyAssignment is one change to what a scope runs. Without a target the
 // scope stopped running its own policy and inherits its enclosing scope's. A
 // canary (CanaryPercent below 100) sends the agents outside it to Baseline,
