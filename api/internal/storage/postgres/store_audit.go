@@ -20,12 +20,6 @@ func (s *Store) audit(ctx context.Context, q queryer, action string, resource st
 	return s.auditAs(ctx, q, callerActor(ctx), action, resource, details)
 }
 
-// callerActor is the caller as an audit entry and a *_by column record them.
-func callerActor(ctx context.Context) control.RecordedActor {
-	caller := control.Caller(ctx)
-	return control.UserActor(caller.ID, caller.Email, caller.Name)
-}
-
 // auditAs records what actor did: a user who is not the caller (one signing
 // in or out), the system for a maintenance job, or the caller named once for
 // a change that also records them elsewhere.

@@ -19,6 +19,9 @@ const (
 )
 
 type User struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision     int64         `json:"revision"`
 	Applications tenancy.Scope `json:"applications"`
 	ID           string        `json:"id"`
 	Email        string        `json:"email"`
@@ -65,6 +68,9 @@ type Session struct {
 // counts. Secret holds the plaintext only in the answer to the request that
 // minted it; the memory store also keeps it, to authenticate agents.
 type Application struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision      int64         `json:"revision"`
 	ID            string        `json:"id"`
 	Name          string        `json:"name"`
 	Description   string        `json:"description"`
@@ -77,6 +83,9 @@ type Application struct {
 }
 
 type Environment struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision      int64     `json:"revision"`
 	ID            string    `json:"id"`
 	ApplicationID string    `json:"application_id"`
 	Name          string    `json:"name"`
@@ -141,6 +150,9 @@ func (s *AgentRuntimeState) Clone() *AgentRuntimeState {
 // Agent is an agent as stored. Status is what the daemon last reported;
 // Effective is what its assignments make it run, nil for nothing.
 type Agent struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision      int64              `json:"revision"`
 	ID            string             `json:"id"`
 	ApplicationID string             `json:"application_id"`
 	EnvironmentID string             `json:"environment_id"`
@@ -374,6 +386,9 @@ type MaintenanceCleanupReport struct {
 }
 
 type AlertRule struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision      int64     `json:"revision"`
 	ID            string    `json:"id"`
 	ApplicationID string    `json:"application_id,omitempty"`
 	Name          string    `json:"name"`
@@ -407,13 +422,15 @@ type AlertRuleLastDelivery struct {
 // AlertRulePatch changes the members that are set; nil members stay as
 // stored. Condition is the stored text, from CompileAlertConditions.
 type AlertRulePatch struct {
-	Name        *string
-	Description *string
-	Enabled     *bool
-	EventType   *string
-	Severity    *string
-	Condition   *string
-	Target      *string
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision int64
+	Name             *string
+	Description      *string
+	Enabled          *bool
+	EventType        *string
+	Severity         *string
+	Condition        *string
+	Target           *string
 }
 
 type AlertRuleQuery struct {

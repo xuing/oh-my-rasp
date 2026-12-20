@@ -18,14 +18,18 @@ type FleetCounts struct {
 
 // ApplicationPatch changes an application; a nil member stays as it is.
 type ApplicationPatch struct {
-	Name        *string
-	Description *string
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision int64
+	Name             *string
+	Description      *string
 }
 
 // EnvironmentPatch changes an environment; a nil member stays as it is.
 type EnvironmentPatch struct {
-	Name *string
-	Kind *string
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision int64
+	Name             *string
+	Kind             *string
 }
 
 // ApplicationSecret is a freshly minted secret. The plaintext exists only in

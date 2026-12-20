@@ -10,6 +10,9 @@ import (
 // SystemSettings are the installation-wide settings. A member is the empty
 // string while it is not set.
 type SystemSettings struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision int64
 	// PublicURL is the address agents use to reach the API.
 	PublicURL string
 	// AgentMinimumVersion is the oldest agent version not flagged outdated.
@@ -56,6 +59,8 @@ type SettingChange struct {
 // SystemSettingsChange is a change to the system settings, naming only the
 // members it touches.
 type SystemSettingsChange struct {
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision    int64
 	PublicURL           SettingChange
 	AgentMinimumVersion SettingChange
 }

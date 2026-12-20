@@ -767,6 +767,9 @@ func PageHistory(rows []PolicyAssignment, query AssignmentHistoryQuery) Assignme
 // PolicySummary is a policy as the list shows it. AssignmentCount counts the
 // current assignments the caller sees that use it as target or baseline.
 type PolicySummary struct {
+	// Revision advances with every console edit of the resource and with nothing
+	// else; an edit names the revision it was prepared against.
+	Revision        int64
 	ID              string
 	Name            string
 	Description     string
@@ -840,9 +843,11 @@ type PolicyDraft struct {
 
 // PolicyPatch changes the members that are set.
 type PolicyPatch struct {
-	Name        *string
-	Description *string
-	Archived    *bool
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision int64
+	Name             *string
+	Description      *string
+	Archived         *bool
 }
 
 type PolicyQuery struct {

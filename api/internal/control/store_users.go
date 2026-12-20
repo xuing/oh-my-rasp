@@ -35,10 +35,12 @@ type NewUser struct {
 
 // UserPatch changes the members that are set. Normalize validates it.
 type UserPatch struct {
-	Name     *string
-	Roles    *[]Role
-	Disabled *bool
-	Access   *UserAccess
+	// ExpectedRevision is the revision the edit was prepared against.
+	ExpectedRevision int64
+	Name             *string
+	Roles            *[]Role
+	Disabled         *bool
+	Access           *UserAccess
 }
 
 const (
