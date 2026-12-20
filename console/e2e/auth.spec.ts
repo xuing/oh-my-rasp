@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { createClient, createConfig } from "../src/api/gen/client";
 import { createUser, logout } from "../src/api/gen/sdk.gen";
 import { signOut } from "./api";
@@ -115,9 +116,6 @@ test.describe("two tabs of one browser", () => {
   test("someone else signing in from another tab replaces this one at once, unsaved edits and all, without a prompt", async ({ page, seed, api }) => {
     const other = { name: `${seed.tag} second tab`, email: `${seed.tag}-second-tab@example.com`, password: `${seed.tag}-second-tab-password` };
     await createUser({ client: api, throwOnError: true, body: { ...other, roles: ["viewer"], access: { mode: "all", application_ids: [] } } });
-    const second = await page.context().newPage();
-    await second.goto("/login");
-    await expect(second.getByLabel(t.auth.email)).toBeVisible();
 
     const admin = adminCredentials();
     await page.goto(`/apps/${seed.application.id}/settings`);
@@ -125,6 +123,7 @@ test.describe("two tabs of one browser", () => {
     await page.getByLabel(t.auth.password).fill(admin.password);
     await page.getByRole("button", { name: t.auth.signIn, exact: true }).click();
     const adminToken = await page.evaluate(() => (JSON.parse(localStorage.getItem("ohmyrasp.session") ?? "{}") as { token?: string }).token);
+    let second: Page | undefined;
     try {
       const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
       await expect(sidebar.getByRole("link", { name: t.nav.users, exact: true })).toBeVisible();
@@ -137,7 +136,11 @@ test.describe("two tabs of one browser", () => {
         void dialog.dismiss();
       });
 
-      // The second tab's form was already showing; it signs in as someone else while this tab holds the admin's draft.
+      // In a second tab the admin signs out and someone else signs in, while this tab holds the admin's draft.
+      second = await page.context().newPage();
+      await second.goto("/");
+      await second.getByRole("button", { name: new RegExp(`^${t.shell.account} `) }).click();
+      await second.getByRole("menuitem", { name: t.auth.signOut }).click();
       await second.getByLabel(t.auth.email).fill(other.email);
       await second.getByLabel(t.auth.password).fill(other.password);
       await second.getByRole("button", { name: t.auth.signIn, exact: true }).click();
@@ -147,9 +150,9 @@ test.describe("two tabs of one browser", () => {
       await expect(sidebar.getByRole("link", { name: t.nav.users, exact: true })).toHaveCount(0);
       expect(prompts).toEqual([]);
     } finally {
-      // The admin session this test opened was replaced in the browser, not ended on the server.
+      // Ends the admin session this test opened if the test failed before the second tab signed it out.
       if (adminToken) await signOut(adminToken);
-      await second.close();
+      await second?.close();
     }
   });
 });
