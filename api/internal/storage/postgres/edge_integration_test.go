@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,8 +64,12 @@ type unstorableSent struct {
 }
 
 func (u *unstorableSent) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	for _, arg := range data.Args {
-		for _, text := range texts(reflect.ValueOf(arg)) {
+	documents := map[int]bool{}
+	for _, cast := range jsonArgument.FindAllStringSubmatch(data.SQL, -1) {
+		documents[must(strconv.Atoi(cast[1]))-1] = true
+	}
+	for i, arg := range data.Args {
+		for _, text := range texts(reflect.ValueOf(arg), documents[i]) {
 			if !control.StorableText(text) {
 				u.mu.Lock()
 				u.texts = append(u.texts, fmt.Sprintf("%q in %.120s", text, strings.Join(strings.Fields(data.SQL), " ")))
@@ -90,36 +95,70 @@ func (u *unstorableSent) take() []string {
 	return texts
 }
 
+// jsonArgument is how the store sends a JSON document: as an argument cast
+// to jsonb.
+var jsonArgument = regexp.MustCompile(`\$(\d+)::jsonb`)
+
 // texts are the strings value holds: itself, what it points to, its
-// elements, its keys and values. No column holds bytes, so a byte slice is
-// a JSON document, whose strings and member names count.
-func texts(value reflect.Value) []string {
+// elements, its keys and values. A JSON document is the text of an argument
+// cast to jsonb (document) or a byte slice, since no column holds bytes.
+// JSONB refuses a NUL written as an escape as it does a NUL, so a document
+// is its text, as sent, and each string and member name in it, as read.
+func texts(value reflect.Value, document bool) []string {
 	var all []string
 	switch value.Kind() {
 	case reflect.String:
 		all = append(all, value.String())
+		var read any
+		if document && json.Unmarshal([]byte(value.String()), &read) == nil {
+			all = append(all, texts(reflect.ValueOf(read), false)...)
+		}
 	case reflect.Pointer, reflect.Interface:
 		if !value.IsNil() {
-			all = texts(value.Elem())
+			all = texts(value.Elem(), document)
 		}
 	case reflect.Slice, reflect.Array:
 		if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
-			var document any
-			if json.Unmarshal(value.Bytes(), &document) != nil {
-				return []string{string(value.Bytes())}
-			}
-			return texts(reflect.ValueOf(document))
+			return texts(reflect.ValueOf(string(value.Bytes())), true)
 		}
 		for i := range value.Len() {
-			all = append(all, texts(value.Index(i))...)
+			all = append(all, texts(value.Index(i), false)...)
 		}
 	case reflect.Map:
 		for key, element := range value.Seq2() {
-			all = append(all, texts(key)...)
-			all = append(all, texts(element)...)
+			all = append(all, texts(key, false)...)
+			all = append(all, texts(element, false)...)
 		}
 	}
 	return all
+}
+
+// The tracer is what shows that no check sent Postgres text it cannot hold,
+// so it must see such text however the store sends it. The event store
+// sends an event's attributes as the text of a JSON document, where a NUL
+// is the six characters of its escape: text that can be stored, in a
+// document JSONB refuses.
+func TestTheTracerReadsAJSONDocumentAsPostgresWill(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sql    string
+		args   []any
+		caught int
+	}{
+		"a NUL escaped in a document sent as text":     {`INSERT INTO e (id, attributes) VALUES ($1, $2::jsonb)`, []any{"evt", `{"request":{"uri":"/x\u0000"}}`}, 1},
+		"a NUL escaped in a member name":               {`INSERT INTO e (attributes) VALUES ($1::jsonb)`, []any{`{"a\u0000":[1]}`}, 1},
+		"a NUL escaped in a document sent as bytes":    {`INSERT INTO e (attributes) VALUES ($1)`, []any{[]byte(`["\u0000"]`)}, 1},
+		"a NUL escaped in a document behind a pointer": {`UPDATE e SET attributes = $1::jsonb`, []any{new(`"\u0000"`)}, 1},
+		"bytes that are not UTF-8 in a document":       {`INSERT INTO e (attributes) VALUES ($1::jsonb)`, []any{"{\"a\":\"\xff\"}"}, 1},
+		"a NUL in text":                                {`INSERT INTO e (id) VALUES ($1)`, []any{"evt\x00"}, 1},
+		"the characters of the escape in text":         {`INSERT INTO e (message, attributes) VALUES ($1, $2::jsonb)`, []any{`{"a":"\u0000"}`, `{}`}, 0},
+		"a backslash before u0000 in a document":       {`INSERT INTO e (attributes) VALUES ($1::jsonb)`, []any{`{"a":"\\u0000"}`}, 0},
+	} {
+		sent := &unstorableSent{}
+		sent.TraceQueryStart(t.Context(), nil, pgx.TraceQueryStartData{SQL: tc.sql, Args: tc.args})
+		if got := sent.take(); len(got) != tc.caught {
+			t.Errorf("%s: expected %d recorded, got %v", name, tc.caught, got)
+		}
+	}
 }
 
 func newEdgeFixture(t *testing.T, store control.Store) edgeFixture {
