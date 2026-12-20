@@ -85,9 +85,9 @@ func sessionIsLive(t *testing.T, store *Store, token string) bool {
 // Credential changes, revocations, sign-ins, logouts and privilege changes on
 // the same accounts finish without a deadlock and leave what some serial order
 // of them leaves. Every operation runs on a backend of its own and is proven
-// to be queued on the two accounts' rows before they are released, so the
+// to be queued behind the installation lock before it is released, so the
 // operations really overlap; the order they start in, and with it the order
-// the lock queues serve them, differs from round to round. Each has valid
+// the lock queue serves them, differs from round to round. Each has valid
 // input and a session of its own, so none is refused for another reason: a
 // refusal must be the one a serial order gives.
 func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
@@ -175,7 +175,7 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 			auditBefore[e.what] = countAudit(e.action, e.column, e.id)
 		}
 
-		gate := beginLocked(t, store, `SELECT 1 FROM users WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`, person.ID, boss.ID)
+		gate := holdInstallation(t, store)
 		results := make([]chan error, len(operations))
 		for _, i := range rand.New(rand.NewPCG(uint64(round), 7)).Perm(len(operations)) {
 			results[i] = pending(func() error { return operations[i].run(workers[i]) })

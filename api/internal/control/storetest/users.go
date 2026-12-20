@@ -329,14 +329,13 @@ func UserInputIsValidated(t *testing.T, store control.Store, admin Actor) {
 	}
 }
 
-// UserPrivilegeChangesNeedAnAdministrator checks that create, update, delete
-// and reset re-validate who asks: a revoked or expired session is
-// unauthorized, a session of a non-administrator is forbidden.
-func UserPrivilegeChangesNeedAnAdministrator(t *testing.T, store control.Store, admin Actor) {
+// UserChangesNeedALiveSession checks that create, update, delete and reset
+// re-validate the session they come with: an unknown session, or one a
+// demotion revoked, is unauthorized and changes nothing. Whether the account
+// may make the change at all is the request's rule, which the edge brings.
+func UserChangesNeedALiveSession(t *testing.T, store control.Store, admin Actor) {
 	t.Helper()
 	ctx := t.Context()
-	person := NewUser(t, store, admin, viewerRoles(), AllApplications)
-	viewer := SignIn(t, store, person.Email, InitialPassword)
 	target := NewUser(t, store, admin, viewerRoles(), AllApplications)
 	name := "Changed"
 	attempts := map[string]func(Actor) error{
@@ -351,31 +350,26 @@ func UserPrivilegeChangesNeedAnAdministrator(t *testing.T, store control.Store, 
 		"delete": func(a Actor) error { return store.DeleteUser(a.In(ctx), target.ID) },
 		"reset":  func(a Actor) error { return store.ResetUserPassword(a.In(ctx), target.ID, "another-password") },
 	}
-	for what, attempt := range attempts {
-		if err := attempt(viewer); !errors.Is(err, control.ErrForbidden) {
-			t.Errorf("%s by a viewer: expected forbidden, got %v", what, err)
-		}
-		if err := attempt(Actor{User: control.User{ID: admin.User.ID}, SessionToken: "ses_unknown"}); !errors.Is(err, control.ErrUnauthorized) {
-			t.Errorf("%s with an unknown session: expected unauthorized, got %v", what, err)
-		}
-		if err := attempt(Actor{User: control.User{ID: person.ID}, SessionToken: admin.SessionToken}); !errors.Is(err, control.ErrUnauthorized) {
-			t.Errorf("%s with another user's session: expected unauthorized, got %v", what, err)
-		}
-	}
-	// An administrator whose session was revoked by a demotion stops at once.
+	unknown := Actor{User: admin.User, SessionToken: "ses_unknown"}
 	second := NewUser(t, store, admin, []control.Role{control.RoleAdmin}, AllApplications)
-	secondActor := SignIn(t, store, second.Email, InitialPassword)
+	demoted := SignIn(t, store, second.Email, InitialPassword)
 	roles := viewerRoles()
 	if _, err := store.UpdateUser(admin.In(ctx), second.ID, control.UserPatch{Roles: &roles}); err != nil {
 		t.Fatalf("demote: %v", err)
 	}
 	for what, attempt := range attempts {
-		if err := attempt(secondActor); !errors.Is(err, control.ErrUnauthorized) {
+		if err := attempt(unknown); !errors.Is(err, control.ErrUnauthorized) {
+			t.Errorf("%s with an unknown session: expected unauthorized, got %v", what, err)
+		}
+		if err := attempt(demoted); !errors.Is(err, control.ErrUnauthorized) {
 			t.Errorf("%s by a demoted administrator: expected unauthorized, got %v", what, err)
 		}
 	}
-	if found, _ := userByID(t, store, target.ID); found.Name != "Person" {
+	if found, ok := userByID(t, store, target.ID); !ok || found.Name != "Person" {
 		t.Fatalf("a refused request changed the user: %#v", found)
+	}
+	if _, _, err := store.Login(ctx, target.Email, InitialPassword); err != nil {
+		t.Fatalf("a refused reset changed the password: %v", err)
 	}
 }
 
@@ -432,7 +426,7 @@ func AdministratorsCannotRemoveEachOther(t *testing.T, store control.Store, admi
 		t.Fatalf("a delete by the demoted administrator must be refused, got %v", err)
 	}
 	if survivor, _ := userByID(t, store, other.ID); !control.IsActiveAdmin(survivor) {
-		t.Fatalf("the organization lost its administrator: %#v", survivor)
+		t.Fatalf("the installation lost its administrator: %#v", survivor)
 	}
 }
 
