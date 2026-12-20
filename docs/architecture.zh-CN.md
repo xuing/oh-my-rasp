@@ -71,7 +71,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
    - 由 `JsonEventLogger` 异步追加写入（NDJSON 格式）。
    - 每行字段及敏感请求头和参数的脱敏方式，见 [`java-agent/contracts/agent-daemon/events/`](../java-agent/contracts/agent-daemon/events/)（[`README.md`](../java-agent/contracts/agent-daemon/README.md#files)）中的示例文件；这些示例由 agent 测试生成，由 daemon 测试解析。回溯线写入的行比主线更精简：使用 `"event":"ohmyrasp-detection"` 和数字毫秒时间戳 `timestamp`（而不是 `kind` 和 ISO 字符串），并单独输出启动行。守护进程按 `kind` 分类，缺省时再按 `event` 及字段判断；只有检测事件会被记录、计数和上报，启动行只填充 `/api/stats` 的 `agent` 字段，其他类型计入忽略数。分类表见[契约夹具 README](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-reads-a-line)。
    - `telemetry` 行只喂给守护进程本地延迟分位数面板（`p50`/`p95`/`p99`/`max`/`avg`），绝不上报到控制平面。
-   - `tailer.rs` 在每次持久化 WAL 追加后，将 `(dev, ino, offset)` 游标原子持久化到 `<buffer.dir>/spool.cursor.json`，通过 inode 变化检测日志轮转（切换前排空旧文件描述符），并限制单次轮询读取量；首次启动无历史游标时默认从当前 EOF 开始读取，除非传入 `--from-start`。
+   - `tailer.rs` 为交出的每一行记录读取到该行之后的位置（`dev`、`ino`、`offset`、已读行数，以及该行末尾字节的起点与哈希）；持有该行的 WAL 记录就是它的接收凭据，`<buffer.dir>/spool.cursor.json` 只是最新位置的缓存。启动时按 outbox 自身恢复保留记录的同一规则，从所有状态目录中最新的凭据处继续，且仅当 spool 仍包含该位置之前的那一行时才从该处继续；通过 inode 变化检测日志轮转（切换前排空旧文件描述符），并限制单次轮询读取量；首次启动无历史游标时默认从当前 EOF 开始读取，除非传入 `--from-start`。
 2. **控制文件（`control.json`，默认 `/tmp/ohmyrasp-control.json`）**：
    - 由守护进程拥有并写入（`control.rs`），`AgentRuntime` 轮询读取，无需重启 JVM。
    - 文档是一个 JSON 对象，包含 `mode`、单算法开关（设为 `false` 禁用对应算法，缺省表示启用）、可选的热更新声明式规则数组 `custom_rules`（主线与回溯线均可评估）、可选的云端原始策略字符串 `policy`（守护进程撤回策略时省略该字段）、单调递增的 `revision` 与 `updated_at`。[`java-agent/contracts/agent-daemon/control/`](../java-agent/contracts/agent-daemon/control/)（[`README.md`](../java-agent/contracts/agent-daemon/README.md#files)）中的示例由守护进程的 `Controller` 生成并由 agent 生产轮询器解析；`control/rejected/` 存放 agent 必须忽略的非法文档。两条引擎通过共享的 [`ControlDocument`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/ControlDocument.java) 和 [`ControlSnapshot`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/ControlSnapshot.java) 读取 `mode`、`outside_request`、`algorithms`、`custom_rules` 和 `policy`，接受相同的模式拼写（含 `record`、`protect` 等别名，不区分大小写），并强制执行 [`control/limits.properties`](../java-agent/contracts/agent-daemon/control/limits.properties) 中的共享大小上限。遇到超限文档（如过大的云端策略或 `custom_rules`）时，守护进程拒绝写入，保留旧文档，记录实际大小与上限，并在 `/api/stats` 中上报 `control_status.write_refused`。启动时也会检查现有文件大小：若磁盘上存在被填充的超大文件而新文档未超限，则会替换之（`control_status.oversized_file_replaced`）；若新文档同样超限，则通过 `agents_apply_state` 为 `false` 标明 agent 当前未应用守护进程的内存状态。
@@ -79,7 +79,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 
 修改任一格式时，请按[契约夹具 README](../java-agent/contracts/agent-daemon/README.md) 重新生成示例文件并审查 diff，另一侧的测试会自动指出还需要同步修改的地方。
 
-当云端上行不可达或关闭时，`outbox.rs` 立即将检测结果持久化到权限 `0600` 的有界分段 WAL 文件（`<buffer.dir>/outbox/seg-*.ndjson`），附带原子确认检查点（`outbox.ack.json`）以及用于永久被拒载荷的有界 `deadletter.ndjson`，同时由独立的 HTTP 上报协程异步批量排空，不阻塞 spool 读取。即使守护进程不存在，agent 仍会继续保护 JVM 并将事件写入本地日志。
+当云端上行不可达或关闭时，`outbox.rs` 立即将检测结果持久化到权限 `0600` 的有界分段 WAL 文件（接收这些事件的部署的状态目录 `<buffer.dir>/deployments/<key>/`，或独立运行的守护进程的状态目录 `<buffer.dir>/standalone/` 下的 `outbox/seg-*.ndjson`），附带原子确认检查点（`outbox.ack.json`）以及用于永久被拒载荷的有界 `deadletter.ndjson`，同时由独立的 HTTP 上报协程异步批量排空，不阻塞 spool 读取。即使守护进程不存在，agent 仍会继续保护 JVM 并将事件写入本地日志。
 
 ## 存储边界
 
