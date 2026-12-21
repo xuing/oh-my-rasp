@@ -22,11 +22,11 @@
     "test:e2e:live": "playwright test -c playwright.live.config.ts"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.108.7",
+    "@tanstack/react-query": "^5.108.8",
     "@tanstack/react-router": "^1.171.0",
     "clsx": "^2.1.1",
-    "lucide-react": "^1.91.0",
-    "motion": "^15.0.2",
+    "lucide-react": "^1.94.0",
+    "motion": "^15.0.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.3"
@@ -41,7 +41,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@types/node": "^26.6.12",
@@ -55,6 +55,6 @@
     "tailwindcss": "^4.3.5",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.76.0",
-    "vite": "^8.4.3"
+    "vite": "^8.4.4"
   }
 }
