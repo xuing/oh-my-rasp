@@ -285,7 +285,10 @@ func judge(dialect Dialect, all []Migration, history []applied) (storePlan, []pr
 			Subject: fmt.Sprintf("the %s migration record", dialect), Problem: problem, Remedy: remedy,
 		}}
 	}
-	rebuild := "Recreate this database from empty, or restore a backup taken on release " + lastRelease + " and upgrade that."
+	rebuild := "Drop this database, create it empty and run ohmyrasp-migrate, or restore a backup taken on release " + lastRelease + " and upgrade that."
+	if dialect == ClickHouse {
+		rebuild = "Drop this database, create it empty, run ohmyrasp-migrate, and rebuild it from PostgreSQL (deploy/restore, docs/runbooks/backup-restore.md)."
+	}
 	var unverified, edited []string
 	for i, row := range history {
 		switch {

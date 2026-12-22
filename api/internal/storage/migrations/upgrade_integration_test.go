@@ -21,7 +21,7 @@ import (
 )
 
 // What the fixtures under testdata/v040 hold. Release v0.4.0's own API wrote
-// them (testdata/v040/record.sh): seeded is an installation after its first
+// them (testdata/v040/record.py): seeded is an installation after its first
 // start, rolledOut one whose operator then rolled a policy out to every agent,
 // and canary one whose operator then put the application's agents on a 25%
 // canary of the policy's next version.
@@ -32,7 +32,7 @@ const (
 
 	v040AdminEmail    = "admin@ohmyrasp.local"
 	v040AdminPassword = "change-me-v040"
-	v040Policy        = "pol_109fca53469ac3f8"
+	v040Policy        = "pol_14c91d01d735532d"
 )
 
 // v040 is an installation as release v0.4.0 left it: both stores at the
@@ -249,7 +249,7 @@ func TestAV040InstallationWithAFullRolloutKeepsWhatEveryAgentEnforces(t *testing
 	}
 	requireAtThisBuild(t, stores)
 	store := postgres.NewStore(stores.Postgres, time.Now)
-	for _, agent := range []string{"agt_4a2a95e6f2f0db62", "agt_8101cdc09104dedc"} {
+	for _, agent := range []string{"agt_8a7c1d0e89d166bd", "agt_4e9f77cb35147b69"} {
 		policy, err := store.GetAgentPolicy(ctx, agent)
 		if err != nil {
 			t.Fatalf("%s: %v", agent, err)
@@ -262,9 +262,9 @@ func TestAV040InstallationWithAFullRolloutKeepsWhatEveryAgentEnforces(t *testing
 }
 
 // A canary below 100% cannot be carried over: v0.4.0 places hosts in it by
-// String.hashCode of the agent id (two of the fixture's agents are inside the
-// 25%, in buckets 21 and 22, and one outside, in 61), and assignments place
-// them by another hash. The upgrade is refused before either store is
+// String.hashCode of the agent id (one of the fixture's agents is inside the
+// 25%, in bucket 7, and five are outside it), and assignments place them by
+// another hash. The upgrade is refused before either store is
 // written, and the report names the policy and what the operator does.
 func TestAV040InstallationInACanaryIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	stores := v040(t, canary)
@@ -327,7 +327,7 @@ func TestARefusalInOneStoreLeavesTheOtherUnwritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireRefused(t, stores, "the clickhouse migration record", all[released[ClickHouse]].Name, "Recreate this database")
+	requireRefused(t, stores, "the clickhouse migration record", all[released[ClickHouse]].Name, "rebuild it from PostgreSQL")
 }
 
 // An upgrade that stopped between the stores, or inside one, is finished by
@@ -382,7 +382,7 @@ func TestADatabaseWhoseMigrationsWereEditedSinceIsRefused(t *testing.T) {
 	if _, err := stores.Postgres.ExecContext(ctx, `UPDATE schema_migrations SET checksum = repeat('0', 64) WHERE version = 45`); err != nil {
 		t.Fatal(err)
 	}
-	requireRefused(t, stores, "the postgres migration record", "045_replace_policy_pointers_with_assignments.sql", "changed after this database applied them")
+	requireRefused(t, stores, "the postgres migration record", "045_replace_policy_pointers_with_assignments.sql", "changed after this database applied them", "Drop this database, create it empty")
 	var refused preflight.Refused
 	if err := Verify(ctx, stores); !errors.As(err, &refused) {
 		t.Fatalf("the API started on a database with an edited migration: %v", err)

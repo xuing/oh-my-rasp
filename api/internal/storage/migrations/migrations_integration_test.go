@@ -715,7 +715,7 @@ func TestTheAssignmentMigrationRefusesAPartialRolloutAndUndoesItself(t *testing.
 	}
 	var pointer sql.NullString
 	var assignments sql.NullString
-	if err := conn.QueryRowContext(ctx, `SELECT policy_id || '@' || policy_version, to_regclass('policy_assignments')::text FROM applications WHERE id = 'app_live'`).Scan(&pointer, &assignments); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT policy_id || '@' || policy_version, to_regclass(current_schema() || '.policy_assignments')::text FROM applications WHERE id = 'app_live'`).Scan(&pointer, &assignments); err != nil {
 		t.Fatalf("the pointer columns after a refused migration: %v", err)
 	}
 	if pointer.String != "pol_a@2" || assignments.Valid {
