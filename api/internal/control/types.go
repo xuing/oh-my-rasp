@@ -533,4 +533,17 @@ type RuleTestResult struct {
 	Action     string `json:"action"`
 	Algorithm  string `json:"algorithm"`
 	Confidence int    `json:"confidence"`
+	// Checks are what the rule asks of the event, in order; it matches when
+	// every one does.
+	Checks []RuleCheck `json:"checks"`
+}
+
+// RuleCheck is one thing a rule asks of an event. Path points at the member
+// of the rule that asks it, and Actual is what the event holds there, empty
+// when it holds nothing.
+type RuleCheck struct {
+	Path     string `json:"path"`
+	Expected string `json:"expected"`
+	Actual   string `json:"actual,omitempty"`
+	Matched  bool   `json:"matched"`
 }

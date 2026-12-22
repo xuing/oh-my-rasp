@@ -110,7 +110,7 @@ func ValidateRule(rule Rule, at string) []FieldError {
 	}
 	if len(rule.When) > declarative.MaxPredicates {
 		add("when", FieldTooLong, fmt.Sprintf("must hold at most %d predicates", declarative.MaxPredicates))
-	} else if _, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When); err != nil {
+	} else if conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.Algorithm, rule.When); err != nil {
 		var problem declarative.Problem
 		if errors.As(err, &problem) {
 			add(problem.Member, ruleProblemCodes[problem.Kind], problem.Reason)
@@ -231,35 +231,58 @@ func MintRuleIDs(policyID string, normalized []Rule) []Rule {
 	return minted
 }
 
+// TestRule asks the rule of the event and reports every check, those after a
+// failed one included. An event that does not say its hook or algorithm is
+// taken to be of the rule's.
 func TestRule(rule Rule, event SecurityEvent) RuleTestResult {
-	conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When)
+	result := RuleTestResult{Action: rule.Action, Algorithm: rule.Algorithm, Checks: []RuleCheck{}}
+	conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.Algorithm, rule.When)
 	if err != nil {
-		return RuleTestResult{Matched: false, Action: rule.Action, Algorithm: rule.Algorithm, Confidence: 0}
+		return result
 	}
-	matched := ruleMatchesEvent(rule, conditions, event)
-	confidence := ruleMatchConfidence(rule, conditions, event, matched)
-	return RuleTestResult{Matched: matched, Action: rule.Action, Algorithm: rule.Algorithm, Confidence: confidence}
-}
-
-func ruleMatchesEvent(rule Rule, conditions []declarative.Condition, event SecurityEvent) bool {
-	if rule.Hook != "" && event.Hook != "" && !strings.EqualFold(rule.Hook, event.Hook) {
-		return false
+	check := func(member string, expected string, actual string, matched bool) {
+		result.Checks = append(result.Checks, RuleCheck{Path: "/" + member, Expected: expected, Actual: cutText(actual, maxCheckedText), Matched: matched})
 	}
-	if rule.Algorithm != "" && event.Algorithm != "" {
-		ruleAlg := asciiLowerTrim(rule.Algorithm)
-		ruleHook := asciiLowerTrim(rule.Hook)
-		if ruleHook == "" || ruleAlg != ruleHook+"_match" {
-			if !algorithmsEqual(rule.Algorithm, event.Algorithm) {
-				return false
-			}
-		}
+	if rule.Hook != "" {
+		check("hook", rule.Hook, event.Hook, event.Hook == "" || strings.EqualFold(rule.Hook, event.Hook))
+	}
+	if rule.Algorithm != "" {
+		check("algorithm", rule.Algorithm, event.Algorithm, event.Algorithm == "" || algorithmsEqual(rule.Algorithm, event.Algorithm))
 	}
 	for _, condition := range conditions {
-		if !conditionMatches(condition, event) {
-			return false
-		}
+		check(condition.Member, conditionText(condition), conditionActual(condition, event), conditionMatches(condition, event))
 	}
-	return true
+	result.Matched = !slices.ContainsFunc(result.Checks, func(c RuleCheck) bool { return !c.Matched })
+	result.Confidence = ruleMatchConfidence(rule, conditions, event, result.Matched)
+	return result
+}
+
+// maxCheckedText is how many characters of an event's value a check shows.
+const maxCheckedText = 500
+
+func cutText(text string, characters int) string {
+	seen := 0
+	for i := range text {
+		if seen == characters {
+			return text[:i]
+		}
+		seen++
+	}
+	return text
+}
+
+// conditionActual is what conditionMatches holds the condition to, as text;
+// empty for "any", which reads the whole event.
+func conditionActual(c declarative.Condition, event SecurityEvent) string {
+	switch {
+	case c.Field == "any":
+		return ""
+	case declarative.IsField(c.Field):
+		return strings.Join(declarative.AttributeValues(c.Field, c.Operator, event.Message, event.Attributes), ", ")
+	case c.Field == "algorithm" || c.Field == "event.algorithm":
+		return event.Algorithm
+	}
+	return strings.Join(ruleEventValues(event, c.Field), ", ")
 }
 
 func conditionMatches(c declarative.Condition, event SecurityEvent) bool {

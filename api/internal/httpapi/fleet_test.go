@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -338,7 +339,11 @@ func TestRuleTestNamesExactlyOneEvent(t *testing.T) {
 	token := client.login(t)
 	event := map[string]any{"type": "attack", "hook": "command", "message": "exec /bin/sh"}
 	matched := requireStatus(t, "hand-written event", client.raw(t, http.MethodPost, "/api/v1/policies/test", token, nil, map[string]any{"rule": logRuleBody, "event": event}), http.StatusOK)
-	if matched["matched"] != true {
+	wantChecks := []any{
+		map[string]any{"path": "/hook", "expected": "command", "actual": "command", "matched": true},
+		map[string]any{"path": "/expression", "expected": `message contains "exec"`, "actual": "exec /bin/sh", "matched": true},
+	}
+	if matched["matched"] != true || !reflect.DeepEqual(matched["checks"], wantChecks) {
 		t.Fatalf("rule test: %#v", matched)
 	}
 	both := requireStatus(t, "both", client.raw(t, http.MethodPost, "/api/v1/policies/test", token, nil, map[string]any{"rule": logRuleBody, "event": event, "event_id": "evt_x"}), http.StatusBadRequest)

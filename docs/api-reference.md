@@ -113,7 +113,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `GET` | `/api/v1/policies/{policyID}/versions/{version}` | Bearer | Get one version with its rules |
 | `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules at `based_on_latest`, or return the existing one that holds them (`200`) |
 | `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rules (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates). A built-in rule that names an algorithm needs no `expression`; one whose expression excludes the rule's own hook or algorithm can never match and is refused at `/expression` |
-| `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event |
+| `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event. `checks` lists everything the rule asks of the event, in order, with what the event holds and whether it matched |
 | `GET` | `/api/v1/policy-assignments` | Bearer | List the current assignments and the installation's assignment revision |
 | `GET` | `/api/v1/policy-coverage` | Bearer | What runs in each environment (`application_id` filter): the assignment in force, the number of agents on each version, and how many only report (`503` while stored assignments are inconsistent) |
 | `GET` | `/api/v1/policy-assignments/history` | Bearer | Page one scope's assignment history |

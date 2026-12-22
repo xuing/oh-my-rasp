@@ -14,6 +14,9 @@ type Predicate struct {
 }
 
 type Condition struct {
+	// Member is where the rule holds the condition, relative to the rule:
+	// "expression", or "when/2".
+	Member   string
 	Field    string
 	Operator string
 	Value    string
@@ -51,8 +54,10 @@ func (p Problem) Error() string { return strings.ReplaceAll(p.Member, "/", ".") 
 // MaxPredicates is how many conditions a declarative rule may combine.
 const MaxPredicates = 16
 
-// CompileRule compiles a rule's expression and predicates. A failure is a Problem.
-func CompileRule(expression, kind, action string, when []Predicate) ([]Condition, error) {
+// CompileRule compiles a rule's expression, then its predicates, into the
+// conditions it adds to its hook and algorithm. Only a built-in rule that
+// names an algorithm may add none. A failure is a Problem.
+func CompileRule(expression, kind, action, algorithm string, when []Predicate) ([]Condition, error) {
 	trimmed := strings.TrimSpace(expression)
 	if trimmed == "" && len(when) == 0 && (kind == "declarative" || strings.TrimSpace(algorithm) == "") {
 		return nil, Problem{Member: "expression", Kind: Missing, Reason: "is required"}
@@ -77,7 +82,7 @@ func CompileRule(expression, kind, action string, when []Predicate) ([]Condition
 	if isCustom && len(parts)+len(when) > MaxPredicates {
 		return nil, Problem{Member: "when", Kind: TooLong, Reason: fmt.Sprintf("combines more than %d conditions with the expression", MaxPredicates)}
 	}
-	conditions := make([]Condition, 0, len(parts))
+	predicates := make([]Condition, 0, len(when))
 	for j, predicate := range when {
 		if err := ValidatePredicate(predicate.Field, predicate.Op, predicate.Value); err != nil {
 			var problem Problem
@@ -87,7 +92,7 @@ func CompileRule(expression, kind, action string, when []Predicate) ([]Condition
 			}
 			return nil, err
 		}
-		conditions = append(conditions, Condition{Field: predicate.Field, Operator: predicate.Op, Value: predicate.Value})
+		predicates = append(predicates, Condition{Member: fmt.Sprintf("when/%d", j), Field: predicate.Field, Operator: predicate.Op, Value: predicate.Value})
 	}
 	conditions := make([]Condition, 0, len(parts)+len(when))
 	for _, part := range parts {
@@ -98,9 +103,10 @@ func CompileRule(expression, kind, action string, when []Predicate) ([]Condition
 		if isCustom && !IsField(condition.Field) {
 			return nil, Problem{Member: "expression", Kind: Unsupported, Reason: fmt.Sprintf("uses %q, which is not a declarative field", condition.Field)}
 		}
+		condition.Member = "expression"
 		conditions = append(conditions, condition)
 	}
-	return conditions, nil
+	return append(conditions, predicates...), nil
 }
 
 // Split only between predicates. Operators inside a quoted sample are literal text.
