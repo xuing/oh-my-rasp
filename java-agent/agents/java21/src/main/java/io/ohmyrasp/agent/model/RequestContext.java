@@ -55,7 +55,7 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
       Map<String, String> headers,
       String body) {
     this(method == null ? "" : method, "", false, uri == null ? "" : uri, query == null ? "" : query,
-        immutableCopy(parameters), Map.copyOf(headers == null ? Map.of() : headers), boundedBody(body));
+        immutableCopy(parameters), inOrder(headers), boundedBody(body));
   }
 
   /** Sets every field; nothing is null and the maps are immutable. */
@@ -106,7 +106,7 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
   public RequestContext rewritten(
       String query, Map<String, List<String>> parameters, Map<String, String> headers, String body) {
     return copy(uri, query == null ? "" : query, immutableCopy(parameters),
-        Map.copyOf(headers == null ? Map.of() : headers), boundedBody(body));
+        inOrder(headers), boundedBody(body));
   }
 
   public static RequestContext empty() {
@@ -320,6 +320,11 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
 
   public boolean hasParameterIn(String value) {
     return InputCorrelation.matchesAny(value, inputParameters(), body());
+  }
+
+  /** The headers in the order the request has them: the decision model reads the first of them. */
+  private static Map<String, String> inOrder(Map<String, String> headers) {
+    return headers == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(headers));
   }
 
   private static Map<String, List<String>> immutableCopy(Map<String, List<String>> source) {

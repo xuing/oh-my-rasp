@@ -98,6 +98,7 @@ public final class SemanticDecisionEngine {
         sinkPayload,
         request,
         null,
+        null,
         ownIoGuard,
         true,
         null,
@@ -114,6 +115,7 @@ public final class SemanticDecisionEngine {
       String operation,
       String sinkPayload,
       SemanticContext.RequestInfo request,
+      String remoteAddr,
       SemanticBrokerClient.OwnIoGuard ownIoGuard,
       boolean canBlock,
       SemanticRequestTrace trace,
@@ -126,6 +128,7 @@ public final class SemanticDecisionEngine {
         PHASE_SUSPICIOUS_MISS,
         sinkPayload,
         request,
+        remoteAddr,
         null,
         ownIoGuard,
         canBlock,
@@ -150,6 +153,7 @@ public final class SemanticDecisionEngine {
         PHASE_ADJUDICATE_FINDING,
         sinkPayload,
         request,
+        null,
         deterministicFinding,
         ownIoGuard,
         true,
@@ -164,6 +168,7 @@ public final class SemanticDecisionEngine {
       String operation,
       String sinkPayload,
       SemanticContext.RequestInfo request,
+      String remoteAddr,
       SemanticContext.FindingInfo deterministicFinding,
       SemanticBrokerClient.OwnIoGuard ownIoGuard,
       boolean canBlock,
@@ -177,6 +182,7 @@ public final class SemanticDecisionEngine {
         PHASE_ADJUDICATE_FINDING,
         sinkPayload,
         request,
+        remoteAddr,
         deterministicFinding,
         ownIoGuard,
         canBlock,
@@ -203,6 +209,7 @@ public final class SemanticDecisionEngine {
         phase,
         sinkPayload,
         request,
+        null,
         deterministicFinding,
         ownIoGuard,
         true,
@@ -213,7 +220,8 @@ public final class SemanticDecisionEngine {
   /**
    * Full evaluation pipeline supporting per-request breadcrumbs, per-request sink-reserved call
    * budget + observation dedup, and non-blocking {@code POST /api/decision/observe} routing when
-   * the caller has established that the hook cannot block ({@code !canBlock}).
+   * the caller has established that the hook cannot block ({@code !canBlock}). Only an observation carries
+   * {@code remoteAddr}, the peer of the request, for the event the daemon writes.
    */
   public static Outcome evaluate(
       SemanticBrokerClient client,
@@ -223,6 +231,7 @@ public final class SemanticDecisionEngine {
       String phase,
       String sinkPayload,
       SemanticContext.RequestInfo request,
+      String remoteAddr,
       SemanticContext.FindingInfo deterministicFinding,
       SemanticBrokerClient.OwnIoGuard ownIoGuard,
       boolean canBlock,
@@ -337,7 +346,8 @@ public final class SemanticDecisionEngine {
                 chain,
                 obsId,
                 observedAt,
-                reqSeq);
+                reqSeq,
+                remoteAddr);
         int obsStatus = client.observeGuarded(config, json, obsId, deadlineNanos);
         long elapsed = Math.max(0L, System.nanoTime() - started);
         RuleTimer.record(SemanticConfig.ruleIdForHook(hookIndex), false, elapsed);
@@ -373,7 +383,8 @@ public final class SemanticDecisionEngine {
               chain,
               null,
               null,
-              0);
+              0,
+              null);
 
       SemanticBrokerClient.BrokerResponse resp =
           client.evaluateGuarded(config, json, deadlineNanos);

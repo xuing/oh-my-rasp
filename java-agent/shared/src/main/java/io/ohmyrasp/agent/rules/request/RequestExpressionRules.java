@@ -168,14 +168,14 @@ public final class RequestExpressionRules {
           abbreviate(
               "uri="
                   + request.uri()
-                  + " header="
+                  + " source=header parameter="
                   + header
                   + " engine="
                   + engine
                   + " expressionLength="
                   + (value == null ? 0 : value.length()),
               1200),
-            "header", header, "engine", engine, "expressionLength", String.valueOf(value.length()));
+            "source", "header", "parameter", header, "engine", engine, "expressionLength", String.valueOf(value.length()));
     }
     return null;
   }
@@ -202,14 +202,14 @@ public final class RequestExpressionRules {
               abbreviate(
                   "uri="
                       + request.uri()
-                      + " source=parameter name="
+                      + " source=parameter parameter="
                       + entry.getKey()
                       + " protocol="
                       + protocol
                       + " valueLength="
                       + (value == null ? 0 : value.length()),
                   1200),
-            "source", "parameter", "name", entry.getKey(), "protocol", protocol, "valueLength", String.valueOf(value.length()));
+            "source", "parameter", "parameter", entry.getKey(), "protocol", protocol, "valueLength", String.valueOf(value.length()));
         }
       }
     }
@@ -225,14 +225,14 @@ public final class RequestExpressionRules {
             abbreviate(
                 "uri="
                     + request.uri()
-                    + " source=header name="
+                    + " source=header parameter="
                     + entry.getKey()
                     + " protocol="
                     + protocol
                     + " valueLength="
                     + (value == null ? 0 : value.length()),
                 1200),
-            "source", "header", "name", entry.getKey(), "protocol", protocol, "valueLength", String.valueOf(value.length()));
+            "source", "header", "parameter", entry.getKey(), "protocol", protocol, "valueLength", String.valueOf(value.length()));
       }
     }
     return null;
@@ -355,14 +355,14 @@ public final class RequestExpressionRules {
             abbreviate(
                 "uri="
                     + request.uri()
-                    + " field=path engine="
+                    + " parameter=path engine="
                     + engine
                     + " expressionLength="
                     + field.value.length()
                     + " bodyLength="
                     + body.length(),
                 1200),
-            "field", "path", "engine", engine, "expressionLength", String.valueOf(field.value.length()), "bodyLength", String.valueOf(body.length()));
+            "parameter", "path", "engine", engine, "expressionLength", String.valueOf(field.value.length()), "bodyLength", String.valueOf(body.length()));
       }
     }
     return null;

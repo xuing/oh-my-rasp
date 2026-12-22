@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.backport;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.appendEvent;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.decide;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.line;
+import static io.ohmyrasp.agent.backport.BackportEventWriter.remoteAddr;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.CURRENT_REQUEST;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.DISPATCH;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.requestHeader;
@@ -233,6 +234,7 @@ final class BackportSemanticHooks {
             operation,
             payload,
             reqInfo,
+            remoteAddr(),
             OWN_IO_GUARD,
             canBlock,
             trace,
@@ -397,6 +399,7 @@ final class BackportSemanticHooks {
             finding.algorithm,
             redactedDetail,
             reqInfo,
+            remoteAddr(),
             info,
             OWN_IO_GUARD,
             canBlock,
@@ -458,6 +461,7 @@ final class BackportSemanticHooks {
             operation,
             sinkPayload,
             reqInfo,
+            remoteAddr(),
             OWN_IO_GUARD,
             canBlock,
             trace,
@@ -544,7 +548,17 @@ final class BackportSemanticHooks {
         }
       }
     }
-    return new SemanticContext.RequestInfo(method, uri, query, contentType, null, params);
+    return new SemanticContext.RequestInfo(
+        method, uri, query, contentType, headersOf(servletRequest, snap), params);
+  }
+
+  /** The request's headers, read once: a request can bring many calls the model may be asked about. */
+  private static Map<String, String> headersOf(Object servletRequest, RequestSnapshot snap) {
+    if (servletRequest == null) return null;
+    if (snap != null && snap.headers != null) return snap.headers;
+    Map<String, String> headers = BackportRequestClassifier.readRequestHeaders(servletRequest);
+    if (snap != null) snap.headers = headers;
+    return headers;
   }
 
   private static boolean evaluateDeclarative(

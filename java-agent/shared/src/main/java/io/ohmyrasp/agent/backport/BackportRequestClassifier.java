@@ -6,6 +6,7 @@ import io.ohmyrasp.agent.rules.request.HttpRequestInput;
 import io.ohmyrasp.agent.rules.request.RequestRuleMatch;
 import io.ohmyrasp.agent.rules.request.SharedRequestEvaluator;
 import io.ohmyrasp.agent.serialization.StreamTypeNames;
+import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.http.PercentEncodedText;
 import java.lang.reflect.Array;
 import java.nio.charset.StandardCharsets;
@@ -169,8 +170,8 @@ final class BackportRequestClassifier {
   }
 
   static Finding toFinding(RequestRuleMatch match) {
-    return new Finding(
-        rule(match.family), match.confidence, match.message, match.detailKey, match.detailValue);
+    return new Finding(rule(match.family), match.confidence, match.message, match.detailKey, match.detailValue)
+        .on(match.evidence.get(BodyEvidence.PARAMETER));
   }
 
   static HttpRequestInput buildHttpRequestInput(
@@ -305,7 +306,7 @@ final class BackportRequestClassifier {
                     + " valueLength="
                     + String.valueOf(value == null ? 0 : value.length())
                     + " value=[redacted]",
-                1200));
+                1200)).on(name);
       }
     }
     return null;
@@ -480,7 +481,7 @@ final class BackportRequestClassifier {
                 + " commandLength="
                 + String.valueOf(length)
                 + " value=[redacted]",
-            1200));
+            1200)).on(parameter);
   }
 
   static boolean isDebugProcessLaunchContext(Object request, String uri) {
@@ -534,7 +535,7 @@ final class BackportRequestClassifier {
                     + " valueLength="
                     + String.valueOf(value == null ? 0 : value.length())
                     + " value=[redacted]",
-                1200));
+                1200)).on(name);
       }
     }
     return null;
@@ -620,7 +621,7 @@ final class BackportRequestClassifier {
                       + targetType
                       + " valueLength="
                       + String.valueOf(value == null ? 0 : value.length()),
-                  1200));
+                  1200)).on(name);
         }
       }
     }
@@ -713,7 +714,7 @@ final class BackportRequestClassifier {
               90,
               "Request parameter attempts internal forwarding to a " + line().displayName + " sensitive control path",
               "forward",
-              abbreviate("uri=" + uri + " parameter=" + name + " target=" + target, 1200));
+              abbreviate("uri=" + uri + " parameter=" + name + " target=" + target, 1200)).on(name);
         }
       }
     }

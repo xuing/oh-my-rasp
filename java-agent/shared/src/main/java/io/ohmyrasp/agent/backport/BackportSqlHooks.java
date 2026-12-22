@@ -9,6 +9,7 @@ import io.ohmyrasp.agent.sql.MysqlDeserializationUrl;
 import java.net.URL;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 import io.ohmyrasp.agent.backport.BackportHooks.Finding;
 import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
@@ -281,6 +282,8 @@ final class BackportSqlHooks {
     if (reason.length() == 0) {
       return null;
     }
+    // The hooked method's name for its argument, often the name the request has it under.
+    Map<?, ?> fields = requestFields();
     return new Finding(
         rule("sql_identifier_injection"),
         90,
@@ -295,7 +298,7 @@ final class BackportSqlHooks {
                 + reason
                 + " valueLength="
                 + String.valueOf(trimmed.length()),
-            1200));
+            1200)).on(fields != null && parameter != null && fields.containsKey(parameter) ? parameter : null);
   }
 
   static String sqlIdentifierControlReason(String value) {

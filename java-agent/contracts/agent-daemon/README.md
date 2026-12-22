@@ -60,7 +60,7 @@ A test first checks that what the writer produced ends with exactly one newline 
 | Primary `timestamp` | An ISO-8601 instant string, replaced by `2026-01-01T00:00:00Z`. The test fails if the field is not one. |
 | Backport `timestamp` | Epoch milliseconds, replaced by `1767225600000`. The test fails first unless the value is 13 digits and falls between 2020-01-01 and 2100-01-01, so a switch to epoch seconds fails. A start line has none. |
 | `latency_us` | Replaced by `1234`. |
-| `headers`, `details` (primary) | The agent emits the members in hash order, so the test sorts them by key before comparing. The files hold them sorted. |
+| `headers`, `details` (primary) | The agent emits `details` in hash order and `headers` in the order of the request, so the test sorts both by key before comparing. The files hold them sorted. |
 | Start line `java_version`, `java_vendor` | Replaced by `1.8.0_402` and `Example Vendor`. |
 | Hook-miss `code_source_path` | The test's JAR is in a temporary directory: the directory is replaced by `/opt/app/lib/`, the file name kept. |
 | Backport line token | In rule ids (`javaN_...`), in message text (`Java N`) and in a transformer's name (`JavaNJdbcTransformer`), the line's own token (`java8`, `java11`, `java17` and its number) is replaced by `javaN` / `Java N`, so one file serves the three lines. The three lines write identical lines apart from that token for every file except the start line, whose hooks the lines list in different orders: `agent-start-<line>.json` is one file per line and keeps its token. |

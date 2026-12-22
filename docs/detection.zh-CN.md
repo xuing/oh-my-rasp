@@ -199,7 +199,7 @@ Hook 家族、检测能力、算法签名、验收场景数量与按 JDK 分布�
 
 **决策时机。** Sink 规则对体值应用与请求参数相同的谓词；请求规则在体读取完成以及存在未决策新字节进入下一个 hook 前重新运行（完成前最多决策 16 个中间状态，全请求跨分发评估上限为 `RequestBody.MAX_EVALUATIONS`）。体上触发阻断后，该流的后续读取均会继续抛出同一阻断异常。
 
-**事件携带内容。** 含请求体请求的检测事件按统一白名单构建（[BodyEvidence](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/BodyEvidence.java)），固定消息为 `Rule <id> matched a request that has a body; its operands are withheld`，仅保留规则常量明细、`input_field`（截断至 64 字符）、脱敏后的匹配字段值 `input_value`（先去除 URL 凭据再截断至 256 字符；当字段名包含凭据词如 `password`、`user[token]`、`api-key` 时，其值直接置为 `[redacted]`）以及 `operand` 类型与长度，绝不附带完整请求体原文或参数表。
+**事件携带内容。** 含请求体请求的检测事件按统一白名单构建（[BodyEvidence](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/BodyEvidence.java)），固定消息为 `Rule <id> matched a request that has a body; its operands are withheld`，仅保留规则常量明细、`input_field`（截断至 64 字符；请求规则在 `parameter` 中指明的字段，可以是参数、请求头或请求体成员）、脱敏后的匹配字段值 `input_value`（仅当操作数包含该值时才有，多数请求规则的明细不含该值，因此只给出字段名；先去除 URL 凭据再截断至 256 字符；当字段名包含凭据词如 `password`、`user[token]`、`api-key` 时，其值直接置为 `[redacted]`）以及 `operand` 类型与长度，绝不附带完整请求体原文或参数表。
 
 **阻断对响应的影响。** 阻断以线路阻断异常的形式从决策 hook 抛给应用（主线先尝试设置重定向到阻断页，回溯线直接抛异常），客户端实际收到的状态由容器决定（`request-body.sh` 在单工作线程服务器上实测结果）：
 

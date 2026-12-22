@@ -20,8 +20,9 @@ import java.util.Set;
  * <li>the detail values of {@link #RULE_CONSTANTS}, which are a rule's own vocabulary;</li>
  * <li>for a finding that names the input it decided on (a request rule's {@code parameter}) or whose operand
  *     contains an input value (a sink rule that correlates request input), the name of that one input field cut
- *     to {@link #MAX_NAME_CHARS} characters ({@link #INPUT_FIELD}) and its value cut to {@link #MAX_VALUE_CHARS}
- *     ({@link #INPUT_VALUE}): the attacker's payload, which the attacker supplied. Two things in them are not
+ *     to {@link #MAX_NAME_CHARS} characters ({@link #INPUT_FIELD}) and, when an operand contains it, its value cut
+ *     to {@link #MAX_VALUE_CHARS} ({@link #INPUT_VALUE}): the attacker's payload, which the attacker supplied. A
+ *     rule whose details withhold the value has it withheld here. Two things in them are not
  *     shown: the value of a field whose name holds a credential's name ({@code password}, {@code user[token]}:
  *     {@link Redaction#namesCredential}), which is the marker alone, and the credentials of a URL in the name or
  *     the value ({@link Redaction#redactedUrls}), removed before the cut;</li>
@@ -36,7 +37,7 @@ public final class BodyEvidence {
   public static final String INPUT_FIELD = "input_field";
   public static final String INPUT_VALUE = "input_value";
   public static final String OPERAND = "operand";
-  /** The detail a request rule names the input it decided on with. */
+  /** The detail a request rule names the one input it decided on with: a parameter, a header, a member of the body. */
   public static final String PARAMETER = "parameter";
 
   /** Detail keys whose values are a rule's own constants, never request text: shown as they are. */
@@ -55,7 +56,7 @@ public final class BodyEvidence {
    * The one input field a finding matched, as {name, value} cut, or null. {@code fields} are the request's
    * inputs (name to values: a String, a String[] or a collection of them); {@code parameter} the field a request
    * rule named, or null; {@code operands} the finding's other detail values. A named field is that field, with
-   * the first of its values an operand contains (else its first value). Otherwise the field whose value of two
+   * the first of its values an operand contains (else no value). Otherwise the field whose value of two
    * or more characters an operand contains, ignoring case, the longest such value first; else the first field
    * whose name of eight or more characters, with a character other than a letter, digit, '_' or '-', an operand
    * contains (the request input matching of the primary's {@code hasParameterIn}). Null when none.
@@ -63,21 +64,13 @@ public final class BodyEvidence {
   public static String[] matched(Map<?, ?> fields, String parameter, Collection<String> operands) {
     String[] lowered = lowered(operands);
     if (parameter != null) {
-      List<String> values = fields == null ? null : values(fields.get(parameter));
       String chosen = null;
-      if (values != null) {
-        for (String value : values) {
-          if (value != null && value.length() >= 2 && within(value, lowered)) {
+      if (fields != null) {
+        for (String value : values(fields.get(parameter))) {
+          // The marker is a value the rule withheld in the request it reports on.
+          if (value != null && value.length() >= 2 && !Redaction.MARKER.equals(value) && within(value, lowered)) {
             chosen = value;
             break;
-          }
-        }
-        if (chosen == null) {
-          for (String value : values) {
-            if (value != null && !value.isEmpty()) {
-              chosen = value;
-              break;
-            }
           }
         }
       }

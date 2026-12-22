@@ -75,8 +75,8 @@ pub struct DecisionEvaluateRequest {
 }
 
 /// Async non-blocking observation request sent to `POST /api/decision/observe` when the hook cannot
-/// block (monitor mode or advisory-only scope). Correlation metadata (`observation_id`,
-/// `observed_at`, `request_seq`) stays outside the scoring cache key.
+/// block (monitor mode or advisory-only scope). What stands beside `eval` is for the event the daemon
+/// writes: it stays on the host, outside the scoring cache key and what the model is told.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DecisionObserveRequest {
     #[serde(flatten)]
@@ -87,6 +87,9 @@ pub struct DecisionObserveRequest {
     pub observed_at: String,
     #[serde(default)]
     pub request_seq: u32,
+    /// The peer of the request; empty outside one, or from an agent that does not send it.
+    #[serde(default)]
+    pub remote_addr: String,
 }
 
 /// Encrypted acknowledgement returned by `POST /api/decision/observe`.

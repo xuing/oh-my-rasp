@@ -1130,7 +1130,10 @@ async fn concurrency_limit_returns_overloaded_and_generation_change_returns_conf
 async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale_or_full() {
     let seen_chain_len = Arc::new(AtomicU64::new(0));
     let seen_chain_clone = seen_chain_len.clone();
+    let told = Arc::new(std::sync::Mutex::new(String::new()));
+    let told_upstream = told.clone();
     let (addr, server) = spawn_mock_upstream(move |body, _auth| {
+        *told_upstream.lock().unwrap() = body.to_string();
         let len = body["state"]["request_chain"]
             .as_array()
             .map(|a| a.len() as u64)
@@ -1251,6 +1254,7 @@ async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale
         observation_id: "obs_1234567890abcdef".into(),
         observed_at: "2026-12-01T00:00:00Z".into(),
         request_seq: 3,
+        remote_addr: "203.0.113.7".into(),
     };
     let plain_bytes = serde_json::to_vec(&obs_req).unwrap();
     let (enc_req_key, enc_res_key, mac_key) =
@@ -1322,6 +1326,14 @@ async fn async_observe_returns_202_persists_wal_and_store_as_log_and_drops_stale
         observe_client_event_id("host-a", "obs_1234567890abcdef")
     );
     assert_eq!(wal_items[0].record.raw["action"], "log");
+    // The event names who sent the request, as every event inside one does. The model is not told.
+    assert_eq!(
+        wal_items[0].record.raw["request"]["remote_addr"],
+        "203.0.113.7"
+    );
+    let told = told.lock().unwrap().clone();
+    assert!(told.contains("OR 1=1"), "{told}");
+    assert!(!told.contains("203.0.113.7"), "{told}");
     // Recorded under the policy installed at the time, whatever is installed when it ships.
     assert_eq!(
         wal_items[0].record.policy,
@@ -1461,6 +1473,7 @@ async fn an_observation_is_recorded_under_the_policy_installed_when_it_was_admit
         observation_id: "obs_admitted_under_a".into(),
         observed_at: "2026-12-01T00:00:00Z".into(),
         request_seq: 1,
+        remote_addr: String::new(),
     });
     assert_eq!(status, StatusCode::ACCEPTED);
 
