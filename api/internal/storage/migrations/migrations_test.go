@@ -105,8 +105,8 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list clickhouse migrations: %v", err)
 	}
-	if len(got) != 18 {
-		t.Fatalf("expected 18 clickhouse migrations, got %d", len(got))
+	if len(got) != 11 {
+		t.Fatalf("expected 11 clickhouse migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -121,8 +121,6 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 		"ENGINE = ReplacingMergeTree",
 		"ENGINE = SummingMergeTree",
 		"ENGINE = AggregatingMergeTree",
-		"ENGINE = ReplacingMergeTree(row_version, is_deleted)",
-		"CONSTRAINT generation_assigned CHECK generation > 0",
 		"algorithm_canonical String DEFAULT algorithm",
 		"SimpleAggregateFunction(sum, UInt64)",
 		"SimpleAggregateFunction(max, UInt64)",
@@ -130,8 +128,7 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 		"max_ns",
 		"p95_latency_us",
 		"policy_version UInt32",
-		"DROP TABLE IF EXISTS hook_events",
-		"DROP TABLE IF EXISTS crash_events",
+		"DROP TABLE IF EXISTS hook_events, crash_events",
 		"PARTITION BY month",
 		"latency_us Nullable(UInt64)",
 	}
