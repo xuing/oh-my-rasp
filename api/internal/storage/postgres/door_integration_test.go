@@ -1,11 +1,13 @@
 package postgres
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -167,6 +169,77 @@ func TestAnUpgradeAndAWriterExcludeEachOther(t *testing.T) {
 	requireAnswer(t, "a heartbeat during an upgrade", f.on(&impatient).heartbeat("degraded"), http.StatusServiceUnavailable, "")
 	finish()
 	requireAnswer(t, "the retry", f.on(&impatient).createEnvironment(session(f.admin), "retried"), http.StatusCreated, "")
+}
+
+// slowAnalytics is analytics storage that records telemetry once it is let,
+// as a ClickHouse that is slow or down.
+type slowAnalytics struct {
+	captureAnalytics
+	arrived chan []control.RuleOverheadSample
+	proceed chan struct{}
+}
+
+func (a *slowAnalytics) RecordRuleOverheads(_ context.Context, samples []control.RuleOverheadSample) error {
+	a.arrived <- samples
+	<-a.proceed
+	return nil
+}
+
+func (f edgeFixture) telemetry(secret string) *httptest.ResponseRecorder {
+	return f.serve(http.MethodPost, "/api/v1/telemetry/rule-overhead", f.agentHeaders(secret), `{"application_id":"`+f.app.ID+`","environment_id":"`+f.environmentID+`",
+		"agent_id":"`+f.agentID+`","samples":[{"rule_id":"sql_regex","hook":"sql","executions":100,"total_ns":5000000}]}`)
+}
+
+// Telemetry goes to ClickHouse alone, and is admitted like an agent's every
+// other write: none begins during an upgrade or after its secret was rotated.
+// The write itself holds no lock, so ClickHouse, however slow, delays no
+// console change.
+func TestTelemetryIsAdmittedAsAnAgentWriteAndHoldsNoLock(t *testing.T) {
+	store, _ := openScratchStore(t)
+	analytics := &slowAnalytics{arrived: make(chan []control.RuleOverheadSample, 1), proceed: make(chan struct{})}
+	store.WithEventAnalytics(analytics)
+	answer := sync.OnceFunc(func() { close(analytics.proceed) })
+	defer answer()
+	f := newEdgeFixture(t, store)
+	impatient := *store
+	impatient.lockWait = 50 * time.Millisecond
+	written := func() int {
+		return count(t, store, `SELECT (SELECT count(*) FROM event_ingest_outbox) + (SELECT count(*) FROM audit_logs)`)
+	}
+
+	before := written()
+	sent := served(func() *httptest.ResponseRecorder { return f.telemetry(f.app.Secret) })
+	select {
+	case samples := <-analytics.arrived:
+		if len(samples) != 1 || samples[0].ApplicationID != f.app.ID || samples[0].Executions != 100 || samples[0].TotalNS != 5_000_000 {
+			t.Fatalf("analytics received %+v", samples)
+		}
+	case rec := <-sent:
+		t.Fatalf("telemetry was answered %d %s before analytics had it", rec.Code, rec.Body.String())
+	}
+	if got := written(); got != before {
+		t.Fatalf("telemetry wrote %d rows to the event and audit records", got-before)
+	}
+	requireAnswer(t, "a console change beside a slow telemetry write", f.on(&impatient).createEnvironment(session(f.admin), "beside"), http.StatusCreated, "")
+	answer()
+	requireAnswer(t, "the telemetry", requireFinished(t, "the telemetry", sent), http.StatusAccepted, "")
+
+	upgrade := holdInstallation(t, store)
+	requireAnswer(t, "telemetry during an upgrade", f.on(&impatient).telemetry(f.app.Secret), http.StatusServiceUnavailable, "")
+	upgrade.release(t)
+
+	w := newWorker(t, store)
+	rotation := holdInstallation(t, store)
+	rotation.exec(t, `UPDATE applications SET secret_version = secret_version + 1 WHERE id = $1`, f.app.ID)
+	late := served(func() *httptest.ResponseRecorder { return f.on(w.Store).telemetry(f.app.Secret) })
+	requireBlocked(t, store, "telemetry admitted before a rotation", rotation, w, late)
+	rotation.release(t)
+	requireAnswer(t, "telemetry admitted before a rotation", requireFinished(t, "the telemetry", late), http.StatusUnauthorized, "")
+	select {
+	case samples := <-analytics.arrived:
+		t.Fatalf("refused telemetry reached analytics: %+v", samples)
+	default:
+	}
 }
 
 // A write that cannot get its turn within the lock wait answers

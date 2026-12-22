@@ -28,7 +28,9 @@ import (
 // row, an event, a delivery) they write with one statement that is idempotent
 // and takes its rows in key order. The migrator holds the same lock
 // exclusively for a whole upgrade, so no write of any mode runs beside a
-// migration: it waits its lock wait and answers "unavailable".
+// migration: it waits its lock wait and answers "unavailable". A request that
+// writes ClickHouse is admitted here too, and writes it after the transaction,
+// so the lock never waits for ClickHouse.
 
 // mode is how a transaction begins and what it confirms before the caller's
 // statements run.
