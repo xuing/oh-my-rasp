@@ -13,7 +13,7 @@
 //!   "confidence": 95,
 //!   "message": "...",
 //!   "request": { "method": "...", "uri": "...", "query": "...",
-//!                "parameters": {...}, "headers": {...} },
+//!                "remote_addr": "...", "parameters": {...}, "headers": {...} },
 //!   "details": { ... }
 //! }
 //! ```
@@ -396,7 +396,7 @@ impl AgentEvent {
     }
 
     /// The attributes a detection is uploaded with: its action, confidence and latency, the
-    /// method, URI and query of the request it had (`request.<k>`), and each member of the
+    /// method, URI, query and peer of the request it had (`request.<k>`), and each member of the
     /// agent's `details` (`detail.<k>`). What the agent reported is kept whole or not at all:
     /// a member that would take the event past the API's upload limits ([`MAX_UPLOAD_DEPTH`],
     /// and [`MAX_UPLOAD_VALUES`] for a batch of it alone) is left out, the request's first, and
@@ -409,7 +409,7 @@ impl AgentEvent {
             attributes.insert("latency_us".into(), json!(latency));
         }
         let request = self.raw.get("request").and_then(Value::as_object);
-        let request = ["method", "uri", "query"]
+        let request = ["method", "uri", "query", "remote_addr"]
             .into_iter()
             .filter_map(|key| Some((format!("request.{key}"), request?.get(key)?)));
         let details = self
