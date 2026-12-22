@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `GET /api/v1/users/{userID}` returns one user (`admin`).
+- `GET /api/v1/policy-coverage` says what runs in each environment: the assignment in force, the number of agents on each policy version, and how many agents only report.
 
 ## [0.4.0] - 2026-12-02
 

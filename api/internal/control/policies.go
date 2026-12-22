@@ -678,6 +678,34 @@ func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, groups []Age
 
 func sameOrNone(a *PolicyRef, b *PolicyRef) bool { return a == nil && b == nil || a.same(b) }
 
+// PolicyCoverage is what runs in one environment: the assignment in force
+// there, nil when none is, and its agents that are not ignored by the version
+// each is due to run.
+type PolicyCoverage struct {
+	ApplicationID string
+	EnvironmentID string
+	Assignment    *PolicyAssignment
+	Agents        int
+	Running       []PolicyShare
+	// ReportingOnly counts the agents whose daemon reports monitor mode.
+	ReportingOnly int
+}
+
+// PolicyShare is how many agents are due to run a version, or no policy (nil).
+type PolicyShare struct {
+	Policy *PolicyRef
+	Agents int
+}
+
+// InForce is the assignment that decides what the environment's agents run,
+// nil when none does.
+func (a Assignments) InForce(appID string, envID string) *PolicyAssignment {
+	if row, ok := a.decider(appID, envID); ok {
+		return &row
+	}
+	return nil
+}
+
 // ChainKeys lists the scope and the scopes that enclose it, nearest first:
 // the assignments a change at the scope is decided against, besides those
 // of the scopes it encloses.

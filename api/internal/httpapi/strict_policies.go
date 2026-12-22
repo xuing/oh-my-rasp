@@ -175,6 +175,18 @@ func (s *strictServer) ListPolicyAssignments(ctx context.Context, request genera
 	return generated.ListPolicyAssignments200JSONResponse{Items: openAPIAssignments(list.Items), Revision: int(list.Revision)}, nil
 }
 
+func (s *strictServer) ListPolicyCoverage(ctx context.Context, request generated.ListPolicyCoverageRequestObject) (generated.ListPolicyCoverageResponseObject, error) {
+	coverage, err := s.server.store.PolicyCoverage(ctx, control.AssignmentQuery{Scope: tenancy.FromContext(ctx), ApplicationID: stringFromPointer(request.Params.ApplicationId)})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]generated.PolicyCoverage, len(coverage))
+	for i, item := range coverage {
+		items[i] = openAPIPolicyCoverage(item)
+	}
+	return generated.ListPolicyCoverage200JSONResponse{Items: items}, nil
+}
+
 func (s *strictServer) ListPolicyAssignmentHistory(ctx context.Context, request generated.ListPolicyAssignmentHistoryRequestObject) (generated.ListPolicyAssignmentHistoryResponseObject, error) {
 	params := request.Params
 	query := control.AssignmentHistoryQuery{

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -543,19 +544,90 @@ func (s *Store) ListPolicyAssignments(ctx context.Context, query control.Assignm
 		if err != nil {
 			return control.AssignmentList{}, err
 		}
-		clause, args := ` AND pa.superseded_at IS NULL`, sqlArgs{}
-		if !query.Scope.IsAll() {
-			clause += ` AND (pa.scope_kind = 'installation' OR pa.application_id = ANY(` + args.add(query.Scope.IDs()) + `::text[]))`
-		}
-		if query.ApplicationID != "" {
-			clause += ` AND (pa.scope_kind = 'installation' OR pa.application_id = ` + args.add(query.ApplicationID) + `)`
-		}
-		rows, err := s.queryAssignments(ctx, tx, clause, args...)
+		rows, err := s.currentAssignments(ctx, tx, query)
 		if err != nil {
 			return control.AssignmentList{}, err
 		}
 		control.SortAssignments(rows)
 		return control.AssignmentList{Revision: revision, Items: append([]control.PolicyAssignment{}, rows...)}, nil
+	})
+}
+
+// currentAssignments reads the installation's current assignment and those of
+// the applications the query selects.
+func (s *Store) currentAssignments(ctx context.Context, q reader, query control.AssignmentQuery) ([]control.PolicyAssignment, error) {
+	clause, args := ` AND pa.superseded_at IS NULL`, sqlArgs{}
+	if !query.Scope.IsAll() {
+		clause += ` AND (pa.scope_kind = 'installation' OR pa.application_id = ANY(` + args.add(query.Scope.IDs()) + `::text[]))`
+	}
+	if query.ApplicationID != "" {
+		clause += ` AND (pa.scope_kind = 'installation' OR pa.application_id = ` + args.add(query.ApplicationID) + `)`
+	}
+	return s.queryAssignments(ctx, q, clause, args...)
+}
+
+// PolicyCoverage groups the agents of each environment by the version the
+// agent views say they are due to run. Like a list of agents it fails when
+// any of them has an inconsistent assignment.
+func (s *Store) PolicyCoverage(ctx context.Context, query control.AssignmentQuery) ([]control.PolicyCoverage, error) {
+	return within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) ([]control.PolicyCoverage, error) {
+		assigned, err := s.currentAssignments(ctx, tx, query)
+		if err != nil {
+			return nil, err
+		}
+		current := control.NewAssignments(assigned)
+		fleet, err := s.agentFleet(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		var args sqlArgs
+		statement, _ := s.agentViewsSQL(agentFilter{AgentQuery: control.AgentQuery{Scope: query.Scope, ApplicationID: query.ApplicationID}}, fleet, &args)
+		where, args := query.Scope.PostgreSQL("e.application_id", []string{"a.deleted_at IS NULL"}, args)
+		if query.ApplicationID != "" {
+			args = append(args, query.ApplicationID)
+			where = append(where, fmt.Sprintf("e.application_id = $%d", len(args)))
+		}
+		rows, err := tx.QueryContext(ctx, statement+`
+			SELECT e.application_id, e.id, COALESCE(c.effective_policy_id, ''), COALESCE(c.effective_policy_name, ''), COALESCE(c.effective_version, 0),
+				count(c.id) AS agents, count(c.id) FILTER (WHERE c.runtime_state::jsonb->>'mode' = 'monitor'), COALESCE(bool_or(c.inconsistent), false)
+			FROM environments e
+			JOIN applications a ON a.id = e.application_id
+			LEFT JOIN classified c ON c.environment_id = e.id AND c.application_id = e.application_id
+			WHERE `+strings.Join(where, " AND ")+`
+			GROUP BY a.name, e.application_id, e.name, e.id, 3, 4, 5
+			ORDER BY a.name, e.application_id, e.name COLLATE "C", e.id, agents DESC, 3, 5`, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		coverage := []control.PolicyCoverage{}
+		for rows.Next() {
+			var appID, envID string
+			var ref control.PolicyRef
+			var agents, reportingOnly int
+			var inconsistent bool
+			if err := rows.Scan(&appID, &envID, &ref.PolicyID, &ref.PolicyName, &ref.Version, &agents, &reportingOnly, &inconsistent); err != nil {
+				return nil, err
+			}
+			if inconsistent {
+				return nil, control.ErrInconsistentAssignment
+			}
+			if last := len(coverage) - 1; last < 0 || coverage[last].EnvironmentID != envID {
+				coverage = append(coverage, control.PolicyCoverage{ApplicationID: appID, EnvironmentID: envID, Assignment: current.InForce(appID, envID), Running: []control.PolicyShare{}})
+			}
+			if agents == 0 {
+				continue
+			}
+			share := control.PolicyShare{Agents: agents}
+			if ref.PolicyID != "" {
+				share.Policy = &ref
+			}
+			item := &coverage[len(coverage)-1]
+			item.Running = append(item.Running, share)
+			item.Agents += agents
+			item.ReportingOnly += reportingOnly
+		}
+		return coverage, rows.Err()
 	})
 }
 

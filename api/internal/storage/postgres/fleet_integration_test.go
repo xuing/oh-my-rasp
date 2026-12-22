@@ -590,6 +590,87 @@ func requireChanges(t *testing.T, label string, preview control.AssignmentPrevie
 	}
 }
 
+// coverageCountsWhatAgentsRun checks that coverage says of each environment
+// what the agent list says of its agents, and which assignment is in force.
+func coverageCountsWhatAgentsRun(t *testing.T, store control.Store, admin storetest.Actor) {
+	f := newFleet(t, store, admin)
+	ctx := t.Context()
+	app, production := f.application("Covered")
+	staging, empty := f.environment(app, "staging"), f.environment(app, "vacant")
+	bare, bareEnv := f.application("Uncovered")
+	base, next := f.policy("Base", ""), f.policy("Next", "")
+	inherited := f.assign(full(applicationScope(app), base.ID, 1))
+	f.assign(full(environmentScope(staging), base.ID, 1))
+	own := f.assign(canary(environmentScope(staging), next.ID, 1, 50))
+	for i := range 6 {
+		agent := f.agent(app, staging, fmt.Sprintf("covered-staging-%d", i))
+		if i < 2 {
+			if _, err := store.HeartbeatAgent(storetest.AsAgentOf(t, store, app), agent.ID, "online", &control.AgentRuntimeState{Mode: "monitor"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	blocking := f.agent(app, production, "covered-production")
+	if _, err := store.HeartbeatAgent(storetest.AsAgentOf(t, store, app), blocking.ID, "online", &control.AgentRuntimeState{Mode: "block"}); err != nil {
+		t.Fatal(err)
+	}
+	ignored := f.agent(app, production, "covered-ignored")
+	if _, err := store.UpdateAgent(admin.In(ctx), ignored.ID, control.AgentPatch{ExpectedRevision: ignored.Revision, Ignored: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	f.agent(bare, bareEnv, "uncovered")
+
+	coverage, err := store.PolicyCoverage(ctx, control.AssignmentQuery{Scope: tenancy.Only(app.ID, bare.ID)})
+	if err != nil {
+		t.Fatalf("coverage: %v", err)
+	}
+	if len(coverage) != 4 {
+		t.Fatalf("one item per environment, four here: %#v", coverage)
+	}
+	for _, item := range coverage {
+		page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: item.ApplicationID, EnvironmentID: item.EnvironmentID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, counted := map[string]int{}, map[string]int{}
+		for _, view := range page.Items {
+			name := ""
+			if view.Effective != nil {
+				name = view.Effective.PolicyName
+			}
+			listed[name]++
+		}
+		for _, share := range item.Running {
+			name := ""
+			if share.Policy != nil {
+				name = share.Policy.PolicyName
+			}
+			counted[name] = share.Agents
+		}
+		if item.Agents != page.Total || !maps.Equal(counted, listed) {
+			t.Fatalf("environment %s: coverage counts %d agents as %v, the list %d as %v", item.EnvironmentID, item.Agents, counted, page.Total, listed)
+		}
+		var inForce, reportingOnly = "", 0
+		switch item.EnvironmentID {
+		case staging.ID:
+			inForce, reportingOnly = own.ID, 2
+		case production.ID, empty.ID:
+			inForce = inherited.ID
+		}
+		if got := item.Assignment; (got == nil) != (inForce == "") || got != nil && got.ID != inForce {
+			t.Fatalf("environment %s: assignment %#v is in force, want %q", item.EnvironmentID, got, inForce)
+		}
+		if item.ReportingOnly != reportingOnly {
+			t.Fatalf("environment %s: %d agents only report, want %d", item.EnvironmentID, item.ReportingOnly, reportingOnly)
+		}
+	}
+
+	one, err := store.PolicyCoverage(ctx, control.AssignmentQuery{Scope: tenancy.All(), ApplicationID: bare.ID})
+	if err != nil || len(one) != 1 || one[0].EnvironmentID != bareEnv.ID {
+		t.Fatalf("coverage of one application: %#v, %v", one, err)
+	}
+}
+
 // assignmentHistoryListsEveryChange checks a scope's history: newest first,
 // unassign rows included, superseded rows marked, restores linked.
 func assignmentHistoryListsEveryChange(t *testing.T, store control.Store, admin storetest.Actor) {
@@ -1369,6 +1450,7 @@ func TestPostgresStoreFleet(t *testing.T) {
 		"CanaryAssignmentsFollowTheTreeRules":            canaryAssignmentsFollowTheTreeRules,
 		"OnlyAssignablePoliciesAreAssigned":              onlyAssignablePoliciesAreAssigned,
 		"PreviewCountsTheBlastRadius":                    previewCountsTheBlastRadius,
+		"CoverageCountsWhatAgentsRun":                    coverageCountsWhatAgentsRun,
 		"AssignmentHistoryListsEveryChange":              assignmentHistoryListsEveryChange,
 		"AgentsResolveTheirAssignments":                  agentsResolveTheirAssignments,
 		"AgentViewsDeriveTheirStates":                    agentViewsDeriveTheirStates,

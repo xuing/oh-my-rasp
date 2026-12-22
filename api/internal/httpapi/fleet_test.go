@@ -139,6 +139,17 @@ func TestAssignmentConflictsNameOnlyStaleness(t *testing.T) {
 	if list["revision"].(float64) != 1 || len(list["items"].([]any)) != 1 {
 		t.Fatalf("list: %#v", list)
 	}
+	client.registerAgent(t, defaultAppHeaders(), "env_default", "covered")
+	coverage := requireStatus(t, "coverage", client.raw(t, http.MethodGet, "/api/v1/policy-coverage?application_id=app_default", token, nil, nil), http.StatusOK)["items"].([]any)
+	if len(coverage) != 1 {
+		t.Fatalf("one environment: %#v", coverage)
+	}
+	item := coverage[0].(map[string]any)
+	running := item["running"].([]any)
+	if item["environment_id"] != "env_default" || item["agents"].(float64) != 1 || item["reporting_only"].(float64) != 0 || item["assignment"].(map[string]any)["id"] != row["id"] ||
+		len(running) != 1 || running[0].(map[string]any)["policy"].(map[string]any)["policy_id"] != policyID || running[0].(map[string]any)["agents"].(float64) != 1 {
+		t.Fatalf("the environment's agent runs the assigned policy: %#v", item)
+	}
 	policy := requireStatus(t, "get policy", client.raw(t, http.MethodGet, "/api/v1/policies/"+policyID, token, nil, nil), http.StatusOK)
 	if policy["assignment_count"].(float64) != 1 || len(policy["assignments"].([]any)) != 1 {
 		t.Fatalf("a policy lists its assignments: %#v", policy)

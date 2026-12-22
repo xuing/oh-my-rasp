@@ -99,6 +99,9 @@ var operations = map[string]operation{
 	"ListPolicyAssignments": rule(filters(func(r generated.ListPolicyAssignmentsRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId}
 	})),
+	"ListPolicyCoverage": rule(filters(func(r generated.ListPolicyCoverageRequestObject) filterSet {
+		return filterSet{application: r.Params.ApplicationId}
+	})),
 	"ListPolicyAssignmentHistory": rule(filters(func(r generated.ListPolicyAssignmentHistoryRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),

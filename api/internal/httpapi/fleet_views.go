@@ -167,6 +167,24 @@ func openAPIAssignmentPreview(preview control.AssignmentPreview) generated.Polic
 	return result
 }
 
+func openAPIPolicyCoverage(coverage control.PolicyCoverage) generated.PolicyCoverage {
+	result := generated.PolicyCoverage{
+		ApplicationId: coverage.ApplicationID,
+		EnvironmentId: coverage.EnvironmentID,
+		Agents:        coverage.Agents,
+		Running:       make([]generated.PolicyShare, len(coverage.Running)),
+		ReportingOnly: coverage.ReportingOnly,
+	}
+	if coverage.Assignment != nil {
+		assignment := openAPIAssignment(*coverage.Assignment)
+		result.Assignment = &assignment
+	}
+	for i, share := range coverage.Running {
+		result.Running[i] = generated.PolicyShare{Policy: openAPIPolicyRef(share.Policy), Agents: share.Agents}
+	}
+	return result
+}
+
 func controlScope(scope generated.PolicyScope) control.PolicyScope {
 	return control.PolicyScope{
 		Kind:          control.ScopeKind(scope.Kind),
