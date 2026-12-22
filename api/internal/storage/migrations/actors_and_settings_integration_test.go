@@ -14,7 +14,7 @@ import (
 // seed against that schema, and then applies the rest.
 func upgradeAcross(t *testing.T, suffix string, seed string) *sql.Conn {
 	t.Helper()
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,13 +24,13 @@ func upgradeAcross(t *testing.T, suffix string, seed string) *sql.Conn {
 	}
 	conn := scratchConn(t)
 	ctx := t.Context()
-	if err := applyPostgresMigrations(ctx, conn, all[:at]); err != nil {
+	if err := applyMigrations(ctx, conn, all[:at]); err != nil {
 		t.Fatalf("apply the migrations before %s: %v", suffix, err)
 	}
 	if _, err := conn.ExecContext(ctx, seed); err != nil {
 		t.Fatalf("seed an installation from before %s: %v", suffix, err)
 	}
-	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+	if err := applyMigrations(ctx, conn, all); err != nil {
 		t.Fatalf("apply %s: %v", suffix, err)
 	}
 	return conn
@@ -246,13 +246,13 @@ func TestUpgradeConvertsSystemSettingsToTypedColumns(t *testing.T) {
 // the column exactly when the API accepts it, so nothing the API stores is
 // refused by the database and the migration keeps no value the API would not.
 func TestSettingColumnChecksAreTheGrammarsTheAPIEnforces(t *testing.T) {
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
 	conn := scratchConn(t)
 	ctx := t.Context()
-	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+	if err := applyMigrations(ctx, conn, all); err != nil {
 		t.Fatal(err)
 	}
 	held := func(column string, value string) bool {

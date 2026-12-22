@@ -6,10 +6,8 @@
 set -euo pipefail
 tag=$1
 cd "$(dirname "$0")/.."
-for dialect in postgres clickhouse; do
-  git ls-tree --name-only "$tag" "$dialect/" | sort | while read -r file; do
-    # The migrator checksums the text it runs: the file without surrounding space.
-    sum=$(git show "$tag:./$file" | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.read().strip().encode()).hexdigest())')
-    echo "$dialect $(basename "$file") $sum"
-  done
+git ls-tree --name-only "$tag" postgres/ | sort | while read -r file; do
+  # The migrator checksums the text it runs: the file without surrounding space.
+  sum=$(git show "$tag:./$file" | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.read().strip().encode()).hexdigest())')
+  echo "postgres $(basename "$file") $sum"
 done > testdata/released.sha256

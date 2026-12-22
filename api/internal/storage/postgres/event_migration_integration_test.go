@@ -12,6 +12,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -29,7 +30,7 @@ type installationBeforeEvents struct {
 func openInstallationBeforeEvents(t *testing.T) *installationBeforeEvents {
 	t.Helper()
 	db := pgtest.Empty(t)
-	all, err := migrations.List(migrations.Postgres)
+	all, err := migrations.List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,32 +96,19 @@ func (inst *installationBeforeEvents) upgrade(t *testing.T) *Store {
 	return store
 }
 
-// Upgrading marks every month that holds events unprojected, whatever the
-// old delivery markers said, so one reconcile rebuilds analytics (which the
-// ClickHouse migrations recreate empty) from every event Postgres holds, the
-// recycle bin included.
-func TestUpgradeProjectsEveryStoredEvent(t *testing.T) {
-	ctx := t.Context()
+// Observability counts the events an earlier release stored, whether or not it
+// had delivered them to the second database it ran beside this one.
+func TestUpgradeKeepsEveryStoredEventInObservability(t *testing.T) {
 	inst := openInstallationBeforeEvents(t)
-	inst.insertEvent(t, "evt_delivered", `delivered_to_clickhouse_at = now()`)
-	inst.insertEvent(t, "evt_never_sent", ``)
-	inst.insertEvent(t, "evt_recycled", `delivered_to_clickhouse_at = now(), deleted_at = now(), deleted_by = $2`, defaultAdminID)
-	inst.insertEvent(t, "evt_last_year", `occurred_at = now() - interval '1 year'`)
+	const measured = `attributes = '{"latency_us": 100}'`
+	inst.insertEvent(t, "evt_delivered", measured+`, delivered_to_clickhouse_at = now()`)
+	inst.insertEvent(t, "evt_never_sent", measured)
+	inst.insertEvent(t, "evt_recycled", measured+`, delivered_to_clickhouse_at = now(), deleted_at = now(), deleted_by = $2`, defaultAdminID)
+	inst.insertEvent(t, "evt_last_year", measured+`, occurred_at = now() - interval '1 year'`)
 	store := inst.upgrade(t)
-	if months, err := store.UnprojectedEventMonths(ctx); err != nil || months != 2 {
-		t.Fatalf("expected both months with events unprojected, got %d (%v)", months, err)
-	}
-	analytics := &captureAnalytics{}
-	store = store.WithEventAnalytics(analytics)
-	if rebuilt, err := store.ReconcileEventProjection(ctx); err != nil || rebuilt != 2 {
-		t.Fatalf("expected both months rebuilt, got %d (%v)", rebuilt, err)
-	}
-	held := 0
-	for _, events := range analytics.months {
-		held += len(events)
-	}
-	if months, err := store.UnprojectedEventMonths(ctx); err != nil || months != 0 || held != 4 {
-		t.Fatalf("expected analytics to hold all 4 events and no month left, got %d events, %d months (%v)", held, months, err)
+	report, err := store.Observability(tenancy.WithScope(t.Context(), tenancy.All()), control.ObservabilityQuery{})
+	if err != nil || len(report.DetectionLatency) != 1 || report.DetectionLatency[0].Samples != 4 {
+		t.Fatalf("expected the latency of all 4 events, got %+v (%v)", report.DetectionLatency, err)
 	}
 }
 

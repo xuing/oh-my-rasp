@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -55,8 +53,7 @@ func asciiLowerTrimSQL(expr string) string {
 	return `translate(regexp_replace(` + expr + `, '^[\x01-\x20]+|[\x01-\x20]+$', '', 'g'), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')`
 }
 
-// Overview counts events in the outbox, the system of record, so a new event
-// shows at once and the numbers do not depend on analytics storage. The recycle
+// Overview counts the stored events, so a new event shows at once. The recycle
 // bin is counted: analytics hide only purged events.
 //
 // Every figure is read in one snapshot, so the totals, the trend and the
@@ -215,88 +212,4 @@ func (s *Store) EventTotals(ctx context.Context) (control.EventTotals, error) {
 		}
 		return totals, nil
 	})
-}
-
-// Observability reads runtime cost from analytics storage. Without it, or when
-// a read fails, the affected datasets say they are unavailable rather than
-// empty. Policy names are an extra: only a cancelled request fails the report
-// because of them.
-func (s *Store) Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
-	if s.analytics == nil {
-		return control.NewObservabilityReport(), nil
-	}
-	report, err := s.analytics.Observability(ctx, query)
-	if err != nil {
-		return control.ObservabilityReport{}, err
-	}
-	if err := s.namePolicies(ctx, report.RuleOverhead.Items); err != nil {
-		slog.WarnContext(ctx, "analytics: policy names unavailable", "error", err)
-		if ctx.Err() != nil {
-			return control.ObservabilityReport{}, ctx.Err()
-		}
-	}
-	return report, nil
-}
-
-// namePolicies sets the name of every policy that rule overhead is attributed
-// to, but only where the caller may see the policy: an agent supplies the id
-// with its telemetry, so an id of another application's policy must stay
-// anonymous. An id that text cannot hold (a NUL byte, invalid UTF-8) names no
-// policy and is left out of the lookup, which would otherwise fail on it.
-func (s *Store) namePolicies(ctx context.Context, items []control.RuleOverhead) error {
-	var ids []string
-	for _, item := range items {
-		if item.PolicyID != "" && utf8.ValidString(item.PolicyID) && !strings.ContainsRune(item.PolicyID, 0) {
-			ids = append(ids, item.PolicyID)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	statement := `SELECT id, name FROM policies WHERE id = ANY($1::text[])`
-	args := []any{ids}
-	if scope := tenancy.FromContext(ctx); !scope.IsAll() {
-		statement += ` AND (application_id IS NULL OR application_id = ANY($2::text[]))`
-		args = append(args, scope.IDs())
-	}
-	rows, err := s.one().QueryContext(ctx, statement, args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	names := map[string]string{}
-	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return err
-		}
-		names[id] = name
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for i := range items {
-		items[i].PolicyName = names[items[i].PolicyID]
-	}
-	return nil
-}
-
-// RecordRuleOverhead writes per-rule timing rollups to analytics, their only
-// home; without analytics storage it does nothing. The door admits it like
-// every other write of an agent, so one that arrives during an upgrade or
-// after its secret was rotated writes nothing. The write follows outside the
-// transaction: the installation lock must never wait for ClickHouse, or an
-// analytics outage would stop every console change.
-func (s *Store) RecordRuleOverhead(ctx context.Context, samples []control.RuleOverheadSample) error {
-	if len(samples) == 0 || s.analytics == nil {
-		return nil
-	}
-	recorder, ok := s.analytics.(RuleOverheadAnalytics)
-	if !ok {
-		return nil
-	}
-	if err := s.transact(ctx, agent, func(context.Context, *sql.Tx) error { return nil }); err != nil {
-		return err
-	}
-	return recorder.RecordRuleOverheads(ctx, samples)
 }

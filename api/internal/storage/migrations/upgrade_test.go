@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// recorded is the record a store holds after the first n migrations, with
+// recorded is the record a database holds after the first n migrations, with
 // checksums or, as releases up to v0.4.0 left it, without.
 func recorded(all []Migration, n int, checksums bool) []applied {
 	var history []applied
@@ -19,12 +19,12 @@ func recorded(all []Migration, n int, checksums bool) []applied {
 	return history
 }
 
-func TestAStoreIsUpgradedOnlyFromARecordThisBuildCanStandOn(t *testing.T) {
-	all, err := List(Postgres)
+func TestADatabaseIsUpgradedOnlyFromARecordThisBuildCanStandOn(t *testing.T) {
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := released[Postgres]
+	last := released
 	if len(all) < last+3 {
 		t.Fatalf("the cases need three migrations after release %s", lastRelease)
 	}
@@ -40,7 +40,7 @@ func TestAStoreIsUpgradedOnlyFromARecordThisBuildCanStandOn(t *testing.T) {
 		pending, unrecorded int
 		refused             string
 	}{
-		{name: "an empty store", pending: len(all)},
+		{name: "an empty database", pending: len(all)},
 		{name: "the last release, which recorded no checksums", history: recorded(all, last, false), pending: len(all) - last, unrecorded: last},
 		{name: "the last release after its checksums were recorded", history: recorded(all, last, true), pending: len(all) - last},
 		{name: "this line of development, part way", history: recorded(all, last+2, true), pending: len(all) - last - 2},
@@ -61,20 +61,21 @@ func TestAStoreIsUpgradedOnlyFromARecordThisBuildCanStandOn(t *testing.T) {
 			refused: "not a sequence"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store, refusals := judge(Postgres, all, tc.history)
+			plan := judge(all, tc.history)
+			refusals := plan.refusals
 			if tc.refused == "" {
-				if len(refusals) > 0 || len(store.pending) != tc.pending || len(store.unrecorded) != tc.unrecorded {
-					t.Fatalf("pending %d (want %d), unrecorded %d (want %d), refusals %+v", len(store.pending), tc.pending, len(store.unrecorded), tc.unrecorded, refusals)
+				if len(refusals) > 0 || len(plan.pending) != tc.pending || len(plan.unrecorded) != tc.unrecorded {
+					t.Fatalf("pending %d (want %d), unrecorded %d (want %d), refusals %+v", len(plan.pending), tc.pending, len(plan.unrecorded), tc.unrecorded, refusals)
 				}
-				if tc.pending > 0 && store.pending[0].Version != len(tc.history)+1 {
-					t.Fatalf("the first pending migration is %03d after a record of %d", store.pending[0].Version, len(tc.history))
+				if tc.pending > 0 && plan.pending[0].Version != len(tc.history)+1 {
+					t.Fatalf("the first pending migration is %03d after a record of %d", plan.pending[0].Version, len(tc.history))
 				}
 				return
 			}
-			if len(refusals) != 1 || len(store.pending)+len(store.unrecorded) > 0 {
-				t.Fatalf("expected one refusal and nothing to do, got %+v with %d pending", refusals, len(store.pending))
+			if len(refusals) != 1 || len(plan.pending)+len(plan.unrecorded) > 0 {
+				t.Fatalf("expected one refusal and nothing to do, got %+v with %d pending", refusals, len(plan.pending))
 			}
-			if text := refusals[0].Problem + " " + refusals[0].Remedy; !strings.Contains(text, tc.refused) || refusals[0].Subject != "the postgres migration record" {
+			if text := refusals[0].Problem + " " + refusals[0].Remedy; !strings.Contains(text, tc.refused) || refusals[0].Subject != "the migration record" {
 				t.Fatalf("the refusal does not name %q: %+v", tc.refused, refusals[0])
 			}
 		})

@@ -1435,7 +1435,7 @@ paths:
       x-capability: "events:manage"
       tags: [events]
       description: "Permanently deletes events that are in the recycle bin (ids not in the bin are left alone). They disappear from every list\
-        \ at once and from analytics shortly after. A purged event cannot be restored. While its record is retained, a replay of the same batch\
+        \ and from analytics at once. A purged event cannot be restored. While its record is retained, a replay of the same batch\
         \ event id from the same agent is ignored."
       requestBody:
         x-body-limits: {bytes: 65536, values: 2048, depth: 8}
@@ -1832,7 +1832,7 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         '500':
           $ref: "#/components/responses/InternalError"
-      description: "Runtime cost of protection in [from, to), default the last 24 hours. Each dataset says whether its storage is available."
+      description: "Runtime cost of protection in [from, to), default the last 24 hours. Each dataset lists at most 100 rows, the most costly first."
   /api/v1/system-settings:
     get:
       operationId: getSystemSettings
@@ -4110,53 +4110,25 @@ components:
         window:
           $ref: "#/components/schemas/Window"
         rule_overhead:
-          type: object
-          required: [available, items]
+          type: array
           description: From rule-overhead telemetry
-          properties:
-            available:
-              type: boolean
-              description: "False when this dataset's storage is not configured or failed"
-            items:
-              type: array
-              items:
-                $ref: "#/components/schemas/RuleOverhead"
+          items:
+            $ref: "#/components/schemas/RuleOverhead"
         detection_latency:
-          type: object
-          required: [available, items]
+          type: array
           description: From every event that carries latency_us
-          properties:
-            available:
-              type: boolean
-              description: "False when this dataset's storage is not configured or failed"
-            items:
-              type: array
-              items:
-                $ref: "#/components/schemas/HookLatency"
+          items:
+            $ref: "#/components/schemas/HookLatency"
         agent_overhead:
-          type: object
-          required: [available, items]
+          type: array
           description: From performance events
-          properties:
-            available:
-              type: boolean
-              description: "False when this dataset's storage is not configured or failed"
-            items:
-              type: array
-              items:
-                $ref: "#/components/schemas/AgentOverhead"
+          items:
+            $ref: "#/components/schemas/AgentOverhead"
         policy_performance:
-          type: object
-          required: [available, items]
+          type: array
           description: From performance events
-          properties:
-            available:
-              type: boolean
-              description: "False when this dataset's storage is not configured or failed"
-            items:
-              type: array
-              items:
-                $ref: "#/components/schemas/PolicyPerformance"
+          items:
+            $ref: "#/components/schemas/PolicyPerformance"
     RuleOverhead:
       type: object
       required: [hook, algorithm, executions, blocked, average_latency_us, max_latency_us]
@@ -5220,10 +5192,11 @@ components:
         confirmation: {type: string, description: Must be DELETE when dry_run is false}
     CleanupCounts:
       type: object
-      required: [events, dependencies, baseline_findings, alert_deliveries, cascaded_alert_deliveries]
-      description: Disjoint counts of Postgres rows.
+      required: [events, rule_overhead, dependencies, baseline_findings, alert_deliveries, cascaded_alert_deliveries]
+      description: Disjoint counts of stored rows.
       properties:
         events: {type: integer}
+        rule_overhead: {type: integer, description: "Per-minute rule timings older than the cutoff, which go with the class events"}
         dependencies: {type: integer}
         baseline_findings: {type: integer}
         alert_deliveries: {type: integer, description: Deliveries older than the cutoff whose event stays}
@@ -5232,25 +5205,13 @@ components:
           description: "Deliveries removed because their event is removed, whatever their age"
     CleanupReport:
       type: object
-      required: [dry_run, before, counts, outcomes]
+      required: [dry_run, before, counts]
       properties:
         dry_run: {type: boolean}
         before: {type: string, format: date-time}
         application_id: {type: string}
         counts:
           $ref: "#/components/schemas/CleanupCounts"
-        outcomes:
-          type: object
-          required: [postgres, analytics]
-          properties:
-            postgres:
-              type: string
-              enum: [done, skipped]
-              description: skipped for a dry run
-            analytics:
-              type: string
-              enum: [queued, skipped, unavailable]
-              description: Analytics rows older than the cutoff (events and rule-overhead rollups) are deleted asynchronously
     PolicyAssignmentPreview:
       type: object
       required: [revision, affected_agents, changes, overridden_scopes]

@@ -16,7 +16,6 @@ import (
 
 func TestBuildStoreRequiresAPostgresDSN(t *testing.T) {
 	t.Setenv("OHMYRASP_POSTGRES_DSN", "")
-	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
 	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
 
@@ -36,7 +35,6 @@ func TestBuildStoreRequiresAPostgresDSN(t *testing.T) {
 // at startup, naming the setting, before the database is dialed.
 func TestBuildStoreRefusesABootstrapEmailNoAccountCanHold(t *testing.T) {
 	t.Setenv("OHMYRASP_POSTGRES_DSN", "postgres://never-dialed.invalid/ohmyrasp")
-	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
 	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
 	for _, email := range []string{"admin@example.test\n", "admin\x1b@example.test", "admin@example.test\ufffd", "admin.example.test", strings.Repeat("a", 243) + "@example.test"} {
@@ -51,7 +49,6 @@ func TestBuildStoreRefusesABootstrapEmailNoAccountCanHold(t *testing.T) {
 
 func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.T) {
 	t.Setenv("OHMYRASP_POSTGRES_DSN", pgtest.DSN(t, pgtest.Empty(t)))
-	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
 	t.Setenv("OHMYRASP_AUTO_MIGRATE", "true")
 
@@ -83,7 +80,6 @@ func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.
 func TestAStartThatUpgradesIsNotBoundedByTheConnectTimeout(t *testing.T) {
 	const timeout = 2 * time.Second
 	t.Setenv("OHMYRASP_POSTGRES_DSN", postgrestest.SlowUpgrade(t, timeout))
-	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
 	t.Setenv("OHMYRASP_AUTO_MIGRATE", "true")
 	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")

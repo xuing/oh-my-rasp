@@ -38,7 +38,7 @@ func migrate(t *testing.T, args ...string) (output string, err error) {
 // each time it ran again, and leave an installation no version runs on.
 func TestAnUpgradeThatOutlastsTheTimeoutFinishes(t *testing.T) {
 	dsn := postgrestest.SlowUpgrade(t, connectLimit)
-	if output, err := migrate(t, "-postgres-dsn", dsn, "-skip-clickhouse", "-timeout", connectLimit.String()); err != nil {
+	if output, err := migrate(t, "-postgres-dsn", dsn, "-timeout", connectLimit.String()); err != nil {
 		t.Fatalf("the upgrade: %v\n%s", err, output)
 	}
 	db, err := sql.Open("pgx", dsn)
@@ -46,7 +46,7 @@ func TestAnUpgradeThatOutlastsTheTimeoutFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := migrations.Verify(t.Context(), migrations.Stores{Postgres: db}); err != nil {
+	if err := migrations.Verify(t.Context(), db); err != nil {
 		t.Fatalf("the API would not start on the upgraded installation: %v", err)
 	}
 }

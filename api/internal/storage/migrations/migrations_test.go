@@ -8,7 +8,7 @@ import (
 )
 
 func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T) {
-	got, err := List(Postgres)
+	got, err := List()
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
@@ -33,7 +33,7 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"CREATE TABLE IF NOT EXISTS alert_rules",
 		"CREATE TABLE IF NOT EXISTS alert_deliveries",
 		"CREATE TABLE IF NOT EXISTS event_ingest_outbox",
-		"CREATE TABLE event_months",
+		"CREATE TABLE rule_overhead_rollups",
 		"CREATE TABLE IF NOT EXISTS daemon_settings",
 		"CREATE TABLE IF NOT EXISTS daemon_workloads",
 		"agent_secret_value",
@@ -100,51 +100,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	}
 }
 
-func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
-	got, err := List(ClickHouse)
-	if err != nil {
-		t.Fatalf("list clickhouse migrations: %v", err)
-	}
-	if len(got) != 11 {
-		t.Fatalf("expected 11 clickhouse migrations, got %d", len(got))
-	}
-	combined := combineSQL(got)
-	required := []string{
-		"CREATE TABLE IF NOT EXISTS security_events",
-		"CREATE TABLE IF NOT EXISTS hook_events",
-		"CREATE TABLE IF NOT EXISTS performance_events",
-		"CREATE TABLE IF NOT EXISTS crash_events",
-		"CREATE TABLE IF NOT EXISTS dependency_observations",
-		"CREATE TABLE IF NOT EXISTS rule_overhead_rollups",
-		"CREATE TABLE IF NOT EXISTS rule_overhead_rollups_v2",
-		"ENGINE = MergeTree",
-		"ENGINE = ReplacingMergeTree",
-		"ENGINE = SummingMergeTree",
-		"ENGINE = AggregatingMergeTree",
-		"algorithm_canonical String DEFAULT algorithm",
-		"SimpleAggregateFunction(sum, UInt64)",
-		"SimpleAggregateFunction(max, UInt64)",
-		"total_ns",
-		"max_ns",
-		"p95_latency_us",
-		"policy_version UInt32",
-		"DROP TABLE IF EXISTS hook_events, crash_events",
-		"PARTITION BY month",
-		"latency_us Nullable(UInt64)",
-	}
-	for _, fragment := range required {
-		if !strings.Contains(combined, fragment) {
-			t.Fatalf("clickhouse migrations missing %q", fragment)
-		}
-	}
-	m008 := got[7]
-	if strings.Contains(strings.ToUpper(m008.SQL), "CREATE OR REPLACE") || strings.Contains(strings.ToUpper(m008.SQL), "DROP TABLE") {
-		t.Fatalf("migration 008 must be non-destructive and idempotent, got:\n%s", m008.SQL)
-	}
-}
-
 func TestApplicationSettingsMigrationBackfillsMovedGlobalSettings(t *testing.T) {
-	got, err := List(Postgres)
+	got, err := List()
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
@@ -168,12 +125,6 @@ func TestApplicationSettingsMigrationBackfillsMovedGlobalSettings(t *testing.T) 
 		if !strings.Contains(migration.SQL, fragment) {
 			t.Fatalf("application settings migration missing %q", fragment)
 		}
-	}
-}
-
-func TestUnsupportedDialectIsRejected(t *testing.T) {
-	if _, err := List(Dialect("sqlite")); err == nil {
-		t.Fatal("expected unsupported dialect error")
 	}
 }
 
@@ -208,11 +159,11 @@ func TestDependencyInventoryMigrationIsFoundByNameNotNumber(t *testing.T) {
 	}
 }
 
-func TestPostgresConversionWithoutItsMigrationIsAnError(t *testing.T) {
-	saved := postgresConversions
-	t.Cleanup(func() { postgresConversions = saved })
-	postgresConversions = map[string]conversion{"renamed_away": {step: func(context.Context, *sql.Tx) error { return nil }}}
-	if _, err := List(Postgres); err == nil || !strings.Contains(err.Error(), `"renamed_away"`) {
+func TestConversionWithoutItsMigrationIsAnError(t *testing.T) {
+	saved := conversions
+	t.Cleanup(func() { conversions = saved })
+	conversions = map[string]conversion{"renamed_away": {step: func(context.Context, *sql.Tx) error { return nil }}}
+	if _, err := List(); err == nil || !strings.Contains(err.Error(), `"renamed_away"`) {
 		t.Fatalf("expected an error naming the conversion whose migration is missing, got %v", err)
 	}
 }

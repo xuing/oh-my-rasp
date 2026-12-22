@@ -105,10 +105,8 @@ func (s *Store) IngestEventsBatch(ctx context.Context, reported []control.Securi
 	return control.EventBatchIngestResult{Accepted: stored, Deduplicated: len(events) - stored}, nil
 }
 
-// ingest stores the events an agent reported, queues the alert deliveries the
-// new ones fire and bumps the months they occurred in, in one transaction:
-// analytics takes them when it next rebuilds those months (see
-// event_projection.go). It returns how many it stored.
+// ingest stores the events an agent reported and queues the alert deliveries
+// the new ones fire, in one transaction. It returns how many it stored.
 func (s *Store) ingest(ctx context.Context, events []control.SecurityEvent) (int, error) {
 	now := s.now().UTC()
 	return within(ctx, s, agent, func(ctx context.Context, tx *sql.Tx) (int, error) {
@@ -118,9 +116,7 @@ func (s *Store) ingest(ctx context.Context, events []control.SecurityEvent) (int
 		}
 		type ruleKey struct{ eventType, applicationID string }
 		rules := map[ruleKey][]control.AlertRule{}
-		times := make([]control.EventTime, 0, len(stored))
 		for _, event := range stored {
-			times = append(times, event.OccurredAt)
 			key := ruleKey{event.Type, event.ApplicationID}
 			if _, ok := rules[key]; !ok {
 				if rules[key], err = enabledAlertRulesForEvent(ctx, tx, event.Type, event.ApplicationID); err != nil {
@@ -131,7 +127,7 @@ func (s *Store) ingest(ctx context.Context, events []control.SecurityEvent) (int
 				return 0, err
 			}
 		}
-		return len(stored), touchEventMonths(ctx, tx, times)
+		return len(stored), nil
 	})
 }
 

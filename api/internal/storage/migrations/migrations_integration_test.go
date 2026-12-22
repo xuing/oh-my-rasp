@@ -36,7 +36,7 @@ func connect(t *testing.T, db *sql.DB) *sql.Conn {
 func TestPostgresMigrationLeavesNoTraceWhenItsRecordFails(t *testing.T) {
 	conn := scratchConn(t)
 	ctx := t.Context()
-	err := applyPostgresMigrations(ctx, conn, []Migration{
+	err := applyMigrations(ctx, conn, []Migration{
 		{Version: 1, Name: "001_create_kept.sql", Path: "test/001_create_kept.sql", SQL: `CREATE TABLE kept (id INT)`},
 		// The migration records itself, so the runner's own record collides
 		// after the migration's DDL has run.
@@ -67,7 +67,7 @@ func TestPostgresMigrationLeavesNoTraceWhenItsRecordFails(t *testing.T) {
 }
 
 func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T) {
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			conn := scratchConn(t)
 			ctx := t.Context()
-			if err := applyPostgresMigrations(ctx, conn, all[:marker]); err != nil {
+			if err := applyMigrations(ctx, conn, all[:marker]); err != nil {
 				t.Fatalf("apply migrations before the marker: %v", err)
 			}
 			if tc.existing != "" {
@@ -108,7 +108,7 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 					t.Fatalf("create existing data: %v", err)
 				}
 			}
-			if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+			if err := applyMigrations(ctx, conn, all); err != nil {
 				t.Fatalf("apply the marker migration: %v", err)
 			}
 			var initialized bool
@@ -126,7 +126,7 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 // sign-in gets the time of every account's newest retained successful
 // sign-in; an account whose audit history holds none stays without one.
 func TestLastSignInIsBackfilledFromTheAuditLog(t *testing.T) {
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestLastSignInIsBackfilledFromTheAuditLog(t *testing.T) {
 	}
 	conn := scratchConn(t)
 	ctx := t.Context()
-	if err := applyPostgresMigrations(ctx, conn, all[:column]); err != nil {
+	if err := applyMigrations(ctx, conn, all[:column]); err != nil {
 		t.Fatalf("apply the migrations before the column: %v", err)
 	}
 	if _, err := conn.ExecContext(ctx, `
@@ -156,7 +156,7 @@ func TestLastSignInIsBackfilledFromTheAuditLog(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("create the installation to upgrade: %v", err)
 	}
-	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+	if err := applyMigrations(ctx, conn, all); err != nil {
 		t.Fatalf("apply the migrations from the column on: %v", err)
 	}
 
@@ -210,14 +210,14 @@ func dependencyInventoryMigration(t *testing.T, all []Migration) int {
 // unknown until re-observed, its risk columns are computed from the stored
 // vulnerabilities, and the old table is gone.
 func TestDependencyInventoryMigrationConvertsRowsAndRetiresTheOldTable(t *testing.T) {
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
 	move := dependencyInventoryMigration(t, all)
 	conn := scratchConn(t)
 	ctx := t.Context()
-	if err := applyPostgresMigrations(ctx, conn, all[:move]); err != nil {
+	if err := applyMigrations(ctx, conn, all[:move]); err != nil {
 		t.Fatalf("apply migrations before the move: %v", err)
 	}
 	const (
@@ -242,7 +242,7 @@ func TestDependencyInventoryMigrationConvertsRowsAndRetiresTheOldTable(t *testin
 			t.Fatalf("seed legacy data: %v\n%s", err, statement)
 		}
 	}
-	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+	if err := applyMigrations(ctx, conn, all); err != nil {
 		t.Fatalf("apply the move: %v", err)
 	}
 
@@ -302,7 +302,7 @@ func TestDependencyInventoryMigrationConvertsRowsAndRetiresTheOldTable(t *testin
 // committed change, and a writer arriving meanwhile fails once the old table is
 // gone, instead of committing into a table that was copied away.
 func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
 	db := pgtest.Empty(t)
 	conn := connect(t, db)
 	ctx := t.Context()
-	if err := applyPostgresMigrations(ctx, conn, all[:move]); err != nil {
+	if err := applyMigrations(ctx, conn, all[:move]); err != nil {
 		t.Fatalf("apply migrations before the move: %v", err)
 	}
 	for _, statement := range []string{
@@ -335,7 +335,7 @@ func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
 	}
 	moved := make(chan error, 1)
 	migrator := backendPID(t, conn)
-	go func() { moved <- applyPostgresMigrations(ctx, conn, all) }()
+	go func() { moved <- applyMigrations(ctx, conn, all) }()
 	observer := connect(t, db)
 	waitForLock(t, observer, migrator, "dependency_inventory", "AccessExclusiveLock")
 
@@ -405,7 +405,7 @@ func waitForLock(t *testing.T, observer *sql.Conn, pid int, relation, mode strin
 // real statement, paused inside by a trigger at the point where it holds the
 // agents table and has not touched the legacy one.
 func TestDependencyInventoryMigrationDoesNotDeadlockWithAnAgentDeletion(t *testing.T) {
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +413,7 @@ func TestDependencyInventoryMigrationDoesNotDeadlockWithAnAgentDeletion(t *testi
 	db := pgtest.Empty(t)
 	conn := connect(t, db)
 	ctx := t.Context()
-	if err := applyPostgresMigrations(ctx, conn, all[:move]); err != nil {
+	if err := applyMigrations(ctx, conn, all[:move]); err != nil {
 		t.Fatalf("apply migrations before the move: %v", err)
 	}
 	gateKey := time.Now().UnixNano() % 1_000_000_000
@@ -448,7 +448,7 @@ func TestDependencyInventoryMigrationDoesNotDeadlockWithAnAgentDeletion(t *testi
 
 	moved := make(chan error, 1)
 	migrator := backendPID(t, conn)
-	go func() { moved <- applyPostgresMigrations(ctx, conn, all) }()
+	go func() { moved <- applyMigrations(ctx, conn, all) }()
 	waitForLock(t, observer, migrator, "agents", "ShareRowExclusiveLock")
 
 	if _, err := gate.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, gateKey); err != nil {
@@ -507,12 +507,12 @@ func policyConversion(t *testing.T, all []Migration) int {
 // its own, beside pointers v0.4.0 read as none and a deleted application.
 func legacyPointers(t *testing.T) (*sql.Conn, []Migration) {
 	t.Helper()
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
 	conn := scratchConn(t)
-	if err := applyPostgresMigrations(t.Context(), conn, all[:policyConversion(t, all)]); err != nil {
+	if err := applyMigrations(t.Context(), conn, all[:policyConversion(t, all)]); err != nil {
 		t.Fatalf("apply migrations before the upgrade: %v", err)
 	}
 	if _, err := conn.ExecContext(t.Context(), `
@@ -569,7 +569,7 @@ func legacyPointers(t *testing.T) (*sql.Conn, []Migration) {
 func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	conn, all := legacyPointers(t)
 	ctx := t.Context()
-	if err := applyPostgresMigrations(ctx, conn, all[:policyConversion(t, all)+1]); err != nil {
+	if err := applyMigrations(ctx, conn, all[:policyConversion(t, all)+1]); err != nil {
 		t.Fatalf("apply the upgrade: %v", err)
 	}
 
@@ -652,7 +652,7 @@ func TestTheAssignmentMigrationRefusesAPartialRolloutAndUndoesItself(t *testing.
 		t.Fatal(err)
 	}
 	at := policyConversion(t, all)
-	err := applyPostgresMigrations(ctx, conn, all[:at+1])
+	err := applyMigrations(ctx, conn, all[:at+1])
 	var refused preflight.Refused
 	if !errors.As(err, &refused) || !strings.Contains(err.Error(), `version 2 of policy "A" (pol_a)`) || !strings.Contains(err.Error(), "canary at 25%") {
 		t.Fatalf("expected the migration to refuse the canary by name, got %v", err)
@@ -679,7 +679,7 @@ func TestTheAssignmentMigrationRefusesAPartialRolloutAndUndoesItself(t *testing.
 // unknown members and zero values go, and a state that reports nothing or
 // that Go cannot read is removed.
 func TestRuntimeStatesBecomeCanonical(t *testing.T) {
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +688,7 @@ func TestRuntimeStatesBecomeCanonical(t *testing.T) {
 	})
 	conn := scratchConn(t)
 	ctx := t.Context()
-	if err := applyPostgresMigrations(ctx, conn, all[:upgrade]); err != nil {
+	if err := applyMigrations(ctx, conn, all[:upgrade]); err != nil {
 		t.Fatalf("apply migrations before the upgrade: %v", err)
 	}
 	if _, err := conn.ExecContext(ctx, `
@@ -721,7 +721,7 @@ func TestRuntimeStatesBecomeCanonical(t *testing.T) {
 			t.Fatalf("state %s: %v", state, err)
 		}
 	}
-	if err := applyPostgresMigrations(ctx, conn, all); err != nil {
+	if err := applyMigrations(ctx, conn, all); err != nil {
 		t.Fatalf("apply the upgrade: %v", err)
 	}
 	for i, state := range states {
@@ -783,7 +783,7 @@ func logStep(entry string) Step {
 func TestPostgresMigrationStepsRunAfterTheirSQLInVersionOrder(t *testing.T) {
 	conn := scratchConn(t)
 	ctx := t.Context()
-	err := applyPostgresMigrations(ctx, conn, []Migration{
+	err := applyMigrations(ctx, conn, []Migration{
 		{Version: 1, Name: "001_create_log.sql", Path: "test/001", SQL: stepLogTable},
 		{Version: 2, Name: "002_both.sql", Path: "test/002", SQL: `INSERT INTO step_log (entry) VALUES ('sql 2')`, Step: logStep("step 2")},
 		{Version: 3, Name: "003_sql.sql", Path: "test/003", SQL: `INSERT INTO step_log (entry) VALUES ('sql 3')`},
@@ -828,7 +828,7 @@ func TestPostgresMigrationStepFailureUndoesItsVersionAndARerunResumes(t *testing
 		{Version: 2, Name: "002_convert.sql", Path: "test/002", SQL: `CREATE TABLE converted (id INT); INSERT INTO step_log (entry) VALUES ('sql 2')`, Step: failing},
 		{Version: 3, Name: "003_after.sql", Path: "test/003", SQL: `INSERT INTO step_log (entry) VALUES ('sql 3')`},
 	}
-	err := applyPostgresMigrations(ctx, conn, migrations)
+	err := applyMigrations(ctx, conn, migrations)
 	if err == nil || !strings.Contains(err.Error(), "apply test/002: conversion failed") {
 		t.Fatalf("expected migration 2's step to fail, got %v", err)
 	}
@@ -848,7 +848,7 @@ func TestPostgresMigrationStepFailureUndoesItsVersionAndARerunResumes(t *testing
 	}
 
 	migrations[1].Step = logStep("step 2")
-	if err := applyPostgresMigrations(ctx, conn, migrations); err != nil {
+	if err := applyMigrations(ctx, conn, migrations); err != nil {
 		t.Fatalf("rerun: %v", err)
 	}
 	if got, want := stepLogEntries(t, conn), []string{"sql 2", "step 2", "sql 3"}; !slices.Equal(got, want) {
@@ -867,7 +867,7 @@ func TestPostgresMigrationsSeeRowsCommittedWhileTheyRun(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, `SET default_transaction_isolation = 'repeatable read'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyPostgresMigrations(ctx, conn, []Migration{
+	if err := applyMigrations(ctx, conn, []Migration{
 		{Version: 1, Name: "001_create_source.sql", Path: "test/001", SQL: `CREATE TABLE source (id INT); CREATE TABLE copied (id INT)`},
 	}); err != nil {
 		t.Fatal(err)
@@ -879,7 +879,7 @@ func TestPostgresMigrationsSeeRowsCommittedWhileTheyRun(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `INSERT INTO copied SELECT id FROM source`)
 		return err
 	}
-	if err := applyPostgresMigrations(ctx, conn, []Migration{
+	if err := applyMigrations(ctx, conn, []Migration{
 		{Version: 1, Name: "001_create_source.sql", Path: "test/001", SQL: `SELECT 1`},
 		{Version: 2, Name: "002_copy.sql", Path: "test/002", SQL: `SELECT count(*) FROM source`, Step: copyAfterAnotherCommit},
 	}); err != nil {
@@ -894,12 +894,12 @@ func TestPostgresMigrationsSeeRowsCommittedWhileTheyRun(t *testing.T) {
 	}
 }
 
-// ApplyPostgresUpTo leaves a database as an older release left it: the
+// ApplyUpTo leaves a database as an older release left it: the
 // migrations up to the version applied and recorded, none after; Upgrade then
 // resumes from there.
-func TestApplyPostgresUpToStopsAtItsVersion(t *testing.T) {
+func TestApplyUpToStopsAtItsVersion(t *testing.T) {
 	db := pgtest.Empty(t)
-	all, err := List(Postgres)
+	all, err := List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -925,14 +925,14 @@ func TestApplyPostgresUpToStopsAtItsVersion(t *testing.T) {
 	}
 
 	// An upgrade starts from the last release or later, so the stop is there.
-	stop := released[Postgres] + 2
-	if err := ApplyPostgresUpTo(t.Context(), db, stop); err != nil {
+	stop := released + 2
+	if err := ApplyUpTo(t.Context(), db, stop); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := recorded(), versions(all[:stop]); !slices.Equal(got, want) {
-		t.Fatalf("after ApplyPostgresUpTo(%d): versions %v, expected %v", stop, got, want)
+		t.Fatalf("after ApplyUpTo(%d): versions %v, expected %v", stop, got, want)
 	}
-	if err := Upgrade(t.Context(), Stores{Postgres: db}); err != nil {
+	if err := Upgrade(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := recorded(), versions(all); !slices.Equal(got, want) {

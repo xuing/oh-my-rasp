@@ -55,9 +55,10 @@ func TestMetricsLowCardinalityLabelsAndFreshnessQuery(t *testing.T) {
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	base := testStore(t, clock)
-	// One agent's performance sample, as the analytics store reports it.
+	// Two agents' performance samples, one from before the last 24 hours.
 	spy := &spyMetricsStore{Store: telemetry{Store: base, rows: []telemetryRow{
-		{applicationID: "app_default", environmentID: "env_default", agent: &control.AgentOverhead{AgentID: "agt_1", Samples: 1, CPUOverheadPCT: 2.5}},
+		{applicationID: "app_default", environmentID: "env_default", at: now.Add(-time.Hour), agent: &control.AgentOverhead{AgentID: "agt_1", Samples: 1, CPUOverheadPCT: 2.5}},
+		{applicationID: "app_default", environmentID: "env_default", at: now.Add(-25 * time.Hour), agent: &control.AgentOverhead{AgentID: "agt_2", Samples: 1, CPUOverheadPCT: 80}},
 	}}}
 	ctx := scraperContext()
 
@@ -226,7 +227,7 @@ func (s *fleetCPUMetricsStore) Observability(ctx context.Context, query control.
 		return report, err
 	}
 	// Simulate top-100 hook-latency truncation omitting the highest-CPU agent.
-	report.AgentOverhead.Items = []control.AgentOverhead{{AgentID: "agt_low_cpu", Samples: 10, CPUOverheadPCT: 1.5}}
+	report.AgentOverhead = []control.AgentOverhead{{AgentID: "agt_low_cpu", Samples: 10, CPUOverheadPCT: 1.5}}
 	maxCPU := s.fleetMaxCPU
 	report.MaxAgentCPUOverheadPCT = &maxCPU
 	return report, nil
@@ -281,36 +282,5 @@ func TestMetricsStatusCanonicalizationAndFleetMaxCPU(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected metric %q, got:\n%s", want, body)
 		}
-	}
-}
-
-type projectionLagStore struct {
-	control.Store
-	months int
-	err    error
-}
-
-func (s projectionLagStore) UnprojectedEventMonths(context.Context) (int, error) {
-	return s.months, s.err
-}
-
-// /metrics shows how many months the analytics projection has not caught up
-// with, and no count when the store cannot read it.
-func TestMetricsShowTheEventProjectionLag(t *testing.T) {
-	clock := func() time.Time { return time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC) }
-	store := projectionLagStore{Store: testStore(t, clock), months: 3}
-	body := newMetricsRecorder().render(scraperContext(), store, clock)
-	for _, want := range []string{
-		"ohmyrasp_event_projection_unprojected_months 3\n",
-		`ohmyrasp_metrics_scrape_error{source="event_projection"} 0` + "\n",
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected /metrics to contain %q, got:\n%s", want, body)
-		}
-	}
-	store.err = context.DeadlineExceeded
-	body = newMetricsRecorder().render(scraperContext(), store, clock)
-	if !strings.Contains(body, `ohmyrasp_metrics_scrape_error{source="event_projection"} 1`) || strings.Contains(body, "ohmyrasp_event_projection_unprojected_months") {
-		t.Fatalf("expected a failed count to show as a scrape error and no count, got:\n%s", body)
 	}
 }

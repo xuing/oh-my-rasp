@@ -113,7 +113,7 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 	}
 	exec(`UPDATE alert_rules SET application_id = 'app_a', target = 'https://hooks.example.test/app-a' WHERE id = 'alr_moved'`)
 
-	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
+	if err := migrations.Upgrade(ctx, db); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
 
@@ -207,7 +207,7 @@ func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
 	exec(insertRule, "alr_legacy", "hook == sql")
 	exec(insertRule, "alr_looks_current", `v2:hook equals "sql"`)
 	exec(insertRule, "alr_true", "true")
-	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
+	if err := migrations.Upgrade(ctx, db); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
 	exec(`INSERT INTO alert_rules (id, name, enabled, event_type, severity, condition, target)
@@ -474,7 +474,7 @@ func queryLines(t *testing.T, db *sql.DB, query string, args ...any) []string {
 func databaseBefore(t *testing.T, suffix string) *sql.DB {
 	t.Helper()
 	db := pgtest.Empty(t)
-	all, err := migrations.List(migrations.Postgres)
+	all, err := migrations.List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +482,7 @@ func databaseBefore(t *testing.T, suffix string) *sql.DB {
 	if upgrade < 0 {
 		t.Fatalf("no migration is named like %q", suffix)
 	}
-	if err := migrations.ApplyPostgresUpTo(t.Context(), db, all[upgrade].Version-1); err != nil {
+	if err := migrations.ApplyUpTo(t.Context(), db, all[upgrade].Version-1); err != nil {
 		t.Fatalf("migrate to just before %s: %v", all[upgrade].Name, err)
 	}
 	return db

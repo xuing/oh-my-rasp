@@ -329,14 +329,6 @@ type EventTotals struct {
 	BySeverity       map[string]int
 }
 
-// Dataset is one source of the observability report. Available is false when
-// its storage is not configured or its read failed, which differs from a
-// source that holds no samples.
-type Dataset[T any] struct {
-	Available bool
-	Items     []T
-}
-
 // ObservabilityQuery asks for runtime cost in the caller's scope. A zero From
 // or To leaves that end of the range open.
 type ObservabilityQuery struct {
@@ -346,26 +338,17 @@ type ObservabilityQuery struct {
 	To            time.Time
 }
 
-// ObservabilityReport is the runtime cost of protection. Every dataset is
-// non-nil and, when unavailable, empty.
+// ObservabilityReport is the runtime cost of protection: four datasets, each
+// its most costly rows first and never nil.
 type ObservabilityReport struct {
-	RuleOverhead      Dataset[RuleOverhead]
-	DetectionLatency  Dataset[HookLatency]
-	AgentOverhead     Dataset[AgentOverhead]
-	PolicyPerformance Dataset[PolicyPerformance]
+	RuleOverhead      []RuleOverhead
+	DetectionLatency  []HookLatency
+	AgentOverhead     []AgentOverhead
+	PolicyPerformance []PolicyPerformance
 	// MaxAgentCPUOverheadPCT is the highest average CPU overhead of any agent,
-	// kept outside the datasets so truncating a list cannot hide it.
+	// kept outside the datasets so truncating a list cannot hide it. It is nil
+	// without a performance event.
 	MaxAgentCPUOverheadPCT *float64
-}
-
-// NewObservabilityReport is a report whose datasets are all unavailable.
-func NewObservabilityReport() ObservabilityReport {
-	return ObservabilityReport{
-		RuleOverhead:      Dataset[RuleOverhead]{Items: []RuleOverhead{}},
-		DetectionLatency:  Dataset[HookLatency]{Items: []HookLatency{}},
-		AgentOverhead:     Dataset[AgentOverhead]{Items: []AgentOverhead{}},
-		PolicyPerformance: Dataset[PolicyPerformance]{Items: []PolicyPerformance{}},
-	}
 }
 
 // RuleOverhead is the cost of one detection algorithm on one hook. Shipped

@@ -15,7 +15,7 @@ func TestRestoreAndPurgeHaveOneCompleteWinner(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
 	store := r.plain
-	restorer, purger := r.named(t, "restorer", false), r.named(t, "purger", false)
+	restorer, purger := r.named(t, "restorer"), r.named(t, "purger")
 	for round := range 4 {
 		ids := r.recycled(t, 6)
 		reversed := slices.Clone(ids)
@@ -77,7 +77,7 @@ func TestBatchIngestsSharingNewEventsDoNotDeadlock(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first, second := r.named(t, "batch-one", false), r.named(t, "batch-two", false)
+	first, second := r.named(t, "batch-one"), r.named(t, "batch-two")
 	var results [2]control.EventBatchIngestResult
 	one := inBackground(func() (err error) {
 		results[0], err = first.IngestEventsBatch(r.fixture.asAgent(t, store), []control.SecurityEvent{event(a), event(h1), event(b)})
@@ -142,12 +142,6 @@ func TestBatchStoresEachAgentsEventOnceAndFiresOnce(t *testing.T) {
 		if message, _ := r.eventRow(t, id); message != want {
 			t.Fatalf("expected %s to hold %q, got %q", id, want, message)
 		}
-	}
-	if _, err := r.withAnalytics().ReconcileEventProjection(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if reporters := r.analytics.agents(r.fixture.app.ID); !slices.Equal(reporters, slices.Sorted(slices.Values([]string{r.fixture.agent.ID, other.ID}))) {
-		t.Fatalf("expected analytics to hold one event of each agent, got %v", reporters)
 	}
 	if got := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 2 {
 		t.Fatalf("expected one alert per stored event, got %d", len(got))

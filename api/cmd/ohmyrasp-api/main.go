@@ -14,12 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/ClickHouse/clickhouse-go/v2"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
-	chstore "github.com/ohmyrasp/control-plane/internal/storage/clickhouse"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	pgstore "github.com/ohmyrasp/control-plane/internal/storage/postgres"
 	vkstore "github.com/ohmyrasp/control-plane/internal/storage/valkey"
@@ -86,11 +84,6 @@ func main() {
 		workers.Go(func() { alerts.Run(workerCtx) })
 		logger.Info("alert delivery worker enabled")
 	}
-	if reconciler, ok := store.(httpapi.EventProjectionReconciler); ok && envBool("OHMYRASP_EVENT_PROJECTION_ENABLED", true) {
-		worker := httpapi.NewEventProjectionWorker(reconciler, logger, envDuration("OHMYRASP_EVENT_PROJECTION_INTERVAL", 15*time.Second))
-		workers.Go(func() { worker.Run(workerCtx) })
-		logger.Info("event projection worker enabled")
-	}
 
 	addr := env("OHMYRASP_API_ADDR", ":8080")
 	httpServer := &http.Server{
@@ -156,7 +149,6 @@ func buildStore(ctx context.Context, timeout time.Duration, logger *slog.Logger)
 		return nil, nil, func() {}, fmt.Errorf("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL must be an email address of at most %d characters without control characters or U+FFFD: %w", control.MaxAccountEmailLength, err)
 	}
 	postgresDSN := env("OHMYRASP_POSTGRES_DSN", "")
-	clickHouseDSN := env("OHMYRASP_CLICKHOUSE_DSN", "")
 	valkeyAddr := env("OHMYRASP_VALKEY_ADDR", "")
 	var limiter httpapi.RateLimiter
 	cleanup := func() {}
@@ -200,36 +192,15 @@ func buildStore(ctx context.Context, timeout time.Duration, logger *slog.Logger)
 		_ = db.Close()
 		previousCleanup()
 	}
-	var chDB *sql.DB
-	if clickHouseDSN != "" {
-		chDB, err = sql.Open("clickhouse", clickHouseDSN)
-		if err != nil {
-			cleanup()
-			return nil, nil, func() {}, err
-		}
-		chDB.SetMaxOpenConns(10)
-		chDB.SetMaxIdleConns(5)
-		chDB.SetConnMaxLifetime(30 * time.Minute)
-		closePostgres := cleanup
-		cleanup = func() {
-			_ = chDB.Close()
-			closePostgres()
-		}
-		if err := answers(chDB.PingContext); err != nil {
-			cleanup()
-			return nil, nil, func() {}, err
-		}
-	}
 	// The API serves exactly the schema its migrations leave. It brings the
-	// stores there itself when asked to, and otherwise refuses to start on
+	// database there itself when asked to, and otherwise refuses to start on
 	// any other: one a migrator has yet to upgrade, or one this build cannot
 	// stand on.
-	stores := migrations.Stores{Postgres: db, ClickHouse: chDB}
 	if envBool("OHMYRASP_AUTO_MIGRATE", false) {
-		logger.Info("upgrading the stores")
-		err = migrations.Upgrade(ctx, stores)
+		logger.Info("upgrading the database")
+		err = migrations.Upgrade(ctx, db)
 	} else {
-		err = migrations.Verify(ctx, stores)
+		err = migrations.Verify(ctx, db)
 	}
 	if err != nil {
 		cleanup()
@@ -248,12 +219,6 @@ func buildStore(ctx context.Context, timeout time.Duration, logger *slog.Logger)
 	}
 	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)).
 		WithBootstrapApplicationSecret(os.Getenv("OHMYRASP_BOOTSTRAP_APP_SECRET"))
-	if chDB != nil {
-		analytics := chstore.NewAnalytics(chDB, time.Now).
-			WithAsyncInsert(envBool("OHMYRASP_CLICKHOUSE_ASYNC_INSERT", false))
-		store.WithEventAnalytics(analytics)
-		logger.Info("clickhouse analytics enabled")
-	}
 	if err := store.EnsureSeedData(ctx); err != nil {
 		if errors.Is(err, pgstore.ErrBootstrapPasswordRequired) {
 			err = fmt.Errorf("set OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD to initialize an empty database: %w", err)

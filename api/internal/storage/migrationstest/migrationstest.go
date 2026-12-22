@@ -18,7 +18,7 @@ import (
 // for each content they have; every test copies the result.
 func Open(t testing.TB) *sql.DB {
 	t.Helper()
-	all, err := migrations.List(migrations.Postgres)
+	all, err := migrations.List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,6 +27,6 @@ func Open(t testing.TB) *sql.DB {
 		_, _ = io.WriteString(digest, migration.Name+migration.Checksum)
 	}
 	return pgtest.Clone(t, "migrated_"+hex.EncodeToString(digest.Sum(nil)[:8]), func(ctx context.Context, db *sql.DB) error {
-		return migrations.Upgrade(ctx, migrations.Stores{Postgres: db})
+		return migrations.Upgrade(ctx, db)
 	})
 }

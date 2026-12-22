@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -260,7 +258,7 @@ func TestAnalyticsOfAppScopedUsersCoverOnlyTheirApplications(t *testing.T) {
 		{applicationID: "app_default", environmentID: "env_default", at: time.Now().Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 1}},
 		{applicationID: f.app, environmentID: f.env, at: time.Now().Add(-time.Minute), latency: &control.HookLatency{Hook: "sql", Samples: 2}},
 	}}, discardLogger()))
-	if latency := asList(t, asMap(t, observed.get(t, "/api/v1/analytics/observability", f.token)["detection_latency"])["items"]); len(latency) != 1 || asMap(t, latency[0])["samples"] != 1.0 {
+	if latency := asList(t, observed.get(t, "/api/v1/analytics/observability", f.token)["detection_latency"]); len(latency) != 1 || asMap(t, latency[0])["samples"] != 1.0 {
 		t.Fatalf("scoped observability counted another application: %v", latency)
 	}
 	// The administrator's unfiltered numbers cover both.
@@ -293,12 +291,11 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 	if window := asMap(t, report["window"]); window["from"] != "2026-03-09T10:30:00Z" || window["to"] != "2026-03-10T10:30:00Z" {
 		t.Fatalf("default window is the last 24 hours, not aligned: %v", window)
 	}
-	rules := asMap(t, report["rule_overhead"])
-	items := asList(t, rules["items"])
-	if rules["available"] != true || len(items) != 1 {
+	rules := asList(t, report["rule_overhead"])
+	if len(rules) != 1 {
 		t.Fatalf("environment_id narrows rule overhead: %v", rules)
 	}
-	rule := asMap(t, items[0])
+	rule := asMap(t, rules[0])
 	if rule["algorithm"] != "sql_userinput" || rule["hook"] != "sql" || rule["executions"] != 10.0 || rule["average_latency_us"] != 5.0 || rule["max_latency_us"] != 9.0 {
 		t.Fatalf("rule overhead keyed by algorithm: %v", rule)
 	}
@@ -307,26 +304,23 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 			t.Errorf("an unattributed sample carries no %s: %v", member, rule)
 		}
 	}
-	latency := asMap(t, report["detection_latency"])
-	if hooks := asList(t, latency["items"]); latency["available"] != true || len(hooks) != 1 || asMap(t, hooks[0])["samples"] != 1.0 {
-		t.Fatalf("environment_id narrows detection latency: %v", latency)
+	if hooks := asList(t, report["detection_latency"]); len(hooks) != 1 || asMap(t, hooks[0])["samples"] != 1.0 {
+		t.Fatalf("environment_id narrows detection latency: %v", hooks)
 	}
-	// A window with nothing in it is available and empty.
+	// A window with nothing in it holds empty lists, not null.
 	empty := client.get(t, "/api/v1/analytics/observability?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z", token)
 	for _, dataset := range []string{"rule_overhead", "detection_latency", "agent_overhead", "policy_performance"} {
-		got := asMap(t, empty[dataset])
-		if got["available"] != true || len(asList(t, got["items"])) != 0 {
-			t.Errorf("%s: an empty window is available with no items: %v", dataset, got)
+		if got := asList(t, empty[dataset]); len(got) != 0 {
+			t.Errorf("%s: an empty window holds %v", dataset, got)
 		}
 	}
 }
 
 // telemetry answers observability from the rows it holds, filtered the way the
-// analytics store filters them: by the caller's scope, and by the query's
-// application, environment and window, unbounded on a side left zero. Computing the
-// numbers is the analytics store's work (the clickhouse package's observability
-// tests hold it to that); these tests check what the API asks for and how it
-// answers.
+// store filters them: by the caller's scope, and by the query's application,
+// environment and window, unbounded on a side left zero. Computing the numbers
+// is the store's work (the postgres package's observability tests hold it to
+// that); these tests check what the API asks for and how it answers.
 type telemetry struct {
 	control.Store
 	rows []telemetryRow
@@ -341,9 +335,7 @@ type telemetryRow struct {
 }
 
 func (tel telemetry) Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
-	report := control.NewObservabilityReport()
-	report.RuleOverhead.Available, report.DetectionLatency.Available = true, true
-	report.AgentOverhead.Available, report.PolicyPerformance.Available = true, true
+	var report control.ObservabilityReport
 	for _, row := range tel.rows {
 		if !tenancy.FromContext(ctx).Matches(row.applicationID, query.ApplicationID) ||
 			(query.EnvironmentID != "" && query.EnvironmentID != row.environmentID) ||
@@ -351,13 +343,13 @@ func (tel telemetry) Observability(ctx context.Context, query control.Observabil
 			continue
 		}
 		if row.rule != nil {
-			report.RuleOverhead.Items = append(report.RuleOverhead.Items, *row.rule)
+			report.RuleOverhead = append(report.RuleOverhead, *row.rule)
 		}
 		if row.latency != nil {
-			report.DetectionLatency.Items = append(report.DetectionLatency.Items, *row.latency)
+			report.DetectionLatency = append(report.DetectionLatency, *row.latency)
 		}
 		if row.agent != nil {
-			report.AgentOverhead.Items = append(report.AgentOverhead.Items, *row.agent)
+			report.AgentOverhead = append(report.AgentOverhead, *row.agent)
 			if report.MaxAgentCPUOverheadPCT == nil || *report.MaxAgentCPUOverheadPCT < row.agent.CPUOverheadPCT {
 				report.MaxAgentCPUOverheadPCT = &row.agent.CPUOverheadPCT
 			}
@@ -371,12 +363,12 @@ func (tel telemetry) Observability(ctx context.Context, query control.Observabil
 type preciseTelemetry struct{ control.Store }
 
 func (preciseTelemetry) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
-	report := control.NewObservabilityReport()
 	const precise = 16777217
-	report.RuleOverhead = control.Dataset[control.RuleOverhead]{Available: true, Items: []control.RuleOverhead{{Hook: "sql", Algorithm: "a", AverageLatencyUS: precise}}}
-	report.DetectionLatency = control.Dataset[control.HookLatency]{Available: true, Items: []control.HookLatency{{Hook: "sql", AverageLatencyUS: precise, P95LatencyUS: 3_000_000_000}}}
-	report.AgentOverhead = control.Dataset[control.AgentOverhead]{Available: true, Items: []control.AgentOverhead{{AgentID: "agt", CPUOverheadPCT: precise}}}
-	report.PolicyPerformance = control.Dataset[control.PolicyPerformance]{Available: true, Items: []control.PolicyPerformance{{PolicyID: "pol", CPUOverheadPCT: precise}}}
+	var report control.ObservabilityReport
+	report.RuleOverhead = []control.RuleOverhead{{Hook: "sql", Algorithm: "a", AverageLatencyUS: precise}}
+	report.DetectionLatency = []control.HookLatency{{Hook: "sql", AverageLatencyUS: precise, P95LatencyUS: 3_000_000_000}}
+	report.AgentOverhead = []control.AgentOverhead{{AgentID: "agt", CPUOverheadPCT: precise}}
+	report.PolicyPerformance = []control.PolicyPerformance{{PolicyID: "pol", CPUOverheadPCT: precise}}
 	return report, nil
 }
 
@@ -387,80 +379,14 @@ func TestObservabilityAnalyticsKeepsTheStoresDoublePrecision(t *testing.T) {
 		"rule_overhead": "average_latency_us", "detection_latency": "average_latency_us",
 		"agent_overhead": "cpu_overhead_pct", "policy_performance": "cpu_overhead_pct",
 	} {
-		got := asMap(t, asList(t, asMap(t, report[dataset])["items"])[0])[member]
+		got := asMap(t, asList(t, report[dataset])[0])[member]
 		if got != 16777217.0 {
 			t.Errorf("%s.%s = %v, want 16777217", dataset, member, got)
 		}
 	}
 	// A latency beyond 32 bits is a plain integer of the contract.
-	if got := asMap(t, asList(t, asMap(t, report["detection_latency"])["items"])[0])["p95_latency_us"]; got != 3e9 {
+	if got := asMap(t, asList(t, report["detection_latency"])[0])["p95_latency_us"]; got != 3e9 {
 		t.Errorf("p95_latency_us = %v, want 3000000000", got)
-	}
-}
-
-// unavailableTelemetry is a store whose telemetry storage is down.
-type unavailableTelemetry struct{ control.Store }
-
-func (unavailableTelemetry) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
-	return control.NewObservabilityReport(), nil
-}
-
-func TestObservabilityAnalyticsSaysWhichDatasetsAreUnavailable(t *testing.T) {
-	client := analyticsClient(t, unavailableTelemetry{testStore(t, func() time.Time { return analyticsNow })})
-	report := client.get(t, "/api/v1/analytics/observability", client.login(t))
-	for _, dataset := range []string{"rule_overhead", "detection_latency", "agent_overhead", "policy_performance"} {
-		got := asMap(t, report[dataset])
-		items, isList := got["items"].([]any)
-		if got["available"] != false || !isList || len(items) != 0 {
-			t.Errorf("%s: want available false with an empty list, got %v", dataset, got)
-		}
-	}
-}
-
-// mixedTelemetry answers with one dataset down and three holding rows.
-type mixedTelemetry struct {
-	control.Store
-	down string
-}
-
-func (m mixedTelemetry) Observability(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error) {
-	report := control.NewObservabilityReport()
-	if m.down != "rule_overhead" {
-		report.RuleOverhead = control.Dataset[control.RuleOverhead]{Available: true, Items: []control.RuleOverhead{{Hook: "sql", Algorithm: "rule_row", Executions: 1}}}
-	}
-	if m.down != "detection_latency" {
-		report.DetectionLatency = control.Dataset[control.HookLatency]{Available: true, Items: []control.HookLatency{{Hook: "latency_row", Samples: 1}}}
-	}
-	if m.down != "agent_overhead" {
-		report.AgentOverhead = control.Dataset[control.AgentOverhead]{Available: true, Items: []control.AgentOverhead{{AgentID: "agent_row", Samples: 1}}}
-	}
-	if m.down != "policy_performance" {
-		report.PolicyPerformance = control.Dataset[control.PolicyPerformance]{Available: true, Items: []control.PolicyPerformance{{PolicyID: "policy_row", Samples: 1}}}
-	}
-	return report, nil
-}
-
-func TestObservabilityAnalyticsDatasetsAreAvailableIndependently(t *testing.T) {
-	rows := map[string]string{"rule_overhead": "rule_row", "detection_latency": "latency_row", "agent_overhead": "agent_row", "policy_performance": "policy_row"}
-	store := testStore(t, func() time.Time { return analyticsNow })
-	for down := range rows {
-		t.Run(down, func(t *testing.T) {
-			client := analyticsClient(t, mixedTelemetry{store, down})
-			report := client.get(t, "/api/v1/analytics/observability", client.login(t))
-			for dataset, row := range rows {
-				got := asMap(t, report[dataset])
-				items := asList(t, got["items"])
-				if dataset == down {
-					if got["available"] != false || len(items) != 0 {
-						t.Errorf("%s: want unavailable and empty, got %v", dataset, got)
-					}
-					continue
-				}
-				if got["available"] != true || len(items) != 1 || !strings.Contains(fmt.Sprint(items[0]), row) {
-					t.Errorf("%s: want available with %s while %s is down, got %v", dataset, row, down, got)
-				}
-			}
-		})
 	}
 }
 

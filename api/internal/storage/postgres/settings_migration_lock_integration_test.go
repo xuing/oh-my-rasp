@@ -64,7 +64,7 @@ func TestSettingsConversionDoesNotDeadlockWithAnApplicationBeingCreated(t *testi
 
 	migratorDB, migratorPID := legacy.migrator()
 	converted := make(chan error, 1)
-	go func() { converted <- migrations.ApplyPostgresUpTo(ctx, migratorDB, settingsConversionVersion(t)) }()
+	go func() { converted <- migrations.ApplyUpTo(ctx, migratorDB, settingsConversionVersion(t)) }()
 	waitUntilBlocked(t, legacy.db, migratorPID, replicaPID, nil)
 
 	if _, err := replica.ExecContext(ctx, `
@@ -111,7 +111,7 @@ func TestSettingsConversionRefusesAnOldReplicasWritePausedAfterItsScopeCheck(t *
 
 	migratorDB, _ := legacy.migrator()
 	converted := make(chan error, 1)
-	go func() { converted <- migrations.ApplyPostgresUpTo(ctx, migratorDB, settingsConversionVersion(t)) }()
+	go func() { converted <- migrations.ApplyUpTo(ctx, migratorDB, settingsConversionVersion(t)) }()
 	select {
 	case err := <-converted:
 		if err != nil {

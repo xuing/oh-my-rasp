@@ -279,7 +279,7 @@ func TestBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
 func TestKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	ctx := t.Context()
 	db := pgtest.Empty(t, "ENCODING 'UTF8'", "LC_COLLATE 'C'", "LC_CTYPE 'C'")
-	all, err := migrations.List(migrations.Postgres)
+	all, err := migrations.List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 			t.Fatalf("store %s as an older release did: %v", email, err)
 		}
 	}
-	if err := migrations.ApplyPostgresUpTo(ctx, db, all[i].Version-1); err != nil {
+	if err := migrations.ApplyUpTo(ctx, db, all[i].Version-1); err != nil {
 		t.Fatalf("migrate to the release before account keys: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO installation_state (id) VALUES (TRUE) ON CONFLICT (id) DO NOTHING`); err != nil {
@@ -313,7 +313,7 @@ func TestKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 		return version
 	}
 	before := version()
-	err = migrations.Upgrade(ctx, migrations.Stores{Postgres: db})
+	err = migrations.Upgrade(ctx, db)
 	if want := `accounts usr_twin_a <Ünit@example.test>, usr_twin_b <ünit@example.test>`; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "usr_admin") {
 		t.Fatalf("upgrade with two accounts of one key: expected a refusal naming them, %s, and no other, got %v", want, err)
 	}
@@ -323,7 +323,7 @@ func TestKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE users SET email = 'unit-b@example.test' WHERE id = 'usr_twin_b'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
+	if err := migrations.Upgrade(ctx, db); err != nil {
 		t.Fatalf("upgrade once every key is one account's: %v", err)
 	}
 	keys := func() map[string]string {

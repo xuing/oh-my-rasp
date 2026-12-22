@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"iter"
 	"strings"
 	"time"
 
@@ -37,22 +36,7 @@ type Store struct {
 	sessionTTL          time.Duration
 	agentOfflineTTL     time.Duration
 	lockWait            time.Duration
-	analytics           EventAnalytics
 	checkPassword       control.PasswordCheck
-}
-
-type EventAnalytics interface {
-	// ReplaceEventMonth makes analytics hold exactly events for month, which
-	// are every unpurged event of the month in one snapshot (see
-	// event_projection.go).
-	ReplaceEventMonth(ctx context.Context, month control.EventMonth, events iter.Seq2[control.ProjectedEvent, error]) error
-	// CleanUp takes what the cleanup names out of analytics.
-	CleanUp(ctx context.Context, cleanup control.AnalyticsCleanup) error
-	Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error)
-}
-
-type RuleOverheadAnalytics interface {
-	RecordRuleOverheads(ctx context.Context, samples []control.RuleOverheadSample) error
 }
 
 func NewStore(db *sql.DB, now func() time.Time) *Store {
@@ -81,11 +65,6 @@ func (s *Store) offlineTTL() time.Duration {
 		return control.DefaultAgentOfflineTTL
 	}
 	return s.agentOfflineTTL
-}
-
-func (s *Store) WithEventAnalytics(analytics EventAnalytics) *Store {
-	s.analytics = analytics
-	return s
 }
 
 // WithBootstrapAdmin sets the administrator EnsureSeedData creates in an
@@ -218,20 +197,10 @@ func scanCounts(ctx context.Context, q reader, query string, target map[string]i
 	return rows.Err()
 }
 
-type pinger interface {
-	Ping(ctx context.Context) error
-}
-
-// CheckReadiness pings PostgreSQL and, when there is one, the analytics
-// backend.
+// CheckReadiness pings PostgreSQL.
 func (s *Store) CheckReadiness(ctx context.Context) error {
 	if err := s.ping(ctx); err != nil {
 		return fmt.Errorf("postgres: %w", err)
-	}
-	if p, ok := s.analytics.(pinger); ok {
-		if err := p.Ping(ctx); err != nil {
-			return fmt.Errorf("clickhouse: %w", err)
-		}
 	}
 	return nil
 }

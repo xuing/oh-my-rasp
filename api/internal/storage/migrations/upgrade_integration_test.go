@@ -5,20 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/installationlock"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations/preflight"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
-	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 // What the fixtures under testdata/v040 hold. Release v0.4.0's own API wrote
@@ -36,68 +33,37 @@ const (
 	v040Policy        = "pol_14c91d01d735532d"
 )
 
-// v040 is an installation as release v0.4.0 left it: both stores at the
-// release's last migration with a record that holds no checksums, and in
-// PostgreSQL the rows of the fixture.
-func v040(t *testing.T, fixture string) Stores {
+// v040 is an installation as release v0.4.0 left it: the database at the
+// release's last migration with a record that holds no checksums, and the rows
+// of the fixture.
+func v040(t *testing.T, fixture string) *sql.DB {
 	t.Helper()
 	ctx := t.Context()
-	stores := Stores{ClickHouse: scratchClickHouse(t)}
-	stores.Postgres = pgtest.Empty(t)
-	if err := ApplyPostgresUpTo(ctx, stores.Postgres, released[Postgres]); err != nil {
-		t.Fatalf("migrate postgres to release %s: %v", lastRelease, err)
+	db := pgtest.Empty(t)
+	if err := ApplyUpTo(ctx, db, released); err != nil {
+		t.Fatalf("migrate to release %s: %v", lastRelease, err)
 	}
-	if err := ApplyClickHouseUpTo(ctx, stores.ClickHouse, released[ClickHouse]); err != nil {
-		t.Fatalf("migrate clickhouse to release %s: %v", lastRelease, err)
-	}
-	for _, db := range []*sql.DB{stores.Postgres, stores.ClickHouse} {
-		if _, err := db.ExecContext(ctx, `ALTER TABLE schema_migrations DROP COLUMN checksum`); err != nil {
-			t.Fatalf("leave the migration record as the release wrote it: %v", err)
-		}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE schema_migrations DROP COLUMN checksum`); err != nil {
+		t.Fatalf("leave the migration record as the release wrote it: %v", err)
 	}
 	rows, err := os.ReadFile("testdata/v040/" + fixture + ".sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stores.Postgres.ExecContext(ctx, string(rows)); err != nil {
+	if _, err := db.ExecContext(ctx, string(rows)); err != nil {
 		t.Fatalf("load the %s fixture: %v", fixture, err)
 	}
-	return stores
-}
-
-// scratchClickHouse is an empty ClickHouse database of the test's own.
-func scratchClickHouse(t *testing.T) *sql.DB {
-	t.Helper()
-	options, err := clickhouse.ParseDSN(testenv.Require(t, testenv.ClickHouseDSN))
-	if err != nil {
-		t.Fatalf("parse the test DSN: %v", err)
-	}
-	owner := clickhouse.OpenDB(options)
-	t.Cleanup(func() { _ = owner.Close() })
-	name := fmt.Sprintf("cv2_upg_scratch_%016x", rand.Uint64())
-	if _, err := owner.ExecContext(t.Context(), "CREATE DATABASE "+name); err != nil {
-		t.Fatalf("create database: %v", err)
-	}
-	t.Cleanup(func() {
-		if _, err := owner.ExecContext(context.Background(), "DROP DATABASE "+name); err != nil {
-			t.Errorf("drop database %s: %v", name, err)
-		}
-	})
-	scratch := *options
-	scratch.Auth.Database = name
-	db := clickhouse.OpenDB(&scratch)
-	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 
-// contents is everything the stores hold: every column of every table, and
+// contents is everything the database holds: every column of every table, and
 // every row. Two equal contents mean nothing was written between them.
-func contents(t *testing.T, stores Stores) string {
+func contents(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	ctx := t.Context()
 	var out strings.Builder
-	read := func(db *sql.DB, query string, args ...any) []string {
-		rows, err := db.QueryContext(ctx, query, args...)
+	read := func(query string) []string {
+		rows, err := db.QueryContext(ctx, query)
 		if err != nil {
 			t.Fatalf("%s: %v", query, err)
 		}
@@ -115,28 +81,22 @@ func contents(t *testing.T, stores Stores) string {
 		}
 		return lines
 	}
-	columns := read(stores.Postgres, `
+	columns := read(`
 		SELECT table_name || '.' || column_name || ' ' || data_type FROM information_schema.columns
 		WHERE table_schema = current_schema() ORDER BY table_name, ordinal_position`)
 	out.WriteString(strings.Join(columns, "\n"))
-	for _, table := range read(stores.Postgres, `SELECT tablename::text FROM pg_tables WHERE schemaname = current_schema() ORDER BY 1`) {
-		out.WriteString("\n" + table + ":\n" + strings.Join(read(stores.Postgres, `SELECT t::text FROM `+table+` t ORDER BY 1`), "\n"))
-	}
-	if stores.ClickHouse != nil {
-		out.WriteString("\nclickhouse:\n" + strings.Join(read(stores.ClickHouse, `
-			SELECT concat(table, '.', name, ' ', type) FROM system.columns WHERE database = currentDatabase() ORDER BY table, position`), "\n"))
-		out.WriteString("\n" + strings.Join(read(stores.ClickHouse, `
-			SELECT concat(name, ' ', toString(total_rows)) FROM system.tables WHERE database = currentDatabase() ORDER BY name`), "\n"))
+	for _, table := range read(`SELECT tablename::text FROM pg_tables WHERE schemaname = current_schema() ORDER BY 1`) {
+		out.WriteString("\n" + table + ":\n" + strings.Join(read(`SELECT t::text FROM `+table+` t ORDER BY 1`), "\n"))
 	}
 	return out.String()
 }
 
 // requireRefused upgrades and expects a refusal that names every fact and
-// leaves both stores exactly as they were.
-func requireRefused(t *testing.T, stores Stores, facts ...string) preflight.Refused {
+// leaves the database exactly as it was.
+func requireRefused(t *testing.T, db *sql.DB, facts ...string) preflight.Refused {
 	t.Helper()
-	before := contents(t, stores)
-	err := Upgrade(t.Context(), stores)
+	before := contents(t, db)
+	err := Upgrade(t.Context(), db)
 	var refused preflight.Refused
 	if !errors.As(err, &refused) {
 		t.Fatalf("expected the upgrade to be refused, got %v", err)
@@ -151,8 +111,8 @@ func requireRefused(t *testing.T, stores Stores, facts ...string) preflight.Refu
 			t.Errorf("a refusal says what, why and what to do: %+v", refusal)
 		}
 	}
-	if after := contents(t, stores); after != before {
-		t.Fatalf("a refused upgrade wrote to the stores:\n%s", firstDifference(before, after))
+	if after := contents(t, db); after != before {
+		t.Fatalf("a refused upgrade wrote to the database:\n%s", firstDifference(before, after))
 	}
 	return refused
 }
@@ -167,37 +127,20 @@ func firstDifference(before, after string) string {
 	return fmt.Sprintf("%d lines became %d", len(was), len(is))
 }
 
-// recordedChecksums is each recorded migration's name with its checksum.
-func recordedChecksums(t *testing.T, db *sql.DB, dialect Dialect) []string {
+func requireAtThisBuild(t *testing.T, db *sql.DB) {
 	t.Helper()
-	history, err := readHistory(t.Context(), db, dialect)
-	if err != nil {
-		t.Fatal(err)
+	var got, want []string
+	for _, row := range must(readHistory(t.Context(), db)) {
+		got = append(got, row.name+" "+row.checksum)
 	}
-	var out []string
-	for _, row := range history {
-		out = append(out, row.name+" "+row.checksum)
+	for _, migration := range must(List()) {
+		want = append(want, migration.Name+" "+migration.Checksum)
 	}
-	return out
-}
-
-func requireAtThisBuild(t *testing.T, stores Stores) {
-	t.Helper()
-	for dialect, db := range map[Dialect]*sql.DB{Postgres: stores.Postgres, ClickHouse: stores.ClickHouse} {
-		all, err := List(dialect)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var want []string
-		for _, migration := range all {
-			want = append(want, migration.Name+" "+migration.Checksum)
-		}
-		if got := recordedChecksums(t, db, dialect); !slices.Equal(got, want) {
-			t.Fatalf("%s records %d migrations, want all %d with this build's checksums:\n%s", dialect, len(got), len(want), strings.Join(got, "\n"))
-		}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the database records %d migrations, want all %d with this build's checksums:\n%s", len(got), len(want), strings.Join(got, "\n"))
 	}
-	if err := Verify(t.Context(), stores); err != nil {
-		t.Fatalf("the API would not start on the upgraded stores: %v", err)
+	if err := Verify(t.Context(), db); err != nil {
+		t.Fatalf("the API would not start on the upgraded database: %v", err)
 	}
 }
 
@@ -206,20 +149,20 @@ func requireAtThisBuild(t *testing.T, stores Stores) {
 // it ran: the administrator signs in with the same password, and the seeded
 // application's agents read the protection settings v0.4.0 seeded.
 func TestAnUntouchedV040InstallationUpgradesWithNoOperatorStep(t *testing.T) {
-	stores := v040(t, seeded)
+	db := v040(t, seeded)
 	ctx := t.Context()
-	if err := Verify(ctx, stores); err == nil || !strings.Contains(err.Error(), "run ohmyrasp-migrate first") {
+	if err := Verify(ctx, db); err == nil || !strings.Contains(err.Error(), "run ohmyrasp-migrate first") {
 		t.Fatalf("the API must not start on a release's schema before the upgrade: %v", err)
 	}
-	if err := Upgrade(ctx, stores); err != nil {
+	if err := Upgrade(ctx, db); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
-	requireAtThisBuild(t, stores)
-	if err := Upgrade(ctx, stores); err != nil {
+	requireAtThisBuild(t, db)
+	if err := Upgrade(ctx, db); err != nil {
 		t.Fatalf("a second upgrade has nothing to do and must say so by succeeding: %v", err)
 	}
 
-	store := postgres.NewStore(stores.Postgres, time.Now)
+	store := postgres.NewStore(db, time.Now)
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("start on the upgraded installation: %v", err)
 	}
@@ -243,13 +186,13 @@ func TestAnUntouchedV040InstallationUpgradesWithNoOperatorStep(t *testing.T) {
 // A policy rolled out to every agent converts: each agent enforces the same
 // version's rules after the upgrade.
 func TestAV040InstallationWithAFullRolloutKeepsWhatEveryAgentEnforces(t *testing.T) {
-	stores := v040(t, rolledOut)
+	db := v040(t, rolledOut)
 	ctx := t.Context()
-	if err := Upgrade(ctx, stores); err != nil {
+	if err := Upgrade(ctx, db); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
-	requireAtThisBuild(t, stores)
-	store := postgres.NewStore(stores.Postgres, time.Now)
+	requireAtThisBuild(t, db)
+	store := postgres.NewStore(db, time.Now)
 	for _, agent := range []string{"agt_8a7c1d0e89d166bd", "agt_4e9f77cb35147b69"} {
 		policy, err := store.GetAgentPolicy(ctx, agent)
 		if err != nil {
@@ -265,11 +208,11 @@ func TestAV040InstallationWithAFullRolloutKeepsWhatEveryAgentEnforces(t *testing
 // A canary below 100% cannot be carried over: v0.4.0 places hosts in it by
 // String.hashCode of the agent id (one of the fixture's agents is inside the
 // 25%, in bucket 7, and five are outside it), and assignments place them by
-// another hash. The upgrade is refused before either store is
-// written, and the report names the policy and what the operator does.
+// another hash. The upgrade is refused before anything is written, and the
+// report names the policy and what the operator does.
 func TestAV040InstallationInACanaryIsRefusedBeforeAnythingIsWritten(t *testing.T) {
-	stores := v040(t, canary)
-	refused := requireRefused(t, stores,
+	db := v040(t, canary)
+	refused := requireRefused(t, db,
 		`version 2 of policy "Baseline" (`+v040Policy+`)`, "canary at 25%", "at application app_default", "by agents of environment env_default",
 		"finish the rollout at 100% or roll the policy back",
 		// The canary rolled version 1 back, and the organization still names it.
@@ -280,14 +223,14 @@ func TestAV040InstallationInACanaryIsRefusedBeforeAnythingIsWritten(t *testing.T
 
 	// What an operator reads before upgrading says the same, and the API does
 	// not start on the installation either.
-	report, err := Preflight(t.Context(), stores)
+	report, err := Preflight(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(report.Refusals, []preflight.Refusal(refused)) {
 		t.Errorf("the preflight reports %+v, and the upgrade refused %+v", report.Refusals, refused)
 	}
-	if err := Verify(t.Context(), stores); err == nil {
+	if err := Verify(t.Context(), db); err == nil {
 		t.Error("the API started on an installation whose upgrade is refused")
 	}
 }
@@ -295,101 +238,49 @@ func TestAV040InstallationInACanaryIsRefusedBeforeAnythingIsWritten(t *testing.T
 // Once the operator finishes the rollout on v0.4.0, the same installation
 // upgrades: the canary fixture with the rollout v0.4.0 writes at 100%.
 func TestTheCanaryInstallationUpgradesOnceItsRolloutIsFinished(t *testing.T) {
-	stores := v040(t, canary)
+	db := v040(t, canary)
 	// RolloutPolicy of v0.4.0 for {version: 2, canary_percent: 100} at the
 	// organization: the version becomes active at 100%, and the organization
 	// and every agent whose application and environment name no policy point
 	// at it. The application's own rollout is finished the same way.
-	if _, err := stores.Postgres.ExecContext(t.Context(), `
+	if _, err := db.ExecContext(t.Context(), `
 		UPDATE policy_versions SET status = 'active', canary_percent = 100 WHERE policy_id = '`+v040Policy+`' AND version = 2;
 		UPDATE organizations SET policy_version = 2;
 	`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Upgrade(t.Context(), stores); err != nil {
+	if err := Upgrade(t.Context(), db); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
-	requireAtThisBuild(t, stores)
+	requireAtThisBuild(t, db)
 }
 
-// Both stores are judged before either is written: a ClickHouse record this
-// build cannot stand on refuses the upgrade with PostgreSQL untouched.
-func TestARefusalInOneStoreLeavesTheOtherUnwritten(t *testing.T) {
-	stores := v040(t, seeded)
-	ctx := t.Context()
-	// ClickHouse ran a migration no release shipped, before checksums were recorded.
-	if err := ApplyClickHouseUpTo(ctx, stores.ClickHouse, released[ClickHouse]+1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := stores.ClickHouse.ExecContext(ctx, `ALTER TABLE schema_migrations DROP COLUMN checksum`); err != nil {
-		t.Fatal(err)
-	}
-	all, err := List(ClickHouse)
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireRefused(t, stores, "the clickhouse migration record", all[released[ClickHouse]].Name, "rebuild it from PostgreSQL")
-}
-
-// An upgrade that stopped between the stores, or inside one, is finished by
-// running it again.
+// An upgrade that stopped part way is finished by running it again.
 func TestAnUpgradeThatStoppedIsResumedByRunningItAgain(t *testing.T) {
-	stores := v040(t, rolledOut)
+	db := v040(t, rolledOut)
 	ctx := t.Context()
-	// The first run stopped inside PostgreSQL, after the policy conversion.
-	conversion := slices.IndexFunc(must(List(Postgres)), func(m Migration) bool {
+	// The first run stopped after the policy conversion.
+	conversion := slices.IndexFunc(must(List()), func(m Migration) bool {
 		return strings.HasSuffix(m.Name, "_replace_policy_pointers_with_assignments.sql")
 	})
-	if err := ApplyPostgresUpTo(ctx, stores.Postgres, conversion+1); err != nil {
+	if err := ApplyUpTo(ctx, db, conversion+1); err != nil {
 		t.Fatalf("the run that stopped: %v", err)
 	}
-	// The second finished PostgreSQL and stopped before ClickHouse.
-	if err := Upgrade(ctx, Stores{Postgres: stores.Postgres}); err != nil {
-		t.Fatalf("the run that finished postgres: %v", err)
+	if err := Verify(ctx, db); err == nil || !strings.Contains(err.Error(), "run ohmyrasp-migrate first") {
+		t.Fatalf("the API must not start on part of an upgrade: %v", err)
 	}
-	if got := len(recordedChecksums(t, stores.ClickHouse, ClickHouse)); got != released[ClickHouse] {
-		t.Fatalf("clickhouse holds %d migrations before the rerun", got)
-	}
-	if err := Verify(ctx, stores); err == nil || !strings.Contains(err.Error(), "clickhouse is not at this build's schema") {
-		t.Fatalf("the API must not start between the stores: %v", err)
-	}
-	if err := Upgrade(ctx, stores); err != nil {
+	if err := Upgrade(ctx, db); err != nil {
 		t.Fatalf("rerun: %v", err)
 	}
-	requireAtThisBuild(t, stores)
-}
-
-// An API left running may have read a month before the upgrade and record it
-// as rebuilt after it, though ClickHouse lost what it wrote.
-func TestAMonthRebuiltAcrossAnUpgradeIsRebuiltAgain(t *testing.T) {
-	stores := v040(t, seeded)
-	ctx := t.Context()
-	if err := Upgrade(ctx, Stores{Postgres: stores.Postgres}); err != nil {
-		t.Fatalf("upgrade postgres: %v", err)
-	}
-	if _, err := stores.Postgres.ExecContext(ctx, `
-		INSERT INTO event_months (month, generation, projected_generation) VALUES ('2020-01-01', 4, 3)
-	`); err != nil {
-		t.Fatal(err)
-	}
-	if err := Upgrade(ctx, stores); err != nil {
-		t.Fatalf("upgrade clickhouse: %v", err)
-	}
-	var due bool
-	if err := stores.Postgres.QueryRowContext(ctx, `
-		UPDATE event_months SET projected_generation = 4 WHERE month = '2020-01-01'
-		RETURNING generation <> projected_generation
-	`).Scan(&due); err != nil || !due {
-		t.Fatalf("the month counts as rebuilt although ClickHouse was migrated since: %v (%v)", due, err)
-	}
+	requireAtThisBuild(t, db)
 }
 
 // A replica that starts while an upgrade is changing the installation says
-// that it is not upgraded yet: it judges the stores by their records, and
+// that it is not upgraded yet: it judges the database by its record, and
 // never reads, or waits for, what a migration has locked or taken away.
 func TestAReplicaThatStartsDuringAnUpgradeSaysToRunIt(t *testing.T) {
-	stores := v040(t, rolledOut)
-	migrating, err := stores.Postgres.BeginTx(t.Context(), nil)
+	db := v040(t, rolledOut)
+	migrating, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +291,7 @@ func TestAReplicaThatStartsDuringAnUpgradeSaysToRunIt(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if err := Verify(ctx, stores); err == nil || !strings.Contains(err.Error(), "run ohmyrasp-migrate first") {
+	if err := Verify(ctx, db); err == nil || !strings.Contains(err.Error(), "run ohmyrasp-migrate first") {
 		t.Fatalf("expected the replica to ask for the upgrade, got %v", err)
 	}
 }
@@ -408,16 +299,16 @@ func TestAReplicaThatStartsDuringAnUpgradeSaysToRunIt(t *testing.T) {
 // A preflight that meets an upgrade waits for it and reports what it left,
 // never an installation that is part of one schema and part of the next.
 func TestAPreflightWaitsForAnUpgradeToEnd(t *testing.T) {
-	stores := v040(t, rolledOut)
+	db := v040(t, rolledOut)
 	ctx := t.Context()
 	type outcome struct {
 		report Report
 		err    error
 	}
 	reported := make(chan outcome, 1)
-	err := locked(ctx, stores.Postgres, installationlock.Hold, func(conn *sql.Conn) error {
+	err := locked(ctx, db, installationlock.Hold, func(conn *sql.Conn) error {
 		go func() {
-			report, err := Preflight(ctx, stores)
+			report, err := Preflight(ctx, db)
 			reported <- outcome{report, err}
 		}()
 		for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
@@ -431,14 +322,14 @@ func TestAPreflightWaitsForAnUpgradeToEnd(t *testing.T) {
 			default:
 			}
 		}
-		return applyPostgresMigrations(ctx, conn, must(List(Postgres)))
+		return applyMigrations(ctx, conn, must(List()))
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := <-reported
-	if got.err != nil || len(got.report.Refusals) > 0 || len(got.report.Pending[Postgres]) > 0 {
-		t.Fatalf("after the upgrade the preflight reports nothing left to migrate in postgres, got %+v, %v", got.report, got.err)
+	if got.err != nil || len(got.report.Refusals) > 0 || len(got.report.Pending) > 0 {
+		t.Fatalf("after the upgrade the preflight reports nothing left to migrate, got %+v, %v", got.report, got.err)
 	}
 }
 
@@ -453,23 +344,22 @@ func must[T any](value T, err error) T {
 // holds an older schema than the build expects. It is refused loudly, by the
 // migrator and by the API, instead of serving on it.
 func TestADatabaseWhoseMigrationsWereEditedSinceIsRefused(t *testing.T) {
-	stores := Stores{}
-	stores.Postgres = pgtest.Empty(t)
+	db := pgtest.Empty(t)
 	ctx := t.Context()
-	if err := Upgrade(ctx, stores); err != nil {
+	if err := Upgrade(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if err := Verify(ctx, stores); err != nil {
+	if err := Verify(ctx, db); err != nil {
 		t.Fatalf("a database this build migrated: %v", err)
 	}
 	// As if this migration had other text when the database applied it.
-	edited := must(List(Postgres))[released[Postgres]].Name
-	if _, err := stores.Postgres.ExecContext(ctx, `UPDATE schema_migrations SET checksum = repeat('0', 64) WHERE name = $1`, edited); err != nil {
+	edited := must(List())[released].Name
+	if _, err := db.ExecContext(ctx, `UPDATE schema_migrations SET checksum = repeat('0', 64) WHERE name = $1`, edited); err != nil {
 		t.Fatal(err)
 	}
-	requireRefused(t, stores, "the postgres migration record", edited, "changed after this database applied them", "Drop this database, create it empty")
+	requireRefused(t, db, "the migration record", edited, "changed after this database applied them", "Drop this database, create it empty")
 	var refused preflight.Refused
-	if err := Verify(ctx, stores); !errors.As(err, &refused) {
+	if err := Verify(ctx, db); !errors.As(err, &refused) {
 		t.Fatalf("the API started on a database with an edited migration: %v", err)
 	}
 }
@@ -503,11 +393,11 @@ func TestEveryConversionRefusesBeforeTheFirstWrite(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stores := v040(t, seeded)
-			if _, err := stores.Postgres.ExecContext(t.Context(), tc.change); err != nil {
+			db := v040(t, seeded)
+			if _, err := db.ExecContext(t.Context(), tc.change); err != nil {
 				t.Fatal(err)
 			}
-			requireRefused(t, stores, tc.facts...)
+			requireRefused(t, db, tc.facts...)
 		})
 	}
 }

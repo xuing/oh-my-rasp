@@ -10,25 +10,15 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// MaintenanceCleanup takes the data a cleanup selects out of the store in
-// one console transaction, which also records what analytics must take out
-// beside it, audits it, and bumps the months of the events it took last:
-// analytics follows from what committed (event_projection.go). A dry run
-// counts the same rows in one snapshot and writes nothing.
+// MaintenanceCleanup takes the data a cleanup selects out of the store and
+// audits it, in one console transaction. A dry run counts the same rows in
+// one snapshot and writes nothing.
 func (s *Store) MaintenanceCleanup(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
 	request, err := control.NormalizeMaintenanceCleanupRequest(request)
 	if err != nil {
 		return control.MaintenanceCleanupReport{}, err
 	}
 	report := control.MaintenanceCleanupReport{ApplicationID: request.ApplicationID, Before: request.Before, DryRun: request.DryRun}
-	switch {
-	case request.DryRun || !request.IncludeEvents:
-		report.Analytics = control.CleanupAnalyticsSkipped
-	case s.analytics == nil:
-		report.Analytics = control.CleanupAnalyticsUnavailable
-	default:
-		report.Analytics = control.CleanupAnalyticsQueued
-	}
 	if request.DryRun {
 		report.Counts, err = within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) (control.MaintenanceCleanupCounts, error) {
 			return countCleanup(ctx, tx, request)
@@ -39,9 +29,10 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, request control.Maintena
 		if report.Counts, err = countCleanup(ctx, tx, request); err != nil {
 			return err
 		}
-		var months []control.EventTime
 		if request.IncludeEvents {
-			if months, err = cleanupEvents(ctx, tx, request); err != nil {
+			// An event's deliveries go with it (ON DELETE CASCADE).
+			where, args := cleanupWhere("t", "event_ingest_outbox", "occurred_at", request)
+			if _, err := tx.ExecContext(ctx, `DELETE FROM event_ingest_outbox AS t `+where, args...); err != nil {
 				return err
 			}
 		}
@@ -53,14 +44,11 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, request control.Maintena
 				}
 			}
 		}
-		if err := s.audit(ctx, tx, control.AuditMaintenanceCleanup, "operational-data", map[string]any{
+		return s.audit(ctx, tx, control.AuditMaintenanceCleanup, "operational-data", map[string]any{
 			"application_id": request.ApplicationID,
 			"before":         request.Before.Format(time.RFC3339Nano),
 			"counts":         report.Counts,
-		}); err != nil {
-			return err
-		}
-		return touchEventMonths(ctx, tx, months)
+		})
 	})
 	if err != nil {
 		return control.MaintenanceCleanupReport{}, err
@@ -76,6 +64,9 @@ var cleanupClasses = []struct {
 	included   func(control.MaintenanceCleanupRequest) bool
 	count      func(*control.MaintenanceCleanupCounts) *int
 }{
+	{"rule_overhead_rollups", "bucket_start",
+		func(r control.MaintenanceCleanupRequest) bool { return r.IncludeEvents },
+		func(c *control.MaintenanceCleanupCounts) *int { return &c.RuleOverhead }},
 	{"alert_deliveries", "created_at",
 		func(r control.MaintenanceCleanupRequest) bool { return r.IncludeAlertDeliveries },
 		func(c *control.MaintenanceCleanupCounts) *int { return &c.AlertDeliveries }},
@@ -85,38 +76,6 @@ var cleanupClasses = []struct {
 	{"baseline_findings", "observed_at",
 		func(r control.MaintenanceCleanupRequest) bool { return r.IncludeBaselineFindings },
 		func(c *control.MaintenanceCleanupCounts) *int { return &c.BaselineFindings }},
-}
-
-// cleanupEvents deletes the events the cleanup selects, and with them their
-// deliveries (ON DELETE CASCADE), and records the analytics cleanup that
-// goes with them. It returns an event of each month it took events from.
-func cleanupEvents(ctx context.Context, tx *sql.Tx, request control.MaintenanceCleanupRequest) ([]control.EventTime, error) {
-	where, args := cleanupWhere("t", "event_ingest_outbox", "occurred_at", request)
-	rows, err := tx.QueryContext(ctx, `
-		WITH taken AS (DELETE FROM event_ingest_outbox AS t `+where+` RETURNING t.occurred_at)
-		SELECT min(occurred_at) FROM taken GROUP BY date_trunc('month', occurred_at AT TIME ZONE 'UTC')
-	`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var months []control.EventTime
-	for rows.Next() {
-		var at control.EventTime
-		if err := rows.Scan(&at); err != nil {
-			return nil, err
-		}
-		months = append(months, at)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	var application *string
-	if request.ApplicationID != "" {
-		application = &request.ApplicationID
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO analytics_cleanups (before, application_id) VALUES ($1, $2)`, request.Before, application)
-	return months, err
 }
 
 // countCleanup counts the rows the cleanup takes, each once: a delivery of

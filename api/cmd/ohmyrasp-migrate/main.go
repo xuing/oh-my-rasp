@@ -11,22 +11,17 @@ import (
 	"os"
 	"time"
 
-	_ "github.com/ClickHouse/clickhouse-go/v2"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
 func main() {
 	var postgresDSN string
-	var clickhouseDSN string
-	var skipClickHouse bool
 	var timeout time.Duration
 	var preflightOnly bool
 
 	flag.StringVar(&postgresDSN, "postgres-dsn", env("OHMYRASP_POSTGRES_DSN", ""), "PostgreSQL DSN")
-	flag.StringVar(&clickhouseDSN, "clickhouse-dsn", env("OHMYRASP_CLICKHOUSE_DSN", ""), "ClickHouse DSN")
-	flag.BoolVar(&skipClickHouse, "skip-clickhouse", false, "the installation has no ClickHouse")
-	flag.DurationVar(&timeout, "timeout", 30*time.Second, "how long to wait for each database to answer; the migrations themselves have no time limit")
+	flag.DurationVar(&timeout, "timeout", 30*time.Second, "how long to wait for the database to answer; the migrations themselves have no time limit")
 	flag.BoolVar(&preflightOnly, "preflight", false, "print, as JSON, the migrations an upgrade would apply and what it would refuse, write nothing, and exit 1 when it would refuse")
 	flag.Parse()
 
@@ -34,24 +29,14 @@ func main() {
 	slog.SetDefault(logger)
 	ctx := context.Background()
 
-	// PostgreSQL is always part of an upgrade: it holds the installation
-	// lock, and ClickHouse is a projection of it.
 	if postgresDSN == "" {
 		exit(errors.New("postgres DSN is required"))
 	}
-	var stores migrations.Stores
-	stores.Postgres = openAndPing(ctx, timeout, "pgx", postgresDSN, migrations.Postgres)
-	defer stores.Postgres.Close()
-	if !skipClickHouse {
-		if clickhouseDSN == "" {
-			exit(errors.New("clickhouse DSN is required unless -skip-clickhouse is set"))
-		}
-		stores.ClickHouse = openAndPing(ctx, timeout, "clickhouse", clickhouseDSN, migrations.ClickHouse)
-		defer stores.ClickHouse.Close()
-	}
+	db := openAndPing(ctx, timeout, postgresDSN)
+	defer db.Close()
 
 	if preflightOnly {
-		report, err := migrations.Preflight(ctx, stores)
+		report, err := migrations.Preflight(ctx, db)
 		if err != nil {
 			exit(err)
 		}
@@ -66,23 +51,23 @@ func main() {
 		return
 	}
 
-	logger.Info("upgrading", "clickhouse", stores.ClickHouse != nil)
-	if err := migrations.Upgrade(ctx, stores); err != nil {
+	logger.Info("upgrading")
+	if err := migrations.Upgrade(ctx, db); err != nil {
 		exit(err)
 	}
-	logger.Info("upgraded", "clickhouse", stores.ClickHouse != nil)
+	logger.Info("upgraded")
 }
 
-func openAndPing(ctx context.Context, timeout time.Duration, driver string, dsn string, dialect migrations.Dialect) *sql.DB {
-	db, err := sql.Open(driver, dsn)
+func openAndPing(ctx context.Context, timeout time.Duration, dsn string) *sql.DB {
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
-		exit(fmt.Errorf("open %s: %w", dialect, err))
+		exit(fmt.Errorf("open postgres: %w", err))
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		exit(fmt.Errorf("ping %s: %w", dialect, err))
+		exit(fmt.Errorf("ping postgres: %w", err))
 	}
 	return db
 }

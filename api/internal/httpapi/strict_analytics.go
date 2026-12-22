@@ -91,9 +91,8 @@ func (s *strictServer) GetObservabilityAnalytics(ctx context.Context, request ge
 func openAPIObservability(window control.AnalyticsWindow, report control.ObservabilityReport) generated.ObservabilityReport {
 	var out generated.ObservabilityReport
 	out.Window = generated.Window{From: window.From, To: window.To}
-	out.RuleOverhead.Available = report.RuleOverhead.Available
-	out.RuleOverhead.Items = make([]generated.RuleOverhead, len(report.RuleOverhead.Items))
-	for i, item := range report.RuleOverhead.Items {
+	out.RuleOverhead = make([]generated.RuleOverhead, len(report.RuleOverhead))
+	for i, item := range report.RuleOverhead {
 		converted := generated.RuleOverhead{
 			Hook: item.Hook, Algorithm: item.Algorithm, Executions: item.Executions, Blocked: item.Blocked,
 			AverageLatencyUs: item.AverageLatencyUS, MaxLatencyUs: item.MaxLatencyUS,
@@ -105,28 +104,25 @@ func openAPIObservability(window control.AnalyticsWindow, report control.Observa
 				converted.PolicyName = &item.PolicyName
 			}
 		}
-		out.RuleOverhead.Items[i] = converted
+		out.RuleOverhead[i] = converted
 	}
-	out.DetectionLatency.Available = report.DetectionLatency.Available
-	out.DetectionLatency.Items = make([]generated.HookLatency, len(report.DetectionLatency.Items))
-	for i, item := range report.DetectionLatency.Items {
-		out.DetectionLatency.Items[i] = generated.HookLatency{
+	out.DetectionLatency = make([]generated.HookLatency, len(report.DetectionLatency))
+	for i, item := range report.DetectionLatency {
+		out.DetectionLatency[i] = generated.HookLatency{
 			Hook: item.Hook, Samples: item.Samples, AverageLatencyUs: item.AverageLatencyUS,
 			P50LatencyUs: item.P50LatencyUS, P95LatencyUs: item.P95LatencyUS, MaxLatencyUs: item.MaxLatencyUS,
 		}
 	}
-	out.AgentOverhead.Available = report.AgentOverhead.Available
-	out.AgentOverhead.Items = make([]generated.AgentOverhead, len(report.AgentOverhead.Items))
-	for i, item := range report.AgentOverhead.Items {
-		out.AgentOverhead.Items[i] = generated.AgentOverhead{
+	out.AgentOverhead = make([]generated.AgentOverhead, len(report.AgentOverhead))
+	for i, item := range report.AgentOverhead {
+		out.AgentOverhead[i] = generated.AgentOverhead{
 			AgentId: item.AgentID, Samples: item.Samples, CpuOverheadPct: item.CPUOverheadPCT,
 			MemoryOverheadBytes: item.MemoryOverheadBytes, HookLatencyP95Us: item.HookLatencyP95US, RuleEvalP95Us: item.RuleEvalP95US,
 		}
 	}
-	out.PolicyPerformance.Available = report.PolicyPerformance.Available
-	out.PolicyPerformance.Items = make([]generated.PolicyPerformance, len(report.PolicyPerformance.Items))
-	for i, item := range report.PolicyPerformance.Items {
-		out.PolicyPerformance.Items[i] = generated.PolicyPerformance{
+	out.PolicyPerformance = make([]generated.PolicyPerformance, len(report.PolicyPerformance))
+	for i, item := range report.PolicyPerformance {
+		out.PolicyPerformance[i] = generated.PolicyPerformance{
 			PolicyId: item.PolicyID, PolicyVersion: item.PolicyVersion, Samples: item.Samples,
 			CpuOverheadPct: item.CPUOverheadPCT, HookLatencyP95Us: item.HookLatencyP95US, RuleEvalP95Us: item.RuleEvalP95US,
 		}
