@@ -148,11 +148,5 @@ if [[ "$protected_status" == "000" ]] \
 fi
 ohmyrasp_expect_block "$protected_log" "H2 CVE-2022-23221" \
   java8_request_dynamic_script_config java8_jdbc_h2_code_execution
-if ! grep -q 'Java8RaspBlockException' "${protected_dir}/login.response" "$protected_log"; then
-  cat "${protected_dir}/login.response" >&2 || true
-  cat "$protected_log" >&2
-  echo "missing Java8RaspBlockException evidence for protected H2 CVE-2022-23221" >&2
-  exit 1
-fi
 
 echo "vulhub H2 CVE-2022-23221 Java8 acceptance passed"

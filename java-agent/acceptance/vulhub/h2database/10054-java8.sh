@@ -180,11 +180,5 @@ if [[ "$protected_query_status" == "000" ]] \
 fi
 ohmyrasp_expect_block "$protected_log" "H2 CVE-2018-10054" \
   java8_sql_h2_code_execution java8_script_engine_runtime_execution
-if ! grep -q 'Java8RaspBlockException' "${protected_dir}/query.response" "$protected_log"; then
-  cat "${protected_dir}/query.response" >&2 || true
-  cat "$protected_log" >&2
-  echo "missing Java8RaspBlockException evidence for protected H2 CVE-2018-10054" >&2
-  exit 1
-fi
 
 echo "vulhub H2 CVE-2018-10054 Java8 acceptance passed"

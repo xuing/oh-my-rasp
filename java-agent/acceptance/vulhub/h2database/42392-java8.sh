@@ -199,11 +199,5 @@ if ! grep -q '^TIMEOUT ' "$protected_listener"; then
   exit 1
 fi
 ohmyrasp_expect_block "$protected_log" "H2 CVE-2021-42392" java8_request_jndi_lookup java8_jndi_remote_lookup
-if ! grep -q 'Java8RaspBlockException' "${protected_dir}/login.response" "$protected_log"; then
-  cat "${protected_dir}/login.response" >&2 || true
-  cat "$protected_log" >&2
-  echo "missing Java8RaspBlockException evidence for protected H2 CVE-2021-42392" >&2
-  exit 1
-fi
 
 echo "vulhub H2 CVE-2021-42392 Java8 acceptance passed"

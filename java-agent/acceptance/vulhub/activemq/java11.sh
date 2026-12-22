@@ -287,13 +287,8 @@ run_log4j2_set_config_chain() {
     return
   fi
 
-  if ! grep -q 'Java11RaspBlockException' "${dir}/log4j-setConfigText-evil.json" \
-      && ! grep -Eq '"algorithm":"(java11_file_script_write|java11_jmx_script_file_write)".*"action":"block"' "$protected_log"; then
-    cat "${dir}/log4j-setConfigText-evil.json" >&2 || true
-    cat "$protected_log" >&2 || true
-    echo "${prefix} ActiveMQ Log4j2 setConfigText was not blocked by Java11 RASP" >&2
-    exit 1
-  fi
+  ohmyrasp_expect_block "$protected_log" "ActiveMQ 5.17.3 Log4j2 setConfigText" \
+    java11_file_script_write java11_jmx_script_file_write
   if docker exec "$container" sh -c 'test -e /opt/activemq/webapps/admin/shell.jsp'; then
     docker exec "$container" sh -c 'sed -n "1,20p" /opt/activemq/webapps/admin/shell.jsp' >&2 || true
     echo "${prefix} ActiveMQ Log4j2 setConfigText created shell.jsp despite Java11 RASP" >&2
