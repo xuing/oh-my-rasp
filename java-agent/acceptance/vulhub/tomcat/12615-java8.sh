@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -152,18 +154,8 @@ run_protected() {
     echo "protected Tomcat executed the uploaded JSP" >&2
     exit 1
   fi
-  for attempt in $(seq 1 30); do
-    printf 'protected_block_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
-    if grep -Eq '"algorithm":"java8_file_script_write".*"action":"block"' "$protected_log"; then
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  cat "${protected_dir}/put.response" >&2 || true
-  cat "${protected_dir}/get.response" >&2 || true
-  echo "missing java8_file_script_write block event for Tomcat CVE-2017-12615" >&2
-  exit 1
+  ohmyrasp_expect_block "$protected_log" "Tomcat CVE-2017-12615" \
+    java8_request_server_side_script_put java8_file_script_write
 }
 
 build_vulhub_image

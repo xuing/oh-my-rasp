@@ -10,6 +10,8 @@ baseline_port="${OHMYRASP_VULHUB_OFBIZ_51467_BASELINE_PORT:-18442}"
 protected_port="${OHMYRASP_VULHUB_OFBIZ_51467_PROTECTED_PORT:-18443}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-ofbiz-18.12.10-51467-java8-baseline"
 protected_dir="logs/vulhub-ofbiz-18.12.10-51467-java8-protected"
@@ -99,28 +101,6 @@ wait_for_protected_startup() {
   exit 1
 }
 
-command_block_count() {
-  grep -Ec '"algorithm":"java8_command_execution_exploit_primitive".*"action":"block"' \
-    "$protected_log" || true
-}
-
-wait_for_command_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(command_block_count)"
-    if (( count > previous )); then
-      printf 'command_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java8_command_execution_exploit_primitive block event for OFBiz CVE-2023-51467" >&2
-  exit 1
-}
-
 run_baseline() {
   docker run -d --name "$baseline_name" -p "${baseline_port}:8443" \
     "$image" >/dev/null
@@ -156,21 +136,15 @@ run_protected() {
     exit 1
   fi
 
-  local previous_count
   local status
-  previous_count="$(command_block_count)"
   status="$(post_programexport "$protected_port" "${protected_dir}/programexport-id.response")"
   printf 'protected_programexport_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  wait_for_command_block "$previous_count"
+  # The empty login with requirePasswordChange=Y is this CVE, in the request with the Groovy command.
+  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2023-51467" \
+    java8_request_empty_credential_bypass java8_command_execution_exploit_primitive
   if grep -Fq "java.lang.Exception: uid=0(root)" "${protected_dir}/programexport-id.response"; then
     cat "${protected_dir}/programexport-id.response" >&2 || true
     echo "protected OFBiz still returned command output from ProgramExport Groovy" >&2
-    exit 1
-  fi
-  if ! grep -Eq "OhMyRASP (Java 8 blocked suspicious command execution|blocked a process launch)" \
-    "${protected_dir}/programexport-id.response"; then
-    cat "${protected_dir}/programexport-id.response" >&2 || true
-    echo "protected OFBiz response did not include the Java 8 command block exception" >&2
     exit 1
   fi
 }

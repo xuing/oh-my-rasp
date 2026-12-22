@@ -10,7 +10,7 @@
 |--------|------:|
 | Hook families (instrumentation points) | 36 |
 | Detector capabilities (public `detect*` entry points) | 63 |
-| Algorithm signatures asserted in acceptance scripts | 191 |
+| Algorithm signatures asserted in acceptance scripts | 208 |
 | End-to-end vulnerability acceptance scenarios | 139 |
 | JDK lines exercised | 6 |
 | Primary rule ids defined, not wired (in none of the counts above) | 0 |
@@ -410,6 +410,7 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `java11_jmx_script_file_write`
 - `java11_jndi_remote_lookup`
 - `java11_request_default_jwt_secret`
+- `java11_request_java_bean_pollution`
 - `java11_request_typed_payload_deserialization`
 - `java11_script_engine_runtime_execution`
 - `java11_ssrf_loopback_admin`
@@ -429,10 +430,12 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `java17_jmx_remote_config_source`
 - `java17_jndi_remote_lookup`
 - `java17_request_debug_process_launch`
+- `java17_request_expression_parameter`
 - `java17_request_internal_forward`
 - `java17_request_jwt_verification_failure`
 - `java17_request_ogc_filter_sql_injection`
 - `java17_request_path_confusion`
+- `java17_request_template_parameter`
 - `java17_request_typed_payload_deserialization`
 - `java17_script_engine_runtime_execution`
 - `java17_ssrf_loopback_admin`
@@ -460,14 +463,28 @@ tracked in the [Vulhub coverage ledger](../../docs/development/vulhub-coverage.m
 - `java8_jmx_remote_config_source`
 - `java8_jndi_remote_lookup`
 - `java8_request_default_crypto_cookie`
+- `java8_request_dynamic_script_config`
+- `java8_request_empty_credential_bypass`
+- `java8_request_expression_parameter`
+- `java8_request_expression_parameter_name`
+- `java8_request_expression_path`
 - `java8_request_forged_include_attribute`
 - `java8_request_internal_identity`
+- `java8_request_jndi_lookup`
+- `java8_request_json_patch_expression`
+- `java8_request_message_selector_expression`
 - `java8_request_path_confusion`
+- `java8_request_remote_import_script_write`
 - `java8_request_remote_job_submission`
+- `java8_request_server_side_script_put`
 - `java8_request_session_file_deserialization`
 - `java8_request_template_source`
+- `java8_request_typed_parameter_deserialization`
 - `java8_request_typed_payload_deserialization`
+- `java8_request_xml_polymorphic_gadget`
 - `java8_script_engine_runtime_execution`
+- `java8_sql_derby_code_execution`
+- `java8_sql_h2_code_execution`
 - `java8_sql_identifier_injection`
 - `java8_ssrf_loopback_admin`
 - `java8_xml_decoder_runtime_execution`

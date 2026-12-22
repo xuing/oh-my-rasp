@@ -10,6 +10,8 @@ baseline_port="${OHMYRASP_VULHUB_GEOSERVER_BASELINE_PORT:-18280}"
 protected_port="${OHMYRASP_VULHUB_GEOSERVER_PROTECTED_PORT:-18281}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
 baseline_dir="logs/vulhub-geoserver-2.23.2-java17-baseline"
 protected_dir="logs/vulhub-geoserver-2.23.2-java17-protected"
@@ -95,11 +97,8 @@ if grep -q 'ProcessImpl cannot be cast' "${protected_dir}/wfs-valuereference.txt
   echo "protected GeoServer CVE-2024-36401 request still reached Runtime.exec" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java17_command_execution_exploit_primitive".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java17_command_execution_exploit_primitive block event for GeoServer CVE-2024-36401" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2024-36401" \
+  java17_request_expression_parameter java17_command_execution_exploit_primitive
 if grep -q '"algorithm":"java17_xxe_external_entity_protocol"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "GeoServer runtime DTDs were incorrectly reported as XXE" >&2

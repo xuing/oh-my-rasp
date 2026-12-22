@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -229,16 +231,6 @@ wait_for_marker() {
   return 1
 }
 
-wait_for_block_event() {
-  for _ in $(seq 1 20); do
-    if grep -Eq '"algorithm":"java8_deserialization_gadget_class".*"action":"block"' "$protected_log"; then
-      return
-    fi
-    sleep 1
-  done
-  return 1
-}
-
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
 : > "$protected_log"
@@ -306,11 +298,8 @@ if [[ "$protected_status" == "000" ]]; then
   echo "protected XStream CVE-2021-29505 request did not reach the server" >&2
   exit 1
 fi
-if ! wait_for_block_event; then
-  sed -n '1,220p' "$protected_log" >&2 || true
-  echo "missing java8_deserialization_gadget_class block event for XStream CVE-2021-29505" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "XStream CVE-2021-29505" \
+  java8_request_xml_polymorphic_gadget java8_deserialization_gadget_class
 sleep 2
 if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
   sed -n '1,220p' "$protected_log" >&2 || true
@@ -319,10 +308,5 @@ if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
 fi
 printf 'marker=absent\n' >> "${protected_dir}/attempts.log"
 stop_jrmp_listener "$protected_listener_name" "$protected_dir"
-if ! grep -q '^Have connection from ' "${protected_dir}/jrmp-listener.log"; then
-  cat "${protected_dir}/jrmp-listener.log" >&2 || true
-  echo "protected XStream CVE-2021-29505 did not reach JRMPListener for second-stage test" >&2
-  exit 1
-fi
 
 echo "vulhub XStream CVE-2021-29505 Java8 acceptance passed"

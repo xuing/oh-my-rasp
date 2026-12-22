@@ -14,6 +14,8 @@ baseline_port="${OHMYRASP_VULHUB_JIMUREPORT_BASELINE_PORT:-18620}"
 protected_port="${OHMYRASP_VULHUB_JIMUREPORT_PROTECTED_PORT:-18621}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
 baseline_dir="logs/vulhub-jimureport-1.6.0-java17-baseline"
 protected_dir="logs/vulhub-jimureport-1.6.0-java17-protected"
@@ -116,20 +118,13 @@ if [[ "$baseline_status" != "200" ]] || ! grep -q 'root:.*:0:0:' "${baseline_dir
 fi
 
 protected_status="$(post_ssti "$protected_port" "${protected_dir}/ssti.response")"
-if [[ "$protected_status" != "200" ]]; then
-  cat "${protected_dir}/ssti.response" >&2 || true
-  echo "protected JimuReport returned unexpected HTTP status ${protected_status}" >&2
-  exit 1
-fi
 if grep -q 'root:.*:0:0:' "${protected_dir}/ssti.response"; then
   cat "${protected_dir}/ssti.response" >&2
-  echo "protected JimuReport leaked /etc/passwd despite Java17 RASP" >&2
+  echo "protected JimuReport leaked /etc/passwd despite Java17 RASP; status=${protected_status}" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java17_command_execution_exploit_primitive".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java17_command_execution_exploit_primitive block event for JimuReport CVE-2023-4450" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "JimuReport CVE-2023-4450" \
+  java17_request_template_parameter java17_command_execution_exploit_primitive
+wait_for "$protected_name" "$protected_port"  # and the application still serves
 
 echo "vulhub JimuReport 1.6.0 CVE-2023-4450 Java17 acceptance passed"

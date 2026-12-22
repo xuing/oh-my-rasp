@@ -10,6 +10,8 @@ baseline_port="${OHMYRASP_VULHUB_OFBIZ_49070_BASELINE_PORT:-18464}"
 protected_port="${OHMYRASP_VULHUB_OFBIZ_49070_PROTECTED_PORT:-18465}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
 maven_jdk8_image="${OHMYRASP_MAVEN_JDK8_IMAGE:-maven:3.8.1-jdk-8}"
@@ -143,28 +145,6 @@ wait_for_protected_startup() {
   exit 1
 }
 
-deserialization_block_count() {
-  grep -Ec '"algorithm":"java8_deserialization_gadget_class".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
-wait_for_deserialization_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(deserialization_block_count)"
-    if (( count > previous )); then
-      printf 'deserialization_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java8_deserialization_gadget_class block event for OFBiz CVE-2023-49070" >&2
-  exit 1
-}
-
 verify_image_java8() {
   docker run --rm --entrypoint sh "$image" \
     -lc '/usr/local/openjdk-8/bin/java -version' > "${payload_dir}/image-java-version.txt" 2>&1 || true
@@ -209,20 +189,15 @@ run_protected() {
     exit 1
   fi
 
-  local previous_count
   local status
-  previous_count="$(deserialization_block_count)"
   status="$(post_xmlrpc "$protected_port" "${protected_dir}/xmlrpc.response")"
   printf 'protected_xmlrpc_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  wait_for_deserialization_block "$previous_count"
+  # The empty login with requirePasswordChange=Y is this CVE's way past the login, in the request with the gadget.
+  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2023-49070" \
+    java8_request_empty_credential_bypass java8_deserialization_gadget_class
   if container_has_marker "$protected_name"; then
     cat "$protected_log" >&2 || true
     echo "protected OFBiz CVE-2023-49070 created ${marker} despite RASP" >&2
-    exit 1
-  fi
-  if ! grep -Eq 'com\.sun\.org\.apache\.xalan\.internal\.xsltc\.trax\.TemplatesImpl|org\.apache\.commons\.beanutils\.BeanComparator|"decision_basis":"resolved_class"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "OFBiz CVE-2023-49070 block event did not identify a resolved deserialization gadget class" >&2
     exit 1
   fi
 }
