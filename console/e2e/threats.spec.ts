@@ -62,7 +62,7 @@ test("an event moved to the recycle bin can be restored", async ({ page, seed, a
   expect(Date.now() - Date.parse(movedAt ?? "")).toBeLessThan(5 * 60_000);
   await binned.getByRole("checkbox", { name: t.common.selectRow(attack.message) }).check();
   await page.getByRole("button", { name: t.threats.restore }).click();
-  await expect(page.getByText(t.threats.restored(1))).toBeVisible();
+  await expect(binned).toBeHidden();
 
   await page.getByRole("button", { name: t.threats.backToEvents }).click();
   await expect(page.getByRole("row").filter({ hasText: attack.message })).toBeVisible();
