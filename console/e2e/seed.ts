@@ -7,6 +7,7 @@ import {
   deleteApplication,
   deleteEvents,
   deleteUser,
+  getEvent,
   getPolicy,
   previewPolicyAssignment,
   purgeEvents,
@@ -161,14 +162,12 @@ export async function removeOwned(client: Client) {
   };
 
   await each("alert_rule", (id) => deleteAlertRule({ client, throwOnError: false, path: { alertRuleID: id } }));
-  const events = of("event");
-  if (events.length > 0) {
-    const what = `events ${events.join(", ")}`;
-    const purged =
-      (await confirmed(what, () => deleteEvents({ client, throwOnError: false, body: { ids: events } }))) &&
-      (await confirmed(what, () => purgeEvents({ client, throwOnError: false, body: { ids: events } })));
-    if (!purged) remaining.push(...events.map((id) => ({ kind: "event" as const, id })));
-  }
+  await each("event", async (id) => {
+    const read = await getEvent({ client, throwOnError: false, path: { eventID: id } });
+    if (!read.data) return read;
+    const moved = await deleteEvents({ client, throwOnError: false, body: { ids: [id] } });
+    return moved.data ? purgeEvents({ client, throwOnError: false, body: { ids: [id] } }) : moved;
+  });
   await each("application", (id) => deleteApplication({ client, throwOnError: false, path: { appID: id } }));
   await each("policy", async (id) => {
     const read = await getPolicy({ client, throwOnError: false, path: { policyID: id } });
