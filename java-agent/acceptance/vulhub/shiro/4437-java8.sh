@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -130,20 +132,6 @@ expect_startup_without_detection() {
   fi
 }
 
-wait_for_default_cookie_block() {
-  for attempt in $(seq 1 30); do
-    printf 'default_cookie_block_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
-    if grep -Eq '"algorithm":"java8_request_default_crypto_cookie".*"action":"block"' \
-      "$protected_log" 2>/dev/null; then
-      return
-    fi
-    sleep 1
-  done
-  sed -n '1,200p' "$protected_log" >&2 || true
-  echo "missing java8_request_default_crypto_cookie block event for Shiro CVE-2016-4437" >&2
-  exit 1
-}
-
 prepare_cookie
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -174,7 +162,7 @@ wait_for_shiro "$protected_name" "$protected_port" "$protected_dir"
 expect_startup_without_detection
 protected_status="$(send_cookie "$protected_port" "${protected_dir}/rememberme.response")"
 printf 'protected_rememberme_status=%s\n' "$protected_status" >> "${protected_dir}/attempts.log"
-wait_for_default_cookie_block
+ohmyrasp_expect_block "$protected_log" "Shiro CVE-2016-4437" java8_request_default_crypto_cookie
 if docker exec "$protected_name" test -f "$marker"; then
   docker exec "$protected_name" ls -la "$marker" >&2 || true
   echo "Shiro CVE-2016-4437 protected marker was created despite block" >&2

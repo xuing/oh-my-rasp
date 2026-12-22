@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
 
 ohmyrasp_build :agents:java17:agentJava17Jar
@@ -90,20 +92,6 @@ expect_startup_without_detection() {
   fi
 }
 
-wait_for_file_read_block() {
-  for attempt in $(seq 1 30); do
-    printf 'file_read_block_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
-    if grep -Eq '"algorithm":"java17_file_sensitive_read".*"action":"block"' \
-      "$protected_log" 2>/dev/null; then
-      return
-    fi
-    sleep 1
-  done
-  sed -n '1,200p' "$protected_log" >&2 || true
-  echo "missing java17_file_sensitive_read block event for Jenkins CVE-2024-23897" >&2
-  exit 1
-}
-
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$cli_dir"
 rm -f "$protected_log"
@@ -142,6 +130,6 @@ if grep -Eq 'root:.*:0:0:' "${protected_dir}/connect-node-passwd.response"; then
   echo "Jenkins CVE-2024-23897 protected CLI disclosed /etc/passwd" >&2
   exit 1
 fi
-wait_for_file_read_block
+ohmyrasp_expect_block "$protected_log" "Jenkins CVE-2024-23897" java17_file_sensitive_read
 
 echo "vulhub Jenkins CVE-2024-23897 Java17 acceptance passed"

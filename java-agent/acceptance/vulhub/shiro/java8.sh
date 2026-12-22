@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -171,11 +173,7 @@ run_case() {
     echo "protected Shiro ${version} exploit path was not blocked" >&2
     exit 1
   fi
-  if ! grep -q '"algorithm":"java8_request_path_confusion".*"action":"block"' "$protected_log"; then
-    cat "$protected_log" >&2
-    echo "missing java8_request_path_confusion block event for Shiro ${version}" >&2
-    exit 1
-  fi
+  ohmyrasp_expect_block "$protected_log" "Shiro ${version}" java8_request_path_confusion
 }
 
 run_case \

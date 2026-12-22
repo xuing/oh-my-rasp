@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -150,11 +152,7 @@ if [[ "$(marker_state "$protected_name")" != "missing" ]]; then
   echo "protected Solr DataImportHandler still created ${marker}" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_script_engine_runtime_execution".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java8_script_engine_runtime_execution block event for Solr DataImportHandler RCE" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Solr DataImportHandler RCE" java8_script_engine_runtime_execution
 if ! grep -q '"Full Import failed"' "${protected_dir}/dataimport.response"; then
   cat "${protected_dir}/dataimport.response" >&2 || true
   echo "protected Solr DataImportHandler response did not report a failed import" >&2

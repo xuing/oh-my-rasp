@@ -14,6 +14,8 @@ baseline_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_110216_BASELINE_CLUSTER:-ohmyr
 protected_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_110216_PROTECTED_CLUSTER:-ohmyrasp-es110216-protected}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-elasticsearch-110216-java8-baseline"
 protected_dir="logs/vulhub-elasticsearch-110216-java8-protected"
@@ -217,11 +219,7 @@ if grep -q '"accepted":true' "${protected_dir}/snapshot.response"; then
   echo "protected WooYun-2015-110216 snapshot succeeded despite Java8 RASP" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_file_script_write".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java8_file_script_write block event for WooYun-2015-110216" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "WooYun-2015-110216" java8_file_script_write
 if ! grep -q 'Java8RaspBlockException' "${protected_dir}/snapshot.response"; then
   cat "${protected_dir}/snapshot.response" >&2 || true
   echo "missing Java8RaspBlockException evidence for protected WooYun-2015-110216" >&2

@@ -12,6 +12,8 @@ baseline_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_3120_BASELINE_CLUSTER:-ohmyras
 protected_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_3120_PROTECTED_CLUSTER:-ohmyrasp-es3120-protected}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-elasticsearch-3120-java8-baseline"
 protected_dir="logs/vulhub-elasticsearch-3120-java8-protected"
@@ -173,14 +175,6 @@ if ! grep -q 'Java8RaspBlockException' "${protected_dir}/attack.response"; then
   echo "protected Elasticsearch CVE-2014-3120 response did not expose the blocked shard failure; status=${protected_status}" >&2
   exit 1
 fi
-for _ in $(seq 1 30); do
-  if grep -q '"algorithm":"java8_command_execution_exploit_primitive".*"action":"block"' "$protected_log"; then
-    echo "vulhub Elasticsearch CVE-2014-3120 Java8 acceptance passed"
-    exit 0
-  fi
-  sleep 1
-done
+ohmyrasp_expect_block "$protected_log" "Elasticsearch CVE-2014-3120" java8_command_execution_exploit_primitive
 
-cat "$protected_log" >&2
-echo "missing java8_command_execution_exploit_primitive block event for Elasticsearch CVE-2014-3120" >&2
-exit 1
+echo "vulhub Elasticsearch CVE-2014-3120 Java8 acceptance passed"

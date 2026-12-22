@@ -10,6 +10,8 @@ baseline_port="${OHMYRASP_VULHUB_HUGEGRAPH_BASELINE_PORT:-18420}"
 protected_port="${OHMYRASP_VULHUB_HUGEGRAPH_PROTECTED_PORT:-18421}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
 baseline_dir="logs/vulhub-hugegraph-1.2.0-java11-baseline"
 protected_dir="logs/vulhub-hugegraph-1.2.0-java11-protected"
@@ -135,10 +137,6 @@ if docker exec "$protected_name" test -e "$success_file"; then
   echo "protected HugeGraph created ${success_file} despite Java11 RASP" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java11_command_execution_exploit_primitive".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java11_command_execution_exploit_primitive block event for HugeGraph CVE-2024-27348" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "HugeGraph CVE-2024-27348" java11_command_execution_exploit_primitive
 
 echo "vulhub HugeGraph 1.2.0 CVE-2024-27348 Java11 acceptance passed"

@@ -13,6 +13,8 @@ baseline_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_5531_BASELINE_CLUSTER:-ohmyras
 protected_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_5531_PROTECTED_CLUSTER:-ohmyrasp-es5531-protected}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-elasticsearch-5531-java8-baseline"
 protected_dir="logs/vulhub-elasticsearch-5531-java8-protected"
@@ -148,11 +150,7 @@ if [[ "$protected_status" == "000" ]] \
   echo "protected Elasticsearch CVE-2015-5531 traversal was not blocked before passwd disclosure; status=${protected_status}" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_file_sensitive_read".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java8_file_sensitive_read block event for Elasticsearch CVE-2015-5531" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Elasticsearch CVE-2015-5531" java8_file_sensitive_read
 if ! grep -q 'Java8RaspBlockException' "${protected_dir}/attack.response"; then
   sed -n '1,180p' "${protected_dir}/attack.response" >&2 || true
   echo "missing Java8RaspBlockException evidence for protected Elasticsearch CVE-2015-5531" >&2

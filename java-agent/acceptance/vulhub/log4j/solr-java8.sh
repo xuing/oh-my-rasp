@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -171,10 +173,6 @@ if [[ "$protected_status" == "000" ]]; then
   echo "protected Solr Log4Shell request did not reach the HTTP endpoint" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_jndi_remote_lookup".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java8_jndi_remote_lookup block event for Solr Log4Shell" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Solr Log4Shell" java8_jndi_remote_lookup
 
 echo "vulhub Log4j CVE-2021-44228 Solr Java8 acceptance passed"

@@ -10,6 +10,8 @@ baseline_port="${OHMYRASP_VULHUB_SPRING_BOOT_JETTY_BASELINE_PORT:-18720}"
 protected_port="${OHMYRASP_VULHUB_SPRING_BOOT_JETTY_PROTECTED_PORT:-18721}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
 baseline_dir="logs/vulhub-spring-boot-jetty-3.2.4-java17-baseline"
 protected_dir="logs/vulhub-spring-boot-jetty-3.2.4-java17-protected"
@@ -147,11 +149,7 @@ if grep -q '^root:.*:0:0:' "${protected_dir}/ghostbits-passwd.body"; then
   echo "protected Spring Boot Jetty CVE-2025-41242 request still read /etc/passwd" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java17_request_path_confusion".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java17_request_path_confusion block event for Spring Boot Jetty CVE-2025-41242" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Spring Boot Jetty CVE-2025-41242" java17_request_path_confusion
 if [[ "$protected_status" == "200" ]]; then
   cat "${protected_dir}/ghostbits-passwd.headers" >&2 || true
   cat "${protected_dir}/ghostbits-passwd.body" >&2 || true
