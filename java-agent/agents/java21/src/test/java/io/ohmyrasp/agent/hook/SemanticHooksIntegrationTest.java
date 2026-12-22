@@ -271,38 +271,7 @@ final class SemanticHooksIntegrationTest {
                   SemanticConfig.ALL_HOOKS_MASK,
                   null,
                   null));
-      Object chainServletReq =
-          new Object() {
-            @SuppressWarnings("unused")
-            public String getMethod() {
-              return "POST";
-            }
-
-            @SuppressWarnings("unused")
-            public String getRequestURI() {
-              return "/api/workflow";
-            }
-
-            @SuppressWarnings("unused")
-            public String getQueryString() {
-              return "";
-            }
-
-            @SuppressWarnings("unused")
-            public Map<String, String[]> getParameterMap() {
-              return Map.of();
-            }
-
-            @SuppressWarnings("unused")
-            public java.util.Enumeration<String> getHeaderNames() {
-              return java.util.Collections.enumeration(List.of());
-            }
-
-            @SuppressWarnings("unused")
-            public String getHeader(String name) {
-              return null;
-            }
-          };
+      Object chainServletReq = new PeerRequest();
       OhMyRaspHooks.enterHttpRequest(chainServletReq, null);
       probability.set(0.60d);
       assertDoesNotThrow(() -> OhMyRaspHooks.beforeSql(suspiciousSql));
@@ -317,6 +286,8 @@ final class SemanticHooksIntegrationTest {
       assertTrue(
           cmdSent.contains("\"request_chain\":[") && cmdSent.contains("\"hook\":\"sql\""),
           "second sink on same HTTP request must carry preceding sql breadcrumb: " + cmdSent);
+      assertTrue(cmdSent.contains("\"uri\":\"/api/workflow\""), cmdSent);
+      assertFalse(cmdSent.contains("203.0.113.7"), "the scorer is not told who sent the request: " + cmdSent);
       OhMyRaspHooks.exitHttpRequest();
 
       // Follow-up request on the same pooled thread starts with NO breadcrumbs from request 1.
@@ -349,6 +320,7 @@ final class SemanticHooksIntegrationTest {
           observed.contains("\"observation_id\":\"obs_")
               && observed.contains("\"observed_at\":\"")
               && observed.contains("\"request_seq\":1")
+              && observed.contains("\"remote_addr\":\"203.0.113.7\"")
               && observed.contains("\"hook\":\"sql\""),
           "monitor-mode suspicious-miss must submit observe envelope: " + observed);
       assertTrue(
@@ -388,5 +360,14 @@ final class SemanticHooksIntegrationTest {
     } finally {
       server.stop(0);
     }
+  }
+
+  /** A request that names its peer. Public: the agent reads it by reflection, as a container's. */
+  public static final class PeerRequest {
+    public String getMethod() { return "POST"; }
+    public String getRequestURI() { return "/api/workflow"; }
+    public String getQueryString() { return ""; }
+    public Map<String, String[]> getParameterMap() { return Map.of(); }
+    public String getRemoteAddr() { return "203.0.113.7"; }
   }
 }

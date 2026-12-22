@@ -100,15 +100,15 @@ pub fn observe_client_event_id(hostname: &str, observation_id: &str) -> String {
     format!("evt_obs_{}", &hex[..24])
 }
 
+/// The rule an observation is recorded under; `hook` is trimmed and in lower case.
 fn semantic_rule_id(hook: &str) -> &'static str {
-    match hook.trim().to_ascii_lowercase().as_str() {
+    match hook {
         "command" => "command_semantic_decision",
         "deserialization" => "deserialization_semantic_decision",
         "expression" => "expression_semantic_decision",
         "fileupload" => "fileUpload_semantic_decision",
         "jndi" => "jndi_semantic_decision",
         "readfile" => "readFile_semantic_decision",
-        "request" => "request_semantic_decision",
         "sql" => "sql_semantic_decision",
         "ssrf" => "ssrf_semantic_decision",
         "writefile" => "writeFile_semantic_decision",
@@ -186,30 +186,24 @@ fn build_async_observe_event(
     {
         details.insert("adjudicated_algorithm".into(), json!(finding.algorithm));
     }
-    let req_obj = if let Some(r) = &req.eval.request {
-        // Match the agent-daemon RawEvent contract where request.parameters maps each name
-        // to an array of redacted values (e.g. {"target": ["db_audit"]}).
-        let params: BTreeMap<&str, [&str; 1]> = r
-            .parameters
-            .iter()
-            .map(|(k, v)| (k.as_str(), [v.as_str()]))
-            .collect();
-        json!({
-            "method": r.method,
-            "uri": r.uri,
-            "query": r.query,
-            "parameters": params,
-            "headers": r.headers,
-        })
-    } else {
-        json!({
-            "method": "",
-            "uri": "",
-            "query": "",
-            "parameters": {},
-            "headers": {},
-        })
-    };
+    let r = req.eval.request.clone().unwrap_or_default();
+    // Match the agent-daemon RawEvent contract where request.parameters maps each name
+    // to an array of redacted values (e.g. {"target": ["db_audit"]}).
+    let params: BTreeMap<&str, [&str; 1]> = r
+        .parameters
+        .iter()
+        .map(|(k, v)| (k.as_str(), [v.as_str()]))
+        .collect();
+    let mut request = json!({
+        "method": r.method,
+        "uri": r.uri,
+        "query": r.query,
+        "parameters": params,
+        "headers": r.headers,
+    });
+    if !req.remote_addr.is_empty() {
+        request["remote_addr"] = json!(req.remote_addr);
+    }
     // Always record action="log" (the actual action taken on the non-blocking request, even if
     // probability >= block_threshold) and latency_us=0 because remote scoring ran off the business
     // thread (background scoring duration is recorded separately in details.scoring_latency_ms).
@@ -222,7 +216,7 @@ fn build_async_observe_event(
         "confidence": confidence,
         "latency_us": 0,
         "message": message,
-        "request": req_obj,
+        "request": request,
         "details": details,
     })
 }

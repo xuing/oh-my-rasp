@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.backport;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.appendEvent;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.decide;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.line;
+import static io.ohmyrasp.agent.backport.BackportEventWriter.remoteAddr;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.CURRENT_REQUEST;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.DISPATCH;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.requestHeader;
@@ -233,6 +234,7 @@ final class BackportSemanticHooks {
             operation,
             payload,
             reqInfo,
+            remoteAddr(),
             OWN_IO_GUARD,
             canBlock,
             trace,
@@ -397,6 +399,7 @@ final class BackportSemanticHooks {
             finding.algorithm,
             redactedDetail,
             reqInfo,
+            remoteAddr(),
             info,
             OWN_IO_GUARD,
             canBlock,
@@ -458,6 +461,7 @@ final class BackportSemanticHooks {
             operation,
             sinkPayload,
             reqInfo,
+            remoteAddr(),
             OWN_IO_GUARD,
             canBlock,
             trace,
