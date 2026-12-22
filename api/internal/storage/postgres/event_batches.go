@@ -26,8 +26,7 @@ func (s *Store) RestoreEvents(ctx context.Context, eventIDs []string) ([]string,
 }
 
 // PurgeEvents purges events in the recycle bin, which hides them from every
-// read at once (see purgeEvents). Analytics never held their content, and
-// drops them from its counts when it rebuilds their months.
+// read at once (see purgeEvents).
 func (s *Store) PurgeEvents(ctx context.Context, eventIDs []string) ([]string, error) {
 	return s.changeEvents(ctx, control.AuditEventPurge, eventIDs, func(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
 		return purgeEvents(ctx, tx, eventIDs, now)
@@ -37,10 +36,10 @@ func (s *Store) PurgeEvents(ctx context.Context, eventIDs []string) ([]string, e
 // purgeEvents purges the events among eventIDs that are in the recycle bin
 // and in the caller's scope, in one statement: it marks them, clears what they
 // reported (the rows stay so their ids keep deduplicating replayed batches)
-// and removes the alert deliveries they fired; then it bumps their months. It
-// returns the purged ids in request order. It runs inside a console change,
-// which holds the installation lock exclusively, so nothing else writes these
-// events or their deliveries meanwhile.
+// and removes the alert deliveries they fired. It returns the purged ids in
+// request order. It runs inside a console change, which holds the installation
+// lock exclusively, so nothing else writes these events or their deliveries
+// meanwhile.
 func purgeEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, now time.Time) ([]string, error) {
 	where, args := tenancy.FromContext(ctx).PostgreSQL("e.application_id",
 		[]string{"e.id = ANY($1::text[])", "e.purged_at IS NULL", "e.deleted_at IS NOT NULL"}, []any{eventIDs, now})
@@ -50,31 +49,25 @@ func purgeEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, now time.Ti
 			SET purged_at = $2, message = '', attributes = '{}'::jsonb, hook = '', algorithm = '',
 				severity = '', reported_severity = NULL, policy_id = NULL, policy_version = 0
 			WHERE `+strings.Join(where, " AND ")+`
-			RETURNING e.id, e.occurred_at
+			RETURNING e.id
 		), fired AS (
 			DELETE FROM alert_deliveries d USING purged WHERE d.event_id = purged.id
 		)
-		SELECT id, occurred_at FROM purged
+		SELECT id FROM purged
 	`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	marked := map[string]bool{}
-	var times []control.EventTime
 	for rows.Next() {
 		var id string
-		var at control.EventTime
-		if err := rows.Scan(&id, &at); err != nil {
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
 		marked[id] = true
-		times = append(times, at)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := touchEventMonths(ctx, tx, times); err != nil {
 		return nil, err
 	}
 	return inRequestOrder(eventIDs, marked), nil

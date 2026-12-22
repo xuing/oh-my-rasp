@@ -4,7 +4,7 @@
     "api/internal/control/store.go": 7340,
     "api/internal/httpapi/strict.go": 1775,
     "api/internal/storage/postgres/": 32768,
-    "api/internal/storage/postgres/store.go": 7385,
+    "api/internal/storage/postgres/store.go": 6605,
     "daemon/src/control.rs": 17678,
     "daemon/src/decision.rs": 31648,
     "daemon/src/decision/": 32768,

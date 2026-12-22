@@ -65,8 +65,8 @@ ALTER TABLE event_ingest_outbox
 		USING LEAST(GREATEST(occurred_at, '0001-01-01 00:00:00.000001+00'), '9999-12-31 23:59:59.999999+00'),
 	ADD CONSTRAINT event_ingest_outbox_occurred_at_is_event_time
 		CHECK (occurred_at BETWEEN '0001-01-01 00:00:00.000001+00' AND '9999-12-31 23:59:59.999999+00'),
-	-- Analytics is rebuilt a month at a time (the next migration), so the
-	-- marker and the leases of delivery event by event go, with their indexes.
+	-- Nothing is delivered to a second database any more: the marker and the
+	-- leases of that delivery go, with their indexes.
 	DROP COLUMN delivered_to_clickhouse_at,
 	DROP COLUMN claimed_by,
 	DROP COLUMN lease_until;

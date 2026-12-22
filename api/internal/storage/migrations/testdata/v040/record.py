@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Records the fixtures of this directory from the API of release v0.4.0.
 
-    OHMYRASP_POSTGRES_DSN=... OHMYRASP_CLICKHOUSE_DSN=... \\
-      record.py API_BINARY OUT_DIR PG_DUMP...
+    OHMYRASP_POSTGRES_DSN=... record.py API_BINARY OUT_DIR PG_DUMP...
 
-API_BINARY is ohmyrasp-api built from the tag v0.4.0, the DSNs name two empty
-databases, and PG_DUMP is the command that dumps that PostgreSQL database.
+API_BINARY is ohmyrasp-api built from the tag v0.4.0, the DSN names an empty
+database, and PG_DUMP is the command that dumps it.
 Each fixture is what the release itself wrote, through its own API:
 
   seeded.sql      an installation after its first start

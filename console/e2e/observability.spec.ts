@@ -1,30 +1,21 @@
 import { zGetObservabilityAnalyticsResponse } from "../src/api/gen/zod.gen";
-import { getObservabilityAnalytics } from "../src/api/gen/sdk.gen";
 import { formatBytes, formatDuration, formatPercent } from "../src/i18n/format";
 import { contract, expect, t, test } from "./fixtures";
 
-test("every dataset shows its numbers, or says it is unavailable", async ({ page, seed, api: client }) => {
-  const { data: report } = await getObservabilityAnalytics({
-    client,
-    throwOnError: true,
-    query: { application_id: seed.application.id, from: new Date(Date.now() - 86_400_000).toISOString() },
-  });
+test("every dataset shows its numbers, or says it has none yet", async ({ page, seed }) => {
   const sections = [
-    { title: t.observability.latency, dataset: report.detection_latency, empty: t.observability.noSamples },
-    { title: t.observability.ruleCost, dataset: report.rule_overhead, empty: t.observability.noSamples },
-    { title: t.observability.agentOverhead, dataset: report.agent_overhead, empty: t.observability.performanceEmpty },
-    { title: t.observability.policyPerformance, dataset: report.policy_performance, empty: t.observability.performanceEmpty },
+    { title: t.observability.latency, empty: t.observability.noSamples },
+    { title: t.observability.ruleCost, empty: t.observability.noSamples },
+    { title: t.observability.agentOverhead, empty: t.observability.performanceEmpty },
+    { title: t.observability.policyPerformance, empty: t.observability.performanceEmpty },
   ];
 
   await page.goto(`/apps/${seed.application.id}/observability`);
   await expect(page.getByRole("heading", { level: 1, name: t.nav.observability, exact: true })).toBeVisible();
-  for (const { title, dataset, empty } of sections) {
+  for (const { title, empty } of sections) {
     await expect(page.getByRole("heading", { level: 2, name: title, exact: true })).toBeVisible();
-    // Samples can still be arriving, so a dataset that was empty a moment ago may show either.
-    if (dataset.available) await expect(page.getByRole("table", { name: title, exact: true }).or(page.getByText(empty)).first()).toBeVisible();
+    await expect(page.getByRole("table", { name: title, exact: true }).or(page.getByText(empty)).first()).toBeVisible();
   }
-  const unavailable = sections.filter(({ dataset }) => !dataset.available).length;
-  await expect(page.getByText(t.observability.unavailable)).toHaveCount(unavailable);
 });
 
 test("the time range can be changed", async ({ page, seed }) => {
@@ -44,43 +35,33 @@ test("each section shows the numbers it was given, and the rolling window moves 
     await route.fulfill({
       json: contract(zGetObservabilityAnalyticsResponse, {
         window: { from: from ?? "", to: new Date().toISOString() },
-        detection_latency: {
-          available: true,
-          items: [{ hook: "sql", samples: 3, average_latency_us: 1500, p50_latency_us: 1200, p95_latency_us: 2500, max_latency_us: 4000 }],
-        },
-        rule_overhead: {
-          available: true,
-          items: [
-            {
-              hook: "sql",
-              algorithm: "sql_userinput",
-              policy_id: seed.policy.id,
-              policy_name: seed.policy.name,
-              policy_version: 1,
-              executions: 10,
-              blocked: 2,
-              average_latency_us: 800,
-              max_latency_us: 900,
-            },
-          ],
-        },
-        agent_overhead: {
-          available: true,
-          items: [
-            {
-              agent_id: seed.agent.id,
-              samples: 5,
-              cpu_overhead_pct: 2.5,
-              memory_overhead_bytes: 32 * 1024 * 1024,
-              hook_latency_p95_us: 900,
-              rule_eval_p95_us: 300,
-            },
-          ],
-        },
-        policy_performance: {
-          available: true,
-          items: [{ policy_id: seed.policy.id, policy_version: 1, samples: 4, cpu_overhead_pct: 1.5, hook_latency_p95_us: 1100, rule_eval_p95_us: 450 }],
-        },
+        detection_latency: [{ hook: "sql", samples: 3, average_latency_us: 1500, p50_latency_us: 1200, p95_latency_us: 2500, max_latency_us: 4000 }],
+        rule_overhead: [
+          {
+            hook: "sql",
+            algorithm: "sql_userinput",
+            policy_id: seed.policy.id,
+            policy_name: seed.policy.name,
+            policy_version: 1,
+            executions: 10,
+            blocked: 2,
+            average_latency_us: 800,
+            max_latency_us: 900,
+          },
+        ],
+        agent_overhead: [
+          {
+            agent_id: seed.agent.id,
+            samples: 5,
+            cpu_overhead_pct: 2.5,
+            memory_overhead_bytes: 32 * 1024 * 1024,
+            hook_latency_p95_us: 900,
+            rule_eval_p95_us: 300,
+          },
+        ],
+        policy_performance: [
+          { policy_id: seed.policy.id, policy_version: 1, samples: 4, cpu_overhead_pct: 1.5, hook_latency_p95_us: 1100, rule_eval_p95_us: 450 },
+        ],
       }),
     });
   });

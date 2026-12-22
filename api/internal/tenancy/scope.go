@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 )
 
 // Scope is either every application of the installation or a named set of
@@ -50,19 +49,6 @@ func (s Scope) PostgreSQL(column string, clauses []string, args []any) ([]string
 	}
 	args = append(args, ids)
 	return append(clauses, fmt.Sprintf("%s = ANY($%d::text[])", column, len(args))), args
-}
-
-func (s Scope) ClickHouse(column string, clauses []string, args []any) ([]string, []any) {
-	if s.all {
-		return clauses, args
-	}
-	if len(s.ids) == 0 {
-		return append(clauses, "0"), args
-	}
-	for _, id := range s.ids {
-		args = append(args, id)
-	}
-	return append(clauses, column+" IN ("+strings.TrimSuffix(strings.Repeat("?,", len(s.ids)), ",")+")"), args
 }
 
 type key struct{}

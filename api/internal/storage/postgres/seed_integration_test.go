@@ -101,7 +101,7 @@ func TestUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `DELETE FROM users; DELETE FROM installation_state`); err != nil {
 		t.Fatalf("prepare pre-marker installation: %v", err)
 	}
-	all, err := migrations.List(migrations.Postgres)
+	all, err := migrations.List()
 	if err != nil {
 		t.Fatal(err)
 	}

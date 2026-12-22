@@ -25,8 +25,8 @@ func TestMaintenanceCleanupIsServed(t *testing.T) {
 	}
 
 	preview := client.request(t, http.MethodPost, path, token, cleanup(nil))
-	if outcomes := objectValue(t, preview, "outcomes"); outcomes["postgres"] != "skipped" || outcomes["analytics"] != "skipped" || preview["dry_run"] != true {
-		t.Fatalf("a dry run reports its outcomes skipped: %v", preview)
+	if preview["dry_run"] != true {
+		t.Fatalf("a dry run says that it is one: %v", preview)
 	}
 	if hasCleanupAudit(t, client) {
 		t.Fatal("a dry run is not audited")
@@ -51,9 +51,8 @@ func TestMaintenanceCleanupIsServed(t *testing.T) {
 	}
 
 	applied := client.request(t, http.MethodPost, path, token, cleanup(map[string]any{"dry_run": false, "confirmation": "DELETE"}))
-	// The test server runs without analytics.
-	if outcomes := objectValue(t, applied, "outcomes"); outcomes["postgres"] != "done" || outcomes["analytics"] != "unavailable" {
-		t.Fatalf("an applied cleanup reports its outcomes: %v", applied)
+	if applied["dry_run"] != false {
+		t.Fatalf("an applied cleanup says that it is one: %v", applied)
 	}
 	if !hasCleanupAudit(t, client) {
 		t.Fatal("an applied cleanup is audited")

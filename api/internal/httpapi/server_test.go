@@ -202,8 +202,8 @@ func TestMetricsExposeOperationalSignals(t *testing.T) {
 	tel := &telemetry{Store: testStore(t, func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) })}
 	client := newTestClientWithServer(t, NewServer(tel, discardLogger()))
 	app, envID := client.createApplication(t, "Metrics API")
-	// The analytics store's percentile of the attack below.
-	tel.rows = []telemetryRow{{applicationID: app.ID, environmentID: envID, latency: &control.HookLatency{Hook: "sql", Samples: 1, AverageLatencyUS: 1800, P50LatencyUS: 1800, P95LatencyUS: 1800, MaxLatencyUS: 1800}}}
+	// The store's percentile of the attack below.
+	tel.rows = []telemetryRow{{applicationID: app.ID, environmentID: envID, at: time.Now(), latency: &control.HookLatency{Hook: "sql", Samples: 1, AverageLatencyUS: 1800, P50LatencyUS: 1800, P95LatencyUS: 1800, MaxLatencyUS: 1800}}}
 	appAuth := appHeaders(app.ID, app.Secret)
 	policyID := client.createPolicy(t, "Metrics Policy", []control.Rule{{Name: "Block SQL", Hook: "sql", Action: "block", Expression: "' OR '1'='1"}})
 	client.assign(t, installationScope, policyID, 1)
@@ -522,6 +522,8 @@ func testStore(t testing.TB, now func() time.Time) *postgres.Store {
 	t.Helper()
 	return postgrestest.Open(t, now)
 }
+
+func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 func newTestClientWithServer(t *testing.T, server *Server) *testClient {
 	t.Helper()

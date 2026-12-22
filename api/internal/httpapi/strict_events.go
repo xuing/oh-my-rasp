@@ -219,9 +219,8 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 	if confidence, ok := control.EventConfidence(event.Attributes); ok {
 		out.Confidence = &confidence
 	}
-	if latency := control.EventMeasuresOf(event.Attributes).LatencyMicros; latency != nil {
-		micros := int(*latency)
-		out.LatencyUs = &micros
+	if latency, ok := control.EventLatency(event.Attributes); ok {
+		out.LatencyUs = &latency
 	}
 	if request := control.EventRequestOf(event.Attributes); request != (control.EventRequest{}) {
 		out.Request = &generated.EventRequest{Method: presentString(request.Method), Uri: presentString(request.URI), Query: presentString(request.Query), RemoteAddr: presentString(request.RemoteAddr)}

@@ -851,43 +851,19 @@ export type ObservabilityReport = {
     /**
      * From rule-overhead telemetry
      */
-    rule_overhead: {
-        /**
-         * False when this dataset's storage is not configured or failed
-         */
-        available: boolean;
-        items: Array<RuleOverhead>;
-    };
+    rule_overhead: Array<RuleOverhead>;
     /**
      * From every event that carries latency_us
      */
-    detection_latency: {
-        /**
-         * False when this dataset's storage is not configured or failed
-         */
-        available: boolean;
-        items: Array<HookLatency>;
-    };
+    detection_latency: Array<HookLatency>;
     /**
      * From performance events
      */
-    agent_overhead: {
-        /**
-         * False when this dataset's storage is not configured or failed
-         */
-        available: boolean;
-        items: Array<AgentOverhead>;
-    };
+    agent_overhead: Array<AgentOverhead>;
     /**
      * From performance events
      */
-    policy_performance: {
-        /**
-         * False when this dataset's storage is not configured or failed
-         */
-        available: boolean;
-        items: Array<PolicyPerformance>;
-    };
+    policy_performance: Array<PolicyPerformance>;
 };
 
 /**
@@ -1734,10 +1710,14 @@ export type CleanupRequest = {
 };
 
 /**
- * Disjoint counts of Postgres rows.
+ * Disjoint counts of stored rows.
  */
 export type CleanupCounts = {
     events: number;
+    /**
+     * Per-minute rule timings older than the cutoff, which go with the class events
+     */
+    rule_overhead: number;
     dependencies: number;
     baseline_findings: number;
     /**
@@ -1755,16 +1735,6 @@ export type CleanupReport = {
     before: string;
     application_id?: string;
     counts: CleanupCounts;
-    outcomes: {
-        /**
-         * skipped for a dry run
-         */
-        postgres: 'done' | 'skipped';
-        /**
-         * Analytics rows older than the cutoff (events and rule-overhead rollups) are deleted asynchronously
-         */
-        analytics: 'queued' | 'skipped' | 'unavailable';
-    };
 };
 
 export type PolicyAssignmentPreview = {

@@ -9,9 +9,8 @@ import (
 )
 
 const (
-	PostgresDSN   = "OHMYRASP_POSTGRES_TEST_DSN"
-	ClickHouseDSN = "OHMYRASP_CLICKHOUSE_TEST_DSN"
-	ValkeyAddr    = "OHMYRASP_VALKEY_TEST_ADDR"
+	PostgresDSN = "OHMYRASP_POSTGRES_TEST_DSN"
+	ValkeyAddr  = "OHMYRASP_VALKEY_TEST_ADDR"
 )
 
 // Require returns the value of the service variable name, failing the test

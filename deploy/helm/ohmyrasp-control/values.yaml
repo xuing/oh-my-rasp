@@ -33,7 +33,6 @@ api:
   resources: {}
   env:
     postgresDsn: postgres://ohmyrasp:ohmyrasp@postgres:5432/ohmyrasp?sslmode=disable
-    clickhouseDsn: clickhouse://ohmyrasp:ohmyrasp@clickhouse:9000?database=ohmyrasp
     valkeyAddr: valkey:6379
     valkeyUsername: ""
     valkeyPassword: ""
@@ -48,8 +47,6 @@ api:
     alertDeliveryEnabled: "true"
     alertDeliveryInterval: 10s
     alertDeliveryTimeout: 5s
-    eventProjectionEnabled: "true"
-    eventProjectionInterval: 15s
 
 migrations:
   enabled: true
@@ -66,7 +63,6 @@ secrets:
   existingSecret: ""
   data:
     postgresDsn: ""
-    clickhouseDsn: ""
     valkeyAddr: ""
     valkeyUsername: ""
     valkeyPassword: ""

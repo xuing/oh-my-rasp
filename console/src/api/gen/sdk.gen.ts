@@ -688,7 +688,7 @@ export const restoreEvents = <ThrowOnError extends boolean = false>(options: Opt
 });
 
 /**
- * Permanently deletes events that are in the recycle bin (ids not in the bin are left alone). They disappear from every list at once and from analytics shortly after. A purged event cannot be restored. While its record is retained, a replay of the same batch event id from the same agent is ignored.
+ * Permanently deletes events that are in the recycle bin (ids not in the bin are left alone). They disappear from every list and from analytics at once. A purged event cannot be restored. While its record is retained, a replay of the same batch event id from the same agent is ignored.
  */
 export const purgeEvents = <ThrowOnError extends boolean = false>(options: Options<PurgeEventsData, ThrowOnError>): RequestResult<PurgeEventsResponses, PurgeEventsErrors, ThrowOnError> => (options.client ?? client).post<PurgeEventsResponses, PurgeEventsErrors, ThrowOnError>({
     requestValidator: async (data) => await z.object({
@@ -829,7 +829,7 @@ export const getOverviewAnalytics = <ThrowOnError extends boolean = false>(optio
 });
 
 /**
- * Runtime cost of protection in [from, to), default the last 24 hours. Each dataset says whether its storage is available.
+ * Runtime cost of protection in [from, to), default the last 24 hours. Each dataset lists at most 100 rows, the most costly first.
  */
 export const getObservabilityAnalytics = <ThrowOnError extends boolean = false>(options?: Options<GetObservabilityAnalyticsData, ThrowOnError>): RequestResult<GetObservabilityAnalyticsResponses, GetObservabilityAnalyticsErrors, ThrowOnError> => (options?.client ?? client).get<GetObservabilityAnalyticsResponses, GetObservabilityAnalyticsErrors, ThrowOnError>({
     requestValidator: async (data) => await z.object({

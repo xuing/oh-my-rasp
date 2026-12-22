@@ -172,4 +172,4 @@ Use `--set api.image.tag=<version>` only when overriding chart defaults.
 
 ## Rollback Boundary
 
-Treat the chart version, image tag, and database backup as one rollback boundary. If a release applied migrations, follow [upgrade-downgrade.md](./upgrade-downgrade.md) to restore pre-release PostgreSQL and ClickHouse backups before reinstalling the previous chart.
+Treat the chart version, image tag, and database backup as one rollback boundary. If a release applied migrations, follow [upgrade-downgrade.md](./upgrade-downgrade.md) to restore the pre-release PostgreSQL backup before reinstalling the previous chart.

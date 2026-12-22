@@ -94,13 +94,12 @@ Generate a URL-safe password for each blank field:
 openssl rand -hex 18
 ```
 
-> **Warning (slash in passwords):** `docker-compose.yml` interpolates passwords directly into `OHMYRASP_POSTGRES_DSN` and `OHMYRASP_CLICKHOUSE_DSN`. A password containing `/` causes the `migrate` container to fail at startup with a DSN parse error. Use hex output from `openssl rand -hex 18`.
+> **Warning (slash in passwords):** `docker-compose.yml` interpolates passwords directly into `OHMYRASP_POSTGRES_DSN`. A password containing `/` causes the `migrate` container to fail at startup with a DSN parse error. Use hex output from `openssl rand -hex 18`.
 
 Blank password fields required in `.env`:
 
 ```text
 POSTGRES_PASSWORD=
-CLICKHOUSE_PASSWORD=
 VALKEY_PASSWORD=
 GRAFANA_ADMIN_PASSWORD=
 OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD=
@@ -135,8 +134,6 @@ Ports come from `.env.example` and `docker-compose.yml`:
 | Grafana | `13000` (`GRAFANA_PORT`) | `http://<host>:13000` |
 | Prometheus | `19090` (`PROMETHEUS_PORT`) | `http://<host>:19090` |
 | Alertmanager | `19093` (`ALERTMANAGER_PORT`) | `http://<host>:19093` |
-| ClickHouse HTTP | `18123` (`CLICKHOUSE_HTTP_PORT`) | `http://<host>:18123` |
-| ClickHouse Native | `19000` (`CLICKHOUSE_NATIVE_PORT`) | `localhost:19000` |
 | PostgreSQL | `15432` (`POSTGRES_PORT`) | `localhost:15432` |
 | Valkey | `16379` (`VALKEY_PORT`) | `localhost:16379` |
 
@@ -346,7 +343,7 @@ If your host Go is older than the version in `api/go.mod`, add `GOTOOLCHAIN=auto
 
 ### Run tests
 
-Backend (`api/`): the tests run against PostgreSQL, ClickHouse and Valkey and fail without them. [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api) in `CONTRIBUTING.md` shows how to start the services and run `go generate ./...` and `go test ./...`.
+Backend (`api/`): the tests run against PostgreSQL and Valkey and fail without them. [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api) in `CONTRIBUTING.md` shows how to start the services and run `go generate ./...` and `go test ./...`.
 
 Console (`console/`):
 
@@ -377,7 +374,7 @@ cargo clippy --all-targets
 
 ### Troubleshooting
 
-- **PostgreSQL or ClickHouse migration fails at startup**: check that none of the `.env` passwords contain `/`. Regenerate with `openssl rand -hex 18`.
+- **The database migration fails at startup**: check that none of the `.env` passwords contain `/`. Regenerate with `openssl rand -hex 18`.
 - **`migrate` exits with `the upgrade wrote nothing: refused`**: the databases are unchanged. The message names what the upgrade cannot carry over and what to do about it; see [what an upgrade refuses](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses).
 - **`gradle test` fails with `[JAVA_COMPILER]`**: the host has a JRE instead of a JDK. Set `JAVA_HOME` to a JDK 25 installation as shown in Prerequisites.
 - **`gradle` not found or wrong version**: Ubuntu's packaged `gradle` is too old to build this project. Install the Gradle version from Prerequisites under `$HOME/.local` or use the Gradle image pinned in `java-agent/Dockerfile` via Docker.

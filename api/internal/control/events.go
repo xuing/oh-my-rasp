@@ -174,6 +174,13 @@ func EventConfidence(attributes map[string]any) (int, bool) {
 	return confidence, ok && confidence >= 0 && confidence <= 100
 }
 
+// EventLatency is the detection latency an agent reported, in microseconds,
+// when it is a whole number and not negative.
+func EventLatency(attributes map[string]any) (int, bool) {
+	latency, ok := wholeNumber(attributes["latency_us"])
+	return latency, ok && latency >= 0
+}
+
 func wholeNumber(value any) (int, bool) {
 	switch number := value.(type) {
 	case float64:

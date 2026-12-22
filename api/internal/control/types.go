@@ -383,12 +383,14 @@ type MaintenanceCleanupReport struct {
 	Before        time.Time
 	DryRun        bool
 	Counts        MaintenanceCleanupCounts
-	Analytics     CleanupAnalytics
 }
 
 // MaintenanceCleanupCounts are disjoint counts of the rows a cleanup takes.
 type MaintenanceCleanupCounts struct {
-	Events           int `json:"events"`
+	Events int `json:"events"`
+	// RuleOverhead are the rows of rule timings, a minute each, which go with
+	// the events of their time.
+	RuleOverhead     int `json:"rule_overhead"`
 	Dependencies     int `json:"dependencies"`
 	BaselineFindings int `json:"baseline_findings"`
 	// AlertDeliveries are deliveries from before the cutoff whose event
@@ -396,27 +398,6 @@ type MaintenanceCleanupCounts struct {
 	// event does.
 	AlertDeliveries         int `json:"alert_deliveries"`
 	CascadedAlertDeliveries int `json:"cascaded_alert_deliveries"`
-}
-
-// CleanupAnalytics is what becomes of analytics once a cleanup commits.
-type CleanupAnalytics string
-
-const (
-	// CleanupAnalyticsQueued: the reconciler takes the cleaned events, and
-	// the rule overhead rollups from before the cutoff, out of analytics.
-	CleanupAnalyticsQueued CleanupAnalytics = "queued"
-	// CleanupAnalyticsSkipped: a dry run, or a cleanup without events.
-	CleanupAnalyticsSkipped CleanupAnalytics = "skipped"
-	// CleanupAnalyticsUnavailable: the store runs without analytics.
-	CleanupAnalyticsUnavailable CleanupAnalytics = "unavailable"
-)
-
-// AnalyticsCleanup is what a cleanup of events takes out of analytics that
-// analytics holds without a record to be rebuilt from: the rule overhead
-// rollups from before Before, of ApplicationID's when it names one.
-type AnalyticsCleanup struct {
-	Before        time.Time
-	ApplicationID string
 }
 
 type AlertRule struct {

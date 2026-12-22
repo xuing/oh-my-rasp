@@ -10,8 +10,8 @@ import (
 // EventTime is when an event occurred, as every layer keeps it: an instant in
 // UTC on the microsecond grid, from the first microsecond after the zero time
 // to the last one before the year 10000 (the years RFC 3339 writes). Postgres
-// holds it exactly, analytics and cursors as Unix microseconds, and every
-// conversion is a method here, so no layer rounds or bounds it differently.
+// holds it exactly, cursors as Unix microseconds, and every conversion is a
+// method here, so no layer rounds or bounds it differently.
 // The zero value is unset: no event time, or an open end of a window.
 type EventTime struct{ at time.Time }
 
@@ -95,11 +95,6 @@ func (t EventTime) Add(d time.Duration) EventTime {
 }
 func (t EventTime) String() string { return t.at.Format(time.RFC3339Nano) }
 
-// Month is the calendar month in UTC the event time falls in.
-func (t EventTime) Month() EventMonth {
-	return EventMonth{year: t.at.Year(), month: t.at.Month()}
-}
-
 // Value binds the event time to Postgres, which keeps microseconds exactly.
 func (t EventTime) Value() (driver.Value, error) {
 	if t.IsZero() {
@@ -134,32 +129,3 @@ func (t *EventTime) UnmarshalJSON(data []byte) error {
 	*t = parsed
 	return nil
 }
-
-// EventMonth is a calendar month in UTC: the unit the analytics projection is
-// partitioned by and rebuilt in.
-type EventMonth struct {
-	year  int
-	month time.Month
-}
-
-// Start is the first instant of the month; End the first of the next.
-func (m EventMonth) Start() time.Time { return time.Date(m.year, m.month, 1, 0, 0, 0, 0, time.UTC) }
-func (m EventMonth) End() time.Time   { return m.Start().AddDate(0, 1, 0) }
-
-// Partition is the month as analytics partitions it: YYYYMM.
-func (m EventMonth) Partition() uint32 { return uint32(m.year*100 + int(m.month)) }
-
-func (m EventMonth) String() string { return m.Start().Format("2006-01") }
-
-// Scan reads a month Postgres holds as the date of its first day.
-func (m *EventMonth) Scan(src any) error {
-	at, ok := src.(time.Time)
-	if !ok || at.Day() != 1 {
-		return fmt.Errorf("control: cannot scan %v into a month", src)
-	}
-	*m = EventMonth{year: at.Year(), month: at.Month()}
-	return nil
-}
-
-// Value binds the month to Postgres as the date of its first day.
-func (m EventMonth) Value() (driver.Value, error) { return m.Start(), nil }

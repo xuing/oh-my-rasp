@@ -15,40 +15,32 @@ import (
 )
 
 // An upgrade leaves every agent doing what it did, or refuses before it
-// writes. It has three parts, in this order, under the installation lock that
-// every write of the API to PostgreSQL also takes:
+// writes. It has two parts, in this order, under the installation lock that
+// every write of the API also takes:
 //
-//  1. Read both stores and judge them. Each store's record of its migrations
-//     must be one this build can stand on (judge), and every pending
-//     migration's check must find nothing it cannot carry over. Any refusal
-//     ends the upgrade here, with nothing written to either store.
-//  2. Upgrade PostgreSQL, the record: each migration in its own transaction.
-//  3. Upgrade ClickHouse, a projection of it.
+//  1. Read the database and judge it. Its record of its migrations must be one
+//     this build can stand on (judge), and every pending migration's check
+//     must find nothing it cannot carry over. Any refusal ends the upgrade
+//     here, with nothing written.
+//  2. Apply each pending migration in its own transaction.
 //
-// A run that stops in part 2 or 3 is resumed by running it again: each
-// PostgreSQL migration commits with its record or not at all, ClickHouse
-// migrations are re-runnable, and part 1 judges what is there, not what the
-// earlier run meant to do.
+// A run that stops in part 2 is resumed by running it again: each migration
+// commits with its record or not at all, and part 1 judges what is there, not
+// what the earlier run meant to do.
 //
 // The wait for the lock is bounded (lockWait) and the rest is not: how long a
 // migration runs grows with what the installation holds, so any limit is one
 // some installation cannot be upgraded within. The log names each migration
 // as it starts.
 
-// Stores are the databases of one installation. ClickHouse is nil for an
-// installation without analytics.
-type Stores struct {
-	Postgres   *sql.DB
-	ClickHouse *sql.DB
-}
-
 // lastRelease is the release whose installations this build upgrades, and
-// released is the last migration it shipped for each store. Migrations up to
-// there are immutable (released_test.go pins them); later ones are edited in
-// place until they ship. Both move when a release is cut.
-const lastRelease = "v0.4.0"
-
-var released = map[Dialect]int{Postgres: 37, ClickHouse: 8}
+// released is the last migration it shipped. Migrations up to there are
+// immutable (released_test.go pins them); later ones are edited in place
+// until they ship. Both move when a release is cut.
+const (
+	lastRelease = "v0.4.0"
+	released    = 37
+)
 
 // lockWait bounds the wait for the installation lock. A write of the API holds
 // it for moments, so one that outlasts this is another upgrade or a session
@@ -74,101 +66,71 @@ func locked(ctx context.Context, postgres *sql.DB, hold func(context.Context, *s
 	return fn(conn)
 }
 
-// Upgrade brings the stores to this build's schema, or returns
+// Upgrade brings the database to this build's schema, or returns
 // preflight.Refused having written nothing.
-func Upgrade(ctx context.Context, stores Stores) error {
-	return locked(ctx, stores.Postgres, installationlock.Hold, func(conn *sql.Conn) error {
-		plan, err := inspect(ctx, conn, stores.ClickHouse)
+func Upgrade(ctx context.Context, db *sql.DB) error {
+	return locked(ctx, db, installationlock.Hold, func(conn *sql.Conn) error {
+		plan, err := inspect(ctx, conn)
 		if err != nil {
 			return err
 		}
 		if len(plan.refusals) > 0 {
 			return fmt.Errorf("the upgrade wrote nothing: %w", preflight.Refused(plan.refusals))
 		}
-		if err := plan.postgres.recordReleased(ctx, conn); err != nil {
+		if err := plan.recordReleased(ctx, conn); err != nil {
 			return err
 		}
-		if err := applyPostgresMigrations(ctx, conn, plan.postgres.pending); err != nil {
-			return err
-		}
-		if stores.ClickHouse == nil {
-			return nil
-		}
-		if err := plan.clickhouse.recordReleased(ctx, stores.ClickHouse); err != nil {
-			return err
-		}
-		return applyClickHouseMigrations(ctx, stores.ClickHouse, plan.clickhouse.pending, func() error {
-			return dueEveryMonth(ctx, conn)
-		})
+		return applyMigrations(ctx, conn, plan.pending)
 	})
 }
 
-// dueEveryMonth has every month of events rebuilt in ClickHouse. An API left
-// running rebuilds a month without the installation lock and takes the lock
-// only to record the generation it read. What it wrote may be gone with the
-// table a migration replaced, so that generation must no longer be the
-// month's when the upgrade lets the record through.
-func dueEveryMonth(ctx context.Context, conn *sql.Conn) error {
-	_, err := conn.ExecContext(ctx, `UPDATE event_months SET generation = generation + 1`)
-	return err
-}
-
-// Verify reports whether the stores are exactly what this build's migrations
-// leave, and writes nothing. The API serves no other schema. The stores'
-// records of their migrations are the whole answer, so it reads nothing else
-// and needs no lock: what an unfinished upgrade is changing, it never sees.
-func Verify(ctx context.Context, stores Stores) error {
-	if stores.Postgres == nil {
+// Verify reports whether the database is exactly what this build's migrations
+// leave, and writes nothing. The API serves no other schema. The record of
+// migrations is the whole answer, so it reads nothing else and needs no lock:
+// what an unfinished upgrade is changing, it never sees.
+func Verify(ctx context.Context, db *sql.DB) error {
+	if db == nil {
 		return errors.New("postgres database is required")
 	}
-	plan, err := judgeStores(ctx, stores.Postgres, stores.ClickHouse)
+	plan, err := judgeDatabase(ctx, db)
 	if err != nil {
 		return err
 	}
 	if len(plan.refusals) > 0 {
-		return fmt.Errorf("this build cannot run on these stores, and upgrading them would be %w", preflight.Refused(plan.refusals))
+		return fmt.Errorf("this build cannot run on this database, and upgrading it would be %w", preflight.Refused(plan.refusals))
 	}
-	for _, store := range []storePlan{plan.postgres, plan.clickhouse} {
-		if behind := len(store.unrecorded) + len(store.pending); behind > 0 {
-			return fmt.Errorf("%s is not at this build's schema (%d migrations to apply or record): run ohmyrasp-migrate first", store.dialect, behind)
-		}
+	if behind := len(plan.unrecorded) + len(plan.pending); behind > 0 {
+		return fmt.Errorf("the database is not at this build's schema (%d migrations to apply or record): run ohmyrasp-migrate first", behind)
 	}
 	return nil
 }
 
-// Report is what an upgrade would do: the migrations it would apply to each
-// store, or why it would refuse.
+// Report is what an upgrade would do: the migrations it would apply, or why
+// it would refuse.
 type Report struct {
-	Pending  map[Dialect][]string `json:"pending"`
-	Refusals []preflight.Refusal  `json:"refusals"`
+	Pending  []string            `json:"pending"`
+	Refusals []preflight.Refusal `json:"refusals"`
 }
 
-// Preflight reads the stores as Upgrade does before its first write, and
+// Preflight reads the database as Upgrade does before its first write, and
 // writes nothing. It holds the installation lock beside the API's agents, so
-// it describes the stores while the API still serves, and never while an
-// upgrade is changing them.
-func Preflight(ctx context.Context, stores Stores) (Report, error) {
-	var plan plan
-	err := locked(ctx, stores.Postgres, installationlock.HoldShared, func(conn *sql.Conn) (err error) {
-		plan, err = inspect(ctx, conn, stores.ClickHouse)
-		return err
+// it describes the database while the API still serves, and never while an
+// upgrade is changing it.
+func Preflight(ctx context.Context, db *sql.DB) (Report, error) {
+	report := Report{Pending: []string{}, Refusals: []preflight.Refusal{}}
+	err := locked(ctx, db, installationlock.HoldShared, func(conn *sql.Conn) error {
+		plan, err := inspect(ctx, conn)
+		if err != nil {
+			return err
+		}
+		for _, migration := range plan.pending {
+			report.Pending = append(report.Pending, migration.Name)
+		}
+		report.Refusals = append(report.Refusals, plan.refusals...)
+		return nil
 	})
 	if err != nil {
 		return Report{}, err
-	}
-	report := Report{Pending: map[Dialect][]string{}, Refusals: plan.refusals}
-	if report.Refusals == nil {
-		report.Refusals = []preflight.Refusal{}
-	}
-	for _, store := range []storePlan{plan.postgres, plan.clickhouse} {
-		if store.dialect == "" {
-			continue
-		}
-		names := []string{}
-		for _, migration := range store.pending {
-			names = append(names, migration.Name)
-		}
-		report.Pending[store.dialect] = names
 	}
 	return report, nil
 }
@@ -176,14 +138,7 @@ func Preflight(ctx context.Context, stores Stores) (Report, error) {
 // plan is what an upgrade would do to an installation, worked out by reading
 // alone.
 type plan struct {
-	postgres   storePlan
-	clickhouse storePlan // the zero plan without ClickHouse
-	refusals   []preflight.Refusal
-}
-
-type storePlan struct {
-	dialect Dialect
-	// empty is a store that records no migration: it holds nothing an
+	// empty is a database that records no migration: it holds nothing an
 	// upgrade could fail to carry over.
 	empty bool
 	// unrecorded are migrations a release applied before checksums were
@@ -191,23 +146,24 @@ type storePlan struct {
 	// an upgrade records them first.
 	unrecorded []Migration
 	pending    []Migration
+	refusals   []preflight.Refusal
 }
 
 // inspect works out the plan and runs the check of every migration it would
-// apply. The caller holds the installation lock on conn. PostgreSQL is read in
-// one read-only snapshot, so nothing a check runs can write and every check
+// apply. The caller holds the installation lock on conn. The database is read
+// in one read-only snapshot, so nothing a check runs can write and every check
 // sees the same installation.
-func inspect(ctx context.Context, conn *sql.Conn, clickhouse *sql.DB) (plan, error) {
+func inspect(ctx context.Context, conn *sql.Conn) (plan, error) {
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
-		return plan{}, fmt.Errorf("begin the postgres preflight: %w", err)
+		return plan{}, fmt.Errorf("begin the preflight: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	out, err := judgeStores(ctx, tx, clickhouse)
-	if err != nil || out.postgres.empty {
+	out, err := judgeDatabase(ctx, tx)
+	if err != nil || out.empty {
 		return out, err
 	}
-	for _, migration := range out.postgres.pending {
+	for _, migration := range out.pending {
 		if migration.Check == nil {
 			continue
 		}
@@ -220,30 +176,20 @@ func inspect(ctx context.Context, conn *sql.Conn, clickhouse *sql.DB) (plan, err
 	return out, nil
 }
 
-// judgeStores judges the record each store keeps of its migrations.
-func judgeStores(ctx context.Context, postgres preflight.Reader, clickhouse *sql.DB) (out plan, err error) {
-	if out.postgres, err = out.judgeStore(ctx, postgres, Postgres); err != nil || clickhouse == nil {
-		return out, err
+// judgeDatabase judges the record the database keeps of its migrations.
+func judgeDatabase(ctx context.Context, db preflight.Reader) (plan, error) {
+	all, err := List()
+	if err != nil {
+		return plan{}, err
 	}
-	out.clickhouse, err = out.judgeStore(ctx, clickhouse, ClickHouse)
-	return out, err
+	history, err := readHistory(ctx, db)
+	if err != nil {
+		return plan{}, fmt.Errorf("read the migration record: %w", err)
+	}
+	return judge(all, history), nil
 }
 
-func (p *plan) judgeStore(ctx context.Context, db preflight.Reader, dialect Dialect) (storePlan, error) {
-	all, err := List(dialect)
-	if err != nil {
-		return storePlan{}, err
-	}
-	history, err := readHistory(ctx, db, dialect)
-	if err != nil {
-		return storePlan{}, fmt.Errorf("read the %s migration record: %w", dialect, err)
-	}
-	store, refusals := judge(dialect, all, history)
-	p.refusals = append(p.refusals, refusals...)
-	return store, nil
-}
-
-// applied is one migration a store records. Its checksum is "" when it was
+// applied is one migration the database records. Its checksum is "" when it was
 // applied before checksums were recorded.
 type applied struct {
 	version  int
@@ -251,29 +197,20 @@ type applied struct {
 	checksum string
 }
 
-// readHistory reads a store's record of its migrations: nothing for a store
-// that has none yet. It looks for the record in the installation's own schema
-// or database only, where the migrator would create it.
-func readHistory(ctx context.Context, db preflight.Reader, dialect Dialect) ([]applied, error) {
-	columns := `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'schema_migrations'`
-	if dialect == ClickHouse {
-		columns = `SELECT name FROM system.columns WHERE database = currentDatabase() AND table = 'schema_migrations'`
-	}
-	names, err := scanAll(ctx, db, columns, func(rows *sql.Rows) (name string, err error) { return name, rows.Scan(&name) })
-	if err != nil || len(names) == 0 {
+// readHistory reads the record of migrations: nothing for a database that has
+// none yet. It looks for the record in the installation's own schema only,
+// where the migrator would create it.
+func readHistory(ctx context.Context, db preflight.Reader) ([]applied, error) {
+	columns, err := scanAll(ctx, db, `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'schema_migrations'`,
+		func(rows *sql.Rows) (name string, err error) { return name, rows.Scan(&name) })
+	if err != nil || len(columns) == 0 {
 		return nil, err
 	}
-	// ClickHouse has no key to keep a version to one row, so a version reads
-	// as one whatever a run without the lock left.
-	checksum := map[Dialect]string{Postgres: `''`, ClickHouse: `''`}
-	if slices.Contains(names, "checksum") {
-		checksum = map[Dialect]string{Postgres: `COALESCE(checksum, '')`, ClickHouse: `max(checksum)`}
+	checksum := `''`
+	if slices.Contains(columns, "checksum") {
+		checksum = `COALESCE(checksum, '')`
 	}
-	query := `SELECT version, name, ` + checksum[dialect] + ` FROM schema_migrations ORDER BY version`
-	if dialect == ClickHouse {
-		query = `SELECT version, any(name), ` + checksum[dialect] + ` FROM schema_migrations GROUP BY version ORDER BY version`
-	}
-	return scanAll(ctx, db, query, func(rows *sql.Rows) (row applied, err error) {
+	return scanAll(ctx, db, `SELECT version, name, `+checksum+` FROM schema_migrations ORDER BY version`, func(rows *sql.Rows) (row applied, err error) {
 		return row, rows.Scan(&row.version, &row.name, &row.checksum)
 	})
 }
@@ -295,31 +232,25 @@ func scanAll[T any](ctx context.Context, db preflight.Reader, query string, scan
 	return out, rows.Err()
 }
 
-// judge decides what an upgrade does to a store from its record, or why this
-// build cannot stand on it. A record this build accepts is one of:
+// judge decides what an upgrade does to a database from its record, or why
+// this build cannot stand on it. A record this build accepts is one of:
 //
-//   - none: an empty store, which gets every migration;
+//   - none: an empty database, which gets every migration;
 //   - the last release's, complete, with or without checksums;
 //   - a record whose every migration after the release has this build's
 //     checksum, which is this line of development.
 //
 // Everything else is refused: a record whose applied text cannot be known
 // would otherwise run on a schema nobody can name.
-func judge(dialect Dialect, all []Migration, history []applied) (storePlan, []preflight.Refusal) {
-	store := storePlan{dialect: dialect}
+func judge(all []Migration, history []applied) plan {
 	if len(history) == 0 {
-		store.empty, store.pending = true, all
-		return store, nil
+		return plan{empty: true, pending: all}
 	}
-	refuse := func(problem, remedy string) (storePlan, []preflight.Refusal) {
-		return storePlan{dialect: dialect}, []preflight.Refusal{{
-			Subject: fmt.Sprintf("the %s migration record", dialect), Problem: problem, Remedy: remedy,
-		}}
+	refuse := func(problem, remedy string) plan {
+		return plan{refusals: []preflight.Refusal{{Subject: "the migration record", Problem: problem, Remedy: remedy}}}
 	}
-	rebuild := "Drop this database, create it empty and run ohmyrasp-migrate, or restore a backup taken on release " + lastRelease + " and upgrade that."
-	if dialect == ClickHouse {
-		rebuild = "Drop this database, create it empty, run ohmyrasp-migrate, and rebuild it from PostgreSQL (deploy/restore, docs/runbooks/backup-restore.md)."
-	}
+	const rebuild = "Drop this database, create it empty and run ohmyrasp-migrate, or restore a backup taken on release " + lastRelease + " and upgrade that."
+	var out plan
 	var unverified, edited []string
 	for i, row := range history {
 		switch {
@@ -330,10 +261,10 @@ func judge(dialect Dialect, all []Migration, history []applied) (storePlan, []pr
 				"Run the build that migrated it, or a newer one.")
 		case row.name != all[i].Name:
 			return refuse(fmt.Sprintf("its version %03d is %s, and this build's is %s: another line of development migrated this database", row.version, row.name, all[i].Name), rebuild)
-		case row.checksum == "" && row.version > released[dialect]:
+		case row.checksum == "" && row.version > released:
 			unverified = append(unverified, row.name)
 		case row.checksum == "":
-			store.unrecorded = append(store.unrecorded, all[i])
+			out.unrecorded = append(out.unrecorded, all[i])
 		case row.checksum != all[i].Checksum:
 			edited = append(edited, row.name)
 		}
@@ -343,35 +274,26 @@ func judge(dialect Dialect, all []Migration, history []applied) (storePlan, []pr
 		return refuse("these migrations changed after this database applied them, so it holds an older schema than this build expects: "+strings.Join(edited, ", "), rebuild)
 	case len(unverified) > 0:
 		return refuse("it applied migrations that no release shipped before checksums were recorded, so what they did to this database cannot be known: "+strings.Join(unverified, ", "), rebuild)
-	case len(history) < released[dialect]:
+	case len(history) < released:
 		return refuse(fmt.Sprintf("it stops at %s, before the last migration of release %s (%s): the checks that keep agents doing what they did read an installation as that release left it",
-			history[len(history)-1].name, lastRelease, all[released[dialect]-1].Name),
+			history[len(history)-1].name, lastRelease, all[released-1].Name),
 			"Upgrade this installation to release "+lastRelease+" first, then to this build.")
 	}
-	store.pending = all[len(history):]
-	return store, nil
+	out.pending = all[len(history):]
+	return out
 }
 
-// recordReleased gives the store's record a place for checksums and records
-// those of the migrations a release applied without one.
-func (s storePlan) recordReleased(ctx context.Context, db sqlExecutor) error {
-	if len(s.unrecorded) == 0 {
+// recordReleased gives the record a place for checksums and records those of
+// the migrations a release applied without one.
+func (p plan) recordReleased(ctx context.Context, db sqlExecutor) error {
+	if len(p.unrecorded) == 0 {
 		return nil
 	}
-	if err := ensureMigrationTable(ctx, db, s.dialect); err != nil {
+	if err := ensureMigrationTable(ctx, db); err != nil {
 		return err
 	}
-	for _, migration := range s.unrecorded {
-		var err error
-		if s.dialect == Postgres {
-			_, err = db.ExecContext(ctx, `UPDATE schema_migrations SET checksum = $2 WHERE version = $1 AND checksum IS NULL`, migration.Version, migration.Checksum)
-		} else {
-			// A mutation takes no bound parameters; both values are this
-			// build's own: a number and a hexadecimal digest.
-			_, err = db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE schema_migrations UPDATE checksum = '%s' WHERE version = %d AND checksum = '' SETTINGS mutations_sync = 2`,
-				migration.Checksum, migration.Version))
-		}
-		if err != nil {
+	for _, migration := range p.unrecorded {
+		if _, err := db.ExecContext(ctx, `UPDATE schema_migrations SET checksum = $2 WHERE version = $1 AND checksum IS NULL`, migration.Version, migration.Checksum); err != nil {
 			return fmt.Errorf("record the checksum of %s: %w", migration.Path, err)
 		}
 	}

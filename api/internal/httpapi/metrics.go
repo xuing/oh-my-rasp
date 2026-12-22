@@ -28,12 +28,6 @@ type metricsRecorder struct {
 	renderGroup  singleflight.Group
 }
 
-// eventProjectionLag is implemented by stores whose analytics is a
-// projection of their events, so /metrics can show how far behind it is.
-type eventProjectionLag interface {
-	UnprojectedEventMonths(ctx context.Context) (int, error)
-}
-
 func newMetricsRecorder() *metricsRecorder {
 	buckets := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5}
 	return &metricsRecorder{
@@ -143,21 +137,13 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 		renderEventFreshnessMetrics(b, latestByType, scrapeTime)
 	}
 
-	report, err := store.Observability(ctx, control.ObservabilityQuery{})
+	// The window the console shows by default: a scrape that read every event
+	// ever stored would slow down as they accumulate.
+	report, err := store.Observability(ctx, control.ObservabilityQuery{From: scrapeTime.Add(-control.DefaultAnalyticsSpan)})
 	if err != nil {
 		scrapeErrors["observability"] = 1
 	} else {
 		renderObservabilityMetrics(b, report)
-	}
-
-	if lag, ok := store.(eventProjectionLag); ok && tenancy.FromContext(ctx).IsAll() {
-		scrapeErrors["event_projection"] = 0
-		if months, err := lag.UnprojectedEventMonths(ctx); err != nil {
-			scrapeErrors["event_projection"] = 1
-		} else {
-			writeMetricHeader(b, "ohmyrasp_event_projection_unprojected_months", "Months whose events changed since ClickHouse analytics was last rebuilt from PostgreSQL", "gauge")
-			writeMetric(b, "ohmyrasp_event_projection_unprojected_months", nil, float64(months))
-		}
 	}
 
 	for _, source := range sortedKeys(scrapeErrors) {
@@ -222,13 +208,13 @@ func renderEventFreshnessMetrics(b *strings.Builder, latestByType map[string]tim
 }
 
 func renderObservabilityMetrics(b *strings.Builder, report control.ObservabilityReport) {
-	writeMetricHeader(b, "ohmyrasp_hook_latency_p95_seconds", "Hook latency p95 by hook", "gauge")
-	writeMetricHeader(b, "ohmyrasp_rule_eval_latency_p95_seconds", "Policy rule evaluation latency p95 by policy version", "gauge")
-	writeMetricHeader(b, "ohmyrasp_agent_cpu_overhead_percent", "Max reported Agent CPU overhead percent", "gauge")
-	for _, item := range report.DetectionLatency.Items {
+	writeMetricHeader(b, "ohmyrasp_hook_latency_p95_seconds", "Hook latency p95 by hook over the last 24 hours", "gauge")
+	writeMetricHeader(b, "ohmyrasp_rule_eval_latency_p95_seconds", "Policy rule evaluation latency p95 by policy version over the last 24 hours", "gauge")
+	writeMetricHeader(b, "ohmyrasp_agent_cpu_overhead_percent", "Highest average CPU overhead percent of any Agent over the last 24 hours", "gauge")
+	for _, item := range report.DetectionLatency {
 		writeMetric(b, "ohmyrasp_hook_latency_p95_seconds", labels{"hook": item.Hook}, microsecondsToSeconds(item.P95LatencyUS))
 	}
-	for _, item := range report.PolicyPerformance.Items {
+	for _, item := range report.PolicyPerformance {
 		writeMetric(b, "ohmyrasp_rule_eval_latency_p95_seconds", labels{
 			"policy_id":      item.PolicyID,
 			"policy_version": strconv.Itoa(item.PolicyVersion),
@@ -236,14 +222,6 @@ func renderObservabilityMetrics(b *strings.Builder, report control.Observability
 	}
 	if report.MaxAgentCPUOverheadPCT != nil {
 		writeMetric(b, "ohmyrasp_agent_cpu_overhead_percent", nil, *report.MaxAgentCPUOverheadPCT)
-	} else if len(report.AgentOverhead.Items) > 0 {
-		maxCPU := report.AgentOverhead.Items[0].CPUOverheadPCT
-		for _, item := range report.AgentOverhead.Items[1:] {
-			if item.CPUOverheadPCT > maxCPU {
-				maxCPU = item.CPUOverheadPCT
-			}
-		}
-		writeMetric(b, "ohmyrasp_agent_cpu_overhead_percent", nil, maxCPU)
 	}
 }
 

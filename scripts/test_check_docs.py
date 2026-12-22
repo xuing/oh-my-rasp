@@ -91,9 +91,9 @@ class CountTest(unittest.TestCase):
 class PinTest(unittest.TestCase):
     def test_collects_pins_from_every_source(self) -> None:
         images, values = check_docs.pins()
-        for name in ("golang", "gradle", "postgres", "clickhouse/clickhouse-server", "ghcr.io/yannh/kubeconform"):
+        for name in ("golang", "gradle", "postgres", "valkey/valkey", "ghcr.io/yannh/kubeconform"):
             self.assertIn(name, images)
-        for name in ("postgres", "clickhouse/clickhouse-server"):
+        for name in ("postgres", "valkey/valkey"):
             owner = images[name]
             image = next(ref for ref in values if ref.startswith(name + ":"))
             version = image.split(":", 1)[1].split("@", 1)[0]

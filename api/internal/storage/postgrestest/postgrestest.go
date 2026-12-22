@@ -70,7 +70,7 @@ func SlowUpgrade(t testing.TB, limit time.Duration) string {
 	t.Helper()
 	ctx := t.Context()
 	db := pgtest.Empty(t)
-	if err := migrations.ApplyPostgresUpTo(ctx, db, lastReleased); err != nil {
+	if err := migrations.ApplyUpTo(ctx, db, lastReleased); err != nil {
 		t.Fatalf("migrate to the last release: %v", err)
 	}
 	holder, err := db.BeginTx(ctx, nil)

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 650" width="1120" height="650" role="img" aria-labelledby="title desc">
   <title id="title">OhMyRASP Architecture</title>
-  <desc id="desc">Architecture of OhMyRASP showing the target host (Rust Host Daemon, Java Agent, and standalone Shirudo Java Upatch mode), the self-hosted control plane (Web Console, Go Control Plane API, PostgreSQL, ClickHouse, Valkey), and the observability stack (Prometheus, Alertmanager, Grafana).</desc>
+  <desc id="desc">Architecture of OhMyRASP showing the target host (Rust Host Daemon, Java Agent, and standalone Shirudo Java Upatch mode), the self-hosted control plane (Web Console, Go Control Plane API, PostgreSQL, Valkey), and the observability stack (Prometheus, Alertmanager, Grafana).</desc>
 
   <defs>
     <style>
@@ -71,10 +71,10 @@
   <line x1="608" y1="213.5" x2="608" y2="260.5" class="edge" marker-start="url(#arr)" marker-end="url(#arr)"/>
 
   <!-- Control Plane API -> data stores -->
-  <path d="M 476 456.5 V 430 Q 476 422 484 422 H 732 Q 740 422 740 430 V 456.5" class="edge"/>
-  <line x1="476" y1="446" x2="476" y2="456.5" class="edge" marker-end="url(#arr)"/>
-  <line x1="740" y1="446" x2="740" y2="456.5" class="edge" marker-end="url(#arr)"/>
-  <line x1="608" y1="398" x2="608" y2="456.5" class="edge" marker-end="url(#arr)"/>
+  <path d="M 509 456.5 V 430 Q 509 422 517 422 H 699 Q 707 422 707 430 V 456.5" class="edge"/>
+  <line x1="509" y1="446" x2="509" y2="456.5" class="edge" marker-end="url(#arr)"/>
+  <line x1="707" y1="446" x2="707" y2="456.5" class="edge" marker-end="url(#arr)"/>
+  <line x1="608" y1="398" x2="608" y2="422" class="edge"/>
   <circle cx="608" cy="422" r="2.6" fill="#94a3b8"/>
 
   <!-- Control Plane API -> Prometheus -->
@@ -205,7 +205,7 @@
     <circle cx="444" cy="350.2" r="1.6" class="bullet"/>
     <text x="452" y="354">Policy versions, canary rollout, rollback</text>
     <circle cx="444" cy="369.2" r="1.6" class="bullet"/>
-    <text x="452" y="373">Event ingest, analytics projection, <tspan class="mono">/metrics</tspan></text>
+    <text x="452" y="373">Event ingest, analytics, <tspan class="mono">/metrics</tspan></text>
   </g>
 
   <!-- events / policy pull label -->
@@ -215,47 +215,32 @@
 
   <!-- PostgreSQL -->
   <g filter="url(#cardShadow)">
-    <rect x="416" y="458" width="120" height="136" rx="8" class="card"/>
+    <rect x="416" y="458" width="186" height="136" rx="8" class="card"/>
   </g>
-  <path d="M 416 488 V 466 Q 416 458 424 458 H 528 Q 536 458 536 466 V 488 Z" fill="#f8fafc"/>
-  <line x1="416" y1="488" x2="536" y2="488" class="divider"/>
-  <rect x="416" y="458" width="120" height="136" rx="8" class="card-border"/>
+  <path d="M 416 488 V 466 Q 416 458 424 458 H 594 Q 602 458 602 466 V 488 Z" fill="#f8fafc"/>
+  <line x1="416" y1="488" x2="602" y2="488" class="divider"/>
+  <rect x="416" y="458" width="186" height="136" rx="8" class="card-border"/>
   <circle cx="430" cy="473" r="3.5" fill="#3b6ea5"/>
   <text x="440" y="477.5" class="font store-title">PostgreSQL</text>
   <g class="font body">
-    <circle cx="432" cy="508.2" r="1.6" class="bullet"/><text x="440" y="512">Control state</text>
-    <circle cx="432" cy="527.2" r="1.6" class="bullet"/><text x="440" y="531">RBAC &amp; users</text>
-    <circle cx="432" cy="546.2" r="1.6" class="bullet"/><text x="440" y="550">Events, inventory</text>
+    <circle cx="432" cy="508.2" r="1.6" class="bullet"/><text x="440" y="512">Control state, RBAC, users</text>
+    <circle cx="432" cy="527.2" r="1.6" class="bullet"/><text x="440" y="531">Events, inventory</text>
+    <circle cx="432" cy="546.2" r="1.6" class="bullet"/><text x="440" y="550">Hook latency, rule timings</text>
     <circle cx="432" cy="565.2" r="1.6" class="bullet"/><text x="440" y="569">Audit logs</text>
-  </g>
-
-  <!-- ClickHouse -->
-  <g filter="url(#cardShadow)">
-    <rect x="548" y="458" width="120" height="136" rx="8" class="card"/>
-  </g>
-  <path d="M 548 488 V 466 Q 548 458 556 458 H 660 Q 668 458 668 466 V 488 Z" fill="#f8fafc"/>
-  <line x1="548" y1="488" x2="668" y2="488" class="divider"/>
-  <rect x="548" y="458" width="120" height="136" rx="8" class="card-border"/>
-  <circle cx="562" cy="473" r="3.5" fill="#a37636"/>
-  <text x="572" y="477.5" class="font store-title">ClickHouse</text>
-  <g class="font body">
-    <circle cx="564" cy="508.2" r="1.6" class="bullet"/><text x="572" y="512">Event analytics</text>
-    <circle cx="564" cy="527.2" r="1.6" class="bullet"/><text x="572" y="531">Hook latency</text>
-    <circle cx="564" cy="546.2" r="1.6" class="bullet"/><text x="572" y="550">Rule overhead</text>
   </g>
 
   <!-- Valkey -->
   <g filter="url(#cardShadow)">
-    <rect x="680" y="458" width="120" height="136" rx="8" class="card"/>
+    <rect x="614" y="458" width="186" height="136" rx="8" class="card"/>
   </g>
-  <path d="M 680 488 V 466 Q 680 458 688 458 H 792 Q 800 458 800 466 V 488 Z" fill="#f8fafc"/>
-  <line x1="680" y1="488" x2="800" y2="488" class="divider"/>
-  <rect x="680" y="458" width="120" height="136" rx="8" class="card-border"/>
-  <circle cx="694" cy="473" r="3.5" fill="#9d5c6e"/>
-  <text x="704" y="477.5" class="font store-title">Valkey</text>
+  <path d="M 614 488 V 466 Q 614 458 622 458 H 792 Q 800 458 800 466 V 488 Z" fill="#f8fafc"/>
+  <line x1="614" y1="488" x2="800" y2="488" class="divider"/>
+  <rect x="614" y="458" width="186" height="136" rx="8" class="card-border"/>
+  <circle cx="628" cy="473" r="3.5" fill="#9d5c6e"/>
+  <text x="638" y="477.5" class="font store-title">Valkey</text>
   <g class="font body">
-    <circle cx="696" cy="508.2" r="1.6" class="bullet"/><text x="704" y="512">Rate limits</text>
-    <circle cx="696" cy="527.2" r="1.6" class="bullet"/><text x="704" y="531">Sign-in lockouts</text>
+    <circle cx="630" cy="508.2" r="1.6" class="bullet"/><text x="638" y="512">Rate limits</text>
+    <circle cx="630" cy="527.2" r="1.6" class="bullet"/><text x="638" y="531">Sign-in lockouts</text>
   </g>
 
   <!-- ================= ZONE 3 CARDS ================= -->

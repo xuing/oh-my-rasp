@@ -770,7 +770,7 @@ export const restoreEventsMutation = (options?: Partial<Options<RestoreEventsDat
 };
 
 /**
- * Permanently deletes events that are in the recycle bin (ids not in the bin are left alone). They disappear from every list at once and from analytics shortly after. A purged event cannot be restored. While its record is retained, a replay of the same batch event id from the same agent is ignored.
+ * Permanently deletes events that are in the recycle bin (ids not in the bin are left alone). They disappear from every list and from analytics at once. A purged event cannot be restored. While its record is retained, a replay of the same batch event id from the same agent is ignored.
  */
 export const purgeEventsMutation = (options?: Partial<Options<PurgeEventsData>>): UseMutationOptions<PurgeEventsResponse, PurgeEventsError, Options<PurgeEventsData>> => {
     const mutationOptions: UseMutationOptions<PurgeEventsResponse, PurgeEventsError, Options<PurgeEventsData>> = {
@@ -1015,7 +1015,7 @@ export const getOverviewAnalyticsOptions = (options?: Options<GetOverviewAnalyti
 export const getObservabilityAnalyticsQueryKey = (options?: Options<GetObservabilityAnalyticsData>) => createQueryKey('getObservabilityAnalytics', options);
 
 /**
- * Runtime cost of protection in [from, to), default the last 24 hours. Each dataset says whether its storage is available.
+ * Runtime cost of protection in [from, to), default the last 24 hours. Each dataset lists at most 100 rows, the most costly first.
  */
 export const getObservabilityAnalyticsOptions = (options?: Options<GetObservabilityAnalyticsData>) => queryOptions<GetObservabilityAnalyticsResponse, GetObservabilityAnalyticsError, GetObservabilityAnalyticsResponse, ReturnType<typeof getObservabilityAnalyticsQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {

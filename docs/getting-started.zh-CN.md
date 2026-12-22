@@ -94,13 +94,12 @@ cp .env.example .env
 openssl rand -hex 18
 ```
 
-> **警告（密码中不可包含斜杠 `/`）：** `docker-compose.yml` 会把密码直接拼入 `OHMYRASP_POSTGRES_DSN` 和 `OHMYRASP_CLICKHOUSE_DSN`。若密码包含 `/`，`migrate` 容器会在启动时报 DSN 解析错误。请使用 `openssl rand -hex 18` 生成的十六进制字符串。
+> **警告（密码中不可包含斜杠 `/`）：** `docker-compose.yml` 会把密码直接拼入 `OHMYRASP_POSTGRES_DSN`。若密码包含 `/`，`migrate` 容器会在启动时报 DSN 解析错误。请使用 `openssl rand -hex 18` 生成的十六进制字符串。
 
 `.env` 中必须填写的空白密码字段：
 
 ```text
 POSTGRES_PASSWORD=
-CLICKHOUSE_PASSWORD=
 VALKEY_PASSWORD=
 GRAFANA_ADMIN_PASSWORD=
 OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD=
@@ -134,8 +133,6 @@ curl -fsS http://127.0.0.1:18090/healthz
 | Grafana | `13000`（`GRAFANA_PORT`） | `http://<host>:13000` |
 | Prometheus | `19090`（`PROMETHEUS_PORT`） | `http://<host>:19090` |
 | Alertmanager | `19093`（`ALERTMANAGER_PORT`） | `http://<host>:19093` |
-| ClickHouse HTTP | `18123`（`CLICKHOUSE_HTTP_PORT`） | `http://<host>:18123` |
-| ClickHouse Native | `19000`（`CLICKHOUSE_NATIVE_PORT`） | `localhost:19000` |
 | PostgreSQL | `15432`（`POSTGRES_PORT`） | `localhost:15432` |
 | Valkey | `16379`（`VALKEY_PORT`） | `localhost:16379` |
 
@@ -345,7 +342,7 @@ go mod download
 
 ### 运行测试
 
-后端（`api/`）：测试依赖 PostgreSQL、ClickHouse 与 Valkey，缺少这些服务时会失败。启动服务并运行 `go generate ./...` 与 `go test ./...` 的命令见 `CONTRIBUTING.md` 的 [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api)。
+后端（`api/`）：测试依赖 PostgreSQL 与 Valkey，缺少这些服务时会失败。启动服务并运行 `go generate ./...` 与 `go test ./...` 的命令见 `CONTRIBUTING.md` 的 [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api)。
 
 控制台（`console/`）：
 
@@ -376,7 +373,7 @@ cargo clippy --all-targets
 
 ### 常见问题排查
 
-- **PostgreSQL 或 ClickHouse 迁移在启动时失败**：检查 `.env` 中的密码是否包含 `/`。使用 `openssl rand -hex 18` 重新生成。
+- **数据库迁移在启动时失败**：检查 `.env` 中的密码是否包含 `/`。使用 `openssl rand -hex 18` 重新生成。
 - **`migrate` 退出并提示 `the upgrade wrote nothing: refused`**：数据库没有任何改动。提示中列出了升级无法原样保留的内容及处理办法，见[升级会拒绝哪些情况](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses)。
 - **`gradle test` 报 `[JAVA_COMPILER]` 错误**：宿主机只有 JRE 而非完整 JDK。按“环境准备”步骤将 `JAVA_HOME` 指向 JDK 25 安装目录。
 - **找不到 `gradle` 或版本不对**：Ubuntu 仓库自带的 `gradle` 过旧，无法构建本项目。按“环境准备”在 `$HOME/.local` 安装对应版本，或通过 Docker 使用 `java-agent/Dockerfile` 固定的 Gradle 镜像。

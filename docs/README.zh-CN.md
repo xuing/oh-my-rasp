@@ -28,7 +28,7 @@
 
 | 手册（英文） | 说明 |
 |---|---|
-| [Backup and Restore](runbooks/backup-restore.md) | PostgreSQL 与 ClickHouse 平台状态的备份与恢复。 |
+| [Backup and Restore](runbooks/backup-restore.md) | 控制面在 PostgreSQL 中的状态的备份与恢复。 |
 | [Helm Production](runbooks/helm-production.md) | 使用 Helm chart 在 Kubernetes 上部署控制平面。 |
 | [Observability](runbooks/observability.md) | Prometheus、Grafana、Alertmanager 与 `/metrics` 配置。 |
 | [Release](runbooks/release.md) | 版本规范、GHCR 镜像、OCI Helm chart 与 GitHub Release 发布流程。 |

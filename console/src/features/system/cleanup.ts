@@ -51,7 +51,7 @@ export function previewKey(choice: CleanupChoice, now: Date): string | undefined
 }
 
 export const totalRows = (counts: CleanupCounts) =>
-  counts.events + counts.dependencies + counts.baseline_findings + counts.alert_deliveries + counts.cascaded_alert_deliveries;
+  counts.events + counts.rule_overhead + counts.dependencies + counts.baseline_findings + counts.alert_deliveries + counts.cascaded_alert_deliveries;
 
 /** A date input's value for a day `days` before `from`, in the reader's time zone. */
 export function daysBefore(from: Date, days: number) {

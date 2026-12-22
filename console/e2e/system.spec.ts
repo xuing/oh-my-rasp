@@ -91,8 +91,7 @@ test("only the latest preview can be acted on: not while the next one runs, fail
     contract(zCleanupOperationalDataResponse, {
       dry_run: true,
       before: new Date().toISOString(),
-      counts: { events, dependencies: 0, baseline_findings: 0, alert_deliveries: 0, cascaded_alert_deliveries: 0 },
-      outcomes: { postgres: "skipped", analytics: "skipped" },
+      counts: { events, rule_overhead: 0, dependencies: 0, baseline_findings: 0, alert_deliveries: 0, cascaded_alert_deliveries: 0 },
     });
   let answer: () => Promise<{ status?: number; json: unknown }> = async () => ({ json: report(3) });
   await page.route("**/api/v1/maintenance/cleanup", async (route) => route.fulfill(await answer()));

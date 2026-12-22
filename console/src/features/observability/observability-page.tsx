@@ -13,14 +13,12 @@ import { MeterCell } from "@/ui/charts/meter-cell";
 import { type Column, DataTable } from "@/ui/data-table";
 import { Page, PageHeader, Panel } from "@/ui/page";
 import { Select } from "@/ui/select";
-import { ErrorState, Notice } from "@/ui/states";
+import { ErrorState } from "@/ui/states";
 
 export const observabilityRanges = ["1h", "24h", "7d", "30d"] as const;
 export const observabilitySearch = z.object({ range: z.enum(observabilityRanges).optional().catch(undefined) });
 
 const route = getRouteApi("/_app/apps/$appId/observability");
-
-type Dataset<T> = { available: boolean; items: T[] };
 
 export function ObservabilityPage() {
   const { t } = useI18n();
@@ -58,16 +56,16 @@ export function ObservabilityPage() {
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : (
         <div className={cn("grid gap-4 transition-opacity", query.isPlaceholderData && "opacity-60")}>
-          <Section title={t.observability.latency} description={t.observability.latencyHint} dataset={report?.detection_latency}>
+          <Section title={t.observability.latency} description={t.observability.latencyHint} items={report?.detection_latency}>
             {(items) => <LatencyTable items={items} />}
           </Section>
-          <Section title={t.observability.ruleCost} description={t.observability.ruleCostHint} dataset={report?.rule_overhead}>
+          <Section title={t.observability.ruleCost} description={t.observability.ruleCostHint} items={report?.rule_overhead}>
             {(items) => <RuleCostTable items={items} />}
           </Section>
           <Section
             title={t.observability.agentOverhead}
             description={t.observability.performanceHint}
-            dataset={report?.agent_overhead}
+            items={report?.agent_overhead}
             empty={t.observability.performanceEmpty}
           >
             {(items) => <AgentOverheadTable items={items} />}
@@ -75,7 +73,7 @@ export function ObservabilityPage() {
           <Section
             title={t.observability.policyPerformance}
             description={t.observability.performanceHint}
-            dataset={report?.policy_performance}
+            items={report?.policy_performance}
             empty={t.observability.performanceEmpty}
           >
             {(items) => <PolicyPerformanceTable items={items} />}
@@ -89,28 +87,20 @@ export function ObservabilityPage() {
 function Section<T>({
   title,
   description,
-  dataset,
+  items,
   empty,
   children,
 }: {
   title: string;
   description: string;
-  dataset: Dataset<T> | undefined;
+  items: T[] | undefined;
   empty?: string;
   children: (items: T[] | undefined) => ReactNode;
 }) {
   const { t } = useI18n();
   return (
-    <Panel title={title} description={description} flush={dataset?.available !== false && (dataset?.items.length ?? 1) > 0}>
-      {dataset === undefined ? (
-        children(undefined)
-      ) : !dataset.available ? (
-        <Notice tone="warn">{t.observability.unavailable}</Notice>
-      ) : dataset.items.length === 0 ? (
-        <p className="py-4 text-center text-sm text-fg-subtle">{empty ?? t.observability.noSamples}</p>
-      ) : (
-        children(dataset.items)
-      )}
+    <Panel title={title} description={description} flush={items?.length !== 0}>
+      {items?.length === 0 ? <p className="py-4 text-center text-sm text-fg-subtle">{empty ?? t.observability.noSamples}</p> : children(items)}
     </Panel>
   );
 }

@@ -39,7 +39,7 @@ type legacySettings struct {
 func newLegacySettings(t *testing.T, session ...string) *legacySettings {
 	t.Helper()
 	db := pgtest.Reopen(t, pgtest.Empty(t), session...)
-	if err := migrations.ApplyPostgresUpTo(t.Context(), db, settingsConversionVersion(t)-1); err != nil {
+	if err := migrations.ApplyUpTo(t.Context(), db, settingsConversionVersion(t)-1); err != nil {
 		t.Fatalf("migrate up to the settings conversion: %v", err)
 	}
 	l := &legacySettings{t: t, db: db, session: session}
@@ -52,7 +52,7 @@ func newLegacySettings(t *testing.T, session ...string) *legacySettings {
 // application_settings.
 func settingsConversionVersion(t *testing.T) int {
 	t.Helper()
-	all, err := migrations.List(migrations.Postgres)
+	all, err := migrations.List()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func (l *legacySettings) addRow(appID, envID, key string, value json.RawMessage)
 // convert runs the conversion migration as the runner does.
 func (l *legacySettings) convert() {
 	l.t.Helper()
-	if err := migrations.ApplyPostgresUpTo(l.t.Context(), l.db, settingsConversionVersion(l.t)); err != nil {
+	if err := migrations.ApplyUpTo(l.t.Context(), l.db, settingsConversionVersion(l.t)); err != nil {
 		l.t.Fatalf("convert: %v", err)
 	}
 }
@@ -259,7 +259,7 @@ func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session []s
 		t.Fatal(err)
 	}
 	var refused preflight.Refused
-	if err := migrations.ApplyPostgresUpTo(t.Context(), legacy.db, settingsConversionVersion(t)); !errors.As(err, &refused) || !slices.Equal(refused, refusals) {
+	if err := migrations.ApplyUpTo(t.Context(), legacy.db, settingsConversionVersion(t)); !errors.As(err, &refused) || !slices.Equal(refused, refusals) {
 		t.Fatalf("the conversion must refuse what its check reports, %d rows, got %v", len(refusals), err)
 	}
 	var named []string
@@ -349,7 +349,7 @@ func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session []s
 	// What agents receive is read through the store, which runs on a schema
 	// migrated all the way: what the conversion wrote must reach them through
 	// every migration after it.
-	if err := migrations.Upgrade(t.Context(), migrations.Stores{Postgres: legacy.db}); err != nil {
+	if err := migrations.Upgrade(t.Context(), legacy.db); err != nil {
 		t.Fatalf("migrate past the conversion: %v", err)
 	}
 	store := NewStore(legacy.db, time.Now)

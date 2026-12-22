@@ -15,11 +15,8 @@ services:
     entrypoint: ["/ohmyrasp-migrate"]
     environment:
       OHMYRASP_POSTGRES_DSN: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
-      OHMYRASP_CLICKHOUSE_DSN: clickhouse://${CLICKHOUSE_USER}:${CLICKHOUSE_PASSWORD}@clickhouse:9000?database=${CLICKHOUSE_DB}
     depends_on:
       postgres:
-        condition: service_healthy
-      clickhouse:
         condition: service_healthy
     restart: "no"
 
@@ -36,7 +33,6 @@ services:
       OHMYRASP_COMMIT: ${OHMYRASP_COMMIT:-}
       OHMYRASP_BUILT_AT: ${OHMYRASP_BUILT_AT:-}
       OHMYRASP_POSTGRES_DSN: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
-      OHMYRASP_CLICKHOUSE_DSN: clickhouse://${CLICKHOUSE_USER}:${CLICKHOUSE_PASSWORD}@clickhouse:9000?database=${CLICKHOUSE_DB}
       OHMYRASP_VALKEY_ADDR: valkey:6379
       OHMYRASP_VALKEY_PASSWORD: ${VALKEY_PASSWORD}
       OHMYRASP_TRUSTED_PROXIES: ${OHMYRASP_TRUSTED_PROXIES:-}
@@ -49,8 +45,6 @@ services:
       OHMYRASP_ALERT_DELIVERY_ENABLED: ${OHMYRASP_ALERT_DELIVERY_ENABLED:-true}
       OHMYRASP_ALERT_DELIVERY_INTERVAL: ${OHMYRASP_ALERT_DELIVERY_INTERVAL:-10s}
       OHMYRASP_ALERT_DELIVERY_TIMEOUT: ${OHMYRASP_ALERT_DELIVERY_TIMEOUT:-5s}
-      OHMYRASP_EVENT_PROJECTION_ENABLED: ${OHMYRASP_EVENT_PROJECTION_ENABLED:-true}
-      OHMYRASP_EVENT_PROJECTION_INTERVAL: ${OHMYRASP_EVENT_PROJECTION_INTERVAL:-15s}
       OHMYRASP_METRICS_TOKEN: ${OHMYRASP_METRICS_TOKEN:-}
       OHMYRASP_METRICS_CACHE_TTL: ${OHMYRASP_METRICS_CACHE_TTL:-10s}
     ports:
@@ -74,24 +68,6 @@ services:
       - postgres-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  clickhouse:
-    logging: *default-logging
-    image: clickhouse/clickhouse-server:26.11.24.18
-    environment:
-      CLICKHOUSE_DB: ${CLICKHOUSE_DB}
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
-    ports:
-      - "0.0.0.0:${CLICKHOUSE_HTTP_PORT}:8123"
-      - "0.0.0.0:${CLICKHOUSE_NATIVE_PORT}:9000"
-    volumes:
-      - clickhouse-data:/var/lib/clickhouse
-    healthcheck:
-      test: ["CMD-SHELL", "clickhouse-client --user \"$${CLICKHOUSE_USER}\" --password \"$${CLICKHOUSE_PASSWORD}\" --query 'SELECT 1'"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -153,4 +129,3 @@ services:
 volumes:
   postgres-data:
     name: ${POSTGRES_VOLUME_NAME:-${COMPOSE_PROJECT_NAME}_postgres-data}
-  clickhouse-data:

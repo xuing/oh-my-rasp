@@ -16,27 +16,25 @@ func TestReleasedMigrationsAreAsTheReleaseShippedThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shipped := map[Dialect][][2]string{}
+	var shipped [][2]string
 	for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) != 3 {
+		if len(fields) != 3 || fields[0] != directory {
 			t.Fatalf("malformed line %q", line)
 		}
-		shipped[Dialect(fields[0])] = append(shipped[Dialect(fields[0])], [2]string{fields[1], fields[2]})
+		shipped = append(shipped, [2]string{fields[1], fields[2]})
 	}
-	for _, dialect := range []Dialect{Postgres, ClickHouse} {
-		all, err := List(dialect)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(shipped[dialect]) != released[dialect] {
-			t.Fatalf("%s: release %s shipped %d migrations and released says %d", dialect, lastRelease, len(shipped[dialect]), released[dialect])
-		}
-		for i, want := range shipped[dialect] {
-			if all[i].Name != want[0] || all[i].Checksum != want[1] {
-				t.Errorf("%s: migration %03d is %s with checksum %s, and release %s shipped %s with %s: a released migration never changes",
-					dialect, i+1, all[i].Name, all[i].Checksum, lastRelease, want[0], want[1])
-			}
+	all, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shipped) != released {
+		t.Fatalf("release %s shipped %d migrations and released says %d", lastRelease, len(shipped), released)
+	}
+	for i, want := range shipped {
+		if all[i].Name != want[0] || all[i].Checksum != want[1] {
+			t.Errorf("migration %03d is %s with checksum %s, and release %s shipped %s with %s: a released migration never changes",
+				i+1, all[i].Name, all[i].Checksum, lastRelease, want[0], want[1])
 		}
 	}
 }

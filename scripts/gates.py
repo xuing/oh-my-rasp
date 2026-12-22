@@ -31,7 +31,6 @@ CI_SERVICES = "docker compose -f deploy/docker-compose.ci-services.yml"
 # The service variables of the backend job in control.yml, for a container on the host network.
 API_TEST_ENV = {
     "OHMYRASP_POSTGRES_TEST_DSN": "postgres://ohmyrasp:ohmyrasp@localhost:55432/ohmyrasp?sslmode=disable",
-    "OHMYRASP_CLICKHOUSE_TEST_DSN": "clickhouse://ohmyrasp:ohmyrasp@localhost:59000?database=default",
     "OHMYRASP_VALKEY_TEST_ADDR": "localhost:56379",
 }
 API_TEST_ENV_FLAGS = " ".join(f"-e {name}='{value}'" for name, value in API_TEST_ENV.items())
@@ -99,7 +98,7 @@ GATES = (
           f"java-agent/scripts/check-agent.sh --artifact all --line {ALL_LINES} all"), needs="docker", slow=True,
          local="agent.yml runs probes/run.py for each row of the runtime-compatibility matrix, "
                "with each line's JAR and then with --artifact all"),
-    Gate("api", "Go control-plane API tests against PostgreSQL, ClickHouse and Valkey, including the generated-bindings freshness test",
+    Gate("api", "Go control-plane API tests against PostgreSQL and Valkey, including the generated-bindings freshness test",
          ("api/", "deploy/docker-compose.ci-services.yml"),
          (with_ci_services(
              f'mkdir -p "${{OHMYRASP_GO_MODCACHE:-$HOME/.cache/ohmyrasp-go-modcache}}" && '

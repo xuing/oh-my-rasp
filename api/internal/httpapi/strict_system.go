@@ -72,8 +72,7 @@ func (s *strictServer) GetSystemVersion(context.Context, generated.GetSystemVers
 }
 
 // CleanupOperationalData takes the chosen classes' data from before the
-// cutoff out of the store, or counts it for a dry run. Analytics follows
-// from the cleanup once it commits.
+// cutoff out of the store, or counts it for a dry run.
 func (s *strictServer) CleanupOperationalData(ctx context.Context, request generated.CleanupOperationalDataRequestObject) (generated.CleanupOperationalDataResponseObject, error) {
 	body := request.Body
 	cleanup := control.MaintenanceCleanupRequest{Before: body.Before, DryRun: body.DryRun, Confirmation: stringFromPointer(body.Confirmation)}
@@ -106,6 +105,7 @@ func (s *strictServer) CleanupOperationalData(ctx context.Context, request gener
 		DryRun: report.DryRun,
 		Counts: generated.CleanupCounts{
 			Events:                  report.Counts.Events,
+			RuleOverhead:            report.Counts.RuleOverhead,
 			Dependencies:            report.Counts.Dependencies,
 			BaselineFindings:        report.Counts.BaselineFindings,
 			AlertDeliveries:         report.Counts.AlertDeliveries,
@@ -115,10 +115,5 @@ func (s *strictServer) CleanupOperationalData(ctx context.Context, request gener
 	if report.ApplicationID != "" {
 		answer.ApplicationId = &report.ApplicationID
 	}
-	answer.Outcomes.Postgres = generated.CleanupReportOutcomesPostgresDone
-	if report.DryRun {
-		answer.Outcomes.Postgres = generated.CleanupReportOutcomesPostgresSkipped
-	}
-	answer.Outcomes.Analytics = generated.CleanupReportOutcomesAnalytics(report.Analytics)
 	return generated.CleanupOperationalData200JSONResponse(answer), nil
 }

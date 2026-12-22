@@ -589,22 +589,10 @@ export const zWindow = z.object({
 
 export const zObservabilityReport = z.object({
     window: zWindow,
-    rule_overhead: z.object({
-        available: z.boolean(),
-        items: z.array(zRuleOverhead)
-    }),
-    detection_latency: z.object({
-        available: z.boolean(),
-        items: z.array(zHookLatency)
-    }),
-    agent_overhead: z.object({
-        available: z.boolean(),
-        items: z.array(zAgentOverhead)
-    }),
-    policy_performance: z.object({
-        available: z.boolean(),
-        items: z.array(zPolicyPerformance)
-    })
+    rule_overhead: z.array(zRuleOverhead),
+    detection_latency: z.array(zHookLatency),
+    agent_overhead: z.array(zAgentOverhead),
+    policy_performance: z.array(zPolicyPerformance)
 });
 
 export const zRole = z.enum([
@@ -1461,10 +1449,11 @@ export const zSystemSettingsPatch = z.object({
 });
 
 /**
- * Disjoint counts of Postgres rows.
+ * Disjoint counts of stored rows.
  */
 export const zCleanupCounts = z.object({
     events: z.int(),
+    rule_overhead: z.int(),
     dependencies: z.int(),
     baseline_findings: z.int(),
     alert_deliveries: z.int(),
@@ -1475,15 +1464,7 @@ export const zCleanupReport = z.object({
     dry_run: z.boolean(),
     before: z.iso.datetime({ offset: true }),
     application_id: z.string().optional(),
-    counts: zCleanupCounts,
-    outcomes: z.object({
-        postgres: z.enum(['done', 'skipped']),
-        analytics: z.enum([
-            'queued',
-            'skipped',
-            'unavailable'
-        ])
-    })
+    counts: zCleanupCounts
 });
 
 export const zPolicyChange = z.object({

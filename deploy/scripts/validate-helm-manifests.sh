@@ -41,7 +41,6 @@ validate default "$tmp_dir/default.yaml"
 render "$tmp_dir/production.yaml" \
   --set secrets.create=true \
   --set secrets.data.postgresDsn='postgres://prod:secret@postgres.example:5432/ohmyrasp?sslmode=require' \
-  --set secrets.data.clickhouseDsn='clickhouse://prod:secret@clickhouse.example:9000?database=ohmyrasp' \
   --set secrets.data.valkeyAddr='valkey.example:6379' \
   --set secrets.data.bootstrapAdminPassword='example-admin-password' \
   --set secrets.data.metricsToken='example-metrics-token' \
