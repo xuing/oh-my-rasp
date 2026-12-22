@@ -169,7 +169,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `GET` | `/api/v1/alert-rules/{alertRuleID}` | Bearer | Get one alert rule |
 | `PATCH` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Update alert rule at `expected_revision` |
 | `DELETE` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Delete alert rule and cancel its queued deliveries (`204`) |
-| `GET` | `/api/v1/alert-deliveries` | Bearer | List alert delivery history (`application_id` filter) |
+| `GET` | `/api/v1/alert-deliveries` | Bearer | List alert deliveries, newest first, a page at a time (`application_id`, `rule_id`, `status`, `limit`, `cursor`), each with its application's name and what its event says happened |
 | `GET` | `/api/v1/audit-logs` | Bearer | List operation audit logs |
 
 ## Running the API

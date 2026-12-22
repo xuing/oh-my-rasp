@@ -476,6 +476,19 @@ type AlertDelivery struct {
 	// worded LastError, naming the target by scheme and host only. An error
 	// recorded by an earlier version, unset here, can hold the whole URL.
 	LastErrorSanitized bool `json:"-"`
+	// ApplicationName and Event are filled when deliveries are listed.
+	ApplicationName string             `json:"-"`
+	Event           AlertDeliveryEvent `json:"-"`
+}
+
+// AlertDeliveryEvent is what a list of deliveries says of the event each is
+// about.
+type AlertDeliveryEvent struct {
+	Message    string
+	Severity   string
+	OccurredAt EventTime
+	Hook       string
+	Algorithm  string
 }
 
 // AlertDispatch is one send of one delivery: Token fences its completion, and

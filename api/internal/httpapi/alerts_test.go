@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -427,6 +428,48 @@ func TestAlertDeliveriesFilterAndPageThroughTheAPI(t *testing.T) {
 	} {
 		if status, answer := client.call(t, http.MethodGet, "/api/v1/alert-deliveries"+query, token, nil); status != http.StatusBadRequest {
 			t.Errorf("%s: expected 400, got %d %v", name, status, answer)
+		}
+	}
+}
+
+// A person reads from the list which event each notification is about and in
+// which application it happened. Who may not read events does not learn it
+// here.
+func TestAlertDeliveriesSayWhatHappened(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	client.call(t, http.MethodPost, "/api/v1/alert-rules", token, alertRuleRequest(map[string]any{"name": "Attacks", "severity": "high", "conditions": []any{}}))
+	live := client.seedEvent(t, control.SecurityEvent{Severity: "low", Message: "Unusual request", OccurredAt: control.MustEventTime(time.Date(2026, 5, 30, 11, 0, 0, 0, time.UTC))})
+	recycled := client.seedEvent(t, control.SecurityEvent{Hook: "command", Algorithm: "command_userinput", Severity: "critical", Message: "Command built from request input", OccurredAt: control.MustEventTime(time.Date(2026, 5, 30, 12, 0, 0, 0, time.UTC))})
+	client.request(t, http.MethodPost, "/api/v1/events/recycle-bin/delete", token, map[string]any{"ids": []string{recycled}})
+
+	application := stringValue(t, client.request(t, http.MethodGet, "/api/v1/applications/app_default", token, nil), "name")
+	list := func(token string) []any {
+		items := arrayValue(t, client.request(t, http.MethodGet, "/api/v1/alert-deliveries", token, nil), "items")
+		if len(items) != 2 {
+			t.Fatalf("expected both deliveries, got %v", items)
+		}
+		return items
+	}
+	want := map[any]map[string]any{
+		recycled: {"message": "Command built from request input", "severity": "critical", "occurred_at": "2026-05-30T12:00:00Z", "hook": "command", "algorithm": "command_userinput"},
+		live:     {"message": "Unusual request", "severity": "low", "occurred_at": "2026-05-30T11:00:00Z"},
+	}
+	for _, item := range list(token) {
+		delivery := item.(map[string]any)
+		event := want[delivery["event_id"]]
+		if !reflect.DeepEqual(delivery["event"], event) || delivery["application_name"] != application || delivery["severity"] != "high" {
+			t.Errorf("a delivery of a high rule in %s: %v, want the event %v", application, delivery, event)
+		}
+	}
+
+	readers := permissionMatrix[permissionReadEvents]
+	t.Cleanup(func() { permissionMatrix[permissionReadEvents] = readers })
+	permissionMatrix[permissionReadEvents] = []control.Role{control.RoleAdmin}
+	_, viewer := client.createUser(t, "deliveries@example.test", []control.Role{control.RoleViewer}, tenancy.All())
+	for _, item := range list(viewer) {
+		if event, told := item.(map[string]any)["event"]; told {
+			t.Errorf("a caller without events:read is told the event: %v", event)
 		}
 	}
 }

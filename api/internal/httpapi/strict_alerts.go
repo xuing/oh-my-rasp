@@ -176,8 +176,19 @@ func (s *strictServer) ListAlertDeliveries(ctx context.Context, request generate
 		page.NextCursor = &cursor
 	}
 	access := alertTargetAccessOf(ctx)
+	readsEvents := userHasPermission(userFromContext(ctx), permissionReadEvents)
 	for _, delivery := range deliveries {
-		page.Items = append(page.Items, openAPIAlertDelivery(delivery, access))
+		item := openAPIAlertDelivery(delivery, access)
+		if readsEvents {
+			item.Event = &generated.AlertDeliveryEvent{
+				Message:    delivery.Event.Message,
+				Severity:   generated.EventSeverity(delivery.Event.Severity),
+				OccurredAt: delivery.Event.OccurredAt.Time(),
+				Hook:       presentString(delivery.Event.Hook),
+				Algorithm:  presentString(delivery.Event.Algorithm),
+			}
+		}
+		page.Items = append(page.Items, item)
 	}
 	return generated.ListAlertDeliveries200JSONResponse(page), nil
 }
@@ -291,16 +302,17 @@ func openAPIAlertRule(rule control.AlertRule, access alertTargetAccess) generate
 
 func openAPIAlertDelivery(delivery control.AlertDelivery, access alertTargetAccess) generated.AlertDelivery {
 	result := generated.AlertDelivery{
-		Id:            delivery.ID,
-		AlertRuleName: delivery.AlertRuleName,
-		Attempts:      delivery.Attempts,
-		CreatedAt:     delivery.CreatedAt,
-		DeliveredAt:   delivery.DeliveredAt,
-		EventId:       delivery.EventID,
-		EventType:     generated.AlertEventType(delivery.EventType),
-		Severity:      generated.VulnerabilitySeverity(delivery.Severity),
-		Status:        generated.AlertDeliveryStatus(delivery.Status),
-		Target:        access.target(delivery.Target, delivery.RuleApplicationID),
+		Id:              delivery.ID,
+		ApplicationName: presentString(delivery.ApplicationName),
+		AlertRuleName:   delivery.AlertRuleName,
+		Attempts:        delivery.Attempts,
+		CreatedAt:       delivery.CreatedAt,
+		DeliveredAt:     delivery.DeliveredAt,
+		EventId:         delivery.EventID,
+		EventType:       generated.AlertEventType(delivery.EventType),
+		Severity:        generated.VulnerabilitySeverity(delivery.Severity),
+		Status:          generated.AlertDeliveryStatus(delivery.Status),
+		Target:          access.target(delivery.Target, delivery.RuleApplicationID),
 	}
 	if delivery.ApplicationID != "" {
 		result.ApplicationId = &delivery.ApplicationID
