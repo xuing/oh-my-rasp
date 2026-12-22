@@ -394,9 +394,11 @@ func TestBaselineChecksCountTheirFindingsWorstFirst(t *testing.T) {
 	report(c.agentID, "file.a", "/etc/a", "high", "failed", "Files writable", "", 1)
 	report(c.agentID, "file.b", "/etc/a", "high", "failed", "Files readable", "", 1)
 	report(c.agentID, "file.b", "/etc/b", "high", "failed", "Files readable", "", 1)
-	// The agents disagree about this one: what was observed last names it.
-	report(second, "jvm.manager", "", "high", "passed", "Security manager", "Start the JVM with a policy.", 9)
-	report(c.agentID, "jvm.manager", "", "medium", "failed", "Old wording", "Old advice", 2)
+	// The agents disagree about this one: what was observed last names it. It
+	// passed there and needs no remediation, but a host that fails does.
+	report(second, "jvm.manager", "", "high", "passed", "Security manager", "", 9)
+	report(c.agentID, "jvm.manager", "", "medium", "failed", "Old wording", "Start the JVM with a policy.", 2)
+	report(c.agentID, "jvm.manager", "/old", "medium", "suppressed", "Older wording", "Old advice", 1)
 
 	counts := func(query string) []string {
 		var rows []string
@@ -406,14 +408,14 @@ func TestBaselineChecksCountTheirFindingsWorstFirst(t *testing.T) {
 		}
 		return rows
 	}
-	requireNamesEqual(t, counts(""), "file.b 2/0/0/0", "file.a 1/0/0/0", "jvm.manager 1/0/1/0", "debug.port 1/0/0/0", "tls.legacy 0/1/0/0", "jmx.auth 0/0/1/0", "ssh.keys 0/0/0/1")
+	requireNamesEqual(t, counts(""), "file.b 2/0/0/0", "file.a 1/0/0/0", "jvm.manager 1/0/1/1", "debug.port 1/0/0/0", "tls.legacy 0/1/0/0", "jmx.auth 0/0/1/0", "ssh.keys 0/0/0/1")
 	requireNamesEqual(t, counts("?status=failed&severity=high"), "file.b 2/0/0/0", "file.a 1/0/0/0")
 	requireNamesEqual(t, counts("?q=%2Fetc%2Fb"), "file.b 1/0/0/0")
 
 	page := c.get(t, "/api/v1/baseline-checks?limit=1&offset=2")
 	want := map[string]any{
 		"check_id": "jvm.manager", "title": "Security manager", "category": "jvm", "severity": "high", "remediation": "Start the JVM with a policy.",
-		"failed": 1.0, "warning": 0.0, "passed": 1.0, "suppressed": 0.0, "observed_at": "2026-05-30T12:09:00Z",
+		"failed": 1.0, "warning": 0.0, "passed": 1.0, "suppressed": 1.0, "observed_at": "2026-05-30T12:09:00Z",
 	}
 	if items := arrayValue(t, page, "items"); page["total"] != 7.0 || len(items) != 1 || !reflect.DeepEqual(items[0], want) {
 		t.Fatalf("the third of seven checks: %v, want %v", page, want)
@@ -424,7 +426,7 @@ func TestBaselineChecksCountTheirFindingsWorstFirst(t *testing.T) {
 		finding := item.(map[string]any)
 		hosts = append(hosts, objectValue(t, finding, "agent")["display_name"].(string)+" "+finding["status"].(string))
 	}
-	requireNamesEqual(t, hosts, "inventory-2 passed", "inventory-1 failed")
+	requireNamesEqual(t, hosts, "inventory-2 passed", "inventory-1 failed", "inventory-1 suppressed")
 }
 
 func findingChecks(t *testing.T, list map[string]any) []string {
