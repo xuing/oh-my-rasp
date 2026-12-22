@@ -169,7 +169,7 @@ export const ja: Catalog = {
     movedBy: "実行者",
     rowName: (name, time) => `${time} の ${name}`,
     description: "このアプリケーションのエージェントが検知したイベント。新しい順。",
-    searchPlaceholder: "メッセージ、URI、フック、アドレスを検索",
+    searchPlaceholder: "メッセージ、URI、フック、送信元を検索",
     type: "種類",
     severity: "重大度",
     action: "対応",
