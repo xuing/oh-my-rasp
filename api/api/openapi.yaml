@@ -1637,6 +1637,52 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         '500':
           $ref: "#/components/responses/InternalError"
+  /api/v1/baseline-checks:
+    get:
+      operationId: listBaselineChecks
+      x-capability: "events:read"
+      tags: [software]
+      description: >-
+        The findings listBaselineFindings selects with the same filters, one item per check. A check with failed findings comes
+        before one with only warnings, and that before one with neither; then the more severe check, then the one with more
+        findings that failed, then with more that warn, then by check id. A filter narrows what is counted: with `status=failed`
+        the other counts are 0.
+      parameters:
+      - $ref: "#/components/parameters/ApplicationIDQuery"
+      - $ref: "#/components/parameters/EnvironmentIDQuery"
+      - name: severity
+        in: query
+        schema:
+          $ref: "#/components/schemas/BaselineSeverity"
+      - name: status
+        in: query
+        schema:
+          $ref: "#/components/schemas/BaselineStatus"
+      - name: q
+        in: query
+        description: "Matches title, check id or resource"
+        schema: {type: string, maxLength: 200}
+      - $ref: "#/components/parameters/CountedLimit"
+      - $ref: "#/components/parameters/Offset"
+      responses:
+        '200':
+          description: Checks, worst first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BaselineCheckList"
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '403':
+          $ref: "#/components/responses/Forbidden"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/TooManyRequests"
+        '500':
+          $ref: "#/components/responses/InternalError"
   /api/v1/baseline-findings:
     get:
       operationId: listBaselineFindings
@@ -1653,6 +1699,10 @@ paths:
         in: query
         schema:
           $ref: "#/components/schemas/BaselineStatus"
+      - name: check_id
+        in: query
+        description: One check, by the exact id listBaselineChecks gives it
+        schema: {type: string}
       - name: q
         in: query
         description: "Matches title, check id or resource"
@@ -3538,8 +3588,10 @@ components:
         agent_id: {type: string}
         agent:
           $ref: "#/components/schemas/EventAgentRef"
-        policy_id: {type: string}
-        policy_version: {type: integer}
+        policy:
+          $ref: "#/components/schemas/PolicyRef"
+          description: "The policy the agent judged the event by. Absent when it reported none. `policy_name` is empty when the id it\
+            \ reported names no policy this application can run."
         hook: {type: string}
         algorithm: {type: string}
         severity:
@@ -3801,6 +3853,33 @@ components:
         remediation: {type: string}
         attributes: {type: object, additionalProperties: true}
         observed_at: {type: string, format: date-time}
+    BaselineCheck:
+      type: object
+      description: "One check over the findings that match the filters: `failed`, `warning`, `passed` and `suppressed` count them by status,\
+        \ one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category`,\
+        \ `severity` and `remediation` are those of the finding observed last."
+      required: [check_id, title, category, severity, failed, warning, passed, suppressed, observed_at]
+      properties:
+        check_id: {type: string}
+        title: {type: string}
+        category: {type: string}
+        severity:
+          $ref: "#/components/schemas/BaselineSeverity"
+        remediation: {type: string}
+        failed: {type: integer}
+        warning: {type: integer}
+        passed: {type: integer}
+        suppressed: {type: integer}
+        observed_at: {type: string, format: date-time, description: When the check was last observed}
+    BaselineCheckList:
+      type: object
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/BaselineCheck"
+        total: {type: integer, description: Checks that match}
     BaselineFindingInput:
       type: object
       required: [application_id, environment_id, agent_id, check_id, title, severity, status]
@@ -3944,13 +4023,18 @@ components:
       properties:
         id: {type: string, description: "Also the id of the webhook body, and the same on every attempt"}
         application_id: {type: string}
+        application_name: {type: string}
         alert_rule_id: {type: string, description: Absent once the rule is deleted}
         alert_rule_name: {type: string}
         event_id: {type: string}
         event_type:
           $ref: "#/components/schemas/AlertEventType"
+        event:
+          $ref: "#/components/schemas/AlertDeliveryEvent"
+          description: "Absent for a caller without events:read. An event in the recycle bin is still here; purging one removes its deliveries."
         severity:
           $ref: "#/components/schemas/VulnerabilitySeverity"
+          description: "The severity of the rule, when it queued the delivery. The event's own is `event.severity`."
         target:
           type: string
           description: "Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an installation-wide rule needs access to every application). Everyone else gets scheme://host/…."
@@ -3961,6 +4045,17 @@ components:
         last_error_withheld: {type: boolean, description: "True when the delivery has an error, recorded by an earlier version, that is left out because it may hold the target's URL, which the caller may not see"}
         created_at: {type: string, format: date-time}
         delivered_at: {type: string, format: date-time}
+    AlertDeliveryEvent:
+      type: object
+      description: What the event a delivery is about says happened. getEvent answers the whole event.
+      required: [message, severity, occurred_at]
+      properties:
+        message: {type: string}
+        severity:
+          $ref: "#/components/schemas/EventSeverity"
+        occurred_at: {type: string, format: date-time}
+        hook: {type: string}
+        algorithm: {type: string}
     ObservabilityReport:
       type: object
       required: [window, rule_overhead, detection_latency, agent_overhead, policy_performance]
@@ -4614,7 +4709,7 @@ components:
       properties:
         policy_id: {type: string}
         policy_name: {type: string}
-        version: {type: integer}
+        version: {type: integer, description: 0 when an agent reported the policy without its version}
     PolicyAssignment:
       type: object
       description: "One change to what a scope runs. Without `target` the scope stopped running its own policy and inherits."

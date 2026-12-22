@@ -205,8 +205,8 @@ for event in attack:event hook:hook-event performance:performance-event crash:cr
   require_non_empty "$event_type event id" "$event_id"
   request_json GET "/api/v1/events/$event_id" "$tmp_dir/$event_type-read.json" "" "${auth[@]}"
   if [[ "$(json_get "$tmp_dir/$event_type-read.json" type)" != "$event_type" \
-    || "$(json_get "$tmp_dir/$event_type-read.json" policy_id)" != "$policy_id" \
-    || "$(json_get "$tmp_dir/$event_type-read.json" policy_version)" != "$policy_version" ]]; then
+    || "$(json_get "$tmp_dir/$event_type-read.json" policy.policy_id)" != "$policy_id" \
+    || "$(json_get "$tmp_dir/$event_type-read.json" policy.version)" != "$policy_version" ]]; then
     echo "the $event_type event $event_id was not stored as a $event_type event of policy $policy_id version $policy_version" >&2
     exit 1
   fi

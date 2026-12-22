@@ -202,7 +202,6 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		ApplicationId: event.ApplicationID,
 		EnvironmentId: event.EnvironmentID,
 		AgentId:       event.AgentID,
-		PolicyId:      presentString(event.PolicyID),
 		Hook:          presentString(event.Hook),
 		Algorithm:     presentString(event.Algorithm),
 		Severity:      generated.EventSeverity(event.Severity),
@@ -211,8 +210,8 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		OccurredAt:    event.OccurredAt.Time(),
 		DeletedAt:     event.DeletedAt,
 	}
-	if event.PolicyVersion != 0 {
-		out.PolicyVersion = &event.PolicyVersion
+	if event.PolicyID != "" {
+		out.Policy = openAPIPolicyRef(&control.PolicyRef{PolicyID: event.PolicyID, Version: event.PolicyVersion})
 	}
 	if attributes := reportedAttributes(event); len(attributes) > 0 {
 		out.Attributes = &attributes

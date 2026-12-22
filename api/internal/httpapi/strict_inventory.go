@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/csv"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -85,6 +86,10 @@ func (s *strictServer) ExportDependencies(ctx context.Context, request generated
 		return nil, err
 	}
 	return dependencyExport{ctx: ctx, store: s.server.store, query: query}, nil
+}
+
+func (s *strictServer) ListBaselineChecks(context.Context, generated.ListBaselineChecksRequestObject) (generated.ListBaselineChecksResponseObject, error) {
+	return nil, errors.New("listBaselineChecks is not served yet")
 }
 
 func (s *strictServer) ListBaselineFindings(ctx context.Context, request generated.ListBaselineFindingsRequestObject) (generated.ListBaselineFindingsResponseObject, error) {
