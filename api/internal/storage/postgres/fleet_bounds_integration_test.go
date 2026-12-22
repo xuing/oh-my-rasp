@@ -72,7 +72,7 @@ func TestFleetReadsAreBoundedInSQL(t *testing.T) {
 	}
 	requireScanned(t, "a page of 7 agents", rows, 7+slack)
 	rows.reset()
-	filtered, err := store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyUnknown}, Limit: 3})
+	filtered, err := store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyNotReported}, Limit: 3})
 	if err != nil || filtered.Total != agents || len(filtered.Items) != 3 {
 		t.Fatalf("a filter is applied before the page: total %d items %d, %v", filtered.Total, len(filtered.Items), err)
 	}

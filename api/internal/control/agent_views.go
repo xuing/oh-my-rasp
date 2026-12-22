@@ -19,11 +19,11 @@ const (
 	VersionOutdated = "outdated"
 	VersionUnknown  = "unknown"
 
-	PolicyInSync     = "in_sync"
-	PolicyDrift      = "drift"
-	PolicyRefused    = "refused"
-	PolicyUnknown    = "unknown"
-	PolicyUnassigned = "unassigned"
+	PolicyInSync      = "in_sync"
+	PolicyDrift       = "drift"
+	PolicyNotReported = "not_reported"
+	PolicyRefused     = "refused"
+	PolicyUnassigned  = "unassigned"
 )
 
 // AgentView is an agent as the console shows it, with the states derived
@@ -33,6 +33,10 @@ type AgentView struct {
 	Connectivity  string
 	VersionStatus string
 	PolicyStatus  string
+	// Installed is the policy the agent's daemon last reported as installed,
+	// nil when it has reported none. Its name is empty when the reported id
+	// names no policy the agent's application can run.
+	Installed *PolicyRef
 }
 
 // AgentFleet is what agent views are derived from besides the agents: the

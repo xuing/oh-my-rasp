@@ -722,12 +722,30 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 		"synced":  {control.AgentOnline, "online", control.VersionCurrent, control.PolicyInSync},
 		"drifted": {control.AgentOnline, "degraded", control.VersionOutdated, control.PolicyDrift},
 		"refused": {control.AgentOffline, "offline", control.VersionUnknown, control.PolicyRefused},
-		"Silent":  {control.AgentOnline, "online", control.VersionCurrent, control.PolicyUnknown},
+		"Silent":  {control.AgentOnline, "online", control.VersionCurrent, control.PolicyNotReported},
 	} {
 		view := views[hostname]
 		if got := [4]string{view.Connectivity, view.Status, view.VersionStatus, view.PolicyStatus}; got != want {
 			t.Fatalf("%s: got %v, want %v", hostname, got, want)
 		}
+	}
+	if got := views["drifted"].Installed; got == nil || *got != (control.PolicyRef{PolicyID: policy.ID, PolicyName: policy.Name, Version: 7}) {
+		t.Fatalf("the installed policy is named: %#v", got)
+	}
+	if got := views["Silent"].Installed; got != nil {
+		t.Fatalf("nothing reported, nothing installed: %#v", got)
+	}
+	// An agent may report any id: one of another application's policies is not
+	// named to the people of this one.
+	elsewhere, _ := f.application("Elsewhere")
+	foreign := f.policy("Foreign", elsewhere.ID)
+	report(silent, "online", &control.AgentRuntimeState{InstalledPolicyID: foreign.ID, InstalledPolicyVersion: 1})
+	if view, err := store.GetAgent(ctx, silent.ID); err != nil || view.Installed == nil || view.Installed.PolicyID != foreign.ID || view.Installed.PolicyName != "" {
+		t.Fatalf("another application's policy keeps its name to itself: %#v, %v", view.Installed, err)
+	}
+	report(silent, "online", &control.AgentRuntimeState{DaemonVersion: "1.4.0"})
+	if view, err := store.GetAgent(ctx, silent.ID); err != nil || view.PolicyStatus != control.PolicyNotReported {
+		t.Fatalf("a report without an installed policy is not out of sync: %q, %v", view.PolicyStatus, err)
 	}
 	if page.Items[len(page.Items)-1].Hostname != "refused" {
 		t.Fatalf("offline agents sort last: %#v", page.Items)
@@ -738,8 +756,8 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 	}{
 		"policy statuses":    {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyDrift, control.PolicyRefused}}, []string{"drifted", "refused"}},
 		"in sync":            {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyInSync}}, []string{"synced"}},
-		"unknown":            {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyUnknown}}, []string{"Silent"}},
-		"in sync or unknown": {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyInSync, control.PolicyUnknown}}, []string{"Silent", "synced"}},
+		"not reported":       {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyNotReported}}, []string{"Silent"}},
+		"in sync or neither": {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyInSync, control.PolicyNotReported}}, []string{"Silent", "synced"}},
 		"no agent has none":  {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyUnassigned}}, nil},
 		"version statuses":   {control.AgentQuery{Scope: tenancy.All(), VersionStatuses: []string{control.VersionUnknown}}, []string{"refused"}},
 		"connectivity":       {control.AgentQuery{Scope: tenancy.All(), Connectivity: control.AgentOffline}, []string{"refused"}},
@@ -1077,7 +1095,7 @@ func agentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.
 		t.Fatalf("heartbeat with an empty report: %v", err)
 	}
 	view, err := store.GetAgent(ctx, agent.ID)
-	if err != nil || view.RuntimeState != nil || view.PolicyStatus != control.PolicyUnknown {
+	if err != nil || view.RuntimeState != nil || view.PolicyStatus != control.PolicyNotReported {
 		t.Fatalf("an empty report is none: state %#v status %q, %v", view.RuntimeState, view.PolicyStatus, err)
 	}
 

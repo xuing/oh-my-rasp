@@ -91,7 +91,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/agents` | Bearer | List agent views, one page at a time (`application_id`, `environment_id`, `connectivity`, `version_status`, `policy_status`, `q`, `ignored` filters); each view carries the effective policy and its derived states |
+| `GET` | `/api/v1/agents` | Bearer | List agent views, one page at a time (`application_id`, `environment_id`, `status`, `version_status`, `policy_status`, `q`, `ignored` filters); each view carries the effective policy, the installed policy its daemon reported (`installed_policy`), and its derived states. An agent whose daemon has reported no installed policy is `not_reported`, not `drift` |
 | `GET` | `/api/v1/agents/{agentID}` | Bearer | Get one agent view |
 | `PATCH` | `/api/v1/agents/{agentID}` | Bearer (`admin`, `security_engineer`) | Update the operator alias and the ignored state at `expected_revision` |
 | `POST` | `/api/v1/agents/batch-delete` | Bearer (`admin`, `security_engineer`) | Batch-delete agents from active inventory |

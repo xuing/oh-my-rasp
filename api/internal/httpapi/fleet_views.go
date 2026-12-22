@@ -237,6 +237,7 @@ func openAPIAgent(view control.AgentView) generated.Agent {
 		IgnoredAt:      nonZero(view.IgnoredAt),
 		RuntimeState:   openAPIAgentRuntimeState(view.RuntimeState),
 	}
+	agent.InstalledPolicy = openAPIPolicyRef(view.Installed)
 	if effective := view.Effective; effective != nil {
 		agent.EffectivePolicy = &generated.EffectivePolicy{
 			PolicyId:     effective.PolicyID,

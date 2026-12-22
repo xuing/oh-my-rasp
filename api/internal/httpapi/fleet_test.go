@@ -218,7 +218,8 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 		"in-sync": {"installed_policy_id": policyID, "installed_policy_version": 1},
 		"drift":   {"installed_policy_id": policyID, "installed_policy_version": 7},
 		"refused": {"installed_policy_id": policyID, "installed_policy_version": 1, "control_write_refused": true},
-		"unknown": nil,
+		"silent":  nil,
+		"empty":   {"daemon_version": "1.0.0"},
 	} {
 		id := client.registerAgent(t, otherApp, otherEnv, name)
 		if state != nil {
@@ -228,7 +229,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 	for query, want := range map[string][]string{
 		"policy_status=in_sync&policy_status=drift":      {"drift", "in-sync"},
 		"policy_status=unassigned&policy_status=refused": {"refused", "unassigned"},
-		"policy_status=unknown":                          {"unknown"},
+		"policy_status=not_reported":                     {"empty", "silent"},
 	} {
 		if got := ids(query); !slices.Equal(got, want) {
 			t.Fatalf("%s: %v, want %v", query, got, want)
