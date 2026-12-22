@@ -272,9 +272,9 @@ func eventWhere(scope tenancy.Scope, filter control.EventFilter) ([]string, []an
 
 // browseEvents selects the rows of events, a query on event_ingest_outbox
 // aliased e, with what browsing shows beside each: the agent that reported it
-// and the name of the policy it was judged by.
-// The join sees only the rows events selected, so a page is cut from the
-// browse index before anything is joined to it.
+// and the name of the policy it was judged by. The joins see only the rows
+// events selected, so a page is cut from the browse index before anything is
+// joined to it.
 func browseEvents(events string, order string) string {
 	return `SELECT e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
 		e.hook, e.algorithm, e.severity, COALESCE(e.reported_severity, ''), e.message, e.attributes::text, e.occurred_at, e.deleted_at,
