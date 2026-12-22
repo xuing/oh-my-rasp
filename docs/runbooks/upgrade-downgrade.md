@@ -101,7 +101,7 @@ deploy/scripts/smoke-control-plane.sh
 Log in to the console and verify:
 
 - Overview shows current application, Agent, and event counts.
-- Applications, Agents, Policies, Events, Observability, and Access & Audit pages load.
+- Applications, Instances, Policies, Threats, Observability, Users, and Audit log pages load.
 - An Agent heartbeat and policy pull succeed.
 - The test login appears in the audit log.
 

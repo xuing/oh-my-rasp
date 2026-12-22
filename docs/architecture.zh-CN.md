@@ -51,7 +51,7 @@ Go 后端（`cmd/ohmyrasp-api`）基于 `net/http`、`chi`、结构化 `slog` JS
 
 ### Web 控制台（`console/`）
 
-React 控制台通过全局应用与可选环境选择器限定所有视图范围（`src/lib/app-context.ts`）。所有面向用户的文案均以英文为键调用 `t()`（`zh` 和 `ja` 翻译由 `npm run i18n:check` 校验），样式使用深色/浅色 CSS 变量（`src/styles.css`）。详见 [Web 控制台](console.zh-CN.md)。
+控制台只通过生成的客户端访问 API，它与服务端出自同一份 OpenAPI 契约，每个操作需要的权限也来自契约。URL 保存视图：应用、环境、筛选条件和打开的详情。文案来自带类型的目录（英文为源，中文和日文必须与其类型一致），颜色来自浅色与深色变量（`src/styles.css`）。详见 [Web 控制台](console.zh-CN.md)。
 
 ## 部署拓扑
 

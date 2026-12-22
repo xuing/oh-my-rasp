@@ -51,7 +51,7 @@ See [API Reference](api-reference.md) for endpoints and runtime configuration.
 
 ### Web console (`console/`)
 
-The React console scopes views by a global application and optional environment selector (`src/lib/app-context.ts`). All user-facing strings use `t()` with English-as-key dictionaries (`zh` and `ja` translations verified by `npm run i18n:check`), and styling uses dark/light CSS tokens (`src/styles.css`). See [Console](console.md).
+The console reaches the API only through a client generated from the same OpenAPI contract the server is generated from, down to which capability each operation needs. The URL holds the view: application, environment, filters and the open detail. Text comes from typed catalogs (English is the source; Chinese and Japanese must match its type), and colors from light and dark tokens (`src/styles.css`). See [Console](console.md).
 
 ## Deployment Topologies
 

@@ -133,7 +133,7 @@ ASM hook at sink
 
 **配置方式。** `outside_request` 取值为 `block`（默认）或 `log`（不区分大小写）。云端与宿主机均可配置，请求之外的上下文相关命中仅在双方都允许阻断时才阻断：
 
-- 云端：在控制台防护配置页设置应用或环境的 `protection.hardening.outside_request`，通过策略 `config.hardening.outside_request` 下发并随策略撤回而失效；未配置的环境继承所属应用。
+- 云端：在控制台“防护”页设置应用或环境的 `protection.hardening.outside_request`，通过策略 `config.hardening.outside_request` 下发并随策略撤回而失效；未配置的环境继承所属应用。
 - 宿主机：由守护进程控制台或运维人员写入控制文件顶层 `outside_request`；缺省或 `null` 时回退到启动值（系统属性、环境变量、烘焙属性，Java 21/25 还支持 agent 参数，详见[配置项](agent.zh-CN.md#配置项)）。
 
 任一方设为 `log` 即只记录不阻断，但不会关停固有利用阻断，也不会覆盖请求内阻断；设为 `log` 后，即便是动作标为 `block` 的策略规则或旧版 `ohmyrasp.block` / `ohmyrasp.force_block` 开关也不会在请求之外阻断上下文相关命中。规则用例覆盖了请求内外与 `log` 设置（[RULE-CASES.md](../java-agent/docs/RULE-CASES.md)）。

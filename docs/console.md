@@ -25,7 +25,7 @@ Versions are pinned in `console/package.json` and `console/Dockerfile`:
 ## Navigation, Scoping, and Access
 
 - **Application pages** live under `/apps/<application id>/`. The top bar switches the application and, on pages that support it, narrows to one environment. `/` opens the application you used last.
-- **Organization pages** (Policies, Alerts, Applications) and **administration pages** (Users, Audit, System) sit beside them. The sidebar and the command menu (Ctrl+K or ⌘K) list only the pages your capabilities allow. Opening one you cannot use reads as not found, the same answer the API gives.
+- **Pages for all applications** (Policies, Alerts, Applications) and **administration pages** (Users, Audit log, System) sit beside them. The sidebar and the command menu (Ctrl+K or ⌘K) list only the pages your capabilities allow. Opening one you cannot use reads as not found, the same answer the API gives.
 - **The URL holds the view**: filters, tabs and the open detail sheet are search parameters, so a reload or a shared link shows the same thing.
 - **Errors** are worded from the `code` the API returns, in the reader's language, and field errors appear on their inputs. When someone else changed the same thing first (HTTP 409 on `expected_revision`), the screen says so and loads the latest state.
 - **Languages and theme**: English, 简体中文 and 日本語; light, dark or the system setting. Both are in the user menu and the command menu.
@@ -35,17 +35,17 @@ Versions are pinned in `console/package.json` and `console/Dockerfile`:
 | Screen | Path | Description |
 |---|---|---|
 | Overview | `/apps/<id>/overview` | Attacks on the application and the health of its instances, for the whole application or one environment. |
-| Threats | `/apps/<id>/threats` | Security events, newest first, with facet filters, an event sheet, case export, and delete, restore and purge through the recycle bin. |
-| Instances | `/apps/<id>/instances` | Hosts running the agent with their status, version and enforced policy; alias, ignore and delete; how to connect a new instance. |
-| Protection | `/apps/<id>/protection` | The effective policy of the application or one environment, with assign, canary rollout, unassign and restore from history; hardening, allowlist, hook and decision-model settings, showing what each inherits. |
-| Software | `/apps/<id>/software` | Dependencies the instances load, with vulnerability and known-exploited summaries and CSV export; baseline findings. |
+| Threats | `/apps/<id>/threats` | Security events, newest first, with facet filters, including the address they came from. A sheet says what happened, which rule or setting decided it and under which policy, and leads to the attacks from the same address. Case export; delete, restore and purge through the recycle bin. |
+| Instances | `/apps/<id>/instances` | Hosts running the agent, with their status, whether they block or only report, their version and the policy they run; alias, ignore and delete; how to connect a new instance. |
+| Protection | `/apps/<id>/protection` | The policy the application or one environment runs, with assign, canary rollout, unassign and restore from history, each previewed as the number of instances it changes. Hardening, allowlist, hook and decision-model settings, showing what each inherits. |
+| Software | `/apps/<id>/software` | Dependencies the instances load, with vulnerability and known-exploited summaries and CSV export. Baseline findings by check, each opening to its remediation and the hosts it concerns. |
 | Observability | `/apps/<id>/observability` | Hook latency, per-instance overhead and policy-version performance from agent telemetry. |
 | Settings | `/apps/<id>/settings` | Name and description, environments, the application secret, deletion. |
-| Policies | `/policies`, `/policies/<id>` | Policies and their versions; a draft editor that validates rules, tests them against recorded events, and assigns the result. |
-| Alerts | `/alerts` | Webhook rules for the organization or one application, with conditions and a test send; the delivery log. |
+| Policies | `/policies`, `/policies/<id>` | Policies, where each version runs and how to move a place to another version. A draft editor changes one rule or many, tests a rule against a recorded event and says why it matched or not, and shows what a version changes before it is saved. |
+| Alerts | `/alerts` | Webhook rules for all applications or one, with conditions and a test send; the delivery log, which names the event each delivery was about. |
 | Applications | `/applications` | The applications you can see, and creating one. |
 | Users | `/admin/users` | Accounts, roles and application access; password reset, disable and delete. Needs `users:read`. |
-| Audit | `/admin/audit` | Who changed what, filterable and exportable as CSV. Needs `audit_logs:read`. |
+| Audit log | `/admin/audit` | Who changed what, in words, filterable by person, action and object, and exportable as CSV. Needs `audit_logs:read`. |
 | System | `/admin/system` | Public API address, minimum agent version, the running version, and deleting old data after a preview. Needs `system:manage`. |
 | Sign in | `/login` | Email and password, with language and theme. |
 

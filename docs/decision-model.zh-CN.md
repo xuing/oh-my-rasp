@@ -41,7 +41,7 @@ Rust 宿主机守护进程 `ohmyrasp-daemon` 充当本地决策代理，将外�
 
 | 配置入口 | 配置说明 |
 |---|---|
-| Web 控制台 | **防护配置 -> 语义决策模型**（按应用或环境保存 `protection.decision_model`，支持按作用域重置回继承或宿主机默认配置；云端地址仅允许不含凭据、查询参数或片段的公网 `https://` URL；API 密钥保留在各宿主机守护进程本地） |
+| Web 控制台 | **防护 -> 决策模型**（按应用或环境保存 `protection.decision_model`，支持按作用域重置回继承或宿主机默认配置；云端地址仅允许不含凭据、查询参数或片段的公网 `https://` URL；API 密钥保留在各宿主机守护进程本地） |
 | 宿主机守护进程环境变量、TOML 或 CLI | `OHMYRASP_DECISION_MODEL_ENABLED=true`、`OHMYRASP_DECISION_MODEL_PROVIDER=jev`（或 `openai_decisions`、`generic_http`、`openai_compatible`）、`OHMYRASP_DECISION_MODEL_API_KEY=<key>`、`OHMYRASP_DECISION_MODEL_MODEL=jev-latest`（或 `gpt-6-luna`）、`OHMYRASP_DECISION_MODEL_UNIX_SOCKET=/run/ohmyrasp/decision-broker.sock`、`OHMYRASP_DECISION_MODEL_BOOTSTRAP_PATH=/run/ohmyrasp/decision-broker.json`、`OHMYRASP_DECISION_MODEL_BLOCK_THRESHOLD=0.85`、`OHMYRASP_DECISION_MODEL_LOG_THRESHOLD=0.50`、`OHMYRASP_DECISION_MODEL_HOOKS=sql,command,request`、`OHMYRASP_DECISION_MODEL_URI_ALLOWLIST=/api/*`、`OHMYRASP_DECISION_MODEL_URI_EXCLUDELIST=/healthz`、在 `ohmyrasp-daemon.toml` 中配置 `[decision_model]`，或调用守护进程控制台 `POST /api/decision/config` |
 | 独立 Java Agent | `OHMYRASP_DECISION_MODEL_ENABLED=true`、`OHMYRASP_DECISION_BROKER_BOOTSTRAP=/run/ohmyrasp/decision-broker.json`（或 `OHMYRASP_DECISION_BROKER_UNIX_SOCKET` / `OHMYRASP_DECISION_BROKER_ENDPOINT=http://127.0.0.1:19801/api/decision/evaluate` 搭配 `OHMYRASP_DECISION_BROKER_TOKEN=<token>`，可选 `OHMYRASP_DECISION_BROKER_UID=<uid>`，或对应的 `-Dohmyrasp.decision_broker.*` 与 `-Dohmyrasp.decision_model.*` JVM 系统属性；除非烘焙进 JAR，锁定配置的 Shirudo JAR 会忽略外部覆盖） |
 
