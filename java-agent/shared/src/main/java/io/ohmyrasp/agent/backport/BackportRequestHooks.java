@@ -12,6 +12,7 @@ import io.ohmyrasp.agent.http.ServletDispatchScope;
 import io.ohmyrasp.agent.http.ServletQueryParameters;
 import io.ohmyrasp.agent.net.HttpTransportObservation;
 import io.ohmyrasp.agent.sql.SqlStatement;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -665,18 +666,25 @@ final class BackportRequestHooks {
     private static final long serialVersionUID = 1L;
     final boolean bodied;
     final String remoteAddr;
+    // Weak: an exchange that outlives its request keeps none of the request's parameters.
+    private final WeakReference<RequestSnapshot> request;
 
-    private RequestOrigin(List<String> inputs, boolean bodied, String remoteAddr) {
+    private RequestOrigin(List<String> inputs, boolean bodied, RequestSnapshot request) {
       super(inputs);
       this.bodied = bodied;
-      this.remoteAddr = remoteAddr;
+      this.remoteAddr = request == null ? "" : request.remoteAddr;
+      this.request = new WeakReference<RequestSnapshot>(request);
+    }
+
+    /** Whether {@code request} (null: none) is the one that started the operation. */
+    boolean startedIn(RequestSnapshot request) {
+      return request != null && this.request.get() == request;
     }
 
     /** The request this thread serves, with {@code inputs} (null: it supplied none). */
     static RequestOrigin of(List<String> inputs) {
-      RequestSnapshot request = CURRENT_REQUEST.get();
       return new RequestOrigin(inputs == null ? Collections.<String>emptyList() : inputs,
-          BackportProcessNetworkHooks.requestHasBody(), request == null ? "" : request.remoteAddr);
+          BackportProcessNetworkHooks.requestHasBody(), CURRENT_REQUEST.get());
     }
   }
 

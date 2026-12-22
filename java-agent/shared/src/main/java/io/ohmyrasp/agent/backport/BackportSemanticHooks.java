@@ -6,7 +6,6 @@ import static io.ohmyrasp.agent.backport.BackportEventWriter.line;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.remoteAddr;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.CURRENT_REQUEST;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.DISPATCH;
-import static io.ohmyrasp.agent.backport.BackportRequestHooks.requestHeader;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.requestQuery;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.requestUri;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.invokeServlet;
@@ -19,10 +18,9 @@ import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.decision.DeclarativeRule;
 import io.ohmyrasp.agent.decision.DeclarativeRuleEngine;
-import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
-import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.rules.OutsideRequest;
+import io.ohmyrasp.agent.rules.request.HttpRequestInput;
 import io.ohmyrasp.agent.semantic.SemanticBrokerClient;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
 import io.ohmyrasp.agent.semantic.SemanticContext;
@@ -217,7 +215,7 @@ final class BackportSemanticHooks {
       return;
     }
     long genBefore = control.generation;
-    SemanticContext.RequestInfo reqInfo = buildRequestInfoSafe(servletRequest);
+    SemanticContext.RequestInfo reqInfo = requestInfo(servletRequest, null, null);
     String payload =
         reqInfo == null
             ? ""
@@ -333,12 +331,7 @@ final class BackportSemanticHooks {
     emitSemanticFinding(finding, outcome, operation, "XML entity resolution");
   }
 
-  static Decision adjudicate(Finding finding, Decision base) {
-    return adjudicate(finding, base, false, true);
-  }
-
-  static Decision adjudicate(
-      Finding finding, Decision base, boolean heldRequest, boolean sameThreadRequest) {
+  static Decision adjudicate(Finding finding, Decision base, boolean heldRequest) {
     // Fast path: single atomic snapshot read before ANY ThreadLocal.get() or servlet access.
     ControlSnapshot control = RaspRuntime.controlSnapshot();
     SemanticConfig cfg = control.decisionModel;
@@ -357,16 +350,18 @@ final class BackportSemanticHooks {
     if (hookIdx < 0 || !cfg.isHookEnabled(hookIdx)) {
       return base;
     }
-    // Never read another request's servlet context or trace when adjudicating an operation carried
-    // asynchronously from an earlier request on a worker thread.
+    // An operation carried from another request onto this thread: this thread's request is not its own.
+    boolean ownRequest = BackportEventWriter.onItsRequest();
     SemanticContext.RequestInfo reqInfo =
-        sameThreadRequest ? buildRequestInfoSafe(DISPATCH.servletRequest()) : null;
+        ownRequest
+            ? requestInfo(DISPATCH.servletRequest(), base.canonicalAlgorithm, finding.decisionBasis)
+            : null;
     String reqUri = reqInfo == null ? null : reqInfo.uri;
     if (!cfg.uriPermitted(reqUri)) {
       return base;
     }
     long genBefore = control.generation;
-    SemanticRequestTrace trace = sameThreadRequest ? currentRequestTrace(genBefore) : null;
+    SemanticRequestTrace trace = ownRequest ? currentRequestTrace(genBefore) : null;
     if (!cfg.runsOnAdjudicateFindings()) {
       if (trace != null) {
         trace.recordBreadcrumb(
@@ -378,18 +373,12 @@ final class BackportSemanticHooks {
       }
       return base;
     }
-    // Project body-derived findings cleanly before semantic egress (matching BackportEventWriter
-    // publicFinding, including an operation carried from a request with a body).
-    boolean hasBody =
-        BackportProcessNetworkHooks.requestHasBody()
-            || (BackportEventWriter.CARRIED.get() != null && BackportEventWriter.CARRIED.get().bodied);
-    String safeMessage = hasBody ? BodyEvidence.fixedMessage(finding.algorithm) : finding.message;
-    String redactedDetail =
-        hasBody ? "" : EventRedactor.redactDetail(finding.detailKey, finding.detailValue);
+    // The finding as its event shows it, so that the model is told nothing an event withholds.
+    Finding shown = BackportEventWriter.publicFinding(finding);
     SemanticContext.FindingInfo info =
         new SemanticContext.FindingInfo(
             finding.algorithm,
-            safeMessage,
+            shown.message,
             finding.confidence >= 90 ? "high" : "medium");
     boolean canBlock = base.blocks();
     SemanticDecisionEngine.Outcome outcome =
@@ -397,7 +386,7 @@ final class BackportSemanticHooks {
             cfg,
             hookIdx,
             finding.algorithm,
-            redactedDetail,
+            SemanticHookSupport.findingText(BackportEventWriter.details(shown)),
             reqInfo,
             remoteAddr(),
             info,
@@ -453,7 +442,7 @@ final class BackportSemanticHooks {
         control.blockingAllowed(RaspRuntime.legacyBlockFlag())
             && OutsideRequest.mayBlock(OutsideRequest.CONTEXT, inReq, control.outsideRequestBlocks);
     SemanticRequestTrace trace = currentRequestTrace(genBefore);
-    SemanticContext.RequestInfo reqInfo = buildRequestInfoSafe(DISPATCH.servletRequest());
+    SemanticContext.RequestInfo reqInfo = requestInfo(DISPATCH.servletRequest(), null, null);
     SemanticDecisionEngine.Outcome outcome =
         SemanticDecisionEngine.evaluateSuspiciousMiss(
             cfg,
@@ -488,17 +477,29 @@ final class BackportSemanticHooks {
   }
 
   /**
-   * Collects request metadata inside both {@code IN_EVAL} and {@code RaspRuntime.ownIo} so any
-   * instrumented servlet getters invoked reflectively never trigger recursive hook evaluations.
+   * What the model is told of this thread's request, as the finding of {@code rule} on {@code basis} reports on it;
+   * {@code rule} is null for a call no rule found. Read inside both {@code IN_EVAL} and {@code RaspRuntime.ownIo}, so
+   * that an instrumented servlet getter never starts another evaluation.
    */
-  private static SemanticContext.RequestInfo buildRequestInfoSafe(Object servletRequest) {
-    boolean enteredEval = SemanticBrokerClient.enterEvaluation();
-    if (!enteredEval) {
+  private static SemanticContext.RequestInfo requestInfo(Object servletRequest, String rule, String basis) {
+    if (servletRequest == null || !SemanticBrokerClient.enterEvaluation()) {
       return null;
     }
     boolean enteredOwnIo = RaspRuntime.enterOwnIo();
     try {
-      return buildRequestInfo(servletRequest);
+      RequestBodySnapshot body = rule == null ? null : BackportRequestBody.current();
+      HttpRequestInput request =
+          new HttpRequestInput(
+              stringValue(invokeServlet(servletRequest, "getMethod")),
+              requestUri(servletRequest),
+              requestQuery(servletRequest),
+              BackportRequestClassifier.parameterLists(BackportEventWriter.requestFields()),
+              headersOf(servletRequest, CURRENT_REQUEST.get()),
+              body == null ? "" : body.text());
+      if (rule != null) {
+        request = BackportRequestClassifier.reported(rule, basis, request);
+      }
+      return SemanticHookSupport.requestInfo(request, BackportProcessNetworkHooks.requestHasBody());
     } finally {
       RaspRuntime.exitOwnIo(enteredOwnIo);
       SemanticBrokerClient.exitEvaluation(true);
@@ -519,42 +520,8 @@ final class BackportSemanticHooks {
     }
   }
 
-  private static SemanticContext.RequestInfo buildRequestInfo(Object servletRequest) {
-    RequestSnapshot snap = CURRENT_REQUEST.get();
-    if (servletRequest == null && snap == null) {
-      return null;
-    }
-    String method = servletRequest == null ? "" : stringValue(invokeServlet(servletRequest, "getMethod"));
-    String uri = servletRequest == null ? "" : requestUri(servletRequest);
-    String query = servletRequest == null ? "" : requestQuery(servletRequest);
-    String contentType = servletRequest == null ? "" : requestHeader(servletRequest, "Content-Type");
-    Map<String, String> params = new LinkedHashMap<String, String>();
-    // Omit form-body-derived parameters when the request carried a body (matching primary publicEnvelope).
-    boolean hasBody = BackportProcessNetworkHooks.requestHasBody();
-    if (!hasBody && snap != null && snap.entryParameters != null) {
-      for (Map.Entry<?, ?> e : snap.entryParameters.entrySet()) {
-        if (e.getKey() == null) {
-          continue;
-        }
-        String k = String.valueOf(e.getKey());
-        Object v = e.getValue();
-        if (v instanceof String[]) {
-          String[] arr = (String[]) v;
-          if (arr.length > 0 && arr[0] != null) {
-            params.put(k, arr[0]);
-          }
-        } else if (v != null) {
-          params.put(k, String.valueOf(v));
-        }
-      }
-    }
-    return new SemanticContext.RequestInfo(
-        method, uri, query, contentType, headersOf(servletRequest, snap), params);
-  }
-
   /** The request's headers, read once: a request can bring many calls the model may be asked about. */
   private static Map<String, String> headersOf(Object servletRequest, RequestSnapshot snap) {
-    if (servletRequest == null) return null;
     if (snap != null && snap.headers != null) return snap.headers;
     Map<String, String> headers = BackportRequestClassifier.readRequestHeaders(servletRequest);
     if (snap != null) snap.headers = headers;

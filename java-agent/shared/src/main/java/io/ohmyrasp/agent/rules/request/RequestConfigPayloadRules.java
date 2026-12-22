@@ -209,6 +209,39 @@ public final class RequestConfigPayloadRules {
 
   private RequestConfigPayloadRules() {}
 
+  /** See {@link SharedRequestEvaluator#withholds}. */
+  static boolean withholds(String family, HttpRequestView request, String name, String value) {
+    switch (family) {
+      case "request_scheduler_shell_job":
+        return SCHEDULER_JOB_SOURCE_PARAMETERS.contains(normalizeParameterName(name));
+      case "request_dynamic_script_config":
+        return dangerousDynamicScriptConfigValue(request.uri(), name, value,
+            DYNAMIC_SCRIPT_CONFIG_CONTROL_PATH.matcher(request.uri()).find()) != null;
+      case "request_template_loader_enable":
+        return templateParameterLoaderEnableName(value) != null
+            && templateLoaderEnableEngine(request, value).length() > 0;
+      case "request_template_parameter":
+        boolean strongName = isTemplateParameterName(name);
+        return (strongName || templateMessageParameter(request, name))
+            && isDangerousTemplateParameterValue(templateParameterEngine(request, name, value), value, !strongName);
+      case "request_typed_parameter_deserialization":
+        return typedParameterName(name) != null;
+      case "request_remote_content_stream":
+        return REMOTE_CONTENT_STREAM_URL_PARAMETERS.contains(normalizeParameterName(name));
+      case "request_remote_import_script_write":
+        return isRemoteImportSourceName(name) || isRemoteImportTargetName(name);
+      case "request_repository_webroot_write":
+        return isRepositoryLocationName(name);
+      default:
+        return false;
+    }
+  }
+
+  private static boolean templateMessageParameter(HttpRequestView request, String name) {
+    return TEMPLATE_PARAMETER_MESSAGE_CONTROL_PATH.matcher(request.uri()).find()
+        && TEMPLATE_MESSAGE_PARAMETER_NAMES.contains(normalizeParameterName(name));
+  }
+
   public static RequestRuleMatch schedulerShellJob(HttpRequestView request) {
     if (request == null || !request.active()) {
       return null;

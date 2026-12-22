@@ -1,13 +1,28 @@
 package io.ohmyrasp.agent.backport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.rules.request.HttpRequestInput;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
 import io.ohmyrasp.agent.semantic.SemanticHookSupport;
+import java.util.Collections;
 import org.junit.jupiter.api.Test;
 
 final class BackportSemanticHooksTest {
+
+  /** The request may hold what a mapper put into the SQL, under any name: none of its input goes to the model. */
+  @Test
+  void aMapperSubstitutionsFindingReportsOnARequestWithoutInput() {
+    HttpRequestInput told = BackportRequestClassifier.reported("sql_identifier_injection", "mapper_substitution_at_jdbc",
+        new HttpRequestInput("GET", "/reports", "sort=id;drop",
+            Collections.singletonMap("sort", Collections.singletonList("id;drop")),
+            Collections.singletonMap("x-sort", "id;drop"), ""));
+    assertEquals("GET /reports", told.method() + " " + told.uri());
+    assertEquals("", told.query());
+    assertTrue(told.parameters().isEmpty() && told.headers().isEmpty());
+  }
 
   @Test
   void hookIndexForAlgorithmMatchesRegistryCatalogueAcrossAllAliases() {

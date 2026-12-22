@@ -99,6 +99,22 @@ public final class RequestCredentialRules {
 
   private RequestCredentialRules() {}
 
+  /** See {@link SharedRequestEvaluator#withholds}. */
+  static boolean withholds(String family, String name, String value) {
+    switch (family) {
+      case "request_serialized_client_state":
+        return isClientStateParameterName(name);
+      case "request_default_credential":
+        return isCredentialPasswordName(name);
+      case "request_java_bean_pollution":
+        return looksLikeJavaBeanPollution(name);
+      case "request_upload_filename_override":
+        return uploadFilenameOverrideParameter(name) && uploadFilenameOverrideTarget(value) != null;
+      default:
+        return false;
+    }
+  }
+
   public static RequestRuleMatch serializedClientState(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;

@@ -7,7 +7,6 @@ import io.ohmyrasp.agent.http.RequestBodyCapture;
 import io.ohmyrasp.agent.http.ServletDispatchScope;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
-import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.rules.OutsideRequest;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
@@ -19,7 +18,6 @@ import io.ohmyrasp.agent.semantic.SemanticHookSupport;
 import io.ohmyrasp.agent.semantic.SemanticRequestTrace;
 import java.time.Instant;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -225,7 +223,7 @@ final class SemanticHooks {
             projected.algorithm(),
             projected.message(),
             projected.confidence() >= 90 ? "high" : "medium");
-    String sinkPayload = redactFindingDetails(projected.details());
+    String sinkPayload = SemanticHookSupport.findingText(projected.details());
     // When willBlock is false (monitor mode or advisory rule), adjudication cannot alter the
     // immediate action: route to non-blocking async observe (202) off the remote model RTT.
     SemanticDecisionEngine.Outcome outcome =
@@ -501,60 +499,9 @@ final class SemanticHooks {
     if (req == null || !req.active()) {
       return null;
     }
-    // Enforce the same body-derived redaction boundary as HookEmission.publicView: if the request
-    // carried a body or form-body-derived parameters, project to publicEnvelope() so body-derived
-    // parameter values never leave the JVM to an external scorer.
+    // The same test as HookEmission.publicView: parameters that may be a body's never leave the JVM.
     RequestBody currentBody = RequestBodyCapture.current();
     boolean bodied = req.bodyDerived() || (currentBody != null && currentBody.version() > 0);
-    RequestContext safeReq = bodied ? req.publicEnvelope() : req;
-    Map<String, String> flatParams = new LinkedHashMap<>();
-    if (!bodied) {
-      for (Map.Entry<String, List<String>> e : safeReq.parameters().entrySet()) {
-        if (e.getKey() == null) {
-          continue;
-        }
-        List<String> vals = e.getValue();
-        if (vals != null && !vals.isEmpty()) {
-          flatParams.put(e.getKey(), String.join(",", vals));
-        }
-      }
-    }
-    String contentType = "";
-    for (Map.Entry<String, String> h : safeReq.headers().entrySet()) {
-      if ("content-type".equalsIgnoreCase(h.getKey())) {
-        contentType = h.getValue();
-        break;
-      }
-    }
-    return new SemanticContext.RequestInfo(
-        safeReq.method(),
-        safeReq.uri(),
-        safeReq.query(),
-        contentType,
-        safeReq.headers(),
-        flatParams);
-  }
-
-  private static String redactFindingDetails(Map<String, String> details) {
-    if (details == null || details.isEmpty()) {
-      return "";
-    }
-    StringBuilder sb = new StringBuilder(128);
-    sb.append('{');
-    boolean first = true;
-    for (Map.Entry<String, String> e : details.entrySet()) {
-      if (e.getKey() == null) {
-        continue;
-      }
-      if (!first) {
-        sb.append(", ");
-      }
-      first = false;
-      String key = e.getKey();
-      String val = EventRedactor.redactDetail(key, e.getValue());
-      sb.append(key).append('=').append(val == null ? "" : val);
-    }
-    sb.append('}');
-    return sb.toString();
+    return SemanticHookSupport.requestInfo(req, bodied);
   }
 }
