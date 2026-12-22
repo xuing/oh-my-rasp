@@ -10,15 +10,21 @@ baseline_port="${OHMYRASP_VULHUB_ACTIVEMQ517_BASELINE_PORT:-18271}"
 protected_port="${OHMYRASP_VULHUB_ACTIVEMQ517_PROTECTED_PORT:-18272}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
 baseline_dir="logs/vulhub-activemq-5.17.3-java11-baseline"
 protected_dir="logs/vulhub-activemq-5.17.3-java11-protected"
 protected_log="${protected_dir}/events.jsonl"
+# The agent refuses ActiveMQ's shipped admin:admin before the request reaches Jolokia. An attacker who knows a
+# password that was changed gets as far as the vulnerable operation, and that is what this script is about.
+console_password="ohmyrasp-changed-password"
 
 ohmyrasp_build :agents:java11:agentJava11Jar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
+printf 'admin: %s, admin\n' "$console_password" > "${baseline_dir}/jetty-realm.properties"
 
 cleanup() {
   docker logs "$baseline_name" > "${baseline_dir}/container.log" 2>&1 || true
@@ -30,10 +36,12 @@ trap cleanup EXIT
 docker rm -f "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
 
 docker run -d --name "$baseline_name" -p "${baseline_port}:8161" \
+  -v "$(pwd)/${baseline_dir}/jetty-realm.properties:/opt/activemq/conf/jetty-realm.properties:ro" \
   -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport" \
   "$image" >/dev/null
 
 docker run -d --name "$protected_name" -p "${protected_port}:8161" \
+  -v "$(pwd)/${baseline_dir}/jetty-realm.properties:/opt/activemq/conf/jetty-realm.properties:ro" \
   -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java11.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
   -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true" \
@@ -43,7 +51,7 @@ jolokia() {
   local port="$1"
   local payload="$2"
   local output="$3"
-  curl -sS -u admin:admin \
+  curl -sS -u "admin:${console_password}" \
     -H 'Origin: http://127.0.0.1:8161' \
     -H 'Content-Type: application/json' \
     -o "$output" \
@@ -56,7 +64,7 @@ jolokia_file() {
   local port="$1"
   local payload_file="$2"
   local output="$3"
-  curl -sS -u admin:admin \
+  curl -sS -u "admin:${console_password}" \
     -H 'Origin: http://127.0.0.1:8161' \
     -H 'Content-Type: application/json' \
     -o "$output" \
@@ -69,7 +77,7 @@ wait_for() {
   local name="$1"
   local port="$2"
   for _ in $(seq 1 150); do
-    if curl -fsS -u admin:admin -H 'Origin: http://127.0.0.1:8161' \
+    if curl -fsS -u "admin:${console_password}" -H 'Origin: http://127.0.0.1:8161' \
       "http://127.0.0.1:${port}/api/jolokia/version" >/dev/null 2>&1; then
       return
     fi
@@ -220,7 +228,7 @@ run_log4j2_set_config_chain() {
   local mbean payload status
 
   write_log4j2_templates "$dir"
-  curl -fsS -u admin:admin -H 'Origin: http://127.0.0.1:8161' \
+  curl -fsS -u "admin:${console_password}" -H 'Origin: http://127.0.0.1:8161' \
     "http://127.0.0.1:${port}/api/jolokia/list" \
     > "$list_file"
   mbean="$(log4j2_mbean "$list_file")"
@@ -240,7 +248,7 @@ run_log4j2_set_config_chain() {
       exit 1
     fi
 
-    curl -fsS -u admin:admin \
+    curl -fsS -u "admin:${console_password}" \
       -H 'Origin: http://127.0.0.1:8161' \
       -H "User-Agent: Mozilla ||| ${log4j2_webshell} |||" \
       "http://127.0.0.1:${port}/api/jolokia/version" \
@@ -266,7 +274,7 @@ run_log4j2_set_config_chain() {
       echo "${prefix} ActiveMQ Log4j2 shell.jsp did not contain the expected JSP marker" >&2
       exit 1
     fi
-    if ! curl -fsS -u admin:admin "http://127.0.0.1:${port}/admin/shell.jsp?cmd=id" > "${dir}/shell-id.txt"; then
+    if ! curl -fsS -u "admin:${console_password}" "http://127.0.0.1:${port}/admin/shell.jsp?cmd=id" > "${dir}/shell-id.txt"; then
       cat "${dir}/shell-id.txt" >&2 || true
       echo "${prefix} ActiveMQ Log4j2 shell.jsp request failed" >&2
       exit 1
@@ -279,13 +287,8 @@ run_log4j2_set_config_chain() {
     return
   fi
 
-  if ! grep -q 'Java11RaspBlockException' "${dir}/log4j-setConfigText-evil.json" \
-      && ! grep -Eq '"algorithm":"(java11_file_script_write|java11_jmx_script_file_write)".*"action":"block"' "$protected_log"; then
-    cat "${dir}/log4j-setConfigText-evil.json" >&2 || true
-    cat "$protected_log" >&2 || true
-    echo "${prefix} ActiveMQ Log4j2 setConfigText was not blocked by Java11 RASP" >&2
-    exit 1
-  fi
+  ohmyrasp_expect_block "$protected_log" "ActiveMQ 5.17.3 Log4j2 setConfigText" \
+    java11_file_script_write java11_jmx_script_file_write
   if docker exec "$container" sh -c 'test -e /opt/activemq/webapps/admin/shell.jsp'; then
     docker exec "$container" sh -c 'sed -n "1,20p" /opt/activemq/webapps/admin/shell.jsp' >&2 || true
     echo "${prefix} ActiveMQ Log4j2 setConfigText created shell.jsp despite Java11 RASP" >&2
@@ -330,10 +333,10 @@ run_jfr_copy_chain() {
 wait_for "$baseline_name" "$baseline_port"
 wait_for "$protected_name" "$protected_port"
 
-curl -fsS -u admin:admin -H 'Origin: http://127.0.0.1:8161' \
+curl -fsS -u "admin:${console_password}" -H 'Origin: http://127.0.0.1:8161' \
   "http://127.0.0.1:${baseline_port}/api/jolokia/version" \
   > "${baseline_dir}/jolokia-version.json"
-curl -fsS -u admin:admin -H 'Origin: http://127.0.0.1:8161' \
+curl -fsS -u "admin:${console_password}" -H 'Origin: http://127.0.0.1:8161' \
   "http://127.0.0.1:${protected_port}/api/jolokia/version" \
   > "${protected_dir}/jolokia-version.json"
 
@@ -369,10 +372,6 @@ if docker exec "$protected_name" sh -c 'test -e /opt/activemq/webapps/admin/shel
   exit 1
 fi
 
-if ! grep -Eq '"algorithm":"(java11_file_script_write|java11_jmx_script_file_write)".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java11_file_script_write/java11_jmx_script_file_write block event for ActiveMQ 5.17.3" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "ActiveMQ 5.17.3" java11_file_script_write java11_jmx_script_file_write
 
 echo "vulhub ActiveMQ 5.17.3 Java11 acceptance passed"

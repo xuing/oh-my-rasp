@@ -14,15 +14,16 @@ when an entry no longer holds. An entry holds when:
     script (those show that an old or unlicensed target stays out of reach, not that a block works);
   - the ID is written on a checked ("- [x]") Covered Targets row of docs/development/vulhub-coverage.md
     that names the script;
-  - the script has the three assertions below, each as `echo "<message>" >&2` followed by `exit 1`.
-    The patterns read the wording the Vulhub scripts share; they show that the script asserts the
-    two halves and the event, not that the script passes:
+  - the script has the three assertions below, the first two as `echo "<message>" >&2` followed by
+    `exit 1`. The patterns read the wording the Vulhub scripts share; they show that the script asserts
+    the two halves and the event, not that the script passes:
       baseline   "baseline ... did not (create|execute|return|reach|connect|write) ...": the unprotected
                  container is exploited;
       protected  "protected ... (despite|still|was not blocked|executed|created) ...": the protected
                  container, given the same request, does not show the effect;
-      event      "missing ... block ...", after a grep for `"action":"block"`: the agent logged
-                 the block.
+      event      a call of ohmyrasp_expect_block (java-agent/acceptance/lib/events.sh), or
+                 "missing ... block ..." and `exit 1` after a grep for `"action":"block"`: the agent
+                 logged the block.
 
 Usage:
   python3 deploy/shirudo/fixes_check.py              # list each entry with the line of each assertion
@@ -59,6 +60,7 @@ BASELINE = re.compile(r"\bbaseline\b[^\"]*?\bdid not (?:create|execute|return|re
 PROTECTED = re.compile(r"\bprotected\b[^\"]*?\b(?:despite|still|was not blocked|executed|created)\b", re.I)
 EVENT = re.compile(r"\bmissing\b[^\"]*\bblock\b", re.I)
 BLOCK_GREP = re.compile(r'grep\b.*"action":"block"')
+EXPECT_BLOCK = re.compile(r'^\s*ohmyrasp_expect_block "')
 
 
 @dataclass(frozen=True)
@@ -102,9 +104,12 @@ def evidence(text: str) -> tuple[Evidence | None, list[str]]:
         for name, pattern in (("baseline", BASELINE), ("protected", PROTECTED), ("event", EVENT)):
             if name not in found and pattern.search(match["msg"]):
                 found[name] = no
+    helper = next((no for no, line in enumerate(lines, start=1) if EXPECT_BLOCK.search(line)), 0)
+    if helper:
+        found["event"] = helper
     missing = [name for name in ("baseline", "protected", "event") if name not in found]
-    grep = next((no for no, line in enumerate(lines, start=1)
-                 if BLOCK_GREP.search(line) and no < found.get("event", 0)), 0)
+    grep = helper or next((no for no, line in enumerate(lines, start=1)
+                           if BLOCK_GREP.search(line) and no < found.get("event", 0)), 0)
     if not grep and "event" in found:
         missing.append('a grep for "action":"block" before the event assertion')
     if missing:

@@ -10,6 +10,8 @@ baseline_port="${OHMYRASP_VULHUB_SPRING_WEBMVC_BASELINE_PORT:-18290}"
 protected_port="${OHMYRASP_VULHUB_SPRING_WEBMVC_PROTECTED_PORT:-18291}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
 baseline_dir="logs/vulhub-spring-webmvc-5.3.17-java11-baseline"
 protected_dir="logs/vulhub-spring-webmvc-5.3.17-java11-protected"
@@ -94,8 +96,8 @@ fi
 
 baseline_config_status="$(send_spring4shell_request "$baseline_port" "${baseline_dir}/spring4shell-config.response")"
 protected_config_status="$(send_spring4shell_request "$protected_port" "${protected_dir}/spring4shell-config.response")"
-if [[ ! "$baseline_config_status" =~ ^2 || ! "$protected_config_status" =~ ^2 ]]; then
-  echo "Spring WebMVC exploit configuration returned unexpected statuses: baseline ${baseline_config_status}, protected ${protected_config_status}" >&2
+if [[ ! "$baseline_config_status" =~ ^2 ]]; then
+  echo "baseline Spring WebMVC exploit configuration returned unexpected status ${baseline_config_status}" >&2
   exit 1
 fi
 
@@ -108,8 +110,8 @@ for attempt in $(seq 1 20); do
   protected_write_status="$(
     send_log_write_request "$protected_port" "${protected_dir}/spring4shell-write-${attempt}.response"
   )"
-  if [[ ! "$baseline_write_status" =~ ^2 || ! "$protected_write_status" =~ ^2 ]]; then
-    echo "Spring WebMVC exploit write returned unexpected statuses: baseline ${baseline_write_status}, protected ${protected_write_status}" >&2
+  if [[ ! "$baseline_write_status" =~ ^2 ]]; then
+    echo "baseline Spring WebMVC exploit write returned unexpected status ${baseline_write_status}" >&2
     exit 1
   fi
   sleep 1
@@ -133,13 +135,11 @@ if [[ "$baseline_shell_status" != "200" ]] || ! grep -q 'uid=' "${baseline_dir}/
 fi
 
 if docker exec "$protected_name" sh -c 'test -e /usr/local/tomcat/webapps/ROOT/tomcatwar.jsp'; then
-  echo "protected Spring WebMVC wrote tomcatwar.jsp despite Java11 RASP" >&2
+  echo "protected Spring WebMVC wrote tomcatwar.jsp despite Java11 RASP; statuses ${protected_config_status}, ${protected_write_status}" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java11_file_script_write".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java11_file_script_write block event for Spring WebMVC CVE-2022-22965" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Spring WebMVC CVE-2022-22965" \
+  java11_request_java_bean_pollution java11_file_script_write
+wait_for "$protected_name" "$protected_port"  # and the application still serves
 
 echo "vulhub Spring WebMVC 5.3.17 CVE-2022-22965 Java11 acceptance passed"

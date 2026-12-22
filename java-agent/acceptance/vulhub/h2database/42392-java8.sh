@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -196,16 +198,6 @@ if ! grep -q '^TIMEOUT ' "$protected_listener"; then
   echo "protected H2 CVE-2021-42392 login still reached the outbound LDAP listener" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_jndi_remote_lookup".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java8_jndi_remote_lookup block event for H2 CVE-2021-42392" >&2
-  exit 1
-fi
-if ! grep -q 'Java8RaspBlockException' "${protected_dir}/login.response" "$protected_log"; then
-  cat "${protected_dir}/login.response" >&2 || true
-  cat "$protected_log" >&2
-  echo "missing Java8RaspBlockException evidence for protected H2 CVE-2021-42392" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "H2 CVE-2021-42392" java8_request_jndi_lookup java8_jndi_remote_lookup
 
 echo "vulhub H2 CVE-2021-42392 Java8 acceptance passed"
