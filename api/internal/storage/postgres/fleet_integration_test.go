@@ -950,7 +950,7 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 	}
 
 	_, err = store.HeartbeatAgent(storetest.AsAgentOf(t, store, app), synced.ID, "sleeping")
-	requireField(t, "unknown heartbeat status", err, "/status", control.FieldInvalidFormat)
+	requireField(t, "unknown heartbeat status", err, "/status", control.FieldInvalid)
 	if _, err := store.HeartbeatAgent(storetest.AsAgentOf(t, store, app), "agt_missing", "online"); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("heartbeat of a missing agent: %v", err)
 	}
@@ -997,7 +997,7 @@ func reportedStatusesMeanOneThing(t *testing.T, store control.Store, admin store
 	for _, refused := range []string{"vofflinev", "onl\u0130ne", "\u00a0online", "  "} {
 		agent := f.agent(app, env, fmt.Sprintf("refused-%q", refused))
 		_, err := store.HeartbeatAgent(storetest.AsAgentOf(t, store, app), agent.ID, refused)
-		requireField(t, fmt.Sprintf("heartbeat %q", refused), err, "/status", control.FieldInvalidFormat)
+		requireField(t, fmt.Sprintf("heartbeat %q", refused), err, "/status", control.FieldInvalid)
 	}
 }
 

@@ -326,7 +326,7 @@ func (d AssignmentDraft) Validate() error {
 	}
 	needs := map[ScopeKind][2]bool{ScopeInstallation: {false, false}, ScopeApplication: {true, false}, ScopeEnvironment: {true, true}}
 	if want, ok := needs[d.Scope.Kind]; !ok {
-		add("/scope/kind", FieldInvalidFormat, "must be installation, application or environment")
+		add("/scope/kind", FieldInvalid, "must be installation, application or environment")
 	} else {
 		for i, member := range []struct{ path, value string }{{"/scope/application_id", d.Scope.ApplicationID}, {"/scope/environment_id", d.Scope.EnvironmentID}} {
 			switch {
@@ -340,7 +340,7 @@ func (d AssignmentDraft) Validate() error {
 	allowed := map[AssignmentAction][]string{AssignPolicy: {"/policy_id", "/version", "/canary_percent"}, RestoreAssignment: {"/assignment_id"}, UnassignPolicy: {}}
 	members, ok := allowed[d.Action]
 	if !ok {
-		add("/action", FieldInvalidFormat, "must be assign, restore or unassign")
+		add("/action", FieldInvalid, "must be assign, restore or unassign")
 	}
 	set := map[string]bool{"/policy_id": d.PolicyID != nil, "/version": d.Version != nil, "/canary_percent": d.CanaryPercent != nil, "/assignment_id": d.AssignmentID != nil}
 	for _, path := range []string{"/policy_id", "/version", "/canary_percent", "/assignment_id"} {
@@ -515,7 +515,7 @@ func PlanAssignment(draft AssignmentDraft, facts AssignmentFacts) (PolicyAssignm
 		}
 		return facts.planTarget(row, source.CanaryPercent, baseline)
 	}
-	return PolicyAssignment{}, InvalidField("/action", FieldInvalidFormat, "must be assign, restore or unassign")
+	return PolicyAssignment{}, InvalidField("/action", FieldInvalid, "must be assign, restore or unassign")
 }
 
 func (v AssignableVersion) assignableTo(scope PolicyScope, policyPath string, versionPath string) error {

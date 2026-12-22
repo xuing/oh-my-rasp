@@ -132,7 +132,7 @@ func normalizeUserRoles(roles []Role) ([]Role, []FieldError) {
 		path := "/roles/" + strconv.Itoa(i)
 		switch {
 		case !validHumanRole(role):
-			fields = append(fields, FieldError{Path: path, Code: FieldInvalidFormat, Message: "must be admin, security_engineer or viewer"})
+			fields = append(fields, FieldError{Path: path, Code: FieldInvalid, Message: "must be admin, security_engineer or viewer"})
 		case seen[role]:
 			fields = append(fields, FieldError{Path: path, Code: FieldInvalid, Message: "is listed twice"})
 		}
@@ -172,7 +172,7 @@ func normalizeUserAccess(access UserAccess, administrator bool) (UserAccess, []F
 		}
 	case AccessSelected:
 	default:
-		return access, []FieldError{{Path: "/access/mode", Code: FieldInvalidFormat, Message: "must be all or selected"}}
+		return access, []FieldError{{Path: "/access/mode", Code: FieldInvalid, Message: "must be all or selected"}}
 	}
 	return access, nil
 }
@@ -208,10 +208,10 @@ func NormalizeUserQuery(input UserQuery) (UserQuery, error) {
 		fields = append(fields, FieldError{Path: "/q", Code: FieldInvalidFormat, Message: "must not contain control characters"})
 	}
 	if input.Role != "" && !validHumanRole(Role(input.Role)) {
-		fields = append(fields, FieldError{Path: "/role", Code: FieldInvalidFormat, Message: "must be admin, security_engineer or viewer"})
+		fields = append(fields, FieldError{Path: "/role", Code: FieldInvalid, Message: "must be admin, security_engineer or viewer"})
 	}
 	if input.Status != "" && input.Status != "active" && input.Status != "disabled" {
-		fields = append(fields, FieldError{Path: "/status", Code: FieldInvalidFormat, Message: "must be active or disabled"})
+		fields = append(fields, FieldError{Path: "/status", Code: FieldInvalid, Message: "must be active or disabled"})
 	}
 	if len(fields) > 0 {
 		return UserQuery{}, ValidationError{Fields: fields}

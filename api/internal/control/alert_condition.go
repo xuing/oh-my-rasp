@@ -237,10 +237,10 @@ func CompileAlertConditions(conditions []AlertCondition) (string, []FieldError) 
 func compileAlertCondition(c AlertCondition, submitted bool) (alertClause, *conditionFault) {
 	clause := alertClause{AlertCondition: c, rank: -1}
 	if !slices.Contains(alertFields, c.Field) {
-		return clause, &conditionFault{"/field", FieldInvalidFormat, "must be severity, hook, algorithm or type"}
+		return clause, &conditionFault{"/field", FieldInvalid, "must be severity, hook, algorithm or type"}
 	}
 	if !slices.Contains(alertOperators, c.Operator) {
-		return clause, &conditionFault{"/operator", FieldInvalidFormat, "must be one of " + strings.Join(alertOperators, ", ")}
+		return clause, &conditionFault{"/operator", FieldInvalid, "must be one of " + strings.Join(alertOperators, ", ")}
 	}
 	if c.Value == "" {
 		return clause, &conditionFault{"/value", FieldRequired, "is required"}
@@ -271,7 +271,7 @@ func compileAlertCondition(c AlertCondition, submitted bool) (alertClause, *cond
 		}
 		rank, ok := severityRanks[strings.ToLower(c.Value)]
 		if !ok {
-			return clause, &conditionFault{"/value", FieldInvalidFormat, "must be critical, high, medium, low or info"}
+			return clause, &conditionFault{"/value", FieldInvalid, "must be critical, high, medium, low or info"}
 		}
 		clause.rank = rank
 	}

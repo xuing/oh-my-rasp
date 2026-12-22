@@ -280,7 +280,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 	requireFields(t, "unknown policy status", bad, "/policy_status/0 invalid")
 
 	heartbeat := requireStatus(t, "unknown heartbeat status", client.raw(t, http.MethodPost, "/api/v1/agents/"+plain+"/heartbeat", "", app, map[string]any{"status": "asleep"}), http.StatusBadRequest)
-	requireFields(t, "unknown heartbeat status", heartbeat, "/status invalid_format")
+	requireFields(t, "unknown heartbeat status", heartbeat, "/status invalid")
 
 	renamed := requireStatus(t, "alias", client.raw(t, http.MethodPatch, "/api/v1/agents/"+plain, token, nil, map[string]any{"expected_revision": 1, "alias": "Primary"}), http.StatusOK)
 	if renamed["display_name"] != "Primary" {
@@ -361,7 +361,7 @@ func TestRuleTestNamesExactlyOneEvent(t *testing.T) {
 	requireFields(t, "both", both, " invalid")
 	badRule := map[string]any{"name": "Bad", "hook": "nope", "action": "log", "expression": "x"}
 	invalid := requireStatus(t, "bad rule", client.raw(t, http.MethodPost, "/api/v1/policies/test", token, nil, map[string]any{"rule": badRule, "event": event}), http.StatusBadRequest)
-	requireFields(t, "bad rule", invalid, "/rule/hook invalid_format")
+	requireFields(t, "bad rule", invalid, "/rule/hook invalid")
 }
 
 // A value is held to the contract as the caller sent it: padding neither
@@ -407,7 +407,7 @@ func TestFieldsAreCheckedAsSubmitted(t *testing.T) {
 	}
 
 	heartbeat := requireStatus(t, "unknown status", client.raw(t, http.MethodPost, "/api/v1/agents/"+agentID+"/heartbeat", "", defaultAppHeaders(), map[string]any{"status": " asleep "}), http.StatusBadRequest)
-	requireFields(t, "unknown status", heartbeat, "/status invalid_format")
+	requireFields(t, "unknown status", heartbeat, "/status invalid")
 	requireStatus(t, "padded status", client.raw(t, http.MethodPost, "/api/v1/agents/"+agentID+"/heartbeat", "", defaultAppHeaders(), map[string]any{"status": " Degraded "}), http.StatusOK)
 	agent := requireStatus(t, "agent", client.raw(t, http.MethodGet, "/api/v1/agents/"+agentID, token, nil, nil), http.StatusOK)
 	if agent["reported_status"] != " Degraded " || agent["status"] != "online" {

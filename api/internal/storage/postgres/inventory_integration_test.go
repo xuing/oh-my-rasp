@@ -329,7 +329,7 @@ func TestPostgresStoreDependencyInventory(t *testing.T) {
 		path  string
 		code  string
 	}{
-		{control.DependencyQuery{MinSeverity: "info"}, "/min_severity", control.FieldInvalidFormat},
+		{control.DependencyQuery{MinSeverity: "info"}, "/min_severity", control.FieldInvalid},
 		{control.DependencyQuery{Limit: 501}, "/limit", control.FieldOutOfRange},
 		{control.DependencyQuery{Offset: -1}, "/offset", control.FieldOutOfRange},
 		{control.DependencyQuery{Q: string(repeatRune('x', 201))}, "/q", control.FieldTooLong},
@@ -450,8 +450,8 @@ func TestPostgresStoreBaselineFindings(t *testing.T) {
 		path  string
 		code  string
 	}{
-		{control.BaselineFindingQuery{Severity: "bogus"}, "/severity", control.FieldInvalidFormat},
-		{control.BaselineFindingQuery{Status: "bogus"}, "/status", control.FieldInvalidFormat},
+		{control.BaselineFindingQuery{Severity: "bogus"}, "/severity", control.FieldInvalid},
+		{control.BaselineFindingQuery{Status: "bogus"}, "/status", control.FieldInvalid},
 		{control.BaselineFindingQuery{Limit: 501}, "/limit", control.FieldOutOfRange},
 		{control.BaselineFindingQuery{Q: string(repeatRune('x', 201))}, "/q", control.FieldTooLong},
 	} {

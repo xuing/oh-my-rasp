@@ -203,7 +203,7 @@ func validateDecisionModel(m DecisionModel) fieldProblems {
 	var problems fieldProblems
 	at := func(member string) string { return "/decision_model/" + member }
 	if !slices.Contains(decisionModelProviders, m.Provider) {
-		problems.add(at("provider"), FieldInvalidFormat, "must be one of "+strings.Join(decisionModelProviders, ", "))
+		problems.add(at("provider"), FieldInvalid, "must be one of "+strings.Join(decisionModelProviders, ", "))
 	}
 	switch trimmed := strings.TrimSpace(m.Endpoint); {
 	case utf8.RuneCountInString(m.Endpoint) > MaxDecisionEndpointLength:
@@ -234,10 +234,10 @@ func validateDecisionModel(m DecisionModel) fieldProblems {
 		problems.add(at("timeout_ms"), FieldOutOfRange, fmt.Sprintf("must be between %d and %d", MinDecisionTimeoutMs, MaxDecisionTimeoutMs))
 	}
 	if m.FailMode != "open" && m.FailMode != "closed" {
-		problems.add(at("fail_mode"), FieldInvalidFormat, "must be open or closed")
+		problems.add(at("fail_mode"), FieldInvalid, "must be open or closed")
 	}
 	if !slices.Contains(decisionTriggerModes, m.TriggerMode) {
-		problems.add(at("trigger_mode"), FieldInvalidFormat, "must be one of "+strings.Join(decisionTriggerModes, ", "))
+		problems.add(at("trigger_mode"), FieldInvalid, "must be one of "+strings.Join(decisionTriggerModes, ", "))
 	}
 	problems = append(problems, validateHooks(m.EnabledHooks)...)
 	problems = append(problems, validatePatterns(at("uri_allowlist"), m.URIAllowlist, MaxDecisionListEntries, MaxDecisionPatternBytes, false)...)

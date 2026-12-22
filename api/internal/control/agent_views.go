@@ -110,7 +110,7 @@ func writeNumber(key *strings.Builder, digits string) {
 var reportedStatuses = []string{"online", "offline", "degraded", "disabled"}
 
 // ErrReportedStatus refuses a heartbeat status outside reportedStatuses.
-var ErrReportedStatus = InvalidField("/status", FieldInvalidFormat, "must be online, offline, degraded or disabled")
+var ErrReportedStatus = InvalidField("/status", FieldInvalid, "must be online, offline, degraded or disabled")
 
 // NormalizedStatus is what a reported status means: surrounding ASCII
 // whitespace removed and ASCII letters folded to lower case, nothing else, so

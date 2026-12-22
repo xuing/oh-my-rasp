@@ -62,15 +62,15 @@ func TestValidateRulesLocatesEachProblem(t *testing.T) {
 		{Name: "Declarative ignore", Hook: "command", Type: "declarative", Action: "ignore", When: []declarative.Predicate{{Field: "arg", Op: "contains", Value: "x"}}},
 	})
 	want := []FieldError{
-		{Path: "/rules/0/hook", Code: FieldInvalidFormat},
+		{Path: "/rules/0/hook", Code: FieldInvalid},
 		{Path: "/rules/1/expression", Code: FieldInvalid},
 		{Path: "/rules/2/algorithm", Code: FieldNotAllowed},
-		{Path: "/rules/3/algorithm", Code: FieldInvalidFormat},
+		{Path: "/rules/3/algorithm", Code: FieldInvalid},
 		{Path: "/rules/4/name", Code: FieldRequired},
-		{Path: "/rules/4/action", Code: FieldInvalidFormat},
+		{Path: "/rules/4/action", Code: FieldInvalid},
 		{Path: "/rules/5/when/1/value", Code: FieldInvalidFormat},
-		{Path: "/rules/6/when/0/field", Code: FieldInvalidFormat},
-		{Path: "/rules/7/when/0/op", Code: FieldInvalidFormat},
+		{Path: "/rules/6/when/0/field", Code: FieldInvalid},
+		{Path: "/rules/7/when/0/op", Code: FieldInvalid},
 		{Path: "/rules/8/action", Code: FieldNotAllowed},
 	}
 	if validation.Valid || len(validation.Problems) != len(want) {

@@ -133,7 +133,7 @@ func checkAlertEventType(eventType string) []FieldError {
 	case eventType == "":
 		return []FieldError{{Path: "/event_type", Code: FieldRequired, Message: "is required"}}
 	case !slices.Contains(alertEventTypes, eventType):
-		return []FieldError{{Path: "/event_type", Code: FieldInvalidFormat, Message: "must be one of " + strings.Join(alertEventTypes, ", ")}}
+		return []FieldError{{Path: "/event_type", Code: FieldInvalid, Message: "must be one of " + strings.Join(alertEventTypes, ", ")}}
 	}
 	return nil
 }
@@ -143,7 +143,7 @@ func checkAlertSeverity(severity string) []FieldError {
 	case severity == "":
 		return []FieldError{{Path: "/severity", Code: FieldRequired, Message: "is required"}}
 	case !slices.Contains(alertSeverities, severity):
-		return []FieldError{{Path: "/severity", Code: FieldInvalidFormat, Message: "must be one of " + strings.Join(alertSeverities, ", ")}}
+		return []FieldError{{Path: "/severity", Code: FieldInvalid, Message: "must be one of " + strings.Join(alertSeverities, ", ")}}
 	}
 	return nil
 }

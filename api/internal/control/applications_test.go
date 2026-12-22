@@ -50,7 +50,7 @@ func TestApplicationValidatorsReportEveryConstraintAtItsPointer(t *testing.T) {
 		{"too many environments", ValidateApplicationCreate("A", "", many), []FieldError{{"/environments", FieldTooLong, "must have at most 10 items"}}},
 		{"environment members", ValidateApplicationCreate("A", "", []Environment{env("Prod", "production"), env("ok", "weird"), env("", "")}), []FieldError{
 			{"/environments/0/name", FieldInvalidFormat, "must use lowercase letters, digits and hyphens, starting with a letter or digit"},
-			{"/environments/1/kind", FieldInvalidFormat, "must be production, staging, test, development or other"},
+			{"/environments/1/kind", FieldInvalid, "must be production, staging, test, development or other"},
 			{"/environments/2/name", FieldRequired, "is required"},
 			{"/environments/2/kind", FieldRequired, "is required"},
 		}},

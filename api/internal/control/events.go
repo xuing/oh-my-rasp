@@ -271,7 +271,7 @@ func vocabularyList(fields []FieldError, path string, values []string, vocabular
 	}
 	for i, value := range values {
 		if !slices.Contains(vocabulary, value) {
-			fields = append(fields, FieldError{Path: fmt.Sprintf("%s/%d", path, i), Code: FieldInvalidFormat, Message: "must be one of " + strings.Join(vocabulary, ", ")})
+			fields = append(fields, FieldError{Path: fmt.Sprintf("%s/%d", path, i), Code: FieldInvalid, Message: "must be one of " + strings.Join(vocabulary, ", ")})
 		}
 	}
 	if len(values) == 0 {

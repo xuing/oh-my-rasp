@@ -137,14 +137,14 @@ func TestSubmittedConditionsAreCheckedAgainstTheContract(t *testing.T) {
 		path      string
 		code      string
 	}{
-		"unknown field":         {AlertCondition{"colour", "equals", "red"}, "/conditions/1/field", FieldInvalidFormat},
-		"api name of operator":  {AlertCondition{"hook", "==", "sql"}, "/conditions/1/operator", FieldInvalidFormat},
+		"unknown field":         {AlertCondition{"colour", "equals", "red"}, "/conditions/1/field", FieldInvalid},
+		"api name of operator":  {AlertCondition{"hook", "==", "sql"}, "/conditions/1/operator", FieldInvalid},
 		"empty value":           {AlertCondition{"hook", "equals", ""}, "/conditions/1/value", FieldRequired},
 		"conjunction in value":  {AlertCondition{"hook", "equals", "a && b"}, "/conditions/1/value", FieldInvalidFormat},
 		"too long":              {AlertCondition{"hook", "equals", long}, "/conditions/1/value", FieldTooLong},
 		"bad regular expr":      {AlertCondition{"hook", "matches", "(sql"}, "/conditions/1/value", FieldInvalidFormat},
 		"at_least on hook":      {AlertCondition{"hook", "at_least", "high"}, "/conditions/1/operator", FieldNotAllowed},
-		"at_least bad severity": {AlertCondition{"severity", "at_least", "urgent"}, "/conditions/1/value", FieldInvalidFormat},
+		"at_least bad severity": {AlertCondition{"severity", "at_least", "urgent"}, "/conditions/1/value", FieldInvalid},
 	} {
 		_, problems := CompileAlertConditions([]AlertCondition{{"hook", "equals", "sql"}, tc.condition})
 		if len(problems) != 1 || problems[0].Path != tc.path || problems[0].Code != tc.code {
@@ -264,7 +264,7 @@ func TestAlertRulesAreCheckedAtOnce(t *testing.T) {
 	for _, field := range validation.Fields {
 		got[field.Path] = field.Code
 	}
-	want := map[string]string{"/name": FieldRequired, "/description": FieldTooLong, "/event_type": FieldInvalidFormat, "/severity": FieldInvalidFormat, "/conditions": FieldInvalidFormat, "/target": FieldInvalidFormat}
+	want := map[string]string{"/name": FieldRequired, "/description": FieldTooLong, "/event_type": FieldInvalid, "/severity": FieldInvalid, "/conditions": FieldInvalidFormat, "/target": FieldInvalidFormat}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected %v, got %v", want, got)
 	}

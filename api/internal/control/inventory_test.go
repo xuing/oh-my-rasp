@@ -75,11 +75,11 @@ func TestInventoryQueriesAreValidatedBeforeTheyAreNormalized(t *testing.T) {
 		{"uppercase minimum severity", func() error {
 			_, err := control.NormalizeDependencyQuery(control.DependencyQuery{MinSeverity: "HIGH"})
 			return err
-		}, "/min_severity", control.FieldInvalidFormat},
+		}, "/min_severity", control.FieldInvalid},
 		{"padded minimum severity", func() error {
 			_, err := control.NormalizeDependencyQuery(control.DependencyQuery{MinSeverity: " high"})
 			return err
-		}, "/min_severity", control.FieldInvalidFormat},
+		}, "/min_severity", control.FieldInvalid},
 		{"dependency search that is long only with its padding", func() error {
 			_, err := control.NormalizeDependencyQuery(control.DependencyQuery{Q: long + " "})
 			return err
@@ -91,11 +91,11 @@ func TestInventoryQueriesAreValidatedBeforeTheyAreNormalized(t *testing.T) {
 		{"uppercase severity", func() error {
 			_, err := control.NormalizeBaselineFindingQuery(control.BaselineFindingQuery{Severity: "CRITICAL"})
 			return err
-		}, "/severity", control.FieldInvalidFormat},
+		}, "/severity", control.FieldInvalid},
 		{"uppercase status", func() error {
 			_, err := control.NormalizeBaselineFindingQuery(control.BaselineFindingQuery{Status: "FAILED"})
 			return err
-		}, "/status", control.FieldInvalidFormat},
+		}, "/status", control.FieldInvalid},
 		{"finding search that is long only with its padding", func() error {
 			_, err := control.NormalizeBaselineFindingQuery(control.BaselineFindingQuery{Q: long + " "})
 			return err

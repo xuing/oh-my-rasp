@@ -74,11 +74,11 @@ func checkRules(policyID string, rules []Rule) ([]Rule, []FieldError) {
 }
 
 var ruleProblemCodes = map[declarative.Kind]string{
-	declarative.Invalid:     FieldInvalid,
-	declarative.Missing:     FieldRequired,
-	declarative.Unsupported: FieldInvalidFormat,
-	declarative.NotAllowed:  FieldNotAllowed,
-	declarative.TooLong:     FieldTooLong,
+	declarative.Invalid:    FieldInvalid,
+	declarative.Missing:    FieldRequired,
+	declarative.Malformed:  FieldInvalidFormat,
+	declarative.NotAllowed: FieldNotAllowed,
+	declarative.TooLong:    FieldTooLong,
 }
 
 // ValidateRule checks one rule; its problems point below the pointer at.
@@ -94,18 +94,18 @@ func ValidateRule(rule Rule, at string) []FieldError {
 	case strings.TrimSpace(rule.Hook) == "":
 		add("hook", FieldRequired, "is required")
 	case !isSupportedPolicyHook(rule.Hook):
-		add("hook", FieldInvalidFormat, "is not a supported hook")
+		add("hook", FieldInvalid, "is not a supported hook")
 	case isSupportedPolicyAlgorithm(rule.Hook, rule.Algorithm):
 	case AlgorithmHook(CanonicalAlgorithm(rule.Algorithm)) == "":
-		add("algorithm", FieldInvalidFormat, "is not a supported algorithm")
+		add("algorithm", FieldInvalid, "is not a supported algorithm")
 	default:
 		add("algorithm", FieldNotAllowed, "is not an algorithm of this hook")
 	}
 	if rule.Action != "" && !slices.Contains([]string{"log", "block", "ignore"}, rule.Action) {
-		add("action", FieldInvalidFormat, "must be log, block or ignore")
+		add("action", FieldInvalid, "must be log, block or ignore")
 	}
 	if rule.Severity != "" && !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
-		add("severity", FieldInvalidFormat, "must be critical, high, medium, low or info")
+		add("severity", FieldInvalid, "must be critical, high, medium, low or info")
 	}
 	for j, tag := range rule.Tags {
 		if strings.TrimSpace(tag) == "" {

@@ -53,7 +53,7 @@ func expectFields(t *testing.T, err error, want ...control.FieldError) {
 func TestEventFilterEnforcesTheContractLimits(t *testing.T) {
 	_, err := control.EventFilter{Types: []string{"attack", "bogus"}, Severities: []string{"unknown"}, Hook: strings.Repeat("h", 201)}.Normalize()
 	expectFields(t, err,
-		control.FieldError{Path: "/type/1", Code: control.FieldInvalidFormat},
+		control.FieldError{Path: "/type/1", Code: control.FieldInvalid},
 		control.FieldError{Path: "/hook", Code: control.FieldTooLong},
 	)
 	_, err = control.EventFilter{Actions: []string{"blocked", "logged", "unknown", "blocked"}}.Normalize()

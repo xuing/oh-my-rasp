@@ -29,12 +29,13 @@ var ConditionPattern = regexp.MustCompile(`^\s*([a-zA-Z0-9_.-]+)\s*(==|!=|not_co
 type Kind int
 
 const (
-	// Invalid is any other problem, such as an expression that does not parse.
+	// Invalid is any other problem, such as a word outside the supported set or
+	// an expression that does not parse.
 	Invalid Kind = iota
 	// Missing is a required member that is absent or blank.
 	Missing
-	// Unsupported is a value outside the supported set, or not in its format.
-	Unsupported
+	// Malformed is a value not in its format, such as a regular expression.
+	Malformed
 	// NotAllowed is a value supported in general but refused in this rule.
 	NotAllowed
 	// TooLong is a value over its size limit.
@@ -66,7 +67,7 @@ func CompileRule(expression, kind, action, algorithm string, when []Predicate) (
 		return nil, Problem{Member: "expression", Kind: NotAllowed, Reason: "contains a forbidden endless loop"}
 	}
 	if kind != "" && kind != "builtin" && kind != "declarative" {
-		return nil, Problem{Member: "type", Kind: Unsupported, Reason: "must be builtin or declarative"}
+		return nil, Problem{Member: "type", Kind: Invalid, Reason: "must be builtin or declarative"}
 	}
 	if kind == "builtin" && len(when) > 0 {
 		return nil, Problem{Member: "when", Kind: NotAllowed, Reason: "is not allowed in a builtin rule"}
@@ -101,7 +102,7 @@ func CompileRule(expression, kind, action, algorithm string, when []Predicate) (
 			return nil, Problem{Member: "expression", Kind: Invalid, Reason: "is invalid: " + err.Error()}
 		}
 		if isCustom && !IsField(condition.Field) {
-			return nil, Problem{Member: "expression", Kind: Unsupported, Reason: fmt.Sprintf("uses %q, which is not a declarative field", condition.Field)}
+			return nil, Problem{Member: "expression", Kind: Invalid, Reason: fmt.Sprintf("uses %q, which is not a declarative field", condition.Field)}
 		}
 		condition.Member = "expression"
 		conditions = append(conditions, condition)

@@ -442,10 +442,10 @@ func userInputIsValidated(t *testing.T, store control.Store, admin storetest.Act
 	requireFields(t, "create", create(bad), "/email:invalid_format", "/name:required", "/password:too_short", "/roles:required")
 	bad = valid
 	bad.Roles = []control.Role{control.RoleViewer, control.RoleViewer, "root"}
-	requireFields(t, "roles", create(bad), "/roles/1:invalid", "/roles/2:invalid_format")
+	requireFields(t, "roles", create(bad), "/roles/1:invalid", "/roles/2:invalid")
 	bad = valid
 	bad.Access = control.UserAccess{Mode: "some"}
-	requireFields(t, "access mode", create(bad), "/access/mode:invalid_format")
+	requireFields(t, "access mode", create(bad), "/access/mode:invalid")
 	bad.Access = control.UserAccess{Mode: control.AccessAll, ApplicationIDs: []string{"app_default"}}
 	requireFields(t, "all with applications", create(bad), "/access/application_ids:invalid")
 	bad = valid
@@ -482,7 +482,7 @@ func userInputIsValidated(t *testing.T, store control.Store, admin storetest.Act
 	}
 
 	_, err = store.ListUsers(ctx, control.UserQuery{Role: "root", Status: "gone", Search: "a\x00"})
-	requireFields(t, "list filters", err, "/q:invalid_format", "/role:invalid_format", "/status:invalid_format")
+	requireFields(t, "list filters", err, "/q:invalid_format", "/role:invalid", "/status:invalid")
 	found, err := store.ListUsers(ctx, control.UserQuery{Search: "%"})
 	if err != nil || len(found) != 0 {
 		t.Fatalf("a percent sign is text, not a wildcard: %d users, %v", len(found), err)

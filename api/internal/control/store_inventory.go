@@ -254,7 +254,7 @@ func checkEnum(fields []FieldError, path, value string, allowed []string) []Fiel
 	if value == "" || slices.Contains(allowed, value) {
 		return fields
 	}
-	return append(fields, FieldError{Path: path, Code: FieldInvalidFormat, Message: "must be " + joinWithOr(allowed)})
+	return append(fields, FieldError{Path: path, Code: FieldInvalid, Message: "must be " + joinWithOr(allowed)})
 }
 
 func joinWithOr(words []string) string {

@@ -145,7 +145,7 @@ func (s *strictServer) ListAlertDeliveries(ctx context.Context, request generate
 	}
 	if params.Status != nil {
 		if !params.Status.Valid() {
-			return nil, control.InvalidField("/status", control.FieldInvalidFormat, "must be one of queued, delivered, failed, cancelled")
+			return nil, control.InvalidField("/status", control.FieldInvalid, "must be one of queued, delivered, failed, cancelled")
 		}
 		filter.Status = string(*params.Status)
 	}

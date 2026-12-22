@@ -302,14 +302,14 @@ func controlAgentQuery(ctx context.Context, params generated.ListAgentsParams) (
 	}
 	if params.Status != nil {
 		if !params.Status.Valid() {
-			add("/status", control.FieldInvalidFormat, "must be online or offline")
+			add("/status", control.FieldInvalid, "must be online or offline")
 		}
 		query.Connectivity = string(*params.Status)
 	}
 	if params.VersionStatus != nil {
 		for _, status := range *params.VersionStatus {
 			if !status.Valid() {
-				add("/version_status", control.FieldInvalidFormat, "must name version statuses")
+				add("/version_status", control.FieldInvalid, "must name version statuses")
 			}
 			query.VersionStatuses = append(query.VersionStatuses, string(status))
 		}
@@ -317,7 +317,7 @@ func controlAgentQuery(ctx context.Context, params generated.ListAgentsParams) (
 	if params.PolicyStatus != nil {
 		for _, status := range *params.PolicyStatus {
 			if !status.Valid() {
-				add("/policy_status", control.FieldInvalidFormat, "must name policy statuses")
+				add("/policy_status", control.FieldInvalid, "must name policy statuses")
 			}
 			query.PolicyStatuses = append(query.PolicyStatuses, string(status))
 		}

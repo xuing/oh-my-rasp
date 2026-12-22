@@ -102,7 +102,7 @@ func PrepareSettingsPatch(patch SettingsPatch) (SettingsChange, error) {
 	for i, name := range patch.Clear {
 		index := slices.IndexFunc(settingFields, func(f settingField) bool { return f.name == name })
 		if index < 0 {
-			problems.add("/clear/"+strconv.Itoa(i), FieldInvalidFormat, "is not a setting")
+			problems.add("/clear/"+strconv.Itoa(i), FieldInvalid, "is not a setting")
 			continue
 		}
 		// A conflict is the setting's own: the form shows it beside the field
@@ -183,10 +183,10 @@ var ErrSettingsChanged = ConflictError{
 func validateSettingsFields(f SettingsFields) fieldProblems {
 	var problems fieldProblems
 	if mode := f.Hardening.Mode; mode != nil && *mode != HardeningMonitor && *mode != HardeningEnforce {
-		problems.add("/hardening/mode", FieldInvalidFormat, "must be monitor or enforce")
+		problems.add("/hardening/mode", FieldInvalid, "must be monitor or enforce")
 	}
 	if outside := f.Hardening.OutsideRequest; outside != nil && *outside != OutsideRequestBlock && *outside != OutsideRequestLog {
-		problems.add("/hardening/outside_request", FieldInvalidFormat, "must be block or log")
+		problems.add("/hardening/outside_request", FieldInvalid, "must be block or log")
 	}
 	if entries := f.Allowlist.Entries; entries != nil {
 		problems = append(problems, validatePatterns("/allowlist/entries", *entries, MaxAllowlistEntries, MaxAllowlistBytes, true)...)

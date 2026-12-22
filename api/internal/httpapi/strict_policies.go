@@ -137,7 +137,7 @@ func (s *strictServer) TestPolicyRule(ctx context.Context, request generated.Tes
 	problems := control.ValidateRule(rule, "/rule")
 	if event := body.Event; event != nil {
 		if !event.Type.Valid() {
-			problems = append(problems, control.FieldError{Path: "/event/type", Code: control.FieldInvalidFormat, Message: "must be attack, hook, performance, crash or error"})
+			problems = append(problems, control.FieldError{Path: "/event/type", Code: control.FieldInvalid, Message: "must be attack, hook, performance, crash or error"})
 		}
 		if event.Hook == "" {
 			problems = append(problems, control.FieldError{Path: "/event/hook", Code: control.FieldTooShort, Message: "must not be empty"})

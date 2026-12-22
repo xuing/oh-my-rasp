@@ -80,7 +80,7 @@ func ResolveOverviewWindow(from, to *time.Time, bucket TimeBucket, now time.Time
 		bucket = BucketHour
 	case BucketHour, BucketDay:
 	default:
-		return AnalyticsWindow{}, InvalidField("/bucket", FieldInvalidFormat, "must be hour or day")
+		return AnalyticsWindow{}, InvalidField("/bucket", FieldInvalid, "must be hour or day")
 	}
 	end, start, err := resolveRange(from, to, now)
 	if err != nil {

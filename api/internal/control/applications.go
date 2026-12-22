@@ -249,7 +249,7 @@ func appendEnvironmentKindProblem(fields []FieldError, path string, kind string)
 	case kind == "":
 		return append(fields, FieldError{Path: path, Code: FieldRequired, Message: "is required"})
 	case !IsEnvironmentKind(kind):
-		return append(fields, FieldError{Path: path, Code: FieldInvalidFormat, Message: "must be production, staging, test, development or other"})
+		return append(fields, FieldError{Path: path, Code: FieldInvalid, Message: "must be production, staging, test, development or other"})
 	}
 	return fields
 }

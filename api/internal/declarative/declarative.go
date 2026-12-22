@@ -37,7 +37,7 @@ func ValidatePredicate(field, operator, value string) error {
 	f := strings.ToLower(strings.TrimSpace(field))
 	op := strings.ToLower(strings.TrimSpace(operator))
 	if !IsField(f) {
-		return Problem{Member: "field", Kind: Unsupported, Reason: fmt.Sprintf("%q is not a supported field", field)}
+		return Problem{Member: "field", Kind: Invalid, Reason: fmt.Sprintf("%q is not a supported field", field)}
 	}
 	if strings.TrimSpace(value) == "" {
 		return Problem{Member: "value", Kind: Missing, Reason: "is required"}
@@ -45,12 +45,12 @@ func ValidatePredicate(field, operator, value string) error {
 	switch op {
 	case "==", "!=", "equals", "not_equals", "not_contains", "contains", "starts_with", "ends_with", "matches", "prefix":
 	default:
-		return Problem{Member: "op", Kind: Unsupported, Reason: fmt.Sprintf("%q is not a supported operator", operator)}
+		return Problem{Member: "op", Kind: Invalid, Reason: fmt.Sprintf("%q is not a supported operator", operator)}
 	}
 	if f == "request.correlated" {
 		v := strings.ToLower(strings.TrimSpace(value))
 		if v != "true" && v != "false" {
-			return Problem{Member: "value", Kind: Unsupported, Reason: "must be true or false for request.correlated"}
+			return Problem{Member: "value", Kind: Invalid, Reason: "must be true or false for request.correlated"}
 		}
 		if op != "==" && op != "!=" && op != "equals" && op != "not_equals" {
 			return Problem{Member: "op", Kind: NotAllowed, Reason: fmt.Sprintf("%q is not allowed for request.correlated", operator)}
@@ -67,7 +67,7 @@ func ValidatePredicate(field, operator, value string) error {
 			return Problem{Member: "value", Kind: TooLong, Reason: fmt.Sprintf("must be a regular expression of at most %d bytes", MaxRegexLen)}
 		}
 		if _, err := regexp.Compile(value); err != nil {
-			return Problem{Member: "value", Kind: Unsupported, Reason: "is not a valid regular expression"}
+			return Problem{Member: "value", Kind: Malformed, Reason: "is not a valid regular expression"}
 		}
 	}
 	return nil

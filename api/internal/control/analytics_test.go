@@ -98,7 +98,7 @@ func TestOverviewWindowRefusesTooManyBucketsAndBadRanges(t *testing.T) {
 		{"ceiling counts as a bucket", at("2026-02-06T23:30:00Z"), at("2026-03-10T00:00:00Z"), control.BucketHour, "/from", control.FieldOutOfRange},
 		{"to equals from", at("2026-03-10T10:00:00Z"), at("2026-03-10T10:00:00Z"), control.BucketHour, "/to", control.FieldOutOfRange},
 		{"to before from", at("2026-03-10T10:00:00Z"), at("2026-03-10T09:00:00Z"), control.BucketHour, "/to", control.FieldOutOfRange},
-		{"unknown bucket", nil, nil, "week", "/bucket", control.FieldInvalidFormat},
+		{"unknown bucket", nil, nil, "week", "/bucket", control.FieldInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := control.ResolveOverviewWindow(tc.from, tc.to, tc.bucket, now)

@@ -69,16 +69,16 @@ func TestSettingsPatchErrorsPointAtTheFieldsTheConsoleShows(t *testing.T) {
 		{"nothing to change", control.SettingsPatch{ExpectedRevision: "0"}, []string{" required"}},
 		{"empty hardening", control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{}}, []string{"/hardening invalid"}},
 		{"empty allowlist", control.SettingsPatch{ExpectedRevision: "0", Allowlist: &control.AllowlistFields{}}, []string{"/allowlist invalid"}},
-		{"mode is case-sensitive", control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: ptr("Enforce")}}, []string{"/hardening/mode invalid_format"}},
-		{"outside_request is case-sensitive", control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{OutsideRequest: ptr("LOG")}}, []string{"/hardening/outside_request invalid_format"}},
+		{"mode is case-sensitive", control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: ptr("Enforce")}}, []string{"/hardening/mode invalid"}},
+		{"outside_request is case-sensitive", control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{OutsideRequest: ptr("LOG")}}, []string{"/hardening/outside_request invalid"}},
 		{"too many allowlist entries", control.SettingsPatch{ExpectedRevision: "0", Allowlist: &control.AllowlistFields{Entries: &many}}, []string{"/allowlist/entries too_long"}},
 		{"bad allowlist entries", control.SettingsPatch{ExpectedRevision: "0", Allowlist: &control.AllowlistFields{Entries: &[]string{"/ok", "", long, "/a\tb", "/b\x7f"}}},
 			[]string{"/allowlist/entries/1 too_short", "/allowlist/entries/2 too_long", "/allowlist/entries/3 invalid_format", "/allowlist/entries/4 invalid_format"}},
-		{"clear an unknown field", control.SettingsPatch{ExpectedRevision: "0", Clear: []string{"alerts.delivery"}}, []string{"/clear/0 invalid_format"}},
+		{"clear an unknown field", control.SettingsPatch{ExpectedRevision: "0", Clear: []string{"alerts.delivery"}}, []string{"/clear/0 invalid"}},
 		{"clear twice", control.SettingsPatch{ExpectedRevision: "0", Clear: []string{"decision_model", "decision_model"}}, []string{"/decision_model invalid"}},
 		{"set and clear", control.SettingsPatch{ExpectedRevision: "0", Hardening: &control.HardeningFields{Mode: ptr("enforce")}, Clear: []string{"hardening.mode"}}, []string{"/hardening/mode conflict"}},
 		{"api key", model(map[string]any{"api_key": "sk-live"}), []string{"/decision_model/api_key not_allowed"}},
-		{"provider is case-sensitive", model(map[string]any{"provider": "JEV"}), []string{"/decision_model/provider invalid_format"}},
+		{"provider is case-sensitive", model(map[string]any{"provider": "JEV"}), []string{"/decision_model/provider invalid"}},
 		{"plain http endpoint", model(map[string]any{"endpoint": "http://scorer.example.com/v1"}), []string{"/decision_model/endpoint invalid_format"}},
 		{"endpoint credentials", model(map[string]any{"endpoint": "https://user:pass@scorer.example.com/v1"}), []string{"/decision_model/endpoint invalid_format"}},
 		{"endpoint with empty user information", model(map[string]any{"endpoint": "https://@scorer.example.com/v1"}), []string{"/decision_model/endpoint invalid_format"}},
@@ -100,8 +100,8 @@ func TestSettingsPatchErrorsPointAtTheFieldsTheConsoleShows(t *testing.T) {
 		{"negative log threshold", model(map[string]any{"log_threshold": -0.1}), []string{"/decision_model/log_threshold out_of_range"}},
 		{"timeout too short", model(map[string]any{"timeout_ms": 99}), []string{"/decision_model/timeout_ms out_of_range"}},
 		{"timeout too long", model(map[string]any{"timeout_ms": 15001}), []string{"/decision_model/timeout_ms out_of_range"}},
-		{"fail mode", model(map[string]any{"fail_mode": "panic"}), []string{"/decision_model/fail_mode invalid_format"}},
-		{"trigger mode", model(map[string]any{"trigger_mode": "always"}), []string{"/decision_model/trigger_mode invalid_format"}},
+		{"fail mode", model(map[string]any{"fail_mode": "panic"}), []string{"/decision_model/fail_mode invalid"}},
+		{"trigger mode", model(map[string]any{"trigger_mode": "always"}), []string{"/decision_model/trigger_mode invalid"}},
 		{"hooks outside the allowed set", model(map[string]any{"enabled_hooks": []string{"sql", "base64", "SQL"}}),
 			[]string{"/decision_model/enabled_hooks/1 not_allowed", "/decision_model/enabled_hooks/2 not_allowed"}},
 		{"repeated hook", model(map[string]any{"enabled_hooks": []string{"sql", "command", "sql"}}), []string{"/decision_model/enabled_hooks/2 invalid"}},
@@ -199,7 +199,7 @@ func TestDecisionModelProblemsAreReportedTogether(t *testing.T) {
 		"/decision_model/endpoint invalid_format",
 		"/decision_model/block_threshold out_of_range",
 		"/decision_model/timeout_ms out_of_range",
-		"/decision_model/fail_mode invalid_format",
+		"/decision_model/fail_mode invalid",
 		"/decision_model/enabled_hooks/1 not_allowed",
 		"/decision_model/uri_allowlist/1 invalid_format",
 	}
@@ -413,7 +413,7 @@ func TestSettingConflictsPointAtTheSettingTheConsoleShows(t *testing.T) {
 	// A name that is no setting has no field to show it at, and keeps the
 	// position in the list; a request that is wrong as a whole keeps the root.
 	_, err := control.PrepareSettingsPatch(control.SettingsPatch{ExpectedRevision: "0", Clear: []string{"decision_model", "alerts.delivery"}})
-	if got, want := problems(t, err), []string{"/clear/1 invalid_format"}; !reflect.DeepEqual(got, want) {
+	if got, want := problems(t, err), []string{"/clear/1 invalid"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("expected %q, got %q", want, got)
 	}
 	_, err = control.PrepareSettingsPatch(control.SettingsPatch{ExpectedRevision: "0"})
