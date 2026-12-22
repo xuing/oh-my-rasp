@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -44,15 +46,6 @@ ensure_port_available() {
   if timeout 1 bash -c "</dev/tcp/127.0.0.1/${port}" >/dev/null 2>&1; then
     echo "host port ${port} is already in use; RMI Registry bypass acceptance uses host networking" >&2
     exit 1
-  fi
-}
-
-prepare_ysoserial() {
-  mkdir -p "$payload_dir"
-  if [[ ! -s "${payload_dir}/ysoserial.jar" ]]; then
-    rm -rf "${payload_dir}/src"
-    docker run --rm -v "${payload_dir}:/work" -w /work maven:3.8.1-jdk-8 \
-      bash -lc 'git clone --depth 1 https://github.com/frohoff/ysoserial.git src && cd src && mvn -q -DskipTests package && cp target/ysoserial-*-all.jar /work/ysoserial.jar'
   fi
 }
 
@@ -260,7 +253,7 @@ docker rm -f "$baseline_name" "$protected_name" "$listener_name" >/dev/null 2>&1
 ensure_port_available 1099
 ensure_port_available "$jrmp_port"
 
-prepare_ysoserial
+ohmyrasp_attack_tool ysoserial "${payload_dir}/ysoserial.jar"
 prepare_exploit
 run_baseline
 ensure_port_available 1099

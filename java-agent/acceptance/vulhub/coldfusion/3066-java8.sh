@@ -11,8 +11,9 @@ protected_port="${OHMYRASP_VULHUB_COLDFUSION_3066_PROTECTED_PORT:-19612}"
 marker="${OHMYRASP_VULHUB_COLDFUSION_3066_MARKER:-/tmp/ohmyrasp-coldfusion-3066-success}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
-maven_jdk8_image="${OHMYRASP_MAVEN_JDK8_IMAGE:-maven:3.9-eclipse-temurin-8}"
 ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
 coldfusionpwn_dir="${OHMYRASP_COLDFUSIONPWN_DIR:-/tmp/ohmyrasp-ColdFusionPwn}"
 baseline_dir="logs/vulhub-coldfusion-11u3-3066-java8-baseline"
@@ -40,18 +41,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-safe_remove_tree() {
-  local path="$1"
-  if [[ ! -e "${path}" && ! -L "${path}" ]]; then
-    return 0
-  fi
-  local parent base
-  parent="$(dirname -- "${path}")"
-  base="$(basename -- "${path}")"
-  docker run --rm --network none --user 0:0     -v "${parent}:/ohmyrasp-cleanup"     --entrypoint sh     "${maven_jdk8_image}"     -c 'chmod -R u+rwX "/ohmyrasp-cleanup/$1" 2>/dev/null || true; rm -rf "/ohmyrasp-cleanup/$1"' sh "${base}"     >/dev/null 2>&1 || true
-  rm -rf "${path}"
-}
-
 curl_status() {
   local output="$1"
   shift
@@ -63,44 +52,10 @@ curl_status() {
   printf "%s" "$status"
 }
 
-prepare_ysoserial() {
-  mkdir -p "$ysoserial_dir"
-  if [[ -s "${ysoserial_dir}/ysoserial.jar" ]]; then
-    return
-  fi
-  safe_remove_tree "${ysoserial_dir}/src"
-  docker run --rm -u "$(id -u):$(id -g)" \
-    -e HOME=/tmp/maven-home \
-    -e MAVEN_CONFIG=/tmp/maven-config \
-    -v "${ysoserial_dir}:/work" \
-    -w /work \
-    "$maven_jdk8_image" \
-    bash -lc 'git clone --depth 1 https://github.com/frohoff/ysoserial.git src && cd src && mvn -q -Duser.home=/tmp/maven-home -DskipTests package && cp target/ysoserial-*-all.jar /work/ysoserial.jar'
-}
-
-prepare_coldfusionpwn() {
-  prepare_ysoserial
-  mkdir -p "$coldfusionpwn_dir"
-  if [[ -s "${coldfusionpwn_dir}/ColdFusionPwn-0.0.1-SNAPSHOT-all.jar" ]]; then
-    return
-  fi
-  safe_remove_tree "${coldfusionpwn_dir}/src"
-  git clone --depth 1 https://github.com/codewhitesec/ColdFusionPwn.git "${coldfusionpwn_dir}/src"
-  docker run --rm -u "$(id -u):$(id -g)" \
-    -e HOME=/tmp/maven-home \
-    -e MAVEN_CONFIG=/tmp/maven-config \
-    -v "${coldfusionpwn_dir}/src:/workspace" \
-    -v "${ysoserial_dir}/ysoserial.jar:/tmp/ysoserial.jar:ro" \
-    -w /workspace \
-    "$maven_jdk8_image" \
-    mvn -q -Duser.home=/tmp/maven-home -Dysoserial=/tmp/ysoserial.jar package
-  cp "${coldfusionpwn_dir}/src/target/ColdFusionPwn-0.0.1-SNAPSHOT-all.jar" \
-    "${coldfusionpwn_dir}/ColdFusionPwn-0.0.1-SNAPSHOT-all.jar"
-}
-
 generate_payload() {
   mkdir -p "$payload_dir"
-  prepare_coldfusionpwn
+  ohmyrasp_attack_tool ysoserial "${ysoserial_dir}/ysoserial.jar"
+  ohmyrasp_attack_tool coldfusionpwn "${coldfusionpwn_dir}/ColdFusionPwn-0.0.1-SNAPSHOT-all.jar"
   docker run --rm \
     -v "${coldfusionpwn_dir}/ColdFusionPwn-0.0.1-SNAPSHOT-all.jar:/tool/ColdFusionPwn.jar:ro" \
     -v "${ysoserial_dir}/ysoserial.jar:/tool/ysoserial.jar:ro" \
