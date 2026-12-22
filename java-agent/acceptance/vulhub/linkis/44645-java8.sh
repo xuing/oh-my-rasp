@@ -123,7 +123,7 @@ except Exception:
     print("no-connection", flush=True)
 time.sleep(5)' >/dev/null
   for attempt in $(seq 1 30); do
-    if docker logs "$rogue_name" 2>&1 | grep -Fq 'rogue-ready'; then
+    if grep -Fq 'rogue-ready' <(docker logs "$rogue_name" 2>&1); then
       return
     fi
     sleep 1
