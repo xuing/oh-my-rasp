@@ -175,7 +175,7 @@ func ApplyClickHouseUpTo(ctx context.Context, db *sql.DB, version int) error {
 	if err != nil {
 		return err
 	}
-	return applyClickHouseMigrations(ctx, db, upTo(all, version))
+	return applyClickHouseMigrations(ctx, db, upTo(all, version), func() error { return nil })
 }
 
 func upTo(all []Migration, version int) []Migration {
@@ -233,11 +233,15 @@ func applyPostgresMigrations(ctx context.Context, conn *sql.Conn, migrations []M
 // applyClickHouseMigrations runs statements one by one: ClickHouse has no
 // transactional DDL, and its migrations are written to be re-runnable
 // instead, so a run that stopped inside one is resumed by running it again.
-func applyClickHouseMigrations(ctx context.Context, db *sql.DB, migrations []Migration) error {
+// before runs ahead of each record, so such a run does it again too.
+func applyClickHouseMigrations(ctx context.Context, db *sql.DB, migrations []Migration, before func() error) error {
 	return applyPending(ctx, db, ClickHouse, migrations, func(migration Migration) error {
 		started := time.Now().UTC()
 		if _, err := db.ExecContext(ctx, migration.SQL); err != nil {
 			return fmt.Errorf("apply %s: %w", migration.Path, err)
+		}
+		if err := before(); err != nil {
+			return fmt.Errorf("before recording %s: %w", migration.Path, err)
 		}
 		return recordMigration(ctx, db, ClickHouse, migration, started)
 	})

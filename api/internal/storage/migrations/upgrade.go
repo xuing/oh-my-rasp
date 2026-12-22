@@ -97,8 +97,20 @@ func Upgrade(ctx context.Context, stores Stores) error {
 		if err := plan.clickhouse.recordReleased(ctx, stores.ClickHouse); err != nil {
 			return err
 		}
-		return applyClickHouseMigrations(ctx, stores.ClickHouse, plan.clickhouse.pending)
+		return applyClickHouseMigrations(ctx, stores.ClickHouse, plan.clickhouse.pending, func() error {
+			return dueEveryMonth(ctx, conn)
+		})
 	})
+}
+
+// dueEveryMonth has every month of events rebuilt in ClickHouse. An API left
+// running rebuilds a month without the installation lock and takes the lock
+// only to record the generation it read. What it wrote may be gone with the
+// table a migration replaced, so that generation must no longer be the
+// month's when the upgrade lets the record through.
+func dueEveryMonth(ctx context.Context, conn *sql.Conn) error {
+	_, err := conn.ExecContext(ctx, `UPDATE event_months SET generation = generation + 1`)
+	return err
 }
 
 // Verify reports whether the stores are exactly what this build's migrations

@@ -359,6 +359,31 @@ func TestAnUpgradeThatStoppedIsResumedByRunningItAgain(t *testing.T) {
 	requireAtThisBuild(t, stores)
 }
 
+// An API left running may have read a month before the upgrade and record it
+// as rebuilt after it, though ClickHouse lost what it wrote.
+func TestAMonthRebuiltAcrossAnUpgradeIsRebuiltAgain(t *testing.T) {
+	stores := v040(t, seeded)
+	ctx := t.Context()
+	if err := Upgrade(ctx, Stores{Postgres: stores.Postgres}); err != nil {
+		t.Fatalf("upgrade postgres: %v", err)
+	}
+	if _, err := stores.Postgres.ExecContext(ctx, `
+		INSERT INTO event_months (month, generation, projected_generation) VALUES ('2020-01-01', 4, 3)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Upgrade(ctx, stores); err != nil {
+		t.Fatalf("upgrade clickhouse: %v", err)
+	}
+	var due bool
+	if err := stores.Postgres.QueryRowContext(ctx, `
+		UPDATE event_months SET projected_generation = 4 WHERE month = '2020-01-01'
+		RETURNING generation <> projected_generation
+	`).Scan(&due); err != nil || !due {
+		t.Fatalf("the month counts as rebuilt although ClickHouse was migrated since: %v (%v)", due, err)
+	}
+}
+
 // A replica that starts while an upgrade is changing the installation says
 // that it is not upgraded yet: it judges the stores by their records, and
 // never reads, or waits for, what a migration has locked or taken away.
