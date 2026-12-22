@@ -14,6 +14,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/storage/installationlock"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations/preflight"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
@@ -356,6 +357,64 @@ func TestAnUpgradeThatStoppedIsResumedByRunningItAgain(t *testing.T) {
 		t.Fatalf("rerun: %v", err)
 	}
 	requireAtThisBuild(t, stores)
+}
+
+// A replica that starts while an upgrade is changing the installation says
+// that it is not upgraded yet: it judges the stores by their records, and
+// never reads, or waits for, what a migration has locked or taken away.
+func TestAReplicaThatStartsDuringAnUpgradeSaysToRunIt(t *testing.T) {
+	stores := v040(t, rolledOut)
+	migrating, err := stores.Postgres.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = migrating.Rollback() }()
+	// What the conversion of policy pointers does to the table its check reads.
+	if _, err := migrating.ExecContext(t.Context(), `ALTER TABLE organizations DROP COLUMN policy_id, DROP COLUMN policy_version`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := Verify(ctx, stores); err == nil || !strings.Contains(err.Error(), "run ohmyrasp-migrate first") {
+		t.Fatalf("expected the replica to ask for the upgrade, got %v", err)
+	}
+}
+
+// A preflight that meets an upgrade waits for it and reports what it left,
+// never an installation that is part of one schema and part of the next.
+func TestAPreflightWaitsForAnUpgradeToEnd(t *testing.T) {
+	stores := v040(t, rolledOut)
+	ctx := t.Context()
+	type outcome struct {
+		report Report
+		err    error
+	}
+	reported := make(chan outcome, 1)
+	err := locked(ctx, stores.Postgres, installationlock.Hold, func(conn *sql.Conn) error {
+		go func() {
+			report, err := Preflight(ctx, stores)
+			reported <- outcome{report, err}
+		}()
+		for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+			if err := conn.QueryRowContext(ctx, `
+				SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid() = ANY (pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+				return err
+			}
+			select {
+			case got := <-reported:
+				return fmt.Errorf("the preflight reported beside the upgrade: %+v", got)
+			default:
+			}
+		}
+		return applyPostgresMigrations(ctx, conn, must(List(Postgres)))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := <-reported
+	if got.err != nil || len(got.report.Refusals) > 0 || len(got.report.Pending[Postgres]) > 0 {
+		t.Fatalf("after the upgrade the preflight reports nothing left to migrate in postgres, got %+v, %v", got.report, got.err)
+	}
 }
 
 func must[T any](value T, err error) T {

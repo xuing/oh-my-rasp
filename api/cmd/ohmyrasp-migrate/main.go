@@ -26,13 +26,13 @@ func main() {
 	flag.StringVar(&postgresDSN, "postgres-dsn", env("OHMYRASP_POSTGRES_DSN", ""), "PostgreSQL DSN")
 	flag.StringVar(&clickhouseDSN, "clickhouse-dsn", env("OHMYRASP_CLICKHOUSE_DSN", ""), "ClickHouse DSN")
 	flag.BoolVar(&skipClickHouse, "skip-clickhouse", false, "the installation has no ClickHouse")
-	flag.DurationVar(&timeout, "timeout", 30*time.Second, "migration timeout")
+	flag.DurationVar(&timeout, "timeout", 30*time.Second, "how long to wait for each database to answer; the migrations themselves have no time limit")
 	flag.BoolVar(&preflightOnly, "preflight", false, "print, as JSON, the migrations an upgrade would apply and what it would refuse, write nothing, and exit 1 when it would refuse")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
+	slog.SetDefault(logger)
+	ctx := context.Background()
 
 	// PostgreSQL is always part of an upgrade: it holds the installation
 	// lock, and ClickHouse is a projection of it.
@@ -40,13 +40,13 @@ func main() {
 		exit(errors.New("postgres DSN is required"))
 	}
 	var stores migrations.Stores
-	stores.Postgres = openAndPing(ctx, "pgx", postgresDSN, migrations.Postgres)
+	stores.Postgres = openAndPing(ctx, timeout, "pgx", postgresDSN, migrations.Postgres)
 	defer stores.Postgres.Close()
 	if !skipClickHouse {
 		if clickhouseDSN == "" {
 			exit(errors.New("clickhouse DSN is required unless -skip-clickhouse is set"))
 		}
-		stores.ClickHouse = openAndPing(ctx, "clickhouse", clickhouseDSN, migrations.ClickHouse)
+		stores.ClickHouse = openAndPing(ctx, timeout, "clickhouse", clickhouseDSN, migrations.ClickHouse)
 		defer stores.ClickHouse.Close()
 	}
 
@@ -73,11 +73,13 @@ func main() {
 	logger.Info("upgraded", "clickhouse", stores.ClickHouse != nil)
 }
 
-func openAndPing(ctx context.Context, driver string, dsn string, dialect migrations.Dialect) *sql.DB {
+func openAndPing(ctx context.Context, timeout time.Duration, driver string, dsn string, dialect migrations.Dialect) *sql.DB {
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
 		exit(fmt.Errorf("open %s: %w", dialect, err))
 	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		exit(fmt.Errorf("ping %s: %w", dialect, err))

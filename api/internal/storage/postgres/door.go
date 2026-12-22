@@ -93,10 +93,7 @@ func maintenance(job string, lock installationLock) mode {
 // get its turn in time answers "unavailable" instead of holding a connection.
 const defaultLockWait = 5 * time.Second
 
-const (
-	lockNotAvailable = "55P03"
-	deadlockDetected = "40P01"
-)
+const deadlockDetected = "40P01"
 
 // transact runs fn in a transaction of the mode and commits when fn returns
 // nil. fn's context is the one the mode admitted.
@@ -149,7 +146,7 @@ func (s *Store) lockInstallation(ctx context.Context, tx *sql.Tx, lock installat
 	if wait <= 0 {
 		wait = defaultLockWait
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('lock_timeout', $1, true)`, fmt.Sprintf("%dms", wait.Milliseconds())); err != nil {
+	if err := installationlock.LimitWait(ctx, tx, wait); err != nil {
 		return err
 	}
 	if lock == shared {
@@ -162,7 +159,7 @@ func (s *Store) lockInstallation(ctx context.Context, tx *sql.Tx, lock installat
 // the answer a client retries.
 func busy(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && (pgErr.Code == lockNotAvailable || pgErr.Code == deadlockDetected) {
+	if installationlock.TimedOut(err) || errors.As(err, &pgErr) && pgErr.Code == deadlockDetected {
 		return fmt.Errorf("%w: another change is in progress", control.ErrUnavailable)
 	}
 	return err

@@ -6,9 +6,11 @@ This runbook covers control-plane upgrades and downgrades for Docker Compose and
 
 `ohmyrasp-migrate` (or the API itself, when it starts with `OHMYRASP_AUTO_MIGRATE=true`) upgrades both databases in one run:
 
-1. It takes the installation lock in PostgreSQL, which every write of the API also takes. Writes already running finish first; a write that arrives during the upgrade waits up to 5 seconds and is answered `503 unavailable`.
+1. It takes the installation lock in PostgreSQL, which every request that writes also takes. Writes already running finish first; a write that arrives during the upgrade waits up to 5 seconds and is answered `503 unavailable`. If something else holds the lock for 30 seconds, another upgrade for example, it gives up, having written nothing, and says so.
 2. It reads both databases and checks that every Agent will go on enforcing what it enforces now. If anything cannot be carried over unchanged, it refuses: nothing is written to either database, and it lists each item with the reason and what to do.
 3. It migrates PostgreSQL, then ClickHouse. If it stops part way, run it again and it continues.
+
+The migrations have no time limit, because an upgrade that changes the events table takes longer the more events PostgreSQL holds: allow one to two minutes for each million. PostgreSQL also needs free disk of two to three times the size of its database while the table is rewritten. The log names each migration as it starts, so its last line shows what is running.
 
 The API starts only on databases that are exactly at its own schema. Otherwise it exits and says why.
 
@@ -35,7 +37,7 @@ curl -fsS http://localhost:18091/
 
 ## Preflight
 
-`ohmyrasp-migrate -preflight` runs the checks of step 2 and nothing else. It takes no lock and writes nothing, so run it with the target version while the current release still serves. It prints the migrations the upgrade would apply and what it would refuse, as JSON, and exits 1 if it would refuse. The upgrade runs the same checks again, so a change made in between is still caught.
+`ohmyrasp-migrate -preflight` runs the checks of step 2 and nothing else. It writes nothing and does not hold up Agents, so run it with the target version while the current release still serves. It prints the migrations the upgrade would apply and what it would refuse, as JSON, and exits 1 if it would refuse. The upgrade runs the same checks again, so a change made in between is still caught.
 
 With Docker Compose, from the repository root on the target revision:
 
@@ -227,6 +229,8 @@ helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
 ```
 
 When `migrations.enabled=true`, `deploy/ohmyrasp-api` runs `/ohmyrasp-migrate` in a `migrate` initContainer before starting the API container (so the release ServiceAccount and Secret are already present on fresh installs). The Deployment then uses the `Recreate` strategy: every old replica stops before the first new one migrates, so the API is unavailable from then until the new replicas are ready. Agents keep enforcing the policy they hold meanwhile.
+
+With more than one replica, the first pod to take the installation lock migrates. The others give up after 30 seconds and Kubernetes restarts their initContainer until the upgrade is done, so `Init:Error` or `Init:CrashLoopBackOff` on them is expected while the first one works. `--wait` stops waiting after 5 minutes by default. That does not stop the migration, but with many events pass a longer `--timeout`.
 
 If the `migrate` initContainer refuses the upgrade, the new pods do not start and the report is in its log. Nothing was written, so `helm rollback` brings the previous version back; settle what the report names, then upgrade again.
 

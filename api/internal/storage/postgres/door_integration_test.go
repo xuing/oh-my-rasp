@@ -159,7 +159,7 @@ func TestAnUpgradeAndAWriterExcludeEachOther(t *testing.T) {
 	impatient.lockWait = 50 * time.Millisecond
 	conn := must(w.db.Conn(t.Context()))
 	defer conn.Close()
-	finish, err := installationlock.Hold(t.Context(), conn) // as Upgrade holds it
+	finish, err := installationlock.Hold(t.Context(), conn, time.Minute) // as Upgrade holds it
 	if err != nil {
 		t.Fatal(err)
 	}

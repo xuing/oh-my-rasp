@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"path"
 	"regexp"
 	"slices"
@@ -162,17 +163,9 @@ func ApplyPostgresUpTo(ctx context.Context, db *sql.DB, version int) error {
 	if err != nil {
 		return err
 	}
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire a postgres connection: %w", err)
-	}
-	defer conn.Close()
-	release, err := installationlock.Hold(ctx, conn)
-	if err != nil {
-		return err
-	}
-	defer release()
-	return applyPostgresMigrations(ctx, conn, upTo(all, version))
+	return locked(ctx, db, installationlock.Hold, func(conn *sql.Conn) error {
+		return applyPostgresMigrations(ctx, conn, upTo(all, version))
+	})
 }
 
 // ApplyClickHouseUpTo is ApplyPostgresUpTo for a ClickHouse database, which
@@ -262,6 +255,7 @@ func applyPending(ctx context.Context, exec sqlExecutor, dialect Dialect, migrat
 		if applied[migration.Version] {
 			continue
 		}
+		slog.InfoContext(ctx, "applying migration", "migration", migration.Path)
 		if err := apply(migration); err != nil {
 			return err
 		}

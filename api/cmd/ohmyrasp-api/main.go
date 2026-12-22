@@ -24,11 +24,14 @@ import (
 	vkstore "github.com/ohmyrasp/control-plane/internal/storage/valkey"
 )
 
+// connectTimeout is how long the API waits, when it starts, for each service
+// it uses to answer.
+const connectTimeout = 30 * time.Second
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancelStartup()
-	store, limiter, cleanup, err := buildStore(startupCtx, logger)
+	slog.SetDefault(logger)
+	store, limiter, cleanup, err := buildStore(context.Background(), connectTimeout, logger)
 	if err != nil {
 		logger.Error("store initialization failed", "error", err)
 		os.Exit(1)
@@ -122,7 +125,16 @@ func env(name string, fallback string) string {
 	return value
 }
 
-func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpapi.RateLimiter, func(), error) {
+// buildStore connects to the services, waiting at most timeout for each to
+// answer, and brings the installation to where the API can serve it. That
+// work, an upgrade above all, grows with what the installation holds, so it
+// has no time limit; its waits for a lock have their own.
+func buildStore(ctx context.Context, timeout time.Duration, logger *slog.Logger) (control.Store, httpapi.RateLimiter, func(), error) {
+	answers := func(ping func(context.Context) error) error {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return ping(ctx)
+	}
 	// The store creates the first administrator with this email, held to the
 	// invariant every account email holds.
 	adminEmail, err := control.NormalizeAccountEmail(env("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", "admin@ohmyrasp.local"))
@@ -144,7 +156,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		if err != nil {
 			return nil, nil, func() {}, err
 		}
-		if err := cache.Ping(ctx); err != nil {
+		if err := answers(cache.Ping); err != nil {
 			cache.Close()
 			return nil, nil, func() {}, err
 		}
@@ -166,7 +178,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 	db.SetMaxOpenConns(20)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(30 * time.Minute)
-	if err := db.PingContext(ctx); err != nil {
+	if err := answers(db.PingContext); err != nil {
 		_ = db.Close()
 		cleanup()
 		return nil, nil, func() {}, err
@@ -191,7 +203,7 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 			_ = chDB.Close()
 			closePostgres()
 		}
-		if err := chDB.PingContext(ctx); err != nil {
+		if err := answers(chDB.PingContext); err != nil {
 			cleanup()
 			return nil, nil, func() {}, err
 		}

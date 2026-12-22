@@ -212,7 +212,7 @@ OHMYRASP_CLICKHOUSE_DSN='clickhouse://ohmyrasp:ohmyrasp@localhost:19000?database
 go run ./cmd/ohmyrasp-migrate
 ```
 
-Flags: `-postgres-dsn`, `-clickhouse-dsn`, `-skip-clickhouse` (the installation has no ClickHouse), `-preflight` (print what an upgrade would apply and refuse, and write nothing), `-timeout` (default `30s`). PostgreSQL is always part of the run: it holds the lock that keeps the API's writes out of the upgrade. An upgrade that would change what an Agent enforces is refused before it writes; see the [upgrade runbook](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses).
+Flags: `-postgres-dsn`, `-clickhouse-dsn`, `-skip-clickhouse` (the installation has no ClickHouse), `-preflight` (print what an upgrade would apply and refuse, and write nothing), `-timeout` (how long to wait for each database to answer, default `30s`; the migrations themselves have no time limit). PostgreSQL is always part of the run: it holds the lock that keeps the API's writes out of the upgrade. An upgrade that would change what an Agent enforces is refused before it writes; see the [upgrade runbook](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses).
 
 Without `OHMYRASP_AUTO_MIGRATE=true` the API only checks the databases when it starts, and exits unless they are exactly at its schema.
 
