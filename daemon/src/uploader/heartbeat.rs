@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval, sleep};
 
-use crate::cloud::{AgentRuntimeState, CloudClient, UploadError, clamp_nonneg_i64};
+use crate::cloud::{AgentRuntimeReport, CloudClient, UploadError, clamp_nonneg_i64};
 use crate::config::CloudConfig;
 use crate::control::Controller;
 use crate::identity_store::{
@@ -222,8 +222,8 @@ impl ControlHeartbeatTask {
         }
     }
 
-    fn build_runtime_state(&self) -> AgentRuntimeState {
-        let mut state = AgentRuntimeState {
+    fn build_runtime_state(&self) -> AgentRuntimeReport {
+        let mut state = AgentRuntimeReport {
             daemon_version: Some(DAEMON_VERSION.to_string()),
             ..Default::default()
         };

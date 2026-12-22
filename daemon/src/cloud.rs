@@ -140,9 +140,9 @@ pub fn parse_retry_after(raw: &str) -> Option<Duration> {
 }
 
 /// Optional runtime diagnostics reported on `POST /api/v1/agents/{id}/heartbeat`
-/// (`AgentRuntimeState` in `api/api/openapi.yaml`). Explicitly omits `agent_args`.
+/// (`AgentRuntimeReport` in `api/api/openapi.yaml`). Explicitly omits `agent_args`.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
-pub struct AgentRuntimeState {
+pub struct AgentRuntimeReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -178,7 +178,7 @@ pub fn registration_body(cfg: &CloudConfig) -> Value {
 }
 
 /// The body of `POST /api/v1/agents/{agent_id}/heartbeat`.
-pub fn heartbeat_body(runtime_state: Option<&AgentRuntimeState>) -> Value {
+pub fn heartbeat_body(runtime_state: Option<&AgentRuntimeReport>) -> Value {
     let mut payload = serde_json::json!({ "status": "online" });
     if let Some(rs) = runtime_state
         && let Ok(val) = serde_json::to_value(rs)
@@ -372,7 +372,7 @@ impl CloudClient {
     pub async fn heartbeat(
         &self,
         agent_id: &str,
-        runtime_state: Option<&AgentRuntimeState>,
+        runtime_state: Option<&AgentRuntimeReport>,
     ) -> std::result::Result<Assignment, UploadError> {
         let payload = heartbeat_body(runtime_state);
         let resp = self
