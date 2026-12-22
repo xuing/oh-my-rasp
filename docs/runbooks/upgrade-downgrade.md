@@ -270,7 +270,7 @@ If migrations were applied:
 
 1. Scale `deploy/ohmyrasp-api` and `deploy/ohmyrasp-web` to zero.
 2. Restore the pre-upgrade PostgreSQL and ClickHouse backups using [backup-restore.md](./backup-restore.md).
-3. Flush or restore Valkey.
+3. Flush Valkey.
 4. Roll back the Helm release or reinstall the previous chart and image tags.
 5. Run the upgrade verification checks.
 
