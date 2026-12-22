@@ -43,13 +43,20 @@ public final class Redaction {
 
   /** The one name rule for a request's {@code parameters} and for the parameters inside its query. */
   public static boolean isRedactedParameterName(String name) {
-    String normalized = normalizeName(name);
-    return contains(CREDENTIAL_NAMES, normalized) || contains(EXECUTABLE_SOURCE_NAMES, normalized);
+    return isCredentialName(name) || contains(EXECUTABLE_SOURCE_NAMES, normalizeName(name));
   }
 
-  /** Whether {@code name} names a credential. */
+  /** Whether {@code name} names a credential, or whose credential it is: {@code password}, {@code db_password}. */
   public static boolean isCredentialName(String name) {
-    return contains(CREDENTIAL_NAMES, normalizeName(name));
+    if (contains(CREDENTIAL_NAMES, normalizeName(name))) {
+      return true;
+    }
+    for (int i = name == null ? -1 : name.indexOf('_'); i >= 0; i = name.indexOf('_', i + 1)) {
+      if (contains(CREDENTIAL_NAMES, normalizeName(name.substring(i + 1)))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

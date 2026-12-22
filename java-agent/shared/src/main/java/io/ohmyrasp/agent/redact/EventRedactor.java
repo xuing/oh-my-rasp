@@ -412,7 +412,8 @@ public final class EventRedactor {
   /**
    * Scrubs literal password values in SQL statements such as {@code IDENTIFIED BY '...'},
    * {@code IDENTIFIED WITH plugin BY '...'}, {@code PASSWORD '...'}, {@code PASSWORD = '...'},
-   * {@code PASSWORD('...')}, and {@code SECRET '...'}. Zero allocations on clean strings.
+   * {@code PASSWORD('...')}, and {@code SECRET '...'}, and in JSON such as {@code "password": "..."}. Zero
+   * allocations on clean strings.
    */
   public static String redactSqlCredentials(String text) {
     if (text == null || text.length() < 8) {
@@ -457,7 +458,12 @@ public final class EventRedactor {
           || (wordLen == 6 && text.regionMatches(true, wordStart, "passwd", 0, 6))
           || (wordLen == 6 && text.regionMatches(true, wordStart, "secret", 0, 6))) {
         int pos = skipSpaces(text, i);
-        if (pos < len && text.charAt(pos) == '=') {
+        if (i < len && wordStart > 0 && (text.charAt(i) == '"' || text.charAt(i) == '\'')
+            && text.charAt(i) == text.charAt(wordStart - 1)) {
+          // A quoted name is not SQL's keyword but JSON's member: "password": "secret"
+          pos = skipSpaces(text, i + 1);
+          pos = pos < len && text.charAt(pos) == ':' ? skipSpaces(text, pos + 1) : len;
+        } else if (pos < len && text.charAt(pos) == '=') {
           pos = skipSpaces(text, pos + 1);
         } else if (pos < len && text.charAt(pos) == '(') {
           pos = skipSpaces(text, pos + 1);

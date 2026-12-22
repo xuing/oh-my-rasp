@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.rules.request;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -20,11 +21,14 @@ final class SharedRequestEvaluatorTest {
 
   @Test
   void aCredentialsHeaderKeepsOnlyItsScheme() {
-    Map<String, String> headers = Map.of("authorization", "Bearer aaaaaa.bbbbbb.cccccc", "x-de-token", "aaaaaa.bbbbbb.cccccc",
-        "accept", "text/html");
-    HttpRequestInput request = new HttpRequestInput("GET", "/api", "", Map.<String, List<String>>of(), headers, "");
-    assertEquals(Map.of("authorization", "Bearer [redacted]", "x-de-token", "[redacted]", "accept", "text/html"),
-        SharedRequestEvaluator.reported("request_jwt_verification_failure", request).headers());
+    Map<String, String> headers = new LinkedHashMap<String, String>();
+    headers.put("authorization", "Bearer aaaaaa.bbbbbb.cccccc");
+    headers.put("x-de-token", "aaaaaa.bbbbbb.cccccc");
+    headers.put("accept", "text/html");
+    HttpRequestInput request = new HttpRequestInput("GET", "/api", "",
+        Collections.<String, List<String>>emptyMap(), headers, "");
+    assertEquals("{authorization=Bearer [redacted], x-de-token=[redacted], accept=text/html}",
+        SharedRequestEvaluator.reported("request_jwt_verification_failure", request).headers().toString());
   }
 
   private static HttpRequestInput reported(String family, String query) {

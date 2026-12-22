@@ -314,9 +314,15 @@ public final class SemanticContext {
       }
       StringBuilder value = new StringBuilder();
       StringTokenizer words = new StringTokenizer(nonNull(detail.getValue()), " \t\r\n", true);
+      String name = ""; // of what the next word is the value: {"password": "x"}
       while (words.hasMoreTokens()) {
         String word = words.nextToken();
-        value.append(Redaction.givesCredential(word) ? Redaction.MARKER : word);
+        if (word.trim().isEmpty()) {
+          value.append(word);
+          continue;
+        }
+        value.append(Redaction.givesCredential(name + word) ? Redaction.MARKER : word);
+        name = word.endsWith(":") ? word : "";
       }
       text.append(detail.getKey())
           .append('=')
