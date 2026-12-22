@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -423,8 +422,7 @@ func elapser(t *testing.T, db *sql.DB) func(d time.Duration) {
 		if _, err := db.ExecContext(context.Background(), `
 			UPDATE alert_deliveries
 			SET lease_until = lease_until - $1::bigint * interval '1 microsecond',
-				next_attempt_at = next_attempt_at - $1::bigint * interval '1 microsecond',
-				dispatching_at = dispatching_at - $1::bigint * interval '1 microsecond'
+				next_attempt_at = next_attempt_at - $1::bigint * interval '1 microsecond'
 		`, d.Microseconds()); err != nil {
 			t.Fatalf("let %s pass: %v", d, err)
 		}
@@ -499,16 +497,8 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	workerA := newTestWorker(t, store, Options{
-		WorkerID:            "worker-a",
-		LeaseTTL:            30 * time.Second,
-		AllowPrivateTargets: true,
-	})
-	workerB := newTestWorker(t, store, Options{
-		WorkerID:            "worker-b",
-		LeaseTTL:            30 * time.Second,
-		AllowPrivateTargets: true,
-	})
+	workerA := newTestWorker(t, store, Options{WorkerID: "worker-a", AllowPrivateTargets: true})
+	workerB := newTestWorker(t, store, Options{WorkerID: "worker-b", AllowPrivateTargets: true})
 
 	var wg sync.WaitGroup
 	var processedA, processedB int
@@ -591,16 +581,8 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		t.Fatalf("ingest event: %v", err)
 	}
 
-	workerA := newTestWorker(t, store, Options{
-		WorkerID:            "worker-a",
-		LeaseTTL:            10 * time.Second,
-		AllowPrivateTargets: true,
-	})
-	workerB := newTestWorker(t, store, Options{
-		WorkerID:            "worker-b",
-		LeaseTTL:            10 * time.Second,
-		AllowPrivateTargets: true,
-	})
+	workerA := newTestWorker(t, store, Options{WorkerID: "worker-a", AllowPrivateTargets: true})
+	workerB := newTestWorker(t, store, Options{WorkerID: "worker-b", AllowPrivateTargets: true})
 
 	var wg sync.WaitGroup
 	var processedA int
@@ -612,10 +594,10 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	}()
 
 	<-firstStarted
-	elapse(15 * time.Second)
+	elapse(time.Minute)
 	processedB, errB := workerB.ProcessOnce(ctx)
 	if errB != nil || processedB != 1 {
-		t.Fatalf("expected worker B to reclaim and process 1 delivery, got processed=%d err=%v", processedB, errB)
+		t.Fatalf("expected worker B to take the delivery over and process it, got processed=%d err=%v", processedB, errB)
 	}
 
 	close(unblockFirst)
@@ -632,8 +614,8 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
-	if delivery.Status != "delivered" || delivery.Attempts != 1 || delivery.LastError != "" {
-		t.Fatalf("expected worker B's delivered status preserved, got %#v", delivery)
+	if delivery.Status != "delivered" || delivery.Attempts != 2 || delivery.LastError != "" {
+		t.Fatalf("expected worker B's delivered status preserved, its takeover the second attempt, got %#v", delivery)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -642,33 +624,29 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 	}
 }
 
-// A worker begins a send and the store's answer reaches it late. The store
-// reserved the delivery from no earlier than the worker's call, so the worker
-// starts the request only if its whole timeout, and the margin to record the
-// outcome, still fit in that reservation: answered one margin late it sends,
-// a microsecond later it sends nothing, and after another worker reclaimed
-// and sent the delivery meanwhile it sends nothing either.
-func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.T) {
-	const requestTimeout, lease = time.Second, time.Minute
+// A worker's dispatch is answered late. The store's lease starts no earlier
+// than the worker's call, so the worker counts its hold from the call: it
+// starts the request only if its whole timeout, and a margin to record the
+// outcome, still fit. Answered in time it sends; answered a margin late it
+// sends nothing and the delivery is sent once its lease runs out; answered
+// after another worker took the delivery over, it sends nothing either. The
+// delivery is sent exactly once each time.
+func TestAlertDeliveryWorkerSendsNothingItsHoldCannotCover(t *testing.T) {
+	const requestTimeout, margin = time.Second, 200 * time.Millisecond
+	const lease = requestTimeout + 2*margin
 	for name, tc := range map[string]struct {
-		late      time.Duration
-		reclaimed bool
-		sends     bool
+		late     time.Duration
+		takeover bool
+		sends    bool
 	}{
-		"one margin late":                   {dispatchMargin, false, true},
-		"a microsecond more":                {dispatchMargin + time.Microsecond, false, false},
-		"after another worker reclaimed it": {lease + time.Second, true, false},
+		"answered in time":          {0, false, true},
+		"answered a margin late":    {margin + 100*time.Millisecond, false, false},
+		"answered after a takeover": {lease + 100*time.Millisecond, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var mu sync.Mutex
-			currentTime := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-			now := func() time.Time {
-				mu.Lock()
-				defer mu.Unlock()
-				return currentTime
-			}
 			store, db := postgrestest.OpenDB(t, nil)
 			elapse := elapser(t, db)
+			var mu sync.Mutex
 			var sent []string
 			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var payload map[string]any
@@ -687,85 +665,70 @@ func TestAlertDeliveryWorkerStartsNoRequestItsReservationCannotCover(t *testing.
 			if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env", AgentID: "agt", Severity: "high", Message: "m"}); err != nil {
 				t.Fatal(err)
 			}
-			options := func(id string) Options {
-				return Options{WorkerID: id, RequestTimeout: requestTimeout, LeaseTTL: lease, AllowPrivateTargets: true, Now: now}
+			worker := func(id string, store control.Store) *Worker {
+				w := newTestWorker(t, store, Options{WorkerID: id, RequestTimeout: requestTimeout, AllowPrivateTargets: true})
+				w.margin = margin
+				return w
 			}
 			late := &lateDispatch{Store: store, then: func() {
-				mu.Lock()
-				currentTime = currentTime.Add(tc.late)
-				mu.Unlock()
+				time.Sleep(tc.late)
 				elapse(tc.late)
-				if tc.reclaimed {
-					if n, err := newTestWorker(t, store, options("worker-b")).ProcessOnce(ctx); err != nil || n != 1 {
-						t.Errorf("worker-b reclaims and sends the delivery: %d %v", n, err)
+				if tc.takeover {
+					if n, err := worker("worker-b", store).ProcessOnce(ctx); err != nil || n != 1 {
+						t.Errorf("worker-b takes the delivery over and sends it: %d %v", n, err)
 					}
 				}
 			}}
 
-			processed, err := newTestWorker(t, late, options("worker-a")).ProcessOnce(ctx)
+			processed, err := worker("worker-a", late).ProcessOnce(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := requestTimeout + 2*dispatchMargin; late.sendWithin != want {
-				t.Errorf("the worker reserves one request and two margins, %s, got %s", want, late.sendWithin)
+			if late.lease != lease {
+				t.Errorf("the worker holds the delivery for one request and two margins, %s, got %s", lease, late.lease)
+			}
+			if (processed == 1) != tc.sends {
+				t.Fatalf("worker-a sends: %v, processed %d", tc.sends, processed)
+			}
+			if !tc.sends && !tc.takeover {
+				elapse(time.Minute)
+				if n, err := worker("worker-b", store).ProcessOnce(ctx); err != nil || n != 1 {
+					t.Fatalf("once the lease runs out the delivery is sent: %d %v", n, err)
+				}
 			}
 			deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
 			if err != nil {
 				t.Fatal(err)
 			}
 			delivery := alertDeliveryForRule(t, deliveries, rule.ID)
-			wantSent := []string{}
-			if tc.sends || tc.reclaimed {
-				wantSent = []string{delivery.ID}
+			wantAttempts := 1
+			if !tc.sends {
+				wantAttempts = 2
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if fmt.Sprint(sent) != fmt.Sprint(wantSent) || (processed == 1) != tc.sends {
-				t.Fatalf("worker-a sends: %v; the webhook received %v, want %v; worker-a processed %d", tc.sends, sent, wantSent, processed)
-			}
-			if tc.reclaimed && (delivery.Status != "delivered" || delivery.Attempts != 1) {
-				t.Fatalf("worker-b's send is the one recorded: %#v", delivery)
+			if !slices.Equal(sent, []string{delivery.ID}) || delivery.Status != "delivered" || delivery.Attempts != wantAttempts {
+				t.Fatalf("the delivery is sent once and recorded after %d attempts: sent %v, %#v", wantAttempts, sent, delivery)
 			}
 		})
 	}
 }
 
-// lateDispatch is a store whose successful dispatch answers the worker only
-// once then has run, and which records the reservation the worker asked for.
+// lateDispatch is a store whose dispatch that found a delivery answers the
+// worker only once then has run, and which records the lease asked for.
 type lateDispatch struct {
 	control.Store
-	then       func()
-	sendWithin time.Duration
+	then  func()
+	lease time.Duration
 }
 
-func (s *lateDispatch) BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string, sendWithin time.Duration) error {
-	s.sendWithin = sendWithin
-	err := s.Store.BeginAlertDispatch(ctx, workerID, deliveryID, sendWithin)
-	if err == nil {
+func (s *lateDispatch) DispatchAlertDelivery(ctx context.Context, dispatch control.AlertDispatch) (control.AlertDelivery, bool, error) {
+	s.lease = dispatch.Lease
+	delivery, found, err := s.Store.DispatchAlertDelivery(ctx, dispatch)
+	if found {
 		s.then()
 	}
-	return err
-}
-
-func TestAlertDeliveryWorkerCapsBatchSizeBelowLeaseTTL(t *testing.T) {
-	defaultWorker := newTestWorker(t, nil, Options{})
-	if defaultWorker.opts.BatchSize != defaultOptions.BatchSize {
-		t.Fatalf("expected default BatchSize=%d, got %d", defaultOptions.BatchSize, defaultWorker.opts.BatchSize)
-	}
-	if time.Duration(defaultWorker.opts.BatchSize)*defaultWorker.opts.RequestTimeout >= defaultWorker.opts.LeaseTTL {
-		t.Fatalf("default BatchSize*RequestTimeout (%v) must stay < LeaseTTL (%v)",
-			time.Duration(defaultWorker.opts.BatchSize)*defaultWorker.opts.RequestTimeout, defaultWorker.opts.LeaseTTL)
-	}
-
-	cappedWorker := newTestWorker(t, nil, Options{
-		BatchSize:      50,
-		RequestTimeout: 5 * time.Second,
-		LeaseTTL:       60 * time.Second,
-	})
-	if time.Duration(cappedWorker.opts.BatchSize)*cappedWorker.opts.RequestTimeout >= cappedWorker.opts.LeaseTTL {
-		t.Fatalf("expected oversized BatchSize capped so BatchSize*RequestTimeout < LeaseTTL, got batch=%d timeout=%v lease=%v",
-			cappedWorker.opts.BatchSize, cappedWorker.opts.RequestTimeout, cappedWorker.opts.LeaseTTL)
-	}
+	return delivery, found, err
 }
 
 func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) {

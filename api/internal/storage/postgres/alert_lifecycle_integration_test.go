@@ -2,9 +2,9 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -18,11 +18,12 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// alertDispatchRefusesWhatCancellationTook checks that a worker which claimed
-// several deliveries may send one only while it is still queued: a delivery
-// cancelled after the claim refuses the send and every completion, a delivery
-// being sent is left to finish, and a send cannot begin twice.
-func alertDispatchRefusesWhatCancellationTook(t *testing.T, h alertHarness) {
+// alertCancellationTakesOnlyWhatNoDispatchHolds checks the one cancellation
+// boundary: a delivery no dispatch holds is cancelled by its rule's delete or
+// disable and never dispatched, and one a dispatch holds is in flight, left
+// to finish and record its outcome. Only the dispatch's own token completes
+// it, and only once.
+func alertCancellationTakesOnlyWhatNoDispatchHolds(t *testing.T, h alertHarness) {
 	t.Helper()
 	ctx := t.Context()
 	store := h.Store
@@ -31,135 +32,71 @@ func alertDispatchRefusesWhatCancellationTook(t *testing.T, h alertHarness) {
 	second := f.rule(f.app.ID, "Second", "hook == second")
 	f.fireHook("first", "high")
 	f.fireHook("second", "high")
-	claimed := claimAs(t, store, "worker-a", 30*time.Second)
 	firstID, secondID := f.delivery(first.ID).ID, f.delivery(second.ID).ID
-	if len(claimed) != 2 {
-		t.Fatalf("the worker claims both deliveries, got %d", len(claimed))
+	dispatched, found, err := store.DispatchAlertDelivery(ctx, control.AlertDispatch{Token: "worker-a", Lease: time.Minute, MaxAttempts: 5})
+	if err != nil || !found || dispatched.ID != firstID || dispatched.ClaimedBy != "worker-a" || dispatched.Attempts != 1 {
+		t.Fatalf("the oldest delivery is dispatched, its attempt counted: %+v %v %v", dispatched, found, err)
 	}
 
-	begin(t, store, "worker-a", firstID)
-	if err := store.BeginAlertDispatch(ctx, "worker-a", firstID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("a send cannot begin twice, got %v", err)
-	}
 	if err := store.DeleteAlertRule(h.Admin.In(ctx), second.ID); err != nil {
-		t.Fatalf("delete the second rule while the first is being sent: %v", err)
+		t.Fatalf("delete the second rule while the first is in flight: %v", err)
 	}
-	if err := store.BeginAlertDispatch(ctx, "worker-a", secondID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("a cancelled delivery must not be sent, got %v", err)
+	f.disable(first.ID)
+	if again := dispatchAs(t, store, "worker-b", time.Minute); len(again) != 0 {
+		t.Fatalf("neither the one in flight nor the cancelled one is dispatched again: %s", brief(again))
+	}
+	if got := f.delivery(first.ID); got.Status != "queued" {
+		t.Fatalf("a delivery in flight survives its rule's disable, got %s", got.Status)
 	}
 	for _, status := range []string{"delivered", "queued"} {
 		if _, err := store.CompleteAlertDelivery(ctx, "worker-a", secondID, status, "", 0); !errors.Is(err, control.ErrLeaseLost) {
-			t.Fatalf("completing a cancelled delivery as %s must lose the lease, got %v", status, err)
+			t.Fatalf("completing a cancelled delivery as %s is refused, got %v", status, err)
 		}
 	}
-	if err := store.BeginAlertDispatch(ctx, "worker-b", firstID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("another worker cannot begin a send it did not claim, got %v", err)
-	}
-	if err := store.BeginAlertDispatch(ctx, "worker-a", "adl_missing", time.Minute); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("a missing delivery must not be sent, got %v", err)
-	}
-
-	f.disable(first.ID)
-	if got := f.delivery(first.ID); got.Status != "queued" {
-		t.Fatalf("a delivery being sent must survive the cancellation, got %s", got.Status)
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-b", firstID, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("another token cannot complete the dispatch, got %v", err)
 	}
 	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", firstID, "delivered", "", 0); err != nil {
 		t.Fatalf("the send completes and records its outcome: %v", err)
 	}
-	if got, cancelled := f.delivery(first.ID), f.delivery(second.ID); got.Status != "delivered" || cancelled.Status != "cancelled" {
-		t.Fatalf("expected delivered and cancelled, got %s", brief([]control.AlertDelivery{got, cancelled}))
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", firstID, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("a dispatch completes once, got %v", err)
+	}
+	if got, cancelled := f.delivery(first.ID), f.delivery(second.ID); got.Status != "delivered" || cancelled.Status != "cancelled" || cancelled.Attempts != 0 {
+		t.Fatalf("expected delivered, and cancelled with no attempt, got %s", brief([]control.AlertDelivery{got, cancelled}))
 	}
 }
 
-// alertClaimHoldsUntilItsLeaseRunsOut checks that a claim belongs to its
-// worker until the lease runs out on the store's clock, and then to the
-// worker that claims it next: the first worker can no longer send, and a
-// send that outlives its own lease cannot record an outcome.
-func alertClaimHoldsUntilItsLeaseRunsOut(t *testing.T, h alertHarness) {
+// alertDispatchHoldsUntilItsLeaseRunsOut checks that a dispatch holds its
+// delivery until its lease runs out on the store's clock, and then another
+// dispatch may take it over, counting another attempt: the first dispatch
+// can no longer record an outcome. A dispatch whose lease ran out that no one
+// took over still records its outcome, since its send was the only one.
+func alertDispatchHoldsUntilItsLeaseRunsOut(t *testing.T, h alertHarness) {
 	t.Helper()
 	ctx := t.Context()
 	store := h.Store
 	f := newAlertFixture(t, h)
-	rule := f.rule(f.app.ID, "Reclaimed", "true")
+	rule := f.rule(f.app.ID, "Taken over", "true")
 	f.fire("high")
 	id := f.delivery(rule.ID).ID
-	first := claimAs(t, store, "worker-a", time.Minute)
-	if got, ok := first[id]; !ok || got.ClaimedBy != "worker-a" || got.LeaseUntil == nil {
-		t.Fatalf("worker-a holds the claim: %#v", first)
+	if first := dispatchAs(t, store, "worker-a", time.Minute); len(first) != 1 || first[0].LeaseUntil == nil {
+		t.Fatalf("worker-a dispatches the delivery under a lease: %+v", first)
 	}
-	h.Elapse(t, 50*time.Second)
-	if got := claimAs(t, store, "worker-b", time.Minute); len(got) != 0 {
-		t.Fatalf("a live claim is not taken over: %#v", got)
+	h.Elapse(t, time.Minute-time.Second)
+	if got := dispatchAs(t, store, "worker-b", time.Minute); len(got) != 0 {
+		t.Fatalf("a second before the lease runs out, the dispatch is not taken over: %s", brief(got))
 	}
-	h.Elapse(t, 20*time.Second)
-	if err := store.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("an expired lease must not begin a send, got %v", err)
+	h.Elapse(t, 2*time.Second)
+	if got := dispatchAs(t, store, "worker-b", time.Minute); len(got) != 1 || got[0].ID != id || got[0].ClaimedBy != "worker-b" || got[0].Attempts != 2 {
+		t.Fatalf("a second after, worker-b takes it over with a second attempt: %+v", got)
 	}
-	if got := claimAs(t, store, "worker-b", time.Minute); got[id].ClaimedBy != "worker-b" {
-		t.Fatalf("the delivery is reclaimed by worker-b: %#v", got)
+	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("the first dispatch can no longer record an outcome, got %v", err)
 	}
-	if err := store.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("the first worker's claim is gone, got %v", err)
-	}
-	begin(t, store, "worker-b", id)
 	h.Elapse(t, 2*time.Minute)
-	if _, err := store.CompleteAlertDelivery(ctx, "worker-b", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("a send that outlived its lease cannot complete, even before anyone reclaimed it, got %v", err)
-	}
-}
-
-// alertDispatchExtendsTheLeaseOverTheSend checks that a send's lease lasts
-// exactly as long as the worker asked for when the send began, however little
-// of the claim was left: a second before that it still holds, and a second
-// after it the send's outcome is refused and the delivery is claimed again.
-// Asking for less than the claim has left never shortens the claim.
-func alertDispatchExtendsTheLeaseOverTheSend(t *testing.T, h alertHarness) {
-	t.Helper()
-	ctx := t.Context()
-	store := h.Store
-	f := newAlertFixture(t, h)
-	const sendWithin = 2 * time.Minute
-	begun := func(hook string) string {
-		t.Helper()
-		rule := f.rule(f.app.ID, hook, "hook == "+hook)
-		f.fireHook(hook, "high")
-		id := f.delivery(rule.ID).ID
-		claimAs(t, store, "worker-a", 10*time.Second)
-		h.Elapse(t, 5*time.Second)
-		if err := store.BeginAlertDispatch(ctx, "worker-a", id, sendWithin); err != nil {
-			t.Fatalf("begin: %v", err)
-		}
-		return id
-	}
-
-	before := begun("before")
-	h.Elapse(t, sendWithin-time.Second)
-	if got := claimAs(t, store, "worker-b", time.Minute); len(got) != 0 {
-		t.Fatalf("a second before the extended lease runs out, the send is not reclaimed: %s", brief(slices.Collect(maps.Values(got))))
-	}
-	if got, err := store.CompleteAlertDelivery(ctx, "worker-a", before, "delivered", "", 0); err != nil || got.Status != "delivered" {
-		t.Fatalf("a second before the extended lease runs out, the send records its outcome: %#v %v", got, err)
-	}
-
-	after := begun("after")
-	h.Elapse(t, sendWithin+time.Second)
-	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", after, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("a second after the extended lease ran out, the send's outcome is refused: %v", err)
-	}
-	if got := claimAs(t, store, "worker-b", time.Minute); len(got) != 1 || got[after].ID != after {
-		t.Fatalf("a second after the extended lease ran out, the delivery is claimed again: %s", brief(slices.Collect(maps.Values(got))))
-	}
-
-	rule := f.rule(f.app.ID, "Long claim", "hook == long")
-	f.fireHook("long", "high")
-	long := f.delivery(rule.ID).ID
-	claimAs(t, store, "worker-a", 2*time.Minute)
-	if err := store.BeginAlertDispatch(ctx, "worker-a", long, time.Second); err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	h.Elapse(t, 2*time.Minute-time.Second)
-	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", long, "delivered", "", 0); err != nil {
-		t.Fatalf("a short send window leaves the longer claim in place to its end: %v", err)
+	if got, err := store.CompleteAlertDelivery(ctx, "worker-b", id, "delivered", "", 0); err != nil || got.Status != "delivered" || got.Attempts != 2 {
+		t.Fatalf("a send that outlived its lease, which no one took over, records its outcome: %+v %v", got, err)
 	}
 }
 
@@ -172,19 +109,18 @@ func alertRetryWaitsOnTheStoreClock(t *testing.T, h alertHarness) {
 	rule := f.rule(f.app.ID, "Retried", "true")
 	f.fire("high")
 	id := f.delivery(rule.ID).ID
-	claimAs(t, store, "worker-a", time.Minute)
-	begin(t, store, "worker-a", id)
+	dispatchAs(t, store, "worker-a", time.Minute)
 	got, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "queued", "the target answered HTTP 503", 5*time.Minute)
 	if err != nil || got.Status != "queued" || got.Attempts != 1 || got.NextAttemptAt == nil {
 		t.Fatalf("the failure queues a retry: %#v %v", got, err)
 	}
 	h.Elapse(t, 4*time.Minute)
-	if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
-		t.Fatalf("a retry is not due before its delay: %#v", claimed)
+	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
+		t.Fatalf("a retry is not due before its delay: %s", brief(dispatched))
 	}
 	h.Elapse(t, 2*time.Minute)
-	if claimed := claimAs(t, store, "worker-b", time.Minute); claimed[id].Attempts != 1 {
-		t.Fatalf("the retry is due once its delay passed: %#v", claimed)
+	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 1 || dispatched[0].ID != id || dispatched[0].Attempts != 2 {
+		t.Fatalf("the retry is due once its delay passed, as the second attempt: %+v", dispatched)
 	}
 }
 
@@ -204,8 +140,7 @@ func alertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h alertH
 				rule := f.rule(f.app.ID, "Flaky", "true")
 				f.fire("high")
 				id := f.delivery(rule.ID).ID
-				claimAs(t, store, "worker-a", time.Minute)
-				begin(t, store, "worker-a", id)
+				dispatchAs(t, store, "worker-a", time.Minute)
 				f.disable(rule.ID)
 				if enabledFirst {
 					f.enable(rule.ID)
@@ -218,8 +153,8 @@ func alertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h alertH
 					f.enable(rule.ID)
 				}
 				h.Elapse(t, time.Hour)
-				if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
-					t.Fatalf("nothing queued before the disable is sent after enabling: %s", brief(slices.Collect(maps.Values(claimed))))
+				if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
+					t.Fatalf("nothing queued before the disable is sent after enabling: %s", brief(dispatched))
 				}
 				if got := f.delivery(rule.ID); got.Status != "cancelled" || got.Attempts != 1 || got.LastError != reason {
 					t.Fatalf("the delivery stays cancelled with its attempt and error: %#v", got)
@@ -229,11 +164,10 @@ func alertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h alertH
 	}
 }
 
-// alertClaimHandsOutTheOldestFirst checks that a claim returns its deliveries
-// in the order they were created, which the worker sends them in. Eight
-// deliveries with random IDs leave one chance in 40320 that another order
-// passes.
-func alertClaimHandsOutTheOldestFirst(t *testing.T, h alertHarness) {
+// alertDispatchHandsOutTheOldestFirst checks that dispatches take deliveries
+// in the order they were created. Eight deliveries with random IDs leave one
+// chance in 40320 that another order passes.
+func alertDispatchHandsOutTheOldestFirst(t *testing.T, h alertHarness) {
 	t.Helper()
 	f := newAlertFixture(t, h)
 	rule := f.rule(f.app.ID, "Ordered", "true")
@@ -245,16 +179,12 @@ func alertClaimHandsOutTheOldestFirst(t *testing.T, h alertHarness) {
 	for _, delivery := range f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID}) {
 		want = append([]string{delivery.ID}, want...)
 	}
-	claimed, err := h.Store.ClaimAlertDeliveries(t.Context(), "worker-a", deliveries, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var got []string
-	for _, delivery := range claimed {
+	for _, delivery := range dispatchAs(t, h.Store, "worker-a", time.Minute) {
 		got = append(got, delivery.ID)
 	}
 	if len(want) != deliveries || !slices.Equal(got, want) {
-		t.Fatalf("the claim hands out the oldest first:\n got %v\nwant %v", got, want)
+		t.Fatalf("dispatches take the oldest first:\n got %v\nwant %v", got, want)
 	}
 }
 
@@ -270,8 +200,7 @@ func alertCompletionRecordsTheWorkersErrorAsSanitized(t *testing.T, h alertHarne
 	id := f.delivery(rule.ID).ID
 	for i, outcome := range []string{"queued", "failed"} {
 		reason := fmt.Sprintf("the https target hooks.example.test answered HTTP 50%d", i)
-		claimAs(t, store, "worker-a", time.Minute)
-		begin(t, store, "worker-a", id)
+		dispatchAs(t, store, "worker-a", time.Minute)
 		completed, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, outcome, reason, 0)
 		if err != nil || completed.LastError != reason || !completed.LastErrorSanitized {
 			t.Fatalf("%s: the completion returns its error as sanitized: %#v %v", outcome, completed, err)
@@ -335,6 +264,7 @@ func alertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h alertHarness) 
 // alertSendLostDuringADisableIsNotRepeatedAfterReenabling checks a worker that
 // dies while sending, as its rule is disabled: once the lease runs out and the
 // rule is enabled again, the delivery is cancelled, not sent a second time.
+// The lost send keeps its attempt, since it may have reached the target.
 func alertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, h alertHarness) {
 	t.Helper()
 	store := h.Store
@@ -342,64 +272,120 @@ func alertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, h ale
 	rule := f.rule(f.app.ID, "Interrupted", "true")
 	f.fire("high")
 	id := f.delivery(rule.ID).ID
-	claimAs(t, store, "worker-a", time.Minute)
-	begin(t, store, "worker-a", id)
+	dispatchAs(t, store, "worker-a", time.Minute)
 	f.disable(rule.ID)
 	h.Elapse(t, time.Hour)
 	f.enable(rule.ID)
-	if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
-		t.Fatalf("a delivery queued before the disable is not sent again: %s", brief(slices.Collect(maps.Values(claimed))))
+	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
+		t.Fatalf("a delivery queued before the disable is not sent again: %s", brief(dispatched))
 	}
-	if got := f.delivery(rule.ID); got.Status != "cancelled" || got.Attempts != 0 {
-		t.Fatalf("the claim cancels it instead: %#v", got)
+	if got := f.delivery(rule.ID); got.Status != "cancelled" || got.Attempts != 1 {
+		t.Fatalf("the dispatch cancels it instead, keeping the lost attempt: %#v", got)
 	}
 	if _, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("the dead worker's late completion loses its lease, got %v", err)
+		t.Fatalf("the dead worker's late completion is refused, got %v", err)
 	}
 }
 
-// alertDeliveriesAreCopiedOutOfTheStore checks that a caller changing the
-// times of a delivery the store returned changes nothing the store holds: a
-// claim's lease and a retry's delay stand whatever the caller does to its copy.
-func alertDeliveriesAreCopiedOutOfTheStore(t *testing.T, h alertHarness) {
+// alertWorkerDyingAfterTheTargetAnsweredSendsAgain runs a worker that dies
+// after its target answered and before the outcome was recorded. Once the
+// lease runs out the next worker sends the delivery again, under the same
+// delivery id, so a target can tell the two apart; when that send would be
+// past the attempt limit the delivery fails instead, and the target is not
+// called again.
+func alertWorkerDyingAfterTheTargetAnsweredSendsAgain(t *testing.T, h alertHarness) {
 	t.Helper()
-	store := h.Store
+	for name, maxAttempts := range map[string]int{"attempts left": 2, "attempts spent": 1} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newAlertFixture(t, h)
+			var mu sync.Mutex
+			var received []string
+			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&payload)
+				mu.Lock()
+				received = append(received, fmt.Sprint(payload["id"]))
+				mu.Unlock()
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			defer webhook.Close()
+			rule, err := h.Store.CreateAlertRule(h.Admin.In(ctx), control.AlertRule{
+				ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.fire("high")
+			id := f.delivery(rule.ID).ID
+			options := alerting.Options{AllowPrivateTargets: true, MaxAttempts: maxAttempts}
+
+			dying := newAlertWorker(t, diesBeforeRecording{h.Store}, options)
+			if _, err := dying.ProcessOnce(ctx); !errors.Is(err, errWorkerDied) {
+				t.Fatalf("the worker dies before recording, got %v", err)
+			}
+			h.Elapse(t, time.Hour)
+			processed, err := newAlertWorker(t, h.Store, options).ProcessOnce(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := f.delivery(rule.ID)
+			mu.Lock()
+			defer mu.Unlock()
+			if maxAttempts == 2 {
+				if processed != 1 || !slices.Equal(received, []string{id, id}) || got.Status != "delivered" || got.Attempts != 2 {
+					t.Fatalf("the delivery is sent again under its id and recorded: processed %d, received %v, %+v", processed, received, got)
+				}
+				return
+			}
+			if processed != 0 || !slices.Equal(received, []string{id}) || got.Status != "failed" || got.Attempts != 1 || got.LastError != "the outcome of the last attempt was never recorded" {
+				t.Fatalf("the delivery fails without another send: processed %d, received %v, %+v", processed, received, got)
+			}
+		})
+	}
+}
+
+// errWorkerDied is how diesBeforeRecording ends a send.
+var errWorkerDied = errors.New("the worker died")
+
+// diesBeforeRecording is a store a worker dies against after its request
+// ended: no outcome is ever recorded.
+type diesBeforeRecording struct{ control.Store }
+
+func (diesBeforeRecording) CompleteAlertDelivery(context.Context, string, string, string, string, time.Duration) (control.AlertDelivery, error) {
+	return control.AlertDelivery{}, errWorkerDied
+}
+
+// alertDeliveryErasedInFlightRecordsNoOutcome checks a delivery that
+// maintenance cleanup erases while it is in flight: the send's outcome is
+// refused, as for a dispatch taken over, and nothing is left to send again.
+func alertDeliveryErasedInFlightRecordsNoOutcome(t *testing.T, h alertHarness) {
+	t.Helper()
+	store, admin := h.Store, h.Admin
 	f := newAlertFixture(t, h)
-	rule := f.rule(f.app.ID, "Copied", "true")
+	rule := f.rule(f.app.ID, "Erased", "true")
 	f.fire("high")
 	id := f.delivery(rule.ID).ID
-	backdate := func(deliveries ...control.AlertDelivery) {
-		past := time.Now().Add(-24 * time.Hour)
-		for _, delivery := range deliveries {
-			for _, at := range []*time.Time{delivery.LeaseUntil, delivery.NextAttemptAt, delivery.DispatchingAt, delivery.DeliveredAt} {
-				if at != nil {
-					*at = past
-				}
-			}
-		}
+	dispatchAs(t, store, "worker-a", time.Minute)
+	if _, err := store.MaintenanceCleanup(admin.In(t.Context()), control.MaintenanceCleanupRequest{
+		ApplicationID: f.app.ID, Before: time.Now().Add(time.Hour), Confirmation: "CLEAR_OPERATIONAL_DATA", IncludeAlertDeliveries: true,
+	}); err != nil {
+		t.Fatal(err)
 	}
-
-	backdate(slices.Collect(maps.Values(claimAs(t, store, "worker-a", time.Hour)))...)
-	backdate(f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID})...)
-	if got := claimAs(t, store, "worker-b", time.Hour); len(got) != 0 {
-		t.Fatalf("a claim's lease stands whatever its caller does to the copy it got: %s", brief(slices.Collect(maps.Values(got))))
+	if _, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
+		t.Fatalf("the erased delivery's outcome is refused, got %v", err)
 	}
-	begin(t, store, "worker-a", id)
-	retried, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "queued", "the https target hooks.example.test answered HTTP 503", time.Hour)
-	if err != nil || retried.NextAttemptAt == nil {
-		t.Fatalf("the failure queues a retry: %#v %v", retried, err)
-	}
-	backdate(retried)
-	backdate(f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID})...)
-	if got := claimAs(t, store, "worker-b", time.Hour); len(got) != 0 {
-		t.Fatalf("a retry's delay stands whatever its caller does to the copy it got: %s", brief(slices.Collect(maps.Values(got))))
+	h.Elapse(t, time.Hour)
+	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
+		t.Fatalf("nothing erased is sent again: %s", brief(dispatched))
 	}
 }
 
 // alertCancelledDeliveryIsNeverSent runs the delivery worker against a webhook
-// that stalls: it claims both deliveries in one claim, oldest first, and while
-// it is blocked on the first target the rule of the second is deleted, so the
-// second target receives nothing.
+// that stalls: while it is blocked on the first delivery the rule of the
+// second is deleted, so the second, which no dispatch held, is cancelled and
+// its target receives nothing. The worker dispatched the first alone, under a
+// token of its own and a lease of one request and two margins.
 func alertCancelledDeliveryIsNeverSent(t *testing.T, h alertHarness) {
 	t.Helper()
 	ctx := t.Context()
@@ -427,10 +413,10 @@ func alertCancelledDeliveryIsNeverSent(t *testing.T, h alertHarness) {
 	}
 	f.fireHook("first", "high")
 	f.fireHook("second", "high")
-	want := []string{f.delivery(rules["first"].ID).ID, f.delivery(rules["second"].ID).ID}
+	firstID := f.delivery(rules["first"].ID).ID
 
-	recorder := &claimRecorder{Store: h.Store}
-	worker := newAlertWorker(t, recorder, alerting.Options{AllowPrivateTargets: true})
+	recorder := &dispatchRecorder{Store: h.Store}
+	worker := newAlertWorker(t, recorder, alerting.Options{AllowPrivateTargets: true, RequestTimeout: 2 * time.Second})
 	type outcome struct {
 		processed int
 		err       error
@@ -454,22 +440,20 @@ func alertCancelledDeliveryIsNeverSent(t *testing.T, h alertHarness) {
 		t.Fatalf("delete: %v", deleted)
 	}
 	if result.err != nil || result.processed != 1 {
-		t.Fatalf("the worker completes the one delivery it sent: %+v; claims %v, want [%v]; second target hits %d", result, recorder.claims, want, secondHits.Load())
-	}
-	if len(recorder.claims) != 1 || !slices.Equal(recorder.claims[0].ids(), want) {
-		t.Fatalf("one claim holds both deliveries, oldest first: got %v, want [%v]", recorder.claims, want)
-	}
-	// A lease runs from the claim, after the delivery was created, so one
-	// that lasts more than half its length past the creation is live.
-	claim := recorder.claims[0]
-	for _, delivery := range claim.claimed {
-		if delivery.ClaimedBy != claim.token || delivery.LeaseUntil == nil || !delivery.LeaseUntil.After(delivery.CreatedAt.Add(claim.leaseTTL/2)) {
-			t.Fatalf("each delivery is claimed under the worker's token %q, leased for %s: %s claimed by %q until %v, created %v",
-				claim.token, claim.leaseTTL, delivery.ID, delivery.ClaimedBy, delivery.LeaseUntil, delivery.CreatedAt)
-		}
+		t.Fatalf("the worker completes the one delivery it sent: %+v; second target hits %d", result, secondHits.Load())
 	}
 	if hits := secondHits.Load(); hits != 0 {
 		t.Fatalf("a cancelled delivery's target received %d requests", hits)
+	}
+	if len(recorder.dispatches) != 1 {
+		t.Fatalf("the worker dispatched only the first delivery: %+v", recorder.dispatches)
+	}
+	// A lease runs from the dispatch, after the delivery was created, so one
+	// that lasts more than half its length past the creation is live.
+	dispatch, delivery := recorder.dispatches[0].dispatch, recorder.dispatches[0].delivery
+	if delivery.ID != firstID || dispatch.Lease != 2*time.Second+10*time.Second || delivery.ClaimedBy != dispatch.Token ||
+		delivery.LeaseUntil == nil || !delivery.LeaseUntil.After(delivery.CreatedAt.Add(dispatch.Lease/2)) {
+		t.Fatalf("the first delivery is dispatched under the worker's token for one request and two margins: %+v %+v", dispatch, delivery)
 	}
 	if got := f.delivery(rules["first"].ID); got.Status != "delivered" {
 		t.Fatalf("the first delivery was sent: %s", brief([]control.AlertDelivery{got}))
@@ -488,41 +472,33 @@ func newAlertWorker(t *testing.T, store control.Store, opts alerting.Options) *a
 	return worker
 }
 
-// claimRecorder is a store that records the deliveries of every claim, in
-// the order the claim returned them.
-type claimRecorder struct {
+// dispatchRecorder is a store that records every dispatch that found a
+// delivery: what the worker asked for, and what it got.
+type dispatchRecorder struct {
 	control.Store
-	claims []recordedClaim
+	dispatches []recordedDispatch
 }
 
-// recordedClaim is one claim: the token and lease the worker asked for, and
-// what it got.
-type recordedClaim struct {
-	token    string
-	leaseTTL time.Duration
-	claimed  []control.AlertDelivery
+type recordedDispatch struct {
+	dispatch control.AlertDispatch
+	delivery control.AlertDelivery
 }
 
-func (c recordedClaim) ids() []string {
-	ids := make([]string, len(c.claimed))
-	for i, delivery := range c.claimed {
-		ids[i] = delivery.ID
+func (r *dispatchRecorder) DispatchAlertDelivery(ctx context.Context, dispatch control.AlertDispatch) (control.AlertDelivery, bool, error) {
+	delivery, found, err := r.Store.DispatchAlertDelivery(ctx, dispatch)
+	if found {
+		r.dispatches = append(r.dispatches, recordedDispatch{dispatch, delivery})
 	}
-	return ids
+	return delivery, found, err
 }
 
-func (r *claimRecorder) ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]control.AlertDelivery, error) {
-	claimed, err := r.Store.ClaimAlertDeliveries(ctx, workerID, limit, leaseTTL)
-	r.claims = append(r.claims, recordedClaim{token: workerID, leaseTTL: leaseTTL, claimed: claimed})
-	return claimed, err
-}
-
-// Beginning a send checks that the delivery may still be sent rather than
-// trusting that whatever made it unsendable also cancelled it: each case
-// changes the database directly, so the refusal cannot depend on the writers
-// that normally cancel. A rule whose application is gone is
+// A dispatch checks that a due delivery may still be sent rather than trusting
+// that whatever made it unsendable also cancelled it: each case changes the
+// database directly, so the refusal cannot depend on the writers that
+// normally cancel. The dispatch cancels the delivery instead of sending it. A
+// rule whose application is gone is
 // TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent.
-func TestPostgresDispatchRefusesAnUnsendableClaimLeftQueued(t *testing.T) {
+func TestPostgresDispatchCancelsAnUnsendableDeliveryLeftQueued(t *testing.T) {
 	for name, unsendable := range map[string]func(rule control.AlertRule, f postgresAlertFixture) (string, string){
 		"the rule's activation ended": func(rule control.AlertRule, _ postgresAlertFixture) (string, string) {
 			return `UPDATE alert_rules SET activation = activation + 1 WHERE id = $1`, rule.ID
@@ -542,16 +518,15 @@ func TestPostgresDispatchRefusesAnUnsendableClaimLeftQueued(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.ingest()
-			claimed := claimOne(t, store, "worker-a")
 			statement, id := unsendable(rule, f)
 			if _, err := store.db.ExecContext(ctx, statement, id); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.BeginAlertDispatch(ctx, "worker-a", claimed, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
-				t.Fatalf("the send must be refused, got %v", err)
+			if dispatched := dispatchAs(t, store, "worker-a", time.Minute); len(dispatched) != 0 {
+				t.Fatalf("the delivery must not be dispatched: %s", brief(dispatched))
 			}
-			if got := queryLines(t, store.db, `SELECT status, claimed_by IS NULL FROM alert_deliveries WHERE id = $1`, claimed); !slices.Equal(got, []string{"cancelled true"}) {
-				t.Fatalf("the refused delivery is cancelled and unclaimed: %q", got)
+			if got := queryLines(t, store.db, `SELECT status, claimed_by IS NULL, attempts FROM alert_deliveries WHERE alert_rule_id = $1`, rule.ID); !slices.Equal(got, []string{"cancelled true 0"}) {
+				t.Fatalf("the delivery is cancelled, unclaimed and unattempted: %q", got)
 			}
 		})
 	}

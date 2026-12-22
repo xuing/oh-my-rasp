@@ -425,9 +425,6 @@ type AlertDelivery struct {
 	ClaimedBy     string     `json:"-"`
 	LeaseUntil    *time.Time `json:"-"`
 	NextAttemptAt *time.Time `json:"-"`
-	// DispatchingAt is when the claiming worker began the send; a delivery in
-	// flight under a live lease can no longer be cancelled.
-	DispatchingAt *time.Time `json:"-"`
 	// RuleApplicationID is the application of the rule that queued the
 	// delivery, as it was then: "" for an installation-wide rule, and for a
 	// delivery recorded before owners were kept, which counts as one.
@@ -438,6 +435,17 @@ type AlertDelivery struct {
 	// worded LastError, naming the target by scheme and host only. An error
 	// recorded by an earlier version, unset here, can hold the whole URL.
 	LastErrorSanitized bool `json:"-"`
+}
+
+// AlertDispatch is one send of one delivery: Token fences its completion, and
+// is never used for another; Lease is how long, from the moment the store
+// commits the dispatch, the send has to end and be recorded before another
+// dispatch may take the delivery over; MaxAttempts is how many sends a
+// delivery gets in all.
+type AlertDispatch struct {
+	Token       string
+	Lease       time.Duration
+	MaxAttempts int
 }
 
 // AlertDeliveryQuery lists deliveries newest first. After, when set, resumes

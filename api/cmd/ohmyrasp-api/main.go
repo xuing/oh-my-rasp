@@ -268,31 +268,25 @@ func envInt64(name string, fallback int64) int64 {
 	return parsed
 }
 
-func envInt(name string, fallback int) int {
-	value := os.Getenv(name)
-	if value == "" {
-		return fallback
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil {
-		return fallback
-	}
-	return parsed
-}
-
 // alertDeliveryWorker builds the alert delivery worker from its settings,
 // which alert target tests share. A duration that is set must be a positive
 // one; the worker then refuses settings it cannot run with, as it would use
-// them.
+// them. The batch size and lease settings of earlier versions are no longer
+// read: the worker sends one delivery at a time, under a lease its request
+// timeout sets.
 func alertDeliveryWorker(store control.Store, logger *slog.Logger) (*alerting.Worker, error) {
-	options := alerting.Options{BatchSize: envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50)}
+	for _, retired := range []string{"OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", "OHMYRASP_ALERT_DELIVERY_LEASE_TTL"} {
+		if os.Getenv(retired) != "" {
+			logger.Warn("this setting is no longer read: alert deliveries are sent one at a time, under a lease of the request timeout and two 5s margins", "setting", retired)
+		}
+	}
+	var options alerting.Options
 	for _, setting := range []struct {
 		name string
 		into *time.Duration
 	}{
 		{"OHMYRASP_ALERT_DELIVERY_INTERVAL", &options.Interval},
 		{"OHMYRASP_ALERT_DELIVERY_TIMEOUT", &options.RequestTimeout},
-		{"OHMYRASP_ALERT_DELIVERY_LEASE_TTL", &options.LeaseTTL},
 	} {
 		value := os.Getenv(setting.name)
 		if value == "" {
@@ -306,7 +300,7 @@ func alertDeliveryWorker(store control.Store, logger *slog.Logger) (*alerting.Wo
 	}
 	worker, err := alerting.NewWorker(store, logger, options)
 	if err != nil {
-		return nil, fmt.Errorf("OHMYRASP_ALERT_DELIVERY_TIMEOUT and OHMYRASP_ALERT_DELIVERY_LEASE_TTL: %w", err)
+		return nil, fmt.Errorf("OHMYRASP_ALERT_DELIVERY_TIMEOUT: %w", err)
 	}
 	return worker, nil
 }

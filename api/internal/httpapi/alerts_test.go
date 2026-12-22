@@ -631,18 +631,15 @@ func TestDeliveryErrorsRecordedEarlierAreWithheldFromWhoMayNotSeeTheTarget(t *te
 	for range recorded {
 		client.ingestAttack(t, "sql", "high")
 	}
-	claimed, err := store.ClaimAlertDeliveries(t.Context(), "worker-a", 100, time.Minute)
-	if err != nil || len(claimed) != len(recorded) {
-		t.Fatalf("claim: %d %v", len(claimed), err)
-	}
-	for i, delivery := range claimed {
-		if err := store.BeginAlertDispatch(t.Context(), "worker-a", delivery.ID, time.Minute); err != nil {
+	for i, text := range recorded {
+		delivery, found, err := store.DispatchAlertDelivery(t.Context(), control.AlertDispatch{Token: "worker-a", Lease: time.Minute, MaxAttempts: 5})
+		if err != nil || !found {
+			t.Fatalf("dispatch %d of %d: %v %v", i+1, len(recorded), found, err)
+		}
+		if _, err := store.CompleteAlertDelivery(t.Context(), "worker-a", delivery.ID, "failed", text, 0); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.CompleteAlertDelivery(t.Context(), "worker-a", delivery.ID, "failed", recorded[i], 0); err != nil {
-			t.Fatal(err)
-		}
-		store.ids[delivery.ID] = recorded[i] != sanitized
+		store.ids[delivery.ID] = text != sanitized
 	}
 	_, viewer := client.createUser(t, "viewer@example.test", []control.Role{control.RoleViewer}, tenancy.All())
 	_, scoped := client.createUser(t, "scoped-engineer@example.test", []control.Role{control.RoleSecurityEngineer}, tenancy.Only("app_default"))
