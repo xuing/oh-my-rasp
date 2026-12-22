@@ -78,7 +78,6 @@ jobs:
       - helm-manifests
     env:
       API_PORT: "18090"
-      WEB_PORT: "18091"
       POSTGRES_PORT: "15432"
       CLICKHOUSE_HTTP_PORT: "18123"
       CLICKHOUSE_NATIVE_PORT: "19000"
@@ -122,7 +121,7 @@ jobs:
       - name: Run the live console suite
         working-directory: console
         env:
-          OHMYRASP_E2E_LIVE_URL: http://127.0.0.1:18091
+          OHMYRASP_E2E_LIVE_URL: http://127.0.0.1:18090
         run: npm run test:live
       - name: Keep live suite traces
         if: failure()

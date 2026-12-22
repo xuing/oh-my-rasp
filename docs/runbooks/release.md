@@ -17,12 +17,11 @@ Each release (`v<MAJOR>.<MINOR>.<PATCH>` or `v<MAJOR>.<MINOR>.<PATCH>-<pre>.<n>`
 - Checksums: `SHA256SUMS.txt`
 
 **GHCR container and OCI artifacts**:
-- API image: `ghcr.io/<namespace>/control-api:<version>` and `ghcr.io/<namespace>/control-api:sha-<short-sha>`
-- Web image: `ghcr.io/<namespace>/control-web:<version>` and `ghcr.io/<namespace>/control-web:sha-<short-sha>`
+- Control-plane image (API, web console and migration binary): `ghcr.io/<namespace>/control-api:<version>` and `ghcr.io/<namespace>/control-api:sha-<short-sha>`
 - Helm chart: `oci://ghcr.io/<namespace>/charts/ohmyrasp-control` (`--version <version>`)
-- BuildKit SBOM and max-mode provenance attestations on both container images
-- GitHub signed provenance attestations for the API image, web image, Helm chart archive, Java agent JARs, shirudo upatch JARs and bundle, and daemon tarball
-- Trivy CVE scan gate on `control-api` and `control-web` before packaging the Helm chart
+- BuildKit SBOM and max-mode provenance attestations on the container image
+- GitHub signed provenance attestations for the control-plane image, Helm chart archive, Java agent JARs, shirudo upatch JARs and bundle, and daemon tarball
+- Trivy CVE scan gate on `control-api` before packaging the Helm chart
 
 The GitHub Release publisher (`deploy/scripts/publish-github-release.sh`) is idempotent: a rerun updates notes, `--clobber`s assets, verifies the expected assets (`EXPECTED_ASSETS` in `release.yml`) are uploaded, marks pre-releases (`-*`) as prerelease without `Latest`, and reconciles `Latest` by SemVer so backfilling an older tag never steals `Latest` from a newer release.
 
@@ -125,10 +124,8 @@ Inspect GHCR container manifests and OCI Helm chart metadata, and verify their p
 ```bash
 VERSION="<version>"   # release version without the leading v
 docker buildx imagetools inspect ghcr.io/<namespace>/control-api:${VERSION}
-docker buildx imagetools inspect ghcr.io/<namespace>/control-web:${VERSION}
 
 gh attestation verify oci://ghcr.io/<namespace>/control-api:${VERSION} -R <owner>/<repo>
-gh attestation verify oci://ghcr.io/<namespace>/control-web:${VERSION} -R <owner>/<repo>
 
 helm show chart oci://ghcr.io/<namespace>/charts/ohmyrasp-control --version "$VERSION"
 helm show values oci://ghcr.io/<namespace>/charts/ohmyrasp-control --version "$VERSION"
@@ -136,17 +133,16 @@ helm pull oci://ghcr.io/<namespace>/charts/ohmyrasp-control --version "$VERSION"
 gh attestation verify "ohmyrasp-control-${VERSION}.tgz" -R <owner>/<repo>
 ```
 
-The chart values must point to `ghcr.io/<namespace>/control-api:<version>` and `ghcr.io/<namespace>/control-web:<version>`.
+The chart values must point to `ghcr.io/<namespace>/control-api:<version>`.
 
 ## Vulnerability Gate
 
-`release.yml` scans both pushed images with the digest-pinned Trivy image from `deploy/docker-compose.tools.yml` (resolved via `deploy/scripts/resolve-tool-image.sh trivy`) before packaging the Helm chart. By default the gate fails on fixable `HIGH` or `CRITICAL` CVEs:
+`release.yml` scans the pushed image with the digest-pinned Trivy image from `deploy/docker-compose.tools.yml` (resolved via `deploy/scripts/resolve-tool-image.sh trivy`) before packaging the Helm chart. By default the gate fails on fixable `HIGH` or `CRITICAL` CVEs:
 
 ```bash
 VERSION="<version>"   # release version without the leading v
 deploy/scripts/scan-release-images.sh \
-  ghcr.io/<namespace>/control-api:${VERSION} \
-  ghcr.io/<namespace>/control-web:${VERSION}
+  ghcr.io/<namespace>/control-api:${VERSION}
 ```
 
 Supported overrides:
@@ -172,8 +168,8 @@ helm upgrade --install ohmyrasp-control \
   --wait
 ```
 
-Use `--set api.image.tag=<version>` and `--set web.image.tag=<version>` only when overriding chart defaults.
+Use `--set api.image.tag=<version>` only when overriding chart defaults.
 
 ## Rollback Boundary
 
-Treat the chart version, API image tag, web image tag, and database backup as one rollback boundary. If a release applied migrations, follow [upgrade-downgrade.md](./upgrade-downgrade.md) to restore pre-release PostgreSQL and ClickHouse backups before reinstalling the previous chart.
+Treat the chart version, image tag, and database backup as one rollback boundary. If a release applied migrations, follow [upgrade-downgrade.md](./upgrade-downgrade.md) to restore pre-release PostgreSQL and ClickHouse backups before reinstalling the previous chart.

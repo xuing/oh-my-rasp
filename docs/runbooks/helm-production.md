@@ -45,7 +45,7 @@ Background worker tuning (`api.env.alertDelivery*`, `api.env.eventProjection*`),
 
 ## Ingress and TLS
 
-Enable ingress for `ohmyrasp-web`. The web nginx container proxies `/api/` to `ohmyrasp-api`, so one host serves both the console and API. Set `api.env.trustedProxies` to your cluster pod/ingress CIDR if you want API rate limiting and login throttling to honor `X-Forwarded-For` from the reverse proxy:
+Enable ingress for `ohmyrasp-api`, which serves both the console and the API. Set `api.env.trustedProxies` to the addresses of your ingress controller. Without it every visitor has the ingress's address: five wrong passwords for one account then lock that account for everyone, not only for the person who typed them.
 
 ```yaml
 api:
@@ -63,8 +63,8 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
-          serviceName: ohmyrasp-web
-          servicePort: 80
+          serviceName: ohmyrasp-api
+          servicePort: 8080
   tls:
     - secretName: rasp-example-com-tls
       hosts:
@@ -80,7 +80,7 @@ imagePullSecrets:
 
 ## Pod Hardening and Availability
 
-The chart sets `runAsNonRoot: true`, `seccompProfile.type: RuntimeDefault`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `readOnlyRootFilesystem: true`, and `automountServiceAccountToken: false` by default. `ohmyrasp-web` listens on container port `8080` while Service `ohmyrasp-web` exposes port `80` (`web.writableRuntimeDirs.enabled=true` mounts `emptyDir` volumes at `/var/cache/nginx`, `/var/run`, and `/tmp`).
+The chart sets `runAsNonRoot: true`, `seccompProfile.type: RuntimeDefault`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `readOnlyRootFilesystem: true`, and `automountServiceAccountToken: false` by default.
 
 Set resource requests and limits before enabling autoscaling:
 
@@ -93,24 +93,13 @@ api:
     limits:
       cpu: "1"
       memory: 1Gi
-web:
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
 ```
 
-PodDisruptionBudgets (`minAvailable: 1`) are enabled by default for both `ohmyrasp-api` and `ohmyrasp-web`:
+A PodDisruptionBudget (`minAvailable: 1`) is enabled by default for `ohmyrasp-api`:
 
 ```yaml
 podDisruptionBudgets:
   api:
-    enabled: true
-    minAvailable: 1
-  web:
     enabled: true
     minAvailable: 1
 ```
@@ -120,11 +109,6 @@ Enable HPA when `metrics-server` is available:
 ```yaml
 autoscaling:
   api:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 6
-    targetCPUUtilizationPercentage: 70
-  web:
     enabled: true
     minReplicas: 2
     maxReplicas: 6
@@ -142,40 +126,25 @@ api:
       labelSelector:
         matchLabels:
           app.kubernetes.io/name: ohmyrasp-api
-web:
-  topologySpreadConstraints:
-    - maxSkew: 1
-      topologyKey: kubernetes.io/hostname
-      whenUnsatisfiable: ScheduleAnyway
-      labelSelector:
-        matchLabels:
-          app.kubernetes.io/name: ohmyrasp-web
 ```
 
-`networkPolicy.enabled` defaults to `false` because ingress-controller and database peers vary by cluster. When enabling `networkPolicy.egress.enabled=true`, `templates/networkpolicy.yaml` always permits `ohmyrasp-web` egress to `ohmyrasp-api:8080` and applies `networkPolicy.egress.api.to` / `networkPolicy.egress.web.to`:
+`networkPolicy.enabled` defaults to `false` because ingress-controller and database peers vary by cluster. An empty `networkPolicy.ingress.api.from` admits every source to port `8080`. List your ingress controller, your Prometheus and the hosts whose daemons connect from inside the cluster. With `networkPolicy.egress.enabled=true` the API reaches only `networkPolicy.egress.api.to`:
 
 ```yaml
 networkPolicy:
   enabled: true
   ingress:
-    web:
+    api:
       from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: ingress-nginx
-    api:
-      from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: ohmyrasp-web
   egress:
     enabled: true
     api:
       to:
         - ipBlock:
             cidr: 10.0.0.0/8
-    web:
-      to: []
 ```
 
 If a service mesh or workload identity controller requires a mounted token, set:
@@ -238,7 +207,6 @@ Verify rollout (when `migrations.enabled=true`, the old API replicas stop first,
 
 ```bash
 kubectl -n ohmyrasp rollout status deploy/ohmyrasp-api
-kubectl -n ohmyrasp rollout status deploy/ohmyrasp-web
 kubectl -n ohmyrasp get pods
 ```
 

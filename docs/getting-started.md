@@ -8,7 +8,7 @@ This guide covers two ways to run OhMyRASP: downloading pre-built release artifa
 
 ### Option A: Pre-built releases
 
-Download immutable release artifacts from [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases). Each release ships the artifacts listed in the [Release Runbook](runbooks/release.md) (the universal and per-line standard Java agent JARs, the universal and per-line standalone shirudo upatch JARs and the bundle, the Rust host daemon tarball, the Helm chart archive, and checksums) plus GHCR container images (`ghcr.io/<namespace>/control-api:<version>`, `ghcr.io/<namespace>/control-web:<version>`) and an OCI Helm chart (`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`).
+Download immutable release artifacts from [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases). Each release ships the artifacts listed in the [Release Runbook](runbooks/release.md) (the universal and per-line standard Java agent JARs, the universal and per-line standalone shirudo upatch JARs and the bundle, the Rust host daemon tarball, the Helm chart archive, and checksums) plus GHCR container images (`ghcr.io/<namespace>/control-api:<version>`, the API with the web console) and an OCI Helm chart (`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`).
 
 Start with the universal agent JAR, `ohmyrasp-agent-all.jar`: it runs on Java 8 to 25 and starts the agent line that fits the JVM. To pin one line instead, pick the standard agent JAR that matches your JDK: `ohmyrasp-agent-java21.jar` (JDK 21 and JDK 25), `ohmyrasp-agent-java17.jar` (JDK 17), `ohmyrasp-agent-java11.jar` (JDK 11), `ohmyrasp-agent-java8.jar` (JDK 8). For shirudo, install the universal upatch `ohmyrasp` (`ohmyrasp.jar`); the per-line shirudo upatch JARs follow the same pattern (`ohmyrasp-{java21,java17,java11,java8}.jar`).
 
@@ -41,7 +41,7 @@ Contributing to individual components directly on the host uses these versions (
 | Tool | Required version | Source of truth / notes |
 |---|---|---|
 | Go | version pinned in `api/go.mod` | Builder image pinned in `api/Dockerfile`; set `GOTOOLCHAIN=auto` if the host Go is older |
-| Node.js | range in `console/package.json` (`engines.node`) | Builder image pinned in `console/Dockerfile` |
+| Node.js | range in `console/package.json` (`engines.node`) | Builder image pinned in `api/Dockerfile` |
 | JDK | `25` | Full JDK with `javac`, not JRE only |
 | Gradle | version of the image pinned in `java-agent/Dockerfile` | Gradle on JDK 25; distro packages (for example Ubuntu's) are too old |
 | Rust / Cargo | toolchain pinned in `daemon/rust-toolchain.toml` | Edition 2024 (`daemon/Cargo.toml`) |
@@ -119,7 +119,7 @@ docker compose --env-file .env -f docker-compose.yml up -d --build
 docker compose --env-file .env -f docker-compose.yml ps
 ```
 
-The first build compiles `api`, `migrate`, and `web` from source and takes several minutes. Verify the API is healthy:
+The first build compiles the API, the migration tool and the console from source and takes several minutes. Verify the API is healthy:
 
 ```bash
 curl -fsS http://127.0.0.1:18090/healthz
@@ -131,8 +131,7 @@ Ports come from `.env.example` and `docker-compose.yml`:
 
 | Service | Default port | URL |
 |---|---|---|
-| Console (`web`) | `18091` (`WEB_PORT`) | `http://<host>:18091` |
-| API (`api`) | `18090` (`API_PORT`) | `http://<host>:18090` |
+| Console and API (`api`) | `18090` (`API_PORT`) | `http://<host>:18090` |
 | Grafana | `13000` (`GRAFANA_PORT`) | `http://<host>:13000` |
 | Prometheus | `19090` (`PROMETHEUS_PORT`) | `http://<host>:19090` |
 | Alertmanager | `19093` (`ALERTMANAGER_PORT`) | `http://<host>:19093` |
@@ -231,7 +230,7 @@ For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/
 
 ### Attach the agent: connected to the control plane
 
-Create an application and an environment for it in the console (`http://<host>:18091` -> Applications) to obtain an `app_id`, `app_secret`, and `environment_id`. Connect the host through the [Rust Host Daemon](../daemon/README.md), which keeps control-plane network I/O, retries, and offline buffering out of the JVM and works uniformly across JDK 8, 11, 17, 21, and 25:
+Create an application and an environment for it in the console (`http://<host>:18090` -> Applications) to obtain an `app_id`, `app_secret`, and `environment_id`. Connect the host through the [Rust Host Daemon](../daemon/README.md), which keeps control-plane network I/O, retries, and offline buffering out of the JVM and works uniformly across JDK 8, 11, 17, 21, and 25:
 
 ```bash
 # 1. Start the host daemon

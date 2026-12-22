@@ -43,7 +43,7 @@ All components can be built and tested in containers matching CI without install
 | Component | Tool | Version | Source of truth |
 |---|---|---|---|
 | API | Go | version pinned in `api/go.mod` (set `GOTOOLCHAIN=auto` if the host Go is older); container image pinned in `api/Dockerfile` | `api/go.mod`, `api/Dockerfile` |
-| Console | Node.js & npm | range in `console/package.json` (`engines.node`) | `console/package.json`, `console/Dockerfile` |
+| Console | Node.js & npm | range in `console/package.json` (`engines.node`) | `console/package.json`, `api/Dockerfile` |
 | Java agent | JDK | `25` (primary); `8`, `11`, `17` for backports | `java-agent/Dockerfile*` |
 | Java agent | Gradle | Gradle on JDK 25 (builder image pinned in `java-agent/Dockerfile`) | `java-agent/Dockerfile` |
 | Daemon | Rust / Cargo | toolchain pinned in `daemon/rust-toolchain.toml` (edition 2024 in `daemon/Cargo.toml`) | `daemon/rust-toolchain.toml`, `daemon/Cargo.toml` |

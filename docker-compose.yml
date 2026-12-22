@@ -10,7 +10,8 @@ services:
   migrate:
     logging: *default-logging
     build:
-      context: ./api
+      context: .
+      dockerfile: api/Dockerfile
     entrypoint: ["/ohmyrasp-migrate"]
     environment:
       OHMYRASP_POSTGRES_DSN: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
@@ -27,7 +28,8 @@ services:
     # A stopping API finishes the requests and the alert it is sending first.
     stop_grace_period: 30s
     build:
-      context: ./api
+      context: .
+      dockerfile: api/Dockerfile
     environment:
       OHMYRASP_API_ADDR: ${OHMYRASP_API_ADDR}
       OHMYRASP_VERSION: ${OHMYRASP_VERSION:-dev}
@@ -58,15 +60,6 @@ services:
         condition: service_completed_successfully
       valkey:
         condition: service_healthy
-
-  web:
-    logging: *default-logging
-    build:
-      context: ./console
-    ports:
-      - "0.0.0.0:${WEB_PORT}:8080"
-    depends_on:
-      - api
 
   postgres:
     logging: *default-logging

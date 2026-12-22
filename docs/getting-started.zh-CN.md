@@ -8,7 +8,7 @@
 
 ### 方式 A：使用预构建 Release 制品
 
-从 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载不可变的发布制品。每个版本都会发布[发布手册](runbooks/release.md)中列出的全部资产（通用与按线路拆分的标准 Java Agent JAR、通用与按线路拆分的独立 shirudo upatch JAR 及打包制品、Rust 宿主机守护进程压缩包、Helm chart 压缩包和校验和文件），同时发布 GHCR 容器镜像（`ghcr.io/<namespace>/control-api:<version>`、`ghcr.io/<namespace>/control-web:<version>`）以及 OCI Helm chart（`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`）。
+从 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载不可变的发布制品。每个版本都会发布[发布手册](runbooks/release.md)中列出的全部资产（通用与按线路拆分的标准 Java Agent JAR、通用与按线路拆分的独立 shirudo upatch JAR 及打包制品、Rust 宿主机守护进程压缩包、Helm chart 压缩包和校验和文件），同时发布 GHCR 容器镜像（`ghcr.io/<namespace>/control-api:<version>`，含 API 与 Web 控制台）以及 OCI Helm chart（`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`）。
 
 首选通用 Agent JAR `ohmyrasp-agent-all.jar`：它可在 Java 8 以及从 Java 11 起的各版本上运行，并自动启动最匹配当前 JVM 的线路。如需固定某一条线路，请选择与目标 JDK 对应的标准 Agent JAR：`ohmyrasp-agent-java21.jar`（JDK 21 与 JDK 25）、`ohmyrasp-agent-java17.jar`（JDK 17）、`ohmyrasp-agent-java11.jar`（JDK 11）、`ohmyrasp-agent-java8.jar`（JDK 8）。对于 shirudo，首选通用 upatch `ohmyrasp`（`ohmyrasp.jar`）；按线路拆分的 shirudo upatch JAR 命名规律相同（`ohmyrasp-{java21,java17,java11,java8}.jar`）。
 
@@ -41,7 +41,7 @@ gh attestation verify "ohmyrasp-control-${VERSION}.tgz" -R xuing/oh-my-rasp
 | 工具 | 所需版本 | 事实来源 / 说明 |
 |---|---|---|
 | Go | `api/go.mod` 中固定的版本 | 构建镜像固定在 `api/Dockerfile`；若宿主机 Go 偏旧可设置 `GOTOOLCHAIN=auto` |
-| Node.js | `console/package.json`（`engines.node`）指定的范围 | 构建镜像固定在 `console/Dockerfile` |
+| Node.js | `console/package.json`（`engines.node`）指定的范围 | 构建镜像固定在 `api/Dockerfile` |
 | JDK | `25` | 需完整 JDK（含 `javac`），不能仅装 JRE |
 | Gradle | `java-agent/Dockerfile` 中固定镜像对应的版本 | 运行在 JDK 25 上的 Gradle；发行版仓库（例如 Ubuntu）自带版本过旧 |
 | Rust / Cargo | `daemon/rust-toolchain.toml` 中固定的工具链 | Edition 2024（`daemon/Cargo.toml`） |
@@ -118,7 +118,7 @@ docker compose --env-file .env -f docker-compose.yml up -d --build
 docker compose --env-file .env -f docker-compose.yml ps
 ```
 
-首次构建会从源码编译 `api`、`migrate` 与 `web`，需要几分钟。验证 API 健康状态：
+首次构建会从源码编译 API、迁移工具与控制台，需要几分钟。验证 API 健康状态：
 
 ```bash
 curl -fsS http://127.0.0.1:18090/healthz
@@ -130,8 +130,7 @@ curl -fsS http://127.0.0.1:18090/healthz
 
 | 服务 | 默认端口 | 访问地址 |
 |---|---|---|
-| 控制台（`web`） | `18091`（`WEB_PORT`） | `http://<host>:18091` |
-| API（`api`） | `18090`（`API_PORT`） | `http://<host>:18090` |
+| 控制台与 API（`api`） | `18090`（`API_PORT`） | `http://<host>:18090` |
 | Grafana | `13000`（`GRAFANA_PORT`） | `http://<host>:13000` |
 | Prometheus | `19090`（`PROMETHEUS_PORT`） | `http://<host>:19090` |
 | Alertmanager | `19093`（`ALERTMANAGER_PORT`） | `http://<host>:19093` |
@@ -230,7 +229,7 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 ### 挂载 Agent：接入控制平面
 
-在控制台（`http://<host>:18091` -> 应用）中创建一个应用并为它创建一个环境，以获取 `app_id`、`app_secret` 和 `environment_id`。通过 [Rust 宿主机守护进程](../daemon/README.md)连接宿主机，可将控制平面网络 I/O、重试与离线缓冲隔离在 JVM 之外，并在 JDK 8、11、17、21 和 25 上一致工作：
+在控制台（`http://<host>:18090` -> 应用）中创建一个应用并为它创建一个环境，以获取 `app_id`、`app_secret` 和 `environment_id`。通过 [Rust 宿主机守护进程](../daemon/README.md)连接宿主机，可将控制平面网络 I/O、重试与离线缓冲隔离在 JVM 之外，并在 JDK 8、11、17、21 和 25 上一致工作：
 
 ```bash
 # 1. 启动宿主机守护进程

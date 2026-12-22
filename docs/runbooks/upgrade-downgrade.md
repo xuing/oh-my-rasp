@@ -22,14 +22,14 @@ An upgrade starts from the release before it. From an older installation, upgrad
 ## Pre-Upgrade Checklist
 
 1. Review release notes and check whether PostgreSQL or ClickHouse migrations changed (`api/internal/storage/migrations/`).
-2. Pin the target API/web image tags or Git revision; record exact digests rather than relying on floating tags.
+2. Pin the target image tag or Git revision; record exact digests rather than relying on floating tags.
 3. Take a coordinated backup using [backup-restore.md](./backup-restore.md).
 4. Confirm the current stack is healthy:
 
 ```bash
 curl -fsS http://localhost:18090/healthz
 curl -fsS http://localhost:18090/readyz
-curl -fsS http://localhost:18091/
+curl -fsS http://localhost:18090/
 ```
 
 5. Pause scheduled cleanup jobs or external automation that mutates policies, users, settings, or alert rules during the window.
@@ -152,14 +152,16 @@ For routine application upgrades, run from the repository root on the target rev
 set -e
 export COMPOSE_FILE=docker-compose.yml
 
-docker compose -f "$COMPOSE_FILE" build migrate api web
+docker compose -f "$COMPOSE_FILE" build migrate api
 docker compose -f "$COMPOSE_FILE" run --rm --no-deps migrate -preflight
-docker compose -f "$COMPOSE_FILE" stop api web
+docker compose -f "$COMPOSE_FILE" stop api
 docker compose -f "$COMPOSE_FILE" run --rm --no-deps migrate
-docker compose -f "$COMPOSE_FILE" up -d api web
+docker compose -f "$COMPOSE_FILE" up -d --remove-orphans api
 ```
 
-If the preflight or the migration refuses, nothing was written. Start the previous version again (`docker compose start api web`, before anything recreates the containers), settle what the report names, and repeat.
+The API serves the console now, on `API_PORT` (`18090` by default). `--remove-orphans` removes the `web` container that an earlier release served it from. `WEB_PORT` in `.env` is no longer read.
+
+If the preflight or the migration refuses, nothing was written. Start the previous version again (`docker compose start api`, before anything recreates the containers), settle what the report names, and repeat.
 
 Verify the upgrade:
 
@@ -167,7 +169,7 @@ Verify the upgrade:
 curl -fsS http://localhost:18090/healthz
 curl -fsS http://localhost:18090/readyz
 curl -fsS http://localhost:18090/metrics | head
-curl -fsS http://localhost:18091/
+curl -fsS http://localhost:18090/
 deploy/scripts/smoke-control-plane.sh
 ```
 
@@ -186,8 +188,8 @@ If no database migrations were applied, roll back only the application container
 export COMPOSE_FILE=docker-compose.yml
 
 git checkout <previous-source-revision>
-docker compose -f "$COMPOSE_FILE" build migrate api web
-docker compose -f "$COMPOSE_FILE" up -d --no-deps --build api web
+docker compose -f "$COMPOSE_FILE" build
+docker compose -f "$COMPOSE_FILE" up -d
 ```
 
 If migrations were applied, restore the pre-upgrade backup first:
@@ -196,12 +198,12 @@ If migrations were applied, restore the pre-upgrade backup first:
 export COMPOSE_FILE=docker-compose.yml
 export BACKUP_DIR="$PWD/backups/<pre-upgrade-timestamp>"
 
-docker compose -f "$COMPOSE_FILE" stop api web migrate
+docker compose -f "$COMPOSE_FILE" stop api migrate
 # Restore PostgreSQL and ClickHouse using backup-restore.md.
 git checkout <previous-source-revision>
-docker compose -f "$COMPOSE_FILE" build migrate api web
+docker compose -f "$COMPOSE_FILE" build
 docker compose -f "$COMPOSE_FILE" run --rm migrate
-docker compose -f "$COMPOSE_FILE" up -d api web
+docker compose -f "$COMPOSE_FILE" up -d
 ```
 
 Do not delete `schema_migrations` rows or reverse schema changes manually in place.
@@ -214,7 +216,6 @@ Preview the upgrade diff before applying:
 helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   -n ohmyrasp --create-namespace \
   --set api.image.tag=<target-api-tag> \
-  --set web.image.tag=<target-web-tag> \
   --dry-run
 ```
 
@@ -224,11 +225,12 @@ Apply the upgrade (replace `deploy/helm/ohmyrasp-control` with `oci://ghcr.io/<n
 helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   -n ohmyrasp --create-namespace \
   --set api.image.tag=<target-api-tag> \
-  --set web.image.tag=<target-web-tag> \
   --wait
 ```
 
-When `migrations.enabled=true`, `deploy/ohmyrasp-api` runs `/ohmyrasp-migrate` in a `migrate` initContainer before starting the API container (so the release ServiceAccount and Secret are already present on fresh installs). The Deployment then uses the `Recreate` strategy: every old replica stops before the first new one migrates, so the API is unavailable from then until the new replicas are ready. Agents keep enforcing the policy they hold meanwhile.
+The API serves the console now, and the chart no longer has the Deployment and Service `ohmyrasp-web`. An ingress that names `ohmyrasp-web` is refused before anything changes: set its `serviceName` to `ohmyrasp-api` and its `servicePort` to `8080`. With `networkPolicy.enabled=true`, move the sources of `networkPolicy.ingress.web.from` to `networkPolicy.ingress.api.from`. Other values under `web` are no longer read.
+
+When `migrations.enabled=true`, `deploy/ohmyrasp-api` runs `/ohmyrasp-migrate` in a `migrate` initContainer before starting the API container (so the release ServiceAccount and Secret are already present on fresh installs). The Deployment then uses the `Recreate` strategy: every old replica stops before the first new one migrates, so the API and the console are unavailable from then until the new replicas are ready. Agents keep enforcing the policy they hold meanwhile.
 
 With more than one replica, the first pod to take the installation lock migrates. The others give up after 30 seconds and Kubernetes restarts their initContainer until the upgrade is done, so `Init:Error` or `Init:CrashLoopBackOff` on them is expected while the first one works. `--wait` stops waiting after 5 minutes by default. That does not stop the migration, but with many events pass a longer `--timeout`.
 
@@ -244,7 +246,6 @@ Verify rollout and health:
 
 ```bash
 kubectl -n ohmyrasp rollout status deploy/ohmyrasp-api
-kubectl -n ohmyrasp rollout status deploy/ohmyrasp-web
 kubectl -n ohmyrasp get pods
 ```
 
@@ -263,19 +264,18 @@ If no migrations were applied, roll back the Helm release:
 ```bash
 helm -n ohmyrasp rollback ohmyrasp-control <revision> --wait
 kubectl -n ohmyrasp rollout status deploy/ohmyrasp-api
-kubectl -n ohmyrasp rollout status deploy/ohmyrasp-web
 ```
 
 If migrations were applied:
 
-1. Scale `deploy/ohmyrasp-api` and `deploy/ohmyrasp-web` to zero.
+1. Scale `deploy/ohmyrasp-api` to zero.
 2. Restore the pre-upgrade PostgreSQL and ClickHouse backups using [backup-restore.md](./backup-restore.md).
 3. Flush Valkey.
 4. Roll back the Helm release or reinstall the previous chart and image tags.
 5. Run the upgrade verification checks.
 
 ```bash
-kubectl -n ohmyrasp scale deploy/ohmyrasp-api deploy/ohmyrasp-web --replicas=0
+kubectl -n ohmyrasp scale deploy/ohmyrasp-api --replicas=0
 # Restore backing stores using backup-restore.md.
 helm -n ohmyrasp rollback ohmyrasp-control <revision> --wait
 ```

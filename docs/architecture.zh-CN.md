@@ -13,7 +13,7 @@ OhMyRASP 在 JVM 内部保护 Java 应用，同时将遥测上报、控制平面
 | Java agent | `java-agent/` | 运行在 JDK 25 上的 Gradle（构建镜像固定在 `java-agent/Dockerfile`）、ASM（版本见各 `agents/*/build.gradle.kts`） | 通过 `-javaagent` 对 JDK sink 插桩、检查运行时上下文、阻断或记录攻击并输出 NDJSON 事件。 |
 | 宿主机守护进程 | `daemon/` | Rust（工具链固定在 `daemon/rust-toolchain.toml`，edition 2024） | 跟踪 agent 的 NDJSON spool、写入 `control.json`、提供本地 `:7070` 控制台，并带离线缓冲地向控制平面上报事件。 |
 | 控制平面 API | `api/` | Go（版本固定在 `api/go.mod`，构建镜像见 `api/Dockerfile`） | 提供 OpenAPI 3.1 REST API（`ohmyrasp-api`）、执行数据库迁移（`ohmyrasp-migrate`）、管理 RBAC/策略/审计日志，并暴露 `/metrics`。 |
-| Web 控制台 | `console/` | React、TypeScript、Vite、Tailwind CSS（版本见 `console/package.json`） | 以应用为中心的运维界面，由 nginx 在 `:8080` 提供服务，并将 `/api/` 同源反向代理到 Go API。 |
+| Web 控制台 | `console/` | React、TypeScript、Vite、Tailwind CSS（版本见 `console/package.json`） | 以应用为中心的运维界面，构建进 API 镜像，由 API 在同一地址提供。 |
 
 ### Java agent（`java-agent/`）
 

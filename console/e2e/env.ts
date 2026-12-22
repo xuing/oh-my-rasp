@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-export const baseURL = process.env.OHMYRASP_E2E_LIVE_URL ?? "http://127.0.0.1:18091";
+export const baseURL = process.env.OHMYRASP_E2E_LIVE_URL ?? "http://127.0.0.1:18090";
 
 /**
  * One directory per stack: the signed-in browser state, the seed and the ownership ledger of a run against one stack
