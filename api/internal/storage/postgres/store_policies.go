@@ -231,8 +231,10 @@ func (s *Store) CreatePolicyVersion(ctx context.Context, policyID string, rules 
 	return s.newVersion(ctx, policyID, rules, note, basedOnLatest)
 }
 
-func (s *Store) RestorePolicyDefaults(ctx context.Context, policyID string, basedOnLatest int) (control.PolicyVersion, bool, error) {
-	return s.newVersion(ctx, policyID, control.DefaultPolicyRules(), control.RestoredDefaultsNote, basedOnLatest)
+// RestorePolicyDefaults makes a version of the default rules, all with the
+// action.
+func (s *Store) RestorePolicyDefaults(ctx context.Context, policyID string, action string, basedOnLatest int) (control.PolicyVersion, bool, error) {
+	return s.newVersion(ctx, policyID, control.DefaultPolicyRules(action), control.RestoredDefaultsNote(action), basedOnLatest)
 }
 
 func (s *Store) newVersion(ctx context.Context, policyID string, rules []control.Rule, note string, basedOnLatest int) (control.PolicyVersion, bool, error) {

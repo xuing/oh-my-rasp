@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GET /api/v1/policy-coverage` says what runs in each environment: the assignment in force, the number of agents on each policy version, and how many agents only report.
 - Settings carry `inherited`, the value each field takes when it is cleared, and an application's settings name the environments that set something themselves (`environments_with_own`).
 - `POST /api/v1/policies/test` answers with `checks`: everything the rule asks of the event, what the event holds, and whether it matched.
+- Creating a policy from the default rules and restoring them take an `action`: `block` (the default) or `log`, for a first rollout that only reports.
 
 ## [0.4.0] - 2026-12-02
 

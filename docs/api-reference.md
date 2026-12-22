@@ -105,13 +105,13 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | `GET` | `/api/v1/policies` | Bearer | List policies visible to the caller, with their latest version and assignment count |
-| `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create a policy and its first version (`201`) |
+| `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create a policy and its first version (`201`). Without `rules` it starts with the default rules, all with `action` (`block`, or `log` for a first rollout that only reports) |
 | `GET` | `/api/v1/policies/algorithms` | Bearer | List the detection algorithms a rule can name, by hook, each with its `id`, `title` and `description` |
 | `GET` | `/api/v1/policies/{policyID}` | Bearer | Get a policy with its versions and the assignments that use it |
 | `PATCH` | `/api/v1/policies/{policyID}` | Bearer (`admin`, `security_engineer`) | Rename, describe or archive a policy at `expected_revision` (archiving is `409` while an assignment uses it) |
 | `POST` | `/api/v1/policies/{policyID}/versions` | Bearer (`admin`, `security_engineer`) | Create an immutable version drafted at `based_on_latest`; rules whose stored form matches an existing version return that version (`200`) |
 | `GET` | `/api/v1/policies/{policyID}/versions/{version}` | Bearer | Get one version with its rules |
-| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules at `based_on_latest`, or return the existing one that holds them (`200`) |
+| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules, all with `action` (`block` or `log`), at `based_on_latest`, or return the existing one that holds them (`200`) |
 | `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rules (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates). A built-in rule that names an algorithm needs no `expression`; one whose expression excludes the rule's own hook or algorithm can never match and is refused at `/expression` |
 | `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event. `checks` lists everything the rule asks of the event, in order, with what the event holds and whether it matched |
 | `GET` | `/api/v1/policy-assignments` | Bearer | List the current assignments and the installation's assignment revision |

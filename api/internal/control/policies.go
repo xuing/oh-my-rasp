@@ -827,11 +827,12 @@ func (p Policy) VisibleTo(scope tenancy.Scope) Policy {
 }
 
 // PolicyDraft is a policy to create. Without rules its first version holds
-// the default rules.
+// the default rules, all with Action (block when empty).
 type PolicyDraft struct {
 	Name          string
 	Description   string
 	ApplicationID string
+	Action        string
 	Rules         []Rule
 	Note          string
 }
@@ -857,8 +858,14 @@ const (
 	MaxVersionNoteLength       = 200
 )
 
-// RestoredDefaultsNote is the note of a version made by restoring the default rules.
-const RestoredDefaultsNote = "Restored default rules"
+// RestoredDefaultsNote is the note of a version made by restoring the default
+// rules with the action.
+func RestoredDefaultsNote(action string) string {
+	if action == "log" {
+		return "Restored default rules, only logging"
+	}
+	return "Restored default rules"
+}
 
 // NormalizePolicyDraft checks a draft as submitted and trims what the contract
 // lets it trim. Without rules the first version holds the default rules.
@@ -868,8 +875,11 @@ func NormalizePolicyDraft(draft PolicyDraft) (PolicyDraft, error) {
 	fields = checkLength(fields, "/note", draft.Note, MaxVersionNoteLength)
 	draft.Description, draft.Note = strings.TrimSpace(draft.Description), strings.TrimSpace(draft.Note)
 	draft.ApplicationID = strings.TrimSpace(draft.ApplicationID)
-	if draft.Rules == nil {
-		draft.Rules = DefaultPolicyRules()
+	switch {
+	case draft.Rules == nil:
+		draft.Rules = DefaultPolicyRules(cmp.Or(draft.Action, "block"))
+	case draft.Action != "":
+		fields = append(fields, FieldError{Path: "/action", Code: FieldNotAllowed, Message: "is for the default rules; the rules given carry their own"})
 	}
 	if len(fields) > 0 {
 		return PolicyDraft{}, ValidationError{Fields: fields}

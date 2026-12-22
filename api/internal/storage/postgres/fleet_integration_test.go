@@ -251,24 +251,28 @@ func policyVersionsAreImmutableAndShared(t *testing.T, store control.Store, admi
 		t.Fatalf("version 1's rules drafted on the latest version answer version 1: %d created=%v, %v", reverted.Version, created, err)
 	}
 
-	restored, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, 2)
-	if err != nil || !created || restored.Version != 3 || restored.RuleCount != len(control.DefaultPolicyRules()) {
+	restored, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, "block", 2)
+	if err != nil || !created || restored.Version != 3 || restored.RuleCount != len(control.DefaultPolicyRules("block")) {
 		t.Fatalf("restore defaults: %d created=%v, %v", restored.Version, created, err)
 	}
-	again, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, 3)
+	again, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, "block", 3)
 	if err != nil || created || again.Version != 3 {
 		t.Fatalf("restoring defaults again: %d created=%v, %v", again.Version, created, err)
 	}
+	logging, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, "log", 3)
+	if err != nil || !created || logging.Version != 4 || slices.ContainsFunc(logging.Rules, func(rule control.Rule) bool { return rule.Action != "log" }) {
+		t.Fatalf("the defaults that only log are another version: %d created=%v, %v", logging.Version, created, err)
+	}
 
-	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{}, "", 3)
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{}, "", 4)
 	requireField(t, "empty rules", err, "/rules", control.FieldTooShort)
 	big := logRule("big")
 	big.Description = strings.Repeat("x", control.MaxEncodedRulesBytes)
-	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{big}, "", 3)
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{big}, "", 4)
 	requireField(t, "oversized rules", err, "/rules", control.FieldTooLong)
 	bad := logRule("bad")
 	bad.Type, bad.When = "declarative", []declarative.Predicate{{Field: "arg", Op: "matches", Value: "("}}
-	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{logRule("ok"), bad}, "", 3)
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{logRule("ok"), bad}, "", 4)
 	requireField(t, "bad predicate", err, "/rules/1/when/0/value", control.FieldInvalidFormat)
 
 	if _, _, err := store.CreatePolicyVersion(admin.In(ctx), "pol_missing", []control.Rule{logRule("x")}, "", 0); !errors.Is(err, control.ErrNotFound) {

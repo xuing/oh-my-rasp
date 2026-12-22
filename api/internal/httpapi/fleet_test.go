@@ -88,6 +88,17 @@ func TestPolicyVersionsAnswerCreatedOrExisting(t *testing.T) {
 	if again["version"].(float64) != 3 {
 		t.Fatalf("restoring defaults again answers version 3: %#v", again)
 	}
+	logging := requireStatus(t, "restore defaults to log", client.raw(t, http.MethodPost, path+"/restore-default", token, nil, map[string]any{"based_on_latest": 3, "action": "log"}), http.StatusCreated)
+	if rule := logging["rules"].([]any)[0].(map[string]any); rule["action"] != "log" {
+		t.Fatalf("the restored rules only log: %#v", rule)
+	}
+	requireStatus(t, "create from defaults to log", client.raw(t, http.MethodPost, "/api/v1/policies", token, nil, map[string]any{"name": "Watch", "action": "log"}), http.StatusCreated)
+	both := requireStatus(t, "an action beside rules", client.raw(t, http.MethodPost, "/api/v1/policies", token, nil, map[string]any{"name": "Both", "action": "log", "rules": []any{logRuleBody}}), http.StatusBadRequest)
+	requireFields(t, "an action beside rules", both, "/action not_allowed")
+	bare := map[string]any{"name": "Bare", "hook": "sql", "algorithm": "sql_userinput", "action": "block"}
+	contradictory := map[string]any{"name": "Never", "hook": "sql", "algorithm": "sql_userinput", "action": "block", "expression": `algorithm == "sql_policy"`}
+	never := requireStatus(t, "a rule that can never match", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"based_on_latest": 4, "rules": []any{bare, contradictory}}), http.StatusBadRequest)
+	requireFields(t, "a rule that can never match", never, "/rules/1/expression conflict")
 	version := requireStatus(t, "get version", client.raw(t, http.MethodGet, path+"/versions/1", token, nil, nil), http.StatusOK)
 	if rules := version["rules"].([]any); len(rules) != 1 || rules[0].(map[string]any)["id"] == "" {
 		t.Fatalf("version 1 keeps its rules: %#v", version)

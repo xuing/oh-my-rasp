@@ -38,6 +38,9 @@ func (s *strictServer) CreatePolicy(ctx context.Context, request generated.Creat
 		ApplicationID: stringFromPointer(request.Body.ApplicationId),
 		Note:          stringFromPointer(request.Body.Note),
 	}
+	if request.Body.Action != nil {
+		draft.Action = string(*request.Body.Action)
+	}
 	if request.Body.Rules != nil {
 		draft.Rules = controlRules(*request.Body.Rules)
 	}
@@ -99,7 +102,11 @@ func (s *strictServer) RestorePolicyDefaults(ctx context.Context, request genera
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
-	version, created, err := s.server.store.RestorePolicyDefaults(ctx, request.PolicyID, request.Body.BasedOnLatest)
+	action := "block"
+	if request.Body.Action != nil {
+		action = string(*request.Body.Action)
+	}
+	version, created, err := s.server.store.RestorePolicyDefaults(ctx, request.PolicyID, action, request.Body.BasedOnLatest)
 	switch {
 	case err != nil:
 		return nil, err
