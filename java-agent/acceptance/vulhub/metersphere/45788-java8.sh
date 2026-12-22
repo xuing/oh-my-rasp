@@ -133,16 +133,21 @@ login() {
   local dir="$2"
   local cookie="${dir}/cookies.txt"
   local login_json="${dir}/signin.json"
-  curl --max-time 20 -sS -c "$cookie" -b "$cookie" "http://127.0.0.1:${port}/login" >/dev/null
-  curl --max-time 30 -sS -c "$cookie" -b "$cookie" \
-    -H 'Content-Type: application/json' \
-    --data-binary '{"username":"admin","password":"metersphere"}' \
-    "http://127.0.0.1:${port}/signin" > "$login_json"
-  if ! grep -Fq '"success":true' "$login_json"; then
-    cat "$login_json" >&2
-    echo "MeterSphere login failed at ${port}" >&2
-    exit 1
-  fi
+  # MeterSphere opens its port a second or two before it configures the login ("No realms have been configured").
+  for _ in $(seq 1 15); do
+    curl --max-time 20 -sS -c "$cookie" -b "$cookie" "http://127.0.0.1:${port}/login" >/dev/null
+    curl --max-time 30 -sS -c "$cookie" -b "$cookie" \
+      -H 'Content-Type: application/json' \
+      --data-binary '{"username":"admin","password":"metersphere"}' \
+      "http://127.0.0.1:${port}/signin" > "$login_json"
+    if grep -Fq '"success":true' "$login_json"; then
+      return
+    fi
+    sleep 2
+  done
+  cat "$login_json" >&2
+  echo "MeterSphere login failed at ${port}" >&2
+  exit 1
 }
 
 project_id_from_login() {
