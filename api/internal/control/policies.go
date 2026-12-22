@@ -240,35 +240,6 @@ func (a PolicyAssignment) consistent() error {
 	return nil
 }
 
-// overrides reports whether a scope with its own target sits between an
-// agent and scope, so a change at scope does not reach the agent.
-func (a Assignments) overrides(scope PolicyScope, appID string, envID string) bool {
-	for _, key := range chainKeys(appID, envID) {
-		if key == scope.Key() {
-			return false
-		}
-		if row, ok := a[key]; ok && row.Target != nil {
-			return true
-		}
-	}
-	return false
-}
-
-// UseCounts counts, by policy, the current assignments a caller limited to
-// scope sees that use it as target or baseline.
-func (a Assignments) UseCounts(scope tenancy.Scope) map[string]int {
-	counts := map[string]int{}
-	for _, row := range a {
-		if !row.Scope.visibleTo(scope) {
-			continue
-		}
-		for _, id := range row.policyIDs() {
-			counts[id]++
-		}
-	}
-	return counts
-}
-
 // policyIDs lists the policies the assignment uses, each once.
 func (a PolicyAssignment) policyIDs() []string {
 	var ids []string
@@ -637,12 +608,6 @@ type DecidedAgents struct {
 	InCanary int
 }
 
-// Decides reports whether the change the facts were read for decides what an
-// agent of the application and environment runs.
-func (f AssignmentFacts) Decides(appID string, envID string) bool {
-	return f.Scope.covers(appID, envID) && !f.Inside.overrides(f.Scope.PolicyScope, appID, envID)
-}
-
 // AssignmentPreview is what an assignment change would do now.
 type AssignmentPreview struct {
 	Revision          int64
@@ -700,12 +665,6 @@ type AssignmentList struct {
 type AssignmentQuery struct {
 	tenancy.Scope
 	ApplicationID string
-}
-
-// Matches reports whether a listed assignment belongs to the query: with an
-// application, the installation's, the application's and its environments'.
-func (q AssignmentQuery) Matches(row PolicyAssignment) bool {
-	return q.ApplicationID == "" || row.Scope.Kind == ScopeInstallation || row.Scope.ApplicationID == q.ApplicationID
 }
 
 type AssignmentHistoryQuery struct {
@@ -809,18 +768,6 @@ func (p Policy) VisibleTo(scope tenancy.Scope) Policy {
 	return p
 }
 
-// UsedBy lists the current assignments that use a policy as target or
-// baseline, of the scopes a caller limited to scope sees.
-func (a Assignments) UsedBy(policyID string, scope tenancy.Scope) []PolicyAssignment {
-	var rows []PolicyAssignment
-	for _, row := range a.VisibleTo(scope) {
-		if row.uses(policyID) {
-			rows = append(rows, row)
-		}
-	}
-	return rows
-}
-
 // PolicyDraft is a policy to create. Without rules its first version holds
 // the default rules.
 type PolicyDraft struct {
@@ -843,12 +790,6 @@ type PolicyPatch struct {
 type PolicyQuery struct {
 	tenancy.Scope
 	Archived bool
-}
-
-// Visible reports whether a policy owned by the application (none for an
-// installation-wide policy) is visible to the query's caller.
-func (q PolicyQuery) Visible(applicationID string) bool {
-	return applicationID == "" || q.Scope.Allows(applicationID)
 }
 
 // Limits on what a policy and its versions are called and described with.

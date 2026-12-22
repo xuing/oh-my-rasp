@@ -2,7 +2,6 @@ package control
 
 import (
 	"testing"
-	"time"
 )
 
 func TestAgentVersionStatusComparesOnlySemanticVersions(t *testing.T) {
@@ -47,24 +46,6 @@ func TestVersionKeyOrdersBySemverPrecedence(t *testing.T) {
 	}
 }
 
-func TestAgentConnectivityFollowsHeartbeatsAndReports(t *testing.T) {
-	now := time.Unix(1700000000, 0)
-	for _, tc := range []struct {
-		reported string
-		age      time.Duration
-		want     string
-	}{
-		{"online", time.Second, AgentOnline},
-		{"degraded", time.Second, AgentOnline},
-		{"offline", time.Second, AgentOffline},
-		{"online", 2 * time.Minute, AgentOffline},
-	} {
-		if got := AgentConnectivity(tc.reported, now.Add(-tc.age), now, 90*time.Second); got != tc.want {
-			t.Fatalf("%s %s ago: %s, want %s", tc.reported, tc.age, got, tc.want)
-		}
-	}
-}
-
 func TestCheckReportedStatusKeepsTheReportAsSent(t *testing.T) {
 	for input, want := range map[string]string{"": "online", " Degraded ": " Degraded ", "disabled": "disabled", "ONLINE": "ONLINE", "\voffline\v": "\voffline\v"} {
 		if got, err := CheckReportedStatus(input); err != nil || got != want {
@@ -75,9 +56,5 @@ func TestCheckReportedStatusKeepsTheReportAsSent(t *testing.T) {
 		if _, err := CheckReportedStatus(refused); err == nil {
 			t.Fatalf("%q was accepted", refused)
 		}
-	}
-	now := time.Now()
-	if got := AgentConnectivity(" OFFLINE\t", now, now, time.Minute); got != AgentOffline {
-		t.Fatalf("a padded offline report derives %s", got)
 	}
 }

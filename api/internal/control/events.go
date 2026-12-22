@@ -237,27 +237,6 @@ func vocabularyList(fields []FieldError, path string, values []string, vocabular
 	return slices.Compact(slices.Sorted(slices.Values(values))), fields
 }
 
-// Matches reports whether f selects event for a caller limited to scope.
-// Purged events match no filter.
-func (f EventFilter) Matches(scope tenancy.Scope, event SecurityEvent) bool {
-	if event.PurgedAt != nil || (event.DeletedAt != nil) != f.Deleted || !scope.Allows(event.ApplicationID) {
-		return false
-	}
-	equal := func(want, got string) bool { return want == "" || want == got }
-	anyOf := func(want []string, got string) bool { return len(want) == 0 || slices.Contains(want, got) }
-	return equal(f.ApplicationID, event.ApplicationID) && equal(f.EnvironmentID, event.EnvironmentID) &&
-		equal(f.AgentID, event.AgentID) && equal(f.PolicyID, event.PolicyID) &&
-		equal(f.Hook, event.Hook) && equal(f.Algorithm, event.Algorithm) &&
-		anyOf(f.Types, event.Type) && anyOf(f.Severities, event.Severity) &&
-		anyOf(f.Actions, EventAction(event.Attributes)) &&
-		(f.Search == "" || containsFold(event.Message, f.Search) || containsFold(EventRequestOf(event.Attributes).URI, f.Search)) &&
-		(f.From.IsZero() || !event.OccurredAt.Before(f.From)) && (f.To.IsZero() || event.OccurredAt.Before(f.To))
-}
-
-func containsFold(text string, part string) bool {
-	return strings.Contains(strings.ToLower(text), strings.ToLower(part))
-}
-
 // EventPageSize is the page size a list request asks for, defaulted.
 func EventPageSize(limit *int) (int, error) {
 	if limit == nil {
@@ -273,20 +252,6 @@ func EventPageSize(limit *int) (int, error) {
 type EventCursor struct {
 	OccurredAt EventTime
 	ID         string
-}
-
-// CompareEventsNewestFirst orders events the way every list shows them:
-// newest first, then by id compared byte by byte (Postgres COLLATE "C").
-func CompareEventsNewestFirst(a, b SecurityEvent) int {
-	if order := b.OccurredAt.Compare(a.OccurredAt); order != 0 {
-		return order
-	}
-	return strings.Compare(b.ID, a.ID)
-}
-
-// Precedes reports whether event comes after the cursor's position in a list.
-func (c EventCursor) Precedes(event SecurityEvent) bool {
-	return CompareEventsNewestFirst(SecurityEvent{OccurredAt: c.OccurredAt, ID: c.ID}, event) < 0
 }
 
 // eventCursorToken is what an opaque cursor carries: its format version, the

@@ -65,8 +65,7 @@ func (s *Store) issueSession(ctx context.Context, verified control.User) (contro
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`, hashSecret(token), verified.ID, session.ExpiresAt); err != nil {
 			return control.User{}, err
 		}
-		// The account as it is now, not as the password check read it: roles
-		// changed since must not reach the session cache.
+		// The account as it is now, not as the password check read it.
 		user, err := entitlements.ScanUser(tx.QueryRowContext(ctx, `SELECT `+entitlements.UserColumns+` FROM users u WHERE u.id = $1`, verified.ID))
 		if err != nil {
 			return control.User{}, err
@@ -76,11 +75,7 @@ func (s *Store) issueSession(ctx context.Context, verified control.User) (contro
 	if err != nil {
 		return control.Session{}, control.User{}, err
 	}
-	user = publicUser(user)
-	if s.sessionCache != nil {
-		_ = s.sessionCache.SetSessionUser(ctx, hashSecret(token), user, session.ExpiresAt.Sub(s.now()))
-	}
-	return session, user, nil
+	return session, publicUser(user), nil
 }
 
 func (s *Store) Logout(ctx context.Context, token string) error {
@@ -89,7 +84,7 @@ func (s *Store) Logout(ctx context.Context, token string) error {
 		return control.ErrUnauthorized
 	}
 	tokenHash := hashSecret(token)
-	err := s.transact(ctx, signIn, func(ctx context.Context, tx *sql.Tx) error {
+	return s.transact(ctx, signIn, func(ctx context.Context, tx *sql.Tx) error {
 		var actor control.RecordedActor
 		err := tx.QueryRowContext(ctx, `
 			DELETE FROM sessions s USING users u
@@ -104,25 +99,14 @@ func (s *Store) Logout(ctx context.Context, token string) error {
 		}
 		return s.auditAs(ctx, tx, control.UserActor(actor.ID, actor.Email, actor.Name), "auth.logout", "session", nil)
 	})
-	if err != nil {
-		return err
-	}
-	if s.sessionCache != nil {
-		_ = s.sessionCache.DeleteSession(ctx, tokenHash)
-	}
-	return nil
 }
 
-// UserForToken is the enabled user of a live session. PostgreSQL decides, not
-// the session cache, so a cache that missed a logout or a role change never
-// grants stale access.
+// UserForToken is the enabled user of a live session, read afresh for every
+// request, so a logout or a role change holds from the next one.
 func (s *Store) UserForToken(ctx context.Context, token string) (control.User, error) {
 	tokenHash := hashSecret(token)
 	user, err := entitlements.ScanUser(s.one().QueryRowContext(ctx, sessionUser, tokenHash, s.now().UTC()))
 	if errors.Is(err, sql.ErrNoRows) {
-		if s.sessionCache != nil {
-			_ = s.sessionCache.DeleteSession(ctx, tokenHash)
-		}
 		return control.User{}, control.ErrUnauthorized
 	}
 	return user, err

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,8 @@ func normalizedStatusSQL(column string) string {
 	return `lower(btrim(` + column + `, E' \t\r\n\f\013') COLLATE "C")`
 }
 
-// connectivitySQL is control.AgentConnectivity in SQL, for agents whose last
-// heartbeat before cutoff makes them offline.
+// connectivitySQL is an agent's connectivity: offline when it reported so or
+// its last heartbeat is older than cutoff, online otherwise.
 func connectivitySQL(status string, lastSeen string, cutoff string) string {
 	return `CASE WHEN ` + normalizedStatusSQL(status) + ` = 'offline' OR ` + lastSeen + ` < ` + cutoff + `::timestamptz THEN 'offline' ELSE 'online' END`
 }
@@ -56,11 +57,11 @@ var escapeLike = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace
 // target, the canary bucket of the agent deciding between target and
 // baseline), whether that policy is consistent, and its policy status.
 // Every member of the filter that does not derive from assignments narrows
-// the agents before they are resolved, as control.AgentFleet.Page does. It
-// returns the common table expressions, ending in "classified", and the
-// condition the policy statuses put on them.
+// the agents before they are resolved. It returns the common table
+// expressions, ending in "classified", and the condition the policy statuses
+// put on them.
 func (s *Store) agentViewsSQL(filter agentFilter, fleet control.AgentFleet, args *sqlArgs) (string, string) {
-	connectivity := connectivitySQL("g.status", "g.last_seen_at", args.add(fleet.Now.Add(-s.offlineTTL())))
+	connectivity := connectivitySQL("g.status", "g.last_seen_at", args.add(fleet.Now.Add(-fleet.OfflineTTL)))
 	minimum := control.VersionKey(fleet.MinimumVersion)
 	minimumKey := args.add(sql.NullString{String: minimum, Valid: minimum != ""})
 	versionStatus := `CASE WHEN g.version_key IS NULL OR ` + minimumKey + `::text IS NULL THEN 'unknown'
@@ -437,7 +438,7 @@ func (s *Store) AuthorizeAgent(ctx context.Context, appID string, appSecret stri
 		if err != nil {
 			return control.AgentCredential{}, err
 		}
-		if storedSecretHash != hashSecret(appSecret) {
+		if subtle.ConstantTimeCompare([]byte(storedSecretHash), []byte(hashSecret(appSecret))) != 1 {
 			return control.AgentCredential{}, control.ErrUnauthorized
 		}
 		if environmentID != "" {

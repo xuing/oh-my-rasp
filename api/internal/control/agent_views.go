@@ -1,7 +1,6 @@
 package control
 
 import (
-	"cmp"
 	"regexp"
 	"slices"
 	"strconv"
@@ -42,28 +41,6 @@ type AgentFleet struct {
 	Now            time.Time
 	OfflineTTL     time.Duration
 	MinimumVersion string
-}
-
-// View derives an agent's view. The agent's effective policy is resolved.
-func (f AgentFleet) View(agent Agent) AgentView {
-	return AgentView{
-		Agent:         agent,
-		Connectivity:  AgentConnectivity(agent.Status, agent.LastSeenAt, f.Now, f.OfflineTTL),
-		VersionStatus: AgentVersionStatus(agent.Version, f.MinimumVersion),
-		PolicyStatus:  agentPolicyStatus(agent),
-	}
-}
-
-// AgentConnectivity is online while heartbeats arrive within the offline
-// threshold, unless the daemon reported that it went offline.
-func AgentConnectivity(reported string, lastSeenAt time.Time, now time.Time, offlineTTL time.Duration) string {
-	if offlineTTL <= 0 {
-		offlineTTL = DefaultAgentOfflineTTL
-	}
-	if NormalizedStatus(reported) == "offline" || lastSeenAt.IsZero() || lastSeenAt.Before(now.Add(-offlineTTL)) {
-		return AgentOffline
-	}
-	return AgentOnline
 }
 
 // AgentVersionStatus compares an agent version with the minimum. Either side
@@ -123,21 +100,6 @@ func VersionKey(version string) string {
 func writeNumber(key *strings.Builder, digits string) {
 	length := strconv.Itoa(len(digits))
 	key.WriteString(strconv.Itoa(len(length)) + length + digits)
-}
-
-func agentPolicyStatus(agent Agent) string {
-	state := agent.RuntimeState
-	switch {
-	case agent.Effective == nil:
-		return PolicyUnassigned
-	case state != nil && state.ControlWriteRefused != nil && *state.ControlWriteRefused:
-		return PolicyRefused
-	case state == nil:
-		return PolicyUnknown
-	case state.InstalledPolicyID == agent.Effective.PolicyID && state.InstalledPolicyVersion == agent.Effective.Version:
-		return PolicyInSync
-	}
-	return PolicyDrift
 }
 
 // reportedStatuses are the statuses a heartbeat may report.
@@ -210,59 +172,6 @@ type AgentQuery struct {
 type AgentPage struct {
 	Items []AgentView
 	Total int
-}
-
-// Page reads agents the way the database does. The members of the query that
-// do not derive from assignments narrow the agents first; each agent left is
-// resolved, and one whose assignment is inconsistent fails the read whatever
-// page it would be on; the policy statuses filter the views that resolve.
-// Views are ordered online first, then by sort key and id, and cut to the
-// page.
-func (f AgentFleet) Page(agents []Agent, current Assignments, query AgentQuery) (AgentPage, error) {
-	term := AgentSearchTerm(query.Search)
-	matches := make([]AgentView, 0, len(agents))
-	for _, agent := range agents {
-		agent.Effective, agent.RuntimeState = nil, agent.RuntimeState.Clone()
-		view := f.View(agent)
-		switch {
-		case !query.Scope.Matches(view.ApplicationID, query.ApplicationID),
-			query.EnvironmentID != "" && view.EnvironmentID != query.EnvironmentID,
-			!query.IncludeIgnored && !view.IgnoredAt.IsZero(),
-			term != "" && !strings.Contains(AgentSearchKey(agent), term),
-			query.Connectivity != "" && view.Connectivity != query.Connectivity,
-			len(query.VersionStatuses) > 0 && !slices.Contains(query.VersionStatuses, view.VersionStatus):
-			continue
-		}
-		effective, err := current.Resolve(agent.ID, agent.ApplicationID, agent.EnvironmentID)
-		if err != nil {
-			return AgentPage{}, err
-		}
-		view.Effective = effective
-		view.PolicyStatus = agentPolicyStatus(view.Agent)
-		if len(query.PolicyStatuses) == 0 || slices.Contains(query.PolicyStatuses, view.PolicyStatus) {
-			matches = append(matches, view)
-		}
-	}
-	slices.SortFunc(matches, func(x, y AgentView) int {
-		return cmp.Or(
-			cmp.Compare(connectivityRank(x.Connectivity), connectivityRank(y.Connectivity)),
-			cmp.Compare(AgentSortKey(x.Agent), AgentSortKey(y.Agent)),
-			cmp.Compare(x.ID, y.ID),
-		)
-	})
-	page := AgentPage{Items: matches, Total: len(matches)}
-	page.Items = page.Items[min(query.Offset, len(matches)):]
-	if query.Limit > 0 && len(page.Items) > query.Limit {
-		page.Items = page.Items[:query.Limit]
-	}
-	return page, nil
-}
-
-func connectivityRank(connectivity string) int {
-	if connectivity == AgentOnline {
-		return 0
-	}
-	return 1
 }
 
 // AgentSearchTerm is a search as stores match it: trimmed and case-folded.

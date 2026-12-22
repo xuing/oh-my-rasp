@@ -38,7 +38,6 @@ type Store struct {
 	agentOfflineTTL     time.Duration
 	lockWait            time.Duration
 	analytics           EventAnalytics
-	sessionCache        SessionCache
 	checkPassword       control.PasswordCheck
 }
 
@@ -54,12 +53,6 @@ type EventAnalytics interface {
 
 type RuleOverheadAnalytics interface {
 	RecordRuleOverheads(ctx context.Context, samples []control.RuleOverheadSample) error
-}
-
-type SessionCache interface {
-	GetSessionUser(ctx context.Context, tokenHash string) (control.User, bool, error)
-	SetSessionUser(ctx context.Context, tokenHash string, user control.User, ttl time.Duration) error
-	DeleteSession(ctx context.Context, tokenHash string) error
 }
 
 func NewStore(db *sql.DB, now func() time.Time) *Store {
@@ -83,13 +76,6 @@ func (s *Store) WithAgentOfflineTTL(ttl time.Duration) *Store {
 	return s
 }
 
-// WithLockWait bounds how long a write waits for its turn before it answers
-// "unavailable" (defaultLockWait when not set).
-func (s *Store) WithLockWait(wait time.Duration) *Store {
-	s.lockWait = wait
-	return s
-}
-
 func (s *Store) offlineTTL() time.Duration {
 	if s.agentOfflineTTL <= 0 {
 		return control.DefaultAgentOfflineTTL
@@ -99,11 +85,6 @@ func (s *Store) offlineTTL() time.Duration {
 
 func (s *Store) WithEventAnalytics(analytics EventAnalytics) *Store {
 	s.analytics = analytics
-	return s
-}
-
-func (s *Store) WithSessionCache(cache SessionCache) *Store {
-	s.sessionCache = cache
 	return s
 }
 
@@ -241,16 +222,11 @@ type pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// CheckReadiness pings the required Postgres dependency (and any wired cache /
-// analytics backends that expose a cheap Ping) so /readyz reflects real health.
+// CheckReadiness pings PostgreSQL and, when there is one, the analytics
+// backend.
 func (s *Store) CheckReadiness(ctx context.Context) error {
 	if err := s.ping(ctx); err != nil {
 		return fmt.Errorf("postgres: %w", err)
-	}
-	if p, ok := s.sessionCache.(pinger); ok {
-		if err := p.Ping(ctx); err != nil {
-			return fmt.Errorf("valkey: %w", err)
-		}
 	}
 	if p, ok := s.analytics.(pinger); ok {
 		if err := p.Ping(ctx); err != nil {
@@ -338,22 +314,4 @@ func mapConstraintError(err error) error {
 		return fmt.Errorf("%w: the request contains a value that is not allowed", control.ErrInvalid)
 	}
 	return err
-}
-
-// queryStrings returns the single text column of every row query selects.
-func queryStrings(ctx context.Context, q reader, query string, args ...any) ([]string, error) {
-	rows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var values []string
-	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
-			return nil, err
-		}
-		values = append(values, value)
-	}
-	return values, rows.Err()
 }

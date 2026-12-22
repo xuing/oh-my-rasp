@@ -198,7 +198,7 @@ go run ./cmd/ohmyrasp-api
 
 - `OHMYRASP_POSTGRES_DSN`: required; holds control-plane state, RBAC, policies, settings, audit logs, and security events (the record ClickHouse analytics is rebuilt from).
 - `OHMYRASP_CLICKHOUSE_DSN`: optional; enables the observability analytics (rule overhead, detection latency, agent overhead, policy performance). ClickHouse holds a projection of events without their content, which the API rebuilds from PostgreSQL a month at a time, plus dependency observations and rule-overhead rollups.
-- `OHMYRASP_VALKEY_ADDR`: optional for local experiments, recommended in production for session caching, agent policy caching, and API rate limiting.
+- `OHMYRASP_VALKEY_ADDR`: optional for local experiments, recommended in production. Several API replicas then share one count of requests and of failed sign-ins.
 - `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`: required only on the first start, which initializes an empty database (admin and default application); a database that is already initialized starts without it.
 - `OHMYRASP_BOOTSTRAP_APP_SECRET`: optional agent secret of that default application, read only when an empty database is initialized; when it is unset, the API generates a random one.
 

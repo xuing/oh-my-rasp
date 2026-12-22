@@ -87,7 +87,7 @@ func TestFleetReadsAreBoundedInSQL(t *testing.T) {
 
 // Connectivity is derived in the database from real rows: a heartbeat older
 // than the threshold makes an agent offline, one exactly at the threshold
-// does not, as control.AgentConnectivity says.
+// does not.
 func TestAgentConnectivityAtTheThreshold(t *testing.T) {
 	f := newFleetFixture(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
@@ -100,12 +100,12 @@ func TestAgentConnectivityAtTheThreshold(t *testing.T) {
 			t.Fatal(err)
 		}
 		view, err := f.store.GetAgent(t.Context(), agent.ID)
-		want := control.AgentConnectivity("online", lastSeen, now, 90*time.Second)
-		if err != nil || view.Connectivity != want {
-			t.Fatalf("heartbeat %s the threshold: %q, Go says %q (%v)", name, view.Connectivity, want, err)
+		want := control.AgentOnline
+		if name == "before" {
+			want = control.AgentOffline
 		}
-		if (name == "before") != (want == control.AgentOffline) {
-			t.Fatalf("heartbeat %s the threshold: Go says %q", name, want)
+		if err != nil || view.Connectivity != want {
+			t.Fatalf("heartbeat %s the threshold: %q, want %q (%v)", name, view.Connectivity, want, err)
 		}
 	}
 }

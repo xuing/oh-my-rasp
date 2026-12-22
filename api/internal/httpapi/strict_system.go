@@ -20,12 +20,17 @@ type readinessChecker interface {
 	CheckReadiness(ctx context.Context) error
 }
 
-// GetReadiness pings the store's dependencies. /healthz stays a cheap
-// liveness probe; readiness answers 503 when a dependency is unreachable.
+// GetReadiness asks the store and the rate limiter for their dependencies.
+// /healthz stays a cheap liveness probe; readiness answers 503 when a
+// dependency is unreachable.
 func (s *strictServer) GetReadiness(ctx context.Context, _ generated.GetReadinessRequestObject) (generated.GetReadinessResponseObject, error) {
-	if checker, ok := s.server.store.(readinessChecker); ok {
-		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for _, part := range []any{s.server.store, s.server.rateLimiter} {
+		checker, ok := part.(readinessChecker)
+		if !ok {
+			continue
+		}
 		if err := checker.CheckReadiness(ctx); err != nil {
 			s.server.logger.Warn("readiness check failed", "error", err)
 			return nil, fmt.Errorf("%w: a required dependency is unreachable", control.ErrUnavailable)

@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
-	vkstore "github.com/ohmyrasp/control-plane/internal/storage/valkey"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
@@ -26,18 +24,6 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 
 	now := func() time.Time { return time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC) }
 	store := must(NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", "postgres-test-admin-password", "Default Admin"))
-	var cache *vkstore.Cache
-	if addr := os.Getenv("OHMYRASP_VALKEY_TEST_ADDR"); addr != "" {
-		cache, err = vkstore.New(addr, os.Getenv("OHMYRASP_VALKEY_TEST_USERNAME"), os.Getenv("OHMYRASP_VALKEY_TEST_PASSWORD"))
-		if err != nil {
-			t.Fatalf("new valkey cache: %v", err)
-		}
-		defer cache.Close()
-		// Isolate from the valkey package's integration test, which runs
-		// concurrently under `go test ./...` against the same server.
-		cache.WithKeyNamespace(fmt.Sprintf("test:postgres:%d", time.Now().UnixNano()))
-		store.WithSessionCache(cache)
-	}
 	if err := store.EnsureSeedData(ctx); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -53,11 +39,6 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}
 	if _, err := store.UserForToken(ctx, session.Token); err != nil {
 		t.Fatalf("user for token: %v", err)
-	}
-	if cache != nil {
-		if cached, found, err := cache.GetSessionUser(ctx, hashSecret(session.Token)); err != nil || !found || cached.ID != admin.ID {
-			t.Fatalf("expected valkey session cache hit, found=%v user=%#v err=%v", found, cached, err)
-		}
 	}
 
 	suffix := time.Now().UnixNano()
