@@ -145,12 +145,12 @@ func TestPostgresStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
 		event   control.SecurityEvent
 		recycle bool
 	}{
-		{control.SecurityEvent{Type: "hook", Hook: "sql", Severity: "critical", Message: "union select", Attributes: map[string]any{"action": "block", "request.uri": "/search?q=1"}}, false},
+		{control.SecurityEvent{Type: "hook", Hook: "sql", Severity: "critical", Message: "union select", Attributes: map[string]any{"action": "block", "request.uri": "/search?q=1", "request.remote_addr": "2001:db8:0:0:0:0:0:1"}}, false},
 		{control.SecurityEvent{Type: "hook", Hook: "sql", Severity: "warning", Message: "tautology", Attributes: map[string]any{"action": "log"}}, false},
 		{control.SecurityEvent{Type: "performance", Hook: "command", Severity: "weird", Message: "shell", Attributes: map[string]any{"action": "observe"}}, false},
 		{control.SecurityEvent{Type: "error", Hook: "command", Severity: "low", Message: "hook fired"}, false},
 		{control.SecurityEvent{Type: "crash", Message: "agent crashed"}, false},
-		{control.SecurityEvent{Type: "hook", Hook: "sql", Severity: "FATAL", Message: "recycled fatal", Attributes: map[string]any{"action": "block"}}, true},
+		{control.SecurityEvent{Type: "hook", Hook: "sql", Severity: "FATAL", Message: "recycled fatal", Attributes: map[string]any{"action": "block", "request": map[string]any{"remote_addr": "2001:db8::1"}}}, true},
 		{control.SecurityEvent{Type: "error", Hook: "SQL", Severity: "info", Message: "recycled hook", Attributes: map[string]any{"action": "log"}}, true},
 	} {
 		ingested := source.ingest(t, store, fixture.event)
@@ -197,6 +197,15 @@ func TestPostgresStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
 		{"search of the request uri", inApp(control.EventFilter{Search: "SEARCH?Q"}),
 			[]string{"union select"},
 			control.EventFacets{Total: 1, Types: counts("hook", 1), Severities: counts("critical", 1), Actions: counts("blocked", 1), Hooks: counts("sql", 1)}},
+		{"search of the peer's address", inApp(control.EventFilter{Search: "2001:DB8"}),
+			[]string{"union select"},
+			control.EventFacets{Total: 1, Types: counts("hook", 1), Severities: counts("critical", 1), Actions: counts("blocked", 1), Hooks: counts("sql", 1)}},
+		{"one peer", inApp(control.EventFilter{RemoteAddr: "[2001:db8::1]"}),
+			[]string{"union select"},
+			control.EventFacets{Total: 1, Types: counts("hook", 1), Severities: counts("critical", 1), Actions: counts("blocked", 1), Hooks: counts("sql", 1)}},
+		{"one peer in the recycle bin", inApp(control.EventFilter{RemoteAddr: "2001:db8::1", Deleted: true}),
+			[]string{"recycled fatal"},
+			control.EventFacets{Total: 1, Types: counts("hook", 1), Severities: counts("critical", 1), Actions: counts("blocked", 1), Hooks: counts("sql", 1)}},
 		{"filters combined", inApp(control.EventFilter{Types: []string{"hook", "error"}, Actions: []string{"unknown"}}),
 			[]string{"hook fired"},
 			control.EventFacets{Total: 1, Types: counts("error", 1), Severities: counts("low", 1), Actions: counts("unknown", 1), Hooks: counts("command", 1)}},
@@ -212,6 +221,10 @@ func TestPostgresStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
 		{"nothing", inApp(control.EventFilter{Types: []string{"crash"}, Hook: "sql"}), nil,
 			control.EventFacets{Types: counts(), Severities: counts(), Actions: counts(), Hooks: counts()}},
 	} {
+		var err error
+		if tc.filter, err = tc.filter.Normalize(); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
 		listed := listAll(t, store, admin.In(t.Context()), tc.filter, control.MaxEventPageSize)
 		var messages []string
 		for _, event := range listed {

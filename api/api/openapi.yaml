@@ -2459,9 +2459,10 @@ paths:
         in: query
         schema:
           $ref: "#/components/schemas/ResourceID"
+      - $ref: "#/components/parameters/RemoteAddrQuery"
       - name: q
         in: query
-        description: Matches message or request URI
+        description: Matches message, request URI or remote address
         schema: {type: string, maxLength: 200}
       - $ref: "#/components/parameters/From"
       - $ref: "#/components/parameters/To"
@@ -2517,6 +2518,7 @@ paths:
         in: query
         schema:
           $ref: "#/components/schemas/ResourceID"
+      - $ref: "#/components/parameters/RemoteAddrQuery"
       - name: q
         in: query
         schema: {type: string, maxLength: 200}
@@ -3022,6 +3024,11 @@ components:
         maxItems: 3
         items:
           $ref: "#/components/schemas/EventAction"
+    RemoteAddrQuery:
+      name: remote_addr
+      in: query
+      description: Events whose request came from this IPv4 or IPv6 address, in any spelling. Anything else is 400.
+      schema: {type: string}
   schemas:
     UserConflict:
       allOf:
@@ -4688,6 +4695,9 @@ components:
         method: {type: string}
         uri: {type: string}
         query: {type: string}
+        remote_addr:
+          type: string
+          description: The peer as the application's container names it, an IP address in its canonical spelling. X-Forwarded-For is not read.
     EventPage:
       type: object
       required: [items]

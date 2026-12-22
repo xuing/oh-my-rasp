@@ -74,6 +74,37 @@ func TestEventFilterEnforcesTheContractLimits(t *testing.T) {
 	}
 }
 
+// Containers spell one address in several ways, and an analyst pastes it in
+// another: what is stored and what filters it agree on one spelling.
+func TestRemoteAddressHasOneSpelling(t *testing.T) {
+	for spelling, want := range map[string]string{
+		"203.0.113.7": "203.0.113.7", " 203.0.113.7 ": "203.0.113.7", "::ffff:203.0.113.7": "203.0.113.7",
+		"2001:db8:0:0:0:0:0:1": "2001:db8::1", "[2001:DB8::1]": "2001:db8::1", "fe80::1%eth0": "fe80::1",
+	} {
+		filter, err := control.EventFilter{RemoteAddr: spelling}.Normalize()
+		if err != nil || filter.RemoteAddr != want {
+			t.Errorf("filter %q: expected %s, got %q (%v)", spelling, want, filter.RemoteAddr, err)
+		}
+		for _, attributes := range []map[string]any{
+			{"request.remote_addr": spelling}, {"request": map[string]any{"remote_addr": spelling}},
+		} {
+			event, err := control.IngestedEvent(control.SecurityEvent{Attributes: attributes}, time.Now())
+			if got := control.EventRequestOf(event.Attributes).RemoteAddr; err != nil || got != want {
+				t.Errorf("event %v: expected %s, got %q (%v)", attributes, want, got, err)
+			}
+		}
+	}
+	// A container that reports no address is shown as it reported, and no address filter names it.
+	event, err := control.IngestedEvent(control.SecurityEvent{Attributes: map[string]any{"request.remote_addr": "unknown"}}, time.Now())
+	if got := control.EventRequestOf(event.Attributes).RemoteAddr; err != nil || got != "unknown" {
+		t.Errorf("expected the text reported, got %q (%v)", got, err)
+	}
+	for _, text := range []string{"unknown", "203.0.113", "203.0.113.0/24", "203.0.113.7:443"} {
+		_, err := control.EventFilter{RemoteAddr: text}.Normalize()
+		expectFields(t, err, control.FieldError{Path: "/remote_addr", Code: control.FieldInvalidFormat})
+	}
+}
+
 func TestEventCursorIsBoundToItsFilter(t *testing.T) {
 	filter, err := control.EventFilter{Types: []string{"hook", "attack"}}.Normalize()
 	if err != nil {
