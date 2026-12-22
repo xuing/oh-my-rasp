@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -130,6 +132,8 @@ run_baseline_sampler() {
 }
 
 run_protected_sampler() {
+  # The JavaScript in the request, the listing of the /etc it names, and the JavaScript when it runs.
+  local rules=(java8_request_dynamic_script_config java8_directory_userinput java8_script_engine_runtime_execution)
   local payload="${protected_dir}/sampler-payload.json"
   local status
   local response
@@ -143,17 +147,13 @@ run_protected_sampler() {
       echo "protected Druid returned command output despite Java8 RASP" >&2
       exit 1
     fi
-    if grep -Eq '("hook":"FileSystem\.list".*"algorithm":"java8_directory_userinput"|"hook":"ScriptEngine\.eval".*"algorithm":"java8_script_engine_runtime_execution").*"action":"block"' \
-      "$protected_log"; then
+    if ohmyrasp_blocked_by "$protected_log" "${rules[@]}" >/dev/null; then
       cp "$response" "${protected_dir}/sampler-blocked.response"
-      return
+      break
     fi
     sleep 3
   done
-  cat "$protected_log" >&2 || true
-  cat "${protected_dir}"/sampler-*.response >&2 || true
-  echo "missing java8_directory_userinput or java8_script_engine_runtime_execution block event for Druid CVE-2021-25646" >&2
-  exit 1
+  ohmyrasp_expect_block "$protected_log" "Druid CVE-2021-25646" "${rules[@]}"
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

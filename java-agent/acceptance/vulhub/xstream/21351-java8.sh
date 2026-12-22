@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -255,10 +257,7 @@ if ! grep -q '^TIMEOUT ' "$protected_listener"; then
   echo "protected XStream CVE-2021-21351 still reached the outbound LDAP listener" >&2
   exit 1
 fi
-if ! grep -Eq '"algorithm":"(java8_request_typed_payload_deserialization|java8_jndi_remote_lookup)".*"action":"block"' "$protected_log"; then
-  sed -n '1,200p' "$protected_log" >&2
-  echo "missing java8_request_typed_payload_deserialization or java8_jndi_remote_lookup block event for XStream CVE-2021-21351" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "XStream CVE-2021-21351" \
+  java8_request_typed_payload_deserialization java8_jndi_remote_lookup
 
 echo "vulhub XStream CVE-2021-21351 Java8 acceptance passed"

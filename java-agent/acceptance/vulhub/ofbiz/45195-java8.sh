@@ -12,6 +12,8 @@ attacker_port="${OHMYRASP_VULHUB_OFBIZ_45195_ATTACKER_PORT:-18494}"
 attacker_host="${OHMYRASP_VULHUB_OFBIZ_45195_ATTACKER_HOST:-attacker.com}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-ofbiz-18.12.15-45195-java8-baseline"
 protected_dir="logs/vulhub-ofbiz-18.12.15-45195-java8-protected"
@@ -155,31 +157,10 @@ wait_for_protected_startup() {
   exit 1
 }
 
-script_write_block_count() {
-  grep -Ec '"algorithm":"java8_file_script_write".*"action":"block"' "$protected_log" || true
-}
-
-wait_for_script_write_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(script_write_block_count)"
-    if (( count > previous )); then
-      printf 'script_write_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java8_file_script_write block event for OFBiz CVE-2024-45195" >&2
-  exit 1
-}
-
 assert_only_script_write_detection() {
   if grep -F '"event":"ohmyrasp-detection"' "$protected_log" \
-    | grep -Fv '"algorithm":"java8_file_script_write"' >&2; then
-    echo "protected OFBiz produced a non-file-write detection for CVE-2024-45195" >&2
+    | grep -Ev '"algorithm":"(java8_request_remote_import_script_write|java8_file_script_write)"' >&2; then
+    echo "protected OFBiz produced a detection other than the script write for CVE-2024-45195" >&2
     exit 1
   fi
 }
@@ -237,12 +218,11 @@ run_protected() {
     exit 1
   fi
 
-  local previous_count
   local status
-  previous_count="$(script_write_block_count)"
   status="$(post_viewdatafile "$protected_port" "${protected_dir}/viewdatafile-index.response" protected)"
   printf 'protected_viewdatafile_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  wait_for_script_write_block "$previous_count"
+  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2024-45195" \
+    java8_request_remote_import_script_write java8_file_script_write
   assert_only_script_write_detection
   if docker exec "$protected_name" grep -Fq "OhMyRASP" \
     /usr/src/apache-ofbiz/applications/accounting/webapp/accounting/index.jsp; then

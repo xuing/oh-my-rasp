@@ -10,6 +10,8 @@ baseline_port="${OHMYRASP_VULHUB_STRUTS2_S2046_BASELINE_PORT:-18532}"
 protected_port="${OHMYRASP_VULHUB_STRUTS2_S2046_PROTECTED_PORT:-18533}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-struts2-s2-046-java8-baseline"
 protected_dir="logs/vulhub-struts2-s2-046-java8-protected"
@@ -139,10 +141,6 @@ if grep -q 'uid=' "${protected_dir}/attack.response"; then
   echo "protected Struts2 S2-046 filename OGNL returned command output despite Java8 RASP" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_command_execution_exploit_primitive".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java8_command_execution_exploit_primitive block event for Struts2 S2-046" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Struts2 S2-046" java8_command_execution_exploit_primitive
 
 echo "vulhub Struts2 S2-046 Java8 acceptance passed"

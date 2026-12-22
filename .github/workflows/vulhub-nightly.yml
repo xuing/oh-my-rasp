@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       filter:
-        description: "Optional Vulhub script substring/glob filter (e.g. fastjson/ or spring/)"
+        description: "Only the Vulhub scripts matching one of these substrings or globs, separated by spaces (e.g. fastjson/ spring/java11)"
         required: false
         default: ""
       include_legacy:
@@ -93,9 +93,10 @@ jobs:
         run: |
           set -euo pipefail
           args=(--shard "$SHARD" --skip-build --no-image-archive --force-cleanup --prune-dangling --min-root-free-gb 4 --cache-dir "${RUNNER_TEMP}/ohmyrasp-vulhub")
-          if [ -n "$FILTER" ]; then
-            args+=(--filter "$FILTER")
-          fi
+          read -ra filters <<< "$FILTER"
+          for filter in "${filters[@]}"; do
+            args+=(--filter "$filter")
+          done
           if [ "$INCLUDE_LEGACY" != "true" ]; then
             args+=(--skip-legacy)
           fi
@@ -106,6 +107,17 @@ jobs:
         with:
           name: vulhub-report-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/ohmyrasp-vulhub/runs/
+          if-no-files-found: ignore
+          retention-days: 7
+      # A script prints the end of the story; why an application answered 500 or never started is in these.
+      - name: Upload the event and container logs of a failed shard
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vulhub-container-logs-shard-${{ matrix.shard }}
+          path: |
+            java-agent/logs/**/events.jsonl
+            java-agent/logs/**/container.log
           if-no-files-found: ignore
           retention-days: 7
 

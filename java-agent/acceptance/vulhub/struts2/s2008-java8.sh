@@ -11,6 +11,8 @@ baseline_port="${OHMYRASP_VULHUB_STRUTS2_S2008_BASELINE_PORT:-18564}"
 protected_port="${OHMYRASP_VULHUB_STRUTS2_S2008_PROTECTED_PORT:-18565}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-struts2-s2-008-java8-baseline"
 protected_dir="logs/vulhub-struts2-s2-008-java8-protected"
@@ -138,14 +140,7 @@ if docker exec "$protected_name" test -e "$marker"; then
   echo "protected Struts2 S2-008 created ${marker} despite Java8 RASP; status=${protected_status}" >&2
   exit 1
 fi
-for _ in $(seq 1 30); do
-  if grep -q '"algorithm":"java8_command_execution_exploit_primitive".*"action":"block"' "$protected_log"; then
-    echo "vulhub Struts2 S2-008 Java8 acceptance passed"
-    exit 0
-  fi
-  sleep 1
-done
+ohmyrasp_expect_block "$protected_log" "Struts2 S2-008" \
+  java8_request_expression_parameter java8_command_execution_exploit_primitive
 
-cat "$protected_log" >&2
-echo "missing java8_command_execution_exploit_primitive block event for Struts2 S2-008" >&2
-exit 1
+echo "vulhub Struts2 S2-008 Java8 acceptance passed"

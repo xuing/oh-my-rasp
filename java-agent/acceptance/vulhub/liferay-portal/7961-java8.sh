@@ -12,6 +12,8 @@ http_port="${OHMYRASP_VULHUB_LIFERAY_7961_HTTP_PORT:-8000}"
 readme="${OHMYRASP_VULHUB_LIFERAY_7961_README:-${OHMYRASP_VULHUB_ROOT:?set OHMYRASP_VULHUB_ROOT to a Vulhub checkout}/liferay-portal/CVE-2020-7961/README.md}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-liferay-7961-java8-baseline"
 protected_dir="logs/vulhub-liferay-7961-java8-protected"
@@ -180,10 +182,7 @@ if docker exec "$protected_name" test -e "$marker"; then
   echo "protected Liferay CVE-2020-7961 created ${marker} despite Java8 RASP" >&2
   exit 1
 fi
-if ! grep -q '"hook":"URLClassLoader".*"algorithm":"java8_classloader_remote_codebase".*"action":"block".*"decision_basis":"url_class_definition"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing URLClassLoader class-definition java8_classloader_remote_codebase block event for Liferay CVE-2020-7961" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Liferay CVE-2020-7961" \
+  java8_request_typed_parameter_deserialization java8_classloader_remote_codebase
 
 echo "vulhub Liferay CVE-2020-7961 Java8 acceptance passed"

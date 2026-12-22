@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -21,7 +23,6 @@ protected_poc_timeout_seconds="${OHMYRASP_VULHUB_NACOS_PROTECTED_POC_TIMEOUT_SEC
 baseline_dir="logs/vulhub-nacos-2021-29442-java8-baseline"
 protected_dir="logs/vulhub-nacos-2021-29442-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
-protected_block_regex='"algorithm":"(java8_command_execution_exploit_primitive|java8_request_internal_identity)".*"action":"block"'
 
 copy_artifacts() {
   local name="$1"
@@ -150,12 +151,8 @@ run_protected() {
     echo "protected Nacos still returned command output" >&2
     exit 1
   fi
-  if ! grep -Eq "$protected_block_regex" "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    cat "${protected_dir}/cve-2021-29442-poc.out" >&2 || true
-    echo "missing command-execution or internal-identity block event for Nacos CVE-2021-29442" >&2
-    exit 1
-  fi
+  ohmyrasp_expect_block "$protected_log" "Nacos CVE-2021-29442" \
+    java8_sql_derby_code_execution java8_command_execution_exploit_primitive
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

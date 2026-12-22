@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -161,10 +163,7 @@ if grep -q 'uid=0(root)' "${protected_dir}/verification.response"; then
   echo "protected AJ-Report returned command output despite Java8 RASP" >&2
   exit 1
 fi
-if ! grep -q '"hook":"ScriptEngine.eval".*"algorithm":"java8_script_engine_runtime_execution".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java8_script_engine_runtime_execution block event for AJ-Report CNVD-2024-15077" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "AJ-Report CNVD-2024-15077" \
+  java8_request_dynamic_script_config java8_script_engine_runtime_execution
 
 echo "vulhub AJ-Report CNVD-2024-15077 Java8 acceptance passed"

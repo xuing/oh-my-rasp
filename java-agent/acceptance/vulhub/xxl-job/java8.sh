@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -183,11 +185,7 @@ run_protected() {
     echo "XXL-JOB protected executor still created ${marker}" >&2
     exit 1
   fi
-  if ! grep -Eq '"algorithm":"java8_command_execution_shell_meta".*"action":"block"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "missing java8_command_execution_shell_meta block event for XXL-JOB /run" >&2
-    exit 1
-  fi
+  ohmyrasp_expect_block "$protected_log" "XXL-JOB /run" java8_command_execution_shell_meta
   copy_artifacts "$protected_project" "$protected_dir"
   cleanup_project "$protected_project"
 }

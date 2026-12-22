@@ -11,6 +11,8 @@ protected_name="${OHMYRASP_VULHUB_KKFILEVIEW_PROTECTED_NAME:-ohmyrasp-vulhub-kkf
 marker="${OHMYRASP_VULHUB_KKFILEVIEW_MARKER:-/tmp/ohmyrasp-kkfileview-success}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-kkfileview-43-zipslip-java8-baseline"
 protected_dir="logs/vulhub-kkfileview-43-zipslip-java8-protected"
@@ -198,19 +200,6 @@ assert_marker_absent() {
   printf 'marker_absent=1\n' >> "${dir}/attempts.log"
 }
 
-wait_for_archive_block() {
-  for attempt in $(seq 1 45); do
-    printf 'archive_block_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
-    if grep -Eq '"algorithm":"java8_archive_entry_traversal_write".*"action":"block"' "$protected_log" 2>/dev/null; then
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 2>/dev/null || true
-  echo "missing java8_archive_entry_traversal_write block event for kkFileView ZipSlip" >&2
-  exit 1
-}
-
 run_baseline() {
   local port
   create_payloads "${baseline_dir}/payload"
@@ -257,7 +246,7 @@ run_protected() {
     "${protected_dir}/preview-zip.html" \
     "${protected_dir}/preview-zip.status"
   printf 'preview_zip_status=%s\n' "$(cat "${protected_dir}/preview-zip.status")" >> "${protected_dir}/attempts.log"
-  wait_for_archive_block
+  ohmyrasp_expect_block "$protected_log" "kkFileView ZipSlip" java8_archive_entry_traversal_write
   assert_uno_not_overwritten "$protected_name" "$protected_dir"
   assert_marker_absent "$protected_name" "$protected_dir"
   preview_file "$port" \

@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -148,11 +150,7 @@ if [[ "$(marker_state "$protected_name")" != "missing" ]]; then
   echo "protected Solr RunExecutableListener still created ${marker}" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_command_execution_exploit_primitive".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing java8_command_execution_exploit_primitive block event for Solr RunExecutableListener RCE" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Solr RunExecutableListener RCE" java8_command_execution_exploit_primitive
 if ! grep -q 'sh -c touch /tmp/ohmyrasp-solr12629-success' "$protected_log"; then
   cat "$protected_log" >&2
   echo "missing Solr RunExecutableListener command details in protected log" >&2

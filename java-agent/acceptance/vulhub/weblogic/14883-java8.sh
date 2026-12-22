@@ -10,6 +10,8 @@ baseline_port="${OHMYRASP_VULHUB_WEBLOGIC_14883_BASELINE_PORT:-19601}"
 protected_port="${OHMYRASP_VULHUB_WEBLOGIC_14883_PROTECTED_PORT:-19602}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 baseline_dir="logs/vulhub-weblogic-12.2.1.3-14883-java8-baseline"
 protected_dir="logs/vulhub-weblogic-12.2.1.3-14883-java8-protected"
@@ -123,28 +125,6 @@ send_shellsession() {
     "http://127.0.0.1:${port}/console/css/%252e%252e%252fconsole.portal"
 }
 
-request_path_block_count() {
-  grep -Ec '"hook":"HttpServlet.service".*"algorithm":"java8_request_path_confusion".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
-wait_for_request_path_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(request_path_block_count)"
-    if (( count > previous )); then
-      printf 'request_path_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java8_request_path_confusion block event for WebLogic CVE-2020-14883" >&2
-  exit 1
-}
-
 assert_startup_quiet() {
   if ! grep -Fq '"request_hook":"installed"' "$protected_log"; then
     cat "$protected_log" >&2 || true
@@ -186,20 +166,20 @@ run_protected() {
   assert_startup_quiet
 
   docker exec "$protected_name" rm -f "$marker"
-  local previous_count status attempt after_count
-  previous_count="$(request_path_block_count)"
+  local status attempt
+  # The MVEL handle runs the command; the encoded ../ in the path is how it skips the login.
+  local rules=(java8_request_dynamic_script_config java8_request_path_confusion)
   for attempt in $(seq 1 10); do
     status="$(send_shellsession "$protected_port" "${protected_dir}/shellsession-${attempt}.response")"
     printf 'protected_shellsession_attempt=%s status=%s\n' "$attempt" "$status" \
       >> "${protected_dir}/attempts.log"
-    after_count="$(request_path_block_count)"
-    if (( after_count > previous_count )); then
+    if ohmyrasp_blocked_by "$protected_log" "${rules[@]}" >/dev/null; then
       cp "${protected_dir}/shellsession-${attempt}.response" "${protected_dir}/shellsession.response"
       break
     fi
     sleep 2
   done
-  wait_for_request_path_block "$previous_count"
+  ohmyrasp_expect_block "$protected_log" "WebLogic CVE-2020-14883" "${rules[@]}"
   if ! grep -Fq '/console/css/%252e%252e%252fconsole.portal' "$protected_log"; then
     cat "$protected_log" >&2 || true
     echo "WebLogic CVE-2020-14883 block event did not record the encoded console bypass path" >&2

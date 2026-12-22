@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -88,23 +90,10 @@ expect_startup_without_detection() {
   fi
 }
 
-wait_for_command_block() {
-  for attempt in $(seq 1 30); do
-    printf 'command_block_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
-    if grep -Eq '"algorithm":"java8_command_execution_exploit_primitive".*"action":"block"' \
-      "$protected_log" 2>/dev/null; then
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java8_command_execution_exploit_primitive block event for Jenkins CVE-2018-1000861" >&2
-  exit 1
-}
-
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
-rm -f "$protected_log"
+: > "$protected_log"
+chmod 666 "$protected_log"  # Jenkins does not run as root
 docker rm -f -v "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
 
 docker run -d --init --name "$baseline_name" \
@@ -142,7 +131,8 @@ if [[ "$protected_status" =~ ^2 ]]; then
   echo "Jenkins CVE-2018-1000861 protected exploit unexpectedly returned ${protected_status}" >&2
   exit 1
 fi
-wait_for_command_block
+ohmyrasp_expect_block "$protected_log" "Jenkins CVE-2018-1000861" \
+  java8_request_dynamic_script_config java8_command_execution_exploit_primitive
 if docker exec "$protected_name" test -f "$marker"; then
   docker exec "$protected_name" ls -la "$marker" >&2 || true
   echo "Jenkins CVE-2018-1000861 protected marker was created despite block" >&2

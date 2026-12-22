@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/events.sh
+source acceptance/lib/events.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -95,6 +97,7 @@ opener = urllib.request.build_opener(
     urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
 )
 records = [f"root {root}"]
+refused = []
 
 
 def write_output():
@@ -136,8 +139,7 @@ def send(command, frame_headers, body=""):
         response_body = error.read(120).decode("utf-8", "replace")
     records.append(f"{command} {status} {response_body}")
     if status != 204:
-        write_output()
-        raise SystemExit(1)
+        refused.append(command)
 
 
 threading.Thread(target=stream, daemon=True).start()
@@ -155,6 +157,7 @@ payload = json.dumps({"name": "vulhub"})
 send("send", {"content-length": str(len(payload)), "destination": "/app/hello"}, payload)
 time.sleep(2)
 write_output()
+raise SystemExit(1 if refused else 0)
 PY
 }
 
@@ -190,19 +193,17 @@ if ! docker exec "$baseline_name" sh -c "test -e '${success_file}'"; then
   exit 1
 fi
 
-if ! send_sockjs_payload "$protected_port" "$success_file" "${protected_dir}/sockjs-exploit.out"; then
+send_sockjs_payload "$protected_port" "$success_file" "${protected_dir}/sockjs-exploit.out" || true
+if ! grep -q '^connect 204' "${protected_dir}/sockjs-exploit.out"; then
   sed -n '1,120p' "${protected_dir}/sockjs-exploit.out" >&2 || true
-  echo "protected Spring Messaging SockJS/STOMP payload failed" >&2
+  echo "protected Spring Messaging refused the harmless CONNECT frame before the exploit" >&2
   exit 1
 fi
 if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
   echo "protected Spring Messaging created ${success_file} despite Java8 RASP" >&2
   exit 1
 fi
-if ! grep -q '"algorithm":"java8_command_execution_exploit_primitive".*"action":"block"' "$protected_log"; then
-  sed -n '1,200p' "$protected_log" >&2
-  echo "missing java8_command_execution_exploit_primitive block event for Spring Messaging CVE-2018-1270" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Spring Messaging CVE-2018-1270" \
+  java8_request_message_selector_expression java8_command_execution_exploit_primitive
 
 echo "vulhub Spring Messaging CVE-2018-1270 Java8 acceptance passed"
