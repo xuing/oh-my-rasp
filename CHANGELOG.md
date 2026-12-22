@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Writes from API replicas still on the previous version fail once migration 051 has run, because the column they write is gone. Stop the old replicas or finish the rollout quickly.
 - On its first start the API gives every account a sign-in key, its email lowercased. If two accounts' emails are equal once lowercased, the API refuses to start, keys no account, and names the accounts in the error. Give all but one of each group another email (`UPDATE users SET email = ... WHERE id = ...`) or delete them, then start again.
 - ClickHouse's `security_events` and `performance_events` tables are recreated empty and rebuilt from PostgreSQL, newest month first. Until `ohmyrasp_event_projection_unprojected_months` reaches zero, the event overview and observability views show fewer events than PostgreSQL holds.
+- PostgreSQL migration `059_index_events_by_remote_addr.sql` rewrites the event table and builds an index on it while the table is locked, so the API ingests no events until it is done. Allow for the time and for free disk space the size of the table.
 - API clients must send `expected_revision` with every update (see Changed below): updates without it are refused with `400`.
 
 ### Changed
@@ -35,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `GET /api/v1/users/{userID}` returns one user (`admin`).
+- **Events name the address they came from.** The agents on every line report the peer of the request a detection belongs to, `getRemoteAddr()`, as `request.remote_addr`. An event's `request` returns it, `GET /api/v1/events` and `GET /api/v1/events/facets` take it as the filter `remote_addr`, and `q` matches it. `X-Forwarded-For` is not read: behind a proxy, let the container resolve the client ([Request address](docs/agent.md#request-address)). Agents, daemon and API all have to be upgraded; events stored earlier have no address.
 
 ## [0.4.0] - 2026-12-02
 

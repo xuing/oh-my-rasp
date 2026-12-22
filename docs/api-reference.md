@@ -121,22 +121,18 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 ### Events and Recycle Bin
 
-All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept optional `application_id`, `environment_id`, `agent_id`, `policy_id`, `severity`, `hook`, `occurred_after` (RFC3339), `occurred_before` (RFC3339), and `limit` (`1..1000`) query parameters. All `POST` ingest routes return `202 Accepted`.
+`GET /api/v1/events` and `GET /api/v1/events/facets` take the same filters: `application_id`, `environment_id`, `type`, `severity`, `action`, `hook`, `algorithm`, `agent_id`, `policy_id`, `remote_addr`, `q`, `from`, `to` and `deleted` (`true` selects the recycle bin). `remote_addr` is one IPv4 or IPv6 address in any spelling, compared exactly with the [address of the request's peer](agent.md#request-address); anything else is `400`. `q` matches the message, the request URI or the address. All `POST` ingest routes return `202 Accepted`.
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/events/attack` | Bearer | List attack events |
+| `GET` | `/api/v1/events` | Bearer | List events, newest first, a page at a time (`limit`, `cursor`) |
+| `GET` | `/api/v1/events/facets` | Bearer | Count the events the filters select, by type, severity, action and hook |
 | `POST` | `/api/v1/events/attack` | App headers | Ingest attack event (`202`) |
-| `GET` | `/api/v1/events/hook` | Bearer | List hook events |
 | `POST` | `/api/v1/events/hook` | App headers | Ingest hook event (`202`) |
-| `GET` | `/api/v1/events/performance` | Bearer | List performance telemetry events |
 | `POST` | `/api/v1/events/performance` | App headers | Ingest performance event (`202`) |
-| `GET` | `/api/v1/events/crash` | Bearer | List crash events |
 | `POST` | `/api/v1/events/crash` | App headers | Ingest crash event (`202`) |
-| `GET` | `/api/v1/events/error` | Bearer | List error events |
 | `POST` | `/api/v1/events/error` | App headers | Ingest error event (`202`) |
 | `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export a strictly secret-redacted offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview |
-| `GET` | `/api/v1/events/recycle-bin` | Bearer | List soft-deleted events (`type` filter + event filters) |
 | `POST` | `/api/v1/events/recycle-bin/delete` | Bearer (`admin`, `security_engineer`) | Soft-delete events (excluded from normal lists/overview) |
 | `POST` | `/api/v1/events/recycle-bin/restore` | Bearer (`admin`, `security_engineer`) | Restore soft-deleted events |
 | `POST` | `/api/v1/events/recycle-bin/purge` | Bearer (`admin`, `security_engineer`) | Permanently purge deleted events |
