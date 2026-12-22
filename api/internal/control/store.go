@@ -72,6 +72,9 @@ type Store interface {
 	StreamDependencies(ctx context.Context, query DependencyQuery, visit func(Dependency) error) error
 	DependencySummary(ctx context.Context, query DependencyQuery) (DependencySummary, error)
 	ListBaselineFindings(ctx context.Context, query BaselineFindingQuery) (BaselineFindingPage, error)
+	// ListBaselineChecks groups what ListBaselineFindings selects by check,
+	// worst check first.
+	ListBaselineChecks(ctx context.Context, query BaselineFindingQuery) (BaselineCheckPage, error)
 	Overview(ctx context.Context, query OverviewQuery) (Overview, error)
 	EventTotals(ctx context.Context, scope tenancy.Scope) (EventTotals, error)
 	Observability(ctx context.Context, query ObservabilityQuery) (ObservabilityReport, error)

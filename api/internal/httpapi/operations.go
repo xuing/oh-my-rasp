@@ -141,6 +141,9 @@ var operations = map[string]operation{
 	"GetDependencySummary": rule(filters(func(r generated.GetDependencySummaryRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),
+	"ListBaselineChecks": rule(filters(func(r generated.ListBaselineChecksRequestObject) filterSet {
+		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
+	})),
 	"ListBaselineFindings": rule(filters(func(r generated.ListBaselineFindingsRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),

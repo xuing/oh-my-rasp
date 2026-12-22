@@ -281,11 +281,10 @@ func (s *Store) DependencySummary(ctx context.Context, query control.DependencyQ
 	})
 }
 
-func (s *Store) ListBaselineFindings(ctx context.Context, query control.BaselineFindingQuery) (control.BaselineFindingPage, error) {
-	query, err := control.NormalizeBaselineFindingQuery(query)
-	if err != nil {
-		return control.BaselineFindingPage{}, err
-	}
+// baselineWhere is the filter set the lists of findings and of checks share:
+// the live applications the caller may see (the context's scope), then the
+// query's filters.
+func baselineWhere(ctx context.Context, query control.BaselineFindingQuery) (string, []any) {
 	clauses, args := tenancy.FromContext(ctx).PostgreSQL("f.application_id", []string{liveApplicationOf("f")}, nil)
 	add := func(clause string, value any) {
 		args = append(args, value)
@@ -303,10 +302,68 @@ func (s *Store) ListBaselineFindings(ctx context.Context, query control.Baseline
 	if query.Status != "" {
 		add("f.status = $%d", query.Status)
 	}
+	if query.CheckID != "" {
+		add("f.check_id = $%d", query.CheckID)
+	}
 	if query.Q != "" {
 		add("(strpos(lower(f.title), lower($%[1]d)) > 0 OR strpos(lower(f.check_id), lower($%[1]d)) > 0 OR strpos(lower(f.resource), lower($%[1]d)) > 0)", query.Q)
 	}
-	where := " WHERE " + strings.Join(clauses, " AND ")
+	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
+// baselineSeverityOrder sorts findings or checks f, the most severe first.
+const baselineSeverityOrder = `CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END`
+
+func (s *Store) ListBaselineChecks(ctx context.Context, query control.BaselineFindingQuery) (control.BaselineCheckPage, error) {
+	query, err := control.NormalizeBaselineFindingQuery(query)
+	if err != nil {
+		return control.BaselineCheckPage{}, err
+	}
+	where, args := baselineWhere(ctx, query)
+	return within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) (control.BaselineCheckPage, error) {
+		page := control.BaselineCheckPage{Items: []control.BaselineCheck{}}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT f.check_id) FROM baseline_findings f`+where, args...).Scan(&page.Total); err != nil {
+			return control.BaselineCheckPage{}, err
+		}
+		listArgs := append(args[:len(args):len(args)], query.Limit, query.Offset)
+		rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
+			SELECT f.check_id, f.title, f.category, f.severity, f.remediation, f.failed, f.warning, f.passed, f.suppressed, f.observed_at
+			FROM (
+				SELECT f.check_id, f.title, f.category, f.severity, f.remediation, f.observed_at,
+					COUNT(*) FILTER (WHERE f.status = 'failed') OVER findings AS failed,
+					COUNT(*) FILTER (WHERE f.status = 'warning') OVER findings AS warning,
+					COUNT(*) FILTER (WHERE f.status = 'passed') OVER findings AS passed,
+					COUNT(*) FILTER (WHERE f.status = 'suppressed') OVER findings AS suppressed,
+					ROW_NUMBER() OVER (findings ORDER BY f.observed_at DESC, f.id DESC) AS recency
+				FROM baseline_findings f%s
+				WINDOW findings AS (PARTITION BY f.check_id)
+			) f
+			WHERE f.recency = 1
+			ORDER BY CASE WHEN f.failed > 0 THEN 0 WHEN f.warning > 0 THEN 1 ELSE 2 END, `+baselineSeverityOrder+`,
+				f.failed DESC, f.warning DESC, f.check_id COLLATE "C"
+			LIMIT $%d OFFSET $%d`, where, len(args)+1, len(args)+2), listArgs...)
+		if err != nil {
+			return control.BaselineCheckPage{}, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var check control.BaselineCheck
+			if err := rows.Scan(&check.CheckID, &check.Title, &check.Category, &check.Severity, &check.Remediation,
+				&check.Failed, &check.Warning, &check.Passed, &check.Suppressed, &check.ObservedAt); err != nil {
+				return control.BaselineCheckPage{}, err
+			}
+			page.Items = append(page.Items, check)
+		}
+		return page, rows.Err()
+	})
+}
+
+func (s *Store) ListBaselineFindings(ctx context.Context, query control.BaselineFindingQuery) (control.BaselineFindingPage, error) {
+	query, err := control.NormalizeBaselineFindingQuery(query)
+	if err != nil {
+		return control.BaselineFindingPage{}, err
+	}
+	where, args := baselineWhere(ctx, query)
 	return within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) (control.BaselineFindingPage, error) {
 		page := control.BaselineFindingPage{Items: []control.BaselineFinding{}}
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM baseline_findings f`+where, args...).Scan(&page.Total); err != nil {
@@ -316,7 +373,7 @@ func (s *Store) ListBaselineFindings(ctx context.Context, query control.Baseline
 		rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
 			SELECT `+baselineColumns+`
 			FROM `+baselineFrom+`%s
-			ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
+			ORDER BY `+baselineSeverityOrder+`,
 				CASE f.status WHEN 'failed' THEN 0 WHEN 'warning' THEN 1 WHEN 'passed' THEN 2 ELSE 3 END,
 				f.check_id COLLATE "C", f.resource COLLATE "C", f.agent_id COLLATE "C"
 			LIMIT $%d OFFSET $%d`, where, len(args)+1, len(args)+2), listArgs...)

@@ -272,9 +272,11 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.Aler
 		SELECT d.id, COALESCE(d.application_id, ''), CASE WHEN r.deleted_at IS NULL THEN d.alert_rule_id ELSE '' END,
 			d.alert_rule_name, d.event_id, d.event_type, d.severity, d.target, d.status,
 			d.attempts, ` + alertDeliveryErrorColumns + `, d.created_at, d.delivered_at,
-			COALESCE(d.rule_application_id, '')
+			COALESCE(d.rule_application_id, ''), COALESCE(a.name, ''),
+			e.message, e.severity, e.occurred_at, e.hook, e.algorithm
 		FROM alert_deliveries d
 		JOIN alert_rules r ON r.id = d.alert_rule_id
+		JOIN event_ingest_outbox e ON e.id = d.event_id
 		LEFT JOIN applications a ON a.id = d.application_id
 		WHERE (d.application_id IS NULL OR a.deleted_at IS NULL)
 	`
@@ -500,6 +502,12 @@ func scanAlertDelivery(row interface {
 		&delivery.CreatedAt,
 		&deliveredAt,
 		&delivery.RuleApplicationID,
+		&delivery.ApplicationName,
+		&delivery.Event.Message,
+		&delivery.Event.Severity,
+		&delivery.Event.OccurredAt,
+		&delivery.Event.Hook,
+		&delivery.Event.Algorithm,
 	)
 	if deliveredAt.Valid {
 		delivery.DeliveredAt = &deliveredAt.Time

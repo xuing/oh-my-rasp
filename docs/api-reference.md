@@ -126,7 +126,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/events` | Bearer | List events, newest first, a page at a time (`limit`, `cursor`) |
+| `GET` | `/api/v1/events` | Bearer | List events, newest first, a page at a time (`limit`, `cursor`), each with the agent that reported it and the policy it was judged by |
 | `GET` | `/api/v1/events/facets` | Bearer | Count the events the filters select, by type, severity, action and hook |
 | `POST` | `/api/v1/events/attack` | App headers | Ingest attack event (`202`) |
 | `POST` | `/api/v1/events/hook` | App headers | Ingest hook event (`202`) |
@@ -146,7 +146,8 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/dependencies` | App headers | Ingest dependency observation (`202`) |
 | `GET` | `/api/v1/dependencies/export` | Bearer | Export dependency observations |
 | `GET` | `/api/v1/dependencies/summary` | Bearer | Aggregate dependency summary (`application_id`, `agent_id`) |
-| `GET` | `/api/v1/baseline-findings` | Bearer | List baseline posture findings (`application_id`, `environment_id`, `agent_id`, `severity`, `status`, `category`, `observed_after`, `observed_before`, `limit`) |
+| `GET` | `/api/v1/baseline-checks` | Bearer | List baseline findings by check, the worst first (`application_id`, `environment_id`, `severity`, `status`, `q`, `limit`, `offset`), each with its number of findings by status |
+| `GET` | `/api/v1/baseline-findings` | Bearer | List baseline findings (the same filters, and `check_id` for the hosts of one check) |
 | `POST` | `/api/v1/baseline-findings` | App headers | Ingest baseline finding (`202`) |
 
 ### Analytics and Observability
@@ -169,7 +170,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `GET` | `/api/v1/alert-rules/{alertRuleID}` | Bearer | Get one alert rule |
 | `PATCH` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Update alert rule at `expected_revision` |
 | `DELETE` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Delete alert rule and cancel its queued deliveries (`204`) |
-| `GET` | `/api/v1/alert-deliveries` | Bearer | List alert delivery history (`application_id` filter) |
+| `GET` | `/api/v1/alert-deliveries` | Bearer | List alert deliveries, newest first, a page at a time (`application_id`, `rule_id`, `status`, `limit`, `cursor`), each with its application's name and what its event says happened |
 | `GET` | `/api/v1/audit-logs` | Bearer | List operation audit logs |
 
 ## Running the API

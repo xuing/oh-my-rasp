@@ -271,15 +271,17 @@ func eventWhere(scope tenancy.Scope, filter control.EventFilter) ([]string, []an
 }
 
 // browseEvents selects the rows of events, a query on event_ingest_outbox
-// aliased e, with what browsing shows beside each: the agent that reported it.
+// aliased e, with what browsing shows beside each: the agent that reported it
+// and the name of the policy it was judged by.
 // The join sees only the rows events selected, so a page is cut from the
 // browse index before anything is joined to it.
 func browseEvents(events string, order string) string {
 	return `SELECT e.id, e.type, e.application_id, e.environment_id, e.agent_id, COALESCE(e.policy_id, ''), e.policy_version,
 		e.hook, e.algorithm, e.severity, COALESCE(e.reported_severity, ''), e.message, e.attributes::text, e.occurred_at, e.deleted_at,
 		COALESCE(e.deleted_by, ''), COALESCE(e.deleted_by_email, ''), COALESCE(e.deleted_by_name, ''),
-		a.id IS NOT NULL, COALESCE(a.hostname, ''), COALESCE(a.alias, '')
+		a.id IS NOT NULL, COALESCE(a.hostname, ''), COALESCE(a.alias, ''), COALESCE(p.name, '')
 	FROM (` + events + `) e
+	` + reportedPolicyJoin("p", "e.policy_id", "e.application_id") + `
 	LEFT JOIN agents a ON a.id = e.agent_id
 		AND EXISTS (SELECT 1 FROM applications live WHERE live.id = a.application_id AND live.deleted_at IS NULL)` + order
 }
@@ -404,7 +406,7 @@ func scanBrowsedEvent(row interface{ Scan(...any) error }) (control.SecurityEven
 		&event.ID, &event.Type, &event.ApplicationID, &event.EnvironmentID, &event.AgentID, &event.PolicyID, &event.PolicyVersion,
 		&event.Hook, &event.Algorithm, &event.Severity, &event.ReportedSeverity, &event.Message, &attributes, &event.OccurredAt, &deletedAt,
 		&deletedBy, &deletedByEmail, &deletedByName,
-		&agentExists, &agent.Hostname, &agent.Alias,
+		&agentExists, &agent.Hostname, &agent.Alias, &event.PolicyName,
 	); err != nil {
 		return control.SecurityEvent{}, err
 	}
