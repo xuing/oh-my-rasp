@@ -8,6 +8,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/plan"
 )
 
 // spec is the contract the server serves: api/openapi.yaml as the generated
@@ -23,6 +24,30 @@ func loadSpec() *openapi3.T {
 		panic(fmt.Sprintf("the embedded OpenAPI spec does not load: %v", err))
 	}
 	return doc
+}
+
+// plans holds the plan of every operation the contract declares, keyed by
+// its strict name: who may call it and how its requests are read. The edge
+// serves each route by its operation's plan, and authorize enforces its
+// capability. A contract an operation does not compile from (plan.Compile)
+// stops the server from starting.
+var plans = compilePlans()
+
+func compilePlans() map[string]*plan.Operation {
+	compiled := map[string]*plan.Operation{}
+	for pattern, item := range spec.Paths.Map() {
+		for method, declared := range item.Operations() {
+			name := strictName(declared.OperationID)
+			body, err := bodyType(name)
+			if err == nil {
+				compiled[name], err = plan.Compile(spec, method, pattern, body)
+			}
+			if err != nil {
+				panic(fmt.Sprintf("the contract's %s %s does not compile: %v", method, pattern, err))
+			}
+		}
+	}
+	return compiled
 }
 
 // bodyType is the Go type the handler of the operation named name takes as

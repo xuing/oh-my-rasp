@@ -64,24 +64,11 @@ func contractFor(method string, pattern string) (routeContract, error) {
 // bodyPlan is how the server reads the body of the operation named name.
 func bodyPlan(t testing.TB, name string) *plan.Body {
 	t.Helper()
-	for pattern, item := range spec.Paths.Map() {
-		for method, op := range item.Operations() {
-			if strictName(op.OperationID) != name {
-				continue
-			}
-			body, err := bodyType(name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			read, err := plan.Compile(spec, method, pattern, body, operations[name].principal != principalAgent)
-			if err != nil || read.Body == nil {
-				t.Fatalf("%s: no body is read: %v", name, err)
-			}
-			return read.Body
-		}
+	planned, declared := plans[name]
+	if !declared || planned.Body == nil {
+		t.Fatalf("the contract declares no operation %s with a body", name)
 	}
-	t.Fatalf("the contract declares no operation %s", name)
-	return nil
+	return planned.Body
 }
 
 // What reading a console body can cost is what its schema allows, not only
@@ -144,7 +131,7 @@ func consoleRequestSchemas(t *testing.T, check func(where string, schema *openap
 			if err != nil {
 				t.Fatal(err)
 			}
-			if operations[contract.operation].principal == principalAgent {
+			if plans[contract.operation].Capability == plan.Agent {
 				continue
 			}
 			for _, parameter := range contract.parameters {
@@ -183,7 +170,7 @@ func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
 			if declared := item.GetOperation(method).RequestBody != nil; declared != (contract.body != nil) {
 				t.Errorf("%s: the spec declares a body (%v), the contract reads one (%v)", contract.operation, declared, contract.body != nil)
 			}
-			if op := operations[contract.operation]; op.principal != principalAgent {
+			if plans[contract.operation].Capability != plan.Agent {
 				routes = append(routes, contract)
 			}
 		}
@@ -204,7 +191,7 @@ func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
 		return cmp.Or(cmp.Compare(order(a), order(b)), strings.Compare(a.operation, b.operation))
 	})
 	for _, contract := range routes {
-		op := operations[contract.operation]
+		capability := plans[contract.operation].Capability
 		target := contract.pattern
 		query := []string{}
 		for _, parameter := range contract.parameters {
@@ -230,7 +217,7 @@ func TestTheSmallestRequestEachContractAllowsReachesItsOperation(t *testing.T) {
 		}
 		request := httptest.NewRequest(contract.method, target, bytes.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
-		if op.principal == principalUser {
+		if capability != plan.Public && capability != plan.Agent {
 			request.Header.Set("Authorization", "Bearer "+token)
 		}
 		rec := httptest.NewRecorder()

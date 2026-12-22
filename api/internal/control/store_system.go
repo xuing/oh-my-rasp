@@ -1,7 +1,6 @@
 package control
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -19,18 +18,19 @@ func IsApplicationScopedSetting(key string) bool {
 	return isApplicationScopedSetting(key)
 }
 
+// NormalizeMaintenanceCleanupRequest holds a cleanup request to what the
+// store takes: a cutoff, a class, and the confirmation unless it is a dry
+// run.
 func NormalizeMaintenanceCleanupRequest(request MaintenanceCleanupRequest) (MaintenanceCleanupRequest, error) {
-	request.ApplicationID = strings.TrimSpace(request.ApplicationID)
-	request.Confirmation = strings.TrimSpace(request.Confirmation)
 	if request.Before.IsZero() {
-		return MaintenanceCleanupRequest{}, fmt.Errorf("%w: cleanup cutoff is required", ErrInvalid)
+		return MaintenanceCleanupRequest{}, InvalidField("/before", FieldRequired, "is required")
 	}
 	request.Before = request.Before.UTC()
-	if !request.DryRun && request.Confirmation != "CLEAR_OPERATIONAL_DATA" {
-		return MaintenanceCleanupRequest{}, fmt.Errorf("%w: destructive cleanup requires confirmation", ErrInvalid)
+	if !request.DryRun && request.Confirmation != CleanupConfirmation {
+		return MaintenanceCleanupRequest{}, InvalidField("/confirmation", FieldInvalid, "must be "+CleanupConfirmation+" to apply a cleanup")
 	}
 	if !request.IncludeEvents && !request.IncludeDependencies && !request.IncludeBaselineFindings && !request.IncludeAlertDeliveries {
-		return MaintenanceCleanupRequest{}, fmt.Errorf("%w: cleanup requires at least one data class", ErrInvalid)
+		return MaintenanceCleanupRequest{}, InvalidField("/classes", FieldRequired, "must name at least one class")
 	}
 	return request, nil
 }

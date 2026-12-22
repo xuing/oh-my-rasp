@@ -261,15 +261,14 @@ func (s *Server) serve(source chi.Routes) http.Handler {
 }
 
 // edge serves endpoint, the generated endpoint of the route at method and
-// pattern, behind its operation's checks, and names the operation, which it takes from the spec and
-// the registry when the route is registered. An endpoint it cannot name, one
-// that serves an operation other than the spec's for the route, an
-// operation without a registry entry, or one the contract does not say how
-// to read (plan.Compile) panics, so the server never starts with a route
-// whose checks are unknown. Every request is canonical before any
-// check reads it (canonicalPath, canonicalInputs). Probes pass unchecked;
-// everything else is rate limited by client IP; every operation that serves
-// an agent or a user authenticates that kind of caller before anything else
+// pattern, behind its operation's checks, and names the operation, which it
+// takes from the endpoint and serves by the operation's plan. An endpoint
+// it cannot name, or one that serves an operation the contract declares at
+// another route, panics, so the server never starts with a route whose
+// checks are unknown. Every request is canonical before any check reads it
+// (canonicalPath, canonicalInputs). Probes pass unchecked; everything else
+// is rate limited by client IP; every operation that serves an agent or a
+// signed-in person authenticates that kind of caller before anything else
 // reads the request, so a caller without its credentials learns nothing
 // about which inputs, or which agents, would have been accepted.
 func (s *Server) edge(method string, pattern string, endpoint http.Handler) (string, http.Handler) {
@@ -280,22 +279,9 @@ func (s *Server) edge(method string, pattern string, endpoint http.Handler) (str
 	if err != nil {
 		fail("%v", err)
 	}
-	op, known := operations[name]
-	if !known {
-		fail("operation %s has no registry entry", name)
-	}
-	body, err := bodyType(name)
-	if err != nil {
-		fail("%v", err)
-	}
-	// Agents and daemons in the field send what the frozen agent contract
-	// let them: their requests are read by their shape alone.
-	read, err := plan.Compile(spec, method, pattern, body, op.principal != principalAgent)
-	if err != nil {
-		fail("%v", err)
-	}
-	if strictName(read.Name) != name {
-		fail("the endpoint serves %s, the spec %s", name, strictName(read.Name))
+	read, declared := plans[name]
+	if !declared || read.Method != method || read.Pattern != pattern {
+		fail("the endpoint serves %s, which the contract does not declare at this route", name)
 	}
 	inputs := s.canonicalInputs(read)
 	var checked http.Handler
@@ -306,14 +292,15 @@ func (s *Server) edge(method string, pattern string, endpoint http.Handler) (str
 		checked = s.limitByClientIP(s.authorizeMetrics(inputs(endpoint)))
 	case name == "Login":
 		checked = s.limitByClientIP(inputs(s.throttleLogin(endpoint.ServeHTTP)))
-	case op.principal == principalPublic:
+	case read.Capability == plan.Public:
 		checked = s.limitByClientIP(inputs(endpoint))
-	case op.principal == principalAgent:
+	case read.Capability == plan.Agent:
 		checked = s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(inputs(endpoint))))
-	case op.principal == principalUser:
-		checked = s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(inputs(endpoint))))
 	default:
-		fail("operation %s serves no known principal", name)
+		if _, ruled := operations[name]; !ruled {
+			fail("operation %s serves signed-in people and has no tenancy rule", name)
+		}
+		checked = s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(inputs(endpoint))))
 	}
 	return name, canonicalPath(checked)
 }

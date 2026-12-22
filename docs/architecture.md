@@ -102,7 +102,7 @@ Access control (`api/internal/control/types.go`, `api/internal/httpapi/rbac.go`)
 - **Machine credentials**:
   - Agent and application endpoints require `X-OhMyRasp-App-ID` and `X-OhMyRasp-App-Secret`.
   - Fleet-wide scrape authentication and operator-scoped metrics follow the [application entitlement contract](subsystems/control-plane.md#application-entitlements).
-- **Audit trail**: mutating operations on users, applications, secrets, environments, agents, policies, settings, maintenance cleanup (`CLEAR_OPERATIONAL_DATA` confirmation required), alert rules, and event recycle-bin/ingest paths emit `RecordAuditLog` entries persisted in PostgreSQL.
+- **Audit trail**: mutating operations on users, applications, secrets, environments, agents, policies, settings, maintenance cleanup (`DELETE` confirmation required), alert rules, and event recycle-bin/ingest paths emit `RecordAuditLog` entries persisted in PostgreSQL.
 
 ## Related Documentation
 

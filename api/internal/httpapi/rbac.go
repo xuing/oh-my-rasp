@@ -4,12 +4,12 @@ import (
 	"slices"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/plan"
 )
 
 type permission string
 
 const (
-	permissionReadProfile         permission = "profile:read"
 	permissionReadUsers           permission = "users:read"
 	permissionManageUsers         permission = "users:manage"
 	permissionReadApplications    permission = "applications:read"
@@ -33,7 +33,6 @@ const (
 
 // permissions lists every permission in the order GET /me reports them.
 var permissions = []permission{
-	permissionReadProfile,
 	permissionReadUsers,
 	permissionManageUsers,
 	permissionReadApplications,
@@ -56,7 +55,6 @@ var permissions = []permission{
 }
 
 var permissionMatrix = map[permission][]control.Role{
-	permissionReadProfile:         allHumanRoles(),
 	permissionReadUsers:           {control.RoleAdmin},
 	permissionManageUsers:         {control.RoleAdmin},
 	permissionReadApplications:    allHumanRoles(),
@@ -80,6 +78,12 @@ var permissionMatrix = map[permission][]control.Role{
 
 func allHumanRoles() []control.Role {
 	return []control.Role{control.RoleAdmin, control.RoleSecurityEngineer, control.RoleViewer}
+}
+
+// holds reports whether a signed-in user may call an operation that needs
+// capability: any of them may call a Session operation.
+func holds(user control.User, capability plan.Capability) bool {
+	return capability == plan.Session || userHasPermission(user, permission(capability))
 }
 
 func userHasPermission(user control.User, want permission) bool {

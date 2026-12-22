@@ -28,6 +28,11 @@ import (
 // Analytics holds no event content (control.ProjectedEvent), so a purge is
 // done once Postgres commits it, and its counts leave analytics with the next
 // rebuild of the month.
+//
+// What analytics holds without a record to be rebuilt from, the rule
+// overhead rollups, leaves it the same way: a cleanup records an analytics
+// cleanup in the transaction that commits it (analytics_cleanups), and the
+// reconciler applies it before it rebuilds months, then deletes it.
 
 // eventProjectionLockClass is the advisory lock class a reconciler holds for
 // a pass (see alone).
@@ -65,11 +70,14 @@ func (s *Store) ReconcileEventProjection(ctx context.Context) (int, error) {
 	}
 	rebuilt := 0
 	_, err := s.alone(ctx, eventProjectionLockClass, func() error {
+		var errs []error
+		if err := s.applyAnalyticsCleanups(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("analytics cleanup: %w", err))
+		}
 		months, err := s.unprojectedEventMonths(ctx)
 		if err != nil {
-			return err
+			return errors.Join(append(errs, err)...)
 		}
-		var errs []error
 		for _, month := range months {
 			if err := s.rebuildEventMonth(ctx, month); err != nil {
 				errs = append(errs, fmt.Errorf("rebuild %s: %w", month, err))
@@ -83,6 +91,51 @@ func (s *Store) ReconcileEventProjection(ctx context.Context) (int, error) {
 		return errors.Join(errs...)
 	})
 	return rebuilt, err
+}
+
+// applyAnalyticsCleanups applies every analytics cleanup owed, oldest first,
+// and deletes each once analytics has applied it. One applied again, after a
+// pass that failed to delete it, takes out nothing more.
+func (s *Store) applyAnalyticsCleanups(ctx context.Context) error {
+	owed, err := s.owedAnalyticsCleanups(ctx)
+	if err != nil {
+		return err
+	}
+	for _, cleanup := range owed {
+		if err := s.analytics.CleanUp(ctx, cleanup.AnalyticsCleanup); err != nil {
+			return err
+		}
+		if err := s.transact(ctx, eventProjectionJob, func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM analytics_cleanups WHERE id = $1`, cleanup.id)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// owedAnalyticsCleanup is an analytics cleanup committed and not yet applied.
+type owedAnalyticsCleanup struct {
+	id int64
+	control.AnalyticsCleanup
+}
+
+func (s *Store) owedAnalyticsCleanups(ctx context.Context) ([]owedAnalyticsCleanup, error) {
+	rows, err := s.one().QueryContext(ctx, `SELECT id, before, COALESCE(application_id, '') FROM analytics_cleanups ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var owed []owedAnalyticsCleanup
+	for rows.Next() {
+		var cleanup owedAnalyticsCleanup
+		if err := rows.Scan(&cleanup.id, &cleanup.Before, &cleanup.ApplicationID); err != nil {
+			return nil, err
+		}
+		owed = append(owed, cleanup)
+	}
+	return owed, rows.Err()
 }
 
 func (s *Store) unprojectedEventMonths(ctx context.Context) ([]control.EventMonth, error) {

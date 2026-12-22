@@ -61,7 +61,7 @@ func compiled(t testing.TB) map[string]*Operation {
 	doc := contract(t)
 	plans := map[string]*Operation{}
 	for _, r := range routes(t, doc) {
-		op, err := Compile(doc, r.method, r.pattern, r.body, !r.agent)
+		op, err := Compile(doc, r.method, r.pattern, r.body)
 		if err != nil {
 			t.Fatalf("%s: %v", r.name, err)
 		}
@@ -77,10 +77,13 @@ func TestEveryOperationOfTheContractCompiles(t *testing.T) {
 	bodies := 0
 	for _, r := range routes(t, doc) {
 		for _, strict := range []bool{true, false} {
-			op, err := Compile(doc, r.method, r.pattern, r.body, strict)
+			op, err := compileOperation(doc, r.method, r.pattern, r.body, &strict)
 			if err != nil {
 				t.Errorf("%s (strict %v): %v", r.name, strict, err)
 				continue
+			}
+			if (op.Capability == Agent) != r.agent {
+				t.Errorf("%s: its capability is %q, and it takes an application's credentials: %v", r.name, op.Capability, r.agent)
 			}
 			if strict == r.agent || op.Body == nil {
 				continue
@@ -111,10 +114,10 @@ func TestABodysLimitsMustHoldTheLargestBodyItsSchemaAllows(t *testing.T) {
 		} else {
 			request.Extensions[LimitsExtension] = limits
 		}
-		_, err := Compile(doc, method, pattern, reflect.TypeFor[generated.CreateApplicationJSONRequestBody](), true)
+		_, err := Compile(doc, method, pattern, reflect.TypeFor[generated.CreateApplicationJSONRequestBody]())
 		return err
 	}
-	op, err := Compile(contract(t), method, pattern, reflect.TypeFor[generated.CreateApplicationJSONRequestBody](), true)
+	op, err := Compile(contract(t), method, pattern, reflect.TypeFor[generated.CreateApplicationJSONRequestBody]())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,6 +137,35 @@ func TestABodysLimitsMustHoldTheLargestBodyItsSchemaAllows(t *testing.T) {
 	} {
 		if err := compileWith(limits); err == nil {
 			t.Errorf("%s: the operation compiles", name)
+		}
+	}
+}
+
+// Who may call an operation is declared once, in the contract, as
+// x-capability: an operation that declares nothing, or a capability the
+// contract's Capability enum does not list, does not compile, so the server
+// never starts with an operation whose caller is unknown.
+func TestAnOperationMustDeclareACapabilityTheContractLists(t *testing.T) {
+	const method, pattern = "POST", "/api/v1/applications"
+	compileWith := func(capability any) (*Operation, error) {
+		doc := contract(t)
+		declared := doc.Paths.Value(pattern).GetOperation(method)
+		if capability == nil {
+			delete(declared.Extensions, CapabilityExtension)
+		} else {
+			declared.Extensions[CapabilityExtension] = capability
+		}
+		return Compile(doc, method, pattern, reflect.TypeFor[generated.CreateApplicationJSONRequestBody]())
+	}
+	for _, refused := range []any{nil, "", "profile:read", "applications:delete", "Public", true} {
+		if _, err := compileWith(refused); err == nil {
+			t.Errorf("x-capability %#v: the operation compiles", refused)
+		}
+	}
+	for _, declared := range []Capability{Public, Session, Agent, "applications:manage", "system:manage"} {
+		op, err := compileWith(string(declared))
+		if err != nil || op.Capability != declared {
+			t.Errorf("x-capability %q: %+v (%v)", declared, op, err)
 		}
 	}
 }

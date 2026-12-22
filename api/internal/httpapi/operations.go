@@ -12,39 +12,22 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/plan"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-// principal is the kind of caller an operation serves. The edge authenticates
-// whatever credentials a request carries; the registry then refuses a caller
-// of the wrong kind, so agent credentials never reach a console operation and
-// a session never reaches an agent operation.
-type principal int
-
-const (
-	principalPublic principal = iota
-	principalUser
-	principalAgent
-)
-
-// operation is the registry entry of one generated strict operation.
+// operation is what the contract cannot say of an operation a signed-in
+// person calls: its tenancy rule. Who may call it is its capability, which
+// the contract declares (plan.Operation.Capability).
 type operation struct {
-	principal principal
-	// permission and scope apply to users only.
-	permission permission
-	scope      scopeRule
+	scope scopeRule
 	// reads marks an operation that changes nothing although its input
 	// travels in a POST body; it answers out-of-scope resources like a read.
 	reads bool
 }
 
-var (
-	publicOp = operation{principal: principalPublic}
-	agentOp  = operation{principal: principalAgent}
-)
-
-func userOp(permission permission, scope scopeRule) operation {
-	return operation{principal: principalUser, permission: permission, scope: scope}
+func rule(scope scopeRule) operation {
+	return operation{scope: scope}
 }
 
 func (op operation) readOnly() operation {
@@ -52,203 +35,190 @@ func (op operation) readOnly() operation {
 	return op
 }
 
-// operations holds every operation of the generated strict interface, keyed
-// by its strict name. A test fails when an operation has no entry.
+// operations holds the tenancy rule of every operation a signed-in person
+// calls, keyed by its strict name, and of no other. The server does not
+// start when one has none.
 var operations = map[string]operation{
-	"GetHealth":    publicOp,
-	"GetReadiness": publicOp,
-	"GetMetrics":   publicOp, // the edge applies its own bearer gate
-	"GetVersion":   publicOp,
-	"Login":        publicOp, // the edge throttles it
+	"Logout":            rule(unscoped),
+	"GetMe":             rule(unscoped),
+	"ChangeOwnPassword": rule(unscoped),
+	"ListUsers":         rule(wholeInstallation),
+	"GetUser":           rule(wholeInstallation),
+	"CreateUser":        rule(wholeInstallation),
+	"UpdateUser":        rule(administrators),
+	"DeleteUser":        rule(administrators),
+	"ResetUserPassword": rule(administrators),
 
-	"RegisterAgent":          agentOp,
-	"HeartbeatAgent":         agentOp,
-	"GetAgentPolicy":         agentOp,
-	"IngestEventBatch":       agentOp,
-	"IngestRuleOverhead":     agentOp,
-	"IngestAttackEvent":      agentOp,
-	"IngestHookEvent":        agentOp,
-	"IngestPerformanceEvent": agentOp,
-	"IngestCrashEvent":       agentOp,
-	"IngestErrorEvent":       agentOp,
-	"IngestDependency":       agentOp,
-	"IngestBaselineFinding":  agentOp,
-
-	"Logout":            userOp(permissionReadProfile, unscoped),
-	"GetMe":             userOp(permissionReadProfile, unscoped),
-	"ChangeOwnPassword": userOp(permissionReadProfile, unscoped),
-	"ListUsers":         userOp(permissionReadUsers, wholeInstallation),
-	"GetUser":           userOp(permissionReadUsers, wholeInstallation),
-	"CreateUser":        userOp(permissionManageUsers, wholeInstallation),
-	"UpdateUser":        userOp(permissionManageUsers, administrators),
-	"DeleteUser":        userOp(permissionManageUsers, administrators),
-	"ResetUserPassword": userOp(permissionManageUsers, administrators),
-
-	"ListApplications":        userOp(permissionReadApplications, unscoped),
-	"CreateApplication":       userOp(permissionManageApplications, wholeInstallation),
-	"GetApplication":          userOp(permissionReadApplications, application(func(r generated.GetApplicationRequestObject) string { return r.AppID })),
-	"UpdateApplication":       userOp(permissionManageApplications, application(func(r generated.UpdateApplicationRequestObject) string { return r.AppID })),
-	"DeleteApplication":       userOp(permissionManageApplications, application(func(r generated.DeleteApplicationRequestObject) string { return r.AppID })),
-	"RotateApplicationSecret": userOp(permissionManageApplications, application(func(r generated.RotateApplicationSecretRequestObject) string { return r.AppID })),
-	"CreateEnvironment":       userOp(permissionManageApplications, application(func(r generated.CreateEnvironmentRequestObject) string { return r.AppID })),
-	"UpdateEnvironment": userOp(permissionManageApplications, environment(func(r generated.UpdateEnvironmentRequestObject) (string, string) {
+	"ListApplications":        rule(unscoped),
+	"CreateApplication":       rule(wholeInstallation),
+	"GetApplication":          rule(application(func(r generated.GetApplicationRequestObject) string { return r.AppID })),
+	"UpdateApplication":       rule(application(func(r generated.UpdateApplicationRequestObject) string { return r.AppID })),
+	"DeleteApplication":       rule(application(func(r generated.DeleteApplicationRequestObject) string { return r.AppID })),
+	"RotateApplicationSecret": rule(application(func(r generated.RotateApplicationSecretRequestObject) string { return r.AppID })),
+	"CreateEnvironment":       rule(application(func(r generated.CreateEnvironmentRequestObject) string { return r.AppID })),
+	"UpdateEnvironment": rule(environment(func(r generated.UpdateEnvironmentRequestObject) (string, string) {
 		return r.AppID, r.EnvID
 	})),
-	"DeleteEnvironment": userOp(permissionManageApplications, environment(func(r generated.DeleteEnvironmentRequestObject) (string, string) {
+	"DeleteEnvironment": rule(environment(func(r generated.DeleteEnvironmentRequestObject) (string, string) {
 		return r.AppID, r.EnvID
 	})),
 
-	"GetApplicationSettings":    userOp(permissionReadSettings, application(func(r generated.GetApplicationSettingsRequestObject) string { return r.AppID })),
-	"UpdateApplicationSettings": userOp(permissionManageSettings, application(func(r generated.UpdateApplicationSettingsRequestObject) string { return r.AppID })),
-	"GetEnvironmentSettings": userOp(permissionReadSettings, environment(func(r generated.GetEnvironmentSettingsRequestObject) (string, string) {
+	"GetApplicationSettings":    rule(application(func(r generated.GetApplicationSettingsRequestObject) string { return r.AppID })),
+	"UpdateApplicationSettings": rule(application(func(r generated.UpdateApplicationSettingsRequestObject) string { return r.AppID })),
+	"GetEnvironmentSettings": rule(environment(func(r generated.GetEnvironmentSettingsRequestObject) (string, string) {
 		return r.AppID, r.EnvID
 	})),
-	"UpdateEnvironmentSettings": userOp(permissionManageSettings, environment(func(r generated.UpdateEnvironmentSettingsRequestObject) (string, string) {
+	"UpdateEnvironmentSettings": rule(environment(func(r generated.UpdateEnvironmentSettingsRequestObject) (string, string) {
 		return r.AppID, r.EnvID
 	})),
 
-	"ListAgents": userOp(permissionReadAgents, filters(func(r generated.ListAgentsRequestObject) filterSet {
+	"ListAgents": rule(filters(func(r generated.ListAgentsRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),
-	"GetAgent":    userOp(permissionReadAgents, owned(control.ResourceAgent, func(r generated.GetAgentRequestObject) []string { return []string{r.AgentID} })),
-	"UpdateAgent": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.UpdateAgentRequestObject) []string { return []string{r.AgentID} })),
-	"DeleteAgent": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.DeleteAgentRequestObject) []string { return []string{r.AgentID} })),
-	"DeleteAgents": userOp(permissionManageAgents, owned(control.ResourceAgent, func(r generated.DeleteAgentsRequestObject) []string {
+	"GetAgent":    rule(owned(control.ResourceAgent, func(r generated.GetAgentRequestObject) []string { return []string{r.AgentID} })),
+	"UpdateAgent": rule(owned(control.ResourceAgent, func(r generated.UpdateAgentRequestObject) []string { return []string{r.AgentID} })),
+	"DeleteAgent": rule(owned(control.ResourceAgent, func(r generated.DeleteAgentRequestObject) []string { return []string{r.AgentID} })),
+	"DeleteAgents": rule(owned(control.ResourceAgent, func(r generated.DeleteAgentsRequestObject) []string {
 		return r.Body.Ids
 	})),
 
-	"ListPolicies":          userOp(permissionReadPolicies, unscoped),
-	"ListPolicyAlgorithms":  userOp(permissionReadPolicies, unscoped),
-	"GetPolicy":             userOp(permissionReadPolicies, policy(func(r generated.GetPolicyRequestObject) string { return r.PolicyID })),
-	"GetPolicyVersion":      userOp(permissionReadPolicies, policy(func(r generated.GetPolicyVersionRequestObject) string { return r.PolicyID })),
-	"UpdatePolicy":          userOp(permissionManagePolicies, policy(func(r generated.UpdatePolicyRequestObject) string { return r.PolicyID })),
-	"CreatePolicyVersion":   userOp(permissionManagePolicies, policy(func(r generated.CreatePolicyVersionRequestObject) string { return r.PolicyID })),
-	"RestorePolicyDefaults": userOp(permissionManagePolicies, policy(func(r generated.RestorePolicyDefaultsRequestObject) string { return r.PolicyID })),
-	"CreatePolicy": userOp(permissionManagePolicies, application(func(r generated.CreatePolicyRequestObject) string {
+	"ListPolicies":          rule(unscoped),
+	"ListPolicyAlgorithms":  rule(unscoped),
+	"GetPolicy":             rule(policy(func(r generated.GetPolicyRequestObject) string { return r.PolicyID })),
+	"GetPolicyVersion":      rule(policy(func(r generated.GetPolicyVersionRequestObject) string { return r.PolicyID })),
+	"UpdatePolicy":          rule(policy(func(r generated.UpdatePolicyRequestObject) string { return r.PolicyID })),
+	"CreatePolicyVersion":   rule(policy(func(r generated.CreatePolicyVersionRequestObject) string { return r.PolicyID })),
+	"RestorePolicyDefaults": rule(policy(func(r generated.RestorePolicyDefaultsRequestObject) string { return r.PolicyID })),
+	"CreatePolicy": rule(application(func(r generated.CreatePolicyRequestObject) string {
 		return stringFromPointer(r.Body.ApplicationId)
 	})),
-	"ValidatePolicyRules": userOp(permissionEvaluatePolicies, unscoped).readOnly(),
-	"TestPolicyRule": userOp(permissionEvaluatePolicies, owned(control.ResourceEvent, func(r generated.TestPolicyRuleRequestObject) []string {
+	"ValidatePolicyRules": rule(unscoped).readOnly(),
+	"TestPolicyRule": rule(owned(control.ResourceEvent, func(r generated.TestPolicyRuleRequestObject) []string {
 		return optionalID(stringFromPointer(r.Body.EventId))
 	})).readOnly(),
-	"ListPolicyAssignments": userOp(permissionReadPolicies, filters(func(r generated.ListPolicyAssignmentsRequestObject) filterSet {
+	"ListPolicyAssignments": rule(filters(func(r generated.ListPolicyAssignmentsRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId}
 	})),
-	"ListPolicyAssignmentHistory": userOp(permissionReadPolicies, filters(func(r generated.ListPolicyAssignmentHistoryRequestObject) filterSet {
+	"ListPolicyAssignmentHistory": rule(filters(func(r generated.ListPolicyAssignmentHistoryRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),
-	"CreatePolicyAssignment": userOp(permissionManagePolicies, assignment(func(r generated.CreatePolicyAssignmentRequestObject) (generated.PolicyScope, *string) {
+	"CreatePolicyAssignment": rule(assignment(func(r generated.CreatePolicyAssignmentRequestObject) (generated.PolicyScope, *string) {
 		return r.Body.Scope, r.Body.PolicyId
 	})),
-	"PreviewPolicyAssignment": userOp(permissionManagePolicies, assignment(func(r generated.PreviewPolicyAssignmentRequestObject) (generated.PolicyScope, *string) {
+	"PreviewPolicyAssignment": rule(assignment(func(r generated.PreviewPolicyAssignmentRequestObject) (generated.PolicyScope, *string) {
 		return r.Body.Scope, r.Body.PolicyId
 	})).readOnly(),
 
-	"ListEvents": userOp(permissionReadEvents, filters(func(r generated.ListEventsRequestObject) filterSet {
+	"ListEvents": rule(filters(func(r generated.ListEventsRequestObject) filterSet {
 		p := r.Params
 		return filterSet{application: p.ApplicationId, environment: p.EnvironmentId, agent: p.AgentId, policy: p.PolicyId}
 	})),
-	"GetEventFacets": userOp(permissionReadEvents, filters(func(r generated.GetEventFacetsRequestObject) filterSet {
+	"GetEventFacets": rule(filters(func(r generated.GetEventFacetsRequestObject) filterSet {
 		p := r.Params
 		return filterSet{application: p.ApplicationId, environment: p.EnvironmentId, agent: p.AgentId, policy: p.PolicyId}
 	})),
-	"GetEvent":        userOp(permissionReadEvents, owned(control.ResourceEvent, func(r generated.GetEventRequestObject) []string { return []string{r.EventID} })),
-	"ExportEventCase": userOp(permissionReadEvents, owned(control.ResourceEvent, func(r generated.ExportEventCaseRequestObject) []string { return []string{r.EventID} })).readOnly(),
-	"DeleteEvents": userOp(permissionManageEvents, owned(control.ResourceEvent, func(r generated.DeleteEventsRequestObject) []string {
+	"GetEvent":        rule(owned(control.ResourceEvent, func(r generated.GetEventRequestObject) []string { return []string{r.EventID} })),
+	"ExportEventCase": rule(owned(control.ResourceEvent, func(r generated.ExportEventCaseRequestObject) []string { return []string{r.EventID} })).readOnly(),
+	"DeleteEvents": rule(owned(control.ResourceEvent, func(r generated.DeleteEventsRequestObject) []string {
 		return r.Body.Ids
 	})),
-	"RestoreEvents": userOp(permissionManageEvents, owned(control.ResourceEvent, func(r generated.RestoreEventsRequestObject) []string {
+	"RestoreEvents": rule(owned(control.ResourceEvent, func(r generated.RestoreEventsRequestObject) []string {
 		return r.Body.Ids
 	})),
-	"PurgeEvents": userOp(permissionManageEvents, owned(control.ResourceEvent, func(r generated.PurgeEventsRequestObject) []string {
+	"PurgeEvents": rule(owned(control.ResourceEvent, func(r generated.PurgeEventsRequestObject) []string {
 		return r.Body.Ids
 	})),
 
-	"ListDependencies": userOp(permissionReadEvents, filters(func(r generated.ListDependenciesRequestObject) filterSet {
+	"ListDependencies": rule(filters(func(r generated.ListDependenciesRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),
-	"ExportDependencies": userOp(permissionReadEvents, filters(func(r generated.ExportDependenciesRequestObject) filterSet {
+	"ExportDependencies": rule(filters(func(r generated.ExportDependenciesRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),
-	"GetDependencySummary": userOp(permissionReadEvents, filters(func(r generated.GetDependencySummaryRequestObject) filterSet {
+	"GetDependencySummary": rule(filters(func(r generated.GetDependencySummaryRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),
-	"ListBaselineFindings": userOp(permissionReadEvents, filters(func(r generated.ListBaselineFindingsRequestObject) filterSet {
-		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
-	})),
-
-	"GetOverviewAnalytics": userOp(permissionReadAnalytics, filters(func(r generated.GetOverviewAnalyticsRequestObject) filterSet {
-		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
-	})),
-	"GetObservabilityAnalytics": userOp(permissionReadAnalytics, filters(func(r generated.GetObservabilityAnalyticsRequestObject) filterSet {
+	"ListBaselineFindings": rule(filters(func(r generated.ListBaselineFindingsRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
 	})),
 
-	"ListAlertRules": userOp(permissionReadAlertRules, filters(func(r generated.ListAlertRulesRequestObject) filterSet {
+	"GetOverviewAnalytics": rule(filters(func(r generated.GetOverviewAnalyticsRequestObject) filterSet {
+		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
+	})),
+	"GetObservabilityAnalytics": rule(filters(func(r generated.GetObservabilityAnalyticsRequestObject) filterSet {
+		return filterSet{application: r.Params.ApplicationId, environment: r.Params.EnvironmentId}
+	})),
+
+	"ListAlertRules": rule(filters(func(r generated.ListAlertRulesRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId}
 	})),
-	"GetAlertRule":    userOp(permissionReadAlertRules, alertRule(func(r generated.GetAlertRuleRequestObject) string { return r.AlertRuleID })),
-	"UpdateAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.UpdateAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
-	"DeleteAlertRule": userOp(permissionManageAlertRules, owned(control.ResourceAlertRule, func(r generated.DeleteAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
-	"CreateAlertRule": userOp(permissionManageAlertRules, application(func(r generated.CreateAlertRuleRequestObject) string {
+	"GetAlertRule":    rule(alertRule(func(r generated.GetAlertRuleRequestObject) string { return r.AlertRuleID })),
+	"UpdateAlertRule": rule(owned(control.ResourceAlertRule, func(r generated.UpdateAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
+	"DeleteAlertRule": rule(owned(control.ResourceAlertRule, func(r generated.DeleteAlertRuleRequestObject) []string { return []string{r.AlertRuleID} })),
+	"CreateAlertRule": rule(application(func(r generated.CreateAlertRuleRequestObject) string {
 		return stringFromPointer(r.Body.ApplicationId)
 	})),
-	"TestAlertTarget": userOp(permissionManageAlertRules, application(func(r generated.TestAlertTargetRequestObject) string {
+	"TestAlertTarget": rule(application(func(r generated.TestAlertTargetRequestObject) string {
 		return stringFromPointer(r.Body.ApplicationId)
 	})),
-	"ListAlertDeliveries": userOp(permissionReadAlertDeliveries, filters(func(r generated.ListAlertDeliveriesRequestObject) filterSet {
+	"ListAlertDeliveries": rule(filters(func(r generated.ListAlertDeliveriesRequestObject) filterSet {
 		return filterSet{application: r.Params.ApplicationId, alertRule: r.Params.RuleId}
 	})),
 
-	"GetSystemSettings":      userOp(permissionReadProfile, unscoped),
-	"UpdateSystemSettings":   userOp(permissionManageSystem, wholeInstallation),
-	"GetSystemVersion":       userOp(permissionReadSettings, unscoped),
-	"CleanupOperationalData": userOp(permissionManageSystem, wholeInstallation),
-	"ListAuditLogs":          userOp(permissionReadAuditLogs, wholeInstallation),
-	"ExportAuditLogs":        userOp(permissionReadAuditLogs, wholeInstallation),
-	"GetAuditLog":            userOp(permissionReadAuditLogs, wholeInstallation),
+	"GetSystemSettings":      rule(unscoped),
+	"UpdateSystemSettings":   rule(wholeInstallation),
+	"GetSystemVersion":       rule(unscoped),
+	"CleanupOperationalData": rule(wholeInstallation),
+	"ListAuditLogs":          rule(wholeInstallation),
+	"ExportAuditLogs":        rule(wholeInstallation),
+	"GetAuditLog":            rule(wholeInstallation),
 }
 
-// authorize enforces the registry entry of each strict operation before its
-// handler runs, and hands the store the rule it enforced, so a write asks it
-// again inside its transaction (control.Authorization). A resource outside an
-// app-scoped user's applications answers 404 to a read, so its existence
-// stays hidden, and 403 to a write. A write refused for either reason, scope
-// or a missing capability, here or by the store, is also recorded as an
-// access.denied audit entry.
+// authorize enforces the plan of each strict operation before its handler
+// runs: an agent's operation serves agents alone, and one a signed-in person
+// calls needs the capability the contract declares for it and passes its
+// tenancy rule (operations). It hands the store the rule it enforced, so a
+// write asks it again inside its transaction (control.Authorization). A
+// resource outside an app-scoped user's applications answers 404 to a read,
+// so its existence stays hidden, and 403 to a write. A write refused for
+// either reason, scope or a missing capability, here or by the store, is
+// also recorded as an access.denied audit entry.
 func (s *Server) authorize(next generated.StrictHandlerFunc, name string) generated.StrictHandlerFunc {
-	op, known := operations[name]
+	planned, declared := plans[name]
+	op, ruled := operations[name]
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		switch {
-		case !known:
+		case !declared:
 			return nil, control.ErrForbidden
-		case op.principal == principalPublic:
+		case planned.Capability == plan.Public:
 			return next(ctx, w, r, request)
-		case op.principal == principalAgent:
+		case planned.Capability == plan.Agent:
 			if !isAgentClient(ctx) {
 				return nil, control.ErrForbidden
 			}
 			return next(ctx, w, r, request)
+		case !ruled:
+			return nil, control.ErrForbidden
 		}
 		caller := userFromContext(ctx)
 		if caller.ID == "" {
 			return nil, control.ErrForbidden
 		}
-		read := r.Method == http.MethodGet || op.reads
+		reads := r.Method == http.MethodGet || op.reads
 		session := control.Authorization{SessionToken: sessionTokenFromContext(ctx), User: caller}
 		rule := func(ctx context.Context, user control.User, owners control.Owners) error {
-			if !userHasPermission(user, op.permission) {
+			if !holds(user, planned.Capability) {
 				return control.ErrForbidden
 			}
-			a := &access{owners: owners, user: user, scope: user.EntitlementScope(), read: read}
+			a := &access{owners: owners, user: user, scope: user.EntitlementScope(), read: reads}
 			return op.scope.check(tenancy.WithScope(ctx, a.scope), a, request)
 		}
 		ctx = tenancy.WithScope(ctx, caller.EntitlementScope())
 		switch err := rule(ctx, caller, s.store.ResourceOwners); {
 		case err == nil:
-		case errors.Is(err, errOutOfScope) && read:
+		case errors.Is(err, errOutOfScope) && reads:
 			return nil, control.ErrNotFound
-		case errors.Is(err, control.ErrForbidden) && read:
+		case errors.Is(err, control.ErrForbidden) && reads:
 			return nil, control.ErrForbidden
 		case errors.Is(err, errOutOfScope) || errors.Is(err, control.ErrForbidden):
 			return nil, s.denyWrite(control.WithAuthorization(ctx, session), name)
@@ -267,7 +237,7 @@ func (s *Server) authorize(next generated.StrictHandlerFunc, name string) genera
 		// The store refuses a write whose rule stopped holding before its
 		// transaction, and some on its own (a rule moved to another
 		// application); those are audited like a refusal here.
-		if !read && errors.Is(err, control.ErrForbidden) {
+		if !reads && errors.Is(err, control.ErrForbidden) {
 			return nil, s.denyWrite(control.WithAuthorization(ctx, session), name)
 		}
 		return response, answerCurrent(ctx, err)
@@ -560,7 +530,7 @@ func optionalID(id string) []string {
 	return []string{id}
 }
 
-// capabilities lists the permissions a user holds, in the matrix's order, so
+// capabilities lists the capabilities a user holds, in the matrix's order, so
 // the console shows what the caller may do instead of guessing.
 func capabilities(caller control.User) []generated.Capability {
 	held := make([]generated.Capability, 0, len(permissions))

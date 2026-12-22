@@ -4,6 +4,12 @@ servers:
 - {url: /}
 security:
 - bearerAuth: []
+# x-capability, on each operation, is who may call it: public (no
+# credentials), session (any signed-in person), agent (an agent or daemon,
+# by its application's credentials), or a value of the Capability enum,
+# which the signed-in caller must hold. The server does not start when an
+# operation declares none or a capability the enum does not list.
+#
 # x-body-limits, on each request body, is what the body may be at most: its
 # encoded bytes, the JSON values it holds (every scalar, object and array,
 # at any depth) and how deeply they nest (the document's own members are at
@@ -47,6 +53,7 @@ paths:
   /healthz:
     get:
       operationId: getHealth
+      x-capability: "public"
       security: []
       responses:
         '200':
@@ -58,6 +65,7 @@ paths:
   /readyz:
     get:
       operationId: getReadiness
+      x-capability: "public"
       security: []
       responses:
         '200':
@@ -71,6 +79,7 @@ paths:
   /metrics:
     get:
       operationId: getMetrics
+      x-capability: "public"
       security: []
       responses:
         '200': {description: Prometheus text metrics.}
@@ -83,6 +92,7 @@ paths:
   /v1/version:
     get:
       operationId: getVersion
+      x-capability: "public"
       security: []
       responses:
         '200':
@@ -96,6 +106,7 @@ paths:
   /api/v1/auth/login:
     post:
       operationId: login
+      x-capability: "public"
       tags: [auth]
       security: []
       requestBody:
@@ -127,6 +138,7 @@ paths:
   /api/v1/auth/logout:
     post:
       operationId: logout
+      x-capability: "session"
       tags: [auth]
       responses:
         '204': {description: Session ended}
@@ -141,6 +153,7 @@ paths:
   /api/v1/me:
     get:
       operationId: getMe
+      x-capability: "session"
       tags: [auth]
       responses:
         '200':
@@ -160,6 +173,7 @@ paths:
   /api/v1/users:
     get:
       operationId: listUsers
+      x-capability: "users:read"
       tags: [users]
       parameters:
       - name: q
@@ -194,6 +208,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     post:
       operationId: createUser
+      x-capability: "users:manage"
       tags: [users]
       requestBody:
         x-body-limits: {bytes: 65536, values: 2048, depth: 8}
@@ -226,6 +241,7 @@ paths:
   /api/v1/applications:
     get:
       operationId: listApplications
+      x-capability: "applications:read"
       tags: [applications]
       responses:
         '200':
@@ -244,6 +260,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     post:
       operationId: createApplication
+      x-capability: "applications:manage"
       tags: [applications]
       requestBody:
         x-body-limits: {bytes: 8192, values: 128, depth: 8}
@@ -276,6 +293,7 @@ paths:
   "/api/v1/applications/{appID}":
     delete:
       operationId: deleteApplication
+      x-capability: "applications:manage"
       tags: [applications]
       description: "Deletes the application and its environments. Its policies are archived, its alert rules deleted (queued deliveries cancelled),\
         \ its assignments and settings retired. Its agents are rejected from their next request. Events and inventory stay until cleanup."
@@ -295,6 +313,7 @@ paths:
     - $ref: "#/components/parameters/AppID"
     get:
       operationId: getApplication
+      x-capability: "applications:read"
       tags: [applications]
       responses:
         '200':
@@ -315,6 +334,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     patch:
       operationId: updateApplication
+      x-capability: "applications:manage"
       tags: [applications]
       requestBody:
         x-body-limits: {bytes: 8192, values: 128, depth: 8}
@@ -349,6 +369,7 @@ paths:
   "/api/v1/applications/{appID}/environments":
     post:
       operationId: createEnvironment
+      x-capability: "applications:manage"
       tags: [applications]
       requestBody:
         x-body-limits: {bytes: 8192, values: 128, depth: 8}
@@ -385,6 +406,7 @@ paths:
   "/api/v1/applications/{appID}/settings":
     get:
       operationId: getApplicationSettings
+      x-capability: "settings:read"
       tags: [settings]
       responses:
         '200':
@@ -407,6 +429,7 @@ paths:
     - $ref: "#/components/parameters/AppID"
     patch:
       operationId: updateApplicationSettings
+      x-capability: "settings:manage"
       tags: [settings]
       description: "Fields present are set at application level; `clear` returns fields to the default."
       requestBody:
@@ -442,6 +465,7 @@ paths:
   "/api/v1/applications/{appID}/environments/{envID}/settings":
     get:
       operationId: getEnvironmentSettings
+      x-capability: "settings:read"
       tags: [settings]
       responses:
         '200':
@@ -465,6 +489,7 @@ paths:
     - $ref: "#/components/parameters/EnvID"
     patch:
       operationId: updateEnvironmentSettings
+      x-capability: "settings:manage"
       tags: [settings]
       description: "Fields present override the application at this environment; `clear` makes them inherit again."
       requestBody:
@@ -500,6 +525,7 @@ paths:
   "/api/v1/applications/{appID}/secret/rotate":
     post:
       operationId: rotateApplicationSecret
+      x-capability: "applications:manage"
       tags: [applications]
       description: "Replaces the secret. Agents using the old secret are rejected from their next request. 409 when the secret was rotated since\
         \ `expected_secret_version` was read."
@@ -538,6 +564,7 @@ paths:
   /api/v1/agents:
     get:
       operationId: listAgents
+      x-capability: "agents:read"
       tags: [agents]
       description: "Ordered online first, then by display name. Ignored agents appear only with `ignored=true`."
       parameters:
@@ -596,6 +623,7 @@ paths:
   /api/v1/agents/batch-delete:
     post:
       operationId: deleteAgents
+      x-capability: "agents:manage"
       tags: [agents]
       description: "Removes agent records. A running daemon registers again on its next heartbeat with a new id, which can change its canary membership."
       requestBody:
@@ -627,6 +655,7 @@ paths:
   "/api/v1/agents/{agentID}":
     delete:
       operationId: deleteAgent
+      x-capability: "agents:manage"
       tags: [agents]
       responses:
         '204': {description: Deleted}
@@ -646,6 +675,7 @@ paths:
     - $ref: "#/components/parameters/AgentID"
     get:
       operationId: getAgent
+      x-capability: "agents:read"
       tags: [agents]
       responses:
         '200':
@@ -666,6 +696,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     patch:
       operationId: updateAgent
+      x-capability: "agents:manage"
       tags: [agents]
       requestBody:
         x-body-limits: {bytes: 8192, values: 128, depth: 8}
@@ -700,6 +731,7 @@ paths:
   /api/v1/agents/register:
     post:
       operationId: registerAgent
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -739,6 +771,7 @@ paths:
   "/api/v1/agents/{agentID}/heartbeat":
     post:
       operationId: heartbeatAgent
+      x-capability: "agent"
       security: []
       parameters:
       - $ref: "#/components/parameters/AgentID"
@@ -781,6 +814,7 @@ paths:
   "/api/v1/agents/{agentID}/policy":
     get:
       operationId: getAgentPolicy
+      x-capability: "agent"
       security: []
       parameters:
       - $ref: "#/components/parameters/AgentID"
@@ -814,6 +848,7 @@ paths:
   /api/v1/policies:
     get:
       operationId: listPolicies
+      x-capability: "policies:read"
       tags: [policies]
       parameters:
       - name: archived
@@ -838,6 +873,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     post:
       operationId: createPolicy
+      x-capability: "policies:manage"
       tags: [policies]
       description: "Creates the policy and its version 1. Without `rules`, version 1 holds the default rules."
       requestBody:
@@ -871,6 +907,7 @@ paths:
   /api/v1/policies/algorithms:
     get:
       operationId: listPolicyAlgorithms
+      x-capability: "policies:read"
       tags: [policies]
       responses:
         '200':
@@ -890,6 +927,7 @@ paths:
   "/api/v1/policies/{policyID}/restore-default":
     post:
       operationId: restorePolicyDefaults
+      x-capability: "policies:manage"
       tags: [policies]
       description: "Creates a version holding the default rules, or returns the newest existing version whose stored rules are the defaults, whichever version that is, with 200."
       requestBody:
@@ -933,6 +971,7 @@ paths:
   "/api/v1/policies/{policyID}/versions":
     post:
       operationId: createPolicyVersion
+      x-capability: "policies:manage"
       tags: [policies]
       description: "Versions are immutable. Rules identical to those of any existing version, compared as stored (after normalization, with ids\
         \ minted), return the newest such version with 200 instead of creating one.\n The rules' size is limited twice, measured as stored: their\
@@ -983,6 +1022,7 @@ paths:
   /api/v1/policies/validate:
     post:
       operationId: validatePolicyRules
+      x-capability: "policies:evaluate"
       tags: [policies]
       requestBody:
         x-body-limits: {bytes: 1064960, values: 65536, depth: 8}
@@ -1015,6 +1055,7 @@ paths:
   /api/v1/policies/test:
     post:
       operationId: testPolicyRule
+      x-capability: "policies:evaluate"
       tags: [policies]
       requestBody:
         x-body-limits: {bytes: 8192, values: 128, depth: 8}
@@ -1047,6 +1088,7 @@ paths:
   /api/v1/events/batch:
     post:
       operationId: ingestEventBatch
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -1086,6 +1128,7 @@ paths:
   /api/v1/telemetry/rule-overhead:
     post:
       operationId: ingestRuleOverhead
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -1125,6 +1168,7 @@ paths:
   /api/v1/events/attack:
     post:
       operationId: ingestAttackEvent
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -1164,6 +1208,7 @@ paths:
   /api/v1/events/hook:
     post:
       operationId: ingestHookEvent
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -1203,6 +1248,7 @@ paths:
   /api/v1/events/performance:
     post:
       operationId: ingestPerformanceEvent
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -1242,6 +1288,7 @@ paths:
   /api/v1/events/crash:
     post:
       operationId: ingestCrashEvent
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -1281,6 +1328,7 @@ paths:
   /api/v1/events/error:
     post:
       operationId: ingestErrorEvent
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -1320,6 +1368,7 @@ paths:
   /api/v1/events/recycle-bin/delete:
     post:
       operationId: deleteEvents
+      x-capability: "events:manage"
       tags: [events]
       description: Moves events to the recycle bin.
       requestBody:
@@ -1351,6 +1400,7 @@ paths:
   /api/v1/events/recycle-bin/restore:
     post:
       operationId: restoreEvents
+      x-capability: "events:manage"
       tags: [events]
       requestBody:
         x-body-limits: {bytes: 65536, values: 2048, depth: 8}
@@ -1382,6 +1432,7 @@ paths:
   /api/v1/events/recycle-bin/purge:
     post:
       operationId: purgeEvents
+      x-capability: "events:manage"
       tags: [events]
       description: "Permanently deletes events that are in the recycle bin (ids not in the bin are left alone). They disappear from every list\
         \ at once and from analytics shortly after. A purged event cannot be restored. While its record is retained, a replay of the same batch\
@@ -1415,6 +1466,7 @@ paths:
   /api/v1/dependencies:
     get:
       operationId: listDependencies
+      x-capability: "events:read"
       tags: [software]
       description: "Ordered by highest vulnerability severity, then CVSS, then name."
       parameters:
@@ -1460,6 +1512,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     post:
       operationId: ingestDependency
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -1499,6 +1552,7 @@ paths:
   /api/v1/dependencies/export:
     get:
       operationId: exportDependencies
+      x-capability: "events:read"
       tags: [software]
       description: "Every dependency matching the filters, streamed (no row cap). One row per vulnerability; dependencies without one get a single\
         \ row."
@@ -1542,6 +1596,7 @@ paths:
   /api/v1/dependencies/summary:
     get:
       operationId: getDependencySummary
+      x-capability: "events:read"
       tags: [software]
       description: Counts for the same filters as listDependencies (without paging).
       parameters:
@@ -1585,6 +1640,7 @@ paths:
   /api/v1/baseline-findings:
     get:
       operationId: listBaselineFindings
+      x-capability: "events:read"
       tags: [software]
       parameters:
       - $ref: "#/components/parameters/ApplicationIDQuery"
@@ -1625,6 +1681,7 @@ paths:
       description: "Ordered by severity, status, check id, resource and agent, which re-observation does not change."
     post:
       operationId: ingestBaselineFinding
+      x-capability: "agent"
       security: []
       parameters:
       - name: X-OhMyRasp-App-ID
@@ -1664,6 +1721,7 @@ paths:
   /api/v1/analytics/overview:
     get:
       operationId: getOverviewAnalytics
+      x-capability: "analytics:read"
       tags: [analytics]
       description: "Attack activity in [from, to), in UTC. `from` is floored and `to` ceiled to the bucket. Defaults: the last 24 hours by hour.\
         \ At most 744 hourly or 366 daily buckets. previous_attacks covers the same length just before."
@@ -1698,6 +1756,7 @@ paths:
   /api/v1/analytics/observability:
     get:
       operationId: getObservabilityAnalytics
+      x-capability: "analytics:read"
       tags: [analytics]
       parameters:
       - $ref: "#/components/parameters/ApplicationIDQuery"
@@ -1727,6 +1786,7 @@ paths:
   /api/v1/system-settings:
     get:
       operationId: getSystemSettings
+      x-capability: "session"
       tags: [system]
       responses:
         '200':
@@ -1746,6 +1806,7 @@ paths:
       description: "Readable by every signed-in user: the console's agent setup shows public_url."
     patch:
       operationId: updateSystemSettings
+      x-capability: "system:manage"
       tags: [system]
       requestBody:
         x-body-limits: {bytes: 65536, values: 2048, depth: 8}
@@ -1778,6 +1839,7 @@ paths:
   /api/v1/system/version:
     get:
       operationId: getSystemVersion
+      x-capability: "settings:read"
       tags: [system]
       responses:
         '200':
@@ -1797,6 +1859,7 @@ paths:
   /api/v1/maintenance/cleanup:
     post:
       operationId: cleanupOperationalData
+      x-capability: "system:manage"
       tags: [system]
       description: "Deletes stored data older than `before` for the chosen classes and scope. `dry_run: true` only counts. Applying requires `confirmation:\
         \ DELETE`; the console shows a preview of the exact request first."
@@ -1829,6 +1892,7 @@ paths:
   /api/v1/alert-rules:
     get:
       operationId: listAlertRules
+      x-capability: "alert_rules:read"
       tags: [alerts]
       parameters:
       - $ref: "#/components/parameters/ApplicationIDQuery"
@@ -1853,6 +1917,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     post:
       operationId: createAlertRule
+      x-capability: "alert_rules:manage"
       tags: [alerts]
       requestBody:
         x-body-limits: {bytes: 65536, values: 2048, depth: 8}
@@ -1883,6 +1948,7 @@ paths:
   /api/v1/alert-deliveries:
     get:
       operationId: listAlertDeliveries
+      x-capability: "alert_deliveries:read"
       tags: [alerts]
       parameters:
       - $ref: "#/components/parameters/ApplicationIDQuery"
@@ -1918,6 +1984,7 @@ paths:
   /api/v1/audit-logs:
     get:
       operationId: listAuditLogs
+      x-capability: "audit_logs:read"
       tags: [audit]
       description: "Entries matching every filter given, newest first, ordered by (created_at, id). A cursor continues the list it came from without\
         \ repeating or skipping an entry that was already there, whatever is recorded meanwhile; it is refused with other filters. `from` is\
@@ -1952,6 +2019,7 @@ paths:
     - $ref: "#/components/parameters/AuditLogID"
     get:
       operationId: getAuditLog
+      x-capability: "audit_logs:read"
       tags: [audit]
       description: "One entry, visible to the callers who can list them, so a link to an entry opens it whatever page of the list it is on."
       responses:
@@ -1974,6 +2042,7 @@ paths:
   /api/v1/me/password:
     post:
       operationId: changeOwnPassword
+      x-capability: "session"
       tags: [auth]
       description: "Changes the caller's password. A wrong current password is 400 with field /current_password (the session stays). Every other\
         \ session of the caller ends; this one stays."
@@ -2003,6 +2072,7 @@ paths:
     - $ref: "#/components/parameters/UserID"
     get:
       operationId: getUser
+      x-capability: "users:read"
       tags: [users]
       description: The user as the list shows them.
       responses:
@@ -2024,6 +2094,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     patch:
       operationId: updateUser
+      x-capability: "users:manage"
       tags: [users]
       description: "Absent fields are unchanged. Refused (409) when it would leave the installation without an active admin, or when callers demote,\
         \ disable or restrict themselves. Disabling ends the user's sessions.\n"
@@ -2059,6 +2130,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     delete:
       operationId: deleteUser
+      x-capability: "users:manage"
       tags: [users]
       description: "Removes the user and their sessions. Refused (409) for the caller and for the last active admin. Audit history keeps the user's\
         \ email."
@@ -2081,6 +2153,7 @@ paths:
     - $ref: "#/components/parameters/UserID"
     put:
       operationId: resetUserPassword
+      x-capability: "users:manage"
       tags: [users]
       description: "Sets a new password for another user and ends all of that user's sessions. Refused (409) for the caller, who uses POST /me/password."
       requestBody:
@@ -2119,6 +2192,7 @@ paths:
     - $ref: "#/components/parameters/EnvID"
     patch:
       operationId: updateEnvironment
+      x-capability: "applications:manage"
       tags: [applications]
       requestBody:
         x-body-limits: {bytes: 8192, values: 128, depth: 8}
@@ -2152,6 +2226,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     delete:
       operationId: deleteEnvironment
+      x-capability: "applications:manage"
       tags: [applications]
       description: Refused (409) while agents are registered in it. Retires its assignment and settings; history is kept.
       responses:
@@ -2173,6 +2248,7 @@ paths:
     - $ref: "#/components/parameters/PolicyID"
     get:
       operationId: getPolicy
+      x-capability: "policies:read"
       tags: [policies]
       responses:
         '200':
@@ -2193,6 +2269,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     patch:
       operationId: updatePolicy
+      x-capability: "policies:manage"
       tags: [policies]
       description: Archiving is refused (409) while a current assignment uses the policy as target or baseline.
       requestBody:
@@ -2231,6 +2308,7 @@ paths:
     - $ref: "#/components/parameters/PolicyVersionNumber"
     get:
       operationId: getPolicyVersion
+      x-capability: "policies:read"
       tags: [policies]
       responses:
         '200':
@@ -2254,6 +2332,7 @@ paths:
   /api/v1/policy-assignments:
     get:
       operationId: listPolicyAssignments
+      x-capability: "policies:read"
       tags: [policies]
       description: "Current assignments. With `application_id`: the installation assignment plus that application's and its environments'. Without:\
         \ every current assignment the caller may see.\n"
@@ -2280,6 +2359,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     post:
       operationId: createPolicyAssignment
+      x-capability: "policies:manage"
       tags: [policies]
       description: "Changes are serialized per installation: `expected_revision` must equal the current revision, otherwise 409 (someone changed\
         \ assignments since the dialog loaded; reload and review). A canary (percent < 100) needs a full effective assignment to fall back to,\
@@ -2320,6 +2400,7 @@ paths:
   /api/v1/policy-assignments/history:
     get:
       operationId: listPolicyAssignmentHistory
+      x-capability: "policies:read"
       tags: [policies]
       parameters:
       - name: scope_kind
@@ -2353,6 +2434,7 @@ paths:
   /api/v1/events:
     get:
       operationId: listEvents
+      x-capability: "events:read"
       tags: [events]
       description: "Newest first. The cursor is bound to the filters it was issued with; reusing it with other filters is 400. Filters of the\
         \ same name are ORed, different filters ANDed. Analytics count every event that is not purged; the recycle bin only hides events from\
@@ -2411,6 +2493,7 @@ paths:
   /api/v1/events/facets:
     get:
       operationId: getEventFacets
+      x-capability: "events:read"
       tags: [events]
       description: Counts for the same filters as listEvents (without cursor and limit). Analytics count every event that is not purged; the recycle
         bin only hides events from lists and facets.
@@ -2466,6 +2549,7 @@ paths:
     - $ref: "#/components/parameters/EventID"
     get:
       operationId: getEvent
+      x-capability: "events:read"
       tags: [events]
       responses:
         '200':
@@ -2489,6 +2573,7 @@ paths:
     - $ref: "#/components/parameters/EventID"
     post:
       operationId: exportEventCase
+      x-capability: "events:read"
       tags: [events]
       requestBody:
         x-body-limits: {bytes: 8192, values: 128, depth: 8}
@@ -2521,6 +2606,7 @@ paths:
   /api/v1/alert-rules/test:
     post:
       operationId: testAlertTarget
+      x-capability: "alert_rules:manage"
       tags: [alerts]
       description: Sends a sample notification to the target through the same restricted transport as real deliveries. No delivery is stored; the test is recorded in the audit log with the target's scheme and host only.
       requestBody:
@@ -2554,6 +2640,7 @@ paths:
     - $ref: "#/components/parameters/AlertRuleID"
     get:
       operationId: getAlertRule
+      x-capability: "alert_rules:read"
       tags: [alerts]
       responses:
         '200':
@@ -2574,6 +2661,7 @@ paths:
           $ref: "#/components/responses/InternalError"
     patch:
       operationId: updateAlertRule
+      x-capability: "alert_rules:manage"
       tags: [alerts]
       requestBody:
         x-body-limits: {bytes: 65536, values: 2048, depth: 8}
@@ -2608,6 +2696,7 @@ paths:
       description: Disabling cancels queued deliveries. Other edits apply to deliveries created afterwards.
     delete:
       operationId: deleteAlertRule
+      x-capability: "alert_rules:manage"
       tags: [alerts]
       description: "Deletes the rule and cancels its queued deliveries. Past deliveries stay listed under the rule's name."
       responses:
@@ -2625,6 +2714,7 @@ paths:
   /api/v1/audit-logs/export:
     get:
       operationId: exportAuditLogs
+      x-capability: "audit_logs:read"
       tags: [audit]
       description: "CSV of the entries matching the filters of `listAuditLogs`, newest first, from one snapshot of the log, at most 10,000 rows (the\
         \ newest ones). `X-Truncated: true` says the cap was reached and older matching entries are not in the file; narrow the filters or\
@@ -2661,6 +2751,7 @@ paths:
   /api/v1/policy-assignments/preview:
     post:
       operationId: previewPolicyAssignment
+      x-capability: "policies:manage"
       tags: [policies]
       description: "What the change would do now, computed from one snapshot together with the revision it describes; apply with that revision.\
         \ Agent counts are estimates: agents that register or go away later are not covered by the revision."
@@ -4041,7 +4132,6 @@ components:
       type: string
       description: "A permission the caller holds. Which applications it applies to is the user's `access`."
       enum:
-      - "profile:read"
       - "users:read"
       - "users:manage"
       - "applications:read"
