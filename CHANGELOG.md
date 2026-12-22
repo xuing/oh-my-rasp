@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The daemon's exported cases (`GET /api/events/export-cases`) no longer say who sent the request. They left out `remote_addr` but kept the headers a proxy writes the same address in, such as `X-Forwarded-For`, `Forwarded` and `X-Real-IP`.
 - The decision model's provider is not told who sent a request. The JDK 8, 11 and 17 agents passed the peer's address, and the JDK 21 and 25 agents passed the proxy headers that hold it. The daemon now drops both, also from an agent that is not upgraded yet ([Broker architecture](docs/decision-model.md#broker-architecture-and-trust-boundary)).
 - A finding the decision model makes on a call that cannot be blocked, such as in `monitor` mode, names the address the request came from. The daemon writes that event, and no agent told it the address. Upgrade the agent and the daemon; either one alone changes nothing.
+- The decision model reads the request headers whichever agent asks it. The JDK 8, 11 and 17 agents sent none. A request with more than twelve headers now sends the same twelve each time, the first ones; the JDK 21 and 25 agents picked them in an order that changed with every start of the JVM.
 
 ### Added
 

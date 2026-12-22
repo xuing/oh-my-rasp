@@ -691,6 +691,8 @@ final class BackportRequestHooks {
     int bodyDecided;
     // The peer as the container names it, or "": never X-Forwarded-For, which is the client's own claim.
     final String remoteAddr;
+    // The headers as the decision model is told them, or null while no call asked for them.
+    Map<String, String> headers;
     final Map<?, ?> entryParameters;
     final List<String> sqlInputs;
     final List<String> parameterValues;

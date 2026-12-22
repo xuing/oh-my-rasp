@@ -548,7 +548,17 @@ final class BackportSemanticHooks {
         }
       }
     }
-    return new SemanticContext.RequestInfo(method, uri, query, contentType, null, params);
+    return new SemanticContext.RequestInfo(
+        method, uri, query, contentType, headersOf(servletRequest, snap), params);
+  }
+
+  /** The request's headers, read once: a request can bring many calls the model may be asked about. */
+  private static Map<String, String> headersOf(Object servletRequest, RequestSnapshot snap) {
+    if (servletRequest == null) return null;
+    if (snap != null && snap.headers != null) return snap.headers;
+    Map<String, String> headers = BackportRequestClassifier.readRequestHeaders(servletRequest);
+    if (snap != null) snap.headers = headers;
+    return headers;
   }
 
   private static boolean evaluateDeclarative(

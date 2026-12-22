@@ -18,6 +18,9 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -288,6 +291,10 @@ final class SemanticHooksIntegrationTest {
           "second sink on same HTTP request must carry preceding sql breadcrumb: " + cmdSent);
       assertTrue(cmdSent.contains("\"uri\":\"/api/workflow\""), cmdSent);
       assertFalse(cmdSent.contains("203.0.113.7"), "the scorer is not told who sent the request: " + cmdSent);
+      // The first twelve in the request's order, credentials redacted: Java8DecisionModelTest has the same.
+      assertTrue(cmdSent.contains("\"headers\":{\"x-api-version\":\"2026-12\","
+          + "\"authorization\":\"Bearer [redacted]\",\"cookie\":\"[redacted]\",\"x-3\":\"3\",\"x-4\":\"4\",\"x-5\":\"5\","
+          + "\"x-6\":\"6\",\"x-7\":\"7\",\"x-8\":\"8\",\"x-9\":\"9\",\"x-10\":\"10\",\"x-11\":\"11\"}"), cmdSent);
       OhMyRaspHooks.exitHttpRequest();
 
       // Follow-up request on the same pooled thread starts with NO breadcrumbs from request 1.
@@ -362,8 +369,22 @@ final class SemanticHooksIntegrationTest {
     }
   }
 
-  /** A request that names its peer. Public: the agent reads it by reflection, as a container's. */
+  /**
+   * A request that names its peer and has fourteen headers. Public: the agent reads it by reflection, as a
+   * container's.
+   */
   public static final class PeerRequest {
+    private final Map<String, String> headers = new LinkedHashMap<>();
+
+    PeerRequest() {
+      headers.put("X-Api-Version", "2026-12");
+      headers.put("Authorization", "Bearer hunter2-Secret");
+      headers.put("Cookie", "JSESSIONID=0123456789ABCDEF");
+      for (int i = 3; i < 14; i++) headers.put("X-" + i, String.valueOf(i));
+    }
+
+    public Enumeration<String> getHeaderNames() { return Collections.enumeration(headers.keySet()); }
+    public String getHeader(String name) { return headers.get(name); }
     public String getMethod() { return "POST"; }
     public String getRequestURI() { return "/api/workflow"; }
     public String getQueryString() { return ""; }
