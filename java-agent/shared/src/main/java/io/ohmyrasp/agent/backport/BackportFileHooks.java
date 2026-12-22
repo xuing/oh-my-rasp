@@ -25,6 +25,7 @@ import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
 import static io.ohmyrasp.agent.backport.BackportSqlHooks.*;
 import static io.ohmyrasp.agent.backport.BackportProcessNetworkHooks.*;
 import static io.ohmyrasp.agent.backport.BackportDeserExpressionHooks.*;
+import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestOrigin;
 import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** File read/write/list/delete, NIO, archive, and multipart upload hooks for the backport lines. */
@@ -124,7 +125,7 @@ final class BackportFileHooks {
     if (inactive()) return;
     RequestSnapshot request = currentRequest();
     if (RaspRuntime.detectionOff() || request == null || path == null || !HostReadPath.isHostPath(path)) return;
-    List<String> inputs = request.inputValues() == null ? java.util.Collections.<String>emptyList() : request.inputValues();
+    RequestOrigin inputs = RequestOrigin.of(request.inputValues());
     HostDirectory.submitted(walker, inputs, HostDirectory.selected(path.toString(), inputs, false));
   }
 
@@ -146,13 +147,12 @@ final class BackportFileHooks {
     catch (RuntimeException denied) { if (line().isBlock(denied)) HostDirectory.closeDenied(opened, denied); throw denied; }
   }
 
-  @SuppressWarnings("unchecked")
-
   static void inspectListedDirectory(String path, java.nio.file.DirectoryStream<?> opened, boolean relative, HostDirectory.Walk walk) {
     if (RaspRuntime.detectionOff()) return;
     long started = System.nanoTime();
     RequestSnapshot request = currentRequest();
-    List<String> inputs = walk != null ? (List<String>) walk.origin : request != null ? request.inputValues() : null;
+    RequestOrigin origin = walk == null ? null : (RequestOrigin) walk.origin;
+    List<String> inputs = walk != null ? origin : request != null ? request.inputValues() : null;
     boolean direct = HostDirectory.selected(path, inputs, relative);
     if (!direct && (walk == null || !walk.selected)) {
       recordRuleTiming(ORD_DIRECTORY_USERINPUT, false, started);
@@ -166,10 +166,16 @@ final class BackportFileHooks {
     Finding finding = new Finding(rule("directory_userinput"), 90, "Request selected a protected directory listing",
         "path", root, direct ? "selected_directory" : "selected_directory_walk");
     // A walk created inside a request carries that request (its origin) onto the thread that consumes it.
-    boolean block = shouldBlockCarried(finding, walk != null && walk.origin != null);
-    recordRuleTiming(finding.algorithm, block, started);
-    String operation = opened == null ? "FileSystem.list" : relative ? "SecureDirectoryStream.open" : "DirectoryStream.open";
-    appendEvent(finding, operation, block ? "block" : "log");
+    if (origin != null) CARRIED.set(origin);
+    boolean block;
+    try {
+      block = shouldBlockCarried(finding, origin != null);
+      recordRuleTiming(finding.algorithm, block, started);
+      String operation = opened == null ? "FileSystem.list" : relative ? "SecureDirectoryStream.open" : "DirectoryStream.open";
+      appendEvent(finding, operation, block ? "block" : "log");
+    } finally {
+      CARRIED.remove();
+    }
     if (block) throw line().block("OhMyRASP blocked a directory listing");
   }
 

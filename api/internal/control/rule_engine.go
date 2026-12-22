@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/declarative"
@@ -110,15 +109,48 @@ func ValidateRule(rule Rule, at string) []FieldError {
 	}
 	if len(rule.When) > declarative.MaxPredicates {
 		add("when", FieldTooLong, fmt.Sprintf("must hold at most %d predicates", declarative.MaxPredicates))
-	} else if _, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When); err != nil {
+	} else if conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.Algorithm, rule.When); err != nil {
 		var problem declarative.Problem
 		if errors.As(err, &problem) {
 			add(problem.Member, ruleProblemCodes[problem.Kind], problem.Reason)
 		} else {
 			add("expression", FieldInvalid, "is invalid")
 		}
+	} else if reason := contradiction(rule, conditions); reason != "" {
+		add("expression", FieldConflict, reason)
 	}
 	return problems
+}
+
+// contradiction is why the rule could never match: a condition that excludes
+// the hook or the algorithm the rule itself names. It is empty when none does.
+func contradiction(rule Rule, conditions []declarative.Condition) string {
+	hook, algorithm := asciiLowerTrim(rule.Hook), CanonicalAlgorithm(rule.Algorithm)
+	for _, c := range conditions {
+		if c.Operator != "==" && c.Operator != "!=" {
+			continue
+		}
+		wants := c.Operator == "=="
+		switch strings.TrimPrefix(c.Field, "event.") {
+		case "hook":
+			if (asciiLowerTrim(c.Value) == hook) != wants {
+				return fmt.Sprintf("asks for %s, so the rule could never match: its hook is %s", conditionText(c), hook)
+			}
+		case "algorithm":
+			if algorithm != "" {
+				if algorithmsEqual(c.Value, algorithm) != wants {
+					return fmt.Sprintf("asks for %s, so the rule could never match: its algorithm is %s", conditionText(c), algorithm)
+				}
+			} else if owner := AlgorithmHook(c.Value); wants && owner != "" && owner != hook {
+				return fmt.Sprintf("asks for %s, so the rule could never match: that algorithm belongs to the hook %s", conditionText(c), owner)
+			}
+		}
+	}
+	return ""
+}
+
+func conditionText(c declarative.Condition) string {
+	return fmt.Sprintf(`%s %s "%s"`, c.Field, c.Operator, c.Value)
 }
 
 // Clone returns the rule with tags, predicates and flags of its own.
@@ -198,35 +230,58 @@ func MintRuleIDs(policyID string, normalized []Rule) []Rule {
 	return minted
 }
 
+// TestRule asks the rule of the event and reports every check, those after a
+// failed one included. An event that does not say its hook or algorithm is
+// taken to be of the rule's.
 func TestRule(rule Rule, event SecurityEvent) RuleTestResult {
-	conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.When)
+	result := RuleTestResult{Action: rule.Action, Algorithm: rule.Algorithm, Checks: []RuleCheck{}}
+	conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.Algorithm, rule.When)
 	if err != nil {
-		return RuleTestResult{Matched: false, Action: rule.Action, Algorithm: rule.Algorithm, Confidence: 0}
+		return result
 	}
-	matched := ruleMatchesEvent(rule, conditions, event)
-	confidence := ruleMatchConfidence(rule, conditions, event, matched)
-	return RuleTestResult{Matched: matched, Action: rule.Action, Algorithm: rule.Algorithm, Confidence: confidence}
-}
-
-func ruleMatchesEvent(rule Rule, conditions []declarative.Condition, event SecurityEvent) bool {
-	if rule.Hook != "" && event.Hook != "" && !strings.EqualFold(rule.Hook, event.Hook) {
-		return false
+	check := func(member string, expected string, actual string, matched bool) {
+		result.Checks = append(result.Checks, RuleCheck{Path: "/" + member, Expected: expected, Actual: cutText(actual, maxCheckedText), Matched: matched})
 	}
-	if rule.Algorithm != "" && event.Algorithm != "" {
-		ruleAlg := asciiLowerTrim(rule.Algorithm)
-		ruleHook := asciiLowerTrim(rule.Hook)
-		if ruleHook == "" || ruleAlg != ruleHook+"_match" {
-			if !algorithmsEqual(rule.Algorithm, event.Algorithm) {
-				return false
-			}
-		}
+	if rule.Hook != "" {
+		check("hook", rule.Hook, event.Hook, event.Hook == "" || strings.EqualFold(rule.Hook, event.Hook))
+	}
+	if rule.Algorithm != "" {
+		check("algorithm", rule.Algorithm, event.Algorithm, event.Algorithm == "" || algorithmsEqual(rule.Algorithm, event.Algorithm))
 	}
 	for _, condition := range conditions {
-		if !conditionMatches(condition, event) {
-			return false
-		}
+		check(condition.Member, conditionText(condition), conditionActual(condition, event), conditionMatches(condition, event))
 	}
-	return true
+	result.Matched = !slices.ContainsFunc(result.Checks, func(c RuleCheck) bool { return !c.Matched })
+	result.Confidence = ruleMatchConfidence(rule, conditions, event, result.Matched)
+	return result
+}
+
+// maxCheckedText is how many characters of an event's value a check shows.
+const maxCheckedText = 500
+
+func cutText(text string, characters int) string {
+	seen := 0
+	for i := range text {
+		if seen == characters {
+			return text[:i]
+		}
+		seen++
+	}
+	return text
+}
+
+// conditionActual is what conditionMatches holds the condition to, as text;
+// empty for "any", which reads the whole event.
+func conditionActual(c declarative.Condition, event SecurityEvent) string {
+	switch {
+	case c.Field == "any":
+		return ""
+	case declarative.IsField(c.Field):
+		return strings.Join(declarative.AttributeValues(c.Field, c.Operator, event.Message, event.Attributes), ", ")
+	case c.Field == "algorithm" || c.Field == "event.algorithm":
+		return event.Algorithm
+	}
+	return strings.Join(ruleEventValues(event, c.Field), ", ")
 }
 
 func conditionMatches(c declarative.Condition, event SecurityEvent) bool {
@@ -373,64 +428,31 @@ func anyString(values []string, match func(string) bool) bool {
 }
 
 func isSupportedPolicyHook(hook string) bool {
-	_, ok := AuthorablePolicyAlgorithms[asciiLowerTrim(hook)]
-	return ok
+	normalized := asciiLowerTrim(hook)
+	return slices.ContainsFunc(Algorithms, func(a Algorithm) bool { return a.Hook == normalized })
 }
 
 func isSupportedPolicyAlgorithm(hook string, algorithm string) bool {
-	normalizedHook := asciiLowerTrim(hook)
-	normalizedAlgorithm := asciiLowerTrim(algorithm)
-	if normalizedAlgorithm == "" {
-		return true
-	}
-	if normalizedAlgorithm == normalizedHook+"_match" {
-		return isSupportedPolicyHook(normalizedHook)
-	}
-	algHook := AlgorithmHook(CanonicalAlgorithm(algorithm))
-	return algHook != "" && algHook == normalizedHook
+	return asciiLowerTrim(algorithm) == "" || AlgorithmHook(algorithm) == asciiLowerTrim(hook)
 }
 
-func SupportedPolicyAlgorithmCatalog() PolicyAlgorithmCatalog {
-	hooks := make([]string, 0, len(AuthorablePolicyAlgorithms))
-	for hook := range AuthorablePolicyAlgorithms {
-		hooks = append(hooks, hook)
-	}
-	sort.Strings(hooks)
-	items := make([]PolicyAlgorithm, 0, len(hooks))
-	for _, hook := range hooks {
-		algorithms := append([]string(nil), AuthorablePolicyAlgorithms[hook]...)
-		sort.Strings(algorithms)
-		items = append(items, PolicyAlgorithm{Hook: hook, Algorithms: algorithms})
-	}
-	return PolicyAlgorithmCatalog{Items: items}
-}
-
-func DefaultPolicyRules() []Rule {
-	hooks := make([]string, 0, len(DefaultPolicyAlgorithms))
-	for hook := range DefaultPolicyAlgorithms {
-		hooks = append(hooks, hook)
-	}
-	sort.Strings(hooks)
-	rules := make([]Rule, 0)
-	for _, hook := range hooks {
-		algorithms := append([]string(nil), DefaultPolicyAlgorithms[hook]...)
-		sort.Strings(algorithms)
-		for _, algorithm := range algorithms {
-			rules = append(rules, Rule{
-				Name:        defaultPolicyRuleName(algorithm),
-				Hook:        hook,
-				Algorithm:   algorithm,
-				Action:      "block",
-				Severity:    declarative.DefaultHookSeverity(hook),
-				Expression:  fmt.Sprintf(`algorithm == "%s"`, algorithm),
-				Tags:        []string{"default", hook},
-				Description: "Built-in default detector rule restored from the algorithm catalog.",
-			})
+// DefaultPolicyRules are the rules a policy starts with, all with the action:
+// block, or log for a first rollout that only reports.
+func DefaultPolicyRules(action string) []Rule {
+	rules := []Rule{}
+	for _, algorithm := range Algorithms {
+		if !algorithm.Default {
+			continue
 		}
+		rules = append(rules, Rule{
+			Name:        algorithm.Title,
+			Hook:        algorithm.Hook,
+			Algorithm:   algorithm.ID,
+			Action:      action,
+			Severity:    declarative.DefaultHookSeverity(algorithm.Hook),
+			Tags:        []string{"default", algorithm.Hook},
+			Description: algorithm.Description,
+		})
 	}
 	return rules
-}
-
-func defaultPolicyRuleName(algorithm string) string {
-	return "Default " + strings.ReplaceAll(algorithm, "_", " ")
 }

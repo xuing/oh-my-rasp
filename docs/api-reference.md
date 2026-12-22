@@ -81,9 +81,9 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/applications/{appID}/environments` | Bearer (`admin`, `security_engineer`) | Create environment under an application (`201`) |
 | `PATCH` | `/api/v1/applications/{appID}/environments/{envID}` | Bearer (`admin`, `security_engineer`) | Rename an environment or change its kind at `expected_revision` |
 | `DELETE` | `/api/v1/applications/{appID}/environments/{envID}` | Bearer (`admin`, `security_engineer`) | Remove an environment (`204`; `409` while agents are registered in it) |
-| `GET` | `/api/v1/applications/{appID}/settings` | Bearer | Read effective application settings |
+| `GET` | `/api/v1/applications/{appID}/settings` | Bearer | Read an application's settings: the values in effect, the ones set here, what each would be if cleared (`inherited`), and the environments that set something themselves (`environments_with_own`) |
 | `PATCH` | `/api/v1/applications/{appID}/settings` | Bearer (`admin`, `security_engineer`) | Set or `clear` application settings at `expected_revision` |
-| `GET` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer | Read effective environment override settings; `inherited` names the members a setting takes from the application's (today `protection.hardening`'s `outside_request`) |
+| `GET` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer | Read an environment's settings: the values in effect, the ones set here, and what each would be if cleared (`inherited`) |
 | `PATCH` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer (`admin`, `security_engineer`) | Set or `clear` environment settings at `expected_revision` |
 | `POST` | `/api/v1/applications/{appID}/secret/rotate` | Bearer (`admin`, `security_engineer`) | Rotate application secret |
 
@@ -91,7 +91,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/agents` | Bearer | List agent views, one page at a time (`application_id`, `environment_id`, `connectivity`, `version_status`, `policy_status`, `q`, `ignored` filters); each view carries the effective policy and its derived states |
+| `GET` | `/api/v1/agents` | Bearer | List agent views, one page at a time (`application_id`, `environment_id`, `status`, `version_status`, `policy_status`, `q`, `ignored` filters); each view carries the effective policy, the installed policy its daemon reported (`installed_policy`), and its derived states. An agent whose daemon has reported no installed policy is `not_reported`, not `drift` |
 | `GET` | `/api/v1/agents/{agentID}` | Bearer | Get one agent view |
 | `PATCH` | `/api/v1/agents/{agentID}` | Bearer (`admin`, `security_engineer`) | Update the operator alias and the ignored state at `expected_revision` |
 | `POST` | `/api/v1/agents/batch-delete` | Bearer (`admin`, `security_engineer`) | Batch-delete agents from active inventory |
@@ -105,38 +105,35 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | `GET` | `/api/v1/policies` | Bearer | List policies visible to the caller, with their latest version and assignment count |
-| `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create a policy and its first version (`201`) |
-| `GET` | `/api/v1/policies/algorithms` | Bearer | List supported hook and detection algorithm catalog |
+| `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create a policy and its first version (`201`). Without `rules` it starts with the default rules, all with `action` (`block`, or `log` for a first rollout that only reports) |
+| `GET` | `/api/v1/policies/algorithms` | Bearer | List the detection algorithms a rule can name, by hook, each with its `id`, `title` and `description` |
 | `GET` | `/api/v1/policies/{policyID}` | Bearer | Get a policy with its versions and the assignments that use it |
 | `PATCH` | `/api/v1/policies/{policyID}` | Bearer (`admin`, `security_engineer`) | Rename, describe or archive a policy at `expected_revision` (archiving is `409` while an assignment uses it) |
 | `POST` | `/api/v1/policies/{policyID}/versions` | Bearer (`admin`, `security_engineer`) | Create an immutable version drafted at `based_on_latest`; rules whose stored form matches an existing version return that version (`200`) |
 | `GET` | `/api/v1/policies/{policyID}/versions/{version}` | Bearer | Get one version with its rules |
-| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules at `based_on_latest`, or return the existing one that holds them (`200`) |
-| `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rule syntax (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates) |
-| `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event |
+| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules, all with `action` (`block` or `log`), at `based_on_latest`, or return the existing one that holds them (`200`) |
+| `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rules (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates). A built-in rule that names an algorithm needs no `expression`; one whose expression excludes the rule's own hook or algorithm can never match and is refused at `/expression` |
+| `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event. `checks` lists everything the rule asks of the event, in order, with what the event holds and whether it matched |
 | `GET` | `/api/v1/policy-assignments` | Bearer | List the current assignments and the installation's assignment revision |
+| `GET` | `/api/v1/policy-coverage` | Bearer | What runs in each environment (`application_id` filter): the assignment in force, the number of agents on each version, and how many only report (`503` while stored assignments are inconsistent) |
 | `GET` | `/api/v1/policy-assignments/history` | Bearer | Page one scope's assignment history |
-| `POST` | `/api/v1/policy-assignments/preview` | Bearer | Count the agents a change would affect, at the current revision |
+| `POST` | `/api/v1/policy-assignments/preview` | Bearer | Say what a change would do at the current revision: how many agents go from which version to which (`changes`), and the smallest canary percentage that reaches one of them |
 | `POST` | `/api/v1/policy-assignments` | Bearer (`admin`, `security_engineer`) | Assign, unassign or restore at `expected_revision` for a scope of kind `installation`, `application` or `environment`; a stale revision is `409` |
 
 ### Events and Recycle Bin
 
-All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept optional `application_id`, `environment_id`, `agent_id`, `policy_id`, `severity`, `hook`, `occurred_after` (RFC3339), `occurred_before` (RFC3339), and `limit` (`1..1000`) query parameters. All `POST` ingest routes return `202 Accepted`.
+`GET /api/v1/events` and `GET /api/v1/events/facets` take the same filters: `application_id`, `environment_id`, `type`, `severity`, `action`, `hook`, `algorithm`, `agent_id`, `policy_id`, `remote_addr`, `q`, `from`, `to` and `deleted` (`true` selects the recycle bin). `remote_addr` is one IPv4 or IPv6 address in any spelling, compared exactly with the [address of the request's peer](agent.md#request-address); anything else is `400`. `q` matches the message, the request URI or the address. All `POST` ingest routes return `202 Accepted`.
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/events/attack` | Bearer | List attack events |
+| `GET` | `/api/v1/events` | Bearer | List events, newest first, a page at a time (`limit`, `cursor`) |
+| `GET` | `/api/v1/events/facets` | Bearer | Count the events the filters select, by type, severity, action and hook |
 | `POST` | `/api/v1/events/attack` | App headers | Ingest attack event (`202`) |
-| `GET` | `/api/v1/events/hook` | Bearer | List hook events |
 | `POST` | `/api/v1/events/hook` | App headers | Ingest hook event (`202`) |
-| `GET` | `/api/v1/events/performance` | Bearer | List performance telemetry events |
 | `POST` | `/api/v1/events/performance` | App headers | Ingest performance event (`202`) |
-| `GET` | `/api/v1/events/crash` | Bearer | List crash events |
 | `POST` | `/api/v1/events/crash` | App headers | Ingest crash event (`202`) |
-| `GET` | `/api/v1/events/error` | Bearer | List error events |
 | `POST` | `/api/v1/events/error` | App headers | Ingest error event (`202`) |
 | `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export a strictly secret-redacted offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview |
-| `GET` | `/api/v1/events/recycle-bin` | Bearer | List soft-deleted events (`type` filter + event filters) |
 | `POST` | `/api/v1/events/recycle-bin/delete` | Bearer (`admin`, `security_engineer`) | Soft-delete events (excluded from normal lists/overview) |
 | `POST` | `/api/v1/events/recycle-bin/restore` | Bearer (`admin`, `security_engineer`) | Restore soft-deleted events |
 | `POST` | `/api/v1/events/recycle-bin/purge` | Bearer (`admin`, `security_engineer`) | Permanently purge deleted events |
@@ -198,7 +195,7 @@ go run ./cmd/ohmyrasp-api
 
 - `OHMYRASP_POSTGRES_DSN`: required; holds control-plane state, RBAC, policies, settings, audit logs, and security events (the record ClickHouse analytics is rebuilt from).
 - `OHMYRASP_CLICKHOUSE_DSN`: optional; enables the observability analytics (rule overhead, detection latency, agent overhead, policy performance). ClickHouse holds a projection of events without their content, which the API rebuilds from PostgreSQL a month at a time, plus dependency observations and rule-overhead rollups.
-- `OHMYRASP_VALKEY_ADDR`: optional for local experiments, recommended in production for session caching, agent policy caching, and API rate limiting.
+- `OHMYRASP_VALKEY_ADDR`: optional for local experiments, recommended in production. Several API replicas then share one count of requests and of failed sign-ins.
 - `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`: required only on the first start, which initializes an empty database (admin and default application); a database that is already initialized starts without it.
 - `OHMYRASP_BOOTSTRAP_APP_SECRET`: optional agent secret of that default application, read only when an empty database is initialized; when it is unset, the API generates a random one.
 

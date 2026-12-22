@@ -88,8 +88,8 @@ func explain(t *testing.T, db *sql.DB, query string, args []any) string {
 	return strings.Join(plan, "\n")
 }
 
-// The live list and the recycle bin each read a partial index in the list's
-// order, comparing ids bytewise, so a page is cut from the index without
+// The live list, the recycle bin and one peer's events each read a partial
+// index in the list's order, comparing ids bytewise, so a page is cut from the index without
 // sorting the application's events.
 func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
 	store, admin := openIsolatedStore(t, time.Now)
@@ -98,6 +98,7 @@ func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
 	for name, want := range map[string]string{
 		"idx_event_ingest_outbox_browse":      `(application_id, occurred_at DESC, id COLLATE "C" DESC) WHERE (deleted_at IS NULL)`,
 		"idx_event_ingest_outbox_recycle_bin": `(application_id, occurred_at DESC, id COLLATE "C" DESC) WHERE ((deleted_at IS NOT NULL) AND (purged_at IS NULL))`,
+		"idx_event_ingest_outbox_remote_addr": `(remote_addr, occurred_at DESC, id COLLATE "C" DESC) WHERE ((remote_addr IS NOT NULL) AND (purged_at IS NULL))`,
 	} {
 		var definition string
 		if err := store.db.QueryRowContext(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, name).Scan(&definition); err != nil {
@@ -111,12 +112,44 @@ func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
 	for index, filter := range map[string]control.EventFilter{
 		"idx_event_ingest_outbox_browse":      {ApplicationID: fixture.app.ID},
 		"idx_event_ingest_outbox_recycle_bin": {ApplicationID: fixture.app.ID, Deleted: true},
+		"idx_event_ingest_outbox_remote_addr": {RemoteAddr: "203.0.113.7"},
 	} {
 		query, args := eventListSQL(tenancy.All(), filter, cursor, control.DefaultEventPageSize+1)
 		plan := explain(t, store.db, query, args)
 		if !regexp.MustCompile(`Limit .*\n\s*->  Index Scan using ` + index + ` on event_ingest_outbox`).MatchString(plan) {
 			t.Fatalf("expected the page cut from %s in order, before any sort or join, got:\n%s", index, plan)
 		}
+	}
+}
+
+// A container behind a proxy can report any text a client sent as the peer.
+// None is too long for the index, and a purge leaves none behind.
+func TestPostgresEventRemoteAddrNeitherFailsAnInsertNorOutlivesAPurge(t *testing.T) {
+	store, admin := openIsolatedStore(t, time.Now)
+	fixture := newEventFixture(t, store, admin)
+	var text strings.Builder
+	for text.Len() < 16<<10 {
+		text.WriteString(control.NewID("x"))
+	}
+	event := fixture.event("long")
+	event.Attributes = map[string]any{"request.remote_addr": text.String()}
+	stored, err := store.IngestEvent(fixture.asAgent(t, store), event)
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+	remaining := `SELECT count(*) FROM event_ingest_outbox WHERE id = $1 AND remote_addr IS NOT NULL`
+	if n := countRows(t, store, remaining, stored.ID); n != 1 {
+		t.Fatalf("expected the reported text kept, got %d rows", n)
+	}
+	ctx := admin.In(t.Context())
+	if _, err := store.DeleteEvents(ctx, []string{stored.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PurgeEvents(ctx, []string{stored.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, store, remaining, stored.ID); n != 0 {
+		t.Fatal("a purged event kept its peer")
 	}
 }
 

@@ -141,7 +141,6 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 	valkeyAddr := env("OHMYRASP_VALKEY_ADDR", "")
 	var limiter httpapi.RateLimiter
 	cleanup := func() {}
-	var valkeyCache *vkstore.Cache
 	if valkeyAddr != "" {
 		cache, err := vkstore.New(
 			valkeyAddr,
@@ -155,10 +154,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 			cache.Close()
 			return nil, nil, func() {}, err
 		}
-		valkeyCache = cache
 		limiter = cache
 		cleanup = func() { cache.Close() }
-		logger.Info("valkey cache enabled", "addr", valkeyAddr)
+		logger.Info("valkey enabled", "addr", valkeyAddr)
 	}
 	if postgresDSN == "" {
 		cleanup()
@@ -204,10 +202,6 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 	}
 	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)).
 		WithBootstrapApplicationSecret(os.Getenv("OHMYRASP_BOOTSTRAP_APP_SECRET"))
-	if valkeyCache != nil {
-		store.WithSessionCache(valkeyCache)
-		logger.Info("postgres store valkey session cache enabled")
-	}
 	if clickHouseDSN != "" {
 		chDB, err := sql.Open("clickhouse", clickHouseDSN)
 		if err != nil {

@@ -239,6 +239,10 @@ final class Java8EventContractTest {
       return "/app/format";
     }
 
+    public String getRemoteAddr() {
+      return "203.0.113.7";
+    }
+
     public String getQueryString() {
       return "";
     }

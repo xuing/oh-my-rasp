@@ -72,7 +72,7 @@ func TestFleetReadsAreBoundedInSQL(t *testing.T) {
 	}
 	requireScanned(t, "a page of 7 agents", rows, 7+slack)
 	rows.reset()
-	filtered, err := store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyUnknown}, Limit: 3})
+	filtered, err := store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyNotReported}, Limit: 3})
 	if err != nil || filtered.Total != agents || len(filtered.Items) != 3 {
 		t.Fatalf("a filter is applied before the page: total %d items %d, %v", filtered.Total, len(filtered.Items), err)
 	}
@@ -87,7 +87,7 @@ func TestFleetReadsAreBoundedInSQL(t *testing.T) {
 
 // Connectivity is derived in the database from real rows: a heartbeat older
 // than the threshold makes an agent offline, one exactly at the threshold
-// does not, as control.AgentConnectivity says.
+// does not.
 func TestAgentConnectivityAtTheThreshold(t *testing.T) {
 	f := newFleetFixture(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
@@ -100,12 +100,12 @@ func TestAgentConnectivityAtTheThreshold(t *testing.T) {
 			t.Fatal(err)
 		}
 		view, err := f.store.GetAgent(t.Context(), agent.ID)
-		want := control.AgentConnectivity("online", lastSeen, now, 90*time.Second)
-		if err != nil || view.Connectivity != want {
-			t.Fatalf("heartbeat %s the threshold: %q, Go says %q (%v)", name, view.Connectivity, want, err)
+		want := control.AgentOnline
+		if name == "before" {
+			want = control.AgentOffline
 		}
-		if (name == "before") != (want == control.AgentOffline) {
-			t.Fatalf("heartbeat %s the threshold: Go says %q", name, want)
+		if err != nil || view.Connectivity != want {
+			t.Fatalf("heartbeat %s the threshold: %q, want %q (%v)", name, view.Connectivity, want, err)
 		}
 	}
 }
@@ -226,7 +226,7 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	store, rows := countingRows(t, f.store)
 	version := 1
 	preview, err := store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeInstallation}, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
-	if err != nil || preview.AffectedAgents != environments-len(overridden) || preview.TargetAgents != environments-len(overridden) || len(preview.OverriddenScopes) != 4 {
+	if err != nil || preview.AffectedAgents != environments-len(overridden) || len(preview.Changes) != 1 || len(preview.OverriddenScopes) != 4 {
 		t.Fatalf("installation preview: %+v (%v)", preview, err)
 	}
 	// The four overrides it names, the revision, the target, the counts.

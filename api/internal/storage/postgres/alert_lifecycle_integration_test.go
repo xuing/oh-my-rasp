@@ -368,7 +368,7 @@ func alertDeliveryErasedInFlightRecordsNoOutcome(t *testing.T, h alertHarness) {
 	id := f.delivery(rule.ID).ID
 	dispatchAs(t, store, "worker-a", time.Minute)
 	if _, err := store.MaintenanceCleanup(admin.In(t.Context()), control.MaintenanceCleanupRequest{
-		ApplicationID: f.app.ID, Before: time.Now().Add(time.Hour), Confirmation: "CLEAR_OPERATIONAL_DATA", IncludeAlertDeliveries: true,
+		ApplicationID: f.app.ID, Before: time.Now().Add(time.Hour), Confirmation: control.CleanupConfirmation, IncludeAlertDeliveries: true,
 	}); err != nil {
 		t.Fatal(err)
 	}

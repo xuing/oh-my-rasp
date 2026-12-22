@@ -33,7 +33,6 @@ var errorClasses = []struct {
 	{control.ErrInvalid, http.StatusBadRequest, "invalid_request", "The request is invalid."},
 	{control.ErrConflict, http.StatusConflict, "conflict", "The request conflicts with the current state."},
 	{control.ErrUnavailable, http.StatusServiceUnavailable, "unavailable", "The service is temporarily unavailable. Try again later."},
-	{control.ErrNotImplemented, http.StatusNotImplemented, "not_implemented", "This operation is not available on this server yet."},
 }
 
 func (s *Server) writeError(w http.ResponseWriter, err error) {

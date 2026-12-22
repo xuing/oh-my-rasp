@@ -606,6 +606,8 @@ func TestAppScopedUsersReachOnlyTheirApplications(t *testing.T) {
 		{"assignment preview of another application's policy", "PreviewPolicyAssignment", http.MethodPost, "/api/v1/policy-assignments/preview", map[string]any{"action": "assign", "policy_id": f.policy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, hiddenRead},
 		{"assignment of an installation-wide policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 1, "policy_id": f.orgPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, http.StatusCreated},
 		{"assignment of an own policy", "CreatePolicyAssignment", http.MethodPost, "/api/v1/policy-assignments", map[string]any{"action": "assign", "expected_revision": 2, "policy_id": f.ownPolicy, "version": 1, "scope": map[string]any{"kind": "application", "application_id": "app_default"}}, http.StatusCreated},
+		{"coverage of another application", "ListPolicyCoverage", http.MethodGet, "/api/v1/policy-coverage?application_id=" + f.app, nil, hiddenRead},
+		{"own coverage", "ListPolicyCoverage", http.MethodGet, "/api/v1/policy-coverage?application_id=app_default", nil, http.StatusOK},
 		{"agent filter read", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=" + f.agent, nil, hiddenRead},
 		{"missing agent filter", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=agt_missing", nil, hiddenRead},
 		{"own agent filter", "ListEvents", http.MethodGet, "/api/v1/events?agent_id=" + f.ownAgent, nil, http.StatusOK},

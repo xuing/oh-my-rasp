@@ -17,8 +17,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 56 {
-		t.Fatalf("expected 56 postgres migrations, got %d", len(got))
+	if len(got) != 59 {
+		t.Fatalf("expected 59 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -94,6 +94,7 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"DROP CONSTRAINT IF EXISTS applications_organization_id_name_key",
 		"CREATE TABLE IF NOT EXISTS installation_state",
 		"idx_event_ingest_outbox_browse",
+		"idx_event_ingest_outbox_remote_addr",
 		"CREATE TABLE IF NOT EXISTS event_retractions",
 		"CREATE TABLE IF NOT EXISTS policy_assignments",
 		"idx_policy_assignments_current",
@@ -111,8 +112,8 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list clickhouse migrations: %v", err)
 	}
-	if len(got) != 16 {
-		t.Fatalf("expected 16 clickhouse migrations, got %d", len(got))
+	if len(got) != 18 {
+		t.Fatalf("expected 18 clickhouse migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{

@@ -169,15 +169,6 @@ func ObservationTime(observed time.Time, now func() time.Time) time.Time {
 	return observed.UTC().Truncate(time.Microsecond)
 }
 
-// AdoptsUnattributedDependency says whether a report from an environment takes
-// over the package's unattributed row: only when it is newer than that row.
-// An older report has its own row and leaves the unattributed one for a report
-// that can claim it, so the rows two environments end with do not depend on
-// which of them reports first.
-func AdoptsUnattributedDependency(reportObserved, rowObserved time.Time) bool {
-	return reportObserved.After(rowObserved)
-}
-
 func NormalizeBaselineFinding(finding BaselineFinding) BaselineFinding {
 	finding.ApplicationID = strings.TrimSpace(finding.ApplicationID)
 	finding.EnvironmentID = strings.TrimSpace(finding.EnvironmentID)

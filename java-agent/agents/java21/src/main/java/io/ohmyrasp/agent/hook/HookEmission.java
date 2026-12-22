@@ -425,7 +425,7 @@ final class HookEmission {
     var details = new LinkedHashMap<>(event.details());
     String url = details.get("url");
     if (url != null) details.put("url", HttpTransportObservation.recordedAddress(url));
-    var request = new RequestContext(event.request().method(), event.request().uri(), "", Map.of(), Map.of());
+    var request = event.request().rewritten("", Map.of(), Map.of());
     return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(),
         event.confidence(), event.message(), request, details);
   }

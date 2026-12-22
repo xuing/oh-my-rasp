@@ -11,20 +11,17 @@ import (
 
 func TestCacheKeyNamespace(t *testing.T) {
 	cache := &Cache{keyPrefix: keyRoot}
-	if got := cache.key(sessionPrefix + "abc"); got != "ohmyrasp:session:abc" {
-		t.Fatalf("default session key changed: %q", got)
-	}
 	if got := cache.key(rateLimitKeyPrefix + "login"); got != "ohmyrasp:ratelimit:login" {
 		t.Fatalf("default rate-limit key changed: %q", got)
 	}
 
 	cache.WithKeyNamespace(" :tenant-a: ")
-	if got := cache.key(sessionPrefix + "abc"); got != "ohmyrasp:tenant-a:session:abc" {
-		t.Fatalf("namespaced session key: %q", got)
+	if got := cache.key(rateLimitKeyPrefix + "login"); got != "ohmyrasp:tenant-a:ratelimit:login" {
+		t.Fatalf("namespaced rate-limit key: %q", got)
 	}
 
 	cache.WithKeyNamespace("")
-	if got := cache.key(sessionPrefix + "abc"); got != "ohmyrasp:session:abc" {
+	if got := cache.key(rateLimitKeyPrefix + "login"); got != "ohmyrasp:ratelimit:login" {
 		t.Fatalf("empty namespace should restore default keys: %q", got)
 	}
 }

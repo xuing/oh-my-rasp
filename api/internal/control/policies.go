@@ -207,21 +207,32 @@ func (a Assignments) Resolve(agentID string, appID string, envID string) (*Effec
 	if err := row.consistent(); err != nil {
 		return nil, err
 	}
-	effective := &EffectivePolicy{PolicyRef: *row.Target, ScopeKind: row.Scope.Kind, AssignmentID: row.ID, Rollout: RolloutFull, AssignedAt: row.CreatedAt}
+	ref, rollout := row.runs(CanaryBucket(agentID))
+	return &EffectivePolicy{PolicyRef: *ref, ScopeKind: row.Scope.Kind, AssignmentID: row.ID, Rollout: rollout, AssignedAt: row.CreatedAt}, nil
+}
+
+// runs is the version an agent of the bucket runs when the assignment decides
+// for it, nil for the zero assignment, and why.
+func (a PolicyAssignment) runs(bucket int) (*PolicyRef, string) {
 	switch {
-	case !row.canary():
-	case CanaryBucket(agentID) < row.CanaryPercent:
-		effective.Rollout = RolloutCanary
-	default:
-		effective.PolicyRef, effective.Rollout = *row.Baseline, RolloutBaseline
+	case !a.canary():
+		return a.Target, RolloutFull
+	case bucket < a.CanaryPercent:
+		return a.Target, RolloutCanary
 	}
-	return effective, nil
+	return a.Baseline, RolloutBaseline
 }
 
 // decider is the assignment that decides what the agents of the application
 // and environment run: the nearest scope with a target.
 func (a Assignments) decider(appID string, envID string) (PolicyAssignment, bool) {
-	for _, key := range chainKeys(appID, envID) {
+	keys := chainKeys(appID, envID)
+	return a.nearest(keys[:])
+}
+
+// nearest is the first assignment with a target among keys.
+func (a Assignments) nearest(keys []string) (PolicyAssignment, bool) {
+	for _, key := range keys {
 		if row, ok := a[key]; ok && row.Target != nil {
 			return row, true
 		}
@@ -238,35 +249,6 @@ func (a PolicyAssignment) consistent() error {
 		return ErrInconsistentAssignment
 	}
 	return nil
-}
-
-// overrides reports whether a scope with its own target sits between an
-// agent and scope, so a change at scope does not reach the agent.
-func (a Assignments) overrides(scope PolicyScope, appID string, envID string) bool {
-	for _, key := range chainKeys(appID, envID) {
-		if key == scope.Key() {
-			return false
-		}
-		if row, ok := a[key]; ok && row.Target != nil {
-			return true
-		}
-	}
-	return false
-}
-
-// UseCounts counts, by policy, the current assignments a caller limited to
-// scope sees that use it as target or baseline.
-func (a Assignments) UseCounts(scope tenancy.Scope) map[string]int {
-	counts := map[string]int{}
-	for _, row := range a {
-		if !row.Scope.visibleTo(scope) {
-			continue
-		}
-		for _, id := range row.policyIDs() {
-			counts[id]++
-		}
-	}
-	return counts
 }
 
 // policyIDs lists the policies the assignment uses, each once.
@@ -560,12 +542,8 @@ func (f AssignmentFacts) planUnassign(current PolicyAssignment) error {
 	if current.Target == nil {
 		return assignmentConflict("This scope runs no policy of its own to unassign.")
 	}
-	for _, key := range f.Scope.enclosingKeys() {
-		if row := f.Current[key]; row.Target != nil {
-			return row.consistent()
-		}
-	}
-	return nil
+	inherited, _ := f.Current.nearest(f.Scope.enclosingKeys())
+	return inherited.consistent()
 }
 
 // planTarget completes a row that assigns the target at percent. restored is
@@ -616,11 +594,9 @@ func (f AssignmentFacts) canaryFallback(target PolicyRef) (*PolicyRef, error) {
 		baseline := *current.Baseline
 		return &baseline, nil
 	}
-	for _, key := range append([]string{scope.Key()}, scope.enclosingKeys()...) {
-		if row := f.Current[key]; row.Target != nil {
-			baseline := *row.Target
-			return &baseline, nil
-		}
+	if row, ok := f.Current.nearest(scope.ChainKeys()); ok {
+		baseline := *row.Target
+		return &baseline, nil
 	}
 	return nil, assignmentConflict("A canary needs a policy every agent runs to fall back to. Assign one to this scope or an enclosing scope first.")
 }
@@ -629,58 +605,105 @@ func assignmentConflict(message string) ConflictError {
 	return ConflictError{Resource: "policy_assignment", Message: message}
 }
 
-// DecidedAgents counts the agents a change at a scope decides: inside the
-// scope, not ignored, and not overridden by a nearer scope's own assignment.
-// InCanary is how many of them a canary at the previewed percentage selects.
-type DecidedAgents struct {
-	Agents   int
-	InCanary int
+// Deciders are the assignments that decide what the agents a change reaches
+// run, before it and after it: row itself when it has a target, else the
+// enclosing assignment the scope inherits. Either is zero when nothing is
+// assigned.
+func (f AssignmentFacts) Deciders(row PolicyAssignment) (before PolicyAssignment, after PolicyAssignment) {
+	before, _ = f.Current.nearest(f.Scope.ChainKeys())
+	if row.Target != nil {
+		return before, row
+	}
+	after, _ = f.Current.nearest(f.Scope.enclosingKeys())
+	return before, after
 }
 
-// Decides reports whether the change the facts were read for decides what an
-// agent of the application and environment runs.
-func (f AssignmentFacts) Decides(appID string, envID string) bool {
-	return f.Scope.covers(appID, envID) && !f.Inside.overrides(f.Scope.PolicyScope, appID, envID)
+// AgentGroup counts agents a change reaches that run the same version before
+// it, and the same version after it. LowestBucket is the lowest canary bucket
+// among them.
+type AgentGroup struct {
+	LowestBucket int
+	Agents       int
+}
+
+// PolicyChange is what a number of agents run before a change and after it;
+// nil is no policy.
+type PolicyChange struct {
+	From   *PolicyRef
+	To     *PolicyRef
+	Agents int
 }
 
 // AssignmentPreview is what an assignment change would do now.
 type AssignmentPreview struct {
-	Revision          int64
-	Target            *PolicyRef
-	CanaryPercent     int
-	Baseline          *PolicyRef
-	AffectedAgents    int
-	TargetAgents      int
-	BaselineAgents    int
-	UnprotectedAgents int
-	OverriddenScopes  []ScopeView
+	Revision       int64
+	Target         *PolicyRef
+	CanaryPercent  int
+	Baseline       *PolicyRef
+	AffectedAgents int
+	Changes        []PolicyChange
+	// SmallestCanaryPercent is the lowest percentage that reaches one of the
+	// affected agents, 0 when there are none.
+	SmallestCanaryPercent int
+	OverriddenScopes      []ScopeView
 }
 
-// PreviewAssignment counts what writing row would do to the agents it
-// decides: every one of them runs what decides the scope after the change,
-// the row itself when it has a target, else the enclosing assignment the
-// scope inherits, else nothing. PlanAssignment has checked that whatever
-// decides resolves.
-func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, decided DecidedAgents) AssignmentPreview {
-	scope := row.Scope.PolicyScope
-	preview := AssignmentPreview{Revision: facts.Revision, Target: row.Target, Baseline: row.Baseline, OverriddenScopes: []ScopeView{}, AffectedAgents: decided.Agents}
+// PreviewAssignment is what writing row would do to the agents it reaches.
+// PlanAssignment has checked that whatever decides after it resolves.
+func PreviewAssignment(row PolicyAssignment, facts AssignmentFacts, groups []AgentGroup) AssignmentPreview {
+	preview := AssignmentPreview{Revision: facts.Revision, Target: row.Target, CanaryPercent: row.CanaryPercent, Baseline: row.Baseline, Changes: []PolicyChange{}, OverriddenScopes: []ScopeView{}}
 	for _, other := range facts.Inside {
 		preview.OverriddenScopes = append(preview.OverriddenScopes, other.Scope)
 	}
 	slices.SortFunc(preview.OverriddenScopes, func(x, y ScopeView) int {
 		return cmp.Or(cmp.Compare(x.Kind, y.Kind), cmp.Compare(x.ApplicationName, y.ApplicationName), cmp.Compare(x.EnvironmentName, y.EnvironmentName))
 	})
-	switch {
-	case row.canary():
-		preview.CanaryPercent = row.CanaryPercent
-		preview.TargetAgents, preview.BaselineAgents = decided.InCanary, decided.Agents-decided.InCanary
-	case row.Target != nil:
-		preview.CanaryPercent = row.CanaryPercent
-		preview.TargetAgents = decided.Agents
-	case !slices.ContainsFunc(scope.enclosingKeys(), func(key string) bool { return facts.Current[key].Target != nil }):
-		preview.UnprotectedAgents = decided.Agents
+	before, after := facts.Deciders(row)
+	for _, group := range groups {
+		from, _ := before.runs(group.LowestBucket)
+		to, _ := after.runs(group.LowestBucket)
+		preview.AffectedAgents += group.Agents
+		if smallest := group.LowestBucket + 1; preview.SmallestCanaryPercent == 0 || smallest < preview.SmallestCanaryPercent {
+			preview.SmallestCanaryPercent = smallest
+		}
+		same := func(change PolicyChange) bool { return sameOrNone(change.From, from) && sameOrNone(change.To, to) }
+		if i := slices.IndexFunc(preview.Changes, same); i >= 0 {
+			preview.Changes[i].Agents += group.Agents
+		} else {
+			preview.Changes = append(preview.Changes, PolicyChange{From: from, To: to, Agents: group.Agents})
+		}
 	}
 	return preview
+}
+
+func sameOrNone(a *PolicyRef, b *PolicyRef) bool { return a == nil && b == nil || a.same(b) }
+
+// PolicyCoverage is what runs in one environment: the assignment in force
+// there, nil when none is, and its agents that are not ignored by the version
+// each is due to run.
+type PolicyCoverage struct {
+	ApplicationID string
+	EnvironmentID string
+	Assignment    *PolicyAssignment
+	Agents        int
+	Running       []PolicyShare
+	// ReportingOnly counts the agents whose daemon reports monitor mode.
+	ReportingOnly int
+}
+
+// PolicyShare is how many agents are due to run a version, or no policy (nil).
+type PolicyShare struct {
+	Policy *PolicyRef
+	Agents int
+}
+
+// InForce is the assignment that decides what the environment's agents run,
+// nil when none does.
+func (a Assignments) InForce(appID string, envID string) *PolicyAssignment {
+	if row, ok := a.decider(appID, envID); ok {
+		return &row
+	}
+	return nil
 }
 
 // ChainKeys lists the scope and the scopes that enclose it, nearest first:
@@ -700,12 +723,6 @@ type AssignmentList struct {
 type AssignmentQuery struct {
 	tenancy.Scope
 	ApplicationID string
-}
-
-// Matches reports whether a listed assignment belongs to the query: with an
-// application, the installation's, the application's and its environments'.
-func (q AssignmentQuery) Matches(row PolicyAssignment) bool {
-	return q.ApplicationID == "" || row.Scope.Kind == ScopeInstallation || row.Scope.ApplicationID == q.ApplicationID
 }
 
 type AssignmentHistoryQuery struct {
@@ -809,24 +826,13 @@ func (p Policy) VisibleTo(scope tenancy.Scope) Policy {
 	return p
 }
 
-// UsedBy lists the current assignments that use a policy as target or
-// baseline, of the scopes a caller limited to scope sees.
-func (a Assignments) UsedBy(policyID string, scope tenancy.Scope) []PolicyAssignment {
-	var rows []PolicyAssignment
-	for _, row := range a.VisibleTo(scope) {
-		if row.uses(policyID) {
-			rows = append(rows, row)
-		}
-	}
-	return rows
-}
-
 // PolicyDraft is a policy to create. Without rules its first version holds
-// the default rules.
+// the default rules, all with Action (block when empty).
 type PolicyDraft struct {
 	Name          string
 	Description   string
 	ApplicationID string
+	Action        string
 	Rules         []Rule
 	Note          string
 }
@@ -845,12 +851,6 @@ type PolicyQuery struct {
 	Archived bool
 }
 
-// Visible reports whether a policy owned by the application (none for an
-// installation-wide policy) is visible to the query's caller.
-func (q PolicyQuery) Visible(applicationID string) bool {
-	return applicationID == "" || q.Scope.Allows(applicationID)
-}
-
 // Limits on what a policy and its versions are called and described with.
 const (
 	MaxPolicyNameLength        = 80
@@ -858,8 +858,14 @@ const (
 	MaxVersionNoteLength       = 200
 )
 
-// RestoredDefaultsNote is the note of a version made by restoring the default rules.
-const RestoredDefaultsNote = "Restored default rules"
+// RestoredDefaultsNote is the note of a version made by restoring the default
+// rules with the action.
+func RestoredDefaultsNote(action string) string {
+	if action == "log" {
+		return "Restored default rules, only logging"
+	}
+	return "Restored default rules"
+}
 
 // NormalizePolicyDraft checks a draft as submitted and trims what the contract
 // lets it trim. Without rules the first version holds the default rules.
@@ -869,8 +875,11 @@ func NormalizePolicyDraft(draft PolicyDraft) (PolicyDraft, error) {
 	fields = checkLength(fields, "/note", draft.Note, MaxVersionNoteLength)
 	draft.Description, draft.Note = strings.TrimSpace(draft.Description), strings.TrimSpace(draft.Note)
 	draft.ApplicationID = strings.TrimSpace(draft.ApplicationID)
-	if draft.Rules == nil {
-		draft.Rules = DefaultPolicyRules()
+	switch {
+	case draft.Rules == nil:
+		draft.Rules = DefaultPolicyRules(cmp.Or(draft.Action, "block"))
+	case draft.Action != "":
+		fields = append(fields, FieldError{Path: "/action", Code: FieldNotAllowed, Message: "is for the default rules; the rules given carry their own"})
 	}
 	if len(fields) > 0 {
 		return PolicyDraft{}, ValidationError{Fields: fields}

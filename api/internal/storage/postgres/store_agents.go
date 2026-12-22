@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,8 @@ func normalizedStatusSQL(column string) string {
 	return `lower(btrim(` + column + `, E' \t\r\n\f\013') COLLATE "C")`
 }
 
-// connectivitySQL is control.AgentConnectivity in SQL, for agents whose last
-// heartbeat before cutoff makes them offline.
+// connectivitySQL is an agent's connectivity: offline when it reported so or
+// its last heartbeat is older than cutoff, online otherwise.
 func connectivitySQL(status string, lastSeen string, cutoff string) string {
 	return `CASE WHEN ` + normalizedStatusSQL(status) + ` = 'offline' OR ` + lastSeen + ` < ` + cutoff + `::timestamptz THEN 'offline' ELSE 'online' END`
 }
@@ -39,7 +40,7 @@ func connectivitySQL(status string, lastSeen string, cutoff string) string {
 const agentColumns = `revision, id, application_id, environment_id, hostname, alias, runtime, version, status, last_seen_at, created_at, ignored_at,
 	runtime_state, connectivity, version_status, policy_status, inconsistent,
 	COALESCE(assignment_id, ''), COALESCE(scope_kind, ''), assigned_at, COALESCE(effective_policy_id, ''), COALESCE(effective_policy_name, ''),
-	COALESCE(effective_version, 0), COALESCE(rollout, '')`
+	COALESCE(effective_version, 0), COALESCE(rollout, ''), COALESCE(installed_policy_name, '')`
 
 // agentFilter selects agents of live applications.
 type agentFilter struct {
@@ -56,11 +57,11 @@ var escapeLike = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace
 // target, the canary bucket of the agent deciding between target and
 // baseline), whether that policy is consistent, and its policy status.
 // Every member of the filter that does not derive from assignments narrows
-// the agents before they are resolved, as control.AgentFleet.Page does. It
-// returns the common table expressions, ending in "classified", and the
-// condition the policy statuses put on them.
+// the agents before they are resolved. It returns the common table
+// expressions, ending in "classified", and the condition the policy statuses
+// put on them.
 func (s *Store) agentViewsSQL(filter agentFilter, fleet control.AgentFleet, args *sqlArgs) (string, string) {
-	connectivity := connectivitySQL("g.status", "g.last_seen_at", args.add(fleet.Now.Add(-s.offlineTTL())))
+	connectivity := connectivitySQL("g.status", "g.last_seen_at", args.add(fleet.Now.Add(-fleet.OfflineTTL)))
 	minimum := control.VersionKey(fleet.MinimumVersion)
 	minimumKey := args.add(sql.NullString{String: minimum, Valid: minimum != ""})
 	versionStatus := `CASE WHEN g.version_key IS NULL OR ` + minimumKey + `::text IS NULL THEN 'unknown'
@@ -120,19 +121,20 @@ func (s *Store) agentViewsSQL(filter agentFilter, fleet control.AgentFleet, args
 			x.assignment_id, x.scope_kind, x.assigned_at, x.rollout,
 			CASE WHEN x.rollout = 'baseline' THEN x.baseline_id ELSE x.target_id END AS effective_policy_id,
 			CASE WHEN x.rollout = 'baseline' THEN x.baseline_version ELSE x.target_version END AS effective_version,
-			p.name AS effective_policy_name,
+			p.name AS effective_policy_name, ip.name AS installed_policy_name,
 			x.assignment_id IS NOT NULL AND (COALESCE(tv.rule_count, 0) = 0
 				OR (x.canary_percent < 100 AND (x.baseline_id IS NULL OR COALESCE(bv.rule_count, 0) = 0))) AS inconsistent,
 			CASE
 				WHEN x.assignment_id IS NULL THEN 'unassigned'
 				WHEN x.state->'control_write_refused' = 'true'::jsonb THEN 'refused'
-				WHEN x.state IS NULL THEN 'unknown'
+				WHEN x.state->>'installed_policy_id' IS NULL THEN 'not_reported'
 				WHEN x.state->>'installed_policy_id' = CASE WHEN x.rollout = 'baseline' THEN x.baseline_id ELSE x.target_id END
 					AND x.state->>'installed_policy_version' = (CASE WHEN x.rollout = 'baseline' THEN x.baseline_version ELSE x.target_version END)::text THEN 'in_sync'
 				ELSE 'drift'
 			END AS policy_status
 		FROM decided x
 		LEFT JOIN policies p ON p.id = CASE WHEN x.rollout = 'baseline' THEN x.baseline_id ELSE x.target_id END
+		LEFT JOIN policies ip ON ip.id = x.state->>'installed_policy_id' AND (ip.application_id IS NULL OR ip.application_id = x.application_id)
 		LEFT JOIN policy_versions tv ON tv.policy_id = x.target_id AND tv.version = x.target_version
 		LEFT JOIN policy_versions bv ON bv.policy_id = x.baseline_id AND bv.version = x.baseline_version
 	)
@@ -285,12 +287,13 @@ func (s *Store) agentViews(ctx context.Context, tx *sql.Tx, filter agentFilter, 
 func scanAgentView(row interface{ Scan(...any) error }) (control.AgentView, bool, error) {
 	var view control.AgentView
 	var ignoredAt, assignedAt sql.NullTime
-	var state, scopeKind string
+	var state, scopeKind, installedName string
 	var effective control.EffectivePolicy
 	var inconsistent bool
 	err := row.Scan(&view.Revision, &view.ID, &view.ApplicationID, &view.EnvironmentID, &view.Hostname, &view.Alias, &view.Runtime, &view.Version, &view.Status,
 		&view.LastSeenAt, &view.RegisteredAt, &ignoredAt, &state, &view.Connectivity, &view.VersionStatus, &view.PolicyStatus, &inconsistent,
-		&effective.AssignmentID, &scopeKind, &assignedAt, &effective.PolicyID, &effective.PolicyName, &effective.Version, &effective.Rollout)
+		&effective.AssignmentID, &scopeKind, &assignedAt, &effective.PolicyID, &effective.PolicyName, &effective.Version, &effective.Rollout,
+		&installedName)
 	if err != nil {
 		return control.AgentView{}, false, err
 	}
@@ -298,6 +301,9 @@ func scanAgentView(row interface{ Scan(...any) error }) (control.AgentView, bool
 		view.IgnoredAt = ignoredAt.Time
 	}
 	view.RuntimeState = control.ParseRuntimeState(state)
+	if reported := view.RuntimeState; reported != nil && reported.InstalledPolicyID != "" {
+		view.Installed = &control.PolicyRef{PolicyID: reported.InstalledPolicyID, PolicyName: installedName, Version: reported.InstalledPolicyVersion}
+	}
 	if effective.AssignmentID != "" {
 		effective.ScopeKind, effective.AssignedAt = control.ScopeKind(scopeKind), assignedAt.Time
 		view.Effective = &effective
@@ -437,7 +443,7 @@ func (s *Store) AuthorizeAgent(ctx context.Context, appID string, appSecret stri
 		if err != nil {
 			return control.AgentCredential{}, err
 		}
-		if storedSecretHash != hashSecret(appSecret) {
+		if subtle.ConstantTimeCompare([]byte(storedSecretHash), []byte(hashSecret(appSecret))) != 1 {
 			return control.AgentCredential{}, control.ErrUnauthorized
 		}
 		if environmentID != "" {

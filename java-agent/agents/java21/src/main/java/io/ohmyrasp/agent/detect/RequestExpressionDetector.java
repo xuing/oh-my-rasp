@@ -140,8 +140,7 @@ final class RequestExpressionDetector {
       }
       headers.put(name, value);
     }
-    return new RequestContext(
-        request.method(), request.uri(), request.query(), request.parameters(), headers);
+    return request.rewritten(request.query(), request.parameters(), headers);
   }
 
   private static Optional<String> delegatedOgnlParameterName(String value) {
@@ -288,13 +287,7 @@ final class RequestExpressionDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactOgcFilterSqlInjectionQuery(request.query()),
-        parameters,
-        request.headers(),
-        request.body());
+    return request.rewritten(redactOgcFilterSqlInjectionQuery(request.query()), parameters, request.headers(), request.body());
   }
 
   private static String redactOgcFilterSqlInjectionQuery(String query) {
@@ -337,12 +330,7 @@ final class RequestExpressionDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactExpressionParameterQuery(request, delegatedExpressionParameters),
-        parameters,
-        request.headers());
+    return request.rewritten(redactExpressionParameterQuery(request, delegatedExpressionParameters), parameters, request.headers());
   }
 
   private static Set<String> delegatedExpressionParameterNames(RequestContext request) {
@@ -409,12 +397,7 @@ final class RequestExpressionDetector {
               : name;
       parameters.put(safeName, values == null ? List.of() : values);
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactExpressionParameterNameQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactExpressionParameterNameQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactExpressionParameterNameQuery(String query) {
@@ -442,12 +425,7 @@ final class RequestExpressionDetector {
     if (request == null) {
       return RequestContext.empty();
     }
-    return new RequestContext(
-        request.method(),
-        redactExpressionPathUri(request.uri()),
-        request.query(),
-        request.parameters(),
-        request.headers());
+    return request.withUri(redactExpressionPathUri(request.uri()));
   }
 
   private static String redactExpressionPathUri(String uri) {

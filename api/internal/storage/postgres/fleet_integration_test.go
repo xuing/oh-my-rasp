@@ -251,24 +251,28 @@ func policyVersionsAreImmutableAndShared(t *testing.T, store control.Store, admi
 		t.Fatalf("version 1's rules drafted on the latest version answer version 1: %d created=%v, %v", reverted.Version, created, err)
 	}
 
-	restored, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, 2)
-	if err != nil || !created || restored.Version != 3 || restored.RuleCount != len(control.DefaultPolicyRules()) {
+	restored, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, "block", 2)
+	if err != nil || !created || restored.Version != 3 || restored.RuleCount != len(control.DefaultPolicyRules("block")) {
 		t.Fatalf("restore defaults: %d created=%v, %v", restored.Version, created, err)
 	}
-	again, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, 3)
+	again, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, "block", 3)
 	if err != nil || created || again.Version != 3 {
 		t.Fatalf("restoring defaults again: %d created=%v, %v", again.Version, created, err)
 	}
+	logging, created, err := store.RestorePolicyDefaults(admin.In(ctx), policy.ID, "log", 3)
+	if err != nil || !created || logging.Version != 4 || slices.ContainsFunc(logging.Rules, func(rule control.Rule) bool { return rule.Action != "log" }) {
+		t.Fatalf("the defaults that only log are another version: %d created=%v, %v", logging.Version, created, err)
+	}
 
-	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{}, "", 3)
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{}, "", 4)
 	requireField(t, "empty rules", err, "/rules", control.FieldTooShort)
 	big := logRule("big")
 	big.Description = strings.Repeat("x", control.MaxEncodedRulesBytes)
-	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{big}, "", 3)
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{big}, "", 4)
 	requireField(t, "oversized rules", err, "/rules", control.FieldTooLong)
 	bad := logRule("bad")
 	bad.Type, bad.When = "declarative", []declarative.Predicate{{Field: "arg", Op: "matches", Value: "("}}
-	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{logRule("ok"), bad}, "", 3)
+	_, _, err = store.CreatePolicyVersion(admin.In(ctx), policy.ID, []control.Rule{logRule("ok"), bad}, "", 4)
 	requireField(t, "bad predicate", err, "/rules/1/when/0/value", control.FieldInvalidFormat)
 
 	if _, _, err := store.CreatePolicyVersion(admin.In(ctx), "pol_missing", []control.Rule{logRule("x")}, "", 0); !errors.Is(err, control.ErrNotFound) {
@@ -520,8 +524,18 @@ func previewCountsTheBlastRadius(t *testing.T, store control.Store, admin storet
 			inCanary++
 		}
 	}
-	if preview.Revision != f.revision() || preview.AffectedAgents != len(decided) || preview.TargetAgents != inCanary || preview.BaselineAgents != len(decided)-inCanary || preview.UnprotectedAgents != 0 {
-		t.Fatalf("preview %#v, want %d affected of which %d in the canary", preview, len(decided), inCanary)
+	if preview.Revision != f.revision() || preview.AffectedAgents != len(decided) {
+		t.Fatalf("preview %#v, want %d affected", preview, len(decided))
+	}
+	// Whatever the ids' buckets, the agents in the canary go from Base to Next
+	// and the others stay on Base.
+	requireChanges(t, "a canary", preview, map[[2]string]int{{base.Name, next.Name}: inCanary, {base.Name, base.Name}: len(decided) - inCanary})
+	lowest := 100
+	for _, agent := range decided {
+		lowest = min(lowest, control.CanaryBucket(agent.ID)+1)
+	}
+	if preview.SmallestCanaryPercent != lowest {
+		t.Fatalf("the smallest canary that reaches an agent is %d%%, want %d%%", preview.SmallestCanaryPercent, lowest)
 	}
 	if !sameRef(preview.Baseline, ref(base, 1)) || !sameRef(preview.Target, ref(next, 1)) || len(preview.OverriddenScopes) != 1 || preview.OverriddenScopes[0].EnvironmentID != overridden.ID {
 		t.Fatalf("preview refs and overridden scopes: %#v", preview)
@@ -533,11 +547,131 @@ func previewCountsTheBlastRadius(t *testing.T, store control.Store, admin storet
 	}
 	// Of the agents, the six decided by the installation lose it, the staging
 	// agent keeps its environment's and the ignored one is not counted.
-	if unassign.Target != nil || unassign.AffectedAgents != len(decided) || unassign.UnprotectedAgents != len(decided) || unassign.TargetAgents != 0 || unassign.BaselineAgents != 0 {
-		t.Fatalf("unassigning the installation: %#v, want %d affected and unprotected agents", unassign, len(decided))
+	if unassign.Target != nil || unassign.AffectedAgents != len(decided) {
+		t.Fatalf("unassigning the installation: %#v, want %d affected agents", unassign, len(decided))
 	}
+	requireChanges(t, "unassigning the installation", unassign, map[[2]string]int{{base.Name, ""}: len(decided)})
 	if f.revision() != preview.Revision {
 		t.Fatal("a preview changed the revision")
+	}
+
+	// Growing and ending the canary start from what each agent runs in it.
+	f.assign(canary(applicationScope(app), next.ID, 1, 50))
+	all, err := store.PreviewPolicyAssignment(ctx, full(applicationScope(app), next.ID, 1))
+	if err != nil {
+		t.Fatalf("preview a full rollout: %v", err)
+	}
+	requireChanges(t, "a full rollout", all, map[[2]string]int{{next.Name, next.Name}: inCanary, {base.Name, next.Name}: len(decided) - inCanary})
+	back, err := store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: applicationScope(app), Action: control.UnassignPolicy})
+	if err != nil {
+		t.Fatalf("preview the end of a canary: %v", err)
+	}
+	requireChanges(t, "the end of a canary", back, map[[2]string]int{{next.Name, base.Name}: inCanary, {base.Name, base.Name}: len(decided) - inCanary})
+
+	empty, err := store.PreviewPolicyAssignment(ctx, full(environmentScope(f.environment(app, "empty")), next.ID, 1))
+	if err != nil || len(empty.Changes) != 0 || empty.SmallestCanaryPercent != 0 {
+		t.Fatalf("a scope without agents changes nothing and no canary reaches one: %#v, %v", empty, err)
+	}
+}
+
+// requireChanges checks a preview's changes by the names of the policies the
+// agents go from and to; a pair no agent takes must not be listed.
+func requireChanges(t *testing.T, label string, preview control.AssignmentPreview, want map[[2]string]int) {
+	t.Helper()
+	name := func(ref *control.PolicyRef) string {
+		if ref == nil {
+			return ""
+		}
+		return ref.PolicyName
+	}
+	got := map[[2]string]int{}
+	for _, change := range preview.Changes {
+		got[[2]string{name(change.From), name(change.To)}] = change.Agents
+	}
+	maps.DeleteFunc(want, func(_ [2]string, agents int) bool { return agents == 0 })
+	if len(got) != len(preview.Changes) || !maps.Equal(got, want) {
+		t.Fatalf("%s: agents change %v, want %v", label, got, want)
+	}
+}
+
+// coverageCountsWhatAgentsRun checks that coverage says of each environment
+// what the agent list says of its agents, and which assignment is in force.
+func coverageCountsWhatAgentsRun(t *testing.T, store control.Store, admin storetest.Actor) {
+	f := newFleet(t, store, admin)
+	ctx := t.Context()
+	app, production := f.application("Covered")
+	staging, empty := f.environment(app, "staging"), f.environment(app, "vacant")
+	bare, bareEnv := f.application("Uncovered")
+	base, next := f.policy("Base", ""), f.policy("Next", "")
+	inherited := f.assign(full(applicationScope(app), base.ID, 1))
+	f.assign(full(environmentScope(staging), base.ID, 1))
+	own := f.assign(canary(environmentScope(staging), next.ID, 1, 50))
+	for i := range 6 {
+		agent := f.agent(app, staging, fmt.Sprintf("covered-staging-%d", i))
+		if i < 2 {
+			if _, err := store.HeartbeatAgent(storetest.AsAgentOf(t, store, app), agent.ID, "online", &control.AgentRuntimeState{Mode: "monitor"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	blocking := f.agent(app, production, "covered-production")
+	if _, err := store.HeartbeatAgent(storetest.AsAgentOf(t, store, app), blocking.ID, "online", &control.AgentRuntimeState{Mode: "block"}); err != nil {
+		t.Fatal(err)
+	}
+	ignored := f.agent(app, production, "covered-ignored")
+	if _, err := store.UpdateAgent(admin.In(ctx), ignored.ID, control.AgentPatch{ExpectedRevision: ignored.Revision, Ignored: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	f.agent(bare, bareEnv, "uncovered")
+
+	coverage, err := store.PolicyCoverage(ctx, control.AssignmentQuery{Scope: tenancy.Only(app.ID, bare.ID)})
+	if err != nil {
+		t.Fatalf("coverage: %v", err)
+	}
+	if len(coverage) != 4 {
+		t.Fatalf("one item per environment, four here: %#v", coverage)
+	}
+	for _, item := range coverage {
+		page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: item.ApplicationID, EnvironmentID: item.EnvironmentID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, counted := map[string]int{}, map[string]int{}
+		for _, view := range page.Items {
+			name := ""
+			if view.Effective != nil {
+				name = view.Effective.PolicyName
+			}
+			listed[name]++
+		}
+		for _, share := range item.Running {
+			name := ""
+			if share.Policy != nil {
+				name = share.Policy.PolicyName
+			}
+			counted[name] = share.Agents
+		}
+		if item.Agents != page.Total || !maps.Equal(counted, listed) {
+			t.Fatalf("environment %s: coverage counts %d agents as %v, the list %d as %v", item.EnvironmentID, item.Agents, counted, page.Total, listed)
+		}
+		var inForce, reportingOnly = "", 0
+		switch item.EnvironmentID {
+		case staging.ID:
+			inForce, reportingOnly = own.ID, 2
+		case production.ID, empty.ID:
+			inForce = inherited.ID
+		}
+		if got := item.Assignment; (got == nil) != (inForce == "") || got != nil && got.ID != inForce {
+			t.Fatalf("environment %s: assignment %#v is in force, want %q", item.EnvironmentID, got, inForce)
+		}
+		if item.ReportingOnly != reportingOnly {
+			t.Fatalf("environment %s: %d agents only report, want %d", item.EnvironmentID, item.ReportingOnly, reportingOnly)
+		}
+	}
+
+	one, err := store.PolicyCoverage(ctx, control.AssignmentQuery{Scope: tenancy.All(), ApplicationID: bare.ID})
+	if err != nil || len(one) != 1 || one[0].EnvironmentID != bareEnv.ID {
+		t.Fatalf("coverage of one application: %#v, %v", one, err)
 	}
 }
 
@@ -722,12 +856,30 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 		"synced":  {control.AgentOnline, "online", control.VersionCurrent, control.PolicyInSync},
 		"drifted": {control.AgentOnline, "degraded", control.VersionOutdated, control.PolicyDrift},
 		"refused": {control.AgentOffline, "offline", control.VersionUnknown, control.PolicyRefused},
-		"Silent":  {control.AgentOnline, "online", control.VersionCurrent, control.PolicyUnknown},
+		"Silent":  {control.AgentOnline, "online", control.VersionCurrent, control.PolicyNotReported},
 	} {
 		view := views[hostname]
 		if got := [4]string{view.Connectivity, view.Status, view.VersionStatus, view.PolicyStatus}; got != want {
 			t.Fatalf("%s: got %v, want %v", hostname, got, want)
 		}
+	}
+	if got := views["drifted"].Installed; got == nil || *got != (control.PolicyRef{PolicyID: policy.ID, PolicyName: policy.Name, Version: 7}) {
+		t.Fatalf("the installed policy is named: %#v", got)
+	}
+	if got := views["Silent"].Installed; got != nil {
+		t.Fatalf("nothing reported, nothing installed: %#v", got)
+	}
+	// An agent may report any id: one of another application's policies is not
+	// named to the people of this one.
+	elsewhere, _ := f.application("Elsewhere")
+	foreign := f.policy("Foreign", elsewhere.ID)
+	report(silent, "online", &control.AgentRuntimeState{InstalledPolicyID: foreign.ID, InstalledPolicyVersion: 1})
+	if view, err := store.GetAgent(ctx, silent.ID); err != nil || view.Installed == nil || view.Installed.PolicyID != foreign.ID || view.Installed.PolicyName != "" {
+		t.Fatalf("another application's policy keeps its name to itself: %#v, %v", view.Installed, err)
+	}
+	report(silent, "online", &control.AgentRuntimeState{DaemonVersion: "1.4.0"})
+	if view, err := store.GetAgent(ctx, silent.ID); err != nil || view.PolicyStatus != control.PolicyNotReported {
+		t.Fatalf("a report without an installed policy is not out of sync: %q, %v", view.PolicyStatus, err)
 	}
 	if page.Items[len(page.Items)-1].Hostname != "refused" {
 		t.Fatalf("offline agents sort last: %#v", page.Items)
@@ -738,8 +890,8 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 	}{
 		"policy statuses":    {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyDrift, control.PolicyRefused}}, []string{"drifted", "refused"}},
 		"in sync":            {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyInSync}}, []string{"synced"}},
-		"unknown":            {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyUnknown}}, []string{"Silent"}},
-		"in sync or unknown": {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyInSync, control.PolicyUnknown}}, []string{"Silent", "synced"}},
+		"not reported":       {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyNotReported}}, []string{"Silent"}},
+		"in sync or neither": {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyInSync, control.PolicyNotReported}}, []string{"Silent", "synced"}},
 		"no agent has none":  {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyUnassigned}}, nil},
 		"version statuses":   {control.AgentQuery{Scope: tenancy.All(), VersionStatuses: []string{control.VersionUnknown}}, []string{"refused"}},
 		"connectivity":       {control.AgentQuery{Scope: tenancy.All(), Connectivity: control.AgentOffline}, []string{"refused"}},
@@ -1077,7 +1229,7 @@ func agentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.
 		t.Fatalf("heartbeat with an empty report: %v", err)
 	}
 	view, err := store.GetAgent(ctx, agent.ID)
-	if err != nil || view.RuntimeState != nil || view.PolicyStatus != control.PolicyUnknown {
+	if err != nil || view.RuntimeState != nil || view.PolicyStatus != control.PolicyNotReported {
 		t.Fatalf("an empty report is none: state %#v status %q, %v", view.RuntimeState, view.PolicyStatus, err)
 	}
 
@@ -1302,6 +1454,7 @@ func TestPostgresStoreFleet(t *testing.T) {
 		"CanaryAssignmentsFollowTheTreeRules":            canaryAssignmentsFollowTheTreeRules,
 		"OnlyAssignablePoliciesAreAssigned":              onlyAssignablePoliciesAreAssigned,
 		"PreviewCountsTheBlastRadius":                    previewCountsTheBlastRadius,
+		"CoverageCountsWhatAgentsRun":                    coverageCountsWhatAgentsRun,
 		"AssignmentHistoryListsEveryChange":              assignmentHistoryListsEveryChange,
 		"AgentsResolveTheirAssignments":                  agentsResolveTheirAssignments,
 		"AgentViewsDeriveTheirStates":                    agentViewsDeriveTheirStates,

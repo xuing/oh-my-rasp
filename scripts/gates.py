@@ -38,8 +38,9 @@ API_TEST_ENV_FLAGS = " ".join(f"-e {name}='{value}'" for name, value in API_TEST
 
 
 def with_ci_services(command: str) -> str:
-    """command with the API's integration services up, as control.yml runs it: logs on failure, teardown always."""
-    return (f"trap '{CI_SERVICES} down -v' EXIT; "
+    """command with the API's integration services up, as control.yml runs it: logs on failure, teardown always.
+    Services that already run belong to someone else, and so do their volumes: they are used and left as they are."""
+    return (f"if [ -z \"$({CI_SERVICES} ps -q)\" ]; then trap '{CI_SERVICES} down -v' EXIT; fi; "
             f"{{ {CI_SERVICES} up -d --wait && {command}; }} || {{ {CI_SERVICES} logs --no-color; exit 1; }}")
 
 

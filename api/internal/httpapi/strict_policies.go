@@ -25,7 +25,7 @@ func (s *strictServer) ListPolicies(ctx context.Context, request generated.ListP
 }
 
 func (s *strictServer) ListPolicyAlgorithms(context.Context, generated.ListPolicyAlgorithmsRequestObject) (generated.ListPolicyAlgorithmsResponseObject, error) {
-	return generated.ListPolicyAlgorithms200JSONResponse(openAPIPolicyAlgorithmCatalog(control.SupportedPolicyAlgorithmCatalog())), nil
+	return generated.ListPolicyAlgorithms200JSONResponse(openAPIPolicyAlgorithmCatalog(control.Algorithms)), nil
 }
 
 func (s *strictServer) CreatePolicy(ctx context.Context, request generated.CreatePolicyRequestObject) (generated.CreatePolicyResponseObject, error) {
@@ -37,6 +37,9 @@ func (s *strictServer) CreatePolicy(ctx context.Context, request generated.Creat
 		Description:   stringFromPointer(request.Body.Description),
 		ApplicationID: stringFromPointer(request.Body.ApplicationId),
 		Note:          stringFromPointer(request.Body.Note),
+	}
+	if request.Body.Action != nil {
+		draft.Action = string(*request.Body.Action)
 	}
 	if request.Body.Rules != nil {
 		draft.Rules = controlRules(*request.Body.Rules)
@@ -99,7 +102,11 @@ func (s *strictServer) RestorePolicyDefaults(ctx context.Context, request genera
 	if request.Body == nil {
 		return nil, control.ErrInvalid
 	}
-	version, created, err := s.server.store.RestorePolicyDefaults(ctx, request.PolicyID, request.Body.BasedOnLatest)
+	action := "block"
+	if request.Body.Action != nil {
+		action = string(*request.Body.Action)
+	}
+	version, created, err := s.server.store.RestorePolicyDefaults(ctx, request.PolicyID, action, request.Body.BasedOnLatest)
 	switch {
 	case err != nil:
 		return nil, err
@@ -163,7 +170,11 @@ func (s *strictServer) TestPolicyRule(ctx context.Context, request generated.Tes
 		event = stored
 	}
 	result := control.TestRule(rule, event)
-	return generated.TestPolicyRule200JSONResponse{Matched: result.Matched, Action: result.Action, Algorithm: result.Algorithm, Confidence: result.Confidence}, nil
+	checks := make([]generated.RuleCheck, len(result.Checks))
+	for i, check := range result.Checks {
+		checks[i] = generated.RuleCheck{Path: check.Path, Expected: check.Expected, Actual: nonZero(check.Actual), Matched: check.Matched}
+	}
+	return generated.TestPolicyRule200JSONResponse{Matched: result.Matched, Action: result.Action, Algorithm: result.Algorithm, Confidence: result.Confidence, Checks: checks}, nil
 }
 
 func (s *strictServer) ListPolicyAssignments(ctx context.Context, request generated.ListPolicyAssignmentsRequestObject) (generated.ListPolicyAssignmentsResponseObject, error) {
@@ -173,6 +184,18 @@ func (s *strictServer) ListPolicyAssignments(ctx context.Context, request genera
 		return nil, err
 	}
 	return generated.ListPolicyAssignments200JSONResponse{Items: openAPIAssignments(list.Items), Revision: int(list.Revision)}, nil
+}
+
+func (s *strictServer) ListPolicyCoverage(ctx context.Context, request generated.ListPolicyCoverageRequestObject) (generated.ListPolicyCoverageResponseObject, error) {
+	coverage, err := s.server.store.PolicyCoverage(ctx, control.AssignmentQuery{Scope: tenancy.FromContext(ctx), ApplicationID: stringFromPointer(request.Params.ApplicationId)})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]generated.PolicyCoverage, len(coverage))
+	for i, item := range coverage {
+		items[i] = openAPIPolicyCoverage(item)
+	}
+	return generated.ListPolicyCoverage200JSONResponse{Items: items}, nil
 }
 
 func (s *strictServer) ListPolicyAssignmentHistory(ctx context.Context, request generated.ListPolicyAssignmentHistoryRequestObject) (generated.ListPolicyAssignmentHistoryResponseObject, error) {
@@ -284,13 +307,16 @@ func mapFromPointer(value *map[string]any) map[string]any {
 	return *value
 }
 
-func openAPIPolicyAlgorithmCatalog(catalog control.PolicyAlgorithmCatalog) generated.PolicyAlgorithmCatalog {
-	items := make([]generated.PolicyAlgorithm, 0, len(catalog.Items))
-	for _, item := range catalog.Items {
-		items = append(items, generated.PolicyAlgorithm{
-			Hook:       item.Hook,
-			Algorithms: append([]string{}, item.Algorithms...),
-		})
+// openAPIPolicyAlgorithmCatalog groups the algorithms, which come sorted by
+// hook, under their hooks.
+func openAPIPolicyAlgorithmCatalog(algorithms []control.Algorithm) generated.PolicyAlgorithmCatalog {
+	items := []generated.PolicyAlgorithm{}
+	for _, algorithm := range algorithms {
+		if len(items) == 0 || items[len(items)-1].Hook != algorithm.Hook {
+			items = append(items, generated.PolicyAlgorithm{Hook: algorithm.Hook})
+		}
+		item := &items[len(items)-1]
+		item.Algorithms = append(item.Algorithms, generated.Algorithm{Id: algorithm.ID, Title: algorithm.Title, Description: algorithm.Description})
 	}
 	return generated.PolicyAlgorithmCatalog{Items: items}
 }

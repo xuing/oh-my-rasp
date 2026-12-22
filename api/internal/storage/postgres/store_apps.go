@@ -253,6 +253,9 @@ func (s *Store) DeleteApplication(ctx context.Context, appID string) error {
 		`, now, appID).Scan(&name); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE policies SET deleted_at = $1 WHERE application_id = $2`, now, appID); err != nil {
+			return err
+		}
 		if err := s.endApplicationAlerting(ctx, tx, appID); err != nil {
 			return err
 		}

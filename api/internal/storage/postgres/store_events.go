@@ -244,6 +244,7 @@ func eventWhere(scope tenancy.Scope, filter control.EventFilter) ([]string, []an
 		{"e.application_id", filter.ApplicationID}, {"e.environment_id", filter.EnvironmentID},
 		{"e.agent_id", filter.AgentID}, {"e.policy_id", filter.PolicyID},
 		{"e.hook", filter.Hook}, {"e.algorithm", filter.Algorithm},
+		{"e.remote_addr", filter.RemoteAddr},
 	} {
 		if equal.value != "" {
 			add(equal.column+" = $?", equal.value)
@@ -258,7 +259,7 @@ func eventWhere(scope tenancy.Scope, filter control.EventFilter) ([]string, []an
 		}
 	}
 	if filter.Search != "" {
-		add("(strpos(lower(e.message), lower($?)) > 0 OR strpos(lower("+eventRequestURISQL+"), lower($?)) > 0)", filter.Search)
+		add("(strpos(lower(e.message), lower($?)) > 0 OR strpos(lower("+eventRequestURISQL+"), lower($?)) > 0 OR strpos(lower(e.remote_addr), lower($?)) > 0)", filter.Search)
 	}
 	if !filter.From.IsZero() {
 		add("e.occurred_at >= $?", filter.From)

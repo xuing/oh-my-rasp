@@ -228,13 +228,7 @@ public final class DetectorEngine {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactJavaBeanPollutionQuery(request.query()),
-        parameters,
-        request.headers(),
-        request.body());
+    return request.rewritten(redactJavaBeanPollutionQuery(request.query()), parameters, request.headers(), request.body());
   }
 
   private static String redactJavaBeanPollutionQuery(String query) {
@@ -301,13 +295,7 @@ public final class DetectorEngine {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactUploadFilenameOverrideQuery(request.query()),
-        parameters,
-        request.headers(),
-        request.body());
+    return request.rewritten(redactUploadFilenameOverrideQuery(request.query()), parameters, request.headers(), request.body());
   }
 
   private static String redactUploadFilenameOverrideQuery(String query) {

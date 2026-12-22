@@ -47,11 +47,6 @@ func (u User) EntitlementScope() tenancy.Scope {
 // restore them and purge them (events:manage).
 var EventManagerRoles = []Role{RoleAdmin, RoleSecurityEngineer}
 
-// CanManageEvents reports whether the user holds a role in EventManagerRoles.
-func (u User) CanManageEvents() bool {
-	return slices.ContainsFunc(u.Roles, func(role Role) bool { return slices.Contains(EventManagerRoles, role) })
-}
-
 type UserQuery struct {
 	Search string `json:"search,omitempty"`
 	Role   string `json:"role,omitempty"`
@@ -188,13 +183,14 @@ type Rule struct {
 	Description    string                  `json:"description"`
 }
 
-type PolicyAlgorithm struct {
-	Hook       string   `json:"hook"`
-	Algorithms []string `json:"algorithms"`
-}
-
-type PolicyAlgorithmCatalog struct {
-	Items []PolicyAlgorithm `json:"items"`
+// Algorithm is a detection of the agents that a policy rule can name.
+type Algorithm struct {
+	Hook        string
+	ID          string
+	Title       string
+	Description string
+	// Default is whether the default policy rules include it.
+	Default bool
 }
 
 type SecurityEvent struct {
@@ -538,4 +534,17 @@ type RuleTestResult struct {
 	Action     string `json:"action"`
 	Algorithm  string `json:"algorithm"`
 	Confidence int    `json:"confidence"`
+	// Checks are what the rule asks of the event, in order; it matches when
+	// every one does.
+	Checks []RuleCheck `json:"checks"`
+}
+
+// RuleCheck is one thing a rule asks of an event. Path points at the member
+// of the rule that asks it, and Actual is what the event holds there, empty
+// when it holds nothing.
+type RuleCheck struct {
+	Path     string `json:"path"`
+	Expected string `json:"expected"`
+	Actual   string `json:"actual,omitempty"`
+	Matched  bool   `json:"matched"`
 }

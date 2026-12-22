@@ -409,6 +409,7 @@ public final class BackportHooks {
         BackportEventWriter.class,
         BackportRequestHooks.class,
         BackportRequestHooks.RequestSnapshot.class,
+        BackportRequestHooks.RequestOrigin.class,
         BackportRequestHooks.BodyState.class,
         BackportRequestClassifier.class,
         BackportRequestClassifier.IncludeAttributes.class,
@@ -417,7 +418,6 @@ public final class BackportHooks {
         BackportFileHooks.class,
         BackportProcessNetworkHooks.class,
         BackportProcessNetworkHooks.UrlParts.class,
-        BackportProcessNetworkHooks.BodyOrigin.class,
         BackportDeserExpressionHooks.class,
         BackportRequestBody.class);
   }

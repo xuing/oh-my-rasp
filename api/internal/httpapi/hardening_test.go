@@ -193,6 +193,11 @@ func TestMetricsRenderCachedServesWithinTTL(t *testing.T) {
 	}
 }
 
+// unreachableLimiter is a rate limiter whose server does not answer.
+type unreachableLimiter struct{ erroringLimiter }
+
+func (unreachableLimiter) CheckReadiness(context.Context) error { return errors.New("valkey down") }
+
 // Finding 5: /readyz reflects real dependency health.
 func TestReadyzReflectsDependencyHealth(t *testing.T) {
 	healthy := NewServer(readinessStore{Store: testStore(t, time.Now)}, discardLogger()).Routes()
@@ -202,9 +207,13 @@ func TestReadyzReflectsDependencyHealth(t *testing.T) {
 		t.Fatalf("expected healthy readiness, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	down := NewServer(readinessStore{Store: testStore(t, time.Now), readyErr: errors.New("postgres down")}, discardLogger()).Routes()
-	rec = httptest.NewRecorder()
-	down.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	// The shared envelope, without the dependency's own error text.
-	assertErrorBody(t, rec, http.StatusServiceUnavailable, map[string]any{"error": "unavailable", "message": "A required dependency is unreachable."})
+	for _, down := range []*Server{
+		NewServer(readinessStore{Store: testStore(t, time.Now), readyErr: errors.New("postgres down")}, discardLogger()),
+		NewServer(readinessStore{Store: testStore(t, time.Now)}, discardLogger()).WithRateLimiter(unreachableLimiter{}, 1, time.Minute),
+	} {
+		rec = httptest.NewRecorder()
+		down.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		// The shared envelope, without the dependency's own error text.
+		assertErrorBody(t, rec, http.StatusServiceUnavailable, map[string]any{"error": "unavailable", "message": "A required dependency is unreachable."})
+	}
 }

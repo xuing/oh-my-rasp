@@ -65,7 +65,6 @@ final class RequestValues {
     if (request == null) {
       return RequestContext.empty();
     }
-    return new RequestContext(
-        request.method(), request.uri(), request.query(), request.parameters(), request.headers());
+    return request.rewritten(request.query(), request.parameters(), request.headers());
   }
 }

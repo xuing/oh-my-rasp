@@ -97,6 +97,27 @@ func TestListEventsPagesNewestFirstWithMicroseconds(t *testing.T) {
 	}
 }
 
+// An analyst finds what one peer did: the address is on the event's request,
+// and the list and its facets take it as a filter in any spelling.
+func TestEventsAreFoundByTheirPeer(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	wanted := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "wanted", Attributes: map[string]any{"request.remote_addr": "2001:db8:0:0:0:0:0:1"}})
+	client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "other", Attributes: map[string]any{"request.remote_addr": "203.0.113.7"}})
+
+	query := "?application_id=app_default&remote_addr=" + url.QueryEscape("[2001:db8::1]")
+	list := client.request(t, http.MethodGet, "/api/v1/events"+query, token, nil)
+	if ids := itemIDs(t, list); !slices.Equal(ids, []string{wanted}) {
+		t.Fatalf("expected the peer's event alone, got %v", ids)
+	}
+	if request := objectValue(t, arrayValue(t, list, "items")[0].(map[string]any), "request"); request["remote_addr"] != "2001:db8::1" {
+		t.Fatalf("expected the peer on the event's request, got %v", request)
+	}
+	if facets := client.request(t, http.MethodGet, "/api/v1/events/facets"+query, token, nil); facets["total"] != float64(1) {
+		t.Fatalf("expected the facets to count the peer's event alone, got %v", facets)
+	}
+}
+
 // A cursor continues only the filters that issued it: with other filters it
 // is refused on /cursor, and so is a malformed one.
 func TestListEventsCursorIsBoundToItsFilters(t *testing.T) {
@@ -306,19 +327,21 @@ func TestExportEventCaseKeepsTheDaemonsInputsAndLeavesOutTheRest(t *testing.T) {
 		"detail.target":   "169.254.169.254",
 	}
 	attributes := map[string]any{
-		"request.headers":   map[string]any{"X-Forwarded-For": "198.51.100.23", "Accept": "text/html"},
-		"action":            "block",
-		"confidence":        float64(95),
-		"client_ip":         "203.0.113.7",
-		"peer":              "192.0.2.10:51234",
-		"remoteAddr":        "edge-gateway-7",
-		"upstreamIPAddress": "lb-3",
-		"note":              "line one\nline \"two\"",
+		"request.headers":     map[string]any{"X-Forwarded-For": "198.51.100.23", "Accept": "text/html"},
+		"action":              "block",
+		"confidence":          float64(95),
+		"client_ip":           "203.0.113.7",
+		"request.remote_addr": "192.0.2.99",
+		"request":             map[string]any{"remote_addr": "192.0.2.98"},
+		"peer":                "192.0.2.10:51234",
+		"remoteAddr":          "edge-gateway-7",
+		"upstreamIPAddress":   "lb-3",
+		"note":                "line one\nline \"two\"",
 	}
 	maps.Copy(attributes, inputs)
 	id := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Algorithm: "sql_userinput", Severity: "high", Message: "tautology", Attributes: attributes})
 	out := exportCase(t, client, token, id, map[string]any{"kind": "attack", "include_toml": true})
-	for _, secret := range []string{"203.0.113.7", "192.0.2.10", "198.51.100.23", "edge-gateway-7", "lb-3", "line one"} {
+	for _, secret := range []string{"203.0.113.7", "192.0.2.10", "192.0.2.99", "192.0.2.98", "198.51.100.23", "edge-gateway-7", "lb-3", "line one"} {
 		encoded, _ := json.Marshal(out)
 		if strings.Contains(string(encoded), secret) {
 			t.Fatalf("export leaked %q: %s", secret, encoded)

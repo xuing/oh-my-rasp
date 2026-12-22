@@ -64,7 +64,7 @@ final class SqlHooks {
       RequestContext request = OhMyRaspHooks.currentRequest();
       String reason = MyBatisSqlTrace.controlAtJdbc(query, jdbcReceiver);
       if (reason != null && AgentRuntime.get().isAlgorithmEnabled("sql_identifier_injection")) {
-        var redacted = new RequestContext(request.method(), request.uri(), "", Map.of(), Map.of());
+        var redacted = request.rewritten("", Map.of(), Map.of());
         var finding = Detection.log("sql", "sql_identifier_injection", 95,
             "A raw mapper substitution introduced SQL control at JDBC", redacted,
             Map.of("source", "MyBatis", "reason", reason, "decision_basis", "mapper_substitution_at_jdbc"));

@@ -337,7 +337,7 @@ func mustJSON(t *testing.T, value any) []byte {
 // rules, so it creates nothing and answers with the first's version.
 func TestAPolicysLimitsHoldOneAtTheEncodedSizeLimit(t *testing.T) {
 	const encodedRulesLimit = 512 << 10
-	catalogue := control.DefaultPolicyRules()
+	catalogue := control.DefaultPolicyRules("block")
 	ruleSchema := spec.Components.Schemas["PolicyVersionCreate"].Value.Properties["rules"].Value
 	ruleSet := make([]control.Rule, *ruleSchema.MaxItems)
 	for i := range ruleSet {

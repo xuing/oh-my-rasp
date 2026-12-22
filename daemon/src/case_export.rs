@@ -173,10 +173,14 @@ pub fn export_cases(events: &[AgentEvent], query: &ExportCasesQuery) -> Value {
         let msg = redact_string(&ev.message, "message", &mut redacted);
         let mut attrs_map = Map::new();
         if let Some(req) = ev.raw.get("request") {
-            attrs_map.insert(
-                "request".to_string(),
-                redact_value(req, "request", &mut redacted, 0),
-            );
+            let mut req = redact_value(req, "request", &mut redacted, 0);
+            // Who sent the request is personal data, and no rule reads it.
+            if let Some(members) = req.as_object_mut()
+                && members.remove("remote_addr").is_some()
+            {
+                redacted.insert("request.remote_addr".to_string());
+            }
+            attrs_map.insert("request".to_string(), req);
         }
         if let Some(details) = ev.raw.get("details") {
             attrs_map.insert(
@@ -258,7 +262,7 @@ mod tests {
 
     #[test]
     fn export_cases_redacts_secrets_and_filters_semantic_findings() {
-        let line1 = r#"{"kind":"detection","hook":"sql","algorithm":"java8_sql_statement_injection","action":"block","confidence":95,"message":"Blocked Bearer tok123456 from alice@corp.example.com","request":{"method":"POST","uri":"/api/orders","headers":{"authorization":"Bearer secret-hdr","cookie":"JSESSIONID=abc"}},"details":{"query":"https://user:pass123@db.internal/app"}}"#;
+        let line1 = r#"{"kind":"detection","hook":"sql","algorithm":"java8_sql_statement_injection","action":"block","confidence":95,"message":"Blocked Bearer tok123456 from alice@corp.example.com","request":{"method":"POST","uri":"/api/orders","remote_addr":"203.0.113.7","headers":{"authorization":"Bearer secret-hdr","cookie":"JSESSIONID=abc"}},"details":{"query":"https://user:pass123@db.internal/app"}}"#;
         let line2 = r#"{"kind":"detection","hook":"command","algorithm":"command_semantic_decision","action":"log","confidence":88,"message":"Semantic observe","details":{"decision_probability":"0.710"}}"#;
         let ev1 = AgentEvent::parse_line(1, "2026-12-02T00:00:00Z".into(), line1).unwrap();
         let ev2 = AgentEvent::parse_line(2, "2026-12-02T00:00:01Z".into(), line2).unwrap();
@@ -280,6 +284,7 @@ mod tests {
             "JSESSIONID=abc",
             "pass123",
             "alice@corp.example.com",
+            "203.0.113.7",
         ] {
             assert!(
                 !serialized.contains(secret),
