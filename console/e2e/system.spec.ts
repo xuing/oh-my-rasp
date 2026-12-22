@@ -1,6 +1,7 @@
 import { createApplication } from "../src/api/gen/sdk.gen";
+import { zCleanupOperationalDataResponse } from "../src/api/gen/zod.gen";
 import { agentClient } from "./agent";
-import { expect, t, test } from "./fixtures";
+import { contract, expect, expectServerError, t, test } from "./fixtures";
 
 /** A day as a date input holds it, in the browser's time zone, `offset` days from today. */
 function day(offset: number) {
@@ -82,4 +83,39 @@ test("a cutoff after today, or none, cannot be previewed and says why", async ({
   await expect(preview).toBeDisabled();
   await cutoff.fill(day(-1));
   await expect(preview).toBeEnabled();
+});
+
+test("only the latest preview can be acted on: not while the next one runs, fails or finds nothing", async ({ page }) => {
+  // Answered here, so nothing is deleted whatever the console does.
+  const report = (events: number) =>
+    contract(zCleanupOperationalDataResponse, {
+      dry_run: true,
+      before: new Date().toISOString(),
+      counts: { events, dependencies: 0, baseline_findings: 0, alert_deliveries: 0, cascaded_alert_deliveries: 0 },
+      outcomes: { postgres: "skipped", analytics: "skipped" },
+    });
+  let answer: () => Promise<{ status?: number; json: unknown }> = async () => ({ json: report(3) });
+  await page.route("**/api/v1/maintenance/cleanup", async (route) => route.fulfill(await answer()));
+  expectServerError(page, (response) => response.status() === 503 && response.url().endsWith("/maintenance/cleanup"));
+  await page.goto("/admin/system");
+  const preview = page.getByRole("button", { name: t.system.preview, exact: true });
+  const remove = page.getByRole("button", { name: t.system.applyDelete, exact: true });
+  await expect(remove).toBeDisabled();
+  await preview.click();
+  await expect(remove).toBeEnabled();
+
+  let fail = () => {};
+  answer = () => new Promise((resolve) => (fail = () => resolve({ status: 503, json: { error: "unavailable", message: "Try again." } })));
+  await preview.click();
+  await expect(remove).toBeDisabled();
+  await expect(page.getByRole("heading", { level: 3, name: t.system.wouldDelete })).toHaveCount(0);
+  fail();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(remove).toBeDisabled();
+
+  answer = async () => ({ json: report(0) });
+  await preview.click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(preview).toBeEnabled();
+  await expect(remove).toBeDisabled();
 });

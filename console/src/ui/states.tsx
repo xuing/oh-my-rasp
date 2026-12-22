@@ -68,7 +68,10 @@ export function Notice({
     accent: "border-accent/50 bg-accent-soft text-fg",
   };
   return (
-    <div className={cn("flex flex-wrap items-start gap-3 rounded-lg border px-3.5 py-3 text-sm", tones[tone], className)}>
+    <div
+      role={tone === "danger" ? "alert" : undefined}
+      className={cn("flex flex-wrap items-start gap-3 rounded-lg border px-3.5 py-3 text-sm", tones[tone], className)}
+    >
       <div className="grid min-w-0 flex-1 gap-0.5">
         {title ? <p className="font-medium">{title}</p> : null}
         {children ? <div className="text-fg-muted">{children}</div> : null}
