@@ -49,6 +49,13 @@ func main() {
 		server.WithTrustedProxies(trustedProxies)
 		logger.Info("trusted proxies configured", "count", len(trustedProxies))
 	}
+	if consoleDir := env("OHMYRASP_CONSOLE_DIR", ""); consoleDir != "" {
+		if _, err := server.WithConsole(os.DirFS(consoleDir)); err != nil {
+			logger.Error("invalid OHMYRASP_CONSOLE_DIR", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("web console enabled")
+	}
 	if metricsToken := env("OHMYRASP_METRICS_TOKEN", ""); metricsToken != "" {
 		server.WithMetricsToken(metricsToken)
 		logger.Info("metrics endpoint authentication enabled")
