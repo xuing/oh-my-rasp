@@ -133,7 +133,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/events/performance` | App headers | Ingest performance event (`202`) |
 | `POST` | `/api/v1/events/crash` | App headers | Ingest crash event (`202`) |
 | `POST` | `/api/v1/events/error` | App headers | Ingest error event (`202`) |
-| `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export a strictly secret-redacted offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview |
+| `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export an event as an offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview. The case holds only identifiers, catalog names and the detector inputs, and the response names what was left out. Inputs are kept as observed, so review them before sharing |
 | `POST` | `/api/v1/events/recycle-bin/delete` | Bearer (`admin`, `security_engineer`) | Soft-delete events (excluded from normal lists/overview) |
 | `POST` | `/api/v1/events/recycle-bin/restore` | Bearer (`admin`, `security_engineer`) | Restore soft-deleted events |
 | `POST` | `/api/v1/events/recycle-bin/purge` | Bearer (`admin`, `security_engineer`) | Permanently purge deleted events |

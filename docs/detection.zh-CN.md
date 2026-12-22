@@ -443,7 +443,7 @@ JDK `URLConnection` hook 在响应缓存选择之后、写出请求之前两次�
 
 1. **对抗性正常语料库（[`FpReport.java`](../java-agent/scripts/FpReport.java)）：** 用真实易误碰的正常样本（SQL/ORM CTE 与窗口函数、CMS 富文本与安全文档、OS/DevOps 命令、出站 URL、文件读写删归档、框架启动与类加载、反序列化类、SpEL/OGNL/XPath 表达式、JNDI/DNS 查找、上传、JDBC URL、短参数碰撞、请求体与 Base64 解码）直接驱动检测器类；按类别统计见自动生成的 [`FALSE-POSITIVE-REPORT.md`](../java-agent/docs/FALSE-POSITIVE-REPORT.md)，强制不变量为零误报。
 2. **真机 JVM 打包 Agent 回放（[`benign-app-replay`](../java-agent/probes/benign-app-replay/check.py)）：** 将每份打包后的 Agent JAR（按线路与通用）以严格 `block` 模式挂载到真实的 `javax.servlet` + `jakarta.servlet` 回放应用中，执行 HTTP 请求、文件 I/O、Zip 解压、XML/XPath、出站 HTTP、`ObjectInputStream`、Base64 与正常子进程，在每条 JDK 线路上断言零误报、零应用错误且延迟开销有界。
-3. **线上到离线反馈闭环：** 运维人员可从控制平面（`POST /api/v1/events/{event_id}/export-case`）或宿主机守护进程（`GET /api/events/export-cases`）导出严格脱敏的回归用例，通过 [`scripts/import_feedback.py`](../scripts/import_feedback.py) fail-closed 导入，再通过 [`scripts/cve_loop.py`](../scripts/cve_loop.py) 执行四阶段红/蓝/验证工作流。
+3. **线上到离线反馈闭环：** 运维人员可从控制平面（`POST /api/v1/events/{event_id}/export-case`）或宿主机守护进程（`GET /api/events/export-cases`）导出回归用例。守护进程会对识别出的凭据脱敏；控制平面只保留检测器的输入，并保持原样以便重现判定，分享前请先检查。随后通过 [`scripts/import_feedback.py`](../scripts/import_feedback.py) fail-closed 导入，再通过 [`scripts/cve_loop.py`](../scripts/cve_loop.py) 执行四阶段红/蓝/验证工作流。
 
 对于 `InitialContext.lookup` 与 `lookupLink`，Agent 检查 JDK 用于选择 URL 协议的命名组件（本地绑定含类 URL 显示名不会误报，已安装的 context factory builder 本地处理时跳过 URL 选择；在 `block` 模式下远程协议策略同样覆盖有意发起的 LDAP 目录查询）。
 
