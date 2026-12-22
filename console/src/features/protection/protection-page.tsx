@@ -16,7 +16,7 @@ import { SettingsForm } from "./settings-form";
  */
 export function ProtectionPage() {
   const { t } = useI18n();
-  const { can } = useMe();
+  const { may } = useMe();
   const { app, environment } = useAppScope();
   const scope: PolicyScopeView = environment
     ? { kind: "environment", application_id: app.id, application_name: app.name, environment_id: environment.id, environment_name: environment.name }
@@ -29,7 +29,7 @@ export function ProtectionPage() {
     <Page>
       <PageHeader title={t.nav.protection} description={t.protection.description(scopeName(t, scope))} />
       <div className="grid gap-4">
-        {can("policies:read") ? <PolicyPanel key={`policy:${app.id}:${environment?.id ?? ""}`} scope={scope} /> : null}
+        {may("listPolicyAssignments") ? <PolicyPanel key={`policy:${app.id}:${environment?.id ?? ""}`} scope={scope} /> : null}
         {settings.isPending ? (
           <Skeleton className="h-96" />
         ) : settings.isLoadingError ? (
@@ -41,7 +41,7 @@ export function ProtectionPage() {
             fetchedAt={settings.dataUpdatedAt}
             level={environment ? "environment" : "application"}
             sourceNames={{ application: app.name, environment: environment?.name ?? "" }}
-            readOnly={!can("settings:manage")}
+            readOnly={!may(environment ? "updateEnvironmentSettings" : "updateApplicationSettings")}
           />
         )}
       </div>

@@ -149,7 +149,7 @@ export function RuleSheet({ mode, onClose, onApply }: { mode: RuleSheetMode | nu
 
 function RuleView({ rule }: { rule: RuleInput }) {
   const { t } = useI18n();
-  const canTest = useMe().can("policies:evaluate");
+  const tests = useMe().may("testPolicyRule");
   return (
     <div className="grid gap-6 p-5">
       <DescriptionList
@@ -182,7 +182,7 @@ function RuleView({ rule }: { rule: RuleInput }) {
           </ul>
         </section>
       ) : null}
-      {canTest ? <RuleTest rule={rule} /> : null}
+      {tests ? <RuleTest rule={rule} /> : null}
     </div>
   );
 }
@@ -206,7 +206,7 @@ function RuleEditor({
   onApply: (rule: RuleInput) => void;
 }) {
   const { t } = useI18n();
-  const canTest = useMe().can("policies:evaluate");
+  const tests = useMe().may("testPolicyRule");
   const catalog = useQuery(listPolicyAlgorithmsOptions());
   const schema = useMemo(() => formSchema(t), [t]);
   const original = mode.kind === "edit" ? mode.rule : undefined;
@@ -447,7 +447,7 @@ function RuleEditor({
           {(control) => <Textarea {...control} {...form.register("description")} rows={2} />}
         </Field>
       </form>
-      {canTest && values.hook ? (
+      {tests && values.hook ? (
         <div className="border-t px-5 py-5">
           <RuleTest rule={fromForm(values, original?.id)} />
         </div>

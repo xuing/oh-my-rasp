@@ -104,9 +104,9 @@ export function RuleSheet({ open, rule, fetchedAt, onClose }: { open: boolean; r
 
 function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; fetchedAt: number; onClose: () => Promise<void> }) {
   const { t, fmt } = useI18n();
-  const { user, can } = useMe();
+  const { user, may } = useMe();
   const applications = useApplications();
-  const manage = can("alert_rules:manage");
+  const editable = may(rule ? "updateAlertRule" : "createAlertRule");
   const everyApp = user.access.mode === "all";
   const schema = useMemo(() => schemaFor(t), [t]);
   const server = toForm(rule, everyApp ? everyApplication : (applications[0]?.id ?? everyApplication));
@@ -181,7 +181,7 @@ function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; f
 
   return (
     <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex min-h-full flex-col">
-      <fieldset disabled={!manage || busy} className="grid min-w-0 gap-5 p-5">
+      <fieldset disabled={!editable || busy} className="grid min-w-0 gap-5 p-5">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         {unreadable ? (
           <Notice tone="warn" title={t.alerts.conditionError}>
@@ -317,9 +317,9 @@ function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; f
           )}
         />
       </fieldset>
-      {manage ? (
+      {editable ? (
         <div className="sticky bottom-0 mt-auto flex flex-wrap items-center gap-2 border-t bg-surface px-5 py-3">
-          {rule ? (
+          {rule && may("deleteAlertRule") ? (
             <Button variant="ghost" className="text-danger-text" disabled={busy} onClick={() => setDeleting(true)}>
               <Trash2 />
               {t.alerts.deleteRule}

@@ -34,7 +34,7 @@ export function InstancesPage() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const { app, environmentId } = useAppScope();
-  const canManage = useMe().can("agents:manage");
+  const deletes = useMe().may("deleteAgents");
   const offset = search.offset ?? 0;
   const setSearch = (patch: Partial<InstancesSearch>) => navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
 
@@ -163,7 +163,7 @@ export function InstancesPage() {
               <Switch checked={search.ignored ?? false} onCheckedChange={(ignored) => setSearch({ ignored: ignored || undefined })} />
               {t.instances.showIgnored}
             </label>
-            {canManage && ids.length > 0 ? (
+            {deletes && ids.length > 0 ? (
               <div className="ml-auto flex items-center gap-2">
                 <span className="text-sm text-fg-muted">{overflowed ? t.common.selectedAtMost(ids.length) : t.common.selected(ids.length)}</span>
                 <Button size="sm" variant="danger" onClick={removing.open}>
@@ -185,7 +185,7 @@ export function InstancesPage() {
               loading={query.isPending || (emptyByDefault && withIgnored.isPending)}
               rowLink={(agent) => ({ to: ".", search: (previous) => ({ ...previous, agent: agent.id }) })}
               isRowActive={(agent) => agent.id === search.agent}
-              selection={canManage ? selection : undefined}
+              selection={deletes ? selection : undefined}
               rowName={(agent) => t.instances.rowName(agent.display_name, fmt.dateTime(agent.registered_at))}
               empty={
                 <EmptyState

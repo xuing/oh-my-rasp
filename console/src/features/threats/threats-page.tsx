@@ -49,12 +49,12 @@ export function ThreatsPage() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const { app, environmentId } = useAppScope();
-  const { can } = useMe();
-  const canManage = can("events:manage");
+  const { may } = useMe();
+  const selects = may(search.bin ? "restoreEvents" : "deleteEvents");
   // The instance, policy and hook pickers read what events:read does not cover; without it a picker shows only to
   // remove a filter that arrived in a link.
-  const canAgents = can("agents:read");
-  const canPolicies = can("policies:read");
+  const readsAgents = may("listAgents");
+  const readsPolicies = may("listPolicies");
   const range = search.range ?? "24h";
   const { from, reanchor } = useAnchoredRange(range === "custom" ? "all" : range);
   const filters = eventFilters(search, { applicationId: app.id, environmentId }, from);
@@ -96,11 +96,11 @@ export function ThreatsPage() {
   const agents = useQuery({
     ...listAgentsOptions({ query: { application_id: app.id, environment_id: environmentId, q: agentQuery || undefined, limit: 20 } }),
     placeholderData: keepPreviousData,
-    enabled: canAgents,
+    enabled: readsAgents,
   });
-  const chosenAgent = useQuery({ ...getAgentOptions({ path: { agentID: search.agent ?? "" } }), enabled: canAgents && Boolean(search.agent) });
-  const policies = useQuery({ ...listPoliciesOptions(), enabled: canPolicies });
-  const hooks = useQuery({ ...listPolicyAlgorithmsOptions(), enabled: canPolicies });
+  const chosenAgent = useQuery({ ...getAgentOptions({ path: { agentID: search.agent ?? "" } }), enabled: readsAgents && Boolean(search.agent) });
+  const policies = useQuery({ ...listPoliciesOptions(), enabled: readsPolicies });
+  const hooks = useQuery({ ...listPolicyAlgorithmsOptions(), enabled: readsPolicies });
 
   const { selection, ids, clear, overflowed } = useSelection(rows, (event) => event.id, idListMax, filters);
   const { remove, restore } = useBinActions(clear);
@@ -171,7 +171,7 @@ export function ThreatsPage() {
     },
   ];
 
-  const bulk = canManage && ids.length > 0 && (
+  const bulk = selects && ids.length > 0 && (
     <div className="flex items-center gap-2">
       <span className="text-sm text-fg-muted">{overflowed ? t.common.selectedAtMost(ids.length) : t.common.selected(ids.length)}</span>
       {search.bin ? (
@@ -180,10 +180,12 @@ export function ThreatsPage() {
             <ArchiveRestore />
             {t.threats.restore}
           </Button>
-          <Button size="sm" variant="danger" onClick={purging.open}>
-            <Trash2 />
-            {t.threats.purge}
-          </Button>
+          {may("purgeEvents") ? (
+            <Button size="sm" variant="danger" onClick={purging.open}>
+              <Trash2 />
+              {t.threats.purge}
+            </Button>
+          ) : null}
         </>
       ) : (
         <Button size="sm" onClick={() => remove.run({ body: { ids } })} pending={remove.isPending}>
@@ -234,7 +236,7 @@ export function ThreatsPage() {
           selected={search.action ?? []}
           onChange={(next) => setSearch({ action: next.length ? next : undefined })}
         />
-        {canAgents || search.agent ? (
+        {readsAgents || search.agent ? (
           <PickFilter
             label={t.threats.instance}
             options={(agents.data?.items ?? []).map((agent) => ({ value: agent.id, label: agent.display_name }))}
@@ -244,7 +246,7 @@ export function ThreatsPage() {
             onSearch={setAgentTerm}
           />
         ) : null}
-        {canPolicies || search.policy ? (
+        {readsPolicies || search.policy ? (
           <PickFilter
             label={t.threats.policy}
             options={(policies.data?.items ?? []).map((policy) => ({ value: policy.id, label: policy.name }))}
@@ -252,7 +254,7 @@ export function ThreatsPage() {
             onChange={(policy) => setSearch({ policy })}
           />
         ) : null}
-        {canPolicies || search.hook ? (
+        {readsPolicies || search.hook ? (
           <PickFilter
             label={t.threats.hook}
             options={(hooks.data?.items ?? []).map((entry) => ({ value: entry.hook, label: entry.hook }))}
@@ -324,7 +326,7 @@ export function ThreatsPage() {
           loading={list.isPending}
           rowLink={(event) => ({ to: ".", search: (previous) => ({ ...previous, event: event.id }) })}
           isRowActive={(event) => event.id === search.event}
-          selection={canManage ? selection : undefined}
+          selection={selects ? selection : undefined}
           rowName={(event) => t.threats.rowName(event.message || t.events.type[event.type], fmt.dateTime(event.occurred_at))}
           empty={
             search.bin ? (

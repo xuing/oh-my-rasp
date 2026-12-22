@@ -148,7 +148,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
 
 function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => Promise<void> }) {
   const { t } = useI18n();
-  const canManage = useMe().can("agents:manage");
+  const { may } = useMe();
   const [renaming, setRenaming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const ignore = useAction(
@@ -170,27 +170,32 @@ function AgentActions({ agent, onRemoved }: { agent: Agent; onRemoved: () => Pro
     },
     "inline",
   );
-  if (!canManage) return null;
   const path = { agentID: agent.id };
 
   return (
     <div className="flex items-center gap-1">
-      <Button size="sm" variant="ghost" onClick={() => setRenaming(true)}>
-        <Pencil />
-        <span className="max-sm:sr-only">{t.instances.rename}</span>
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        pending={ignore.isPending}
-        onClick={() => ignore.run({ path, body: { ignored: !agent.ignored_at, expected_revision: agent.revision } })}
-      >
-        {agent.ignored_at ? <Eye /> : <EyeOff />}
-        <span className="max-sm:sr-only">{agent.ignored_at ? t.instances.unignore : t.instances.ignore}</span>
-      </Button>
-      <IconButton onClick={() => setRemoving(true)} label={t.instances.delete}>
-        <Trash2 />
-      </IconButton>
+      {may("updateAgent") ? (
+        <>
+          <Button size="sm" variant="ghost" onClick={() => setRenaming(true)}>
+            <Pencil />
+            <span className="max-sm:sr-only">{t.instances.rename}</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            pending={ignore.isPending}
+            onClick={() => ignore.run({ path, body: { ignored: !agent.ignored_at, expected_revision: agent.revision } })}
+          >
+            {agent.ignored_at ? <Eye /> : <EyeOff />}
+            <span className="max-sm:sr-only">{agent.ignored_at ? t.instances.unignore : t.instances.ignore}</span>
+          </Button>
+        </>
+      ) : null}
+      {may("deleteAgent") ? (
+        <IconButton onClick={() => setRemoving(true)} label={t.instances.delete}>
+          <Trash2 />
+        </IconButton>
+      ) : null}
       <RenameDialog agent={agent} open={renaming} onOpenChange={setRenaming} />
       <ConfirmDialog
         open={removing}

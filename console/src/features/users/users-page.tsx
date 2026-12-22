@@ -24,14 +24,14 @@ const anyRole = "*";
 
 export function UsersPage() {
   const { t, fmt } = useI18n();
-  const { user: me, can } = useMe();
+  const { user: me, may } = useMe();
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const setSearch = (patch: Partial<UsersSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const users = useQuery({ ...listUsersOptions({ query: { q: search.q, role: search.role, status: search.status } }), placeholderData: keepPreviousData });
   const filtered = Boolean(search.q || search.role || search.status);
   const subject: UserSheetSubject | null =
-    search.create === true && can("users:manage") ? { kind: "new" } : search.user ? { kind: "user", id: search.user } : null;
+    search.create === true && may("createUser") ? { kind: "new" } : search.user ? { kind: "user", id: search.user } : null;
 
   const columns: Column<User>[] = [
     {
@@ -94,7 +94,7 @@ export function UsersPage() {
         title={t.nav.users}
         description={t.users.description}
         actions={
-          can("users:manage") ? (
+          may("createUser") ? (
             <Button variant="primary" onClick={() => setSearch({ create: true, user: undefined })}>
               <Plus />
               {t.users.addUser}

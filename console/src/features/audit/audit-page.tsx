@@ -42,7 +42,7 @@ function ActorCell({ actor }: { actor: Actor }) {
 
 export function AuditPage() {
   const { t } = useI18n();
-  const { can } = useMe();
+  const { may } = useMe();
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const setSearch = (patch: Partial<AuditSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
@@ -54,7 +54,7 @@ export function AuditPage() {
     ...cursorPaging(filters),
     refetchOnWindowFocus: false,
   });
-  const users = useQuery({ ...listUsersOptions(), enabled: can("users:read") });
+  const users = useQuery({ ...listUsersOptions(), enabled: may("listUsers") });
   const rows = list.data?.pages.flatMap((page) => page.items);
   const filtered = Boolean(search.actor || search.action || search.resource || from);
   const exporter = useAction(

@@ -2,6 +2,7 @@ import { KeyRound, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { rotateApplicationSecretMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Application, ApplicationSecret } from "@/api/gen/types.gen";
+import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { Button } from "@/ui/button";
 import { ConfirmDialog, DialogContent, SubjectDialog } from "@/ui/dialog";
@@ -11,8 +12,9 @@ import { useAction } from "@/api/use-action";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { SecretReveal } from "../applications/secret-reveal";
 
-export function SecretPanel({ app, canManage }: { app: Application; canManage: boolean }) {
+export function SecretPanel({ app }: { app: Application }) {
   const { t, fmt } = useI18n();
+  const { may } = useMe();
   // The version on screen when the operator chose Rotate: the confirmation replaces that one, never a secret the operator
   // never saw. A rotation elsewhere seen while it is open holds it; one not yet seen fails with a conflict.
   const [confirming, setConfirming] = useState<number | null>(null);
@@ -47,7 +49,7 @@ export function SecretPanel({ app, canManage }: { app: Application; canManage: b
       title={t.appSettings.secret}
       description={t.appSettings.secretBody}
       actions={
-        canManage ? (
+        may("rotateApplicationSecret") ? (
           <Button size="sm" onClick={() => setConfirming(app.secret_version)}>
             <RotateCw />
             {t.appSettings.rotate}

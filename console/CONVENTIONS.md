@@ -21,7 +21,8 @@ How things are done in `console/`. `npm test` enforces what it can (generated co
 ## Layout
 
 - `src/features/<screen>/` holds a screen's components and its pure modules. Logic that branches goes in a `.ts` module with a `.test.ts` beside it (`settings-model.ts`, `cleanup.ts`), so it is tested without rendering.
-- Route files in `src/routes/` only wire the search schema, guards and the page. A page in the navigation checks its capability in `beforeLoad` with `requirePage(queryClient, path)`, which reads it from the page lists in `src/shell/nav.ts`, so a page the caller cannot use reads as not found and the link to it is hidden by the same entry. A link into an application goes to `firstAppPage(capabilities)`; a panel that reads more than its page's capability checks `can()` before it mounts, so its queries never start.
+- Route files in `src/routes/` only wire the search schema, guards and the page. Each page names the operation it is for in the page lists of `src/shell/nav.ts`. `beforeLoad` checks it with `requirePage(queryClient, path)`, so a page the caller cannot use reads as not found and the link to it is hidden by the same entry. A link into an application goes to `firstAppPage(may)`.
+- A control asks `useMe().may("deleteEvents")` about the operation it calls, and a panel asks about the operation it reads before it mounts, so its queries never start. What an operation requires is `x-capability` in the contract, generated into `src/api/gen/capabilities.gen.ts`; no capability is written by hand.
 - `src/ui/` primitives know nothing about the API. `src/shell/` is the frame around every page.
 
 ## Tests

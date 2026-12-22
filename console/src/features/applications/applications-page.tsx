@@ -19,8 +19,8 @@ export function ApplicationsPage() {
   const { t, fmt } = useI18n();
   const apps = useApplications();
   const me = useMe();
-  const canManage = me.can("applications:manage");
-  const entry = firstAppPage(me.capabilities);
+  const creates = me.may("createApplication");
+  const entry = firstAppPage(me.may);
   const { create } = route.useSearch();
   const navigate = route.useNavigate();
   const setCreating = (open: boolean) => navigate({ search: { create: open || undefined }, replace: true });
@@ -73,7 +73,7 @@ export function ApplicationsPage() {
         title={t.nav.applications}
         description={t.applications.description}
         actions={
-          canManage ? (
+          creates ? (
             <Button variant="primary" onClick={() => setCreating(true)}>
               <Plus />
               {t.applications.create}
@@ -91,9 +91,9 @@ export function ApplicationsPage() {
           <EmptyState
             icon={Boxes}
             title={t.applications.emptyTitle}
-            description={canManage ? t.applications.emptyBody : t.applications.emptyReadOnly}
+            description={creates ? t.applications.emptyBody : t.applications.emptyReadOnly}
             action={
-              canManage ? (
+              creates ? (
                 <Button variant="primary" onClick={() => setCreating(true)}>
                   <Plus />
                   {t.applications.create}
@@ -103,7 +103,7 @@ export function ApplicationsPage() {
           />
         }
       />
-      {canManage ? <CreateApplicationDialog open={create === true} onOpenChange={setCreating} /> : null}
+      {creates ? <CreateApplicationDialog open={create === true} onOpenChange={setCreating} /> : null}
     </Page>
   );
 }

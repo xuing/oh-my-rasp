@@ -17,7 +17,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
   const { t, locale, setLocale } = useI18n();
   const { preference, setPreference } = useTheme();
   const themeOptions = useThemeOptions();
-  const { can } = useMe();
+  const { may } = useMe();
   const apps = useApplications();
   const { app, env } = useCurrentApp();
   const navigate = useNavigate();
@@ -29,7 +29,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
     onOpenChange(false);
     action();
   };
-  const shared = visiblePages([...installationPages, ...adminPages], can);
+  const shared = visiblePages([...installationPages, ...adminPages], may);
 
   return (
     <>
@@ -45,7 +45,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                 <CommandEmpty>{t.shell.noResults}</CommandEmpty>
                 <CommandGroup heading={t.shell.groupPages}>
                   {app
-                    ? visiblePages(appPages, can).map(({ to, label, icon: Icon }) => (
+                    ? visiblePages(appPages, may).map(({ to, label, icon: Icon }) => (
                         <CommandItem
                           key={to}
                           value={`${label(t)} ${app.name}`}

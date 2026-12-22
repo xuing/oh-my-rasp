@@ -20,7 +20,7 @@ import { rolloutText } from "./presentation";
  */
 export function AssignmentHistory({ scope, label }: { scope: PolicyScope; label: string }) {
   const { t, fmt } = useI18n();
-  const { can } = useMe();
+  const { may } = useMe();
   const [restoring, setRestoring] = useState<ChangeRequest | null>(null);
   const query = { scope_kind: scope.kind, application_id: scope.application_id, environment_id: scope.environment_id, limit: 20 };
   const history = useInfiniteQuery({ ...listPolicyAssignmentHistoryInfiniteOptions({ query }), ...cursorPaging(query) });
@@ -49,7 +49,7 @@ export function AssignmentHistory({ scope, label }: { scope: PolicyScope; label:
                 <DateTime value={row.created_at} />
                 {row.superseded_at ? ` · ${t.protection.until(fmt.dateTime(row.superseded_at))}` : null}
               </span>
-              {can("policies:manage") && row.superseded_at && row.target ? (
+              {may("createPolicyAssignment") && row.superseded_at && row.target ? (
                 <Button
                   size="sm"
                   variant="ghost"

@@ -134,7 +134,7 @@ function EventDetail({ event }: { event: SecurityEvent }) {
 
 function EventActions({ event }: { event: SecurityEvent }) {
   const { t } = useI18n();
-  const canManage = useMe().can("events:manage");
+  const { may } = useMe();
   const [exporting, setExporting] = useState(false);
   const { remove, restore } = useBinActions();
   const body = { ids: [event.id] };
@@ -145,7 +145,7 @@ function EventActions({ event }: { event: SecurityEvent }) {
         <FlaskConical />
         <span className="max-sm:sr-only">{t.threats.exportCase}</span>
       </Button>
-      {canManage ? (
+      {may(event.deleted_at ? "restoreEvents" : "deleteEvents") ? (
         event.deleted_at ? (
           <Button size="sm" variant="ghost" onClick={() => restore.run({ body })} pending={restore.isPending}>
             <ArchiveRestore />

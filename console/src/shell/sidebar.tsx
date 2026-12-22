@@ -27,12 +27,12 @@ function FleetStatus() {
   const { t, fmt } = useI18n();
   const apps = useApplications();
   const { app } = useCurrentApp();
-  const { can } = useMe();
+  const { may } = useMe();
   const fleet =
     app?.fleet ?? apps.reduce((sum, each) => ({ online: sum.online + each.fleet.online, total: sum.total + each.fleet.total }), { online: 0, total: 0 });
   const label = fleet.total > 0 ? t.shell.fleetOnline(fmt.number(fleet.online), fmt.number(fleet.total)) : t.shell.fleetNone;
   const dot = <StatusDot tone={fleet.online > 0 ? "ok" : "off"} />;
-  if (!app || !can("agents:read")) {
+  if (!app || !may("listAgents")) {
     return (
       <p className="flex items-center gap-2 px-2 text-xs text-fg-muted">
         {dot}
@@ -56,9 +56,9 @@ function FleetStatus() {
 /** The navigation, in the desktop rail and in the phone drawer, which `onNavigate` closes on any choice, the current page included. */
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useI18n();
-  const { can } = useMe();
+  const { may } = useMe();
   const { app, env } = useCurrentApp();
-  const admin = visiblePages(adminPages, can);
+  const admin = visiblePages(adminPages, may);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="px-4 pt-4 pb-3">
@@ -72,7 +72,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       <nav aria-label={t.nav.sectionApplication} className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-3 pb-4">
         {app ? (
           <NavSection label={t.nav.sectionApplication}>
-            {visiblePages(appPages, can).map(({ to, label, icon: Icon }) => (
+            {visiblePages(appPages, may).map(({ to, label, icon: Icon }) => (
               <Link
                 key={to}
                 to={to}
@@ -89,7 +89,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </NavSection>
         ) : null}
         <NavSection label={t.nav.sectionInstallation}>
-          {visiblePages(installationPages, can).map(({ to, label, icon: Icon }) => (
+          {visiblePages(installationPages, may).map(({ to, label, icon: Icon }) => (
             <Link key={to} to={to} activeOptions={{ includeSearch: false }} onClick={onNavigate} className={navItem}>
               <Icon />
               {label(t)}

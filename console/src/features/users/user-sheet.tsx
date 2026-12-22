@@ -107,9 +107,9 @@ export function UserSheet({ subject, onClose }: { subject: UserSheetSubject | nu
 
 function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetchedAt: number; onClose: () => Promise<void> }) {
   const { t } = useI18n();
-  const { user: me, can } = useMe();
+  const { user: me, may } = useMe();
   const applications = useApplications();
-  const manage = can("users:manage");
+  const editable = may(user ? "updateUser" : "createUser");
   const self = user?.id === me.id;
   const schema = useMemo(() => schemaFor(t, !user), [t, user]);
   const server: FormValues = {
@@ -185,7 +185,7 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
 
   return (
     <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex min-h-full flex-col">
-      <fieldset disabled={!manage || busy} className="grid min-w-0 gap-5 p-5">
+      <fieldset disabled={!editable || busy} className="grid min-w-0 gap-5 p-5">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         {self ? <Notice>{t.users.selfLocked}</Notice> : null}
         <Field label={t.users.nameLabel} error={errors.name?.message}>
@@ -213,14 +213,16 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
           )}
         </fieldset>
       </fieldset>
-      {manage ? (
+      {editable ? (
         <div className="sticky bottom-0 mt-auto flex flex-wrap items-center gap-2 border-t bg-surface px-5 py-3">
           {user && !self ? (
             <span className="flex flex-wrap gap-1">
-              <Button variant="ghost" disabled={busy} onClick={() => setDialog("reset")}>
-                <KeyRound />
-                {t.users.resetPassword}
-              </Button>
+              {may("resetUserPassword") ? (
+                <Button variant="ghost" disabled={busy} onClick={() => setDialog("reset")}>
+                  <KeyRound />
+                  {t.users.resetPassword}
+                </Button>
+              ) : null}
               {user.disabled_at ? (
                 <Button
                   variant="ghost"
@@ -237,10 +239,12 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
                   {t.users.disable}
                 </Button>
               )}
-              <Button variant="ghost" className="text-danger-text" disabled={busy} onClick={() => setDialog("delete")}>
-                <Trash2 />
-                {t.users.deleteUser}
-              </Button>
+              {may("deleteUser") ? (
+                <Button variant="ghost" className="text-danger-text" disabled={busy} onClick={() => setDialog("delete")}>
+                  <Trash2 />
+                  {t.users.deleteUser}
+                </Button>
+              ) : null}
             </span>
           ) : null}
           <FormError form={form} inline />

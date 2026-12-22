@@ -17,14 +17,14 @@ import { SecretPanel } from "./secret-panel";
 export function AppSettingsPage() {
   const { t } = useI18n();
   const { app } = useAppScope();
-  const canManage = useMe().can("applications:manage");
+  const { may } = useMe();
   return (
     <Page className="max-w-4xl">
       <PageHeader title={t.nav.appSettings} description={t.appSettings.description} />
-      <GeneralPanel app={app} canManage={canManage} />
-      <EnvironmentsPanel app={app} canManage={canManage} />
-      <SecretPanel app={app} canManage={canManage} />
-      {canManage ? <DangerPanel /> : null}
+      <GeneralPanel app={app} />
+      <EnvironmentsPanel app={app} />
+      <SecretPanel app={app} />
+      {may("deleteApplication") ? <DangerPanel /> : null}
     </Page>
   );
 }

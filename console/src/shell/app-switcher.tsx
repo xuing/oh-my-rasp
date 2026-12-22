@@ -23,7 +23,7 @@ export function AppMonogram({ name, className }: { name: string; className?: str
 
 export function useSwitchApp() {
   const navigate = useNavigate();
-  const entry = firstAppPage(useMe().capabilities);
+  const entry = firstAppPage(useMe().may);
   const page = useCurrentAppPage() ?? entry;
   return (app: Application) => void navigate({ to: page, params: { appId: app.id } });
 }
@@ -31,7 +31,7 @@ export function useSwitchApp() {
 export function AppSwitcher({ onNavigate }: { onNavigate?: (() => void) | undefined }) {
   const { t, fmt } = useI18n();
   const apps = useApplications();
-  const { can } = useMe();
+  const { may } = useMe();
   const { app: current } = useCurrentApp();
   const navigate = useNavigate();
   const switchApp = useSwitchApp();
@@ -83,7 +83,7 @@ export function AppSwitcher({ onNavigate }: { onNavigate?: (() => void) | undefi
                 <Boxes />
                 {t.shell.allApplications}
               </CommandItem>
-              {can("applications:manage") ? (
+              {may("createApplication") ? (
                 <CommandItem value="new-application" onSelect={close(() => void navigate({ to: "/applications", search: { create: true } }))}>
                   <Plus />
                   {t.shell.newApplication}

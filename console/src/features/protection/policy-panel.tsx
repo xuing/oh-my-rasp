@@ -37,8 +37,7 @@ function resolve(items: readonly PolicyAssignment[], scope: PolicyScope) {
 
 export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
   const { t } = useI18n();
-  const { can } = useMe();
-  const manage = can("policies:manage");
+  const assigns = useMe().may("createPolicyAssignment");
   const [assigning, setAssigning] = useState(false);
   const [change, setChange] = useState<(ChangeRequest & { toast: string }) | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -58,7 +57,7 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
             <History />
             {t.protection.history}
           </Button>
-          {manage && own ? (
+          {assigns && own ? (
             <Button
               size="sm"
               onClick={() =>
@@ -74,7 +73,7 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
               {t.protection.unassign}
             </Button>
           ) : null}
-          {manage ? (
+          {assigns ? (
             <Button size="sm" variant="primary" onClick={() => setAssigning(true)}>
               {own ? t.policies.change : t.policies.assign}
             </Button>

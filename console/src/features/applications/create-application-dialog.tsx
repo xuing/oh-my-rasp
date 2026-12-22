@@ -50,7 +50,7 @@ function CreatedApplication({ created, close }: { created: ApplicationCreated; c
   const navigate = useNavigate();
   const me = useMe();
   // A new application has no instance yet, and its Instances page is where one is installed, for a caller who may see it.
-  const entry = me.can("agents:read") ? "/apps/$appId/instances" : firstAppPage(me.capabilities);
+  const entry = me.may("listAgents") ? "/apps/$appId/instances" : firstAppPage(me.may);
   const revealed = useDiscardGuard(true, {
     title: t.applications.secretLeaveTitle,
     description: t.applications.secretLeaveBody,

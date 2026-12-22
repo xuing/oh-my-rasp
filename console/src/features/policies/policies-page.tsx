@@ -26,7 +26,7 @@ const matches = (policy: PolicySummary, query: string) =>
 
 export function PoliciesPage() {
   const { t, fmt } = useI18n();
-  const { can } = useMe();
+  const { may } = useMe();
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const setSearch = (patch: Partial<typeof search>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
@@ -81,7 +81,7 @@ export function PoliciesPage() {
         title={t.nav.policies}
         description={t.policies.description}
         actions={
-          can("policies:manage") ? (
+          may("createPolicy") ? (
             <Button variant="primary" onClick={() => setSearch({ create: true })}>
               <Plus />
               {t.policies.create}
@@ -110,7 +110,7 @@ export function PoliciesPage() {
           title={t.policies.emptyTitle}
           description={t.policies.emptyBody}
           action={
-            can("policies:manage") ? (
+            may("createPolicy") ? (
               <Button variant="primary" onClick={() => setSearch({ create: true })}>
                 <Plus />
                 {t.policies.create}
@@ -131,7 +131,7 @@ export function PoliciesPage() {
           />
         </Panel>
       )}
-      <CreatePolicyDialog open={search.create === true && can("policies:manage")} onOpenChange={(open) => setSearch({ create: open || undefined })} />
+      <CreatePolicyDialog open={search.create === true && may("createPolicy")} onOpenChange={(open) => setSearch({ create: open || undefined })} />
     </Page>
   );
 }
@@ -140,7 +140,7 @@ const installation: PolicyScope = { kind: "installation" };
 
 function InstallationDefault() {
   const { t } = useI18n();
-  const { can } = useMe();
+  const { may } = useMe();
   const [assigning, setAssigning] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const assignments = useQuery(listPolicyAssignmentsOptions());
@@ -156,7 +156,7 @@ function InstallationDefault() {
             <History />
             {t.protection.history}
           </Button>
-          {can("policies:manage") ? (
+          {may("createPolicyAssignment") ? (
             <Button size="sm" onClick={() => setAssigning(true)}>
               {target ? t.policies.change : t.policies.assign}
             </Button>

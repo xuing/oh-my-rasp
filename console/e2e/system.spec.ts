@@ -1,5 +1,6 @@
-import { zCleanupOperationalDataResponse } from "../src/api/gen/zod.gen";
-import { contract, expect, t, test } from "./fixtures";
+import { createApplication } from "../src/api/gen/sdk.gen";
+import { agentClient } from "./agent";
+import { expect, t, test } from "./fixtures";
 
 /** A day as a date input holds it, in the browser's time zone, `offset` days from today. */
 function day(offset: number) {
@@ -17,52 +18,54 @@ test("the settings and the running version are shown", async ({ page }) => {
   await expect(page.getByRole("term").filter({ hasText: t.system.commit })).toBeVisible();
 });
 
-test("a cleanup preview for one application reports rows, and deleting asks for the phrase and can be cancelled", async ({ page, seed }) => {
-  // The preview is answered here with known counts: the seeded rows are newer than any day the panel accepts, and a
-  // delete is never sent, so the suite proves the guard without depending on what an older run left behind.
-  const requests: { dry_run: boolean; application_id?: string; before: string }[] = [];
-  await page.route(/\/api\/v1\/maintenance\/cleanup$/, async (route) => {
-    const body = route.request().postDataJSON() as (typeof requests)[number];
-    requests.push(body);
-    if (!body.dry_run) return route.abort();
-    await route.fulfill({
-      json: contract(zCleanupOperationalDataResponse, {
-        dry_run: true,
-        before: body.before,
-        application_id: body.application_id,
-        counts: { events: 12, dependencies: 3, baseline_findings: 2, alert_deliveries: 0, cascaded_alert_deliveries: 4 },
-        outcomes: { postgres: "skipped", analytics: "skipped" },
-      }),
-    });
-  });
+test("old data of one application is previewed, then deleted once its phrase is typed, and is gone", async ({ page, seed, api: client }) => {
+  // An application of its own, so the cleanup can take nothing another test or person reads.
+  const { data: created } = await createApplication({ client, throwOnError: true, body: { name: `${seed.tag} cleanup` } });
+  const app = created.application;
+  const agent = agentClient(app.id, created.secret);
+  const environment = app.environments[0]!;
+  const instance = await agent.register({ environment_id: environment.id, hostname: `${seed.tag}-cleanup-host`, runtime: "java", version: "1.0.0" });
+  const attack = {
+    application_id: app.id,
+    environment_id: environment.id,
+    agent_id: instance.id,
+    hook: "sql",
+    algorithm: "sql_userinput",
+    severity: "high",
+  } as const;
+  await agent.attack({ ...attack, message: "Recent attack" });
+  await agent.attack({ ...attack, message: "Old attack", occurred_at: new Date(Date.now() - 2 * 24 * 60 * 60_000).toISOString() });
 
   await page.goto("/admin/system");
-  await page.getByLabel(t.system.cutoff).fill(day(0));
+  await page.getByLabel(t.system.cutoff).fill(day(-1));
   await page.getByRole("radio", { name: t.system.scopes.application }).click();
   await page.getByRole("combobox", { name: t.system.scopes.application }).click();
-  await page.getByRole("option", { name: seed.application.name, exact: true }).click();
+  await page.getByRole("option", { name: app.name, exact: true }).click();
   await page.getByRole("button", { name: t.system.preview, exact: true }).click();
-
   await expect(page.getByRole("heading", { level: 3, name: t.system.wouldDelete })).toBeVisible();
-  for (const rows of [t.system.classes.events, t.system.classes.dependencies, t.system.classes.baseline_findings]) {
-    await expect(page.getByRole("term").filter({ hasText: rows })).toBeVisible();
-  }
-  expect(requests).toEqual([expect.objectContaining({ dry_run: true, application_id: seed.application.id })]);
+  await expect(page.getByRole("term")).toContainText([t.system.classes.events]);
 
-  await page.getByRole("button", { name: t.system.applyDelete, exact: true }).click();
+  const open = page.getByRole("button", { name: t.system.applyDelete, exact: true });
+  await open.click();
   const dialog = page.getByRole("dialog", { name: t.system.confirmTitle });
+  await expect(dialog).toContainText(t.system.confirmRows(1, "1"));
+  await dialog.getByRole("button", { name: t.common.cancel }).click();
+  await expect(dialog).toBeHidden();
+
+  await open.click();
   const confirm = dialog.getByRole("button", { name: t.system.applyDelete, exact: true });
-  await expect(confirm).toBeDisabled();
   const phrase = dialog.getByLabel(t.common.typeToConfirm("DELETE"));
+  await expect(confirm).toBeDisabled();
   await phrase.fill("delete");
   await expect(confirm).toBeDisabled();
   await phrase.fill("DELETE");
-  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(page.getByText(t.system.deletedToast)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: t.system.deleted, exact: true })).toBeVisible();
 
-  await dialog.getByRole("button", { name: t.common.cancel }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText(t.system.deletedToast)).toHaveCount(0);
-  expect(requests.filter((request) => !request.dry_run)).toEqual([]);
+  await page.goto(`/apps/${app.id}/threats`);
+  await expect(page.getByRole("row").filter({ hasText: "Recent attack" })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "Old attack" })).toHaveCount(0);
 });
 
 test("a cutoff after today, or none, cannot be previewed and says why", async ({ page }) => {

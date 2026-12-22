@@ -71,7 +71,7 @@ export function PolicyPage() {
 
 function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number }) {
   const { t } = useI18n();
-  const { can } = useMe();
+  const { may } = useMe();
   const navigate = route.useNavigate();
   const { version: chosen } = route.useSearch();
   const latest = policy.versions[0]?.version;
@@ -85,7 +85,7 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
   // meanwhile, the save is refused rather than silently replacing it.
   const [draft, setDraft] = useState<{ base: PolicyVersion; basedOnLatest: number; rules: DraftRule[] } | null>(null);
   const [dialog, setDialog] = useState<"details" | "restore" | "archive" | null>(null);
-  const editable = can("policies:manage") && !policy.archived_at;
+  const editable = may("createPolicyVersion") && !policy.archived_at;
   const shown = version.isPlaceholderData ? undefined : version.data;
   const select = (next: number) => navigate({ search: (previous) => ({ ...previous, version: next === latest ? undefined : next }), replace: true });
 
@@ -113,7 +113,7 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
           </span>
         }
         actions={
-          can("policies:manage") ? (
+          may("updatePolicy") ? (
             <Menu>
               <MenuTrigger asChild>
                 <IconButton size="icon" label={t.common.more}>
@@ -125,10 +125,12 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
                   <Pencil />
                   {t.policies.editDetails}
                 </MenuItem>
-                <MenuItem disabled={!editable || draft !== null} onSelect={() => setDialog("restore")}>
-                  <RotateCcw />
-                  {t.policies.restoreDefaults}
-                </MenuItem>
+                {may("restorePolicyDefaults") ? (
+                  <MenuItem disabled={Boolean(policy.archived_at) || draft !== null} onSelect={() => setDialog("restore")}>
+                    <RotateCcw />
+                    {t.policies.restoreDefaults}
+                  </MenuItem>
+                ) : null}
                 <MenuSeparator />
                 {policy.archived_at ? (
                   <MenuItem onSelect={() => setDialog("archive")}>
@@ -381,8 +383,8 @@ function DraftEditor({
   onDone: (savedVersion?: number) => unknown;
 }) {
   const { t } = useI18n();
-  const { can } = useMe();
-  const evaluates = can("policies:evaluate");
+  const { may } = useMe();
+  const evaluates = may("validatePolicyRules");
   // The JSON view's text while it is open, read once per edit; the table view shows the draft itself.
   const [json, setJson] = useState<{ text: string; parsed: ParsedRules } | null>(null);
   const [discardingJson, setDiscardingJson] = useState(false);

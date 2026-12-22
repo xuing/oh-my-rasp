@@ -3,7 +3,7 @@ import { MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { createEnvironmentMutation, deleteEnvironmentMutation, updateEnvironmentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { Application, Environment, EnvironmentKind } from "@/api/gen/types.gen";
-import { useApplicationsFetchedAt } from "@/api/me";
+import { useApplicationsFetchedAt, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { useDiscardGuard } from "@/ui/discard-guard";
@@ -30,8 +30,9 @@ const errorPlaces: ErrorPlaces = {
   "/kind": "kind",
 };
 
-export function EnvironmentsPanel({ app, canManage }: { app: Application; canManage: boolean }) {
+export function EnvironmentsPanel({ app }: { app: Application }) {
   const { t } = useI18n();
+  const { may } = useMe();
   // The environment's id: the form reads it from the application as it is now, not as it was when opened.
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const [deleting, setDeleting] = useState<Environment | null>(null);
@@ -62,7 +63,7 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
       hideBelow: "sm",
       cell: (environment) => <RelativeTime value={environment.created_at} />,
     },
-    ...(canManage
+    ...(may("updateEnvironment") || may("deleteEnvironment")
       ? [
           {
             id: "actions",
@@ -77,14 +78,18 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
                   </IconButton>
                 </MenuTrigger>
                 <MenuContent>
-                  <MenuItem onSelect={() => setEditing(environment.id)}>
-                    <Pencil />
-                    {t.appSettings.editEnvironment}
-                  </MenuItem>
-                  <MenuItem tone="danger" disabled={app.environments.length === 1} onSelect={() => setDeleting(environment)}>
-                    <Trash2 />
-                    {t.appSettings.deleteEnvironment}
-                  </MenuItem>
+                  {may("updateEnvironment") ? (
+                    <MenuItem onSelect={() => setEditing(environment.id)}>
+                      <Pencil />
+                      {t.appSettings.editEnvironment}
+                    </MenuItem>
+                  ) : null}
+                  {may("deleteEnvironment") ? (
+                    <MenuItem tone="danger" disabled={app.environments.length === 1} onSelect={() => setDeleting(environment)}>
+                      <Trash2 />
+                      {t.appSettings.deleteEnvironment}
+                    </MenuItem>
+                  ) : null}
                 </MenuContent>
               </Menu>
             ),
@@ -99,7 +104,7 @@ export function EnvironmentsPanel({ app, canManage }: { app: Application; canMan
       description={t.appSettings.environmentsBody}
       flush
       actions={
-        canManage ? (
+        may("createEnvironment") ? (
           <Button size="sm" onClick={() => setEditing("new")}>
             <Plus />
             {t.applications.addEnvironment}

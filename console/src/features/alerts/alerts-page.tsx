@@ -12,9 +12,9 @@ const route = getRouteApi("/_app/alerts/");
 
 export function AlertsPage() {
   const { t } = useI18n();
-  const { can } = useMe();
-  // The deliveries view lists what the API shows only with alert_deliveries:read; without it the URL cannot select it.
-  const deliveries = can("alert_deliveries:read");
+  const { may } = useMe();
+  // The deliveries view lists what the API shows to those who may list deliveries; to anyone else the URL cannot select it.
+  const deliveries = may("listAlertDeliveries");
   const search = route.useSearch();
   const view = deliveries ? (search.view ?? "rules") : "rules";
   const navigate = route.useNavigate();
@@ -36,7 +36,7 @@ export function AlertsPage() {
                 ]}
               />
             ) : null}
-            {can("alert_rules:manage") ? (
+            {may("createAlertRule") ? (
               <Button variant="primary" onClick={() => void navigate({ search: { create: true } })}>
                 <Plus />
                 {t.alerts.newRule}

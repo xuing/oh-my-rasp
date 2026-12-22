@@ -26,8 +26,8 @@ export function RulesView() {
   const search = route.useSearch();
   const navigate = route.useNavigate();
   const applications = useApplications();
-  const manage = useMe().can("alert_rules:manage");
-  const creating = search.create === true && manage;
+  const { may } = useMe();
+  const creating = search.create === true && may("createAlertRule");
   const setSearch = (patch: Partial<AlertsSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
   const rules = useQuery(listAlertRulesOptions());
   const toggle = useAction(
@@ -106,7 +106,7 @@ export function RulesView() {
         <Switch
           aria-label={`${t.alerts.enabled}: ${rule.name}`}
           checked={rule.enabled}
-          disabled={!manage || toggle.isPending}
+          disabled={!may("updateAlertRule") || toggle.isPending}
           onClick={(event) => event.stopPropagation()}
           onCheckedChange={(enabled) => toggle.run({ path: { alertRuleID: rule.id }, body: { enabled, expected_revision: rule.revision } })}
         />
