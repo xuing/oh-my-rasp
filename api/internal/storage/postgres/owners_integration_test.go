@@ -8,11 +8,11 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
-// TestPostgresStoreResourceOwnersByPrimaryKey checks that ResourceOwners maps
+// TestResourceOwnersByPrimaryKey checks that ResourceOwners maps
 // each existing resource to the application that owns it, "" for an
 // installation-owned policy or alert rule, and leaves out ids that do not exist
 // or are of another kind.
-func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
+func TestResourceOwnersByPrimaryKey(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Owners " + control.NewID("app")})

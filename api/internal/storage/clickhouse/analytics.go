@@ -10,6 +10,7 @@ import (
 
 	clickhousego "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 type Analytics struct {
@@ -123,7 +124,7 @@ const observabilityRows = 100
 // ruleOverhead sums the rollups of the window per algorithm (the daemon sends
 // the algorithm as rule_id), hook and, when a producer attributes samples, policy.
 func (a *Analytics) ruleOverhead(ctx context.Context, query control.ObservabilityQuery) ([]control.RuleOverhead, error) {
-	where, args := observabilityWhere(query, "bucket_start")
+	where, args := observabilityWhere(ctx, query, "bucket_start")
 	rows, err := a.db.QueryContext(ctx, `
 		SELECT policy_id, policy_version, rule_id, hook,
 			total_executions,
@@ -165,7 +166,7 @@ func (a *Analytics) ruleOverhead(ctx context.Context, query control.Observabilit
 // detectionLatency covers every event that reported a latency, whatever its
 // type: the shipped daemon reports it on attack events.
 func (a *Analytics) detectionLatency(ctx context.Context, query control.ObservabilityQuery) ([]control.HookLatency, error) {
-	where, args, err := projectionWhere(query)
+	where, args, err := projectionWhere(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +198,7 @@ func (a *Analytics) detectionLatency(ctx context.Context, query control.Observab
 }
 
 func (a *Analytics) agentOverhead(ctx context.Context, query control.ObservabilityQuery) ([]control.AgentOverhead, error) {
-	where, args, err := projectionWhere(query)
+	where, args, err := projectionWhere(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +227,7 @@ func (a *Analytics) agentOverhead(ctx context.Context, query control.Observabili
 }
 
 func (a *Analytics) maxAgentCPUOverhead(ctx context.Context, query control.ObservabilityQuery) (*float64, error) {
-	where, args, err := projectionWhere(query)
+	where, args, err := projectionWhere(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +249,7 @@ func (a *Analytics) maxAgentCPUOverhead(ctx context.Context, query control.Obser
 }
 
 func (a *Analytics) policyPerformance(ctx context.Context, query control.ObservabilityQuery) ([]control.PolicyPerformance, error) {
-	where, args, err := projectionWhere(query)
+	where, args, err := projectionWhere(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -330,8 +331,8 @@ func (a *Analytics) RecordRuleOverheads(ctx context.Context, samples []control.R
 // is the precision the tables hold, and each bound is rounded up to the next
 // millisecond: a stored time is a whole millisecond, and it is inside [from, to)
 // exactly when from <= it < to.
-func observabilityWhere(query control.ObservabilityQuery, timeColumn string) (string, []any) {
-	clauses, args := scopeClauses(query)
+func observabilityWhere(ctx context.Context, query control.ObservabilityQuery, timeColumn string) (string, []any) {
+	clauses, args := scopeClauses(ctx, query)
 	if !query.From.IsZero() {
 		clauses = append(clauses, timeColumn+" >= fromUnixTimestamp64Milli(?)")
 		args = append(args, ceilUnixMilli(query.From))
@@ -345,8 +346,8 @@ func observabilityWhere(query control.ObservabilityQuery, timeColumn string) (st
 
 // scopeClauses are the conditions of the caller's scope and the application
 // and environment the query names.
-func scopeClauses(query control.ObservabilityQuery) ([]string, []any) {
-	clauses, args := query.Scope.ClickHouse("application_id", []string{"1"}, nil)
+func scopeClauses(ctx context.Context, query control.ObservabilityQuery) ([]string, []any) {
+	clauses, args := tenancy.FromContext(ctx).ClickHouse("application_id", []string{"1"}, nil)
 	if query.ApplicationID != "" {
 		clauses = append(clauses, "application_id = ?")
 		args = append(args, query.ApplicationID)

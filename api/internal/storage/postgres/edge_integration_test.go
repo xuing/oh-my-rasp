@@ -161,7 +161,7 @@ func TestTheTracerReadsAJSONDocumentAsPostgresWill(t *testing.T) {
 	}
 }
 
-func newEdgeFixture(t *testing.T, store control.Store) edgeFixture {
+func newEdgeFixture(t *testing.T, store *Store) edgeFixture {
 	t.Helper()
 	ctx := t.Context()
 	f := edgeFixture{handler: httpapi.NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil))).Routes()}

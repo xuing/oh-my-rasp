@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 type erroringLimiter struct{}
@@ -143,7 +144,11 @@ func TestLoginLocksOutAfterRepeatedFailures(t *testing.T) {
 
 // Finding 4: /metrics is gated behind a bearer token when configured.
 func TestMetricsRequiresTokenWhenConfigured(t *testing.T) {
-	handler := NewServer(testStore(t, time.Now), discardLogger()).
+	store := testStore(t, time.Now)
+	if _, err := storetest.RegisterAgent(seededAdmin(t, store).In(t.Context()), store, "app_default", "dev-app-secret", control.Agent{EnvironmentID: "env_default", Hostname: "scraped", Runtime: "java"}); err != nil {
+		t.Fatalf("register an agent: %v", err)
+	}
+	handler := NewServer(store, discardLogger()).
 		WithMetricsToken("scrape-secret").
 		Routes()
 
@@ -166,8 +171,8 @@ func TestMetricsRequiresTokenWhenConfigured(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Fatalf("%s: expected %d, got %d", tc.name, tc.want, rec.Code)
 		}
-		if tc.want == http.StatusOK && !strings.Contains(rec.Body.String(), "ohmyrasp_api_up 1") {
-			t.Fatalf("%s: expected metrics body, got %s", tc.name, rec.Body.String())
+		if tc.want == http.StatusOK && !strings.Contains(rec.Body.String(), "\nohmyrasp_agents_total 1\n") {
+			t.Fatalf("%s: expected the metrics of every application, got %s", tc.name, rec.Body.String())
 		}
 	}
 }

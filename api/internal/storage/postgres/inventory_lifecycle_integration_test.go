@@ -13,7 +13,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-func dependencyByName(t *testing.T, store control.Store, appID, name string) control.Dependency {
+func dependencyByName(t *testing.T, store *Store, appID, name string) control.Dependency {
 	t.Helper()
 	page := listDependencies(t, store, control.DependencyQuery{ApplicationID: appID, Q: name})
 	if page.Total != 1 {
@@ -30,11 +30,11 @@ func vulnerabilityIDs(dep control.Dependency) []string {
 	return ids
 }
 
-// TestPostgresStoreDependencyObservationOrder checks that the newest
+// TestDependencyObservationOrder checks that the newest
 // observation of a package decides its stored state whatever order the reports
 // arrive in: an older report changes nothing, and at the same instant the later
 // arrival wins.
-func TestPostgresStoreDependencyObservationOrder(t *testing.T) {
+func TestDependencyObservationOrder(t *testing.T) {
 	store, admin := openStore(t)
 	f := newInventoryFixture(t, store, admin)
 	noon := time.Now().UTC().Truncate(time.Second)
@@ -99,9 +99,8 @@ func TestPostgresStoreDependencyObservationOrder(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreBaselineObservationOrder is
-// TestPostgresStoreDependencyObservationOrder for findings.
-func TestPostgresStoreBaselineObservationOrder(t *testing.T) {
+// TestBaselineObservationOrder is TestDependencyObservationOrder for findings.
+func TestBaselineObservationOrder(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -176,10 +175,10 @@ func shuffled(n int) []int {
 	return order
 }
 
-// TestPostgresStoreBaselineAgentNamesStayWithinTheirScope checks that a finding
+// TestBaselineAgentNamesStayWithinTheirScope checks that a finding
 // is labelled only by an agent of its own application and environment, even
 // when the stored ids name an agent elsewhere.
-func TestPostgresStoreBaselineAgentNamesStayWithinTheirScope(t *testing.T) {
+func TestBaselineAgentNamesStayWithinTheirScope(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -223,9 +222,9 @@ func TestPostgresStoreBaselineAgentNamesStayWithinTheirScope(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreInventoryAfterAgentDeletion checks that deleting an agent
+// TestInventoryAfterAgentDeletion checks that deleting an agent
 // leaves its dependencies without an agent and removes its baseline findings.
-func TestPostgresStoreInventoryAfterAgentDeletion(t *testing.T) {
+func TestInventoryAfterAgentDeletion(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -254,10 +253,10 @@ func TestPostgresStoreInventoryAfterAgentDeletion(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreInventoryResultsAreIndependentCopies checks that changing a
+// TestInventoryResultsAreIndependentCopies checks that changing a
 // value the store returned, from ingest, list or stream, never changes what it
 // holds.
-func TestPostgresStoreInventoryResultsAreIndependentCopies(t *testing.T) {
+func TestInventoryResultsAreIndependentCopies(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -315,9 +314,9 @@ func TestPostgresStoreInventoryResultsAreIndependentCopies(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreDependencyKeepsEveryReportedVulnerability checks that ingest
+// TestDependencyKeepsEveryReportedVulnerability checks that ingest
 // keeps the records and scores exactly as reported.
-func TestPostgresStoreDependencyKeepsEveryReportedVulnerability(t *testing.T) {
+func TestDependencyKeepsEveryReportedVulnerability(t *testing.T) {
 	store, admin := openStore(t)
 	f := newInventoryFixture(t, store, admin)
 	f.ingestDependency(t, store, control.Dependency{
@@ -340,11 +339,11 @@ func TestPostgresStoreDependencyKeepsEveryReportedVulnerability(t *testing.T) {
 	requireNames(t, "8.84 outranks 8.8", dependencyNames(listDependencies(t, store, control.DependencyQuery{ApplicationID: f.app.ID})), "zlib", "alpha")
 }
 
-// TestPostgresStoreDependencyRiskAggregates checks the cross-vulnerability
+// TestDependencyRiskAggregates checks the cross-vulnerability
 // rules: the worst severity and any known-exploited flag decide a dependency
 // whatever their position, and the summary counts dependencies, not
 // vulnerabilities.
-func TestPostgresStoreDependencyRiskAggregates(t *testing.T) {
+func TestDependencyRiskAggregates(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -375,9 +374,9 @@ func TestPostgresStoreDependencyRiskAggregates(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreBaselineSearchMatchesEachField checks that q finds a finding
+// TestBaselineSearchMatchesEachField checks that q finds a finding
 // by its check id, its title or its resource on its own.
-func TestPostgresStoreBaselineSearchMatchesEachField(t *testing.T) {
+func TestBaselineSearchMatchesEachField(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -400,11 +399,11 @@ func TestPostgresStoreBaselineSearchMatchesEachField(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreDependencyLegacyRowAdoption checks that an attributed report
+// TestDependencyLegacyRowAdoption checks that an attributed report
 // adopts the package's unattributed row only when it is newer than that row,
 // and otherwise gets a row of its own. Two environments reporting the same
 // package in either order must end in the same state.
-func TestPostgresStoreDependencyLegacyRowAdoption(t *testing.T) {
+func TestDependencyLegacyRowAdoption(t *testing.T) {
 	store, admin := openStore(t)
 	f := newInventoryFixture(t, store, admin)
 	noon := time.Now().UTC().Truncate(time.Second)
@@ -453,12 +452,12 @@ func TestPostgresStoreDependencyLegacyRowAdoption(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreObservationTimesAreMicroseconds checks the one precision
+// TestObservationTimesAreMicroseconds checks the one precision
 // policy: observation times are cut to the microsecond when a report arrives,
 // so two instants that differ below it are equal, the later arrival wins, and
 // the answer to a report is the value a later read returns. Postgres stores
 // nothing finer.
-func TestPostgresStoreObservationTimesAreMicroseconds(t *testing.T) {
+func TestObservationTimesAreMicroseconds(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -502,12 +501,12 @@ func TestPostgresStoreObservationTimesAreMicroseconds(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreStaleReportsChangeNothing checks that a report overtaken by
+// TestStaleReportsChangeNothing checks that a report overtaken by
 // a newer observation answers with what is stored and changes nothing. Agent
 // reports write no audit entry at all
-// (TestPostgresStoreAuditRecordsSignInsAndNotAgents), so the log cannot
+// (TestAuditRecordsSignInsAndNotAgents), so the log cannot
 // describe a mutation that did not happen.
-func TestPostgresStoreStaleReportsChangeNothing(t *testing.T) {
+func TestStaleReportsChangeNothing(t *testing.T) {
 	store, admin := openStore(t)
 	f := newInventoryFixture(t, store, admin)
 	noon := time.Now().UTC().Truncate(time.Second)
@@ -528,11 +527,11 @@ func TestPostgresStoreStaleReportsChangeNothing(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreReportsAfterAgentDeletion checks the lifecycle invariant
+// TestReportsAfterAgentDeletion checks the lifecycle invariant
 // that deleting an agent cannot be undone by a report that was authorized just
 // before: the store refuses it as it refuses any unknown agent and writes
 // nothing.
-func TestPostgresStoreReportsAfterAgentDeletion(t *testing.T) {
+func TestReportsAfterAgentDeletion(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -559,11 +558,11 @@ func TestPostgresStoreReportsAfterAgentDeletion(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreBaselineReingestDropsDerivedAgentNames checks that the
+// TestBaselineReingestDropsDerivedAgentNames checks that the
 // agent's hostname and alias are always read from the agent, never kept from an
 // enriched finding a caller ingests again: re-ingested under a scope the agent
 // does not belong to, the finding has no agent name.
-func TestPostgresStoreBaselineReingestDropsDerivedAgentNames(t *testing.T) {
+func TestBaselineReingestDropsDerivedAgentNames(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -593,10 +592,10 @@ func TestPostgresStoreBaselineReingestDropsDerivedAgentNames(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreInventoryInputsAndStaleAnswersAreCopies checks the two ways
+// TestInventoryInputsAndStaleAnswersAreCopies checks the two ways
 // a caller could still reach stored state: containers it passed in, of any
 // JSON-compatible type, and the answer to a report that was overtaken.
-func TestPostgresStoreInventoryInputsAndStaleAnswersAreCopies(t *testing.T) {
+func TestInventoryInputsAndStaleAnswersAreCopies(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)

@@ -22,7 +22,7 @@ import (
 // client is answered and what was written. Each proves one rule of door.go.
 
 // on is the fixture's requests served by another handle of the same store.
-func (f edgeFixture) on(store control.Store) edgeFixture {
+func (f edgeFixture) on(store *Store) edgeFixture {
 	f.handler = httpapi.NewServer(store, slog.New(slog.NewTextHandler(io.Discard, nil))).Routes()
 	return f
 }

@@ -23,8 +23,8 @@ func (a *argList) add(value any) string {
 
 // where is the WHERE clause of an overview query: the caller's scope, the
 // application and environment it names, and any further conditions.
-func (a *argList) where(query control.OverviewQuery, conditions ...string) string {
-	clauses, args := query.Scope.PostgreSQL("application_id", nil, *a)
+func (a *argList) where(ctx context.Context, query control.OverviewQuery, conditions ...string) string {
+	clauses, args := tenancy.FromContext(ctx).PostgreSQL("application_id", nil, *a)
 	*a = args
 	if query.ApplicationID != "" {
 		clauses = append(clauses, "application_id = "+a.add(query.ApplicationID))
@@ -100,7 +100,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 		// Attacks of the window and of the one before, per bucket and action class.
 		var args argList
 		step := args.add(int64(window.Bucket.Width() / time.Second))
-		where := args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.Previous().From), "occurred_at < "+args.add(window.To))
+		where := args.where(ctx, query, "type = 'attack'", "occurred_at >= "+args.add(window.Previous().From), "occurred_at < "+args.add(window.To))
 		err := run("trend", fmt.Sprintf(`
 			SELECT to_timestamp((floor(extract(epoch FROM occurred_at) / %[1]s::bigint) * %[1]s::bigint)::double precision), %[2]s, COUNT(*)
 			FROM event_ingest_outbox e%[3]s
@@ -120,7 +120,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 
 		// The rest describe the attacks of the window itself.
 		inWindow := func(args *argList) string {
-			return args.where(query, "type = 'attack'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
+			return args.where(ctx, query, "type = 'attack'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
 		}
 		scanNamed := func(add func(string, int)) func(*sql.Rows) error {
 			return func(rows *sql.Rows) error {
@@ -168,7 +168,7 @@ func (s *Store) overview(ctx context.Context, query control.OverviewQuery, after
 		}
 
 		args = nil
-		where = args.where(query, "type = 'error'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
+		where = args.where(ctx, query, "type = 'error'", "occurred_at >= "+args.add(window.From), "occurred_at < "+args.add(window.To))
 		err = run("errors", `SELECT COUNT(*) FROM event_ingest_outbox`+where, args, func(rows *sql.Rows) error {
 			var count int
 			if err := rows.Scan(&count); err != nil {
@@ -197,7 +197,8 @@ func closeRows(rows interface {
 
 // EventTotals counts the caller's applications and every event that is not
 // purged, by type and by severity, in one snapshot.
-func (s *Store) EventTotals(ctx context.Context, scope tenancy.Scope) (control.EventTotals, error) {
+func (s *Store) EventTotals(ctx context.Context) (control.EventTotals, error) {
+	scope := tenancy.FromContext(ctx)
 	appFilters, appArgs := scope.PostgreSQL("id", []string{"deleted_at IS NULL"}, nil)
 	filters, args := scope.PostgreSQL("application_id", []string{"purged_at IS NULL"}, nil)
 	where := " WHERE " + strings.Join(filters, " AND ")
@@ -228,7 +229,7 @@ func (s *Store) Observability(ctx context.Context, query control.ObservabilityQu
 	if err != nil {
 		return control.ObservabilityReport{}, err
 	}
-	if err := s.namePolicies(ctx, query.Scope, report.RuleOverhead.Items); err != nil {
+	if err := s.namePolicies(ctx, report.RuleOverhead.Items); err != nil {
 		slog.WarnContext(ctx, "analytics: policy names unavailable", "error", err)
 		if ctx.Err() != nil {
 			return control.ObservabilityReport{}, ctx.Err()
@@ -242,7 +243,7 @@ func (s *Store) Observability(ctx context.Context, query control.ObservabilityQu
 // with its telemetry, so an id of another application's policy must stay
 // anonymous. An id that text cannot hold (a NUL byte, invalid UTF-8) names no
 // policy and is left out of the lookup, which would otherwise fail on it.
-func (s *Store) namePolicies(ctx context.Context, scope tenancy.Scope, items []control.RuleOverhead) error {
+func (s *Store) namePolicies(ctx context.Context, items []control.RuleOverhead) error {
 	var ids []string
 	for _, item := range items {
 		if item.PolicyID != "" && utf8.ValidString(item.PolicyID) && !strings.ContainsRune(item.PolicyID, 0) {
@@ -254,7 +255,7 @@ func (s *Store) namePolicies(ctx context.Context, scope tenancy.Scope, items []c
 	}
 	statement := `SELECT id, name FROM policies WHERE id = ANY($1::text[])`
 	args := []any{ids}
-	if !scope.IsAll() {
+	if scope := tenancy.FromContext(ctx); !scope.IsAll() {
 		statement += ` AND (application_id IS NULL OR application_id = ANY($2::text[]))`
 		args = append(args, scope.IDs())
 	}

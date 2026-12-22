@@ -17,7 +17,7 @@ var unset = control.SettingChange{Clear: true}
 
 // systemSettingsNow reads the settings as a change of them is prepared: at
 // their revision.
-func systemSettingsNow(t *testing.T, store control.Store) control.SystemSettings {
+func systemSettingsNow(t *testing.T, store *Store) control.SystemSettings {
 	t.Helper()
 	settings, err := store.GetSystemSettings(t.Context())
 	if err != nil {
@@ -26,13 +26,13 @@ func systemSettingsNow(t *testing.T, store control.Store) control.SystemSettings
 	return settings
 }
 
-// TestPostgresStoreSystemSettingsChangeOnlyWhatTheyName checks that a change
+// TestSystemSettingsChangeOnlyWhatTheyName checks that a change
 // touches the members it names and no other, that clearing is explicit, that a
 // change which alters nothing is not recorded and advances no revision, that
 // every change which does is audited with what it changed and advances the
 // revision by one, and that a change prepared against an earlier revision is
 // refused with the settings as they are. store must hold no system setting yet.
-func TestPostgresStoreSystemSettingsChangeOnlyWhatTheyName(t *testing.T) {
+func TestSystemSettingsChangeOnlyWhatTheyName(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	read := func() control.SystemSettings {
@@ -126,10 +126,10 @@ func TestPostgresStoreSystemSettingsChangeOnlyWhatTheyName(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreSystemSettingsRefuseInvalidValues checks that a change with
+// TestSystemSettingsRefuseInvalidValues checks that a change with
 // any invalid member is refused as a whole, naming each invalid member's
 // pointer and reason, and that settings which pass are stored exactly as given.
-func TestPostgresStoreSystemSettingsRefuseInvalidValues(t *testing.T) {
+func TestSystemSettingsRefuseInvalidValues(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	type problem struct{ path, code string }
@@ -198,10 +198,10 @@ func TestPostgresStoreSystemSettingsRefuseInvalidValues(t *testing.T) {
 
 func ptr[T any](value T) *T { return &value }
 
-// TestPostgresStoreSystemSettingsRecordWhoChangedThem checks that the settings
+// TestSystemSettingsRecordWhoChangedThem checks that the settings
 // name the user who last changed them as they were then, which neither a rename
 // nor the user's deletion changes. deleteUser removes the user from the store.
-func TestPostgresStoreSystemSettingsRecordWhoChangedThem(t *testing.T) {
+func TestSystemSettingsRecordWhoChangedThem(t *testing.T) {
 	store, admin := openStore(t)
 	deleteUser := deleteUserRow(store)
 	ctx := t.Context()
@@ -224,10 +224,10 @@ func TestPostgresStoreSystemSettingsRecordWhoChangedThem(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreSystemSettingsNameOneActorPerChange checks that a change
+// TestSystemSettingsNameOneActorPerChange checks that a change
 // names its actor once: the answer, a later read and the audit entry say the
 // same.
-func TestPostgresStoreSystemSettingsNameOneActorPerChange(t *testing.T) {
+func TestSystemSettingsNameOneActorPerChange(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	ada, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: allApplications})

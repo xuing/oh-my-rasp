@@ -11,7 +11,7 @@ import (
 // Restore and purge of the same events race. Whichever runs first takes the
 // whole batch and the other finds nothing left for it, as in either serial
 // order.
-func TestPostgresRestoreAndPurgeHaveOneCompleteWinner(t *testing.T) {
+func TestRestoreAndPurgeHaveOneCompleteWinner(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
 	store := r.plain
@@ -54,7 +54,7 @@ func TestPostgresRestoreAndPurgeHaveOneCompleteWinner(t *testing.T) {
 // an event of its own that another transaction is inserting, after the old
 // request-order insert would have taken the first shared id, so that both
 // reach the shared ids together.
-func TestPostgresBatchIngestsSharingNewEventsDoNotDeadlock(t *testing.T) {
+func TestBatchIngestsSharingNewEventsDoNotDeadlock(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
 	store := r.plain
@@ -109,7 +109,7 @@ func TestPostgresBatchIngestsSharingNewEventsDoNotDeadlock(t *testing.T) {
 // reported it: an id repeated within the batch is a duplicate, the same client
 // id from another agent is not. Each event stored fires the rules it matches
 // once, and an ingest audits nothing.
-func TestPostgresBatchStoresEachAgentsEventOnceAndFiresOnce(t *testing.T) {
+func TestBatchStoresEachAgentsEventOnceAndFiresOnce(t *testing.T) {
 	ctx := t.Context()
 	r := openEventReplicas(t)
 	store := r.plain

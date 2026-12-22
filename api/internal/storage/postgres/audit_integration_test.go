@@ -23,7 +23,7 @@ func deleteUserRow(store *Store) func(*testing.T, string) {
 // An export decides whether it is truncated from a count and then reads its
 // rows, and both must be of the same log: an entry recorded while the export
 // is being read is in neither.
-func TestPostgresStoreAuditExportCountsAndReadsOneSnapshot(t *testing.T) {
+func TestAuditExportCountsAndReadsOneSnapshot(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	record := func(resource string) {
@@ -64,17 +64,16 @@ func TestPostgresStoreAuditExportCountsAndReadsOneSnapshot(t *testing.T) {
 	}
 }
 
-// auditSource records entries under names no other test uses, so that a
-// store shared between tests lists only these.
+// auditSource records entries under an action and resources of its own, apart
+// from those the store records for the test's other calls.
 type auditSource struct {
-	store    control.Store
+	store    *Store
 	action   string
 	resource string
 }
 
-func newAuditSource(store control.Store) auditSource {
-	suffix := control.NewID("t")
-	return auditSource{store: store, action: "test.entry." + suffix, resource: "test-" + suffix + "-"}
+func newAuditSource(store *Store) auditSource {
+	return auditSource{store: store, action: "test.entry.recorded", resource: "test-"}
 }
 
 func (a auditSource) filter() control.AuditFilter {
@@ -106,7 +105,7 @@ func resources(entries []control.AuditLog) []string {
 }
 
 // signedInViewer creates a viewer and signs them in.
-func signedInViewer(t *testing.T, store control.Store, admin storetest.Actor, name string) storetest.Actor {
+func signedInViewer(t *testing.T, store *Store, admin storetest.Actor, name string) storetest.Actor {
 	t.Helper()
 	email := control.NewID("audit") + "@example.test"
 	_, err := store.CreateUser(admin.In(t.Context()), control.NewUser{
@@ -119,10 +118,10 @@ func signedInViewer(t *testing.T, store control.Store, admin storetest.Actor, na
 	return storetest.SignIn(t, store, email, "audit-password-1")
 }
 
-// TestPostgresStoreAuditListFilters checks that each filter narrows the list
+// TestAuditListFilters checks that each filter narrows the list
 // and that they combine: the actor by id, the action by its exact name, the
 // resource by its start, and the time window as [from, to), newest first.
-func TestPostgresStoreAuditListFilters(t *testing.T) {
+func TestAuditListFilters(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
@@ -191,10 +190,10 @@ func TestPostgresStoreAuditListFilters(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreAuditPagesAreStableUnderInserts checks that a cursor
+// TestAuditPagesAreStableUnderInserts checks that a cursor
 // continues the list it came from: entries recorded between two pages are not
 // in the later pages, and no entry that was there is repeated or skipped.
-func TestPostgresStoreAuditPagesAreStableUnderInserts(t *testing.T) {
+func TestAuditPagesAreStableUnderInserts(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
@@ -236,12 +235,12 @@ func TestPostgresStoreAuditPagesAreStableUnderInserts(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreAuditPagesBreakTiesById checks that entries recorded at one
+// TestAuditPagesBreakTiesById checks that entries recorded at one
 // instant are listed by id, highest byte-wise first, and paged without repeats
 // or gaps through cursors as a client holds them, encoded and decoded. The
 // store must run on a clock that never moves and reads an instant with a
 // remainder below a microsecond, which the store keeps no finer than.
-func TestPostgresStoreAuditPagesBreakTiesById(t *testing.T) {
+func TestAuditPagesBreakTiesById(t *testing.T) {
 	// A remainder below a microsecond is what the store drops on writing.
 	instant := time.Date(2026, 12, 19, 12, 0, 0, 123_456_789, time.UTC)
 	store, admin := openStoreAt(t, func() time.Time { return instant })
@@ -296,11 +295,11 @@ func TestPostgresStoreAuditPagesBreakTiesById(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreAuditExportHoldsTheNewestUpToItsLimit checks that an export
+// TestAuditExportHoldsTheNewestUpToItsLimit checks that an export
 // holds the newest entries the filter selects up to its limit and says whether
 // it left any out, and that it is a snapshot: entries recorded after it opened
 // are not in it.
-func TestPostgresStoreAuditExportHoldsTheNewestUpToItsLimit(t *testing.T) {
+func TestAuditExportHoldsTheNewestUpToItsLimit(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
@@ -359,9 +358,9 @@ func TestPostgresStoreAuditExportHoldsTheNewestUpToItsLimit(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreAuditEntriesResolveById checks that an entry is read by its
+// TestAuditEntriesResolveById checks that an entry is read by its
 // id exactly as the list shows it, and that an id no entry has is not found.
-func TestPostgresStoreAuditEntriesResolveById(t *testing.T) {
+func TestAuditEntriesResolveById(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
@@ -378,11 +377,11 @@ func TestPostgresStoreAuditEntriesResolveById(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreAuditActorsAreRecordedAsTheyWere checks that an entry names
+// TestAuditActorsAreRecordedAsTheyWere checks that an entry names
 // its actor by the id, email and name recorded when the actor acted, which
 // neither a rename nor the user's deletion changes, and that the entry stays
 // listed under the actor's id. deleteUser removes the user from the store.
-func TestPostgresStoreAuditActorsAreRecordedAsTheyWere(t *testing.T) {
+func TestAuditActorsAreRecordedAsTheyWere(t *testing.T) {
 	store, admin := openStore(t)
 	deleteUser := deleteUserRow(store)
 	ctx := t.Context()
@@ -420,10 +419,10 @@ func TestPostgresStoreAuditActorsAreRecordedAsTheyWere(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreAuditEntriesCarryNothingTheCallerCanChange checks that
+// TestAuditEntriesCarryNothingTheCallerCanChange checks that
 // details are stored as written and that changing a returned entry does not
 // change the log.
-func TestPostgresStoreAuditEntriesCarryNothingTheCallerCanChange(t *testing.T) {
+func TestAuditEntriesCarryNothingTheCallerCanChange(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
@@ -450,10 +449,10 @@ func TestPostgresStoreAuditEntriesCarryNothingTheCallerCanChange(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreAuditRecordsSignInsAndNotAgents checks that a person's
+// TestAuditRecordsSignInsAndNotAgents checks that a person's
 // sign-in is audited under their account and that an agent's registration,
 // which is how it authenticates, and what it ingests, are not.
-func TestPostgresStoreAuditRecordsSignInsAndNotAgents(t *testing.T) {
+func TestAuditRecordsSignInsAndNotAgents(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	password := "sign-in-password"

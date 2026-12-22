@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // Connectivity, version and policy states of an agent view.
@@ -160,7 +158,6 @@ func AgentStatus(reported string, connectivity string) string {
 
 // AgentQuery selects agent views. Limit 0 returns every match.
 type AgentQuery struct {
-	tenancy.Scope
 	ApplicationID   string
 	EnvironmentID   string
 	Connectivity    string

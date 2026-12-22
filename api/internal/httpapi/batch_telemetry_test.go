@@ -249,7 +249,7 @@ func TestHeartbeatPersistsRuntimeState(t *testing.T) {
 		"status": "online",
 	})
 
-	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: "app_default"})
+	agents, err := client.store.ListAgents(tenancy.WithScope(t.Context(), tenancy.All()), control.AgentQuery{ApplicationID: "app_default"})
 	if err != nil || len(agents.Items) != 1 {
 		t.Fatalf("expected 1 agent, got %#v (%v)", agents, err)
 	}

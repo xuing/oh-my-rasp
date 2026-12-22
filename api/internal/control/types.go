@@ -468,7 +468,6 @@ type AlertRulePatch struct {
 }
 
 type AlertRuleQuery struct {
-	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
 }
 
@@ -528,7 +527,6 @@ type AlertDispatch struct {
 // AlertDeliveryQuery lists deliveries newest first. After, when set, resumes
 // after the delivery at that position; Limit 0 returns everything.
 type AlertDeliveryQuery struct {
-	tenancy.Scope `json:"-"`
 	ApplicationID string `json:"application_id,omitempty"`
 	RuleID        string `json:"rule_id,omitempty"`
 	Status        string `json:"status,omitempty"`

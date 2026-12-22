@@ -166,8 +166,8 @@ func (a *Analytics) ReplaceEventMonth(ctx context.Context, month control.EventMo
 // projectionWhere always returns a WHERE clause over a projected table (so
 // callers may append AND conditions): the scope, the application and
 // environment filters, and the window, its bounds read as event times.
-func projectionWhere(query control.ObservabilityQuery) (string, []any, error) {
-	clauses, args := scopeClauses(query)
+func projectionWhere(ctx context.Context, query control.ObservabilityQuery) (string, []any, error) {
+	clauses, args := scopeClauses(ctx, query)
 	from, err := control.EventBoundOf(query.From, "/from", false)
 	if err != nil {
 		return "", nil, err

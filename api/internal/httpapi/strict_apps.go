@@ -5,11 +5,10 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *strictServer) ListApplications(ctx context.Context, _ generated.ListApplicationsRequestObject) (generated.ListApplicationsResponseObject, error) {
-	apps, err := s.server.store.ListApplications(ctx, tenancy.FromContext(ctx))
+	apps, err := s.server.store.ListApplications(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +160,7 @@ func openAPIEnvironment(env control.Environment) generated.Environment {
 }
 
 func (s *strictServer) ListAgents(ctx context.Context, request generated.ListAgentsRequestObject) (generated.ListAgentsResponseObject, error) {
-	query, err := controlAgentQuery(ctx, request.Params)
+	query, err := controlAgentQuery(request.Params)
 	if err != nil {
 		return nil, err
 	}

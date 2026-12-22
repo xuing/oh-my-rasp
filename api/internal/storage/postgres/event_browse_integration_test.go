@@ -91,7 +91,7 @@ func explain(t *testing.T, db *sql.DB, query string, args []any) string {
 // The live list, the recycle bin and one peer's events each read a partial
 // index in the list's order, comparing ids bytewise, so a page is cut from the index without
 // sorting the application's events.
-func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
+func TestEventBrowseIndexesServeTheListOrder(t *testing.T) {
 	store, admin := openStore(t)
 	fixture := newEventFixture(t, store, admin)
 	fixture.ingest(t, store, "indexed")
@@ -124,7 +124,7 @@ func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
 
 // A container behind a proxy can report any text a client sent as the peer.
 // None is too long for the index, and a purge leaves none behind.
-func TestPostgresEventRemoteAddrNeitherFailsAnInsertNorOutlivesAPurge(t *testing.T) {
+func TestEventRemoteAddrNeitherFailsAnInsertNorOutlivesAPurge(t *testing.T) {
 	store, admin := openStore(t)
 	fixture := newEventFixture(t, store, admin)
 	var text strings.Builder
@@ -155,7 +155,7 @@ func TestPostgresEventRemoteAddrNeitherFailsAnInsertNorOutlivesAPurge(t *testing
 
 // Events of one microsecond are ordered by their ids' bytes, the order Go
 // compares them in, whatever the database's collation.
-func TestPostgresEventTiesCompareIdsBytewise(t *testing.T) {
+func TestEventTiesCompareIdsBytewise(t *testing.T) {
 	store, admin := openStore(t)
 	fixture := newEventFixture(t, store, admin)
 	at := time.Date(2026, 6, 1, 12, 0, 0, 123_456_000, time.UTC)

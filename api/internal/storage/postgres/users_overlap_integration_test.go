@@ -106,7 +106,7 @@ func sessionIsLive(t *testing.T, store *Store, token string) bool {
 // the lock queue serves them, differs from round to round. Each has valid
 // input and a session of its own, so none is refused for another reason: a
 // refusal must be the one a serial order gives.
-func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
+func TestUserLocksNeverDeadlock(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	boss := newUser(t, store, admin, []control.Role{control.RoleAdmin}, allApplications)
@@ -159,7 +159,7 @@ func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
 		}
 		personOperations := []string{"change own password", "sign in", "logout"}
 		if withReset {
-			operations = append(operations, operation{"reset", func(w worker) error { return resetPassword(admin.In(ctx), w, person.ID, candidates["reset"]) }})
+			operations = append(operations, operation{"reset", func(w worker) error { return resetPassword(admin.In(ctx), w.Store, person.ID, candidates["reset"]) }})
 			personOperations = append(personOperations, "reset")
 		}
 		if withDisable {

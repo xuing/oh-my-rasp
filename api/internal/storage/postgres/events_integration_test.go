@@ -23,7 +23,7 @@ type eventSource struct {
 // newEventSource creates an application of its own, so a list of it holds only
 // the events the test ingests from it. They are hook events unless a test
 // needs otherwise.
-func newEventSource(t *testing.T, store control.Store, admin storetest.Actor) eventSource {
+func newEventSource(t *testing.T, store *Store, admin storetest.Actor) eventSource {
 	t.Helper()
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Events " + control.NewID("app")})
@@ -41,7 +41,7 @@ func newEventSource(t *testing.T, store control.Store, admin storetest.Actor) ev
 	return eventSource{app: app, env: env, agent: agent}
 }
 
-func (s eventSource) ingest(t *testing.T, store control.Store, event control.SecurityEvent) control.SecurityEvent {
+func (s eventSource) ingest(t *testing.T, store *Store, event control.SecurityEvent) control.SecurityEvent {
 	t.Helper()
 	event.ApplicationID, event.EnvironmentID, event.AgentID = s.app.ID, s.env.ID, s.agent.ID
 	if event.Type == "" {
@@ -55,7 +55,7 @@ func (s eventSource) ingest(t *testing.T, store control.Store, event control.Sec
 }
 
 // listAll pages through a filter with the given page size.
-func listAll(t *testing.T, store control.Store, ctx context.Context, filter control.EventFilter, limit int) []control.SecurityEvent {
+func listAll(t *testing.T, store *Store, ctx context.Context, filter control.EventFilter, limit int) []control.SecurityEvent {
 	t.Helper()
 	var items []control.SecurityEvent
 	var after *control.EventCursor
@@ -85,10 +85,10 @@ func eventIDs(events []control.SecurityEvent) []string {
 	return ids
 }
 
-// TestPostgresStoreBrowsesEventsNewestFirst checks that a list keeps
+// TestBrowsesEventsNewestFirst checks that a list keeps
 // microseconds, orders newest first with ties broken by id, and that following
 // each page's cursor visits every event once.
-func TestPostgresStoreBrowsesEventsNewestFirst(t *testing.T) {
+func TestBrowsesEventsNewestFirst(t *testing.T) {
 	store, admin := openStore(t)
 	source := newEventSource(t, store, admin)
 	base := time.Date(2026, 6, 1, 8, 30, 0, 0, time.UTC)
@@ -131,12 +131,12 @@ func TestPostgresStoreBrowsesEventsNewestFirst(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreEventFacetsCountWhatTheListSelects checks, against counts
+// TestEventFacetsCountWhatTheListSelects checks, against counts
 // written out by hand for a fixture with a populated recycle bin, what every
 // filter lists and counts: reported severities outside the vocabulary count as
 // unknown, unknown is a filter value, filters combine, and the recycle bin is
 // its own list.
-func TestPostgresStoreEventFacetsCountWhatTheListSelects(t *testing.T) {
+func TestEventFacetsCountWhatTheListSelects(t *testing.T) {
 	store, admin := openStore(t)
 	source := newEventSource(t, store, admin)
 	var recycled []string
@@ -268,11 +268,11 @@ func sameFacets(a, b control.EventFacets) bool {
 	return a.Total == b.Total && equal(a.Types, b.Types) && equal(a.Severities, b.Severities) && equal(a.Actions, b.Actions) && equal(a.Hooks, b.Hooks)
 }
 
-// TestPostgresStoreEventRecycleBin checks the batch transitions: each reports
+// TestEventRecycleBin checks the batch transitions: each reports
 // the ids it changed in request order; restore needs a deleted event that is
 // not purged and purge a deleted one; a purged event is gone from every read;
 // and a caller's scope bounds every batch.
-func TestPostgresStoreEventRecycleBin(t *testing.T) {
+func TestEventRecycleBin(t *testing.T) {
 	store, _ := openStore(t)
 	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 	ctx := admin.In(t.Context())
@@ -347,7 +347,7 @@ func TestPostgresStoreEventRecycleBin(t *testing.T) {
 }
 
 // scopedOperator creates a user who may see only the applications named.
-func scopedOperator(t *testing.T, store control.Store, admin storetest.Actor, name string, applicationIDs ...string) storetest.Actor {
+func scopedOperator(t *testing.T, store *Store, admin storetest.Actor, name string, applicationIDs ...string) storetest.Actor {
 	t.Helper()
 	email := name + "-" + control.NewID("u") + "@example.test"
 	_, err := store.CreateUser(admin.In(t.Context()), control.NewUser{
@@ -360,10 +360,10 @@ func scopedOperator(t *testing.T, store control.Store, admin storetest.Actor, na
 	return storetest.SignIn(t, store, email, "operator-password-1")
 }
 
-// TestPostgresStorePurgedEventsStayPurgedOnReplay checks that a purged event
+// TestPurgedEventsStayPurgedOnReplay checks that a purged event
 // keeps its batch id: an agent replaying the batch it came in is deduplicated
 // against the purged event instead of bringing it back.
-func TestPostgresStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
+func TestPurgedEventsStayPurgedOnReplay(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	source := newEventSource(t, store, admin)
@@ -398,10 +398,10 @@ func TestPostgresStorePurgedEventsStayPurgedOnReplay(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreCleanupDeletesTheEventsItSelects checks what maintenance
+// TestCleanupDeletesTheEventsItSelects checks what maintenance
 // cleanup does to events: it deletes every event before the cutoff, purged or
 // not, so none is listed or found again and a replay of one is a new event.
-func TestPostgresStoreCleanupDeletesTheEventsItSelects(t *testing.T) {
+func TestCleanupDeletesTheEventsItSelects(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	source := newEventSource(t, store, admin)
@@ -452,11 +452,11 @@ func TestPostgresStoreCleanupDeletesTheEventsItSelects(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre checks that a
+// TestEventBatchesAreJudgedAgainstTheActorAsTheyAre checks that a
 // batch changes the events the actor may change as they are when the change is
 // made, whatever became of the others since the actor listed them, and that an
 // actor who is gone or disabled changes none.
-func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
+func TestEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
 	store, _ := openStore(t)
 	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 	ctx := admin.In(t.Context())
@@ -512,10 +512,10 @@ func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T
 	inBin(ownEvents[1])
 }
 
-// TestPostgresStoreEventsOfADeletedApplicationShowNoAgent checks that an event
+// TestEventsOfADeletedApplicationShowNoAgent checks that an event
 // kept past its application's deletion names the agent that reported it by id
 // but carries no agent details, in both lists and details.
-func TestPostgresStoreEventsOfADeletedApplicationShowNoAgent(t *testing.T) {
+func TestEventsOfADeletedApplicationShowNoAgent(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	source := newEventSource(t, store, admin)
@@ -536,11 +536,11 @@ func TestPostgresStoreEventsOfADeletedApplicationShowNoAgent(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreEventTimeBoundsRoundUpToTheMicrosecond checks [from, to)
+// TestEventTimeBoundsRoundUpToTheMicrosecond checks [from, to)
 // over microsecond timestamps: bounds written with a sub-microsecond remainder
 // are rounded up, so a bound just after an event excludes it from `from` and
 // includes it in `to`.
-func TestPostgresStoreEventTimeBoundsRoundUpToTheMicrosecond(t *testing.T) {
+func TestEventTimeBoundsRoundUpToTheMicrosecond(t *testing.T) {
 	store, admin := openStore(t)
 	source := newEventSource(t, store, admin)
 	at := time.Date(2026, 6, 1, 12, 0, 0, 123_456_000, time.UTC)
@@ -585,10 +585,10 @@ func TestPostgresStoreEventTimeBoundsRoundUpToTheMicrosecond(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreEventHookFacetsKeepTheBusiestHooks checks that facets name
+// TestEventHookFacetsKeepTheBusiestHooks checks that facets name
 // only the busiest hooks, most events first and ties by hook compared byte by
 // byte, while the total still counts every event.
-func TestPostgresStoreEventHookFacetsKeepTheBusiestHooks(t *testing.T) {
+func TestEventHookFacetsKeepTheBusiestHooks(t *testing.T) {
 	store, admin := openStore(t)
 	source := newEventSource(t, store, admin)
 	hooks := map[string]int{"Zebra": 3, "alpha": 3, "mid": 2, "ZZ-upper": 1}
@@ -617,11 +617,11 @@ func TestPostgresStoreEventHookFacetsKeepTheBusiestHooks(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreEventsAreCopiedInAndOut checks that the store shares no
+// TestEventsAreCopiedInAndOut checks that the store shares no
 // mutable state with its callers: what a caller keeps of an ingested event, a
 // returned event or a returned list of changed ids can be changed without
 // changing the store.
-func TestPostgresStoreEventsAreCopiedInAndOut(t *testing.T) {
+func TestEventsAreCopiedInAndOut(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	source := newEventSource(t, store, admin)
@@ -709,12 +709,12 @@ func TestPostgresStoreEventsAreCopiedInAndOut(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreEventsKeepTheSeverityTheAgentReported checks that the
+// TestEventsKeepTheSeverityTheAgentReported checks that the
 // severity an agent reported is kept as it came, apart from the attributes it
 // may also send and from the severity it reads as, which is read once at ingest
 // (white space trimmed as Go trims it) and is what lists and counts use. A
 // caller cannot set the reported severity itself.
-func TestPostgresStoreEventsKeepTheSeverityTheAgentReported(t *testing.T) {
+func TestEventsKeepTheSeverityTheAgentReported(t *testing.T) {
 	store, admin := openStore(t)
 	source := newEventSource(t, store, admin)
 	forged := source.ingest(t, store, control.SecurityEvent{Hook: "sql", Severity: "\tFATAL\u00a0", ReportedSeverity: "low", Message: "reported", Attributes: map[string]any{"reported_severity": "low"}})
@@ -735,10 +735,10 @@ func TestPostgresStoreEventsKeepTheSeverityTheAgentReported(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreEventDeletersAreRecordedAsTheyWere checks that an event in
+// TestEventDeletersAreRecordedAsTheyWere checks that an event in
 // the recycle bin names the user who put it there by the id, email and name
 // recorded then, which a later change to the user does not alter.
-func TestPostgresStoreEventDeletersAreRecordedAsTheyWere(t *testing.T) {
+func TestEventDeletersAreRecordedAsTheyWere(t *testing.T) {
 	store, _ := openStore(t)
 	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 	ctx := admin.In(t.Context())
@@ -758,9 +758,9 @@ func TestPostgresStoreEventDeletersAreRecordedAsTheyWere(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreEventsKeepTheTimesStoresCanHold checks that the store keeps
+// TestEventsKeepTheTimesStoresCanHold checks that the store keeps
 // a reported event time as the event time it is: in UTC to the microsecond.
-func TestPostgresStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
+func TestEventsKeepTheTimesStoresCanHold(t *testing.T) {
 	store, admin := openStore(t)
 	source := newEventSource(t, store, admin)
 	at := time.Date(2026, 6, 1, 9, 0, 0, 123_456_789, time.FixedZone("", 9*3600))
@@ -775,12 +775,12 @@ func TestPostgresStoreEventsKeepTheTimesStoresCanHold(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreEventFiltersSelectByOwnerAndDimension checks each owner and
+// TestEventFiltersSelectByOwnerAndDimension checks each owner and
 // dimension filter on a fixture of two applications, two environments with an
 // agent each, and policies and algorithms that cross them, so every filter is
 // the only thing separating the events it lists from the ones it leaves out.
 // The expected events are written out by hand; the counts follow from them.
-func TestPostgresStoreEventFiltersSelectByOwnerAndDimension(t *testing.T) {
+func TestEventFiltersSelectByOwnerAndDimension(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	first, other := newEventSource(t, store, admin), newEventSource(t, store, admin)

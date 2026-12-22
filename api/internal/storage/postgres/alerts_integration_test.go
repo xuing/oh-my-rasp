@@ -24,7 +24,7 @@ import (
 
 // Rules saved before conditions and targets were validated come back as
 // stored, never fire, and can still be renamed without being repaired.
-func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
+func TestLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Legacy alerts " + control.NewID("app")})
@@ -233,10 +233,10 @@ func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
 // application, so its deliveries are not sent again: the one in flight when
 // the application was deleted finishes, and its retry ends cancelled; the one
 // still queued is cancelled.
-func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T) {
+func TestDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin)
+	f := newAlertFixture(t, store, admin)
 	owner, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Later owner"})
 	if err != nil {
 		t.Fatal(err)
@@ -245,8 +245,8 @@ func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.ingest()
-	f.ingest()
+	f.fire("high")
+	f.fire("high")
 	inFlight, found, err := store.DispatchAlertDelivery(ctx, control.AlertDispatch{Token: "worker-a", Lease: time.Minute, MaxAttempts: 5})
 	if err != nil || !found {
 		t.Fatalf("worker-a dispatches the older delivery: %v %v", found, err)
@@ -273,10 +273,10 @@ func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T
 // one claims it and is still sending; to the fast one's clock that lease
 // ran out long ago, but leases are kept on the database's clock, so the fast
 // worker finds nothing to send and the webhook is called once.
-func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
+func TestWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
-	f := newPostgresAlertFixture(t, store, admin)
+	f := newAlertFixture(t, store, admin)
 	var hits atomic.Int32
 	reached, release := make(chan struct{}), make(chan struct{})
 	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -286,8 +286,8 @@ func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 		}
 	}))
 	defer webhook.Close()
-	rule := f.rule("Skewed", webhook.URL)
-	f.ingest()
+	rule := f.ruleTo("Skewed", webhook.URL)
+	f.fire("high")
 	slow, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(-time.Hour) })
 	fast, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(time.Hour) })
 	worker := func(store *Store, id string) *alerting.Worker {
@@ -364,11 +364,11 @@ func TestAlertDeliveryChecksAreValidated(t *testing.T) {
 // upgrade or by a replica not yet upgraded, and can hold the whole target URL,
 // so it reads as unsanitized; this version's completion records its own error
 // in sanitized_last_error and empties last_error, so the next read trusts it.
-func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
+func TestErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
 	store, admin := openStore(t)
-	f := newPostgresAlertFixture(t, store, admin)
-	rule := f.rule("Upgraded", "https://hooks.example.test/SECRET")
-	f.ingest()
+	f := newAlertFixture(t, store, admin)
+	rule := f.ruleTo("Upgraded", "https://hooks.example.test/SECRET")
+	f.fire("high")
 	read := func() control.AlertDelivery {
 		t.Helper()
 		deliveries := mustListDeliveries(t, store, control.AlertDeliveryQuery{RuleID: rule.ID})
@@ -400,55 +400,6 @@ func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
 	}
 }
 
-// postgresAlertFixture is an application with an environment and an agent,
-// from which events fire alert rules.
-type postgresAlertFixture struct {
-	t     *testing.T
-	store *Store
-	actor storetest.Actor
-	app   control.Application
-	env   control.Environment
-	agent control.Agent
-}
-
-func newPostgresAlertFixture(t *testing.T, store *Store, actor storetest.Actor) postgresAlertFixture {
-	t.Helper()
-	ctx := t.Context()
-	app, err := store.CreateApplication(actor.In(ctx), control.Application{Name: "Race alerts"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	env, err := store.CreateEnvironment(actor.In(ctx), app.ID, control.Environment{Name: "prod", Kind: "production"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	agent, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "race-1", Version: "1.0.0"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return postgresAlertFixture{t: t, store: store, actor: actor, app: app, env: env, agent: agent}
-}
-
-func (f postgresAlertFixture) rule(name string, target string) control.AlertRule {
-	f.t.Helper()
-	rule, err := f.store.CreateAlertRule(f.actor.In(f.t.Context()), control.AlertRule{ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: target})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return rule
-}
-
-func (f postgresAlertFixture) ingest() {
-	f.t.Helper()
-	if _, err := f.store.IngestEvent(storetest.AsAgentOf(f.t, f.store, f.app), f.event()); err != nil {
-		f.t.Fatal(err)
-	}
-}
-
-func (f postgresAlertFixture) event() control.SecurityEvent {
-	return control.SecurityEvent{Type: "attack", ApplicationID: f.app.ID, EnvironmentID: f.env.ID, AgentID: f.agent.ID, Severity: "high", Message: "race"}
-}
-
 // dispatchOne dispatches as token and expects exactly one delivery due.
 func dispatchOne(t *testing.T, store *Store, token string) string {
 	t.Helper()
@@ -463,8 +414,7 @@ func dispatchOne(t *testing.T, store *Store, token string) string {
 // application's.
 func mustListDeliveries(t *testing.T, store *Store, query control.AlertDeliveryQuery) []control.AlertDelivery {
 	t.Helper()
-	query.Scope = tenancy.All()
-	deliveries, err := store.ListAlertDeliveries(t.Context(), query)
+	deliveries, err := store.ListAlertDeliveries(tenancy.WithScope(t.Context(), tenancy.All()), query)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,28 +589,51 @@ func waitForPostgres(t *testing.T, db interface {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-// alertHarness is the store under test, the administrator who acts on it, and a
-// way to move the store's clock, so leases and retry delays run out without
-// the test waiting for them.
-type alertHarness struct {
-	Store control.Store
-	Admin storetest.Actor
-	// Elapse lets d pass for every lease and retry delay the store holds.
-	Elapse func(t *testing.T, d time.Duration)
-	// StoredDeliveries counts the deliveries the store holds for the
-	// application, those no read shows included.
-	StoredDeliveries func(t *testing.T, applicationID string) int
-	// StoreEarlierRule stores an enabled rule as an earlier version did, its
-	// condition unchecked, and returns its ID.
-	StoreEarlierRule func(t *testing.T, rule control.AlertRule) string
+// elapseLeases lets d pass for every lease and retry delay the store holds, so
+// they run out without the test waiting for them.
+func elapseLeases(t *testing.T, store *Store, d time.Duration) {
+	t.Helper()
+	if _, err := store.db.ExecContext(t.Context(), `
+		UPDATE alert_deliveries
+		SET lease_until = lease_until - $1::bigint * interval '1 microsecond',
+			next_attempt_at = next_attempt_at - $1::bigint * interval '1 microsecond'
+	`, d.Microseconds()); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// TestPostgresStoreAlertRulesAndDeliveries runs each alert rule and delivery
+// storedDeliveries counts the deliveries the store holds for the application,
+// those no read shows included.
+func storedDeliveries(t *testing.T, store *Store, applicationID string) int {
+	t.Helper()
+	var stored int
+	if err := store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM alert_deliveries WHERE application_id = $1`, applicationID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	return stored
+}
+
+// storeEarlierRule stores an enabled rule as an earlier version did, its
+// condition unchecked, and returns its ID. An earlier version does not know
+// legacy_condition, so its rules take the column's default.
+func storeEarlierRule(t *testing.T, store *Store, rule control.AlertRule) string {
+	t.Helper()
+	id := control.NewID("alr")
+	if _, err := store.db.ExecContext(t.Context(), `
+		INSERT INTO alert_rules (id, application_id, name, enabled, event_type, severity, condition, target)
+		VALUES ($1, NULLIF($2, ''), $3, true, $4, $5, $6, $7)
+	`, id, rule.ApplicationID, rule.Name, rule.EventType, rule.Severity, rule.Condition, rule.Target); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestAlertRulesAndDeliveries runs each alert rule and delivery
 // scenario on a store of its own. Leases and retry delays are kept on the
 // database's clock, so time passes for them when the test moves them back; the
 // store's own clock only orders what the test creates.
-func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
-	for name, check := range map[string]func(*testing.T, alertHarness){
+func TestAlertRulesAndDeliveries(t *testing.T) {
+	for name, check := range map[string]func(*testing.T, *Store, storetest.Actor){
 		"rules of a deleted application are absent":                   alertRulesOfDeletedApplicationsAreAbsent,
 		"deleting a rule keeps its history":                           alertRuleDeleteKeepsHistory,
 		"an earlier version's condition stays legacy":                 alertConditionOfAnEarlierVersionStaysLegacy,
@@ -691,35 +664,7 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openStore(t)
 			store.now = newTickingClock().Now
-			check(t, alertHarness{Store: store, Admin: admin, Elapse: func(t *testing.T, d time.Duration) {
-				t.Helper()
-				if _, err := store.db.ExecContext(t.Context(), `
-					UPDATE alert_deliveries
-					SET lease_until = lease_until - $1::bigint * interval '1 microsecond',
-						next_attempt_at = next_attempt_at - $1::bigint * interval '1 microsecond'
-				`, d.Microseconds()); err != nil {
-					t.Fatal(err)
-				}
-			}, StoredDeliveries: func(t *testing.T, applicationID string) int {
-				t.Helper()
-				var stored int
-				if err := store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM alert_deliveries WHERE application_id = $1`, applicationID).Scan(&stored); err != nil {
-					t.Fatal(err)
-				}
-				return stored
-			}, StoreEarlierRule: func(t *testing.T, rule control.AlertRule) string {
-				t.Helper()
-				// An earlier version does not know legacy_condition, so its
-				// rules take the column's default.
-				id := control.NewID("alr")
-				if _, err := store.db.ExecContext(t.Context(), `
-					INSERT INTO alert_rules (id, application_id, name, enabled, event_type, severity, condition, target)
-					VALUES ($1, NULLIF($2, ''), $3, true, $4, $5, $6, $7)
-				`, id, rule.ApplicationID, rule.Name, rule.EventType, rule.Severity, rule.Condition, rule.Target); err != nil {
-					t.Fatal(err)
-				}
-				return id
-			}})
+			check(t, store, admin)
 		})
 	}
 }
@@ -728,16 +673,15 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 // events fire alert rules.
 type alertFixture struct {
 	t     *testing.T
-	store control.Store
+	store *Store
 	actor storetest.Actor
 	app   control.Application
 	env   control.Environment
 	agent control.Agent
 }
 
-func newAlertFixture(t *testing.T, h alertHarness) alertFixture {
+func newAlertFixture(t *testing.T, store *Store, admin storetest.Actor) alertFixture {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Alerts " + control.NewID("app")})
 	if err != nil {
@@ -759,6 +703,18 @@ func (f alertFixture) rule(applicationID string, name string, condition string) 
 	rule, err := f.store.CreateAlertRule(f.actor.In(f.t.Context()), control.AlertRule{
 		ApplicationID: applicationID, Name: name, Enabled: true, EventType: "attack", Severity: "high",
 		Condition: condition, Target: "https://hooks.example.test/" + control.NewID("hook"),
+	})
+	if err != nil {
+		f.t.Fatalf("create rule %q: %v", name, err)
+	}
+	return rule
+}
+
+// ruleTo is a rule of the fixture's application that sends to target.
+func (f alertFixture) ruleTo(name string, target string) control.AlertRule {
+	f.t.Helper()
+	rule, err := f.store.CreateAlertRule(f.actor.In(f.t.Context()), control.AlertRule{
+		ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: target,
 	})
 	if err != nil {
 		f.t.Fatalf("create rule %q: %v", name, err)
@@ -820,8 +776,7 @@ func (f alertFixture) delivery(ruleID string) control.AlertDelivery {
 // deliveries lists the deliveries the query selects among every application's.
 func (f alertFixture) deliveries(query control.AlertDeliveryQuery) []control.AlertDelivery {
 	f.t.Helper()
-	query.Scope = tenancy.All()
-	deliveries, err := f.store.ListAlertDeliveries(f.t.Context(), query)
+	deliveries, err := f.store.ListAlertDeliveries(tenancy.WithScope(f.t.Context(), tenancy.All()), query)
 	if err != nil {
 		f.t.Fatalf("list deliveries: %v", err)
 	}
@@ -840,7 +795,7 @@ func brief(deliveries []control.AlertDelivery) string {
 // markDelivered sends a delivery the way the worker does: dispatch it, then
 // record it delivered. It must be the oldest due delivery, so no other is
 // left in flight.
-func markDelivered(t *testing.T, store control.Store, deliveryID string) {
+func markDelivered(t *testing.T, store *Store, deliveryID string) {
 	t.Helper()
 	dispatched, found, err := store.DispatchAlertDelivery(t.Context(), control.AlertDispatch{Token: "storetest", Lease: time.Minute, MaxAttempts: 5})
 	if err != nil || !found || dispatched.ID != deliveryID {
@@ -853,7 +808,7 @@ func markDelivered(t *testing.T, store control.Store, deliveryID string) {
 
 // dispatchAs dispatches every due delivery under token, oldest first, and
 // sends none: each stays in flight under the token until its lease runs out.
-func dispatchAs(t *testing.T, store control.Store, token string, lease time.Duration) []control.AlertDelivery {
+func dispatchAs(t *testing.T, store *Store, token string, lease time.Duration) []control.AlertDelivery {
 	t.Helper()
 	var dispatched []control.AlertDelivery
 	for {
@@ -870,7 +825,7 @@ func dispatchAs(t *testing.T, store control.Store, token string, lease time.Dura
 
 // updateRule edits the rule as the caller of ctx, prepared against the revision
 // the caller reads now.
-func updateRule(ctx context.Context, store control.Store, ruleID string, patch control.AlertRulePatch) (control.AlertRule, error) {
+func updateRule(ctx context.Context, store *Store, ruleID string, patch control.AlertRulePatch) (control.AlertRule, error) {
 	if current, err := store.GetAlertRule(ctx, ruleID); err == nil {
 		patch.ExpectedRevision = current.Revision
 	}
@@ -888,11 +843,10 @@ func ruleIDs(rules []control.AlertRule) []string {
 // alertRulesOfDeletedApplicationsAreAbsent checks that rules and deliveries
 // owned by a deleted application drop out of every read, while the
 // installation's own rules stay.
-func alertRulesOfDeletedApplicationsAreAbsent(t *testing.T, h alertHarness) {
+func alertRulesOfDeletedApplicationsAreAbsent(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	appRule := f.rule(f.app.ID, "App rule", "true")
 	installationRule := f.rule("", "Org rule", "true")
 	f.fire("high")
@@ -902,7 +856,7 @@ func alertRulesOfDeletedApplicationsAreAbsent(t *testing.T, h alertHarness) {
 	if err := store.DeleteApplication(admin.In(ctx), f.app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
-	rules, err := store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: tenancy.All()})
+	rules, err := store.ListAlertRules(ctx, control.AlertRuleQuery{})
 	if err != nil {
 		t.Fatalf("list rules: %v", err)
 	}
@@ -935,31 +889,31 @@ func alertRulesOfDeletedApplicationsAreAbsent(t *testing.T, h alertHarness) {
 // reads its condition as legacy text through every read and every patch that
 // leaves the condition alone, so text that only looks like today's form never
 // fires; a condition patched by this version is this version's.
-func alertConditionOfAnEarlierVersionStaysLegacy(t *testing.T, h alertHarness) {
+func alertConditionOfAnEarlierVersionStaysLegacy(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	ctx := h.Admin.In(t.Context())
-	f := newAlertFixture(t, h)
+	ctx := admin.In(t.Context())
+	f := newAlertFixture(t, store, admin)
 	const looksCurrent = `v2:hook equals "sql"`
 	rule := func(name string, condition string) control.AlertRule {
 		return control.AlertRule{ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Condition: condition, Target: "https://hooks.example.test/notify"}
 	}
-	earlier := h.StoreEarlierRule(t, rule("earlier, looks current", looksCurrent))
-	h.StoreEarlierRule(t, rule("earlier, legacy", "hook == sql"))
+	earlier := storeEarlierRule(t, store, rule("earlier, looks current", looksCurrent))
+	storeEarlierRule(t, store, rule("earlier, legacy", "hook == sql"))
 	// A rule this version creates is its own, whatever the caller says.
 	current := rule("current", looksCurrent)
 	current.LegacyCondition = true
-	if _, err := h.Store.CreateAlertRule(h.Admin.In(ctx), current); err != nil {
+	if _, err := store.CreateAlertRule(admin.In(ctx), current); err != nil {
 		t.Fatal(err)
 	}
 	check := func(when string, wantFired map[string]int, wantLegacy map[string]bool) {
 		t.Helper()
 		f.fireHook("sql", "high")
-		listed, err := h.Store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: tenancy.All(), ApplicationID: f.app.ID})
+		listed, err := store.ListAlertRules(ctx, control.AlertRuleQuery{ApplicationID: f.app.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, rule := range listed {
-			got, err := h.Store.GetAlertRule(ctx, rule.ID)
+			got, err := store.GetAlertRule(ctx, rule.ID)
 			if err != nil || got.LegacyCondition != rule.LegacyCondition || rule.LegacyCondition != wantLegacy[rule.Name] {
 				t.Errorf("%s: %s is listed legacy=%v and read legacy=%v, want %v (%v)", when, rule.Name, rule.LegacyCondition, got.LegacyCondition, wantLegacy[rule.Name], err)
 			}
@@ -972,14 +926,14 @@ func alertConditionOfAnEarlierVersionStaysLegacy(t *testing.T, h alertHarness) {
 		map[string]bool{"earlier, looks current": true, "earlier, legacy": true, "current": false})
 
 	renamed := "earlier, renamed"
-	if _, err := updateRule(h.Admin.In(ctx), h.Store, earlier, control.AlertRulePatch{Name: &renamed}); err != nil {
+	if _, err := updateRule(admin.In(ctx), store, earlier, control.AlertRulePatch{Name: &renamed}); err != nil {
 		t.Fatal(err)
 	}
 	check("after a rename", map[string]int{renamed: 0, "earlier, legacy": 2, "current": 2},
 		map[string]bool{renamed: true, "earlier, legacy": true, "current": false})
 
 	condition := looksCurrent
-	if _, err := updateRule(h.Admin.In(ctx), h.Store, earlier, control.AlertRulePatch{Condition: &condition}); err != nil {
+	if _, err := updateRule(admin.In(ctx), store, earlier, control.AlertRulePatch{Condition: &condition}); err != nil {
 		t.Fatal(err)
 	}
 	check("after this version wrote the condition", map[string]int{renamed: 1, "earlier, legacy": 3, "current": 3},
@@ -989,11 +943,10 @@ func alertConditionOfAnEarlierVersionStaysLegacy(t *testing.T, h alertHarness) {
 // alertRuleDeleteKeepsHistory checks that deleting a rule hides it, stops it
 // firing, cancels what was queued and leaves past deliveries listed under the
 // rule's name.
-func alertRuleDeleteKeepsHistory(t *testing.T, h alertHarness) {
+func alertRuleDeleteKeepsHistory(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule(f.app.ID, "Doomed", "true")
 	f.fire("high")
 	f.fire("high")
@@ -1008,7 +961,7 @@ func alertRuleDeleteKeepsHistory(t *testing.T, h alertHarness) {
 	if _, err := store.GetAlertRule(ctx, rule.ID); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("expected a deleted rule to be missing, got %v", err)
 	}
-	if rules, _ := store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: tenancy.All()}); slices.Contains(ruleIDs(rules), rule.ID) {
+	if rules, _ := store.ListAlertRules(ctx, control.AlertRuleQuery{}); slices.Contains(ruleIDs(rules), rule.ID) {
 		t.Fatalf("a deleted rule is still listed")
 	}
 	if owners, _ := store.ResourceOwners(ctx, control.ResourceAlertRule, []string{rule.ID}); len(owners) != 0 {
@@ -1049,11 +1002,10 @@ func alertRuleDeleteKeepsHistory(t *testing.T, h alertHarness) {
 
 // disablingAnAlertRuleCancelsQueuedDeliveries checks that a disabled rule's
 // queued deliveries fail with a reason and the rule stays quiet afterwards.
-func disablingAnAlertRuleCancelsQueuedDeliveries(t *testing.T, h alertHarness) {
+func disablingAnAlertRuleCancelsQueuedDeliveries(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule(f.app.ID, "Pausable", "true")
 	other := f.rule(f.app.ID, "Unrelated", "true")
 	f.fire("high")
@@ -1095,10 +1047,9 @@ func disablingAnAlertRuleCancelsQueuedDeliveries(t *testing.T, h alertHarness) {
 
 // alertDeliveriesFilterAndPage checks the filters and the keyset paging of
 // the delivery list.
-func alertDeliveriesFilterAndPage(t *testing.T, h alertHarness) {
+func alertDeliveriesFilterAndPage(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store := h.Store
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	first := f.rule(f.app.ID, "First", "true")
 	second := f.rule(f.app.ID, "Second", "severity == critical")
 	for i := 0; i < 3; i++ {
@@ -1125,7 +1076,7 @@ func alertDeliveriesFilterAndPage(t *testing.T, h alertHarness) {
 	if got, of := f.deliveries(control.AlertDeliveryQuery{RuleID: sent.AlertRuleID, Status: "queued"}), f.deliveries(control.AlertDeliveryQuery{RuleID: sent.AlertRuleID}); len(got) != len(of)-1 {
 		t.Fatalf("rule and status filters: %s of %s", brief(got), brief(of))
 	}
-	if got, err := f.store.ListAlertDeliveries(t.Context(), control.AlertDeliveryQuery{Scope: tenancy.Only("app_elsewhere")}); err != nil || len(got) != 0 {
+	if got, err := f.store.ListAlertDeliveries(tenancy.WithScope(t.Context(), tenancy.Only("app_elsewhere")), control.AlertDeliveryQuery{}); err != nil || len(got) != 0 {
 		t.Fatalf("scope must hide other applications' deliveries: %s", brief(got))
 	}
 
@@ -1154,18 +1105,17 @@ func alertDeliveriesFilterAndPage(t *testing.T, h alertHarness) {
 // alertRulesOfTheInstallationAreReadOnlyToScopedCallers checks that a caller
 // limited to some applications reads installation-wide rules and those of its
 // own applications, changes only the latter, and never sees other applications'.
-func alertRulesOfTheInstallationAreReadOnlyToScopedCallers(t *testing.T, h alertHarness) {
+func alertRulesOfTheInstallationAreReadOnlyToScopedCallers(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	f := newAlertFixture(t, h)
-	other := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
+	other := newAlertFixture(t, store, admin)
 	installationRule := f.rule("", "Everyone", "true")
 	ownRule := f.rule(f.app.ID, "Own", "true")
 	foreignRule := f.rule(other.app.ID, "Foreign", "true")
 	scoped := scopedOperator(t, store, admin, "rules", f.app.ID).In(t.Context())
 
-	rules, err := store.ListAlertRules(scoped, control.AlertRuleQuery{Scope: tenancy.Only(f.app.ID)})
+	rules, err := store.ListAlertRules(scoped, control.AlertRuleQuery{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -1204,11 +1154,10 @@ func alertRulesOfTheInstallationAreReadOnlyToScopedCallers(t *testing.T, h alert
 
 // alertRulesStoreWhatTheContractAllows checks every event type and severity
 // the contract names, the patch semantics and the last-delivery summary.
-func alertRulesStoreWhatTheContractAllows(t *testing.T, h alertHarness) {
+func alertRulesStoreWhatTheContractAllows(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	for _, eventType := range []string{"attack", "hook", "performance", "crash", "error", "dependency"} {
 		for _, severity := range []string{"critical", "high", "medium", "low"} {
 			rule, err := store.CreateAlertRule(admin.In(ctx), control.AlertRule{
@@ -1255,7 +1204,7 @@ func alertRulesStoreWhatTheContractAllows(t *testing.T, h alertHarness) {
 		t.Fatalf("a rule that never fired has no last delivery: %#v %v", got, err)
 	}
 	f.fire("critical")
-	listed, err := store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: tenancy.All(), ApplicationID: f.app.ID})
+	listed, err := store.ListAlertRules(ctx, control.AlertRuleQuery{ApplicationID: f.app.ID})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -1276,11 +1225,10 @@ func alertRulesStoreWhatTheContractAllows(t *testing.T, h alertHarness) {
 // alertRuleChangedBeforeIngestQueuesNothing checks that an event ingested after
 // a rule was disabled or deleted queues nothing for it, through both ingest
 // paths, and that an event ingested before is cancelled with the rule.
-func alertRuleChangedBeforeIngestQueuesNothing(t *testing.T, h alertHarness) {
+func alertRuleChangedBeforeIngestQueuesNothing(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	disabled := f.rule(f.app.ID, "Disabled first", "true")
 	deleted := f.rule(f.app.ID, "Deleted first", "true")
 	live := f.rule(f.app.ID, "Cancelled later", "true")
@@ -1307,13 +1255,12 @@ func alertRuleChangedBeforeIngestQueuesNothing(t *testing.T, h alertHarness) {
 // alertLastDeliveryShowsOnlyWhatTheCallerMaySee checks that an installation-wide
 // rule's last delivery is the newest one the caller may see: within its scope,
 // within the application filter and within live applications.
-func alertLastDeliveryShowsOnlyWhatTheCallerMaySee(t *testing.T, h alertHarness) {
+func alertLastDeliveryShowsOnlyWhatTheCallerMaySee(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	a := newAlertFixture(t, h)
-	b := newAlertFixture(t, h)
-	c := newAlertFixture(t, h)
+	a := newAlertFixture(t, store, admin)
+	b := newAlertFixture(t, store, admin)
+	c := newAlertFixture(t, store, admin)
 	rule := a.rule("", "Everywhere", "true")
 	a.fire("high")
 	aDelivery := a.delivery(rule.ID)
@@ -1326,7 +1273,7 @@ func alertLastDeliveryShowsOnlyWhatTheCallerMaySee(t *testing.T, h alertHarness)
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
-		query := control.AlertRuleQuery{Scope: tenancy.FromContext(ctx), ApplicationID: applicationID}
+		query := control.AlertRuleQuery{ApplicationID: applicationID}
 		listed, err := store.ListAlertRules(ctx, query)
 		if err != nil {
 			t.Fatalf("list: %v", err)
@@ -1366,21 +1313,20 @@ func alertLastDeliveryShowsOnlyWhatTheCallerMaySee(t *testing.T, h alertHarness)
 // no dispatch held when their application was deleted, of an installation
 // rule and of the application's own: none is dispatched afterwards, whatever
 // time passes.
-func alertQueuedWhenItsApplicationWasDeletedIsNeverSent(t *testing.T, h alertHarness) {
+func alertQueuedWhenItsApplicationWasDeletedIsNeverSent(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	f.rule("", "Everywhere", "true")
 	f.rule(f.app.ID, "Own", "true")
 	f.fire("high")
 	if err := store.DeleteApplication(admin.In(t.Context()), f.app.ID); err != nil {
 		t.Fatal(err)
 	}
-	h.Elapse(t, time.Hour)
+	elapseLeases(t, store, time.Hour)
 	if dispatched := dispatchAs(t, store, "worker-a", time.Minute); len(dispatched) != 0 {
 		t.Fatalf("nothing of a deleted application is dispatched: %s", brief(dispatched))
 	}
-	if stored := h.StoredDeliveries(t, f.app.ID); stored != 2 {
+	if stored := storedDeliveries(t, store, f.app.ID); stored != 2 {
 		t.Fatalf("both deliveries stay stored, cancelled and hidden: %d", stored)
 	}
 }
@@ -1389,10 +1335,9 @@ func alertQueuedWhenItsApplicationWasDeletedIsNeverSent(t *testing.T, h alertHar
 // cleanup limited to one application: cleaning its deliveries leaves another
 // application's alone, and cleaning only its events takes the deliveries of
 // those events with them, as removing an event always does.
-func alertCleanupOfOneApplicationKeepsAnothersDeliveries(t *testing.T, h alertHarness) {
+func alertCleanupOfOneApplicationKeepsAnothersDeliveries(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
-	a, b := newAlertFixture(t, h), newAlertFixture(t, h)
+	a, b := newAlertFixture(t, store, admin), newAlertFixture(t, store, admin)
 	a.rule("", "Everywhere", "true")
 	a.fire("high")
 	b.fire("high")
@@ -1405,7 +1350,9 @@ func alertCleanupOfOneApplicationKeepsAnothersDeliveries(t *testing.T, h alertHa
 		}
 		return report.Counts
 	}
-	stored := func() [2]int { return [2]int{h.StoredDeliveries(t, a.app.ID), h.StoredDeliveries(t, b.app.ID)} }
+	stored := func() [2]int {
+		return [2]int{storedDeliveries(t, store, a.app.ID), storedDeliveries(t, store, b.app.ID)}
+	}
 
 	if counts := cleanup(control.MaintenanceCleanupRequest{IncludeAlertDeliveries: true}); counts.AlertDeliveries != 1 || stored() != [2]int{0, 1} {
 		t.Fatalf("cleaning application a's deliveries removes its one and keeps b's: counted %d, stored a and b %v", counts.AlertDeliveries, stored())
@@ -1422,11 +1369,10 @@ func alertCleanupOfOneApplicationKeepsAnothersDeliveries(t *testing.T, h alertHa
 // how it ended, as DispatchAlertDelivery promises. A send that was delivered stays delivered;
 // one that asks for a retry ends cancelled, since nothing of a deleted
 // application is sent again. Neither shows in a read afterwards.
-func alertSendInFlightWhenItsApplicationIsDeletedFinishes(t *testing.T, h alertHarness) {
+func alertSendInFlightWhenItsApplicationIsDeletedFinishes(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	everywhere, own := f.rule("", "Everywhere", "true"), f.rule(f.app.ID, "Own", "true")
 	f.fire("high")
 	delivered, retried := f.delivery(everywhere.ID).ID, f.delivery(own.ID).ID
@@ -1442,7 +1388,7 @@ func alertSendInFlightWhenItsApplicationIsDeletedFinishes(t *testing.T, h alertH
 	if got, err := store.CompleteAlertDelivery(ctx, "worker-a", retried, "queued", "the target did not answer", time.Second); err != nil || got.Status != "cancelled" || got.Attempts != 1 || got.NextAttemptAt != nil {
 		t.Fatalf("a send that asks for a retry ends cancelled: %#v %v", got, err)
 	}
-	h.Elapse(t, time.Hour)
+	elapseLeases(t, store, time.Hour)
 	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
 		t.Fatalf("nothing of a deleted application is sent again: %s", brief(dispatched))
 	}
@@ -1454,11 +1400,10 @@ func alertSendInFlightWhenItsApplicationIsDeletedFinishes(t *testing.T, h alertH
 // alertDeliveriesGoWithTheirPurgedEvent checks a purge from the recycle bin:
 // the purged event's deliveries go with it, as they do with an event cleanup
 // purges, and another event's stay.
-func alertDeliveriesGoWithTheirPurgedEvent(t *testing.T, h alertHarness) {
+func alertDeliveriesGoWithTheirPurgedEvent(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule(f.app.ID, "Every attack", "true")
 	f.fire("high")
 	f.fire("high")
@@ -1475,7 +1420,7 @@ func alertDeliveriesGoWithTheirPurgedEvent(t *testing.T, h alertHarness) {
 			t.Fatalf("%s the event: %v %v", step.name, ids, err)
 		}
 	}
-	if stored := h.StoredDeliveries(t, f.app.ID); stored != 1 {
+	if stored := storedDeliveries(t, store, f.app.ID); stored != 1 {
 		t.Fatalf("the purged event's delivery is gone and the other stays, got %d stored", stored)
 	}
 	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 1 || got[0].EventID != kept {
@@ -1487,11 +1432,10 @@ func alertDeliveriesGoWithTheirPurgedEvent(t *testing.T, h alertHarness) {
 // was authorized before its application was deleted and runs after: through
 // either ingest path it is refused as unauthorized and stores no delivery, and
 // the installation rule's last delivery stays the one before.
-func alertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, h alertHarness) {
+func alertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
 	ctx := admin.In(t.Context())
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule("", "Everywhere", "true")
 	f.fire("high")
 	before := f.delivery(rule.ID)
@@ -1500,7 +1444,7 @@ func alertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, h alert
 	if err := store.DeleteApplication(admin.In(ctx), f.app.ID); err != nil {
 		t.Fatal(err)
 	}
-	stored := h.StoredDeliveries(t, f.app.ID)
+	stored := storedDeliveries(t, store, f.app.ID)
 	if _, err := store.IngestEvent(authorized, f.event("sql", "high")); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a single ingest after the delete is refused, got %v", err)
 	}
@@ -1509,7 +1453,7 @@ func alertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, h alert
 	if _, err := store.IngestEventsBatch(authorized, []control.SecurityEvent{late}); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("a batch ingest after the delete is refused, got %v", err)
 	}
-	if late := h.StoredDeliveries(t, f.app.ID) - stored; late != 0 {
+	if late := storedDeliveries(t, store, f.app.ID) - stored; late != 0 {
 		t.Fatalf("the late ingests store no delivery, got %d", late)
 	}
 	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID}); len(got) != 0 {
@@ -1523,13 +1467,12 @@ func alertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, h alert
 	}
 }
 
-// TestPostgresStoreAlertRulesFireOnlyForTheirApplication checks that a rule of
+// TestAlertRulesFireOnlyForTheirApplication checks that a rule of
 // one application queues a delivery for that application's event and none for
 // the same event of another application.
-func TestPostgresStoreAlertRulesFireOnlyForTheirApplication(t *testing.T) {
+func TestAlertRulesFireOnlyForTheirApplication(t *testing.T) {
 	store, admin := openStore(t)
-	h := alertHarness{Store: store, Admin: admin}
-	a, b := newAlertFixture(t, h), newAlertFixture(t, h)
+	a, b := newAlertFixture(t, store, admin), newAlertFixture(t, store, admin)
 	rule := a.rule(a.app.ID, "Application a only", "true")
 	a.fire("high")
 	b.fire("high")

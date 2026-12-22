@@ -53,7 +53,7 @@ func oneAlertRuleSQL(scope tenancy.Scope, alertRuleID string) (string, []any) {
 
 func (s *Store) ListAlertRules(ctx context.Context, queries ...control.AlertRuleQuery) ([]control.AlertRule, error) {
 	query := first(queries)
-	sqlQuery, args := alertRuleReadSQL(query.Scope, query.ApplicationID)
+	sqlQuery, args := alertRuleReadSQL(tenancy.FromContext(ctx), query.ApplicationID)
 	if query.ApplicationID != "" {
 		args = append(args, query.ApplicationID)
 		sqlQuery += fmt.Sprintf(" AND (r.application_id IS NULL OR r.application_id = $%d)", len(args))
@@ -280,7 +280,7 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.Aler
 		LEFT JOIN applications a ON a.id = d.application_id
 		WHERE (d.application_id IS NULL OR a.deleted_at IS NULL)
 	`
-	filters, args := query.Scope.PostgreSQL("d.application_id", nil, nil)
+	filters, args := tenancy.FromContext(ctx).PostgreSQL("d.application_id", nil, nil)
 	if len(filters) > 0 {
 		sqlQuery += " AND " + filters[0]
 	}

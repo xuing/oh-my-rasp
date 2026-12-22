@@ -21,7 +21,7 @@ func countRows(t *testing.T, store *Store, query string, args ...any) int {
 	return count
 }
 
-func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
+func TestSeedsTheInstallationOnlyOnce(t *testing.T) {
 	db := migrationstest.Open(t)
 	ctx := t.Context()
 	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
@@ -54,7 +54,7 @@ func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
 	}
 }
 
-func TestPostgresNeedsTheBootstrapPasswordOnlyToInitialize(t *testing.T) {
+func TestNeedsTheBootstrapPasswordOnlyToInitialize(t *testing.T) {
 	db := migrationstest.Open(t)
 	ctx := t.Context()
 	if err := NewStore(db, time.Now).EnsureSeedData(ctx); err == nil {
@@ -68,7 +68,7 @@ func TestPostgresNeedsTheBootstrapPasswordOnlyToInitialize(t *testing.T) {
 	}
 }
 
-func TestPostgresConcurrentFirstStartsSeedOnce(t *testing.T) {
+func TestConcurrentFirstStartsSeedOnce(t *testing.T) {
 	db := migrationstest.Open(t)
 	errs := make([]error, 4)
 	var wg sync.WaitGroup
@@ -89,7 +89,7 @@ func TestPostgresConcurrentFirstStartsSeedOnce(t *testing.T) {
 	}
 }
 
-func TestPostgresUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) {
+func TestUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) {
 	db := migrationstest.Open(t)
 	ctx := t.Context()
 	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
@@ -105,7 +105,9 @@ func TestPostgresUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(all, func(m migrations.Migration) bool { return strings.HasSuffix(m.Name, "_record_installation_initialization.sql") })
+	i := slices.IndexFunc(all, func(m migrations.Migration) bool {
+		return strings.HasSuffix(m.Name, "_record_installation_initialization.sql")
+	})
 	if i < 0 {
 		t.Fatal("installation marker migration not found")
 	}

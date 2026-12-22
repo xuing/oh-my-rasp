@@ -15,6 +15,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 var analyticsNow = time.Date(2026, 3, 10, 10, 30, 0, 0, time.UTC)
@@ -321,8 +322,8 @@ func TestObservabilityAnalyticsReportsEachDataset(t *testing.T) {
 }
 
 // telemetry answers observability from the rows it holds, filtered the way the
-// analytics store filters them: by the query's scope, application and
-// environment, and by its window, unbounded on a side left zero. Computing the
+// analytics store filters them: by the caller's scope, and by the query's
+// application, environment and window, unbounded on a side left zero. Computing the
 // numbers is the analytics store's work (the clickhouse package's observability
 // tests hold it to that); these tests check what the API asks for and how it
 // answers.
@@ -339,12 +340,12 @@ type telemetryRow struct {
 	agent                        *control.AgentOverhead
 }
 
-func (tel telemetry) Observability(_ context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
+func (tel telemetry) Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
 	report := control.NewObservabilityReport()
 	report.RuleOverhead.Available, report.DetectionLatency.Available = true, true
 	report.AgentOverhead.Available, report.PolicyPerformance.Available = true, true
 	for _, row := range tel.rows {
-		if !query.Scope.Matches(row.applicationID, query.ApplicationID) ||
+		if !tenancy.FromContext(ctx).Matches(row.applicationID, query.ApplicationID) ||
 			(query.EnvironmentID != "" && query.EnvironmentID != row.environmentID) ||
 			(!query.From.IsZero() && row.at.Before(query.From)) || (!query.To.IsZero() && !row.at.Before(query.To)) {
 			continue

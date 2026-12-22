@@ -50,10 +50,10 @@ func assignmentUseCounts(scope string) string {
 func (s *Store) ListPolicies(ctx context.Context, query control.PolicyQuery) ([]control.PolicySummary, error) {
 	args := sqlArgs{query.Archived}
 	visible, assignments := "", ""
-	if !query.Scope.IsAll() {
-		scope := args.add(query.Scope.IDs())
-		visible = ` AND (p.application_id IS NULL OR p.application_id = ANY(` + scope + `::text[]))`
-		assignments = ` AND (pa.application_id IS NULL OR pa.application_id = ANY(` + scope + `::text[]))`
+	if scope := tenancy.FromContext(ctx); !scope.IsAll() {
+		ids := args.add(scope.IDs())
+		visible = ` AND (p.application_id IS NULL OR p.application_id = ANY(` + ids + `::text[]))`
+		assignments = ` AND (pa.application_id IS NULL OR pa.application_id = ANY(` + ids + `::text[]))`
 	}
 	rows, err := s.one().QueryContext(ctx, `
 		SELECT p.revision, p.id, p.name, p.description, COALESCE(p.application_id, ''), COALESCE(a.name, ''),
@@ -556,11 +556,11 @@ func (s *Store) ListPolicyAssignments(ctx context.Context, query control.Assignm
 }
 
 // currentAssignments reads the installation's current assignment and those of
-// the applications the query selects.
+// the caller's applications that the query selects.
 func (s *Store) currentAssignments(ctx context.Context, q reader, query control.AssignmentQuery) ([]control.PolicyAssignment, error) {
 	clause, args := ` AND pa.superseded_at IS NULL`, sqlArgs{}
-	if !query.Scope.IsAll() {
-		clause += ` AND (pa.scope_kind = 'installation' OR pa.application_id = ANY(` + args.add(query.Scope.IDs()) + `::text[]))`
+	if scope := tenancy.FromContext(ctx); !scope.IsAll() {
+		clause += ` AND (pa.scope_kind = 'installation' OR pa.application_id = ANY(` + args.add(scope.IDs()) + `::text[]))`
 	}
 	if query.ApplicationID != "" {
 		clause += ` AND (pa.scope_kind = 'installation' OR pa.application_id = ` + args.add(query.ApplicationID) + `)`
@@ -583,8 +583,9 @@ func (s *Store) PolicyCoverage(ctx context.Context, query control.AssignmentQuer
 			return nil, err
 		}
 		var args sqlArgs
-		statement, _ := s.agentViewsSQL(agentFilter{AgentQuery: control.AgentQuery{Scope: query.Scope, ApplicationID: query.ApplicationID}}, fleet, &args)
-		where, args := query.Scope.PostgreSQL("e.application_id", []string{"a.deleted_at IS NULL"}, args)
+		scope := tenancy.FromContext(ctx)
+		statement, _ := s.agentViewsSQL(agentFilter{AgentQuery: control.AgentQuery{ApplicationID: query.ApplicationID}, scope: scope}, fleet, &args)
+		where, args := scope.PostgreSQL("e.application_id", []string{"a.deleted_at IS NULL"}, args)
 		if query.ApplicationID != "" {
 			args = append(args, query.ApplicationID)
 			where = append(where, fmt.Sprintf("e.application_id = $%d", len(args)))

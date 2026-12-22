@@ -8,11 +8,10 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *strictServer) ListPolicies(ctx context.Context, request generated.ListPoliciesRequestObject) (generated.ListPoliciesResponseObject, error) {
-	query := control.PolicyQuery{Scope: tenancy.FromContext(ctx), Archived: request.Params.Archived != nil && *request.Params.Archived}
+	query := control.PolicyQuery{Archived: request.Params.Archived != nil && *request.Params.Archived}
 	summaries, err := s.server.store.ListPolicies(ctx, query)
 	if err != nil {
 		return nil, err
@@ -178,7 +177,7 @@ func (s *strictServer) TestPolicyRule(ctx context.Context, request generated.Tes
 }
 
 func (s *strictServer) ListPolicyAssignments(ctx context.Context, request generated.ListPolicyAssignmentsRequestObject) (generated.ListPolicyAssignmentsResponseObject, error) {
-	query := control.AssignmentQuery{Scope: tenancy.FromContext(ctx), ApplicationID: stringFromPointer(request.Params.ApplicationId)}
+	query := control.AssignmentQuery{ApplicationID: stringFromPointer(request.Params.ApplicationId)}
 	list, err := s.server.store.ListPolicyAssignments(ctx, query)
 	if err != nil {
 		return nil, err
@@ -187,7 +186,7 @@ func (s *strictServer) ListPolicyAssignments(ctx context.Context, request genera
 }
 
 func (s *strictServer) ListPolicyCoverage(ctx context.Context, request generated.ListPolicyCoverageRequestObject) (generated.ListPolicyCoverageResponseObject, error) {
-	coverage, err := s.server.store.PolicyCoverage(ctx, control.AssignmentQuery{Scope: tenancy.FromContext(ctx), ApplicationID: stringFromPointer(request.Params.ApplicationId)})
+	coverage, err := s.server.store.PolicyCoverage(ctx, control.AssignmentQuery{ApplicationID: stringFromPointer(request.Params.ApplicationId)})
 	if err != nil {
 		return nil, err
 	}
