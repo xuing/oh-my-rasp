@@ -5,16 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.sun.net.httpserver.HttpServer;
 import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
-import io.ohmyrasp.agent.semantic.SemanticBrokerClient;
 import io.ohmyrasp.agent.semantic.SemanticConfig;
 import io.ohmyrasp.agent.semantic.SemanticDecisionEngine;
 import java.io.ByteArrayOutputStream;
-import java.io.OutputStream;
 import java.io.PrintStream;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -56,101 +52,10 @@ final class SemanticHooksIntegrationTest {
   @Test
   void primarySqlHookBlocksAboveBlockThresholdLogsInMiddleBandAndAllowsBelowLogThreshold(
       @TempDir Path dir) throws Exception {
-    AtomicReference<Double> probability = new AtomicReference<>(0.92d);
-    final String token = "eval_token_xyz";
-    final AtomicReference<String> lastDecryptedRequest = new AtomicReference<>("");
-    HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-    server.createContext(
-        "/api/decision/challenge",
-        exchange -> {
-          String cn = exchange.getRequestHeaders().getFirst("X-OhMyRasp-Client-Nonce");
-          String sn = "srv_nonce_" + System.nanoTime();
-          String caps = "enc-v2,observe-v1";
-          exchange.getResponseHeaders().set("X-OhMyRasp-Server-Nonce", sn);
-          exchange.getResponseHeaders().set("X-OhMyRasp-Capabilities", caps);
-          exchange
-              .getResponseHeaders()
-              .set(
-                  "X-OhMyRasp-Server-Proof",
-                  SemanticBrokerClient.computeChallengeProof(token, cn, sn, caps));
-          exchange.getResponseHeaders().set("Content-Length", "0");
-          exchange.sendResponseHeaders(200, -1);
-          exchange.close();
-        });
-    final AtomicReference<String> lastObserveRequest = new AtomicReference<>("");
-    server.createContext(
-        "/api/decision/observe",
-        exchange -> {
-          String cn = exchange.getRequestHeaders().getFirst("X-OhMyRasp-Client-Nonce");
-          String sn = exchange.getRequestHeaders().getFirst("X-OhMyRasp-Server-Nonce");
-          byte[] cipherIn = exchange.getRequestBody().readAllBytes();
-          SemanticBrokerClient.ExchangeKeys keys =
-              SemanticBrokerClient.deriveExchangeKeys(token, cn, sn);
-          byte[] plainIn = SemanticBrokerClient.hmacCtrXor(keys.encReqKey, cipherIn);
-          String inStr = new String(plainIn, StandardCharsets.UTF_8);
-          lastObserveRequest.set(inStr);
-          String echoedObsId = "obs_test";
-          int idStart = inStr.indexOf("\"observation_id\":\"");
-          if (idStart >= 0) {
-            int valStart = idStart + "\"observation_id\":\"".length();
-            int valEnd = inStr.indexOf('"', valStart);
-            if (valEnd > valStart) {
-              echoedObsId = inStr.substring(valStart, valEnd);
-            }
-          }
-          byte[] plainOut =
-              ("{\"schema_version\":1,\"accepted\":true,\"observation_id\":\""
-                      + echoedObsId
-                      + "\",\"reason\":\"queued\"}")
-                  .getBytes(StandardCharsets.UTF_8);
-          byte[] cipherOut = SemanticBrokerClient.hmacCtrXor(keys.encResKey, plainOut);
-          exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
-          exchange.getResponseHeaders().set("X-OhMyRasp-Enc", SemanticBrokerClient.PROTOCOL_ENC_V2);
-          exchange
-              .getResponseHeaders()
-              .set(
-                  "X-OhMyRasp-Response-Proof",
-                  SemanticBrokerClient.computeResponseProof(
-                      keys.macKey, 202, "/api/decision/observe", cn, sn, cipherOut));
-          exchange.sendResponseHeaders(202, cipherOut.length);
-          try (OutputStream os = exchange.getResponseBody()) {
-            os.write(cipherOut);
-          }
-        });
-    server.createContext(
-        "/api/decision/evaluate",
-        exchange -> {
-          String cn = exchange.getRequestHeaders().getFirst("X-OhMyRasp-Client-Nonce");
-          String sn = exchange.getRequestHeaders().getFirst("X-OhMyRasp-Server-Nonce");
-          byte[] cipherIn = exchange.getRequestBody().readAllBytes();
-          SemanticBrokerClient.ExchangeKeys keys =
-              SemanticBrokerClient.deriveExchangeKeys(token, cn, sn);
-          byte[] plainIn = SemanticBrokerClient.hmacCtrXor(keys.encReqKey, cipherIn);
-          lastDecryptedRequest.set(new String(plainIn, StandardCharsets.UTF_8));
-          double p = probability.get();
-          String decision = p >= 0.85d ? "block" : (p >= 0.50d ? "log" : "allow");
-          String body =
-              "{\"schema_version\":1,\"probability\":"
-                  + p
-                  + ",\"decision\":\""
-                  + decision
-                  + "\",\"provider\":\"jev\",\"model\":\"jev-latest\",\"cached\":false,\"degraded\":false}";
-          byte[] plainOut = body.getBytes(StandardCharsets.UTF_8);
-          byte[] cipherOut = SemanticBrokerClient.hmacCtrXor(keys.encResKey, plainOut);
-          exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
-          exchange.getResponseHeaders().set("X-OhMyRasp-Enc", SemanticBrokerClient.PROTOCOL_ENC_V2);
-          exchange
-              .getResponseHeaders()
-              .set(
-                  "X-OhMyRasp-Response-Proof",
-                  SemanticBrokerClient.computeResponseProof(
-                      keys.macKey, 200, "/api/decision/evaluate", cn, sn, cipherOut));
-          exchange.sendResponseHeaders(200, cipherOut.length);
-          try (OutputStream os = exchange.getResponseBody()) {
-            os.write(cipherOut);
-          }
-        });
-    server.start();
+    FakeDecisionBroker broker = new FakeDecisionBroker();
+    AtomicReference<Double> probability = broker.probability;
+    AtomicReference<String> lastDecryptedRequest = broker.evaluated;
+    AtomicReference<String> lastObserveRequest = broker.observed;
     try {
       Path log = dir.resolve("events.jsonl");
       PrintStream sink = new PrintStream(new ByteArrayOutputStream());
@@ -158,14 +63,13 @@ final class SemanticHooksIntegrationTest {
           JsonEventLogger.newForTesting(null, log.toString(), 0, true, sink, sink));
       System.setProperty("ohmyrasp.block", "true");
 
-      String endpoint =
-          "http://127.0.0.1:" + server.getAddress().getPort() + "/api/decision/evaluate";
+      String endpoint = broker.endpoint();
       AgentRuntime.get()
           .installDecisionModel(
               new SemanticConfig(
                   true,
                   endpoint,
-                  "eval_token_xyz",
+                  FakeDecisionBroker.TOKEN,
                   0.85d,
                   0.50d,
                   1500,
@@ -209,7 +113,7 @@ final class SemanticHooksIntegrationTest {
               new SemanticConfig(
                   true,
                   endpoint,
-                  "eval_token_xyz",
+                  FakeDecisionBroker.TOKEN,
                   0.85d,
                   0.50d,
                   1500,
@@ -264,7 +168,7 @@ final class SemanticHooksIntegrationTest {
               new SemanticConfig(
                   true,
                   endpoint,
-                  token,
+                  FakeDecisionBroker.TOKEN,
                   0.85d,
                   0.50d,
                   1500,
@@ -365,7 +269,7 @@ final class SemanticHooksIntegrationTest {
           "policy log-only rule must route to async /observe even in BLOCK mode");
       AgentRuntime.get().installPolicy(io.ohmyrasp.agent.policy.AgentPolicy.empty(), "");
     } finally {
-      server.stop(0);
+      broker.close();
     }
   }
 
