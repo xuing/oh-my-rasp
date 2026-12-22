@@ -10,23 +10,6 @@ import (
 	"unicode/utf8"
 )
 
-// copied returns the delivery with copies of the times it points to, so a
-// caller holding a delivery and the store never share one.
-func (d AlertDelivery) copied() AlertDelivery {
-	for _, at := range []**time.Time{&d.DeliveredAt, &d.LeaseUntil, &d.NextAttemptAt, &d.DispatchingAt} {
-		if *at != nil {
-			copied := **at
-			*at = &copied
-		}
-	}
-	return d
-}
-
-// after reports whether t is set and later than now.
-func after(t *time.Time, now time.Time) bool {
-	return t != nil && t.After(now)
-}
-
 var (
 	alertEventTypes = []string{"attack", "hook", "performance", "crash", "error", "dependency"}
 	alertSeverities = []string{"critical", "high", "medium", "low"}

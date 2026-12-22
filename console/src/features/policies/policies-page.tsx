@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getRouteApi, Link } from "@tanstack/react-router";
+import { getRouteApi } from "@tanstack/react-router";
 import { Archive, History, Plus, Search, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { listPoliciesOptions, listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
@@ -19,8 +19,7 @@ import { AssignmentHistory } from "./assignment-history";
 import { CreatePolicyDialog } from "./create-policy-dialog";
 import { OwnerLabel, rolloutText } from "./presentation";
 import { FilterBar } from "@/ui/filter-bar";
-import { cn } from "@/lib/cn";
-import { linkClass } from "@/ui/text";
+import { PolicyLink } from "./running-policy";
 
 const route = getRouteApi("/_app/policies/");
 
@@ -175,16 +174,14 @@ function InstallationDefault() {
         <ErrorState error={assignments.error} onRetry={() => void assignments.refetch()} className="py-2" />
       ) : target && current ? (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <Link to="/policies/$policyId" params={{ policyId: target.policy_id }} search={{ version: target.version }} className={cn("font-medium", linkClass)}>
-            {target.policy_name} <span className="font-normal text-fg-muted">v{target.version}</span>
-          </Link>
+          <PolicyLink policy={target} />
           <span className="text-fg-muted">{rolloutText(t, current)}</span>
         </p>
       ) : (
         <p className="text-sm text-fg-muted">{t.policies.installationNone}</p>
       )}
       {showHistory ? <AssignmentHistory scope={installation} label={t.policies.scopeInstallation} /> : null}
-      <AssignDialog scope={installation} current={current} open={assigning} onOpenChange={setAssigning} />
+      <AssignDialog scopes={[installation]} start={target} canaryPercent={current?.canary_percent} open={assigning} onOpenChange={setAssigning} />
     </Panel>
   );
 }

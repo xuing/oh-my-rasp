@@ -189,34 +189,6 @@ func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
 	}
 }
 
-// Revoking sessions evicts them from the session cache.
-func TestPostgresUserChangesEvictCachedSessions(t *testing.T) {
-	store, admin := openScratchStore(t)
-	cache := newMemorySessionCache()
-	store.WithSessionCache(cache)
-	t.Cleanup(func() { store.sessionCache = nil })
-	ctx := context.Background()
-	person := newUser(t, store, admin, []control.Role{control.RoleViewer}, allApplications)
-	actor := storetest.SignIn(t, store, person.Email, initialPassword)
-	hash := hashSecret(actor.SessionToken)
-	if _, found, _ := cache.GetSessionUser(ctx, hash); !found {
-		t.Fatal("expected the sign-in to cache the session")
-	}
-	name := "Renamed"
-	if _, err := storetest.EditUser(admin.In(ctx), store, person.ID, control.UserPatch{Name: &name}); err != nil {
-		t.Fatal(err)
-	}
-	if _, found, _ := cache.GetSessionUser(ctx, hash); !found {
-		t.Fatal("a rename must keep the cached session")
-	}
-	if err := resetPassword(admin.In(ctx), store, person.ID, "another-password"); err != nil {
-		t.Fatal(err)
-	}
-	if _, found, _ := cache.GetSessionUser(ctx, hash); found {
-		t.Fatal("a reset must evict the cached session")
-	}
-}
-
 // Deleting a user cascades to their sessions; each foreign key to users needs
 // a usable index on its column to do that without scanning the table. The
 // index must be valid and ready (a failed build leaves one that is neither),

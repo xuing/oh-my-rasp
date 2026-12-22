@@ -1,9 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Check, KeyRound, Languages, LogOut } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, KeyRound, Languages, LogOut, ShieldCheck } from "lucide-react";
 import { Modal as D } from "@/ui/modal";
 import { useState } from "react";
+import { listPoliciesOptions } from "@/api/gen/@tanstack/react-query.gen";
 import { useApplications, useMe } from "@/api/me";
 import { localeNames, locales, useI18n } from "@/i18n";
+import { startsWords } from "@/lib/search";
 import { useTheme } from "@/lib/theme";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/ui/command";
 import { AppMonogram, useSwitchApp } from "./app-switcher";
@@ -29,6 +32,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
     onOpenChange(false);
     action();
   };
+  const policies = useQuery({ ...listPoliciesOptions(), enabled: open && may("listPolicies") }).data?.items ?? [];
   const shared = visiblePages([...installationPages, ...adminPages], may);
 
   return (
@@ -39,7 +43,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
           <D.Content className="fixed top-[12vh] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border bg-surface shadow-pop data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98">
             <D.Title className="sr-only">{t.shell.commandMenu}</D.Title>
             <D.Description className="sr-only">{t.shell.searchPlaceholder}</D.Description>
-            <Command loop>
+            <Command loop filter={(value, typed) => (startsWords(value, typed) ? 1 : 0)}>
               <CommandInput placeholder={t.shell.searchPlaceholder} aria-label={t.shell.search} />
               <CommandList className="max-h-[60vh]">
                 <CommandEmpty>{t.shell.noResults}</CommandEmpty>
@@ -75,6 +79,21 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                         <AppMonogram name={candidate.name} className="size-5" />
                         <span className="flex-1 truncate">{candidate.name}</span>
                         {candidate.id === app?.id ? <Check className="text-accent-text!" /> : null}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                ) : null}
+                {policies.length > 0 ? (
+                  <CommandGroup heading={t.shell.groupPolicies}>
+                    {policies.map((policy) => (
+                      <CommandItem
+                        key={policy.id}
+                        value={`${policy.name} ${policy.id}`}
+                        onSelect={run(() => void navigate({ to: "/policies/$policyId", params: { policyId: policy.id } }))}
+                      >
+                        <ShieldCheck />
+                        <span className="flex-1 truncate">{policy.name}</span>
+                        {policy.application_name ? <span className="truncate text-xs text-fg-subtle">{policy.application_name}</span> : null}
                       </CommandItem>
                     ))}
                   </CommandGroup>

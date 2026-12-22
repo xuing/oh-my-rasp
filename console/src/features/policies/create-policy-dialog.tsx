@@ -59,18 +59,18 @@ function CreatePolicyForm({ close }: { close: () => void }) {
           name: nameSchema(t),
           description: textSchema(t, 500),
           owner: z.string(),
-          start: z.enum(["defaults", "copy"]),
+          start: z.enum(["block", "log", "copy"]),
           copyFrom: z.string(),
         })
-        .refine((values) => values.start === "defaults" || values.copyFrom !== "", { path: ["copyFrom"], message: t.errors.field.required })
-        .refine((values) => values.start === "defaults" || values.copyFrom === "" || sources.split(" ").includes(values.copyFrom), {
+        .refine((values) => values.start !== "copy" || values.copyFrom !== "", { path: ["copyFrom"], message: t.errors.field.required })
+        .refine((values) => values.start !== "copy" || values.copyFrom === "" || sources.split(" ").includes(values.copyFrom), {
           path: ["copyFrom"],
           message: t.policies.copyGone,
         }),
     [t, sources],
   );
   type Values = z.input<typeof schema>;
-  const defaults: Values = { name: "", description: "", owner: everyApplication, start: "defaults", copyFrom: "" };
+  const defaults: Values = { name: "", description: "", owner: everyApplication, start: "block", copyFrom: "" };
   const { form, changed, submit, saved } = useEditForm(defaults, zodResolver(schema), 0);
   // Leaving the page mid-copy (the operator confirmed it) abandons the copy: a read still waiting is cancelled,
   // nothing is created once they have gone, and a create already sent does not pull them back to its policy.
@@ -100,6 +100,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
             name: values.name,
             description: values.description || undefined,
             application_id: values.owner === everyApplication ? undefined : values.owner,
+            action: values.start === "copy" ? undefined : values.start,
             rules: version?.rules.map((rule) => {
               const { id: _id, ...copy } = normalizeRule(rule);
               return copy;
@@ -168,7 +169,7 @@ function CreatePolicyForm({ close }: { close: () => void }) {
               />
             )}
           </Field>
-          <Field label={t.policies.startFrom}>
+          <Field label={t.policies.startFrom} hint={start === "copy" ? undefined : t.policies.startHint[start]}>
             {() => (
               <Controller
                 control={form.control}
@@ -179,7 +180,8 @@ function CreatePolicyForm({ close }: { close: () => void }) {
                     value={field.value}
                     onValueChange={field.onChange}
                     options={[
-                      { value: "defaults", label: t.policies.startDefaults },
+                      { value: "block", label: t.policies.startBlock },
+                      { value: "log", label: t.policies.startLog },
                       { value: "copy", label: t.policies.startCopy, disabled: copyable.length === 0 },
                     ]}
                   />

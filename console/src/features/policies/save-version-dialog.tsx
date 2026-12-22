@@ -10,6 +10,7 @@ import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Notice } from "@/ui/states";
 import { describeChanges } from "./presentation";
+import { RuleChanges } from "./rule-changes";
 import type { RuleDiff } from "./rules";
 import { FormFooter } from "@/ui/form-footer";
 
@@ -72,6 +73,7 @@ function SaveVersion({ policy, basedOnLatest, rules, diff, eligible, onSaved, cl
             <Input {...control} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t.policies.notePlaceholder} autoComplete="off" />
           )}
         </Field>
+        <RuleChanges diff={diff} />
         <p className="text-sm text-fg-muted">{t.policies.saveBody}</p>
         {!eligible && !save.isPending ? <Notice tone="warn">{t.policies.saveHeld}</Notice> : null}
         {save.isError && !isStale(save.error) ? (

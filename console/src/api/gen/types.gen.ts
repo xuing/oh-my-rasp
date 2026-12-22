@@ -52,7 +52,7 @@ export type BasedOnLatest = number;
  */
 export type Error = {
     /**
-     * Machine-readable code: invalid_request, invalid_json, invalid_credentials, unauthorized, forbidden, not_found, agent_not_found, conflict, rate_limited, login_locked, batch_too_large, internal_error, unavailable, rate_limiter_unavailable, not_implemented (the operation is declared but this server does not serve it yet), method_not_allowed (a path no operation serves with that method), unsupported_media_type.
+     * Machine-readable code: invalid_request, invalid_json, invalid_credentials, unauthorized, forbidden, not_found, agent_not_found, conflict, rate_limited, login_locked, batch_too_large, internal_error, unavailable, rate_limiter_unavailable, method_not_allowed (a path no operation serves with that method), unsupported_media_type.
      */
     error: string;
     /**
@@ -195,6 +195,10 @@ export type Agent = {
     registered_at: string;
     ignored_at?: string;
     effective_policy?: EffectivePolicy;
+    /**
+     * What the daemon last reported as installed. Absent when it has reported none. `policy_name` is empty when the id it reported names no policy this application can run.
+     */
+    installed_policy?: PolicyRef;
     runtime_state?: AgentRuntimeState;
     /**
      * Status string from the daemon's last heartbeat, as sent; `online` when it sent an empty one
@@ -208,14 +212,20 @@ export type Agent = {
 export type AgentRuntimeState = {
     mode?: string;
     outside_request?: string;
-    installed_policy_id?: string;
-    installed_policy_version?: number;
     control_write_refused?: boolean;
     hook_misses_count?: number;
     hook_misses_suppressed?: number;
     agent_line?: string;
     java_version?: string;
     daemon_version?: string;
+};
+
+/**
+ * What a daemon sends of its state with a heartbeat.
+ */
+export type AgentRuntimeReport = AgentRuntimeState & {
+    installed_policy_id?: string;
+    installed_policy_version?: number;
 };
 
 export type AgentRegistration = {
@@ -230,7 +240,7 @@ export type AgentHeartbeat = {
      * online, offline, degraded or disabled, in any ASCII letter case and with surrounding ASCII whitespace, kept as sent. An empty string reports online and is recorded as `online`.
      */
     status: string;
-    runtime_state?: AgentRuntimeState;
+    runtime_state?: AgentRuntimeReport;
 };
 
 export type PolicyAlgorithmCatalog = {
@@ -239,7 +249,19 @@ export type PolicyAlgorithmCatalog = {
 
 export type PolicyAlgorithm = {
     hook: string;
-    algorithms: Array<string>;
+    algorithms: Array<Algorithm>;
+};
+
+export type Algorithm = {
+    id: string;
+    /**
+     * What it catches, in a few words
+     */
+    title: string;
+    /**
+     * What it looks at and when it reports
+     */
+    description: string;
 };
 
 export type PolicyVersion = PolicyVersionSummary & {
@@ -265,6 +287,9 @@ export type Rule = {
     algorithm: string;
     action: string;
     severity: string;
+    /**
+     * Empty when the rule's hook and algorithm say all it matches
+     */
     expression: string;
     tags: Array<string>;
     description: string;
@@ -287,7 +312,10 @@ export type RuleInput = {
     algorithm?: string;
     action?: 'log' | 'block' | 'ignore';
     severity?: string;
-    expression: string;
+    /**
+     * Conditions that narrow the rule, joined by &&. A built-in rule that names an algorithm needs none: it then matches every detection of that algorithm. One that names another algorithm or hook than the rule's own could never match and is refused.
+     */
+    expression?: string;
     tags?: Array<string>;
     description?: string;
 };
@@ -314,6 +342,26 @@ export type RuleTestResult = {
     action: string;
     algorithm: string;
     confidence: number;
+    /**
+     * Everything the rule asks of the event, in order: its hook, its algorithm, each condition of its expression, each condition of `when`. The rule matches when every check does. What the rule leaves open has no check.
+     */
+    checks: Array<RuleCheck>;
+};
+
+export type RuleCheck = {
+    /**
+     * The member of the rule it checks: /hook, /algorithm, /expression (once for each of its conditions) or /when/0
+     */
+    path: string;
+    /**
+     * The hook, the algorithm, or the condition as `field operator "value"`
+     */
+    expected: string;
+    /**
+     * What the event holds there, cut to 500 characters. Absent when it holds nothing there, and for a condition on `any`, which reads the whole event.
+     */
+    actual?: string;
+    matched: boolean;
 };
 
 export type SecurityEvent = {
@@ -834,7 +882,7 @@ export type AgentEnrollment = {
     policy_id?: string;
     policy_version?: number;
     ignored_at?: string;
-    runtime_state?: AgentRuntimeState;
+    runtime_state?: AgentRuntimeReport;
 };
 
 export type AgentPolicyDocument = {
@@ -1123,21 +1171,38 @@ export type ScopeSettings = {
     environment_id?: string;
     hardening: {
         effective: Hardening;
+        /**
+         * The value each field takes when this scope does not set it
+         */
+        inherited: Hardening;
         own: HardeningFields;
         sources: HardeningSources;
     };
     allowlist: {
         effective: Allowlist;
+        /**
+         * The value each field takes when this scope does not set it
+         */
+        inherited: Allowlist;
         own: AllowlistOwn;
         sources: AllowlistSources;
     };
     decision_model: DecisionModelSetting;
+    /**
+     * The application's environments that set something themselves, by name. Only on an application's settings.
+     */
+    environments_with_own?: Array<EnvironmentOwnSettings>;
     updated_at?: string;
     updated_by?: Actor;
     /**
      * Changes whenever any setting that feeds this scope changes
      */
     revision: string;
+};
+
+export type EnvironmentOwnSettings = {
+    environment_id: string;
+    fields: Array<SettingField>;
 };
 
 export type SettingField = 'hardening.mode' | 'hardening.block_reflection_abuse' | 'hardening.block_process_execution' | 'hardening.outside_request' | 'allowlist.enabled' | 'allowlist.entries' | 'decision_model';
@@ -1164,9 +1229,9 @@ export type AgentStatus = 'online' | 'offline';
 export type AgentVersionStatus = 'current' | 'outdated' | 'unknown';
 
 /**
- * in_sync / drift: the daemon's reported installed policy matches / differs from the effective one. refused: the daemon could not write the policy file. unknown: no report yet. unassigned: no effective policy.
+ * in_sync / drift: the installed policy the daemon reports matches / differs from the effective one. not_reported: the daemon has reported no installed policy. refused: the daemon could not write the policy file. unassigned: no effective policy.
  */
-export type AgentPolicyStatus = 'in_sync' | 'drift' | 'refused' | 'unknown' | 'unassigned';
+export type AgentPolicyStatus = 'in_sync' | 'drift' | 'not_reported' | 'refused' | 'unassigned';
 
 export type EffectivePolicy = {
     policy_id: string;
@@ -1230,6 +1295,39 @@ export type PolicyAssignment = {
     created_by?: Actor;
     created_at: string;
     superseded_at?: string;
+};
+
+export type PolicyCoverageList = {
+    items: Array<PolicyCoverage>;
+};
+
+export type PolicyCoverage = {
+    application_id: string;
+    environment_id: string;
+    /**
+     * The assignment in force: the environment's own, else its application's, else the installation's (`scope.kind` says which). Absent when none covers the environment.
+     */
+    assignment?: PolicyAssignment;
+    /**
+     * Agents of the environment that are not ignored
+     */
+    agents: number;
+    /**
+     * Those agents by the version each is due to run, the largest group first. Empty when the environment has no agents.
+     */
+    running: Array<PolicyShare>;
+    /**
+     * Of `agents`, those whose daemon reports monitor mode: they block nothing, whatever the policy says.
+     */
+    reporting_only: number;
+};
+
+export type PolicyShare = {
+    /**
+     * Absent for agents that run no policy
+     */
+    policy?: PolicyRef;
+    agents: number;
 };
 
 export type PolicyAssignmentList = {
@@ -1311,6 +1409,10 @@ export type PolicyCreate = {
      */
     application_id?: string;
     /**
+     * What the default rules do when they match; block when absent. Not allowed with `rules`, which carry their own.
+     */
+    action?: DefaultRulesAction;
+    /**
      * Refused with too_long when the rules are too large for a daemon to install: see createPolicyVersion for both limits.
      */
     rules?: Array<RuleInput>;
@@ -1335,7 +1437,13 @@ export type PolicyVersionCreate = {
 
 export type PolicyRestore = {
     based_on_latest: BasedOnLatest;
+    /**
+     * What the default rules do when they match; block when absent
+     */
+    action?: DefaultRulesAction;
 };
+
+export type DefaultRulesAction = 'block' | 'log';
 
 export type EventType = 'attack' | 'hook' | 'performance' | 'crash' | 'error';
 
@@ -1602,21 +1710,29 @@ export type PolicyAssignmentPreview = {
      */
     affected_agents: number;
     /**
-     * Of those, agents that would run the target
+     * Those agents by what each runs now and what it would run, one item per distinct pair. An item whose `from` equals its `to` counts agents the change leaves as they are.
      */
-    target_agents: number;
+    changes: Array<PolicyChange>;
     /**
-     * Of those, agents outside the canary that would run the baseline
+     * The smallest `canary_percent` that reaches at least one of those agents. Absent when there are none.
      */
-    baseline_agents: number;
-    /**
-     * Agents left with no policy (unassign with nothing to inherit)
-     */
-    unprotected_agents?: number;
+    smallest_canary_percent?: number;
     /**
      * Enclosed scopes with their own assignment, which this change does not reach
      */
     overridden_scopes: Array<PolicyScopeView>;
+};
+
+export type PolicyChange = {
+    /**
+     * Absent for agents that run no policy now
+     */
+    from?: PolicyRef;
+    /**
+     * Absent for agents the change leaves without a policy
+     */
+    to?: PolicyRef;
+    agents: number;
 };
 
 export type AllowlistOwn = {
@@ -5306,6 +5422,57 @@ export type CreatePolicyAssignmentResponses = {
 };
 
 export type CreatePolicyAssignmentResponse = CreatePolicyAssignmentResponses[keyof CreatePolicyAssignmentResponses];
+
+export type ListPolicyCoverageData = {
+    body?: never;
+    path?: never;
+    query?: {
+        application_id?: ResourceId;
+    };
+    url: '/api/v1/policy-coverage';
+};
+
+export type ListPolicyCoverageErrors = {
+    /**
+     * The request body or a parameter is invalid (`invalid_request`, `invalid_json`, `batch_too_large`).
+     */
+    400: Error;
+    /**
+     * Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
+     */
+    401: Error;
+    /**
+     * The caller may not perform this operation on this resource (`forbidden`).
+     */
+    403: Error;
+    /**
+     * A referenced resource does not exist (`not_found`, `agent_not_found`).
+     */
+    404: Error;
+    /**
+     * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
+     */
+    429: Error;
+    /**
+     * The server failed to process the request (`internal_error`).
+     */
+    500: Error;
+    /**
+     * A dependency the operation needs is unavailable (`unavailable`, `rate_limiter_unavailable`).
+     */
+    503: Error;
+};
+
+export type ListPolicyCoverageError = ListPolicyCoverageErrors[keyof ListPolicyCoverageErrors];
+
+export type ListPolicyCoverageResponses = {
+    /**
+     * One item per environment, by application name and then environment name
+     */
+    200: PolicyCoverageList;
+};
+
+export type ListPolicyCoverageResponse = ListPolicyCoverageResponses[keyof ListPolicyCoverageResponses];
 
 export type ListPolicyAssignmentHistoryData = {
     body?: never;

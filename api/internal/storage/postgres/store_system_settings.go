@@ -48,7 +48,7 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, change control.SystemS
 		if err != nil {
 			return control.SystemSettings{}, err
 		}
-		if err := revise("system_settings", current, current.Revision, change.ExpectedRevision); err != nil {
+		if err := revise("system settings", current, current.Revision, change.ExpectedRevision); err != nil {
 			return control.SystemSettings{}, err
 		}
 		next, details := current.Apply(change)

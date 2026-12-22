@@ -480,14 +480,6 @@ func TestParameterBindingErrorsNameTheParameter(t *testing.T) {
 	}
 }
 
-func TestDeclaredOperationsWithoutAHandlerAnswerNotImplemented(t *testing.T) {
-	client := newTestClient(t)
-	rec := client.raw(t, http.MethodPost, "/api/v1/maintenance/cleanup", client.login(t), nil, map[string]any{
-		"before": "2026-01-01T00:00:00Z", "scope": "installation", "classes": []string{"events"}, "dry_run": true,
-	})
-	assertErrorBody(t, rec, http.StatusNotImplemented, map[string]any{"error": "not_implemented", "message": "This operation is not available on this server yet."})
-}
-
 // scopeFixture holds a second application with one resource of every kind,
 // and an app-scoped security engineer who may change everything in
 // app_default and nothing in the second application.

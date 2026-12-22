@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Rule } from "@/api/gen/types.gen";
-import { diffRules, fromDraft, hasChanges, normalizeRule, parseRules, splitPredicateField, splitProblems, toDraft } from "./rules.ts";
+import { changedMembers, diffRules, fromDraft, hasChanges, normalizeRule, parseRules, splitPredicateField, splitProblems, toDraft } from "./rules.ts";
 
 const rule = (overrides: Partial<Rule> = {}): Rule => ({
   id: "rul_1",
@@ -19,7 +19,7 @@ const rule = (overrides: Partial<Rule> = {}): Rule => ({
 test("a rule read from the server round-trips through the editor unchanged", () => {
   const base = [rule(), rule({ id: "rul_2", name: "Command", hook: "command", algorithm: "", severity: "" })];
   const diff = diffRules(base, fromDraft(toDraft(base)));
-  assert.deepEqual(diff, { added: 0, removed: 0, changed: 0, reordered: false });
+  assert.deepEqual(diff, { changes: [], reordered: false });
   assert.equal(hasChanges(diff), false);
 });
 
@@ -39,18 +39,30 @@ test("predicates survive normalization with their members intact", () => {
   assert.deepEqual(normalizeRule(rule({ type: "declarative", when })).when, when);
   const base = [rule({ type: "declarative", when })];
   const changed = [{ ...normalizeRule(base[0]!), when: [{ ...when[0]!, value: "nikto" }] }];
-  assert.equal(diffRules(base, changed).changed, 1);
+  const [change] = diffRules(base, changed).changes;
+  assert.ok(change?.kind === "changed");
+  assert.deepEqual(changedMembers(change.from, change.to), ["when"]);
 });
 
-test("added, removed, changed and reordered rules are counted against the base version", () => {
+test("added, removed, changed and reordered rules are listed against the base version", () => {
   const base = [rule({ id: "a" }), rule({ id: "b" }), rule({ id: "c" })];
   const draft = [normalizeRule(rule({ id: "c" })), normalizeRule(rule({ id: "a", action: "log" })), normalizeRule(rule({ id: undefined, name: "New" }))];
-  assert.deepEqual(diffRules(base, draft), { added: 1, removed: 1, changed: 1, reordered: true });
+  const { changes, reordered } = diffRules(base, draft);
+  assert.deepEqual(
+    changes.map((change) => [change.kind, change.kind === "changed" ? changedMembers(change.from, change.to) : change.rule.name]),
+    [
+      ["changed", ["action"]],
+      ["added", "New"],
+      ["removed", "SQL injection"],
+    ],
+  );
+  assert.equal(reordered, true);
 });
 
 test("a duplicated rule that kept its id counts as added", () => {
   const base = [rule({ id: "a" })];
-  assert.deepEqual(diffRules(base, [normalizeRule(base[0]!), normalizeRule(base[0]!)]), { added: 1, removed: 0, changed: 0, reordered: false });
+  const { changes, reordered } = diffRules(base, [normalizeRule(base[0]!), normalizeRule(base[0]!)]);
+  assert.deepEqual([changes.map((change) => change.kind), reordered], [["added"], false]);
 });
 
 test("server problems split into the rule they point into and the rules as a whole", () => {

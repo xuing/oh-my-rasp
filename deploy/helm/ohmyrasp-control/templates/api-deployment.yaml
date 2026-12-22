@@ -189,8 +189,6 @@ spec:
               value: {{ .Values.api.env.alertDeliveryInterval | quote }}
             - name: OHMYRASP_ALERT_DELIVERY_TIMEOUT
               value: {{ .Values.api.env.alertDeliveryTimeout | quote }}
-            - name: OHMYRASP_ALERT_DELIVERY_BATCH_SIZE
-              value: {{ .Values.api.env.alertDeliveryBatchSize | quote }}
             - name: OHMYRASP_EVENT_PROJECTION_ENABLED
               value: {{ .Values.api.env.eventProjectionEnabled | quote }}
             - name: OHMYRASP_EVENT_PROJECTION_INTERVAL

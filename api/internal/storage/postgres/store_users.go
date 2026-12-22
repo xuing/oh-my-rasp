@@ -105,7 +105,6 @@ func (s *Store) UpdateUser(ctx context.Context, userID string, patch control.Use
 	if err != nil {
 		return control.User{}, err
 	}
-	var revoked []string
 	user, err := within(ctx, s, console, func(ctx context.Context, tx *sql.Tx) (control.User, error) {
 		current, err := userByID(ctx, tx, userID)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -153,7 +152,7 @@ func (s *Store) UpdateUser(ctx context.Context, userID string, patch control.Use
 			}
 		}
 		if updated.DisabledAt != nil && current.DisabledAt == nil || !control.RolesEqual(current.Roles, updated.Roles) {
-			if revoked, err = s.revokeSessions(ctx, tx, userID, ""); err != nil {
+			if err := s.revokeSessions(ctx, tx, userID, ""); err != nil {
 				return control.User{}, err
 			}
 		}
@@ -165,12 +164,10 @@ func (s *Store) UpdateUser(ctx context.Context, userID string, patch control.Use
 	if err != nil {
 		return control.User{}, err
 	}
-	s.dropCachedSessions(ctx, revoked)
 	return publicUser(user), nil
 }
 
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
-	var revoked []string
 	err := s.transact(ctx, console, func(ctx context.Context, tx *sql.Tx) error {
 		if userID == control.Caller(ctx).ID {
 			return control.ErrDeleteSelf
@@ -187,7 +184,7 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 				return err
 			}
 		}
-		if revoked, err = s.revokeSessions(ctx, tx, userID, ""); err != nil {
+		if err := s.revokeSessions(ctx, tx, userID, ""); err != nil {
 			return err
 		}
 		// The audit row outlives the user, so it carries who they were.
@@ -200,7 +197,6 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 	if err != nil {
 		return err
 	}
-	s.dropCachedSessions(ctx, revoked)
 	return nil
 }
 
@@ -214,7 +210,6 @@ func (s *Store) ResetUserPassword(ctx context.Context, userID string, password s
 	if err != nil {
 		return control.User{}, err
 	}
-	var revoked []string
 	user, err := within(ctx, s, console, func(ctx context.Context, tx *sql.Tx) (control.User, error) {
 		if userID == control.Caller(ctx).ID {
 			return control.User{}, control.ErrResetSelf
@@ -234,7 +229,7 @@ func (s *Store) ResetUserPassword(ctx context.Context, userID string, password s
 		`, userID, string(passwordHash), s.now().UTC()); err != nil {
 			return control.User{}, err
 		}
-		if revoked, err = s.revokeSessions(ctx, tx, userID, ""); err != nil {
+		if err := s.revokeSessions(ctx, tx, userID, ""); err != nil {
 			return control.User{}, err
 		}
 		if err := s.audit(ctx, tx, "user.password_reset", userID, map[string]any{"email": current.Email}); err != nil {
@@ -245,7 +240,6 @@ func (s *Store) ResetUserPassword(ctx context.Context, userID string, password s
 	if err != nil {
 		return control.User{}, err
 	}
-	s.dropCachedSessions(ctx, revoked)
 	return publicUser(user), nil
 }
 
@@ -268,7 +262,6 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, currentPassword string, n
 	if err != nil {
 		return err
 	}
-	var revoked []string
 	err = s.transact(ctx, console, func(ctx context.Context, tx *sql.Tx) error {
 		caller := control.Caller(ctx)
 		var email string
@@ -282,7 +275,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, currentPassword string, n
 			return err
 		}
 		authorization, _ := control.AuthorizationFrom(ctx)
-		if revoked, err = s.revokeSessions(ctx, tx, caller.ID, hashSecret(authorization.SessionToken)); err != nil {
+		if err := s.revokeSessions(ctx, tx, caller.ID, hashSecret(authorization.SessionToken)); err != nil {
 			return err
 		}
 		return s.audit(ctx, tx, "user.password_change", caller.ID, map[string]any{"email": email})
@@ -290,7 +283,6 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, currentPassword string, n
 	if err != nil {
 		return err
 	}
-	s.dropCachedSessions(ctx, revoked)
 	return nil
 }
 
@@ -341,35 +333,11 @@ func requireAnotherAdministrator(ctx context.Context, tx *sql.Tx, userID string,
 }
 
 // revokeSessions ends the user's sessions except the one whose hash is keep
-// (empty keeps none) and returns the hashes to drop from the session cache.
-func (s *Store) revokeSessions(ctx context.Context, tx *sql.Tx, userID string, keep string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `
+// (empty keeps none).
+func (s *Store) revokeSessions(ctx context.Context, tx *sql.Tx, userID string, keep string) error {
+	_, err := tx.ExecContext(ctx, `
 		UPDATE sessions SET revoked_at = $2
 		WHERE user_id = $1 AND revoked_at IS NULL AND token_hash <> $3
-		RETURNING token_hash
 	`, userID, s.now().UTC(), keep)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var hashes []string
-	for rows.Next() {
-		var hash string
-		if err := rows.Scan(&hash); err != nil {
-			return nil, err
-		}
-		hashes = append(hashes, hash)
-	}
-	return hashes, rows.Err()
-}
-
-// dropCachedSessions removes revoked sessions from the cache after commit.
-// PostgreSQL stays authoritative, so a failed delete cannot grant access.
-func (s *Store) dropCachedSessions(ctx context.Context, hashes []string) {
-	if s.sessionCache == nil {
-		return
-	}
-	for _, hash := range hashes {
-		_ = s.sessionCache.DeleteSession(ctx, hash)
-	}
+	return err
 }

@@ -24,7 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sign-in finds the account whose email, lowercased, equals the email given, lowercased. The database's collation no longer decides which account an email names. An account keeps the email as it was stored.
 - **ClickHouse holds no event content.** Events are stored only in PostgreSQL. ClickHouse holds a projection of security and performance events without their content, which the API rebuilds from PostgreSQL a month at a time. A purge is complete when PostgreSQL commits it; its counts leave analytics with the next rebuild of the month. The unused ClickHouse tables `hook_events` and `crash_events` are dropped.
 - The metric `ohmyrasp_event_outbox_undelivered` is replaced by `ohmyrasp_event_projection_unprojected_months`: months whose events changed since ClickHouse was last rebuilt from them. The `ohmyrasp_metrics_scrape_error` source `event_outbox` is now `event_projection`. Update alerts and dashboards that use the old names.
+- **An alert can be cancelled until it is dispatched, and not after.** The worker sends one delivery at a time. Disabling or deleting a rule, or deleting its application, cancels every delivery not yet dispatched; one already dispatched finishes. A delivery gets five sends in all, a send whose outcome was never recorded included. A stopping API waits for the send in flight, at most 15 seconds with the default timeout, so a restart no longer sends an alert twice. `OHMYRASP_ALERT_DELIVERY_BATCH_SIZE` and `OHMYRASP_ALERT_DELIVERY_LEASE_TTL` are no longer read, and the API logs a warning when either is set.
+- Each operation in `api/api/openapi.yaml` declares who may call it as `x-capability`: a capability, `session`, `agent` or `public`.
 - Request bodies are limited per operation by the limits each declares as `x-body-limits` in `api/api/openapi.yaml` (bytes, JSON values, nesting depth). A body over any of them is answered `400 batch_too_large` before the rest is read.
+
+### Fixed
+
+- Clearing old data works: `POST /api/v1/maintenance/cleanup` answered `501` for every request. It now deletes the selected rows and records the cleanup in one transaction, and analytics follows from it.
 
 ### Added
 

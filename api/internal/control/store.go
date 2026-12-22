@@ -88,26 +88,25 @@ type Store interface {
 	UpdateAlertRule(ctx context.Context, alertRuleID string, patch AlertRulePatch) (AlertRule, error)
 	DeleteAlertRule(ctx context.Context, alertRuleID string) error
 	ListAlertDeliveries(ctx context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error)
-	// ClaimAlertDeliveries leases up to limit due deliveries to workerID, oldest
-	// first. A due delivery whose rule left the activation that queued it, or
-	// whose application or rule's application was deleted, is cancelled
-	// instead of claimed.
-	ClaimAlertDeliveries(ctx context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error)
-	// BeginAlertDispatch is the last step before a webhook is sent: it succeeds
-	// only for the current claim, under a lease still live on the store's
-	// clock, on a delivery still queued, not yet dispatching and still
-	// sendable, and it extends the lease to last sendWithin from now. From then
-	// on no cancellation can recall the send. Any other state is ErrLeaseLost
-	// and the worker must not send; a delivery that can never be sent again is
-	// cancelled on the way.
-	BeginAlertDispatch(ctx context.Context, workerID string, deliveryID string, sendWithin time.Duration) error
-	// CompleteAlertDelivery records how a send that began ended: delivered,
-	// failed, or queued for another attempt after retryAfter. A send that did
-	// not deliver after its rule left the activation that queued it is
-	// cancelled instead, neither retried nor failed, with the attempt and its
+	// DispatchAlertDelivery is where a send becomes irrevocable: it takes the
+	// oldest due delivery no other dispatch holds, confirms it may still be
+	// sent, counts the attempt and commits it as in flight under
+	// dispatch.Token for dispatch.Lease on the store's clock, before it
+	// returns. Until then a disable, a delete or an application's deletion
+	// cancels the delivery; from then on none can, and only a completion
+	// under the same token settles it. Due deliveries it meets that may no
+	// longer be sent are cancelled, and those whose attempts are spent are
+	// failed, on the way. It reports false when nothing is due.
+	DispatchAlertDelivery(ctx context.Context, dispatch AlertDispatch) (AlertDelivery, bool, error)
+	// CompleteAlertDelivery records how the send of the dispatch token ended:
+	// delivered, failed, or queued for another attempt after retryAfter. A send
+	// that did not deliver after its rule left the activation that queued it
+	// is cancelled instead, neither retried nor failed, with its attempt and
 	// error kept. lastError is the worker's own wording, shown to readers who
-	// may not see the target, and is recorded as sanitized.
-	CompleteAlertDelivery(ctx context.Context, workerID string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error)
+	// may not see the target, and is recorded as sanitized. ErrLeaseLost means
+	// the dispatch no longer holds the delivery: another dispatch took it over
+	// after the lease ran out, or it was erased.
+	CompleteAlertDelivery(ctx context.Context, token string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error)
 	RecordAuditLog(ctx context.Context, action string, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context, filter AuditFilter, after *AuditCursor, limit int) (AuditPage, error)
 	GetAuditLog(ctx context.Context, auditLogID string) (AuditLog, error)

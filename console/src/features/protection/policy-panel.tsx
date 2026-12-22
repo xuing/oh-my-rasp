@@ -4,16 +4,18 @@ import { History } from "lucide-react";
 import { useState } from "react";
 import { toast } from "@/ui/toaster";
 import { listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
-import type { PolicyAssignment, PolicyScope, PolicyScopeView } from "@/api/gen/types.gen";
+import type { PolicyAssignment, PolicyCoverage, PolicyScope, PolicyScopeView } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Panel } from "@/ui/page";
-import { ErrorState, Skeleton } from "@/ui/states";
+import { ErrorState, Skeleton, Notice } from "@/ui/states";
 import { AssignDialog } from "../policies/assign-dialog";
 import { type ChangeRequest, ChangeConfirmDialog } from "../policies/assignment-change";
 import { AssignmentHistory } from "../policies/assignment-history";
+import { runningUnder, together } from "../policies/coverage";
+import { PolicyLink, RunningPolicy, useCoverage } from "../policies/running-policy";
 import { rolloutText, scopeName } from "../policies/presentation";
 import { cn } from "@/lib/cn";
 import { linkClass } from "@/ui/text";
@@ -38,7 +40,7 @@ function resolve(items: readonly PolicyAssignment[], scope: PolicyScope) {
 }
 
 export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
-  const { t } = useI18n();
+  const { t, fmt } = useI18n();
   const assigns = useMe().may("createPolicyAssignment");
   const [assigning, setAssigning] = useState(false);
   const [change, setChange] = useState<(ChangeRequest & { toast: string }) | null>(null);
@@ -49,6 +51,13 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
   const label = scopeName(t, scope);
   const { own, effective } = assignments.data ? resolve(assignments.data.items, bare) : { own: undefined, effective: undefined };
   const target = effective?.target;
+  const coverage = useCoverage(application_id);
+  const environments = coverage.data?.items.filter((environment) => !environment_id || environment.environment_id === environment_id) ?? [];
+  // An environment with an assignment of its own is not under this scope's, so it is told apart instead of added up.
+  const isException = (environment: PolicyCoverage) => kind === "application" && environment.assignment?.scope.kind === "environment";
+  const under = together(environments.filter((environment) => !isException(environment)));
+  const exceptions = environments.filter(isException);
+  const { agents, reportingOnly } = together(environments);
 
   return (
     <Panel
@@ -88,29 +97,48 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
       ) : assignments.isLoadingError ? (
         <ErrorState error={assignments.error} onRetry={() => void assignments.refetch()} className="py-2" />
       ) : target && effective ? (
-        <div className="grid gap-1">
+        <div className="grid gap-3">
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Link
-              to="/policies/$policyId"
-              params={{ policyId: target.policy_id }}
-              search={{ version: target.version }}
-              className={cn("text-base font-medium", linkClass)}
-            >
-              {target.policy_name} <span className="font-normal text-fg-muted">v{target.version}</span>
-            </Link>
+            <PolicyLink policy={target} className="text-base" />
             {own ? (
               <Badge tone="accent">{t.protection.assignedHere}</Badge>
             ) : (
               <Badge tone="outline">{t.protection.inheritedFrom(scopeName(t, effective.scope))}</Badge>
             )}
+            <span className="text-sm text-fg-muted">{rolloutText(t, effective)}</span>
           </p>
-          <p className="text-sm text-fg-muted">{rolloutText(t, effective)}</p>
+          {coverage.data ? <RunningPolicy running={runningUnder(effective, under.running)} agents={under.agents} /> : null}
         </div>
       ) : (
         <p className="text-sm text-warn-text">{t.protection.nothingRuns}</p>
       )}
+      {exceptions.length > 0 ? (
+        <section className="mt-4 grid gap-2 border-t pt-3">
+          <h3 className="text-sm font-semibold">{t.protection.exceptions}</h3>
+          <ul className="grid gap-2">
+            {exceptions.map((environment) => (
+              <li key={environment.environment_id} className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">
+                <Link to="." search={(previous) => ({ ...previous, env: environment.environment_id })} className={cn("truncate", linkClass)}>
+                  {environment.assignment?.scope.environment_name ?? environment.environment_id}
+                </Link>
+                {environment.assignment ? (
+                  <RunningPolicy running={runningUnder(environment.assignment, environment.running)} agents={environment.agents} />
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {reportingOnly > 0 ? (
+        <Notice tone="warn" title={t.protection.reportingOnly(fmt.number(reportingOnly), fmt.number(agents))} className="mt-4">
+          {t.protection.reportingOnlyBody}{" "}
+          <Link to="/apps/$appId/instances" params={{ appId: application_id ?? "" }} search={{ env: environment_id }} className={linkClass}>
+            {t.protection.showInstances}
+          </Link>
+        </Notice>
+      ) : null}
       {showHistory ? <AssignmentHistory scope={bare} label={label} /> : null}
-      <AssignDialog scope={scope} current={own} open={assigning} onOpenChange={setAssigning} />
+      <AssignDialog scopes={[scope]} start={target} canaryPercent={own?.canary_percent} open={assigning} onOpenChange={setAssigning} />
       <ChangeConfirmDialog request={change} onOpenChange={(open) => !open && setChange(null)} onDone={() => change && toast.success(change.toast)} />
     </Panel>
   );

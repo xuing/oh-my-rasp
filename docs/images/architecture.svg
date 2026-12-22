@@ -203,9 +203,9 @@
     <circle cx="444" cy="331.2" r="1.6" class="bullet"/>
     <text x="452" y="335">RBAC, app/agent inventory, audit logging</text>
     <circle cx="444" cy="350.2" r="1.6" class="bullet"/>
-    <text x="452" y="354">Policy rollout (draft → canary → active → rollback)</text>
+    <text x="452" y="354">Policy versions, canary rollout, rollback</text>
     <circle cx="444" cy="369.2" r="1.6" class="bullet"/>
-    <text x="452" y="373">Event ingest outbox &amp; Prometheus <tspan class="mono">/metrics</tspan></text>
+    <text x="452" y="373">Event ingest, analytics projection, <tspan class="mono">/metrics</tspan></text>
   </g>
 
   <!-- events / policy pull label -->
@@ -225,7 +225,7 @@
   <g class="font body">
     <circle cx="432" cy="508.2" r="1.6" class="bullet"/><text x="440" y="512">Control state</text>
     <circle cx="432" cy="527.2" r="1.6" class="bullet"/><text x="440" y="531">RBAC &amp; users</text>
-    <circle cx="432" cy="546.2" r="1.6" class="bullet"/><text x="440" y="550">Policy sets</text>
+    <circle cx="432" cy="546.2" r="1.6" class="bullet"/><text x="440" y="550">Events, inventory</text>
     <circle cx="432" cy="565.2" r="1.6" class="bullet"/><text x="440" y="569">Audit logs</text>
   </g>
 
@@ -239,10 +239,9 @@
   <circle cx="562" cy="473" r="3.5" fill="#a37636"/>
   <text x="572" y="477.5" class="font store-title">ClickHouse</text>
   <g class="font body">
-    <circle cx="564" cy="508.2" r="1.6" class="bullet"/><text x="572" y="512">Attack events</text>
+    <circle cx="564" cy="508.2" r="1.6" class="bullet"/><text x="572" y="512">Event analytics</text>
     <circle cx="564" cy="527.2" r="1.6" class="bullet"/><text x="572" y="531">Hook latency</text>
-    <circle cx="564" cy="546.2" r="1.6" class="bullet"/><text x="572" y="550">SCA &amp; posture</text>
-    <circle cx="564" cy="565.2" r="1.6" class="bullet"/><text x="572" y="569">Rollups</text>
+    <circle cx="564" cy="546.2" r="1.6" class="bullet"/><text x="572" y="550">Rule overhead</text>
   </g>
 
   <!-- Valkey -->
@@ -255,10 +254,8 @@
   <circle cx="694" cy="473" r="3.5" fill="#9d5c6e"/>
   <text x="704" y="477.5" class="font store-title">Valkey</text>
   <g class="font body">
-    <circle cx="696" cy="508.2" r="1.6" class="bullet"/><text x="704" y="512">Auth sessions</text>
-    <circle cx="696" cy="527.2" r="1.6" class="bullet"/><text x="704" y="531">Policy cache</text>
-    <circle cx="696" cy="546.2" r="1.6" class="bullet"/><text x="704" y="550">Rate limits</text>
-    <circle cx="696" cy="565.2" r="1.6" class="bullet"/><text x="704" y="569">Fast lookups</text>
+    <circle cx="696" cy="508.2" r="1.6" class="bullet"/><text x="704" y="512">Rate limits</text>
+    <circle cx="696" cy="527.2" r="1.6" class="bullet"/><text x="704" y="531">Sign-in lockouts</text>
   </g>
 
   <!-- ================= ZONE 3 CARDS ================= -->

@@ -89,7 +89,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 |---|---|---|---|
 | **PostgreSQL** | `postgres` | 用户、哈希会话、应用与哈希密钥、环境、Agent、策略集与不可变发布版本、依赖清单、基线风险项、系统设置、告警规则/投递记录、审计日志与 `event_ingest_outbox`。 | 权威主库（`api/internal/storage/migrations/postgres/`）。 |
 | **ClickHouse** | `clickhouse/clickhouse-server` | 安全事件与性能事件的投影（不含事件内容），按月从 PostgreSQL 重建；依赖观测记录以及规则开销汇总表（`api/internal/storage/migrations/clickhouse/`）。 | 事件只写入 PostgreSQL 的 `event_ingest_outbox`。ClickHouse 不可达期间，发生变化的月份保持待重建，恢复后由 `EventProjectionWorker` 重建（`ohmyrasp_event_projection_unprojected_months`）。 |
-| **Valkey** | `valkey/valkey` | 用户会话缓存（`ohmyrasp:session:*`）、原子固定窗口限流计数器（`ohmyrasp:ratelimit:*`，默认每 `1m` `600` 次请求）以及分布式登录节流状态（`ohmyrasp:login-throttle:*`）。 | 仅作易失缓存（`api/internal/storage/valkey/cache.go`）。可由 PostgreSQL 和实时流量重建。Agent 策略文档从不缓存：每次拉取都在同一个快照内由 PostgreSQL 构建，因此策略、分配或设置的变更会体现在下一次拉取中。 |
+| **Valkey** | `valkey/valkey` | 原子固定窗口限流计数器（`ohmyrasp:ratelimit:*`，默认每 `1m` `600` 次请求）以及分布式登录节流状态（`ohmyrasp:login-throttle:*`）。 | 仅作易失缓存（`api/internal/storage/valkey/cache.go`）。其中只有这些计数，会话在每次请求时都从 PostgreSQL 读取。Agent 策略文档从不缓存：每次拉取都在同一个快照内由 PostgreSQL 构建，因此策略、分配或设置的变更会体现在下一次拉取中。 |
 
 ## RBAC 与审计边界
 
@@ -98,7 +98,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 - **人类角色**：
   - `viewer`：对应用、Agent、策略、事件、统计分析、设置、告警规则/投递记录与审计日志拥有只读权限。
   - `security_engineer`：在 `viewer` 基础上增加应用管理（含密钥轮换）、Agent 管理、策略与规则评估、事件生命周期（含回收站）、系统设置和告警规则管理权限。
-  - `admin`：在 `security_engineer` 基础上增加用户账号查询与管理权限（`users:read`、`users:manage`）。禁用用户会同时撤销 PostgreSQL 与 Valkey 中的会话。
+  - `admin`：在 `security_engineer` 基础上增加用户账号查询与管理权限（`users:read`、`users:manage`）。禁用用户会撤销其会话。
 - **机器凭据**：
   - Agent 与应用接口要求携带 `X-OhMyRasp-App-ID` 和 `X-OhMyRasp-App-Secret`。
   - 全集群指标抓取认证与按运维作用域过滤的指标遵循[应用权限契约](subsystems/control-plane.md#application-entitlements)。

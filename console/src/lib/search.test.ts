@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { instancesSearch } from "../features/instances/search.ts";
 import { softwareSearch } from "../features/software/search.ts";
 import { eventFilters, threatsSearch } from "../features/threats/search.ts";
+import { startsWords } from "./search.ts";
 
 test("a filter repeated in the URL selects it once instead of exceeding the API's list size", () => {
   assert.deepEqual(threatsSearch.parse({ action: ["blocked", "blocked", "blocked", "blocked"] }).action, ["blocked"]);
@@ -30,4 +31,12 @@ test("custom bounds are the window only while the range says custom, and an unre
   const anchored = eventFilters(preset, scope, "2026-12-12T00:00:00.000Z");
   assert.equal(anchored.from, "2026-12-12T00:00:00.000Z");
   assert.equal(anchored.to, undefined);
+});
+
+test("the command menu matches where words start, and anywhere in text without spaces", () => {
+  assert.equal(startsWords("Settings payments-api", "se pay"), true);
+  assert.equal(startsWords("Instances payments-users", "se"), false);
+  assert.equal(startsWords("app_98f3 (staging)", "(sta"), true);
+  assert.equal(startsWords("安全策略", "策略"), true);
+  assert.equal(startsWords("Threats", ""), true);
 });

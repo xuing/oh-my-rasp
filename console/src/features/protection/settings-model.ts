@@ -66,6 +66,11 @@ export function toState(settings: ScopeSettings, level: ScopeLevel): SettingsSta
   };
 }
 
+/** What each field takes once this scope stops setting it. */
+export function inheritedValues({ hardening: { inherited: hardening }, allowlist: { inherited: allowlist } }: Pick<ScopeSettings, "hardening" | "allowlist">) {
+  return { ...hardening, allowlist_enabled: allowlist.enabled, allowlist_entries: allowlist.entries };
+}
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**

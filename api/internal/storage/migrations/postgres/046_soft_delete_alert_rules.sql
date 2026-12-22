@@ -15,9 +15,9 @@ ALTER TABLE alert_rules
 ALTER TABLE alert_rules
 	ADD COLUMN IF NOT EXISTS legacy_condition BOOLEAN NOT NULL DEFAULT true;
 
--- Cancelling a rule's queued deliveries is a status of its own, and a worker
--- marks a delivery as dispatching right before it sends, which no cancellation
--- can recall. A delivery records the activation and the owner (the rule's
+-- Cancelling a rule's queued deliveries is a status of its own; a delivery a
+-- worker has dispatched is in flight while its lease lasts, and no
+-- cancellation can recall it. A delivery records the activation and the owner (the rule's
 -- application, NULL for an organization-wide rule) of the rule that queued it;
 -- deliveries recorded before have an unknown owner and count as
 -- organization-wide. Existing rows take the column defaults, which are then
@@ -25,7 +25,6 @@ ALTER TABLE alert_rules
 -- VALID, which takes no table scan while this transaction holds the table; the
 -- next migration validates them without blocking writes.
 ALTER TABLE alert_deliveries
-	ADD COLUMN IF NOT EXISTS dispatching_at TIMESTAMPTZ,
 	ADD COLUMN IF NOT EXISTS rule_activation BIGINT NOT NULL DEFAULT 1,
 	ADD COLUMN IF NOT EXISTS rule_application_id TEXT,
 	ADD COLUMN IF NOT EXISTS ownership_known BOOLEAN NOT NULL DEFAULT false;
@@ -59,7 +58,7 @@ UPDATE alert_rules SET enabled = false WHERE enabled AND target !~* '^https?://'
 -- the rule again does not bring it back.
 UPDATE alert_rules SET activation = activation + 1 WHERE NOT enabled;
 UPDATE alert_deliveries d
-SET status = 'cancelled', claimed_by = NULL, lease_until = NULL, next_attempt_at = NULL, dispatching_at = NULL
+SET status = 'cancelled', claimed_by = NULL, lease_until = NULL, next_attempt_at = NULL
 FROM alert_rules r
 WHERE r.id = d.alert_rule_id AND NOT r.enabled AND d.status = 'queued';
 

@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { Search, Server, Trash2 } from "lucide-react";
+import { Search, Server, Trash2, Plus } from "lucide-react";
 import { deleteAgentsMutation, listAgentsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { Agent } from "@/api/gen/types.gen";
 import { zAgentPolicyStatus, zAgentVersionStatus } from "@/api/gen/zod.gen";
@@ -11,7 +12,7 @@ import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/controls";
 import { type Column, DataTable, useSelection, useSelectionConfirm } from "@/ui/data-table";
-import { ConfirmDialog } from "@/ui/dialog";
+import { ConfirmDialog, Dialog, DialogContent } from "@/ui/dialog";
 import { FacetFilter } from "@/ui/facet-filter";
 import { Page, PageHeader, Panel } from "@/ui/page";
 import { Pager } from "@/ui/pager";
@@ -23,9 +24,10 @@ import { useAction } from "@/api/use-action";
 import { idListMax } from "@/api/limits";
 import { ConnectInstance } from "../applications/connect-instance";
 import { AgentSheet } from "./agent-sheet";
-import { AgentStatus, EffectivePolicyCell, VersionStatusBadge } from "./presentation";
+import { AgentMode, AgentStatus, EffectivePolicyCell, VersionStatusBadge } from "./presentation";
 import { clearedFilters, hasFilters, type InstancesSearch } from "./search";
 import { FilterBar } from "@/ui/filter-bar";
+import { HostName } from "@/ui/text";
 
 const route = getRouteApi("/_app/apps/$appId/instances");
 const limit = 50;
@@ -79,10 +81,10 @@ export function InstancesPage() {
       cell: (agent) => (
         <span className="grid min-w-0 gap-0.5">
           <span className="flex items-center gap-2 truncate font-medium text-fg">
-            {agent.display_name}
+            <HostName>{agent.display_name}</HostName>
             {agent.ignored_at ? <Badge>{t.instances.ignoredBadge}</Badge> : null}
           </span>
-          {agent.alias ? <span className="truncate text-xs text-fg-subtle">{agent.hostname}</span> : null}
+          {agent.alias ? <HostName className="text-xs text-fg-subtle">{agent.hostname}</HostName> : null}
         </span>
       ),
     },
@@ -98,13 +100,14 @@ export function InstancesPage() {
           },
         ]),
     { id: "status", header: t.instances.status, width: 9, rank: 1, cell: (agent) => <AgentStatus agent={agent} /> },
+    { id: "mode", header: t.instances.modeLabel, width: 9.5, rank: 1, cell: (agent) => <AgentMode mode={agent.runtime_state?.mode} /> },
     {
       id: "version",
       header: t.instances.version,
-      width: 10,
+      width: 9,
       rank: 3,
       cell: (agent) => (
-        <span className="flex items-center gap-2">
+        <span className="grid justify-items-start gap-0.5">
           <span className="truncate font-mono text-[13px]">{agent.version}</span>
           {agent.version_status === "outdated" ? <VersionStatusBadge status={agent.version_status} /> : null}
         </span>
@@ -113,6 +116,7 @@ export function InstancesPage() {
     { id: "policy", header: t.instances.policy, width: 18, rank: 1, cell: (agent) => <EffectivePolicyCell agent={agent} /> },
   ];
 
+  const [connecting, setConnecting] = useState(false);
   const total = query.data?.total ?? 0;
   const filtered = hasFilters(search);
   const emptyByDefault = query.isSuccess && total === 0 && !filtered && !search.ignored;
@@ -127,9 +131,20 @@ export function InstancesPage() {
 
   return (
     <Page>
-      <PageHeader title={t.nav.instances} description={t.instances.description} />
+      <PageHeader
+        title={t.nav.instances}
+        description={t.instances.description}
+        actions={
+          firstRun ? null : (
+            <Button onClick={() => setConnecting(true)}>
+              <Plus />
+              {t.connect.title}
+            </Button>
+          )
+        }
+      />
       {firstRun ? (
-        <Panel title={t.connect.title} description={t.instances.emptyBody}>
+        <Panel title={t.connect.title}>
           <ConnectInstance app={app} />
         </Panel>
       ) : (
@@ -206,6 +221,11 @@ export function InstancesPage() {
           <Pager offset={offset} limit={limit} total={query.data?.total} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
         </>
       )}
+      <Dialog open={connecting} onOpenChange={setConnecting}>
+        <DialogContent className="max-w-2xl" title={t.connect.title}>
+          <ConnectInstance app={app} />
+        </DialogContent>
+      </Dialog>
       <AgentSheet
         agentId={search.agent}
         onClose={() => navigate({ search: (previous) => ({ ...previous, agent: undefined }), replace: true, resetScroll: false })}

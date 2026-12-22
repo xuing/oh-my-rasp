@@ -37,11 +37,11 @@ export function normalizeRule(rule: RuleInput | Rule): RuleInput {
   const out: RuleInput = {
     name: rule.name,
     hook: rule.hook,
-    expression: rule.expression,
     type: isDeclarative(rule) ? "declarative" : "builtin",
   };
   if (rule.id) out.id = rule.id;
   if (rule.algorithm) out.algorithm = rule.algorithm;
+  if (rule.expression) out.expression = rule.expression;
   const action = ruleActions.find((candidate) => candidate === rule.action);
   if (action) out.action = action;
   if (rule.severity) out.severity = rule.severity;
@@ -104,29 +104,37 @@ export function parseRules(text: string): ParsedRules {
   return { error: "invalid", pointer };
 }
 
-export type RuleDiff = { added: number; removed: number; changed: number; reordered: boolean };
+/** One difference between two sets of rules. */
+export type RuleChange = { kind: "added" | "removed"; rule: RuleInput } | { kind: "changed"; from: RuleInput; to: RuleInput };
+export type RuleDiff = { changes: RuleChange[]; reordered: boolean };
 
-/** What saving the draft changes against the version it started from. Rules are matched by id; a rule without one is new. */
-export function diffRules(base: readonly Rule[], draft: readonly RuleInput[]): RuleDiff {
-  const before = new Map(base.map((rule) => [rule.id, fingerprint(rule)]));
+/** What `rules` changes against `base`, in the order the rules are read. Rules are matched by id; a rule without one is new. */
+export function diffRules(base: readonly Rule[], rules: readonly (RuleInput | Rule)[]): RuleDiff {
+  const before = new Map(base.map((rule) => [rule.id, rule]));
   const kept = new Set<string>();
-  let added = 0;
-  let changed = 0;
-  for (const rule of draft) {
+  const changes: RuleChange[] = [];
+  for (const rule of rules) {
     const previous = rule.id === undefined ? undefined : before.get(rule.id);
     if (rule.id === undefined || previous === undefined || kept.has(rule.id)) {
-      added += 1;
+      changes.push({ kind: "added", rule: normalizeRule(rule) });
       continue;
     }
     kept.add(rule.id);
-    if (previous !== fingerprint(rule)) changed += 1;
+    if (fingerprint(previous) !== fingerprint(rule)) changes.push({ kind: "changed", from: normalizeRule(previous), to: normalizeRule(rule) });
   }
-  const survivors = base.filter((rule) => kept.has(rule.id)).map((rule) => rule.id);
+  for (const rule of base) if (!kept.has(rule.id)) changes.push({ kind: "removed", rule: normalizeRule(rule) });
+  const survivors = base.filter((rule) => kept.has(rule.id));
   const order = [...kept];
-  return { added, removed: base.length - survivors.length, changed, reordered: survivors.some((id, index) => order[index] !== id) };
+  return { changes, reordered: survivors.some((rule, index) => order[index] !== rule.id) };
 }
 
-export const hasChanges = (diff: RuleDiff) => diff.added + diff.removed + diff.changed > 0 || diff.reordered;
+export const hasChanges = (diff: RuleDiff) => diff.changes.length > 0 || diff.reordered;
+
+/** The members two versions of one rule differ in, in the order the editor shows them. */
+export function changedMembers(from: RuleInput, to: RuleInput): Exclude<keyof RuleInput, "id">[] {
+  return ruleMembers.filter((member) => JSON.stringify(from[member]) !== JSON.stringify(to[member]));
+}
+const ruleMembers = ["name", "type", "hook", "algorithm", "action", "severity", "expression", "when", "tags", "outside_request", "description"] as const;
 
 /** A server problem pointing into the submitted rules: the rule's index, and the pointer inside that rule ("" for the rule itself). */
 export type RuleProblem = { index: number; pointer: string; problem: FieldError };

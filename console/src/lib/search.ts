@@ -14,3 +14,15 @@ export function listFilter<V extends string>(member: z.ZodOptional<z.ZodArray<z.
     .optional()
     .catch(undefined);
 }
+
+/**
+ * Whether every word typed begins a word of the text: "se" finds Settings, not "payments-users". Chinese and Japanese
+ * put no spaces between words, so there a match counts anywhere.
+ */
+export function startsWords(text: string, typed: string): boolean {
+  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+  return words.every((word) => {
+    const start = /^[a-z0-9]/.test(word) ? "(?<![a-z0-9])" : "";
+    return new RegExp(start + word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).test(text.toLowerCase());
+  });
+}

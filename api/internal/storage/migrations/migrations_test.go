@@ -111,8 +111,8 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list clickhouse migrations: %v", err)
 	}
-	if len(got) != 16 {
-		t.Fatalf("expected 16 clickhouse migrations, got %d", len(got))
+	if len(got) != 18 {
+		t.Fatalf("expected 18 clickhouse migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{

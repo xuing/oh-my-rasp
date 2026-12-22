@@ -2,7 +2,6 @@ package valkey
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -16,7 +15,6 @@ import (
 
 const (
 	keyRoot             = "ohmyrasp:"
-	sessionPrefix       = "session:"
 	rateLimitKeyPrefix  = "ratelimit:"
 	loginThrottlePrefix = "login-throttle:"
 )
@@ -77,8 +75,7 @@ func New(addr string, username string, password string) (*Cache, error) {
 	return &Cache{client: client, keyPrefix: keyRoot}, nil
 }
 
-// WithKeyNamespace scopes every key this cache reads or writes (sessions and
-// rate-limit counters) under "ohmyrasp:<namespace>:", so independent users of one Valkey
+// WithKeyNamespace scopes every key this cache reads or writes under "ohmyrasp:<namespace>:", so independent users of one Valkey
 // (e.g. concurrently running integration-test packages) cannot observe each
 // other's invalidations. An empty namespace keeps the default "ohmyrasp:" keys.
 func (c *Cache) WithKeyNamespace(namespace string) *Cache {
@@ -101,22 +98,17 @@ func (c *Cache) Close() {
 	}
 }
 
+// CheckReadiness reports whether the server that counts requests and failed
+// sign-ins answers.
+func (c *Cache) CheckReadiness(ctx context.Context) error {
+	if err := c.Ping(ctx); err != nil {
+		return fmt.Errorf("valkey: %w", err)
+	}
+	return nil
+}
+
 func (c *Cache) Ping(ctx context.Context) error {
 	return c.client.Do(ctx, c.client.B().Ping().Build()).Error()
-}
-
-func (c *Cache) GetSessionUser(ctx context.Context, tokenHash string) (control.User, bool, error) {
-	var user control.User
-	found, err := c.getJSON(ctx, c.key(sessionPrefix+tokenHash), &user)
-	return user, found, err
-}
-
-func (c *Cache) SetSessionUser(ctx context.Context, tokenHash string, user control.User, ttl time.Duration) error {
-	return c.setJSON(ctx, c.key(sessionPrefix+tokenHash), user, ttl)
-}
-
-func (c *Cache) DeleteSession(ctx context.Context, tokenHash string) error {
-	return c.client.Do(ctx, c.client.B().Del().Key(c.key(sessionPrefix+tokenHash)).Build()).Error()
 }
 
 func (c *Cache) Allow(ctx context.Context, key string, limit int64, window time.Duration) (control.RateLimitDecision, error) {
@@ -200,31 +192,6 @@ func (c *Cache) execLuaInts(ctx context.Context, script *valkeygo.Lua, keys []st
 		return c.evalInts(ctx, script, keys, args)
 	}
 	return script.Exec(ctx, c.client, keys, args).AsIntSlice()
-}
-
-func (c *Cache) getJSON(ctx context.Context, key string, out any) (bool, error) {
-	value, err := c.client.Do(ctx, c.client.B().Get().Key(key).Build()).ToString()
-	if valkeygo.IsValkeyNil(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if err := json.Unmarshal([]byte(value), out); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func (c *Cache) setJSON(ctx context.Context, key string, value any, ttl time.Duration) error {
-	if ttl <= 0 {
-		return nil
-	}
-	body, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return c.client.Do(ctx, c.client.B().Set().Key(key).Value(string(body)).Ex(ttl).Build()).Error()
 }
 
 func maxInt64(left int64, right int64) int64 {

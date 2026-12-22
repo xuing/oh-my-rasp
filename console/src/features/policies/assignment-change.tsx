@@ -1,17 +1,21 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { ArrowRight } from "lucide-react";
 import { useState } from "react";
 import { errorMessage, isStale } from "@/api/errors";
 import { createPolicyAssignmentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { previewPolicyAssignment } from "@/api/gen/sdk.gen";
-import type { PolicyAssignment, PolicyAssignmentDraft, PolicyAssignmentPreview } from "@/api/gen/types.gen";
+import type { PolicyAssignment, PolicyAssignmentDraft, PolicyAssignmentPreview, PolicyChange, PolicyRef } from "@/api/gen/types.gen";
 import { postReadOptions } from "@/api/post-read";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
+import { Button } from "@/ui/button";
 import { useDebounced } from "@/lib/use-debounced";
 import { SubjectDialog, DialogContent } from "@/ui/dialog";
 import { Spinner } from "@/ui/spinner";
 import { Notice } from "@/ui/states";
+import { samePolicy } from "./coverage";
+import { VersionChanges } from "./rule-changes";
 import { scopeName } from "./presentation";
 import { FormFooter } from "@/ui/form-footer";
 
@@ -50,7 +54,8 @@ export function useAssignmentChange(draft: PolicyAssignmentDraft | undefined, on
   return { preview, ready, submit, stale, change };
 }
 
-export function ChangePreview({ state }: { state: ReturnType<typeof useAssignmentChange> }) {
+/** `onPercent` lets the preview offer the smallest canary that reaches anyone. */
+export function ChangePreview({ state, onPercent }: { state: ReturnType<typeof useAssignmentChange>; onPercent?: (percent: number) => void }) {
   const { t } = useI18n();
   const { preview, ready, stale, change } = state;
   return (
@@ -68,29 +73,81 @@ export function ChangePreview({ state }: { state: ReturnType<typeof useAssignmen
             {t.policies.previewing}
           </p>
         ) : (
-          <PreviewSummary preview={preview.data} pending={!ready} />
+          <PreviewSummary preview={preview.data} pending={!ready} onPercent={onPercent} />
         )}
       </section>
     </>
   );
 }
 
-function PreviewSummary({ preview, pending }: { preview: PolicyAssignmentPreview; pending: boolean }) {
+/** What each instance runs now and what it would run, so the change is read before it is made. */
+function PreviewSummary({
+  preview,
+  pending,
+  onPercent,
+}: {
+  preview: PolicyAssignmentPreview;
+  pending: boolean;
+  onPercent: ((percent: number) => void) | undefined;
+}) {
   const { t, fmt } = useI18n();
   const instances = (n: number) => t.policies.instances(n, fmt.number(n));
-  const canary = preview.target && preview.baseline && preview.canary_percent !== undefined && preview.canary_percent < 100;
+  const total = (changes: readonly PolicyChange[]) => changes.reduce((sum, change) => sum + change.agents, 0);
+  const moved = preview.changes.filter((change) => !samePolicy(change.from, change.to));
+  const kept = preview.changes.filter((change) => samePolicy(change.from, change.to));
+  const percent = preview.canary_percent ?? 100;
+  const smallest = preview.smallest_canary_percent;
+  const reachesNone = percent < 100 && smallest !== undefined && percent < smallest;
   return (
-    <div className={cn("transition-opacity", pending && "opacity-60")}>
-      <p className="font-medium text-fg">{t.policies.decides(instances(preview.affected_agents))}</p>
-      {canary && preview.target && preview.baseline ? (
-        <ul className="mt-1 grid gap-0.5 text-fg-muted">
-          <li>{t.policies.runTarget(instances(preview.target_agents), preview.target.policy_name, preview.target.version)}</li>
-          <li>{t.policies.keepBaseline(instances(preview.baseline_agents), preview.baseline.policy_name, preview.baseline.version)}</li>
-        </ul>
+    <div className={cn("grid gap-2 transition-opacity", pending && "opacity-60")}>
+      {preview.affected_agents === 0 ? <p className="text-fg-muted">{t.policies.reachesNone}</p> : null}
+      {moved.length > 0 ? (
+        <div className="grid gap-1">
+          <p className="font-medium text-fg">{t.policies.goFrom(instances(total(moved)))}</p>
+          <ul className="grid gap-1">
+            {moved.map((change) => (
+              <li key={`${refKey(change.from)}>${refKey(change.to)}`} className="flex flex-wrap items-center gap-x-2">
+                {moved.length > 1 ? <span className="min-w-20 text-fg-muted tnum">{instances(change.agents)}</span> : null}
+                <Version policy={change.from} />
+                <ArrowRight aria-label="→" className="size-3.5 shrink-0 text-fg-subtle" />
+                <Version policy={change.to} after />
+              </li>
+            ))}
+          </ul>
+          {moved.map(({ from, to }) =>
+            from && to && from.policy_id === to.policy_id ? (
+              <details key={`${refKey(from)}>${refKey(to)}`} className="mt-1">
+                <summary className="w-fit cursor-pointer rounded text-fg-muted hover:text-fg">{t.policies.changesSince(from.version)}</summary>
+                <div className="mt-2">
+                  <VersionChanges policyId={to.policy_id} from={from.version} to={to.version} />
+                </div>
+              </details>
+            ) : null,
+          )}
+        </div>
       ) : null}
-      {preview.unprotected_agents ? <p className="mt-1 text-warn-text">{t.policies.unprotected(instances(preview.unprotected_agents))}</p> : null}
+      {kept.length > 0 ? (
+        <div className="grid gap-1 text-fg-muted">
+          <p>{t.policies.stayOn(instances(total(kept)))}</p>
+          <p className="flex flex-wrap gap-x-3">
+            {kept.map((change) => (
+              <Version key={refKey(change.from)} policy={change.from} />
+            ))}
+          </p>
+        </div>
+      ) : null}
+      {reachesNone ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-warn-text">{t.policies.canaryEmpty(fmt.percent(percent / 100, 0), fmt.percent(smallest / 100, 0))}</p>
+          {onPercent && smallest < 100 ? (
+            <Button size="sm" onClick={() => onPercent(smallest)}>
+              {t.policies.usePercent(fmt.percent(smallest / 100, 0))}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {preview.overridden_scopes.length > 0 ? (
-        <div className="mt-2">
+        <div>
           <p className="text-fg-muted">{t.policies.overridden}</p>
           <ul className="mt-1 flex flex-wrap gap-1.5">
             {preview.overridden_scopes.map((scope) => (
@@ -102,6 +159,18 @@ function PreviewSummary({ preview, pending }: { preview: PolicyAssignmentPreview
         </div>
       ) : null}
     </div>
+  );
+}
+
+const refKey = (policy: PolicyRef | undefined) => (policy ? `${policy.policy_id}:${policy.version}` : "");
+
+function Version({ policy, after = false }: { policy: PolicyRef | undefined; after?: boolean }) {
+  const { t } = useI18n();
+  if (!policy) return <span className={after ? "font-medium text-warn-text" : "text-fg-muted"}>{t.policies.noPolicyNow}</span>;
+  return (
+    <span className={after ? "font-medium text-fg" : undefined}>
+      {policy.policy_name || policy.policy_id} <span className="tnum">v{policy.version}</span>
+    </span>
   );
 }
 

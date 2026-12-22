@@ -19,6 +19,9 @@ import { Page, PageHeader, Panel } from "@/ui/page";
 import { Select } from "@/ui/select";
 import { ErrorState, Skeleton } from "@/ui/states";
 import { byDay } from "./days";
+import { ConnectInstance } from "../applications/connect-instance";
+import { together } from "../policies/coverage";
+import { useCoverage } from "../policies/running-policy";
 import { eventSeverities, SeverityBadge } from "../events/presentation";
 import type { ThreatsSearch } from "../threats/search";
 
@@ -61,6 +64,10 @@ export function OverviewPage() {
       />
       {query.isLoadingError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+      ) : query.data && query.data.fleet.total === 0 && query.data.attacks.total === 0 ? (
+        <Panel title={t.connect.title} description={t.overview.connectBody}>
+          <ConnectInstance app={app} />
+        </Panel>
       ) : query.data ? (
         <div className={cn("grid gap-4 transition-opacity", query.isPlaceholderData && "opacity-60")}>
           <Headline overview={query.data} />
@@ -208,6 +215,9 @@ function FleetHealth({ overview }: { overview: Overview }) {
   const { t, fmt } = useI18n();
   const { app } = useAppScope();
   const { fleet } = overview;
+  const coverage = useCoverage(app.id);
+  const { env } = route.useSearch();
+  const reportingOnly = together(coverage.data?.items.filter((environment) => !env || environment.environment_id === env) ?? []).reportingOnly;
   const problems: {
     key: string;
     label: string;
@@ -215,6 +225,7 @@ function FleetHealth({ overview }: { overview: Overview }) {
     search: { status?: "offline"; version?: AgentVersionStatus[]; policy?: AgentPolicyStatus[] };
   }[] = [
     { key: "offline", label: t.overview.offline, count: fleet.offline, search: { status: "offline" } },
+    ...(coverage.data ? [{ key: "reporting", label: t.overview.reportingOnly, count: reportingOnly, search: {} }] : []),
     { key: "outdated", label: t.overview.outdated, count: fleet.outdated, search: { version: ["outdated"] } },
     { key: "drift", label: t.overview.drift, count: fleet.drift, search: { policy: ["drift", "refused"] } },
   ];
@@ -229,7 +240,7 @@ function FleetHealth({ overview }: { overview: Overview }) {
           {t.overview.allHealthy}
         </p>
       ) : (
-        <ul className="grid gap-2 sm:grid-cols-3">
+        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {problems.map((problem) => (
             <li key={problem.key}>
               <Link

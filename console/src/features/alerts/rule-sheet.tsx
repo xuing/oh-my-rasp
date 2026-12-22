@@ -25,6 +25,7 @@ import { Sheet, SheetFooter, SheetBody } from "@/ui/sheet";
 import { Notice } from "@/ui/states";
 import { CodeBlock } from "@/ui/text";
 import { FormError } from "@/ui/form-error";
+import { useAlgorithms } from "../policies/algorithms";
 import { blankCondition, eventTypes, operatorOptions, valuesFor, withField } from "./conditions";
 import { conditionValueLabel, eventTypeLabel, scopeLabel } from "./presentation";
 import { isTarget } from "./target";
@@ -372,6 +373,16 @@ function ConditionRow({
   const { shown, describe } = rowProblems(useId(), errors, ["field", "operator", "value"]);
   const condition = useWatch({ control, name: `conditions.${index}` });
   const values = valuesFor[condition.field];
+  const hooks = useAlgorithms();
+  const names =
+    condition.field === "hook"
+      ? hooks.map((entry) => ({ value: entry.hook, label: undefined }))
+      : condition.field === "algorithm"
+        ? hooks.flatMap((entry) => entry.algorithms.map((algorithm) => ({ value: algorithm.id, label: algorithm.title })))
+        : [];
+  const namesId = useId();
+  const exact = condition.operator === "equals" || condition.operator === "not_equals";
+  const unknown = exact && condition.value !== "" && names.length > 0 && !names.some((name) => name.value === condition.value);
   return (
     <li className="grid gap-1">
       <div className="grid grid-cols-[1fr_1fr_auto] items-start gap-2 max-sm:[&>:nth-child(3)]:col-span-2 sm:grid-cols-[9rem_10rem_minmax(0,1fr)_auto]">
@@ -413,6 +424,8 @@ function ConditionRow({
                 aria-label={t.alerts.conditionControl.value(index + 1)}
                 {...describe("value")}
                 {...field}
+                list={names.length > 0 ? namesId : undefined}
+                autoComplete="off"
                 spellCheck={false}
                 className="font-mono text-[13px]"
               />
@@ -424,6 +437,16 @@ function ConditionRow({
         </IconButton>
       </div>
       <RowProblems shown={shown} />
+      {names.length > 0 ? (
+        <datalist id={namesId}>
+          {names.map(({ value, label }) => (
+            <option key={value} value={value} label={label} />
+          ))}
+        </datalist>
+      ) : null}
+      <p role="status" className="text-xs text-warn-text empty:hidden">
+        {unknown ? (condition.field === "hook" ? t.alerts.unknownHook : t.alerts.unknownAlgorithm) : null}
+      </p>
     </li>
   );
 }

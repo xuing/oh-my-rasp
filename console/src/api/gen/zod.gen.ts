@@ -70,8 +70,6 @@ export const zSession = z.object({
 export const zAgentRuntimeState = z.object({
     mode: z.string().optional(),
     outside_request: z.string().optional(),
-    installed_policy_id: z.string().optional(),
-    installed_policy_version: z.int().optional(),
     control_write_refused: z.boolean().optional(),
     hook_misses_count: z.int().optional(),
     hook_misses_suppressed: z.int().optional(),
@@ -79,6 +77,14 @@ export const zAgentRuntimeState = z.object({
     java_version: z.string().optional(),
     daemon_version: z.string().optional()
 });
+
+/**
+ * What a daemon sends of its state with a heartbeat.
+ */
+export const zAgentRuntimeReport = zAgentRuntimeState.and(z.object({
+    installed_policy_id: z.string().optional(),
+    installed_policy_version: z.int().optional()
+}));
 
 export const zAgentRegistration = z.object({
     environment_id: z.string(),
@@ -89,12 +95,18 @@ export const zAgentRegistration = z.object({
 
 export const zAgentHeartbeat = z.object({
     status: z.string(),
-    runtime_state: zAgentRuntimeState.optional()
+    runtime_state: zAgentRuntimeReport.optional()
+});
+
+export const zAlgorithm = z.object({
+    id: z.string(),
+    title: z.string(),
+    description: z.string()
 });
 
 export const zPolicyAlgorithm = z.object({
     hook: z.string(),
-    algorithms: z.array(z.string())
+    algorithms: z.array(zAlgorithm)
 });
 
 export const zPolicyAlgorithmCatalog = z.object({
@@ -138,7 +150,7 @@ export const zRuleInput = z.object({
         'ignore'
     ]).optional(),
     severity: z.string().optional(),
-    expression: z.string(),
+    expression: z.string().optional(),
     tags: z.array(z.string()).max(16).optional(),
     description: z.string().optional()
 });
@@ -152,11 +164,19 @@ export const zRuleValidation = z.object({
     problems: z.array(zFieldError)
 });
 
+export const zRuleCheck = z.object({
+    path: z.string(),
+    expected: z.string(),
+    actual: z.string().optional(),
+    matched: z.boolean()
+});
+
 export const zRuleTestResult = z.object({
     matched: z.boolean(),
     action: z.string(),
     algorithm: z.string(),
-    confidence: z.int()
+    confidence: z.int(),
+    checks: z.array(zRuleCheck)
 });
 
 export const zEventCaseExportRequest = z.object({
@@ -387,7 +407,7 @@ export const zAgentEnrollment = z.object({
     policy_id: z.string().optional(),
     policy_version: z.int().optional(),
     ignored_at: z.iso.datetime({ offset: true }).optional(),
-    runtime_state: zAgentRuntimeState.optional()
+    runtime_state: zAgentRuntimeReport.optional()
 });
 
 export const zAgentPolicyDocument = z.object({
@@ -830,6 +850,11 @@ export const zSettingField = z.enum([
     'decision_model'
 ]);
 
+export const zEnvironmentOwnSettings = z.object({
+    environment_id: z.string(),
+    fields: z.array(zSettingField).min(1)
+});
+
 /**
  * Connectivity derived from the last heartbeat.
  */
@@ -845,13 +870,13 @@ export const zAgentVersionStatus = z.enum([
 ]);
 
 /**
- * in_sync / drift: the daemon's reported installed policy matches / differs from the effective one. refused: the daemon could not write the policy file. unknown: no report yet. unassigned: no effective policy.
+ * in_sync / drift: the installed policy the daemon reports matches / differs from the effective one. not_reported: the daemon has reported no installed policy. refused: the daemon could not write the policy file. unassigned: no effective policy.
  */
 export const zAgentPolicyStatus = z.enum([
     'in_sync',
     'drift',
+    'not_reported',
     'refused',
-    'unknown',
     'unassigned'
 ]);
 
@@ -880,36 +905,6 @@ export const zEffectivePolicy = z.object({
     ])
 });
 
-export const zAgent = z.object({
-    revision: zRevision,
-    id: z.string(),
-    application_id: z.string(),
-    environment_id: z.string(),
-    hostname: z.string(),
-    alias: z.string().optional(),
-    display_name: z.string(),
-    runtime: z.string(),
-    version: z.string(),
-    status: zAgentStatus,
-    version_status: zAgentVersionStatus,
-    policy_status: zAgentPolicyStatus,
-    last_seen_at: z.iso.datetime({ offset: true }),
-    registered_at: z.iso.datetime({ offset: true }),
-    ignored_at: z.iso.datetime({ offset: true }).optional(),
-    effective_policy: zEffectivePolicy.optional(),
-    runtime_state: zAgentRuntimeState.optional(),
-    reported_status: z.string().optional()
-});
-
-export const zAgentConflict = zError.and(z.object({
-    current: zAgent.optional()
-}));
-
-export const zAgentList = z.object({
-    items: z.array(zAgent),
-    total: z.int()
-});
-
 /**
  * installation: no ids. application: application_id. environment: application_id and environment_id (which must belong to it).
  */
@@ -930,6 +925,37 @@ export const zPolicyRef = z.object({
     version: z.int()
 });
 
+export const zAgent = z.object({
+    revision: zRevision,
+    id: z.string(),
+    application_id: z.string(),
+    environment_id: z.string(),
+    hostname: z.string(),
+    alias: z.string().optional(),
+    display_name: z.string(),
+    runtime: z.string(),
+    version: z.string(),
+    status: zAgentStatus,
+    version_status: zAgentVersionStatus,
+    policy_status: zAgentPolicyStatus,
+    last_seen_at: z.iso.datetime({ offset: true }),
+    registered_at: z.iso.datetime({ offset: true }),
+    ignored_at: z.iso.datetime({ offset: true }).optional(),
+    effective_policy: zEffectivePolicy.optional(),
+    installed_policy: zPolicyRef.optional(),
+    runtime_state: zAgentRuntimeState.optional(),
+    reported_status: z.string().optional()
+});
+
+export const zAgentConflict = zError.and(z.object({
+    current: zAgent.optional()
+}));
+
+export const zAgentList = z.object({
+    items: z.array(zAgent),
+    total: z.int()
+});
+
 /**
  * One change to what a scope runs. Without `target` the scope stopped running its own policy and inherits.
  */
@@ -943,6 +969,24 @@ export const zPolicyAssignment = z.object({
     created_by: zActor.optional(),
     created_at: z.iso.datetime({ offset: true }),
     superseded_at: z.iso.datetime({ offset: true }).optional()
+});
+
+export const zPolicyShare = z.object({
+    policy: zPolicyRef.optional(),
+    agents: z.int()
+});
+
+export const zPolicyCoverage = z.object({
+    application_id: z.string(),
+    environment_id: z.string(),
+    assignment: zPolicyAssignment.optional(),
+    agents: z.int(),
+    running: z.array(zPolicyShare),
+    reporting_only: z.int()
+});
+
+export const zPolicyCoverageList = z.object({
+    items: z.array(zPolicyCoverage)
 });
 
 export const zPolicyAssignmentList = z.object({
@@ -997,14 +1041,6 @@ export const zPolicyConflict = zError.and(z.object({
 
 export const zPolicyName = z.string().min(1).max(80).regex(/^\S(.*\S)?$/);
 
-export const zPolicyCreate = z.object({
-    name: zPolicyName,
-    description: z.string().max(500).optional(),
-    application_id: z.string().optional(),
-    rules: z.array(zRuleInput).min(1).max(500).optional(),
-    note: z.string().max(200).optional()
-});
-
 export const zPolicyPatch = z.object({
     expected_revision: zExpectedRevision,
     name: zPolicyName.optional(),
@@ -1018,8 +1054,20 @@ export const zPolicyVersionCreate = z.object({
     note: z.string().max(200).optional()
 });
 
+export const zDefaultRulesAction = z.enum(['block', 'log']);
+
+export const zPolicyCreate = z.object({
+    name: zPolicyName,
+    description: z.string().max(500).optional(),
+    application_id: z.string().optional(),
+    action: zDefaultRulesAction.optional(),
+    rules: z.array(zRuleInput).min(1).max(500).optional(),
+    note: z.string().max(200).optional()
+});
+
 export const zPolicyRestore = z.object({
-    based_on_latest: zBasedOnLatest
+    based_on_latest: zBasedOnLatest,
+    action: zDefaultRulesAction.optional()
 });
 
 export const zEventType = z.enum([
@@ -1363,15 +1411,20 @@ export const zCleanupReport = z.object({
     })
 });
 
+export const zPolicyChange = z.object({
+    from: zPolicyRef.optional(),
+    to: zPolicyRef.optional(),
+    agents: z.int()
+});
+
 export const zPolicyAssignmentPreview = z.object({
     revision: z.int().gte(0),
     target: zPolicyRef.optional(),
     canary_percent: z.int().optional(),
     baseline: zPolicyRef.optional(),
     affected_agents: z.int(),
-    target_agents: z.int(),
-    baseline_agents: z.int(),
-    unprotected_agents: z.int().optional(),
+    changes: z.array(zPolicyChange),
+    smallest_canary_percent: z.int().gte(1).lte(100).optional(),
     overridden_scopes: z.array(zPolicyScopeView)
 });
 
@@ -1385,15 +1438,18 @@ export const zScopeSettings = z.object({
     environment_id: z.string().optional(),
     hardening: z.object({
         effective: zHardening,
+        inherited: zHardening,
         own: zHardeningFields,
         sources: zHardeningSources
     }),
     allowlist: z.object({
         effective: zAllowlist,
+        inherited: zAllowlist,
         own: zAllowlistOwn,
         sources: zAllowlistSources
     }),
     decision_model: zDecisionModelSetting,
+    environments_with_own: z.array(zEnvironmentOwnSettings).optional(),
     updated_at: z.iso.datetime({ offset: true }).optional(),
     updated_by: zActor.optional(),
     revision: z.string()
@@ -2348,6 +2404,15 @@ export const zCreatePolicyAssignmentBody = zPolicyAssignmentChange;
  * Applied
  */
 export const zCreatePolicyAssignmentResponse = zPolicyAssignment;
+
+export const zListPolicyCoverageQuery = z.object({
+    application_id: zResourceId.optional()
+});
+
+/**
+ * One item per environment, by application name and then environment name
+ */
+export const zListPolicyCoverageResponse = zPolicyCoverageList;
 
 export const zListPolicyAssignmentHistoryQuery = z.object({
     scope_kind: zScopeKind,

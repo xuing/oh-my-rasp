@@ -11,9 +11,9 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-// livePolicies limits policies (p) to those whose application (a, joined on
-// p.application_id) was not deleted.
-const livePolicies = `(p.application_id IS NULL OR a.deleted_at IS NULL)`
+// livePolicies limits policies (p) to those that did not end with their
+// application.
+const livePolicies = `p.deleted_at IS NULL`
 
 const policySummarySelect = `
 	SELECT p.revision, p.id, p.name, p.description, COALESCE(p.application_id, ''), COALESCE(a.name, ''),
@@ -365,7 +365,6 @@ func (s *Store) GetPolicyVersion(ctx context.Context, policyID string, number in
 	}
 	version, err := scanPolicyVersion(s.one().QueryRowContext(ctx, versionSelect+`
 		JOIN policies p ON p.id = v.policy_id
-		LEFT JOIN applications a ON a.id = p.application_id
 		WHERE v.policy_id = $1 AND v.version = $2 AND `+livePolicies, policyID, number), true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return control.PolicyVersion{}, control.ErrNotFound
@@ -719,7 +718,6 @@ func (s *Store) assignmentFacts(ctx context.Context, q reader, draft control.Ass
 	err = q.QueryRowContext(ctx, `
 		SELECT p.name, COALESCE(p.application_id, ''), p.archived_at IS NOT NULL, v.version IS NOT NULL, COALESCE(v.rule_count, 0)
 		FROM policies p
-		LEFT JOIN applications a ON a.id = p.application_id
 		LEFT JOIN policy_versions v ON v.policy_id = p.id AND v.version = $2
 		WHERE p.id = $1 AND `+livePolicies,
 		policyID, number).Scan(&facts.Target.PolicyName, &facts.Target.ApplicationID, &facts.Target.Archived, &facts.Target.VersionFound, &facts.Target.RuleCount)

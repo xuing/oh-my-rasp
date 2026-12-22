@@ -20,7 +20,8 @@ import { CopyButton, Identifier } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
-import { AgentStatus, PolicyStatusBadge, reportedStatusLabel, VersionStatusBadge } from "./presentation";
+import { PolicyLink } from "../policies/running-policy";
+import { AgentMode, AgentStatus, PolicyStatusBadge, reportedStatusLabel, VersionStatusBadge } from "./presentation";
 import { useLastShown } from "@/ui/overlay";
 import { FormFooter } from "@/ui/form-footer";
 
@@ -104,7 +105,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
               label: t.instances.effectivePolicy,
               value: policy ? (
                 <span className="flex flex-wrap items-center gap-2">
-                  {policy.policy_name} <span className="text-fg-subtle">v{policy.version}</span>
+                  <PolicyLink policy={policy} />
                   <Badge tone={policy.rollout === "full" ? "neutral" : "accent"}>{t.agents.rollout[policy.rollout]}</Badge>
                 </span>
               ) : (
@@ -115,17 +116,12 @@ function AgentDetail({ agent }: { agent: Agent }) {
               label: t.instances.installedPolicy,
               value: (
                 <span className="flex flex-wrap items-center gap-2">
-                  {state?.installed_policy_id ? (
-                    <span>
-                      <Identifier value={state.installed_policy_id} />
-                      {state.installed_policy_version ? ` · v${state.installed_policy_version}` : ""}
-                    </span>
-                  ) : null}
+                  {agent.installed_policy ? <PolicyLink policy={agent.installed_policy} /> : null}
                   <PolicyStatusBadge status={agent.policy_status} />
                 </span>
               ),
             },
-            ...(state?.mode ? [{ label: t.instances.mode, value: state.mode }] : []),
+            { label: t.instances.modeLabel, value: <AgentMode mode={state?.mode} /> },
             ...(state?.outside_request ? [{ label: t.instances.outsideRequest, value: state.outside_request }] : []),
             ...(misses ? [{ label: t.instances.hookMisses, value: misses }] : []),
           ]}

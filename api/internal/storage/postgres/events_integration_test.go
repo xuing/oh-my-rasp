@@ -111,7 +111,7 @@ func TestPostgresStoreBrowsesEventsNewestFirst(t *testing.T) {
 		if !event.OccurredAt.Equal(storetest.EventTime(want[i])) {
 			t.Fatalf("event %d: expected occurred_at %s, got %s", i, want[i].Format(time.RFC3339Nano), event.OccurredAt.Time().Format(time.RFC3339Nano))
 		}
-		if i > 0 && control.CompareEventsNewestFirst(whole.Items[i-1], event) >= 0 {
+		if i > 0 && whole.Items[i-1].OccurredAt.Equal(event.OccurredAt) && whole.Items[i-1].ID <= event.ID {
 			t.Fatalf("events %d and %d are out of order: %s then %s", i-1, i, whole.Items[i-1].ID, event.ID)
 		}
 		if event.Agent == nil || event.Agent.ID != source.agent.ID || event.Agent.DisplayName() != "events-1" {

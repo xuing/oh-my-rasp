@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -63,6 +64,8 @@ func main() {
 		}
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	defer stopWorkers()
+	var workers sync.WaitGroup
 	alerts, err := alertDeliveryWorker(store, logger)
 	if err != nil {
 		logger.Error("invalid alert delivery settings", "error", err)
@@ -70,15 +73,14 @@ func main() {
 	}
 	server.WithAlertWebhook(alerts.Webhook)
 	if envBool("OHMYRASP_ALERT_DELIVERY_ENABLED", true) {
-		go alerts.Run(workerCtx)
+		workers.Go(func() { alerts.Run(workerCtx) })
 		logger.Info("alert delivery worker enabled")
 	}
 	if reconciler, ok := store.(httpapi.EventProjectionReconciler); ok && envBool("OHMYRASP_EVENT_PROJECTION_ENABLED", true) {
 		worker := httpapi.NewEventProjectionWorker(reconciler, logger, envDuration("OHMYRASP_EVENT_PROJECTION_INTERVAL", 15*time.Second))
-		go worker.Run(workerCtx)
+		workers.Go(func() { worker.Run(workerCtx) })
 		logger.Info("event projection worker enabled")
 	}
-	defer stopWorkers()
 
 	addr := env("OHMYRASP_API_ADDR", ":8080")
 	httpServer := &http.Server{
@@ -106,9 +108,14 @@ func main() {
 		}
 	}
 
+	stopWorkers()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := httpServer.Shutdown(ctx); err != nil {
+	err = httpServer.Shutdown(ctx)
+	// An alert being sent is recorded before the store closes, or the next
+	// process would send it again.
+	workers.Wait()
+	if err != nil {
 		logger.Error("server shutdown failed", "error", err)
 		os.Exit(1)
 	}
@@ -134,7 +141,6 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 	valkeyAddr := env("OHMYRASP_VALKEY_ADDR", "")
 	var limiter httpapi.RateLimiter
 	cleanup := func() {}
-	var valkeyCache *vkstore.Cache
 	if valkeyAddr != "" {
 		cache, err := vkstore.New(
 			valkeyAddr,
@@ -148,10 +154,9 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 			cache.Close()
 			return nil, nil, func() {}, err
 		}
-		valkeyCache = cache
 		limiter = cache
 		cleanup = func() { cache.Close() }
-		logger.Info("valkey cache enabled", "addr", valkeyAddr)
+		logger.Info("valkey enabled", "addr", valkeyAddr)
 	}
 	if postgresDSN == "" {
 		cleanup()
@@ -197,10 +202,6 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 	}
 	store.WithAgentOfflineTTL(envDuration("OHMYRASP_AGENT_OFFLINE_TTL", control.DefaultAgentOfflineTTL)).
 		WithBootstrapApplicationSecret(os.Getenv("OHMYRASP_BOOTSTRAP_APP_SECRET"))
-	if valkeyCache != nil {
-		store.WithSessionCache(valkeyCache)
-		logger.Info("postgres store valkey session cache enabled")
-	}
 	if clickHouseDSN != "" {
 		chDB, err := sql.Open("clickhouse", clickHouseDSN)
 		if err != nil {
@@ -268,31 +269,25 @@ func envInt64(name string, fallback int64) int64 {
 	return parsed
 }
 
-func envInt(name string, fallback int) int {
-	value := os.Getenv(name)
-	if value == "" {
-		return fallback
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil {
-		return fallback
-	}
-	return parsed
-}
-
 // alertDeliveryWorker builds the alert delivery worker from its settings,
 // which alert target tests share. A duration that is set must be a positive
 // one; the worker then refuses settings it cannot run with, as it would use
-// them.
+// them. The batch size and lease settings of earlier versions are no longer
+// read: the worker sends one delivery at a time, under a lease its request
+// timeout sets.
 func alertDeliveryWorker(store control.Store, logger *slog.Logger) (*alerting.Worker, error) {
-	options := alerting.Options{BatchSize: envInt("OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", 50)}
+	for _, retired := range []string{"OHMYRASP_ALERT_DELIVERY_BATCH_SIZE", "OHMYRASP_ALERT_DELIVERY_LEASE_TTL"} {
+		if os.Getenv(retired) != "" {
+			logger.Warn("this setting is no longer read: alert deliveries are sent one at a time, under a lease of the request timeout and two 5s margins", "setting", retired)
+		}
+	}
+	var options alerting.Options
 	for _, setting := range []struct {
 		name string
 		into *time.Duration
 	}{
 		{"OHMYRASP_ALERT_DELIVERY_INTERVAL", &options.Interval},
 		{"OHMYRASP_ALERT_DELIVERY_TIMEOUT", &options.RequestTimeout},
-		{"OHMYRASP_ALERT_DELIVERY_LEASE_TTL", &options.LeaseTTL},
 	} {
 		value := os.Getenv(setting.name)
 		if value == "" {
@@ -306,7 +301,7 @@ func alertDeliveryWorker(store control.Store, logger *slog.Logger) (*alerting.Wo
 	}
 	worker, err := alerting.NewWorker(store, logger, options)
 	if err != nil {
-		return nil, fmt.Errorf("OHMYRASP_ALERT_DELIVERY_TIMEOUT and OHMYRASP_ALERT_DELIVERY_LEASE_TTL: %w", err)
+		return nil, fmt.Errorf("OHMYRASP_ALERT_DELIVERY_TIMEOUT: %w", err)
 	}
 	return worker, nil
 }

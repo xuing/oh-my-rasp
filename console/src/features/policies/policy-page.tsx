@@ -1,23 +1,24 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { AlertTriangle, Archive, ArchiveRestore, Copy, ListChecks, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, Copy, GitCompare, ListChecks, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "@/ui/toaster";
 import { getPolicyOptions, getPolicyVersionOptions, restorePolicyDefaultsMutation, updatePolicyMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { validatePolicyRules } from "@/api/gen/sdk.gen";
-import type { FieldError, Policy, PolicyVersion, RuleInput } from "@/api/gen/types.gen";
+import type { FieldError, Policy, PolicyAlgorithm, PolicyScopeView, PolicyVersion, RuleInput } from "@/api/gen/types.gen";
 import { actorName } from "@/api/actor";
-import { useMe } from "@/api/me";
+import { useApplications, useMe } from "@/api/me";
 import { postReadOptions } from "@/api/post-read";
 import { useAction } from "@/api/use-action";
 import { fieldMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";
+import type { Catalog } from "@/i18n/catalog";
 import { cn } from "@/lib/cn";
 import { useDebounced } from "@/lib/use-debounced";
 import { Badge } from "@/ui/badge";
 import { Button, IconButton } from "@/ui/button";
 import { Tooltip } from "@/ui/controls";
-import { type Column, DataTable } from "@/ui/data-table";
+import { type Column, DataTable, useSelection } from "@/ui/data-table";
 import { ConfirmDialog } from "@/ui/dialog";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/ui/menu";
@@ -26,8 +27,13 @@ import { SearchBox } from "@/ui/search-box";
 import { Segmented } from "@/ui/segmented";
 import { ErrorState, Notice, Skeleton } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
+import { findAlgorithm, useAlgorithms } from "./algorithms";
+import { AssignDialog } from "./assign-dialog";
+import { runningUnder, together } from "./coverage";
+import { RunningPolicy, useCoverage } from "./running-policy";
 import { PolicyDetailsDialog } from "./policy-details-dialog";
 import { describeChanges, OwnerLabel, rolloutText, RuleActionBadge, RuleSeverity, scopeName } from "./presentation";
+import { VersionChanges } from "./rule-changes";
 import { RuleSheet, type RuleSheetMode } from "./rule-sheet";
 import { RulesJson } from "./rules-json";
 import {
@@ -36,11 +42,13 @@ import {
   formatRules,
   fromDraft,
   hasChanges,
+  maxRules,
   normalizeRule,
   type ParsedRules,
   parseRules,
   type RuleDiff,
   type RuleProblem,
+  type ruleActions,
   splitProblems,
   toDraft,
 } from "./rules";
@@ -86,6 +94,7 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
   // meanwhile, the save is refused rather than silently replacing it.
   const [draft, setDraft] = useState<{ base: PolicyVersion; basedOnLatest: number; rules: DraftRule[] } | null>(null);
   const [dialog, setDialog] = useState<"details" | "restore" | "archive" | null>(null);
+  const [restoreAction, setRestoreAction] = useState<"block" | "log">("block");
   const editable = may("createPolicyVersion") && !policy.archived_at;
   const shown = version.isPlaceholderData ? undefined : version.data;
   const select = (next: number) => navigate({ search: (previous) => ({ ...previous, version: next === latest ? undefined : next }), replace: true });
@@ -172,11 +181,12 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
           ) : (
             <RulesView
               version={version.data}
+              previous={policy.versions[policy.versions.findIndex((candidate) => candidate.version === selected) + 1]?.version}
               loading={version.isPending || version.isPlaceholderData}
               onEdit={editable && shown ? () => setDraft({ base: shown, basedOnLatest: policy.latest_version ?? 0, rules: toDraft(shown.rules) }) : undefined}
             />
           )}
-          <WhereItRuns policy={policy} />
+          <WhereItRuns policy={policy} version={selected} />
         </div>
       </div>
       <PolicyDetailsDialog policy={policy} fetchedAt={fetchedAt} open={dialog === "details"} onOpenChange={(open) => setDialog(open ? "details" : null)} />
@@ -188,11 +198,16 @@ function PolicyDetail({ policy, fetchedAt }: { policy: Policy; fetchedAt: number
         confirmLabel={t.policies.restoreDefaults}
         tone="primary"
         onConfirm={async () => {
-          const result = await restore.runAsync({ path: { policyID: policy.id }, body: { based_on_latest: policy.latest_version ?? 0 } });
+          const result = await restore.runAsync({
+            path: { policyID: policy.id },
+            body: { based_on_latest: policy.latest_version ?? 0, action: restoreAction },
+          });
           toast.success(latest !== undefined && result.version <= latest ? t.policies.restoredSame(result.version) : t.policies.restoredNew(result.version));
           select(result.version);
         }}
-      />
+      >
+        <DefaultRulesAction value={restoreAction} onChange={setRestoreAction} />
+      </ConfirmDialog>
       <ConfirmDialog
         open={dialog === "archive"}
         onOpenChange={(open) => setDialog(open ? "archive" : null)}
@@ -258,19 +273,24 @@ function VersionRail({
   );
 }
 
-function ruleColumns(t: ReturnType<typeof useI18n>["t"]): Column<RuleInput>[] {
+function ruleColumns(t: Catalog, hooks: readonly PolicyAlgorithm[]): Column<RuleInput>[] {
   return [
     {
       id: "rule",
       header: t.policies.rule,
       primary: true,
-      cell: (rule) => (
-        <span className="grid min-w-0">
-          <span className="truncate font-medium">{rule.name}</span>
-          {rule.tags?.length ? <span className="truncate text-xs text-fg-subtle">{rule.tags.join(", ")}</span> : null}
-        </span>
-      ),
+      cell: (rule) => {
+        const about = rule.description || findAlgorithm(hooks, rule.hook, rule.algorithm)?.description || rule.tags?.join(", ");
+        return (
+          <span className="grid min-w-0">
+            <span className="truncate font-medium">{rule.name}</span>
+            {about ? <span className="truncate text-xs text-fg-subtle">{about}</span> : null}
+          </span>
+        );
+      },
     },
+    { id: "action", header: t.policies.action, width: 6, rank: 1, cell: (rule) => <RuleActionBadge action={rule.action} /> },
+    { id: "severity", header: t.policies.severity, width: 7.5, rank: 1, cell: (rule) => <RuleSeverity severity={rule.severity} /> },
     {
       id: "hook",
       header: t.policies.hook,
@@ -278,20 +298,6 @@ function ruleColumns(t: ReturnType<typeof useI18n>["t"]): Column<RuleInput>[] {
       rank: 2,
       cell: (rule) => <code className="truncate font-mono text-[13px]">{rule.hook}</code>,
     },
-    {
-      id: "algorithm",
-      header: t.policies.algorithm,
-      width: 13,
-      rank: 3,
-      cell: (rule) =>
-        rule.algorithm ? (
-          <code className="block truncate font-mono text-[13px]">{rule.algorithm}</code>
-        ) : (
-          <span className="text-fg-subtle">{t.policies.anyAlgorithm}</span>
-        ),
-    },
-    { id: "action", header: t.policies.action, width: 6, rank: 1, cell: (rule) => <RuleActionBadge action={rule.action} /> },
-    { id: "severity", header: t.policies.severity, width: 7.5, rank: 1, cell: (rule) => <RuleSeverity severity={rule.severity} /> },
     {
       id: "type",
       header: t.policies.type,
@@ -303,10 +309,23 @@ function ruleColumns(t: ReturnType<typeof useI18n>["t"]): Column<RuleInput>[] {
 }
 
 const matchesRule = (rule: RuleInput, query: string) =>
-  [rule.name, rule.hook, rule.algorithm ?? "", rule.expression, ...(rule.tags ?? [])].some((text) => text.toLowerCase().includes(query));
+  [rule.name, rule.hook, rule.algorithm, rule.description, rule.expression, ...(rule.tags ?? [])].some((text) => text?.toLowerCase().includes(query));
 
-function RulesView({ version, loading, onEdit }: { version: PolicyVersion | undefined; loading: boolean; onEdit?: () => void }) {
+function RulesView({
+  version,
+  previous,
+  loading,
+  onEdit,
+}: {
+  version: PolicyVersion | undefined;
+  /** The version before this one, which it can be compared with. */
+  previous: number | undefined;
+  loading: boolean;
+  onEdit?: () => void;
+}) {
   const { t } = useI18n();
+  const hooks = useAlgorithms();
+  const [comparing, setComparing] = useState(false);
   const navigate = route.useNavigate();
   const { q = "", rule: open } = route.useSearch();
   const setSearch = (patch: { q?: string; rule?: string }) =>
@@ -323,6 +342,12 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
       actions={
         <>
           <SearchBox value={q} onCommit={(next) => setSearch({ q: next || undefined })} label={t.policies.filterRules} className="w-52 max-sm:w-full" />
+          {previous !== undefined ? (
+            <Button size="sm" variant="ghost" aria-expanded={comparing} onClick={() => setComparing((shown) => !shown)}>
+              <GitCompare />
+              {t.policies.changesSince(previous)}
+            </Button>
+          ) : null}
           {onEdit ? (
             <Button size="sm" variant="primary" onClick={onEdit}>
               <Pencil />
@@ -332,9 +357,14 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
         </>
       }
     >
+      {comparing && version && previous !== undefined && !loading ? (
+        <div className="border-b px-4 py-3">
+          <VersionChanges policyId={version.policy_id} from={previous} to={version.version} />
+        </div>
+      ) : null}
       <DataTable
         label={t.policies.rules}
-        columns={ruleColumns(t)}
+        columns={ruleColumns(t, hooks)}
         rows={loading ? undefined : rows}
         loading={loading}
         getRowId={(rule) => rule.id ?? rule.name}
@@ -347,6 +377,25 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
         onApply={() => setSearch({ rule: undefined })}
       />
     </Panel>
+  );
+}
+
+/** Whether the default rules start by blocking or by watching. */
+function DefaultRulesAction({ value, onChange }: { value: "block" | "log"; onChange: (value: "block" | "log") => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="grid justify-items-start gap-1.5">
+      <Segmented
+        label={t.policies.startFrom}
+        value={value}
+        onValueChange={onChange}
+        options={[
+          { value: "block", label: t.policies.startBlock },
+          { value: "log", label: t.policies.startLog },
+        ]}
+      />
+      <p className="text-xs text-fg-muted">{t.policies.startHint[value]}</p>
+    </div>
   );
 }
 
@@ -393,6 +442,13 @@ function DraftEditor({
   const [discardingJson, setDiscardingJson] = useState(false);
   const [sheet, setSheet] = useState<{ mode: RuleSheetMode; index?: number } | null>(null);
   const [saving, setSaving] = useState(false);
+  const hooks = useAlgorithms();
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase();
+  const rows = rules.filter((entry) => !needle || matchesRule(entry.rule, needle));
+  const { selection, ids, clear } = useSelection(rows, (entry) => entry.key, maxRules, needle);
+  const setAction = (action: (typeof ruleActions)[number]) =>
+    onChange(rules.map((entry) => (ids.includes(entry.key) ? { ...entry, rule: { ...entry.rule, action } } : entry)));
   const inputs = fromDraft(rules);
   const diff = diffRules(base.rules, inputs);
   const dirty = hasChanges(diff);
@@ -459,7 +515,7 @@ function DraftEditor({
   };
 
   const columns: Column<DraftRule>[] = [
-    ...ruleColumns(t).map((column) => ({
+    ...ruleColumns(t, hooks).map((column) => ({
       ...column,
       cell: (entry: DraftRule) =>
         column.id === "rule" ? (
@@ -541,6 +597,7 @@ function DraftEditor({
             {t.policies.addRule}
           </Button>
         ) : null}
+        {json === null ? <SearchBox value={filter} onCommit={setFilter} label={t.policies.filterRules} className="w-52 max-sm:w-full" /> : null}
         <div className="ml-auto flex items-center gap-2 text-xs">
           <p aria-live="polite">
             <VerdictText verdict={verdict} />
@@ -563,16 +620,39 @@ function DraftEditor({
               ))}
             </Notice>
           ) : null}
+          {ids.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 border-b bg-surface-2 px-4 py-2 text-sm">
+              <span className="mr-1 text-fg-muted">{t.common.selected(ids.length)}</span>
+              {(["block", "log"] as const).map((action) => (
+                <Button key={action} size="sm" onClick={() => setAction(action)}>
+                  {t.policies.setTo(t.policies.ruleAction[action])}
+                </Button>
+              ))}
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  onChange(rules.filter((entry) => !ids.includes(entry.key)));
+                  clear();
+                }}
+              >
+                <Trash2 />
+                {t.policies.delete}
+              </Button>
+            </div>
+          ) : null}
           <DataTable
             label={t.policies.draftOf(base.version)}
             columns={columns}
-            rows={rules}
+            rows={rows}
+            selection={selection}
+            rowName={(entry) => entry.rule.name}
             getRowId={(entry) => entry.key}
             onRowClick={(entry) => {
               const index = indexOf.get(entry.key) ?? -1;
               setSheet({ mode: { kind: "edit", rule: entry.rule, problems: problemsFor(index) }, index });
             }}
-            empty={{ icon: ListChecks, title: t.policies.noRules }}
+            empty={{ icon: needle ? Search : ListChecks, title: needle ? t.policies.noMatch : t.policies.noRules }}
           />
         </>
       ) : (
@@ -634,33 +714,81 @@ function VerdictText({ verdict }: { verdict: Verdict }) {
   }
 }
 
-function WhereItRuns({ policy }: { policy: Policy }) {
+/** Every place that runs a version of this policy, on how many of its instances, and the way to run it in another. */
+function WhereItRuns({ policy, version }: { policy: Policy; version: number | undefined }) {
   const { t } = useI18n();
+  const { may } = useMe();
+  const applications = useApplications();
+  const coverage = useCoverage();
+  const [assigning, setAssigning] = useState(false);
+  const chosen = version ?? policy.latest_version;
+  const owner = applications.filter((app) => !policy.application_id || app.id === policy.application_id);
+  const scopes: PolicyScopeView[] = [
+    ...(policy.application_id ? [] : [{ kind: "installation" as const }]),
+    ...owner.flatMap((app): PolicyScopeView[] => {
+      const application = { application_id: app.id, application_name: app.name };
+      return [
+        { kind: "application", ...application },
+        ...app.environments.map((environment) => ({
+          kind: "environment" as const,
+          ...application,
+          environment_id: environment.id,
+          environment_name: environment.name,
+        })),
+      ];
+    }),
+  ];
   return (
-    <Panel title={t.policies.whereItRuns}>
+    <Panel
+      title={t.policies.whereItRuns}
+      actions={
+        may("createPolicyAssignment") && !policy.archived_at && chosen !== undefined ? (
+          <Button size="sm" onClick={() => setAssigning(true)}>
+            {t.policies.assignTo}
+          </Button>
+        ) : null
+      }
+    >
       {policy.assignments.length === 0 ? (
         <p className="text-sm text-fg-muted">{t.policies.notAssigned}</p>
       ) : (
-        <ul className="grid gap-2">
-          {policy.assignments.map((assignment) => (
-            <li key={assignment.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              <span className="font-medium">{scopeName(t, assignment.scope)}</span>
-              {assignment.target ? <span className="text-fg-muted tnum">v{assignment.target.version}</span> : null}
-              <span className="text-fg-muted">{rolloutText(t, assignment)}</span>
-              {assignment.scope.application_id ? (
-                <Link
-                  to="/apps/$appId/protection"
-                  params={{ appId: assignment.scope.application_id }}
-                  search={{ env: assignment.scope.environment_id }}
-                  className={cn("ml-auto text-xs", linkClass)}
-                >
-                  {t.policies.openProtection}
-                </Link>
-              ) : null}
-            </li>
-          ))}
+        <ul className="grid gap-3">
+          {policy.assignments.map((assignment) => {
+            const here = together(coverage.data?.items.filter((environment) => environment.assignment?.id === assignment.id) ?? []);
+            return (
+              <li key={assignment.id} className="grid gap-1 text-sm">
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-medium">{scopeName(t, assignment.scope)}</span>
+                  <span className="text-fg-muted">{rolloutText(t, assignment)}</span>
+                  {assignment.scope.application_id ? (
+                    <Link
+                      to="/apps/$appId/protection"
+                      params={{ appId: assignment.scope.application_id }}
+                      search={{ env: assignment.scope.environment_id }}
+                      className={cn("ml-auto text-xs", linkClass)}
+                    >
+                      {t.policies.openProtection}
+                    </Link>
+                  ) : null}
+                </p>
+                {coverage.data ? (
+                  <RunningPolicy
+                    running={runningUnder(assignment, here.running)}
+                    agents={here.agents}
+                    label={t.policies.runsIn(scopeName(t, assignment.scope))}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       )}
+      <AssignDialog
+        scopes={scopes}
+        start={chosen === undefined ? undefined : { policy_id: policy.id, policy_name: policy.name, version: chosen }}
+        open={assigning}
+        onOpenChange={setAssigning}
+      />
     </Panel>
   );
 }

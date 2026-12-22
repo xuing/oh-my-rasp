@@ -89,7 +89,7 @@ The control plane splits durable state, analytics, and volatile cache across thr
 |---|---|---|---|
 | **PostgreSQL** | `postgres` | Users, hashed sessions, applications and hashed secrets, environments, agents, policy sets and immutable promoted versions, dependency inventory, baseline findings, settings, alert rules/deliveries, audit logs, and `event_ingest_outbox`. | Authoritative system of record (`api/internal/storage/migrations/postgres/`). |
 | **ClickHouse** | `clickhouse/clickhouse-server` | A projection of security and performance events without their content, rebuilt from PostgreSQL a month at a time; dependency observations and rule-overhead rollups (`api/internal/storage/migrations/clickhouse/`). | Events are stored in PostgreSQL `event_ingest_outbox` only. While ClickHouse is unreachable the months they changed stay due, and `EventProjectionWorker` rebuilds them when it recovers (`ohmyrasp_event_projection_unprojected_months`). |
-| **Valkey** | `valkey/valkey` | Cached user sessions (`ohmyrasp:session:*`), atomic fixed-window rate-limit counters (`ohmyrasp:ratelimit:*`, default `600` req/`1m`), and distributed login throttle state (`ohmyrasp:login-throttle:*`). | Volatile cache only (`api/internal/storage/valkey/cache.go`). Rebuildable from PostgreSQL and live traffic. Agent policy documents are never cached: every pull is built from PostgreSQL in one snapshot, so a policy, assignment or setting change shows in the next pull. |
+| **Valkey** | `valkey/valkey` | Atomic fixed-window rate-limit counters (`ohmyrasp:ratelimit:*`, default `600` req/`1m`), and distributed login throttle state (`ohmyrasp:login-throttle:*`). | Volatile cache only (`api/internal/storage/valkey/cache.go`). It holds nothing but these counts. Sessions are read from PostgreSQL on every request. Agent policy documents are never cached: every pull is built from PostgreSQL in one snapshot, so a policy, assignment or setting change shows in the next pull. |
 
 ## RBAC and Audit Boundaries
 
@@ -98,7 +98,7 @@ Access control (`api/internal/control/types.go`, `api/internal/httpapi/rbac.go`)
 - **Human roles**:
   - `viewer`: read access across applications, agents, policies, events, analytics, settings, alert rules/deliveries, and audit logs.
   - `security_engineer`: all `viewer` permissions plus managing applications (including secret rotation), agents, policies/evaluation, event lifecycle (including recycle bin), settings, and alert rules.
-  - `admin`: all `security_engineer` permissions plus user account reads and administration (`users:read`, `users:manage`). Disabling a user revokes sessions in both PostgreSQL and Valkey.
+  - `admin`: all `security_engineer` permissions plus user account reads and administration (`users:read`, `users:manage`). Disabling a user revokes their sessions.
 - **Machine credentials**:
   - Agent and application endpoints require `X-OhMyRasp-App-ID` and `X-OhMyRasp-App-Secret`.
   - Fleet-wide scrape authentication and operator-scoped metrics follow the [application entitlement contract](subsystems/control-plane.md#application-entitlements).

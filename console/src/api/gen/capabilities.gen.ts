@@ -48,6 +48,7 @@ export const operationCapability = {
   listPolicyAlgorithms: "policies:read",
   listPolicyAssignmentHistory: "policies:read",
   listPolicyAssignments: "policies:read",
+  listPolicyCoverage: "policies:read",
   listUsers: "users:read",
   previewPolicyAssignment: "policies:manage",
   purgeEvents: "events:manage",

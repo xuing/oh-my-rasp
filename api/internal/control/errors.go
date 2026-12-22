@@ -24,9 +24,6 @@ var (
 	// would withdraw the policy it runs, and a state the operator has to
 	// repair is no withdrawal.
 	ErrInconsistentPlacement = fmt.Errorf("%w: the agent's environment does not belong to its application", ErrUnavailable)
-	// ErrNotImplemented answers an operation the contract declares but this
-	// build does not serve yet.
-	ErrNotImplemented = errors.New("not implemented")
 	// ErrLeaseLost reaches only the background workers that hold leases; no
 	// request path returns it.
 	ErrLeaseLost = errors.New("lease lost")

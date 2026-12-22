@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
@@ -36,38 +35,6 @@ func TestCacheIntegrationValkeyWorkflow(t *testing.T) {
 	defer other.Close()
 	other.WithKeyNamespace(fmt.Sprintf("test:valkey-other:%d", suffix))
 
-	sessionHash := fmt.Sprintf("session_%d", suffix)
-	user := control.User{
-		ID:        "usr_cache",
-		Email:     "cache@example.test",
-		Name:      "Cache User",
-		Roles:     []control.Role{control.RoleAdmin},
-		CreatedAt: time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC),
-	}
-	if err := cache.SetSessionUser(ctx, sessionHash, user, time.Minute); err != nil {
-		t.Fatalf("set session user: %v", err)
-	}
-	gotUser, found, err := cache.GetSessionUser(ctx, sessionHash)
-	if err != nil {
-		t.Fatalf("get session user: %v", err)
-	}
-	if !found || gotUser.ID != user.ID || gotUser.PasswordHash != "" {
-		t.Fatalf("unexpected cached user found=%v user=%#v", found, gotUser)
-	}
-	if err := cache.DeleteSession(ctx, sessionHash); err != nil {
-		t.Fatalf("delete session: %v", err)
-	}
-	if _, found, err := cache.GetSessionUser(ctx, sessionHash); err != nil || found {
-		t.Fatalf("expected deleted session miss, found=%v err=%v", found, err)
-	}
-
-	if err := cache.SetSessionUser(ctx, sessionHash, user, time.Minute); err != nil {
-		t.Fatalf("set session user again: %v", err)
-	}
-	if _, found, err := other.GetSessionUser(ctx, sessionHash); err != nil || found {
-		t.Fatalf("a session leaked into another namespace, found=%v err=%v", found, err)
-	}
-
 	rateKey := fmt.Sprintf("rate_%d", suffix)
 	first, err := cache.Allow(ctx, rateKey, 2, time.Minute)
 	if err != nil {
@@ -83,6 +50,9 @@ func TestCacheIntegrationValkeyWorkflow(t *testing.T) {
 	}
 	if !first.Allowed || !second.Allowed || third.Allowed || third.Remaining != 0 {
 		t.Fatalf("unexpected rate decisions: %#v %#v %#v", first, second, third)
+	}
+	if elsewhere, err := other.Allow(ctx, rateKey, 2, time.Minute); err != nil || !elsewhere.Allowed {
+		t.Fatalf("another namespace shares the count: %#v (%v)", elsewhere, err)
 	}
 
 	throttleKey := fmt.Sprintf("ip:198.51.100.1|acct:user_%d@example.test", suffix)

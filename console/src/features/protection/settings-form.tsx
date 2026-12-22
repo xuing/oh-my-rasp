@@ -8,6 +8,7 @@ import type { DecisionModelInput, ScopeSettings, ScopeSettingsPatch, SettingSour
 import { zAllowlistEntry, zDecisionModelInput, zHardeningMode, zOutsideRequestAction } from "@/api/gen/zod.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
+import { useAppScope } from "@/shell/app-scope";
 import type { Catalog } from "@/i18n/catalog";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
@@ -19,9 +20,11 @@ import { Panel } from "@/ui/page";
 import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { Notice } from "@/ui/states";
-import { errorPlacesFor, type Own, type ScopeLevel, type SettingsChange, type SettingsState, toPatch, toState } from "./settings-model";
+import { errorPlacesFor, inheritedValues, type Own, type ScopeLevel, type SettingsChange, type SettingsState, toPatch, toState } from "./settings-model";
 import { applyFieldErrors, useEditForm } from "@/lib/form";
 import { FormError } from "@/ui/form-error";
+import { linkClass } from "@/ui/text";
+import { Link } from "@tanstack/react-router";
 
 const maxLines = 128;
 const { provider, fail_mode: failMode, trigger_mode: triggerMode } = zDecisionModelInput.shape;
@@ -120,6 +123,8 @@ type Scope = {
   original: FormValues;
   sourceLabel: (source: SettingSource) => string;
   inheritLabel: string;
+  /** What a field takes once this scope stops setting it, shown as soon as that is chosen. */
+  inherited: { [N in OwnField]: FormValues[N]["value"] };
 };
 
 /**
@@ -141,6 +146,7 @@ export function SettingsForm({
   readOnly: boolean;
 }) {
   const { t } = useI18n();
+  const { app } = useAppScope();
   const schema = useMemo(() => schemaFor(t), [t]);
   const original = toValues(toState(settings, level));
   const { form, changed, incoming, submit: submitWith, saved, discard } = useEditForm(original, zodResolver(schema), fetchedAt, settings.revision);
@@ -170,11 +176,13 @@ export function SettingsForm({
     else discard();
   });
   const guard = useDiscardGuard(dirty, { busy: save.isPending });
+  const inherited = inheritedValues(settings);
   const scope: Scope = {
     control: form.control,
     original,
     sourceLabel: (source) => (source === "default" ? t.protection.sourceDefault : t.protection.sourceFrom(sourceNames[source])),
     inheritLabel: level === "application" ? t.protection.useDefault : t.protection.inherit,
+    inherited: { ...inherited, allowlist_entries: joinLines(inherited.allowlist_entries) },
   };
   const sources: Record<OwnField, SettingSource> = {
     ...settings.hardening.sources,
@@ -182,11 +190,27 @@ export function SettingsForm({
     allowlist_entries: settings.allowlist.sources.entries,
   };
 
+  // Hardening blocks only in Enforce, so in Monitor its two switches are choices for later and do not look switched on.
+  const enforced = useWatch({ control: form.control, name: "mode.value" }) === "enforce";
+  const idle = enforced ? undefined : "data-[state=checked]:bg-fg-subtle/60";
+
   return (
     <form onSubmit={(event) => void submit(event)} noValidate>
       {/* Frozen while a save is out: its answer reloads the form, which would take an edit made meanwhile with it. */}
       <fieldset disabled={readOnly || save.isPending} className="grid min-w-0 gap-4">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
+        {settings.environments_with_own?.length ? (
+          <Notice>
+            {t.protection.ownSettings}{" "}
+            <span className="inline-flex flex-wrap gap-x-3">
+              {settings.environments_with_own.map(({ environment_id }) => (
+                <Link key={environment_id} to="." search={(previous) => ({ ...previous, env: environment_id })} className={linkClass}>
+                  {app.environments.find((environment) => environment.id === environment_id)?.name ?? environment_id}
+                </Link>
+              ))}
+            </span>
+          </Notice>
+        ) : null}
         <Panel title={t.protection.hardening} description={t.protection.hardeningHint}>
           <div className="grid divide-y">
             <OwnSetting scope={scope} name="mode" source={sources.mode} label={t.protection.mode} hint={t.protection.modeHint}>
@@ -199,11 +223,23 @@ export function SettingsForm({
                 />
               )}
             </OwnSetting>
-            <OwnSetting scope={scope} name="block_reflection_abuse" source={sources.block_reflection_abuse} label={t.protection.reflection}>
-              {({ value, onChange, control }) => <Switch {...control} checked={value} onCheckedChange={onChange} />}
+            <OwnSetting
+              scope={scope}
+              name="block_reflection_abuse"
+              source={sources.block_reflection_abuse}
+              label={t.protection.reflection}
+              hint={enforced ? undefined : t.protection.onlyEnforced}
+            >
+              {({ value, onChange, control }) => <Switch {...control} className={idle} checked={value} onCheckedChange={onChange} />}
             </OwnSetting>
-            <OwnSetting scope={scope} name="block_process_execution" source={sources.block_process_execution} label={t.protection.process}>
-              {({ value, onChange, control }) => <Switch {...control} checked={value} onCheckedChange={onChange} />}
+            <OwnSetting
+              scope={scope}
+              name="block_process_execution"
+              source={sources.block_process_execution}
+              label={t.protection.process}
+              hint={enforced ? undefined : t.protection.onlyEnforced}
+            >
+              {({ value, onChange, control }) => <Switch {...control} className={idle} checked={value} onCheckedChange={onChange} />}
             </OwnSetting>
             <OwnSetting
               scope={scope}
@@ -306,7 +342,7 @@ function OwnSetting<N extends OwnField>({
       <Badge tone="accent">{t.protection.sourceHere}</Badge>
       <button
         type="button"
-        onClick={() => field.onChange({ ...own, here: false })}
+        onClick={() => field.onChange({ value: scope.inherited[name], here: false })}
         className="text-xs text-fg-muted underline-offset-2 hover:text-fg hover:underline"
       >
         {scope.inheritLabel}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"iter"
-	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -136,15 +135,6 @@ func ceilBound(bound *time.Time) *time.Time {
 	return &at
 }
 
-// Matches reports whether f, normalized, selects entry.
-func (f AuditFilter) Matches(entry AuditLog) bool {
-	return (f.ActorID == "" || entry.Actor.ID == f.ActorID) &&
-		(f.Action == "" || entry.Action == f.Action) &&
-		strings.HasPrefix(entry.Resource, f.Resource) &&
-		(f.From == nil || !entry.CreatedAt.Before(*f.From)) &&
-		(f.To == nil || entry.CreatedAt.Before(*f.To))
-}
-
 // AuditPageSize is the page size a list request asks for, defaulted.
 func AuditPageSize(limit *int) (int, error) {
 	if limit == nil {
@@ -156,24 +146,10 @@ func AuditPageSize(limit *int) (int, error) {
 	return *limit, nil
 }
 
-// CompareAuditNewestFirst orders entries the way every list shows them:
-// newest first, then by id compared byte by byte (Postgres COLLATE "C").
-func CompareAuditNewestFirst(a, b AuditLog) int {
-	if order := b.CreatedAt.Compare(a.CreatedAt); order != 0 {
-		return order
-	}
-	return strings.Compare(b.ID, a.ID)
-}
-
 // AuditCursor is a position in a list of entries: the last entry of a page.
 type AuditCursor struct {
 	CreatedAt time.Time
 	ID        string
-}
-
-// Precedes reports whether entry comes after the cursor's position in a list.
-func (c AuditCursor) Precedes(entry AuditLog) bool {
-	return CompareAuditNewestFirst(AuditLog{CreatedAt: c.CreatedAt, ID: c.ID}, entry) < 0
 }
 
 // CursorOf is the position of entry in a list.

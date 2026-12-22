@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ScopeSettings } from "@/api/gen/types.gen";
 import { placeOf } from "../../lib/form.ts";
-import { errorPlacesFor, toPatch, toState } from "./settings-model.ts";
+import { errorPlacesFor, inheritedValues, toPatch, toState } from "./settings-model.ts";
 
 const decision = {
   enabled: true,
@@ -26,10 +26,16 @@ const settings = (overrides: Partial<ScopeSettings> = {}): ScopeSettings => ({
   revision: "r7",
   hardening: {
     effective: { mode: "monitor", block_reflection_abuse: true, block_process_execution: true, outside_request: "block" },
+    inherited: { mode: "monitor", block_reflection_abuse: true, block_process_execution: true, outside_request: "log" },
     own: { outside_request: "block" },
     sources: { mode: "default", block_reflection_abuse: "application", block_process_execution: "default", outside_request: "environment" },
   },
-  allowlist: { effective: { enabled: true, entries: ["/health", "/static/*"] }, own: {}, sources: { enabled: "application", entries: "application" } },
+  allowlist: {
+    effective: { enabled: true, entries: ["/health", "/static/*"] },
+    inherited: { enabled: true, entries: ["/health", "/static/*"] },
+    own: {},
+    sources: { enabled: "application", entries: "application" },
+  },
   decision_model: { configured: true, source: "application", value: decision, allowed_hooks: ["sql", "command"] },
   ...overrides,
 });
@@ -61,6 +67,17 @@ test("a field set here that goes back to inheriting is cleared, not set", () => 
   const state = toState(settings(), "environment");
   state.outside_request = { value: "log", here: false };
   assert.deepEqual(toPatch(settings(), "environment", state), { clear: ["hardening.outside_request"] });
+});
+
+test("going back to inheriting shows what will be inherited", () => {
+  assert.deepEqual(inheritedValues(settings()), {
+    mode: "monitor",
+    block_reflection_abuse: true,
+    block_process_execution: true,
+    outside_request: "log",
+    allowlist_enabled: true,
+    allowlist_entries: ["/health", "/static/*"],
+  });
 });
 
 test("allowlist entries compare as lists", () => {

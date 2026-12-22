@@ -1,8 +1,10 @@
 import { getRouteApi } from "@tanstack/react-router";
 import { Boxes, Plus } from "lucide-react";
-import type { Application } from "@/api/gen/types.gen";
+import type { Application, PolicyCoverage } from "@/api/gen/types.gen";
 import { useApplications, useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
+import { policiesOf } from "../policies/coverage";
+import { useCoverage } from "../policies/running-policy";
 import { AppMonogram } from "@/shell/app-switcher";
 import { Badge, StatusDot } from "@/ui/badge";
 import { Button } from "@/ui/button";
@@ -24,6 +26,7 @@ export function ApplicationsPage() {
   const navigate = route.useNavigate();
   const setCreating = (open: boolean) => navigate({ search: { create: open || undefined }, replace: true });
 
+  const coverage = useCoverage();
   const columns: Column<Application>[] = [
     {
       id: "name",
@@ -66,6 +69,17 @@ export function ApplicationsPage() {
         </span>
       ),
     },
+    ...(coverage.data
+      ? [
+          {
+            id: "policy",
+            header: t.applications.policy,
+            width: 17,
+            rank: 1 as const,
+            cell: (app: Application) => <AppPolicies environments={coverage.data.items.filter((environment) => environment.application_id === app.id)} />,
+          },
+        ]
+      : []),
     {
       id: "created",
       header: t.applications.created,
@@ -110,5 +124,26 @@ export function ApplicationsPage() {
       />
       {creates ? <CreateApplicationDialog open={create === true} onOpenChange={setCreating} /> : null}
     </Page>
+  );
+}
+
+/** What protects an application, and a warning when one of its environments runs nothing. */
+function AppPolicies({ environments }: { environments: readonly PolicyCoverage[] }) {
+  const { t } = useI18n();
+  const { policies, uncovered } = policiesOf(environments);
+  const [first, ...more] = policies;
+  return (
+    <span className="grid min-w-0 gap-0.5">
+      {first ? (
+        <span className="flex min-w-0 gap-1.5">
+          <span className="truncate">{first.policy_name || first.policy_id}</span>
+          <span className="shrink-0 text-fg-muted tnum">v{first.version}</span>
+        </span>
+      ) : null}
+      {more.length > 0 ? <span className="text-xs text-fg-subtle">{t.applications.morePolicies(more.length)}</span> : null}
+      {uncovered ? (
+        <span className={first ? "text-xs text-warn-text" : "text-warn-text"}>{first ? t.applications.partlyUncovered : t.applications.noPolicy}</span>
+      ) : null}
+    </span>
   );
 }

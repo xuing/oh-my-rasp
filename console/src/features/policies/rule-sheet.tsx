@@ -1,10 +1,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useEffect, useId, useMemo } from "react";
 import { Controller, type FieldPath, useFieldArray, useWatch } from "react-hook-form";
 import { z } from "zod";
-import { listPolicyAlgorithmsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { RuleInput } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
 import { fieldMessage } from "@/api/errors";
@@ -20,6 +18,7 @@ import { Segmented } from "@/ui/segmented";
 import { Select } from "@/ui/select";
 import { Sheet, SheetSection, SheetFooter, SheetBody } from "@/ui/sheet";
 import { CodeBlock } from "@/ui/text";
+import { findAlgorithm, useAlgorithms } from "./algorithms";
 import { RuleActionBadge, RuleSeverity } from "./presentation";
 import { RuleTest } from "./rule-test";
 import { maxPredicates, predicateFields, predicateOps, type RuleProblem, ruleActions, ruleSeverities, splitPredicateField } from "./rules";
@@ -28,8 +27,10 @@ import { useDiscardGuard } from "@/ui/discard-guard";
 import { useLastShown } from "@/ui/overlay";
 import { FormFooter } from "@/ui/form-footer";
 
-/** Where the rule form shows each problem inside a rule (a pointer below `/rules/N`); any other is said above the form. */
-/** Where the rule form shows each problem, among the controls it renders: conditions only for a declarative rule. */
+/**
+ * Where the rule form shows each problem inside a rule (a pointer below `/rules/N`), among the controls it renders:
+ * conditions only for a declarative rule. Any other is said above the form.
+ */
 const errorPlaces = (values: { type: string }): ErrorPlaces => ({
   "/name": "name",
   "/type": "type",
@@ -69,7 +70,8 @@ const formSchema = (t: Catalog) =>
       // A built-in rule keeps the conditions typed while it was declarative, for switching back, but neither checks
       // nor sends them.
       const conditions = rule.type === "declarative" ? rule.when : [];
-      if (!rule.expression && conditions.length === 0) context.addIssue({ code: "custom", path: ["expression"], message: t.errors.field.required });
+      if (rule.type === "declarative" && !rule.expression && conditions.length === 0)
+        context.addIssue({ code: "custom", path: ["expression"], message: t.errors.field.required });
       if (rule.type === "declarative" && rule.action === "ignore")
         context.addIssue({ code: "custom", path: ["action"], message: t.policies.declarativeNoIgnore });
       conditions.forEach((predicate, index) => {
@@ -104,7 +106,7 @@ function fromForm(form: RuleForm, id: string | undefined): RuleInput {
     name: form.name,
     hook: form.hook,
     type: form.type,
-    expression: form.expression,
+    ...(form.expression ? { expression: form.expression } : {}),
     action: form.action,
     ...(form.algorithm ? { algorithm: form.algorithm } : {}),
     ...(form.severity !== hookDefault ? { severity: form.severity } : {}),
@@ -151,18 +153,20 @@ export function RuleSheet({ mode, onClose, onApply }: { mode: RuleSheetMode | nu
 function RuleView({ rule }: { rule: RuleInput }) {
   const { t } = useI18n();
   const tests = useMe().may("testPolicyRule");
+  const algorithm = findAlgorithm(useAlgorithms(), rule.hook, rule.algorithm);
+  const about = rule.description || algorithm?.description;
   return (
     <SheetBody>
+      {about ? <p className="text-sm">{about}</p> : null}
       <DescriptionList
         items={[
+          { label: t.policies.action, value: <RuleActionBadge action={rule.action} /> },
+          { label: t.policies.severity, value: <RuleSeverity severity={rule.severity} /> },
           { label: t.policies.type, value: t.policies.ruleType[rule.type ?? "builtin"] },
           { label: t.policies.hook, value: <code className="font-mono text-[13px]">{rule.hook}</code> },
           { label: t.policies.algorithm, value: rule.algorithm ? <code className="font-mono text-[13px]">{rule.algorithm}</code> : t.policies.anyAlgorithm },
-          { label: t.policies.action, value: <RuleActionBadge action={rule.action} /> },
-          { label: t.policies.severity, value: <RuleSeverity severity={rule.severity} /> },
           ...(rule.outside_request ? [{ label: t.policies.outsideRequest, value: t.common.yes }] : []),
           ...(rule.tags?.length ? [{ label: t.policies.tags, value: rule.tags.join(", ") }] : []),
-          ...(rule.description ? [{ label: t.policies.descriptionLabel, value: rule.description }] : []),
         ]}
       />
       {rule.expression ? (
@@ -206,7 +210,7 @@ function RuleEditor({
 }) {
   const { t } = useI18n();
   const tests = useMe().may("testPolicyRule");
-  const catalog = useQuery(listPolicyAlgorithmsOptions());
+  const hooks = useAlgorithms();
   const schema = useMemo(() => formSchema(t), [t]);
   const original = mode.kind === "edit" ? mode.rule : undefined;
   const { form, changed } = useEditForm(toForm(original), zodResolver(schema), 0);
@@ -214,11 +218,15 @@ function RuleEditor({
   const when = useFieldArray({ control: form.control, name: "when" });
   const conditionsId = useId();
   const values = useWatch({ control: form.control }) as RuleForm;
-  const hooks = catalog.data?.items ?? [];
   const hookOptions = hooks.map((entry) => entry.hook);
   if (values.hook && !hookOptions.includes(values.hook)) hookOptions.push(values.hook);
   const algorithms = hooks.find((entry) => entry.hook === values.hook)?.algorithms ?? [];
-  const algorithmOptions = values.algorithm && !algorithms.includes(values.algorithm) ? [...algorithms, values.algorithm] : algorithms;
+  const algorithm = findAlgorithm(hooks, values.hook, values.algorithm);
+  const algorithmOptions = [
+    { value: "*", label: t.policies.anyAlgorithm },
+    ...algorithms.map(({ id, title }) => ({ value: id, label: title, hint: id })),
+    ...(values.algorithm && !algorithm ? [{ value: values.algorithm, label: values.algorithm }] : []),
+  ];
   const declarative = values.type === "declarative";
 
   // The draft's last validation, placed like a refused save: beside the control that shows it, or above the form.
@@ -242,9 +250,6 @@ function RuleEditor({
       <form id="rule-form" onSubmit={(event) => void submit(event)} noValidate>
         <SheetBody className="gap-5">
           <FormError form={form} />
-          <Field label={t.policies.name} error={errors.name?.message}>
-            {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
-          </Field>
           <Field label={t.policies.type} error={errors.type?.message}>
             {(control) => (
               <Controller
@@ -290,7 +295,11 @@ function RuleEditor({
                 />
               )}
             </Field>
-            <Field label={t.policies.algorithm} error={errors.algorithm?.message}>
+            <Field
+              label={t.policies.detects}
+              hint={algorithm?.description ?? (values.hook && !values.algorithm && !values.expression && !declarative ? t.policies.matchesAll : undefined)}
+              error={errors.algorithm?.message}
+            >
               {(control) => (
                 <Controller
                   control={form.control}
@@ -300,17 +309,23 @@ function RuleEditor({
                       {...control}
                       value={field.value || "*"}
                       disabled={!values.hook}
-                      onValueChange={(next) => field.onChange(next === "*" ? "" : next)}
-                      options={[
-                        { value: "*", label: t.policies.anyAlgorithm },
-                        ...algorithmOptions.map((algorithm) => ({ value: algorithm, label: algorithm })),
-                      ]}
+                      onValueChange={(next) => {
+                        const name = form.getValues("name");
+                        // A rule nobody has named yet takes the name of what it detects.
+                        if (!name || name === algorithm?.title)
+                          form.setValue("name", algorithms.find((candidate) => candidate.id === next)?.title ?? "", { shouldDirty: true });
+                        field.onChange(next === "*" ? "" : next);
+                      }}
+                      options={algorithmOptions}
                     />
                   )}
                 />
               )}
             </Field>
           </div>
+          <Field label={t.policies.name} error={errors.name?.message}>
+            {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
+          </Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t.policies.action} error={errors.action?.message}>
               {() => (
@@ -354,6 +369,7 @@ function RuleEditor({
           </div>
           <Field
             label={t.policies.expression}
+            optional={!declarative}
             hint={declarative ? t.policies.expressionHintDeclarative : t.policies.expressionHint}
             error={errors.expression?.message}
           >
