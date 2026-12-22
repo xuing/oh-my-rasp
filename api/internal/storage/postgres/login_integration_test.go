@@ -1,12 +1,8 @@
 package postgres
 
 import (
-	"context"
-	"database/sql"
 	"errors"
-	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -15,8 +11,8 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
-	"github.com/ohmyrasp/control-plane/internal/testenv"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -50,7 +46,7 @@ func countSessions(t *testing.T, store *Store, userID string) int {
 }
 
 func TestPostgresLoginAnswersEveryBadCredentialAlike(t *testing.T) {
-	store, admin := openSeededActor(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	analyst := createLoginTestUser(t, store, admin)
 	if _, user, err := store.Login(ctx, analyst.Email, "analyst-password"); err != nil || user.PasswordHash != "" {
@@ -72,7 +68,7 @@ func TestPostgresLoginAnswersEveryBadCredentialAlike(t *testing.T) {
 }
 
 func TestPostgresSessionIssueRechecksTheVerifiedUser(t *testing.T) {
-	store, admin := openSeededActor(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	analyst := createLoginTestUser(t, store, admin)
 	verified, err := store.userByAccountKey(ctx, analyst.Email)
@@ -156,7 +152,7 @@ func storedExpiry(t *testing.T, store *Store, token string) time.Time {
 // overwrite the later time with the one it would have recorded earlier. Each
 // session expires a TTL after the time its own sign-in ended up recording.
 func TestPostgresStalledSignInDoesNotMoveTheLastSignInBackwards(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	person := createLoginTestUser(t, store, admin)
 	verified, err := store.userByAccountKey(ctx, person.Email)
@@ -218,7 +214,7 @@ func TestPostgresStalledSignInDoesNotMoveTheLastSignInBackwards(t *testing.T) {
 func TestPostgresSignInRecordsTheTimeItGotTheLock(t *testing.T) {
 	waitStarted := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
 	clock := newClock(waitStarted)
-	store, admin := openScratchStoreWith(t, clock.Now, integrationAdminPassword)
+	store, admin := openStoreAt(t, clock.Now)
 	ctx := t.Context()
 	person := createLoginTestUser(t, store, admin)
 	verified, err := store.userByAccountKey(ctx, person.Email)
@@ -269,11 +265,11 @@ func TestPostgresBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
 // by control.AccountKey, whatever the database's case folding. Here it is
 // that of a database under the C locale, which folds only ASCII letters:
 // "Ünit@…" and "ünit@…" could be two accounts, and "ädmin@…" did not find
-// "Ädmin@…". Accounts that share a key stop the start, named, with no account
-// keyed; once one of them has another email, the next start keys them all,
-// and an account an older release inserted since. From then on the key alone
-// names an account, in sign-in and creation. An email that names no account
-// keeps no key.
+// "Ädmin@…". Accounts that share a key refuse the upgrade, named, before it
+// writes anything; once one of them has another email, the database upgrades
+// and the start keys them all, with an account inserted since. From then on
+// the key alone names an account, in sign-in and creation. An email that
+// names no account keeps no key.
 //
 // The key follows the email on every start, not only the first: an account
 // inserted without a key that shares the key of one already keyed stops the
@@ -282,25 +278,7 @@ func TestPostgresBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
 // the other takes the key it gave up.
 func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	ctx := t.Context()
-	dsn := testenv.Require(t, testenv.PostgresDSN)
-	owner := must(sql.Open("pgx", dsn))
-	t.Cleanup(func() { _ = owner.Close() })
-	var name string
-	if err := owner.QueryRowContext(ctx, `SELECT current_database()`).Scan(&name); err != nil {
-		t.Fatal(err)
-	}
-	name = fmt.Sprintf("%s_c_locale_%d", name, time.Now().UnixNano())
-	if _, err := owner.ExecContext(ctx, `CREATE DATABASE `+name+` TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'`); err != nil {
-		t.Fatalf("create a database under the C locale: %v", err)
-	}
-	t.Cleanup(func() { _, _ = owner.ExecContext(context.Background(), `DROP DATABASE `+name+` WITH (FORCE)`) })
-	target := must(url.Parse(dsn))
-	target.Path = "/" + name
-	db := must(sql.Open("pgx", target.String()))
-	t.Cleanup(func() { _ = db.Close() })
-	if err := pgtest.EnsureCitext(ctx, db, migrations.PostgresMigrationLockID); err != nil {
-		t.Fatalf("install citext: %v", err)
-	}
+	db := pgtest.Empty(t, "ENCODING 'UTF8'", "LC_COLLATE 'C'", "LC_CTYPE 'C'")
 	all, err := migrations.List(migrations.Postgres)
 	if err != nil {
 		t.Fatal(err)
@@ -328,8 +306,25 @@ func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	insert("usr_twin_a", "Ünit@example.test")
 	insert("usr_twin_b", "ünit@example.test")
 	insert("usr_unnamed", "unnamed.example.test")
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
-		t.Fatalf("migrate: %v", err)
+	version := func() (version int) {
+		if err := db.QueryRowContext(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		return version
+	}
+	before := version()
+	err = migrations.Upgrade(ctx, migrations.Stores{Postgres: db})
+	if want := `accounts usr_twin_a <Ünit@example.test>, usr_twin_b <ünit@example.test>`; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "usr_admin") {
+		t.Fatalf("upgrade with two accounts of one key: expected a refusal naming them, %s, and no other, got %v", want, err)
+	}
+	if got := version(); got != before {
+		t.Fatalf("the refused upgrade applied migrations up to %d, the database was at %d", got, before)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE users SET email = 'unit-b@example.test' WHERE id = 'usr_twin_b'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
+		t.Fatalf("upgrade once every key is one account's: %v", err)
 	}
 	keys := func() map[string]string {
 		rows, err := db.QueryContext(ctx, `SELECT id, coalesce(account_key, '(none)') FROM users`)
@@ -351,21 +346,9 @@ func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	start := func() error {
 		return must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")).EnsureSeedData(ctx)
 	}
-	err = start()
-	if want := `"ünit@example.test" is the key of usr_twin_a <Ünit@example.test>, usr_twin_b <ünit@example.test>;`; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "usr_admin") {
-		t.Fatalf("start with two accounts of one key: expected an error naming them, %s, and no other, got %v", want, err)
-	}
-	unkeyed := map[string]string{"usr_admin": "(none)", "usr_twin_a": "(none)", "usr_twin_b": "(none)", "usr_unnamed": "(none)"}
-	if got := keys(); !maps.Equal(got, unkeyed) {
-		t.Fatalf("a refused start must key no account, got %v", got)
-	}
-
-	if _, err := db.ExecContext(ctx, `UPDATE users SET email = 'unit-b@example.test' WHERE id = 'usr_twin_b'`); err != nil {
-		t.Fatal(err)
-	}
 	insert("usr_late", "Late@Example.Test")
 	if err := start(); err != nil {
-		t.Fatalf("start once every key is one account's: %v", err)
+		t.Fatalf("start: %v", err)
 	}
 	want := map[string]string{"usr_admin": "ädmin@example.test", "usr_twin_a": "ünit@example.test", "usr_twin_b": "unit-b@example.test", "usr_late": "late@example.test", "usr_unnamed": "(none)"}
 	if got := keys(); !maps.Equal(got, want) {
@@ -430,7 +413,7 @@ func viewer(name string, email string, password string) control.NewUser {
 // neither the answer nor the work tells them apart. Surrounding whitespace is
 // trimmed, so a pasted trailing newline still signs in.
 func TestPostgresStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
-	store, admin := openSeededActor(t)
+	store, admin := openStore(t)
 	checks := &storetest.PasswordChecks{}
 	store = store.WithPasswordCheck(checks.Check)
 	ctx := t.Context()
@@ -468,7 +451,7 @@ func TestPostgresStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
 // U+FFFD, or bytes that are not UTF-8, which read as U+FFFD, wherever it holds
 // one: a line break at either end is refused, not trimmed away.
 func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
-	store, admin := openSeededActor(t)
+	store, admin := openStore(t)
 	for _, email := range []string{"a\x00b@example.test", "a\x1bb@example.test", "a\nb@example.test", "a\ufffdb@example.test", "a\xffb@example.test", "ab@example.test\n", "\tab@example.test", "ab@example.test\r\n"} {
 		_, err := store.CreateUser(admin.In(t.Context()), viewer("Refused", email, "refused-password"))
 		var validation control.ValidationError
@@ -490,7 +473,7 @@ func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
 // signs in however it is padded; one character more cannot be created and names
 // no account.
 func TestPostgresStoreNamesAnAccountByItsKey(t *testing.T) {
-	store, admin := openSeededActor(t)
+	store, admin := openStore(t)
 	checks := &storetest.PasswordChecks{}
 	store = store.WithPasswordCheck(checks.Check)
 	ctx := t.Context()
@@ -545,7 +528,7 @@ func TestPostgresStoreNamesAnAccountByItsKey(t *testing.T) {
 // as bcrypt hashes: the stored value is not the password, and presenting it as
 // the password does not sign in.
 func TestPostgresStoresPasswordsAsHashes(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	analyst, err := store.CreateUser(admin.In(ctx), control.NewUser{
 		Email: "analyst@example.test", Name: "Analyst", Password: "change-me-analyst",
@@ -578,7 +561,7 @@ func TestPostgresStoresPasswordsAsHashes(t *testing.T) {
 // and lower-cased, even at the longest length an account email may have.
 func TestPostgresBootstrapAdministratorIsStoredByItsAccountKey(t *testing.T) {
 	longest := strings.Repeat("a", control.MaxAccountEmailLength-len("@example.test")) + "@example.test"
-	store := must(NewStore(openScratchDB(t), time.Now).WithBootstrapAdmin(" "+strings.ToUpper(longest)+" ", integrationAdminPassword, "Admin"))
+	store := must(NewStore(migrationstest.Open(t), time.Now).WithBootstrapAdmin(" "+strings.ToUpper(longest)+" ", integrationAdminPassword, "Admin"))
 	if err := store.EnsureSeedData(t.Context()); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

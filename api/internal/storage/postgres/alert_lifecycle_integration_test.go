@@ -508,7 +508,7 @@ func TestPostgresDispatchCancelsAnUnsendableDeliveryLeftQueued(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			store, admin := openScratchStore(t)
+			store, admin := openStore(t)
 			ctx := t.Context()
 			f := newPostgresAlertFixture(t, store, admin)
 			// A rule of every application, so only the delivery's own

@@ -503,7 +503,7 @@ async fn unchanged_cloud_policy_preserves_cache_and_cache_key_covers_headers_and
         .as_mut()
         .unwrap()
         .headers
-        .insert("x-forwarded-for".into(), "198.51.100.42".into());
+        .insert("referer".into(), "https://app.example/admin".into());
     let r3 = broker.evaluate(req_diff_hdr).await;
     assert!(!r3.cached);
     assert_eq!(hits.load(Ordering::Relaxed), 2);
@@ -517,6 +517,49 @@ async fn unchanged_cloud_policy_preserves_cache_and_cache_key_covers_headers_and
     assert_eq!(hits.load(Ordering::Relaxed), 3);
 
     server.abort();
+}
+
+/// The model judges what a call does. Who sent the request stays on the host, whichever agent, of
+/// whichever version, wrote the body the broker reads.
+#[tokio::test]
+async fn the_provider_is_not_told_who_sent_the_request() {
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let upstream = seen.clone();
+    let (addr, server) = spawn_mock_upstream(move |body, _| {
+        *upstream.lock().unwrap() = body.to_string();
+        (StatusCode::OK, json!({ "probability": 0.1 }))
+    })
+    .await;
+    let broker = DecisionBroker::new(DecisionModelConfig {
+        enabled: true,
+        provider: "generic_http".into(),
+        endpoint: format!("http://{addr}/score"),
+        ..Default::default()
+    })
+    .expect("broker");
+    let from_agent = json!({
+        "hook": "sql",
+        "sink_payload": "SELECT 1",
+        "request": {
+            "method": "GET",
+            "uri": "/api/users",
+            "remote_addr": "203.0.113.7",
+            "headers": {
+                "X-Forwarded-For": "203.0.113.7, 10.0.0.1",
+                "forwarded": "for=203.0.113.7",
+                "x-real-ip": "203.0.113.7",
+                "user-agent": "curl/8.0"
+            }
+        }
+    });
+    broker
+        .evaluate(serde_json::from_value(from_agent).unwrap())
+        .await;
+    server.abort();
+
+    let sent = seen.lock().unwrap().clone();
+    assert!(sent.contains("curl/8.0"), "{sent}");
+    assert!(!sent.contains("203.0.113.7"), "{sent}");
 }
 
 #[tokio::test]

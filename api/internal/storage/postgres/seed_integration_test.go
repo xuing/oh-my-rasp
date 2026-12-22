@@ -9,6 +9,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
 )
 
 func countRows(t *testing.T, store *Store, query string, args ...any) int {
@@ -21,7 +22,7 @@ func countRows(t *testing.T, store *Store, query string, args ...any) int {
 }
 
 func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
-	db := openScratchDB(t)
+	db := migrationstest.Open(t)
 	ctx := t.Context()
 	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(ctx); err != nil {
@@ -54,7 +55,7 @@ func TestPostgresSeedsTheInstallationOnlyOnce(t *testing.T) {
 }
 
 func TestPostgresNeedsTheBootstrapPasswordOnlyToInitialize(t *testing.T) {
-	db := openScratchDB(t)
+	db := migrationstest.Open(t)
 	ctx := t.Context()
 	if err := NewStore(db, time.Now).EnsureSeedData(ctx); err == nil {
 		t.Fatal("initializing without a bootstrap admin password must fail")
@@ -68,7 +69,7 @@ func TestPostgresNeedsTheBootstrapPasswordOnlyToInitialize(t *testing.T) {
 }
 
 func TestPostgresConcurrentFirstStartsSeedOnce(t *testing.T) {
-	db := openScratchDB(t)
+	db := migrationstest.Open(t)
 	errs := make([]error, 4)
 	var wg sync.WaitGroup
 	for i := range errs {
@@ -89,7 +90,7 @@ func TestPostgresConcurrentFirstStartsSeedOnce(t *testing.T) {
 }
 
 func TestPostgresUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) {
-	db := openScratchDB(t)
+	db := migrationstest.Open(t)
 	ctx := t.Context()
 	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
 	if err := store.EnsureSeedData(ctx); err != nil {

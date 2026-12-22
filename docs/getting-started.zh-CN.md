@@ -111,6 +111,7 @@ OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD=
 ### 启动服务栈
 
 如果已有基于 PostgreSQL 18 数据的旧 Compose 部署，启动当前版本前请先完成 [PostgreSQL 18 到 19 迁移](runbooks/upgrade-downgrade.md#postgresql-18-to-19)。
+其他已有部署请按[升级手册](runbooks/upgrade-downgrade.md#docker-compose-upgrade)升级，其中会先停止旧版本 API。
 
 ```bash
 docker compose --env-file .env -f docker-compose.yml up -d --build
@@ -377,6 +378,7 @@ cargo clippy --all-targets
 ### 常见问题排查
 
 - **PostgreSQL 或 ClickHouse 迁移在启动时失败**：检查 `.env` 中的密码是否包含 `/`。使用 `openssl rand -hex 18` 重新生成。
+- **`migrate` 退出并提示 `the upgrade wrote nothing: refused`**：数据库没有任何改动。提示中列出了升级无法原样保留的内容及处理办法，见[升级会拒绝哪些情况](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses)。
 - **`gradle test` 报 `[JAVA_COMPILER]` 错误**：宿主机只有 JRE 而非完整 JDK。按“环境准备”步骤将 `JAVA_HOME` 指向 JDK 25 安装目录。
 - **找不到 `gradle` 或版本不对**：Ubuntu 仓库自带的 `gradle` 过旧，无法构建本项目。按“环境准备”在 `$HOME/.local` 安装对应版本，或通过 Docker 使用 `java-agent/Dockerfile` 固定的 Gradle 镜像。
 - **拉取新代码后 `npm ci` 失败**：确认当前 Node.js 满足 `console/package.json` 的 `engines.node` 范围，再在 `console/` 下重新运行 `npm ci`。

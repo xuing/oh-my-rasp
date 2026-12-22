@@ -11,6 +11,7 @@ use crate::config::BufferConfig;
 use crate::identity_store::*;
 use crate::installed_policy::InstalledPolicy;
 use crate::model::AgentEvent;
+use crate::openapi;
 use crate::outbox::{WalRecord, client_event_id};
 use axum::http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
@@ -1707,45 +1708,6 @@ fn status_handle_reads_pending_directly_from_outbox() {
     assert_eq!(status.snapshot().pending, 0);
 }
 
-/// Extract the `(properties, required)` sets of a named schema in `api/api/openapi.yaml`.
-fn openapi_schema_fields(
-    schema_name: &str,
-) -> (
-    std::collections::BTreeSet<String>,
-    std::collections::BTreeSet<String>,
-) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../api/api/openapi.yaml");
-    let text = std::fs::read_to_string(&path).unwrap();
-    let header = format!("    {schema_name}:");
-    let mut lines = text.lines().skip_while(|l| *l != header);
-    lines
-        .next()
-        .unwrap_or_else(|| panic!("{schema_name} missing from openapi.yaml"));
-    let (mut properties, mut required) = (
-        std::collections::BTreeSet::new(),
-        std::collections::BTreeSet::new(),
-    );
-    for line in lines.take_while(|l| l.starts_with("      ")) {
-        if let Some(list) = line.trim().strip_prefix("required: [") {
-            required.extend(
-                list.trim_end_matches(']')
-                    .split(',')
-                    .map(|s| s.trim().to_string()),
-            );
-        } else if line.starts_with("        ")
-            && !line.starts_with("         ")
-            && let Some((name, _)) = line.trim().split_once(':')
-        {
-            properties.insert(name.to_string());
-        }
-    }
-    assert!(
-        !properties.is_empty(),
-        "parsed empty properties for {schema_name}"
-    );
-    (properties, required)
-}
-
 #[derive(Clone)]
 enum ScriptedBatch {
     Respond(StatusCode, Value),
@@ -2014,26 +1976,15 @@ async fn batch_upload_partial_reject_dead_letters_only_rejected_and_handles_dedu
     assert!(!dl_text.contains("ev-deduplicated"));
     assert!(!dl_text.contains("ev-accepted-2"));
 
-    // Verify the posted batch envelope matches OpenAPI schemas strictly.
     let reqs = mock.lock().unwrap().batch_requests.clone();
     assert_eq!(reqs.len(), 1);
     let env = &reqs[0];
-    let (env_props, env_req) = openapi_schema_fields("SecurityEventBatchRequest");
-    let env_keys: std::collections::BTreeSet<String> =
-        env.as_object().unwrap().keys().cloned().collect();
-    assert!(
-        env_keys.is_subset(&env_props),
-        "{env_keys:?} vs {env_props:?}"
-    );
-    assert!(env_req.is_subset(&env_keys), "{env_req:?} vs {env_keys:?}");
+    openapi::assert_matches("SecurityEventBatchRequest", env);
 
-    let (item_props, _) = openapi_schema_fields("SecurityEventBatchItem");
     let events = env["events"].as_array().unwrap();
     assert_eq!(events.len(), 4);
     for ev in events {
-        let keys: std::collections::BTreeSet<String> =
-            ev.as_object().unwrap().keys().cloned().collect();
-        assert!(keys.is_subset(&item_props), "{keys:?} vs {item_props:?}");
+        openapi::assert_matches("SecurityEventBatchItem", ev);
         assert_eq!(ev["type"], json!("attack"));
         assert!(ev["client_event_id"].as_str().is_some());
     }
@@ -2502,17 +2453,9 @@ async fn heartbeat_populates_runtime_state_matching_openapi_and_omits_agent_args
     assert_eq!(bodies.len(), 1);
     let hb = &bodies[0].1;
     assert_eq!(hb["status"], json!("online"));
-    let rs = hb["runtime_state"]
-        .as_object()
-        .expect("runtime_state object");
-
-    // Validate runtime_state keys strictly against AgentRuntimeState in openapi.yaml.
-    let (rs_props, _) = openapi_schema_fields("AgentRuntimeState");
-    let rs_keys: std::collections::BTreeSet<String> = rs.keys().cloned().collect();
-    assert!(
-        rs_keys.is_subset(&rs_props),
-        "runtime_state keys {rs_keys:?} must match OpenAPI AgentRuntimeState {rs_props:?}"
-    );
+    let rs = &hb["runtime_state"];
+    openapi::assert_matches("AgentHeartbeat", hb);
+    openapi::assert_matches("AgentRuntimeReport", rs);
 
     assert_eq!(rs["mode"], json!("block"));
     assert_eq!(rs["outside_request"], json!("log"));
@@ -2621,27 +2564,11 @@ async fn rule_overhead_telemetry_flushes_matching_openapi_chunks_and_handles_err
     );
     let payload = &reqs[1];
 
-    // Validate request envelope & sample fields strictly against api/api/openapi.yaml!
-    let (req_props, req_req) = openapi_schema_fields("RuleOverheadTelemetryRequest");
-    let req_keys: std::collections::BTreeSet<String> =
-        payload.as_object().unwrap().keys().cloned().collect();
-    assert!(
-        req_keys.is_subset(&req_props),
-        "{req_keys:?} vs {req_props:?}"
-    );
-    assert!(req_req.is_subset(&req_keys), "{req_req:?} vs {req_keys:?}");
-
-    let (sample_props, sample_req) = openapi_schema_fields("RuleOverheadTelemetrySample");
+    openapi::assert_matches("RuleOverheadTelemetryRequest", payload);
     let samples = payload["samples"].as_array().unwrap();
     assert_eq!(samples.len(), 2);
     for s in samples {
-        let keys: std::collections::BTreeSet<String> =
-            s.as_object().unwrap().keys().cloned().collect();
-        assert!(
-            keys.is_subset(&sample_props),
-            "{keys:?} vs {sample_props:?}"
-        );
-        assert!(sample_req.is_subset(&keys), "{sample_req:?} vs {keys:?}");
+        openapi::assert_matches("RuleOverheadTelemetrySample", s);
         assert!(
             s.get("policy_id").is_none(),
             "policy_id must be omitted when JVM does not attribute timing samples"

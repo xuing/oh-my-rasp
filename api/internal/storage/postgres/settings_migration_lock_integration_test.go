@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // API replicas of the release before the settings conversion may still be
@@ -18,18 +19,14 @@ import (
 // points that matter, on sessions whose transactions default to REPEATABLE
 // READ, which the runner must not inherit: a conversion that waited for a
 // replica has to copy what the replica committed meanwhile.
-const repeatableReadSession = "&default_transaction_isolation=repeatable%20read"
+const repeatableReadSession = "default_transaction_isolation=repeatable read"
 
-// migrator opens a connection to the legacy schema of its own and returns it
+// migrator opens a connection to the legacy database of its own and returns it
 // with its backend pid; the runner then migrates on that same connection.
 func (l *legacySettings) migrator() (*sql.DB, int) {
 	l.t.Helper()
-	db, err := sql.Open("pgx", l.dsn)
-	if err != nil {
-		l.t.Fatal(err)
-	}
+	db := pgtest.Reopen(l.t, l.db, l.session...)
 	db.SetMaxOpenConns(1)
-	l.t.Cleanup(func() { _ = db.Close() })
 	var pid int
 	if err := db.QueryRowContext(l.t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		l.t.Fatal(err)
@@ -153,7 +150,7 @@ func TestSettingsConversionRefusesAnOldReplicasWritePausedAfterItsScopeCheck(t *
 // environment or a user still works, and takes the legacy rows that point at
 // it along as before.
 func TestTheLegacySettingsTableRefusesWritesButNotForeignKeyActions(t *testing.T) {
-	legacy := newLegacySettings(t, "")
+	legacy := newLegacySettings(t)
 	legacy.addApplication("app_kept", "env_gone")
 	legacy.addApplication("app_gone", "env_of_gone")
 	legacy.addRow("app_kept", "", "protection.hardening", json.RawMessage(`{"mode":"enforce"}`))

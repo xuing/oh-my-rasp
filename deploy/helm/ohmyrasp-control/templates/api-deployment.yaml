@@ -6,9 +6,12 @@ metadata:
     app.kubernetes.io/name: ohmyrasp-api
 spec:
   replicas: {{ .Values.api.replicas }}
-  {{- with .Values.api.strategy }}
+  {{- if .Values.migrations.enabled }}
+  # An API runs only on its own schema, and release v0.4.0 does not take the
+  # lock that keeps writes out of an upgrade: the old replicas stop before the
+  # migrate initContainer runs.
   strategy:
-    {{- toYaml . | nindent 4 }}
+    type: Recreate
   {{- end }}
   selector:
     matchLabels:

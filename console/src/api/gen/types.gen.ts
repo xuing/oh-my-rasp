@@ -612,7 +612,7 @@ export type BaselineFinding = {
 };
 
 /**
- * One check over the findings that match the filters: `failed`, `warning`, `passed` and `suppressed` count them by status, one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category`, `severity` and `remediation` are those of the finding observed last.
+ * One check over the findings that match the filters: `failed`, `warning`, `passed` and `suppressed` count them by status, one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category` and `severity` are those of the finding observed last, and `remediation` is the last one that is not empty.
  */
 export type BaselineCheck = {
     check_id: string;
@@ -1029,7 +1029,7 @@ export type IdList = {
 
 export type IdListReport = {
     /**
-     * The ids that changed; ids already in the requested state are left out
+     * The ids that changed. An id is left out when it is in the requested state already or no longer exists
      */
     ids: Array<string>;
 };

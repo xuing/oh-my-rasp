@@ -3,6 +3,7 @@ package postgres
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -15,37 +16,32 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations/legacysettings"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations/preflight"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // legacyOrganizationID is the one organization a schema held before the
 // installation became the tenant (migration 051).
 const legacyOrganizationID = "org_default"
 
-// legacySettings is a scratch schema migrated by the runner up to just before
+// legacySettings is a database migrated by the runner up to just before
 // the conversion of application_settings, with an organization and a user,
 // for tests that write legacy rows and then convert them.
 type legacySettings struct {
-	t   *testing.T
-	db  *sql.DB
-	dsn string
+	t  *testing.T
+	db *sql.DB
+	// session holds the settings ("name=value") its sessions take, the runner's
+	// included.
+	session []string
 }
 
-// newLegacySettings opens the schema with the given session settings
-// ("&name=value" pairs, which every connection of the DSN takes, the runner's
-// included).
-func newLegacySettings(t *testing.T, session string) *legacySettings {
+func newLegacySettings(t *testing.T, session ...string) *legacySettings {
 	t.Helper()
-	_, dsn := openScratchSchema(t, false)
-	dsn += session
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := pgtest.Reopen(t, pgtest.Empty(t), session...)
 	if err := migrations.ApplyPostgresUpTo(t.Context(), db, settingsConversionVersion(t)-1); err != nil {
 		t.Fatalf("migrate up to the settings conversion: %v", err)
 	}
-	l := &legacySettings{t: t, db: db, dsn: dsn}
+	l := &legacySettings{t: t, db: db, session: session}
 	l.exec(`INSERT INTO organizations (id, name) VALUES ($1, 'Upgrade')`, legacyOrganizationID)
 	l.exec(`INSERT INTO users (id, organization_id, email, name, password_hash) VALUES ('usr_upgrade', $1, 'upgrade@example.com', 'Upgrade', 'x')`, legacyOrganizationID)
 	return l
@@ -180,8 +176,9 @@ type settingsUpgradeCase struct {
 	Name        string                     `json:"name"`
 	Application map[string]json.RawMessage `json:"application"`
 	Environment map[string]json.RawMessage `json:"environment"`
-	// Skipped names the legacy rows outside the input domain, which the
-	// conversion leaves out and audits: "<scope>/<key>".
+	// Skipped names the legacy rows outside the input domain:
+	// "<scope>/<key>". The upgrade refuses those agents read, and leaves the
+	// others out and audits them.
 	Skipped []string `json:"skipped"`
 	Agents  map[string]struct {
 		Java   javaReading   `json:"java"`
@@ -207,10 +204,12 @@ var afterJavaRefused = map[string][]string{
 // recorded case, the config the API generates after the upgrade is read the
 // way the Java agent reads it and matched against what the real Java agent
 // held before, and the decision model is compared with the members the real
-// daemon decoded before. A row no release could have written is left out: its
-// scope then has exactly what it inherits, and the audit log says where and
-// why. Credentials are gone from every table. The whole run is repeated with
-// a session that prints doubles with fewer digits, which must change nothing.
+// daemon decoded before. A row no release could have written refuses the
+// upgrade, named, until the operator deletes it: its scope then has exactly
+// what it inherits. A row no agent read is left out, and the audit log says
+// where and why. Credentials are gone from every table. The whole run is
+// repeated with a session that prints doubles with fewer digits, which must
+// change nothing.
 func TestSettingsUpgradeKeepsWhatAgentsReceive(t *testing.T) {
 	body, err := os.ReadFile("testdata/settings_upgrade_golden.json")
 	if err != nil {
@@ -223,16 +222,19 @@ func TestSettingsUpgradeKeepsWhatAgentsReceive(t *testing.T) {
 	if len(cases) < 110 {
 		t.Fatalf("only %d cases in the golden file", len(cases))
 	}
-	for _, session := range []struct{ name, params string }{
-		{"default session", ""},
-		{"extra_float_digits=0", "&extra_float_digits=0"},
+	for _, session := range []struct {
+		name     string
+		settings []string
+	}{
+		{"default session", nil},
+		{"extra_float_digits=0", []string{"extra_float_digits=0"}},
 	} {
-		t.Run(session.name, func(t *testing.T) { checkSettingsUpgrade(t, cases, session.params) })
+		t.Run(session.name, func(t *testing.T) { checkSettingsUpgrade(t, cases, session.settings) })
 	}
 }
 
-func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session string) {
-	legacy := newLegacySettings(t, session)
+func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session []string) {
+	legacy := newLegacySettings(t, session...)
 	ids := make([][2]string, len(cases))
 	for i, c := range cases {
 		app, env := fmt.Sprintf("app_upgrade_%d", i), fmt.Sprintf("env_upgrade_%d", i)
@@ -249,10 +251,43 @@ func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session str
 	// earlier stored any key: hidden from every read since, and holding an API
 	// key.
 	legacy.exec(`INSERT INTO system_settings (key, value) VALUES ('protection.decision_model', '{"api_key":"sk-legacy-system","endpoint":"https://user:pass@llm.example.com/v1?token=S3CR3T"}'), (' Protection.Hardening ', '{"mode":"enforce"}'), ('server.public_url', '{"url":""}')`)
-	// What operators see before upgrading (ohmyrasp-migrate -preview-settings).
-	preview, err := legacysettings.Preview(t.Context(), legacy.db)
+	// The upgrade is refused for the rows outside the domain that agents
+	// read, each named, and writes nothing.
+	refusals, err := legacysettings.Check(t.Context(), legacy.db)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var refused preflight.Refused
+	if err := migrations.ApplyPostgresUpTo(t.Context(), legacy.db, settingsConversionVersion(t)); !errors.As(err, &refused) || !slices.Equal(refused, refusals) {
+		t.Fatalf("the conversion must refuse what its check reports, %d rows, got %v", len(refusals), err)
+	}
+	var named []string
+	for _, refusal := range refusals {
+		named = append(named, refusal.Subject)
+	}
+	// The operator deletes them, which leaves their scopes inheriting.
+	var outside, left []string
+	for i, c := range cases {
+		for _, skipped := range c.Skipped {
+			scope, key, _ := strings.Cut(skipped, "/")
+			subject, env, at := "setting "+key+" of application "+ids[i][0], "", ids[i][0]+"/"+scope
+			if scope == "environment" {
+				env = ids[i][1]
+				subject, at = "setting "+key+" of environment "+env+" (application "+ids[i][0]+")", at+"/"+env
+			}
+			if !slices.Contains([]string{"protection.allowlist", "protection.hardening", "protection.decision_model"}, key) {
+				left = append(left, at+"/"+key)
+				continue
+			}
+			outside = append(outside, subject)
+			legacy.exec(`DELETE FROM application_settings WHERE application_id = $1 AND environment_id IS NOT DISTINCT FROM NULLIF($2, '') AND key = $3`, ids[i][0], env, key)
+		}
+	}
+	if missing, unexpected := setDifference(outside, named), setDifference(named, outside); len(missing)+len(unexpected) > 0 || len(outside) != len(named) {
+		t.Fatalf("%d rows refused, %d expected\nmissing %q\nunexpected %q", len(named), len(outside), missing, unexpected)
+	}
+	if len(outside) < 70 {
+		t.Errorf("only %d rows are refused", len(outside))
 	}
 	legacy.convert()
 	// The case the review named, in plain terms: the Java agent matches a
@@ -282,47 +317,16 @@ func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session str
 
 	// Every row left out is in the audit log once, with where it was and why,
 	// and nothing it held; so are the system settings removed.
-	var want, got []string
-	for i, c := range cases {
-		for _, skipped := range c.Skipped {
-			scope, key, _ := strings.Cut(skipped, "/")
-			at := ids[i][0] + "/" + scope
-			if scope == "environment" {
-				at += "/" + ids[i][1]
-			}
-			want = append(want, at+"/"+key)
-		}
-	}
-	want = append(want, " Protection.Hardening /system/ Protection.Hardening ", "protection.decision_model/system/protection.decision_model")
+	want := append(left, " Protection.Hardening /system/ Protection.Hardening ", "protection.decision_model/system/protection.decision_model")
+	var got []string
 	for _, row := range legacy.skippedRows() {
 		got = append(got, row.key)
 	}
 	if missing, unexpected := setDifference(want, got), setDifference(got, want); len(missing)+len(unexpected) > 0 || len(want) != len(got) {
 		t.Errorf("audit rows for the rows left out: %d expected, %d logged\nmissing %q\nunexpected %q", len(want), len(got), missing, unexpected)
 	}
-	// The preview listed exactly these rows, for the same reasons.
-	var previewed, logged []string
-	for _, row := range preview {
-		at := row.ApplicationID + "/" + row.Scope
-		if row.Scope == "system" {
-			at = row.Setting + "/" + row.Scope
-		}
-		if row.Scope == "environment" {
-			at += "/" + row.EnvironmentID
-		}
-		previewed = append(previewed, at+"/"+row.Setting+": "+row.Reason)
-	}
-	for _, row := range legacy.skippedRows() {
-		logged = append(logged, row.key+": "+row.reason)
-	}
-	if missing, unexpected := setDifference(logged, previewed), setDifference(previewed, logged); len(missing)+len(unexpected) > 0 || len(previewed) != len(logged) {
-		t.Errorf("the preview differs from the audit log\nnot previewed %q\nnot logged %q", missing, unexpected)
-	}
-	if len(want) < 70 {
-		t.Errorf("only %d rows are left out", len(want))
-	}
-	if left := legacy.scalar(`SELECT string_agg(key, ',' ORDER BY key) FROM system_settings`); left != "server.public_url" {
-		t.Errorf("system settings after the upgrade: %s", left)
+	if kept := legacy.scalar(`SELECT string_agg(key, ',' ORDER BY key) FROM system_settings`); kept != "server.public_url" {
+		t.Errorf("system settings after the upgrade: %s", kept)
 	}
 
 	// No credential anywhere: the legacy table is kept for replicas of an
@@ -344,7 +348,7 @@ func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session str
 	// What agents receive is read through the store, which runs on a schema
 	// migrated all the way: what the conversion wrote must reach them through
 	// every migration after it.
-	if err := migrations.Apply(t.Context(), legacy.db, migrations.Postgres); err != nil {
+	if err := migrations.Upgrade(t.Context(), migrations.Stores{Postgres: legacy.db}); err != nil {
 		t.Fatalf("migrate past the conversion: %v", err)
 	}
 	store := NewStore(legacy.db, time.Now)

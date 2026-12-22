@@ -1261,7 +1261,7 @@ export const zBaselineSeverity = z.enum([
 ]);
 
 /**
- * One check over the findings that match the filters: `failed`, `warning`, `passed` and `suppressed` count them by status, one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category`, `severity` and `remediation` are those of the finding observed last.
+ * One check over the findings that match the filters: `failed`, `warning`, `passed` and `suppressed` count them by status, one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category` and `severity` are those of the finding observed last, and `remediation` is the last one that is not empty.
  */
 export const zBaselineCheck = z.object({
     check_id: z.string(),

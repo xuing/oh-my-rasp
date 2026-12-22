@@ -3856,8 +3856,8 @@ components:
     BaselineCheck:
       type: object
       description: "One check over the findings that match the filters: `failed`, `warning`, `passed` and `suppressed` count them by status,\
-        \ one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category`,\
-        \ `severity` and `remediation` are those of the finding observed last."
+        \ one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category`\
+        \ and `severity` are those of the finding observed last, and `remediation` is the last one that is not empty."
       required: [check_id, title, category, severity, failed, warning, passed, suppressed, observed_at]
       properties:
         check_id: {type: string}
@@ -4324,7 +4324,7 @@ components:
       properties:
         ids:
           type: array
-          description: The ids that changed; ids already in the requested state are left out
+          description: The ids that changed. An id is left out when it is in the requested state already or no longer exists
           items: {type: string}
     KeyCount:
       type: object

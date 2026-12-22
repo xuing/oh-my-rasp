@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations/legacysettings"
 )
 
 // The Java agents hold every number of an allowlist as a double and match
@@ -17,7 +19,7 @@ import (
 // texts with what the agent's own number reading and String.valueOf make of
 // them, run on the agents' JDK. A text a release could have stored (the
 // writer, encoding/json through a float64, stores its value) converts to that
-// string; any other was written by hand, and its row is left out and audited.
+// string; any other was written by hand, and the upgrade refuses its row.
 // Numbers a Java long cannot hold are in the file as NumberFormatException:
 // the old API made agents refuse the whole policy for them, and they are left
 // out here (the golden upgrade test has one).
@@ -43,12 +45,15 @@ func TestSettingsConversionWritesNumbersAsJavaDoes(t *testing.T) {
 	if len(written) < 3000 || len(byHand) < 500 {
 		t.Fatalf("%d numbers a release could have stored and %d it could not: the file no longer covers both", len(written), len(byHand))
 	}
-	for _, session := range []struct{ name, params string }{
-		{"default session", ""},
-		{"extra_float_digits=0", "&extra_float_digits=0"},
+	for _, session := range []struct {
+		name     string
+		settings []string
+	}{
+		{"default session", nil},
+		{"extra_float_digits=0", []string{"extra_float_digits=0"}},
 	} {
 		t.Run(session.name, func(t *testing.T) {
-			legacy := newLegacySettings(t, session.params)
+			legacy := newLegacySettings(t, session.settings...)
 			legacy.addApplication("app_numbers", "env_numbers")
 			legacy.addRow("app_numbers", "", "protection.allowlist", json.RawMessage(`{"enabled":true,"entries":[`+strings.Join(written, ",")+`]}`))
 			// A sample of the spellings no release stored, the review's
@@ -59,6 +64,19 @@ func TestSettingsConversionWritesNumbersAsJavaDoes(t *testing.T) {
 				legacy.addApplication(app, "env_"+app)
 				legacy.addRow(app, "", "protection.allowlist", json.RawMessage(`{"enabled":true,"entries":[`+text+`]}`))
 			}
+			refusals, err := legacysettings.Check(t.Context(), legacy.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, refusal := range refusals {
+				if !strings.HasPrefix(refusal.Subject, "setting protection.allowlist of application app_by_hand_") || !strings.Contains(refusal.Problem, "entries holds a number no float64 spells") {
+					t.Errorf("unexpected refusal: %s: %s", refusal.Subject, refusal.Problem)
+				}
+			}
+			if len(refusals) != len(sample) {
+				t.Errorf("%d of %d allowlists holding a number no release stored are refused", len(refusals), len(sample))
+			}
+			legacy.exec(`DELETE FROM application_settings WHERE application_id LIKE 'app_by_hand_%'`)
 			legacy.convert()
 
 			var got []string
@@ -78,18 +96,6 @@ func TestSettingsConversionWritesNumbersAsJavaDoes(t *testing.T) {
 			}
 			if wrong > 20 {
 				t.Errorf("... and %d more", wrong-20)
-			}
-			if converted := legacy.scalar(`SELECT count(*)::text FROM protection_settings WHERE application_id LIKE 'app_by_hand_%'`); converted != "0" {
-				t.Errorf("%s allowlists holding a number no release stored were converted", converted)
-			}
-			skipped := 0
-			for _, row := range legacy.skippedRows() {
-				if strings.HasPrefix(row.key, "app_by_hand_") && strings.HasSuffix(row.key, "/application/protection.allowlist") && row.reason == "entries holds a number no float64 spells" {
-					skipped++
-				}
-			}
-			if skipped != len(sample) {
-				t.Errorf("%d of %d allowlists holding a number no release stored are in the audit log", skipped, len(sample))
 			}
 		})
 	}

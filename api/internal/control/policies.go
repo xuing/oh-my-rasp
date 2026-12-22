@@ -931,12 +931,12 @@ func checkPolicyName(name string, fields []FieldError) []FieldError {
 }
 
 // ApplyPolicyPatch sets the patched members on a policy and returns the
-// audit details of the change.
+// audit details of the change, with the name the policy then has.
 func ApplyPolicyPatch(policy *PolicySummary, patch PolicyPatch, now time.Time) map[string]any {
-	details := map[string]any{}
 	if patch.Name != nil {
-		policy.Name, details["name"] = *patch.Name, *patch.Name
+		policy.Name = *patch.Name
 	}
+	details := map[string]any{"name": policy.Name}
 	if patch.Description != nil {
 		policy.Description, details["description"] = *patch.Description, *patch.Description
 	}
@@ -970,9 +970,17 @@ func DigestRules(policyID string, rules []Rule) string {
 var ErrStaleAssignments = ConflictError{Resource: "policy_assignment", Field: "/expected_revision", FieldMessage: "is not the current revision",
 	Message: "Policy assignments changed since this change was prepared. Review the change again."}
 
-// AssignmentAuditDetails describes an assignment change for the audit log.
-func AssignmentAuditDetails(draft AssignmentDraft, row PolicyAssignment) map[string]any {
-	details := map[string]any{"action": string(draft.Action), "scope": draft.Scope.Key(), "revision": row.Revision}
+// AssignmentAuditDetails describes an assignment change for the audit log. The
+// name is the policy's: the one assigned, or the one the scope stopped running.
+func AssignmentAuditDetails(draft AssignmentDraft, facts AssignmentFacts, row PolicyAssignment) map[string]any {
+	policy := cmp.Or(row.Target, facts.Current[draft.Scope.Key()].Target)
+	details := map[string]any{"name": policy.PolicyName, "action": string(draft.Action), "scope": draft.Scope.Key(), "revision": row.Revision}
+	if row.Scope.ApplicationName != "" {
+		details["application_name"] = row.Scope.ApplicationName
+	}
+	if row.Scope.EnvironmentName != "" {
+		details["environment_name"] = row.Scope.EnvironmentName
+	}
 	if row.Target != nil {
 		details["policy_id"], details["version"], details["canary_percent"] = row.Target.PolicyID, row.Target.Version, row.CanaryPercent
 	}

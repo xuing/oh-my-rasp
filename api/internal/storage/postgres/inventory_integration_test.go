@@ -17,7 +17,7 @@ import (
 // them twice: the package ends as one row per environment, never a duplicate
 // and never a lost row.
 func TestConcurrentDependencyReportsKeepOneRowPerEnvironment(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Concurrent " + control.NewID("app")})
 	if err != nil {
@@ -148,7 +148,7 @@ func requireValidation(t *testing.T, what string, err error, path string, code s
 // of vulnerabilities, the shared filter set of list, summary and stream, the
 // list order and its paging.
 func TestPostgresStoreDependencyInventory(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
 	at := time.Now().UTC().Truncate(time.Second)
@@ -359,7 +359,7 @@ func repeatRune(r rune, n int) []rune {
 // its row and id, the list order, the filters, the paging total and the
 // reporting agent's display name.
 func TestPostgresStoreBaselineFindings(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
 	if _, err := store.UpdateAgent(ctx, f.stageAgent.ID, control.AgentPatch{ExpectedRevision: f.stageAgent.Revision, Alias: new("payments canary")}); err != nil {

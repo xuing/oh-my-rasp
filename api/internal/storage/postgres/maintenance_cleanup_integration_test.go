@@ -116,7 +116,7 @@ func TestPostgresAnalyticsNoLongerCountsWhatACleanupTook(t *testing.T) {
 	e.eventAt(t, e.store, cutoff.AddDate(0, -3, 0))
 	e.attack(t, 300)
 	for _, bucket := range []time.Time{cutoff.AddDate(0, -1, 0), time.Now().UTC()} {
-		if err := e.store.RecordRuleOverhead(t.Context(), []control.RuleOverheadSample{{
+		if err := e.store.RecordRuleOverhead(e.fixture.asAgent(t, e.store), []control.RuleOverheadSample{{
 			BucketStart: bucket, ApplicationID: e.fixture.app.ID, EnvironmentID: e.fixture.env.ID, RuleID: "rul_sql", Hook: "sql", Executions: 10, TotalNS: 1000, MaxNS: 100,
 		}}); err != nil {
 			t.Fatal(err)

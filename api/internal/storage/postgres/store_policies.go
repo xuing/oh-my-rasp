@@ -311,7 +311,7 @@ func (s *Store) allocateVersion(ctx context.Context, tx *sql.Tx, policyID string
 	if _, err := tx.ExecContext(ctx, `UPDATE policies SET updated_at = $2 WHERE id = $1`, policyID, now); err != nil {
 		return control.PolicyVersion{}, false, err
 	}
-	if err := s.audit(ctx, tx, control.AuditPolicyVersionCreate, policyID, map[string]any{"version": number, "rule_count": len(stored)}); err != nil {
+	if err := s.audit(ctx, tx, control.AuditPolicyVersionCreate, policyID, map[string]any{"name": current.Name, "version": number, "rule_count": len(stored)}); err != nil {
 		return control.PolicyVersion{}, false, err
 	}
 	version, err := s.policyVersion(ctx, tx, policyID, number)
@@ -764,7 +764,7 @@ func (s *Store) ChangePolicyAssignment(ctx context.Context, draft control.Assign
 			author.ID, author.Email, author.Name, now); err != nil {
 			return control.PolicyAssignment{}, mapConstraintError(err)
 		}
-		if err := s.audit(ctx, tx, control.AuditPolicyAssignmentChange, row.ID, control.AssignmentAuditDetails(draft, row)); err != nil {
+		if err := s.audit(ctx, tx, control.AuditPolicyAssignmentChange, row.ID, control.AssignmentAuditDetails(draft, facts, row)); err != nil {
 			return control.PolicyAssignment{}, err
 		}
 		written, err := s.queryAssignments(ctx, tx, ` AND pa.id = $1`, row.ID)

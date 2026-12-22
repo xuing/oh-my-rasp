@@ -356,7 +356,7 @@ func TestClickHouseObservabilityDatasetsFailIndependently(t *testing.T) {
 	} {
 		t.Run(tc.dropped, func(t *testing.T) {
 			db := openScratchDatabase(t)
-			if err := migrations.Apply(t.Context(), db, migrations.ClickHouse); err != nil {
+			if err := migrations.ApplyClickHouseUpTo(t.Context(), db, migrations.Latest); err != nil {
 				t.Fatalf("apply migrations: %v", err)
 			}
 			analytics := NewAnalytics(db, time.Now)

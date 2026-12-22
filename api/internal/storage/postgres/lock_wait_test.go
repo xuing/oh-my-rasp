@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/storage/installationlock"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // pending starts work that is expected to wait on a lock and reports its
@@ -48,16 +51,8 @@ type worker struct {
 
 func newWorker(t *testing.T, store *Store) worker {
 	t.Helper()
-	dsn, ok := connectionStrings.Load(store.db)
-	if !ok {
-		t.Fatal("the store was not opened by an integration helper")
-	}
-	db, err := sql.Open("pgx", dsn.(string))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := pgtest.Reopen(t, store.db)
 	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
 	own := *store
 	own.db = db
 	own.lockWait = time.Minute
@@ -95,7 +90,22 @@ func beginLocked(t *testing.T, store *Store, lock string, args ...any) heldLock 
 // same transaction for them to find once it commits.
 func holdInstallation(t *testing.T, store *Store) heldLock {
 	t.Helper()
-	return beginLocked(t, store, `SELECT pg_advisory_xact_lock($1, hashtext(current_schema()))`, installationLockClass)
+	held := beginLocked(t, store, `SELECT 1`)
+	if err := installationlock.Exclusive(t.Context(), held.tx); err != nil {
+		t.Fatalf("hold the installation lock: %v", err)
+	}
+	return held
+}
+
+// shareInstallation takes the installation lock the way agents and workers
+// do, beside other shared holders.
+func shareInstallation(t *testing.T, store *Store) heldLock {
+	t.Helper()
+	held := beginLocked(t, store, `SELECT 1`)
+	if err := installationlock.Shared(t.Context(), held.tx); err != nil {
+		t.Fatalf("share the installation lock: %v", err)
+	}
+	return held
 }
 
 // exec runs a statement inside the holder's transaction, so its locks and
@@ -193,7 +203,7 @@ func requireFinished[R any](t *testing.T, what string, done chan R) R {
 // session queued behind the same holder must not make a worker that has not
 // started look blocked.
 func TestRequireBlockedAttributesTheWaitToTheWorker(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	bystander, idle := newWorker(t, store), newWorker(t, store)
 	holder := beginLocked(t, store, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, admin.User.ID)
 	t.Cleanup(func() { _ = holder.tx.Rollback() }) // before the workers' pools close

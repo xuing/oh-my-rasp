@@ -96,9 +96,9 @@ The control plane splits durable state, analytics, and volatile cache across thr
 Access control (`api/internal/control/types.go`, `api/internal/httpapi/rbac.go`) separates human operators from workload/agent callers:
 
 - **Human roles**:
-  - `viewer`: read access across applications, agents, policies, events, analytics, settings, alert rules/deliveries, and audit logs.
-  - `security_engineer`: all `viewer` permissions plus managing applications (including secret rotation), agents, policies/evaluation, event lifecycle (including recycle bin), settings, and alert rules.
-  - `admin`: all `security_engineer` permissions plus user account reads and administration (`users:read`, `users:manage`). Disabling a user revokes their sessions.
+  - `viewer`: read access across applications, agents, policies, events, analytics, protection settings, and alert rules/deliveries.
+  - `security_engineer`: all `viewer` permissions plus managing applications (including secret rotation), agents, policies/evaluation, event lifecycle (including recycle bin), protection settings, and alert rules.
+  - `admin`: all `security_engineer` permissions plus user accounts (`users:read`, `users:manage`), the audit log (`audit_logs:read`), system settings and data cleanup (`system:manage`). Disabling a user revokes their sessions.
 - **Machine credentials**:
   - Agent and application endpoints require `X-OhMyRasp-App-ID` and `X-OhMyRasp-App-Secret`.
   - Fleet-wide scrape authentication and operator-scoped metrics follow the [application entitlement contract](subsystems/control-plane.md#application-entitlements).

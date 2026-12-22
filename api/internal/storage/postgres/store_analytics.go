@@ -280,9 +280,12 @@ func (s *Store) namePolicies(ctx context.Context, scope tenancy.Scope, items []c
 	return nil
 }
 
-// RecordRuleOverhead writes per-rule timing rollups directly to ClickHouse
-// analytics, bypassing Postgres event_ingest_outbox and audit_logs. When
-// ClickHouse analytics is disabled, it is a clean no-op.
+// RecordRuleOverhead writes per-rule timing rollups to analytics, their only
+// home; without analytics storage it does nothing. The door admits it like
+// every other write of an agent, so one that arrives during an upgrade or
+// after its secret was rotated writes nothing. The write follows outside the
+// transaction: the installation lock must never wait for ClickHouse, or an
+// analytics outage would stop every console change.
 func (s *Store) RecordRuleOverhead(ctx context.Context, samples []control.RuleOverheadSample) error {
 	if len(samples) == 0 || s.analytics == nil {
 		return nil
@@ -290,6 +293,9 @@ func (s *Store) RecordRuleOverhead(ctx context.Context, samples []control.RuleOv
 	recorder, ok := s.analytics.(RuleOverheadAnalytics)
 	if !ok {
 		return nil
+	}
+	if err := s.transact(ctx, agent, func(context.Context, *sql.Tx) error { return nil }); err != nil {
+		return err
 	}
 	return recorder.RecordRuleOverheads(ctx, samples)
 }

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::model::{AgentEvent, EventClass};
+use crate::peer;
 use crate::util::now_rfc3339;
 
 const REDACTED: &str = "<REDACTED>";
@@ -174,11 +175,9 @@ pub fn export_cases(events: &[AgentEvent], query: &ExportCasesQuery) -> Value {
         let mut attrs_map = Map::new();
         if let Some(req) = ev.raw.get("request") {
             let mut req = redact_value(req, "request", &mut redacted, 0);
-            // Who sent the request is personal data, and no rule reads it.
-            if let Some(members) = req.as_object_mut()
-                && members.remove("remote_addr").is_some()
-            {
-                redacted.insert("request.remote_addr".to_string());
+            if let Some(members) = req.as_object_mut() {
+                let removed = peer::remove_from(members).into_iter();
+                redacted.extend(removed.map(|path| format!("request.{path}")));
             }
             attrs_map.insert("request".to_string(), req);
         }
@@ -260,9 +259,45 @@ mod tests {
         }
     }
 
+    /// Who sent the request is left out wherever the request says it, and the case names what it left out.
+    #[test]
+    fn an_exported_case_does_not_say_who_sent_the_request() {
+        let line = json!({"kind":"detection","hook":"sql","algorithm":"sql_userinput","action":"log",
+            "request":{"method":"GET","uri":"/api/orders","remote_addr":"203.0.113.7","headers":{
+                "X-Forwarded-For":"203.0.113.7, 10.0.0.1","forwarded":"for=203.0.113.7","X-REAL-IP":"203.0.113.7",
+                "user-agent":"curl/8.0"}},
+            "details":{"query":"SELECT 1"}})
+        .to_string();
+        let event = AgentEvent::parse_line(1, "2026-12-02T00:00:00Z".into(), &line).unwrap();
+        let export = export_cases(
+            &[event],
+            &ExportCasesQuery {
+                kind: None,
+                limit: None,
+                source: None,
+                hook: None,
+            },
+        );
+        assert!(!export.to_string().contains("203.0.113.7"), "{export}");
+        let case = &export["cases"][0];
+        assert_eq!(
+            case["attributes"]["request"],
+            json!({"method":"GET","uri":"/api/orders","headers":{"user-agent":"curl/8.0"}})
+        );
+        assert_eq!(
+            case["redacted_fields"],
+            json!([
+                "request.headers.X-Forwarded-For",
+                "request.headers.X-REAL-IP",
+                "request.headers.forwarded",
+                "request.remote_addr"
+            ])
+        );
+    }
+
     #[test]
     fn export_cases_redacts_secrets_and_filters_semantic_findings() {
-        let line1 = r#"{"kind":"detection","hook":"sql","algorithm":"java8_sql_statement_injection","action":"block","confidence":95,"message":"Blocked Bearer tok123456 from alice@corp.example.com","request":{"method":"POST","uri":"/api/orders","remote_addr":"203.0.113.7","headers":{"authorization":"Bearer secret-hdr","cookie":"JSESSIONID=abc"}},"details":{"query":"https://user:pass123@db.internal/app"}}"#;
+        let line1 = r#"{"kind":"detection","hook":"sql","algorithm":"java8_sql_statement_injection","action":"block","confidence":95,"message":"Blocked Bearer tok123456 from alice@corp.example.com","request":{"method":"POST","uri":"/api/orders","headers":{"authorization":"Bearer secret-hdr","cookie":"JSESSIONID=abc"}},"details":{"query":"https://user:pass123@db.internal/app"}}"#;
         let line2 = r#"{"kind":"detection","hook":"command","algorithm":"command_semantic_decision","action":"log","confidence":88,"message":"Semantic observe","details":{"decision_probability":"0.710"}}"#;
         let ev1 = AgentEvent::parse_line(1, "2026-12-02T00:00:00Z".into(), line1).unwrap();
         let ev2 = AgentEvent::parse_line(2, "2026-12-02T00:00:01Z".into(), line2).unwrap();
@@ -284,7 +319,6 @@ mod tests {
             "JSESSIONID=abc",
             "pass123",
             "alice@corp.example.com",
-            "203.0.113.7",
         ] {
             assert!(
                 !serialized.contains(secret),

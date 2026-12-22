@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations/legacysettings/v040"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations/preflight"
 )
 
 const (
@@ -76,9 +77,8 @@ type decisionModel struct {
 	URIExcludelist    []string `json:"uri_excludelist"`
 }
 
-// Skip is a legacy row the conversion leaves out, as the audit log and the
-// preview name it: where it is, the legacy key, and a fixed reason that names
-// members but never repeats what they hold.
+// Skip is a legacy row no agent read, which the conversion leaves out, as the
+// audit log names it: where it is, the legacy key, and a fixed reason.
 type Skip struct {
 	ApplicationID string `json:"application_id,omitempty"`
 	Scope         string `json:"scope"` // application, environment or system
@@ -93,10 +93,14 @@ type scrub struct {
 	value string
 }
 
+// plan is what the conversion does with the legacy rows. A row agents read
+// converts to settings that make them read the same, or is refused; a row no
+// agent read is skipped.
 type plan struct {
 	settings []protectionSettings
 	skipped  []Skip
 	scrubbed []scrub
+	refused  []preflight.Refusal
 }
 
 // planConversion works out what migration 040 writes for the legacy rows.
@@ -127,7 +131,7 @@ func planConversion(rows []legacyRow) (plan, error) {
 		case row.key == "alerts.delivery" || row.key == "dependency.vulnerability_policy":
 			// No agent read these, and the settings no longer exist.
 		default:
-			out.skip(row, "no release stored this setting")
+			out.skip(row, "no release stored or read this setting")
 		}
 	}
 	// Applications before their environments: an environment's null decision
@@ -159,6 +163,20 @@ func (p *plan) skip(row legacyRow, reason string) {
 	p.skipped = append(p.skipped, Skip{ApplicationID: row.applicationID, Scope: at, EnvironmentID: row.environmentID, Setting: row.key, Reason: reason})
 }
 
+// refuse records a row agents read that the conversion cannot keep as they
+// read it. The problem names members but never repeats what they hold.
+func (p *plan) refuse(row legacyRow, problem string) {
+	subject := "setting " + row.key + " of application " + row.applicationID
+	if row.environmentID != "" {
+		subject = "setting " + row.key + " of environment " + row.environmentID + " (application " + row.applicationID + ")"
+	}
+	p.refused = append(p.refused, preflight.Refusal{
+		Subject: subject,
+		Problem: "agents read it, and it cannot be carried over unchanged: " + problem,
+		Remedy:  "On release v0.4.0, save this setting again in the console, which stores it the way every release reads it, or delete the row; then upgrade.",
+	})
+}
+
 func (p *plan) convert(at scope, rows map[string]legacyRow, applicationModel bool) (protectionSettings, error) {
 	out := protectionSettings{scope: at}
 	atEnvironment := at.environmentID != ""
@@ -179,7 +197,7 @@ func (p *plan) convert(at scope, rows map[string]legacyRow, applicationModel boo
 			problem = "a null model hid the application's model here, which protection settings cannot express"
 		}
 		if problem != "" {
-			p.skip(row, problem)
+			p.refuse(row, problem)
 			continue
 		}
 		if value == nil && !atEnvironment {

@@ -2,6 +2,23 @@
 
 This runbook covers control-plane upgrades and downgrades for Docker Compose and Helm deployments. Database migrations are forward-only: if an upgrade applies a schema change, downgrade requires restoring the pre-upgrade PostgreSQL and ClickHouse backups before starting the previous API and web versions.
 
+## What an Upgrade Does
+
+`ohmyrasp-migrate` (or the API itself, when it starts with `OHMYRASP_AUTO_MIGRATE=true`) upgrades both databases in one run:
+
+1. It takes the installation lock in PostgreSQL, which every request that writes also takes. Writes already running finish first; a write that arrives during the upgrade waits up to 5 seconds and is answered `503 unavailable`. If something else holds the lock for 30 seconds, another upgrade for example, it gives up, having written nothing, and says so.
+2. It reads both databases and checks that every Agent will go on enforcing what it enforces now. If anything cannot be carried over unchanged, it refuses: nothing is written to either database, and it lists each item with the reason and what to do.
+3. It migrates PostgreSQL, then ClickHouse. If it stops part way, run it again and it continues.
+
+The migrations have no time limit, because an upgrade that changes the events table takes longer the more events PostgreSQL holds: allow one to two minutes for each million. PostgreSQL also needs free disk of two to three times the size of its database while the table is rewritten. The log names each migration as it starts, so its last line shows what is running.
+
+The API starts only on databases that are exactly at its own schema. Otherwise it exits and says why.
+
+An upgrade starts from the release before it. From an older installation, upgrade to that release first.
+
+> [!IMPORTANT]
+> The release before the installation lock existed does not take it, so nothing in the databases stops that API from writing during the upgrade. Always stop the old API first. The steps below do that, and the Helm chart does it for you.
+
 ## Pre-Upgrade Checklist
 
 1. Review release notes and check whether PostgreSQL or ClickHouse migrations changed (`api/internal/storage/migrations/`).
@@ -16,6 +33,57 @@ curl -fsS http://localhost:18091/
 ```
 
 5. Pause scheduled cleanup jobs or external automation that mutates policies, users, settings, or alert rules during the window.
+6. Run the preflight below and settle what it reports while the current release still runs.
+
+## Preflight
+
+`ohmyrasp-migrate -preflight` runs the checks of step 2 and nothing else. It writes nothing and does not hold up Agents, so run it with the target version while the current release still serves. It prints the migrations the upgrade would apply and what it would refuse, as JSON, and exits 1 if it would refuse. The upgrade runs the same checks again, so a change made in between is still caught.
+
+With Docker Compose, from the repository root on the target revision:
+
+```bash
+docker compose -f docker-compose.yml build migrate
+docker compose -f docker-compose.yml run --rm --no-deps migrate -preflight
+```
+
+With Helm, run the target API image once, with the DSNs of the release's Secret (`secrets.name`, or `secrets.existingSecret`):
+
+```bash
+kubectl -n ohmyrasp apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ohmyrasp-preflight
+spec:
+  restartPolicy: Never
+  containers:
+    - name: preflight
+      image: <api-image-repository>:<target-api-tag>
+      command: ["/ohmyrasp-migrate", "-preflight"]
+      envFrom:
+        - secretRef:
+            name: <secret-name>
+EOF
+kubectl -n ohmyrasp wait pod/ohmyrasp-preflight --for=jsonpath='{.status.containerStatuses[0].state.terminated}' --timeout=2m
+kubectl -n ohmyrasp logs ohmyrasp-preflight
+kubectl -n ohmyrasp delete pod ohmyrasp-preflight
+```
+
+### What an Upgrade Refuses
+
+Each refusal names the item (`subject`), the reason (`problem`) and the way out (`remedy`). Settle them on the release that is running, in its console or API, and run the preflight again.
+
+| Refused | Why | What to do |
+|---|---|---|
+| A policy version that is a canary below 100% | The previous release picks the hosts inside a canary by a hash this version does not use, so the same hosts cannot be kept in it | Finish the rollout at 100%, or roll the policy back |
+| A policy version that is still assigned but not active (`rolled_back`, for example) | Agents ignore every detection under it. A rollout to one application does this to the version the organization still names | Roll out the version that should run at that scope |
+| Agents that run another version than their environment, application or organization names | After the upgrade an Agent runs what the nearest scope is assigned, so these would change policy | Roll out the version they should run to their environment or application |
+| An assigned policy that is archived, or belongs to another application | It cannot be assigned to that scope | Roll out a policy the scope may run |
+| An assigned version without rules, or one that no longer exists, below a scope that has a policy | Its Agents run no policy now, and would inherit one | Roll out the version they should run to that scope |
+| A protection setting that cannot be read back unchanged | It was edited in the database, or stored by a much older release | Save the setting again in the console, or delete the row |
+| Accounts whose emails differ only in letter case | They would sign in as one account | Delete all but one, or give the others another email |
+| An organization other than `org_default` | The installation is one tenant, and the data would merge into it | Move that organization's data to an installation of its own and delete it here |
+| A database whose migration record this version cannot build on | An older release, a newer version, or a development build wrote it | As the report says: upgrade to the named release first, run the newer version, or restore a backup |
 
 ## PostgreSQL 18 to 19
 
@@ -81,12 +149,17 @@ When upgrading from PostgreSQL 18, complete the [database migration](#postgresql
 For routine application upgrades, run from the repository root on the target revision:
 
 ```bash
+set -e
 export COMPOSE_FILE=docker-compose.yml
 
 docker compose -f "$COMPOSE_FILE" build migrate api web
-docker compose -f "$COMPOSE_FILE" up --no-deps --build migrate
-docker compose -f "$COMPOSE_FILE" up -d --no-deps --build api web
+docker compose -f "$COMPOSE_FILE" run --rm --no-deps migrate -preflight
+docker compose -f "$COMPOSE_FILE" stop api web
+docker compose -f "$COMPOSE_FILE" run --rm --no-deps migrate
+docker compose -f "$COMPOSE_FILE" up -d api web
 ```
+
+If the preflight or the migration refuses, nothing was written. Start the previous version again (`docker compose start api web`, before anything recreates the containers), settle what the report names, and repeat.
 
 Verify the upgrade:
 
@@ -107,7 +180,7 @@ Log in to the console and verify:
 
 ## Docker Compose Downgrade
 
-If no database migrations were applied, roll back only the application containers:
+If no database migrations were applied, roll back only the application containers. If any were, the previous version does not run on the migrated databases.
 
 ```bash
 export COMPOSE_FILE=docker-compose.yml
@@ -155,25 +228,17 @@ helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   --wait
 ```
 
-When `migrations.enabled=true`, `deploy/ohmyrasp-api` runs `/ohmyrasp-migrate` in a `migrate` initContainer before starting the API container (so the release ServiceAccount and Secret are already present on fresh installs).
+When `migrations.enabled=true`, `deploy/ohmyrasp-api` runs `/ohmyrasp-migrate` in a `migrate` initContainer before starting the API container (so the release ServiceAccount and Secret are already present on fresh installs). The Deployment then uses the `Recreate` strategy: every old replica stops before the first new one migrates, so the API is unavailable from then until the new replicas are ready. Agents keep enforcing the policy they hold meanwhile.
 
-### Releases that retire tables
+With more than one replica, the first pod to take the installation lock migrates. The others give up after 30 seconds and Kubernetes restarts their initContainer until the upgrade is done, so `Init:Error` or `Init:CrashLoopBackOff` on them is expected while the first one works. `--wait` stops waiting after 5 minutes by default. That does not stop the migration, but with many events pass a longer `--timeout`.
 
-Some releases migrate data into a new shape and drop the old tables or columns in the same migration. API pods of the previous release still running during a rolling update would then fail on every request that touches them. The release's `CHANGELOG.md` entry says so under its upgrade notes. For such a release, stop the old API pods before the new ones migrate by upgrading with the `Recreate` strategy:
+If the `migrate` initContainer refuses the upgrade, the new pods do not start and the report is in its log. Nothing was written, so `helm rollback` brings the previous version back; settle what the report names, then upgrade again.
 
 ```bash
-helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
-  -n ohmyrasp \
-  --set api.image.tag=<target-api-tag> \
-  --set web.image.tag=<target-web-tag> \
-  --set api.strategy.type=Recreate \
-  --wait
+kubectl -n ohmyrasp logs deploy/ohmyrasp-api -c migrate
 ```
 
-The API is unavailable from the moment the old pods stop until a new pod is ready; agents keep enforcing their last policy and buffer events meanwhile. Later upgrades can drop the flag, which returns to the chart default `RollingUpdate`.
-
-> [!WARNING]
-> PostgreSQL migration `035_drop_legacy_daemon_and_plaintext_secret.sql` drops the legacy `daemon_workloads` and `daemon_settings` tables and removes the plaintext `applications.agent_secret_value` column. Older API revisions reference `agent_secret_value` on application creation and secret rotation. When upgrading across migration `035`, either upgrade with `--set api.strategy.type=Recreate` as described above or roll out the new API image with `migrations.enabled=false` first and run `/ohmyrasp-migrate` only after all old API replicas have terminated.
+With `migrations.enabled=false` the Deployment rolls replicas one by one, and you run `/ohmyrasp-migrate` yourself, with the API scaled to zero. Use it to deploy without downtime when the new version has no migrations (`"pending"` is empty for both databases in the preflight).
 
 Verify rollout and health:
 

@@ -19,7 +19,7 @@ import (
 // application are not found, writes are audited, and deleting the application
 // leaves nothing readable.
 func TestPostgresStoreLayersScopeSettings(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	suffix := control.NewID("set")
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Settings " + suffix})
@@ -214,7 +214,7 @@ func TestPostgresStoreLayersScopeSettings(t *testing.T) {
 // loaded the same revision: exactly one succeeds, the others are refused as
 // stale, and the stored settings are the winner's.
 func TestPostgresStoreSerializesConcurrentSettingsWrites(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Concurrent settings " + control.NewID("set")})
 	if err != nil {
@@ -284,7 +284,7 @@ func settingsAuditRows(t *testing.T, store control.Store, appID string) map[stri
 // compared as JSON, which is how an audit log is shown and the one form the
 // stores share (one holds lists as []string, the other as []any).
 func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Audited " + control.NewID("aud")})
 	if err != nil {
@@ -331,7 +331,10 @@ func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
 			t.Fatalf("%s: expected exactly one audit row, got %d: %+v", step, len(rows), rows)
 		}
 		row := rows[0]
-		want := map[string]any{"environment_id": wantEnvironment, "set": wantSet, "clear": wantClear}
+		want := map[string]any{"name": app.Name, "environment_id": wantEnvironment, "set": wantSet, "clear": wantClear}
+		if wantEnvironment != "" {
+			want["environment_name"] = env.Name
+		}
 		if row.Actor.ID != admin.User.ID || row.Resource != app.ID || asJSON(row.Details) != asJSON(want) {
 			t.Fatalf("%s: expected the row {actor %s, resource %s, details %s}, got {actor %s, resource %s, details %s}",
 				step, admin.User.ID, app.ID, asJSON(want), row.Actor.ID, row.Resource, asJSON(row.Details))
@@ -411,7 +414,7 @@ func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
 // again in a different spelling is then a write that changes nothing, refused
 // as one and not audited, and a different spelling of another host is a change.
 func TestPostgresStoreKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Canonical " + control.NewID("can")})
 	if err != nil {

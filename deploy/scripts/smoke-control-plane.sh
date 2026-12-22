@@ -168,7 +168,7 @@ policy_id="$(json_get "$tmp_dir/policy.json" id)"
 require_non_empty "policy id" "$policy_id"
 
 # Versions are immutable: an edit is a new version, assigned to take effect.
-request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}],"note":"Smoke edit","based_on_latest":1}' "${auth[@]}"
+request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"based_on_latest":1,"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}],"note":"Smoke edit"}' "${auth[@]}"
 policy_version="$(json_get "$tmp_dir/policy-version.json" version)"
 if [[ "$policy_version" != "2" ]]; then
   echo "editing the policy's rules did not create version 2 (got $policy_version)" >&2
@@ -247,12 +247,12 @@ if [[ "$(json_get "$tmp_dir/baseline-checks.json" items.0.warning)" != "1" ]]; t
   exit 1
 fi
 request_json GET "/api/v1/analytics/observability?application_id=$app_id&environment_id=$env_id" "$tmp_dir/observability-filtered.json" "" "${auth[@]}"
-request_json POST /api/v1/maintenance/cleanup "$tmp_dir/maintenance-cleanup-preview.json" '{"application_id":"'"$app_id"'","before":"1970-01-01T00:00:00Z","dry_run":true}' "${auth[@]}"
+request_json POST /api/v1/maintenance/cleanup "$tmp_dir/maintenance-cleanup-preview.json" '{"scope":"application","classes":["events","dependencies","baseline_findings","alert_deliveries"],"application_id":"'"$app_id"'","before":"1970-01-01T00:00:00Z","dry_run":true}' "${auth[@]}"
 if [[ "$(json_get "$tmp_dir/maintenance-cleanup-preview.json" dry_run)" != "True" && "$(json_get "$tmp_dir/maintenance-cleanup-preview.json" dry_run)" != "true" ]]; then
   echo "maintenance cleanup preview did not run in dry-run mode" >&2
   exit 1
 fi
-request_json POST /api/v1/maintenance/cleanup "$tmp_dir/maintenance-cleanup-apply.json" '{"application_id":"'"$app_id"'","before":"1970-01-01T00:00:00Z","dry_run":false,"confirmation":"CLEAR_OPERATIONAL_DATA"}' "${auth[@]}"
+request_json POST /api/v1/maintenance/cleanup "$tmp_dir/maintenance-cleanup-apply.json" '{"scope":"application","classes":["events","dependencies","baseline_findings","alert_deliveries"],"application_id":"'"$app_id"'","before":"1970-01-01T00:00:00Z","dry_run":false,"confirmation":"DELETE"}' "${auth[@]}"
 
 echo "Checking authenticated read routes"
 for route in \

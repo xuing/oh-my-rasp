@@ -2,16 +2,16 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
@@ -29,7 +29,7 @@ func (o *observabilityStub) Observability(_ context.Context, query control.Obser
 }
 
 func TestPostgresObservabilityWithoutAnalyticsStorageIsUnavailableNotEmpty(t *testing.T) {
-	store, _ := openSeededStore(t)
+	store, _ := openStore(t)
 	store.WithEventAnalytics(nil)
 	report, err := store.Observability(t.Context(), control.ObservabilityQuery{})
 	if err != nil {
@@ -44,7 +44,7 @@ func TestPostgresObservabilityWithoutAnalyticsStorageIsUnavailableNotEmpty(t *te
 }
 
 func TestPostgresObservabilityNamesAttributedPoliciesAndPassesTheQueryOn(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	policy, err := store.CreatePolicy(admin.In(t.Context()), control.PolicyDraft{Name: "Observed " + control.NewID("pol")})
 	if err != nil {
 		t.Fatal(err)
@@ -119,20 +119,19 @@ func TestPostgresObservabilityKeepsEveryDatasetWhenPolicyNamesCannotBeLookedUp(t
 	}
 
 	t.Run("ids the database cannot store", func(t *testing.T) {
-		store, admin := openSeededStore(t)
+		store, admin := openStore(t)
 		policy := policyName(store, admin)
 		check(t, store, t.Context(), populatedReport("pol\x00nul", policy.ID, "pol\xffbytes"), map[string]string{policy.ID: policy.Name})
 	})
 	t.Run("a lookup that fails", func(t *testing.T) {
-		store := NewStore(openScratchDB(t), time.Now)
-		// The scratch schema's table shadows the public one, so the lookup fails.
+		store := NewStore(migrationstest.Open(t), time.Now)
 		if _, err := store.db.ExecContext(t.Context(), `ALTER TABLE policies RENAME COLUMN name TO label`); err != nil {
 			t.Fatal(err)
 		}
 		check(t, store, t.Context(), populatedReport("pol_a", "pol_b"), nil)
 	})
 	t.Run("a cancelled request still fails", func(t *testing.T) {
-		store, admin := openSeededStore(t)
+		store, admin := openStore(t)
 		policy := policyName(store, admin)
 		store.WithEventAnalytics(&observabilityStub{report: populatedReport(policy.ID)})
 		t.Cleanup(func() { store.WithEventAnalytics(nil) })
@@ -186,20 +185,15 @@ func overviewFixture(t *testing.T, store *Store, admin storetest.Actor) (control
 	return control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: control.AnalyticsWindow{From: from, To: from.Add(2 * time.Hour), Bucket: control.BucketHour}}, ingest
 }
 
-// anotherStore is a store of its own over a pool of its own, as a second server
-// replica would be.
-func anotherStore(t *testing.T) *Store {
+// anotherStore is a store over a pool of its own on store's database, as a
+// second replica would be.
+func anotherStore(t *testing.T, store *Store) *Store {
 	t.Helper()
-	db, err := sql.Open("pgx", os.Getenv("OHMYRASP_POSTGRES_TEST_DSN"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return NewStore(db, time.Now)
+	return NewStore(pgtest.Reopen(t, store.db), time.Now)
 }
 
 func TestPostgresOverviewReadsOneSnapshot(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	query, ingest := overviewFixture(t, store, admin)
 	ingest(store, "high", "sql", "block")
 	ingest(store, "low", "sql", "log")
@@ -207,7 +201,7 @@ func TestPostgresOverviewReadsOneSnapshot(t *testing.T) {
 	// An attack commits, on a connection that is not the overview's, after the
 	// first query: the severity and ranking queries must not see it, or the
 	// response contradicts itself.
-	writer := anotherStore(t)
+	writer := anotherStore(t, store)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	arrived := false
@@ -237,7 +231,7 @@ func TestPostgresOverviewReadsOneSnapshot(t *testing.T) {
 // Classes are folded in SQL, so a flood of distinct spellings in one bucket
 // costs the database a handful of rows, not one per spelling.
 func TestPostgresOverviewQueriesReturnBoundedRows(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	query, ingest := overviewFixture(t, store, admin)
 	for i := range 60 {
 		ingest(store, fmt.Sprintf("sev%02d", i), fmt.Sprintf("hook%02d", i), fmt.Sprintf("act%02d", i))
@@ -261,7 +255,7 @@ func TestPostgresOverviewQueriesReturnBoundedRows(t *testing.T) {
 // recycle-bin events through the store's Overview and checks every figure of the
 // window and of the window before it.
 func TestPostgresStoreOverviewCounts(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Overview " + control.NewID("app")})
 	if err != nil {
@@ -391,7 +385,7 @@ func TestPostgresStoreOverviewCounts(t *testing.T) {
 // scenario returns the application whose events it ingested, for
 // withOutboxCleanup to remove.
 func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
 		ctx := t.Context()
 		app, prod, window := overviewApplication(t, store, admin, "Spellings")
@@ -451,7 +445,7 @@ func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
 // them while they are live, recycled, restored and recycled again, and stop
 // once they are purged.
 func TestPostgresStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
 		ctx := t.Context()
 		app, prod, window := overviewApplication(t, store, admin, "Lifecycle")
@@ -542,7 +536,7 @@ func overviewApplication(t *testing.T, store control.Store, admin storetest.Acto
 // action unknown. The window before gets one padded attack too. Its scenario
 // returns the application it ingested for, for withOutboxCleanup to remove.
 func TestPostgresStoreOverviewFoldsActionPadding(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
 		app, prod, window := overviewApplication(t, store, admin, "Padding")
 		reporting := storetest.AsAgentOf(t, store, app)
@@ -588,7 +582,7 @@ func TestPostgresStoreOverviewFoldsActionPadding(t *testing.T) {
 // and the folded algorithm, with four, ranks first. Its scenario returns the
 // application it ingested for, for withOutboxCleanup to remove.
 func TestPostgresStoreOverviewFoldsAlgorithmAliases(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
 		const alias, canonical = "command_execution_shell_meta", "command_userinput"
 		if control.CanonicalAlgorithm(alias) != canonical {
@@ -633,7 +627,7 @@ func TestPostgresStoreOverviewFoldsAlgorithmAliases(t *testing.T) {
 // application's policy id. seed makes the store hold rule overhead of app
 // attributed to each of the policy ids.
 func TestPostgresStoreRuleOverheadNamesOnlyVisiblePolicies(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	stub := &observabilityStub{report: control.NewObservabilityReport()}
 	store.WithEventAnalytics(stub)
 	t.Cleanup(func() { store.WithEventAnalytics(nil) })

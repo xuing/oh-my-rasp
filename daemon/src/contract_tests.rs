@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::cloud::{
-    AgentRuntimeState, BatchEventRequest, RuleOverheadSamplePayload, RuleOverheadTelemetryRequest,
+    AgentRuntimeReport, BatchEventRequest, RuleOverheadSamplePayload, RuleOverheadTelemetryRequest,
     clamp_nonneg_i64, heartbeat_body, registration_body,
 };
 use crate::config::CloudConfig;
@@ -30,6 +30,7 @@ use crate::model::{
     AgentEvent, CloudIdentity, DiagnosticFormat, EventClass, MAX_DIAGNOSTIC_CHARS,
     MAX_RULE_TIMING_LABEL_CHARS, MAX_UPLOAD_DEPTH, MAX_UPLOAD_VALUES, json_values,
 };
+use crate::openapi;
 use crate::store::EventStore;
 
 /// What `updated_at` is replaced with in a golden control document.
@@ -612,7 +613,7 @@ fn the_daemons_uploads_at_the_shared_limits() {
         .unwrap()
         .agent_info();
     assert_eq!(info.java_version.chars().count(), MAX_DIAGNOSTIC_CHARS);
-    let heartbeat = heartbeat_body(Some(&AgentRuntimeState {
+    let heartbeat = heartbeat_body(Some(&AgentRuntimeReport {
         mode: Some("block".into()),
         outside_request: Some("log".into()),
         installed_policy_id: Some("pol_fixture".into()),
@@ -978,7 +979,6 @@ fn reserved_strings_inside_escaped_detection_data_do_not_make_a_diagnostic() {
 /// redacted. Telemetry is never uploaded (`main.rs` routes it to the latency panel only).
 #[test]
 fn every_golden_detection_uploads_the_body_the_daemon_builds() {
-    let (properties, required) = security_event_input_schema();
     let expectations = expectations();
     for (name, line) in golden_events() {
         let event = AgentEvent::parse_line(7, RECEIVED_AT.into(), &line).unwrap();
@@ -989,16 +989,7 @@ fn every_golden_detection_uploads_the_body_the_daemon_builds() {
         let body = event.to_cloud_attack(&identity());
         let raw: Value = serde_json::from_str(&line).unwrap();
 
-        // The body is a SecurityEventInput of api/api/openapi.yaml.
-        let keys: BTreeSet<String> = body.as_object().unwrap().keys().cloned().collect();
-        assert!(
-            keys.is_subset(&properties),
-            "{name}: body members {keys:?} are all in the schema {properties:?}"
-        );
-        assert!(
-            required.is_subset(&keys),
-            "{name}: the schema's required members {required:?} are all in {keys:?}"
-        );
+        openapi::assert_matches("SecurityEventInput", &body);
 
         assert_eq!(
             body["hook"],
@@ -1307,34 +1298,4 @@ fn golden_rule_timing_and_lifecycle_metadata_parse_for_primary_and_backport() {
             "{name} must expose startup_outside_request"
         );
     }
-}
-
-/// The members and required members of `SecurityEventInput` in `api/api/openapi.yaml`, the
-/// schema of `POST /api/v1/events/attack`. No test of the API posts the daemon's body, so this
-/// is the one place the two are compared.
-fn security_event_input_schema() -> (BTreeSet<String>, BTreeSet<String>) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../api/api/openapi.yaml");
-    let text = fs::read_to_string(&path).unwrap();
-    let mut lines = text.lines().skip_while(|l| *l != "    SecurityEventInput:");
-    lines.next().expect("SecurityEventInput is in openapi.yaml");
-    let (mut properties, mut required) = (BTreeSet::new(), BTreeSet::new());
-    for line in lines.take_while(|l| l.starts_with("      ")) {
-        if let Some(list) = line.trim().strip_prefix("required: [") {
-            required.extend(
-                list.trim_end_matches(']')
-                    .split(',')
-                    .map(|s| s.trim().to_string()),
-            );
-        } else if line.starts_with("        ")
-            && !line.starts_with("         ")
-            && let Some((name, _)) = line.trim().split_once(':')
-        {
-            properties.insert(name.to_string());
-        }
-    }
-    assert!(
-        properties.contains("severity") && required.contains("message"),
-        "parsed {properties:?} {required:?}"
-    );
-    (properties, required)
 }

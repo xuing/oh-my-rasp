@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +26,7 @@ import (
 // a write can aim at.
 type raceScopes struct {
 	appID      string
+	appName    string
 	app        control.SettingsScope
 	env1, env2 control.SettingsScope
 }
@@ -45,7 +45,7 @@ func newRaceScopes(t *testing.T, store control.Store, actor storetest.Actor) rac
 		}
 		return control.SettingsScope{ApplicationID: app.ID, EnvironmentID: e.ID}
 	}
-	return raceScopes{appID: app.ID, app: control.SettingsScope{ApplicationID: app.ID}, env1: env("one"), env2: env("two")}
+	return raceScopes{appID: app.ID, appName: app.Name, app: control.SettingsScope{ApplicationID: app.ID}, env1: env("one"), env2: env("two")}
 }
 
 // raceWrite is one settings write: where it aims and what it changes, as a
@@ -64,18 +64,6 @@ func (w raceWrite) run(ctx context.Context, store control.Store, actor storetest
 	patch.ExpectedRevision = w.revision
 	_, err := store.UpdateScopeSettings(actor.In(ctx), w.scope(scopes), patch)
 	return err
-}
-
-// openStoreOn is a Store on a handle of its own on the scratch schema dsn
-// reaches.
-func openStoreOn(t *testing.T, dsn string) *Store {
-	t.Helper()
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return NewStore(db, time.Now)
 }
 
 // outcome renders everything the two writes left behind: how each ended, the
@@ -122,7 +110,7 @@ func serialOutcomes(t *testing.T, writes [2]raceWrite) map[string]string {
 	t.Helper()
 	outcomes := map[string]string{}
 	for _, order := range [][2]int{{0, 1}, {1, 0}} {
-		store, admin := openScratchStore(t)
+		store, admin := openStore(t)
 		scopes := newRaceScopes(t, store, admin)
 		var errs [2]error
 		for _, i := range order {
@@ -133,10 +121,10 @@ func serialOutcomes(t *testing.T, writes [2]raceWrite) map[string]string {
 	return outcomes
 }
 
-// normalizeRace makes text comparable across runs, which have environment ids
-// of their own.
+// normalizeRace makes text comparable across runs, which have an application
+// name and environment ids of their own.
 func normalizeRace(outcome string, scopes raceScopes) string {
-	for from, to := range map[string]string{scopes.env1.EnvironmentID: "<env one>", scopes.env2.EnvironmentID: "<env two>"} {
+	for from, to := range map[string]string{scopes.appName: "<app>", scopes.env1.EnvironmentID: "<env one>", scopes.env2.EnvironmentID: "<env two>"} {
 		outcome = strings.ReplaceAll(outcome, from, to)
 	}
 	return outcome
@@ -172,8 +160,7 @@ var settingsRaces = []struct {
 // run may end any other way.
 func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *testing.T) {
 	writes := settingsRaceWrites()
-	dsn, admin := seededScratchSchema(t)
-	setup := openStoreOn(t, dsn)
+	setup, admin := openStore(t)
 	for _, race := range settingsRaces {
 		t.Run(race.name, func(t *testing.T) {
 			pair := [2]raceWrite{writes[race.first], writes[race.next]}

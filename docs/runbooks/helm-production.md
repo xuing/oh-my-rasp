@@ -232,7 +232,9 @@ helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   --wait
 ```
 
-Verify rollout (when `migrations.enabled=true`, the `migrate` initContainer in `ohmyrasp-api` runs `/ohmyrasp-migrate` after the release ServiceAccount and Secret exist, before the API container starts):
+Before upgrading an existing release, run the [preflight](./upgrade-downgrade.md#preflight).
+
+Verify rollout (when `migrations.enabled=true`, the old API replicas stop first, and the `migrate` initContainer in `ohmyrasp-api` runs `/ohmyrasp-migrate` after the release ServiceAccount and Secret exist, before the API container starts):
 
 ```bash
 kubectl -n ohmyrasp rollout status deploy/ohmyrasp-api

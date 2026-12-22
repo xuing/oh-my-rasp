@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -18,15 +17,15 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
-	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
 // Rules saved before conditions and targets were validated come back as
 // stored, never fire, and can still be renamed without being repaired.
 func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Legacy alerts " + control.NewID("app")})
 	if err != nil {
@@ -74,7 +73,7 @@ func TestPostgresLegacyAlertRulesAreReadAndEditedAsStored(t *testing.T) {
 // row stays exactly as it was. A rule moved to an application before the
 // upgrade does not lend that application its installation-wide history.
 func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
-	db := scratchDBBefore(t, "soft_delete_alert_rules")
+	db := databaseBefore(t, "soft_delete_alert_rules")
 	ctx := t.Context()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -114,7 +113,7 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 	}
 	exec(`UPDATE alert_rules SET application_id = 'app_a', target = 'https://hooks.example.test/app-a' WHERE id = 'alr_moved'`)
 
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
+	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
 
@@ -193,7 +192,7 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 // had: text that only looks like today's form stays unreadable and never
 // fires, and legacy text fires as before.
 func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
-	db := scratchDBBefore(t, "soft_delete_alert_rules")
+	db := databaseBefore(t, "soft_delete_alert_rules")
 	ctx := t.Context()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -208,7 +207,7 @@ func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
 	exec(insertRule, "alr_legacy", "hook == sql")
 	exec(insertRule, "alr_looks_current", `v2:hook equals "sql"`)
 	exec(insertRule, "alr_true", "true")
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
+	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
 	exec(`INSERT INTO alert_rules (id, name, enabled, event_type, severity, condition, target)
@@ -235,7 +234,7 @@ func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
 // the application was deleted finishes, and its retry ends cancelled; the one
 // still queued is cancelled.
 func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	f := newPostgresAlertFixture(t, store, admin)
 	owner, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Later owner"})
@@ -275,7 +274,7 @@ func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T
 // ran out long ago, but leases are kept on the database's clock, so the fast
 // worker finds nothing to send and the webhook is called once.
 func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	f := newPostgresAlertFixture(t, store, admin)
 	var hits atomic.Int32
@@ -331,7 +330,7 @@ func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 // The status and owner checks exist and were validated by the migration that
 // follows the one that added them.
 func TestAlertDeliveryChecksAreValidated(t *testing.T) {
-	db := openScratchDB(t)
+	db := migrationstest.Open(t)
 	ctx := t.Context()
 	if got := queryLines(t, db, `SELECT conname, convalidated FROM pg_constraint WHERE conrelid = 'alert_deliveries'::regclass AND conname IN ('alert_deliveries_status_check', 'alert_deliveries_ownership_check') ORDER BY conname`); !slices.Equal(got, []string{
 		"alert_deliveries_ownership_check true", "alert_deliveries_status_check true",
@@ -366,7 +365,7 @@ func TestAlertDeliveryChecksAreValidated(t *testing.T) {
 // so it reads as unsanitized; this version's completion records its own error
 // in sanitized_last_error and empties last_error, so the next read trusts it.
 func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	f := newPostgresAlertFixture(t, store, admin)
 	rule := f.rule("Upgraded", "https://hooks.example.test/SECRET")
 	f.ingest()
@@ -518,49 +517,13 @@ func queryLines(t *testing.T, db *sql.DB, query string, args ...any) []string {
 	return lines
 }
 
-// emptyScratchDB is a fresh schema of the integration database with no
-// migration run yet, dropped when the test ends.
-func emptyScratchDB(t *testing.T) *sql.DB {
-	t.Helper()
-	dsn := testenv.Require(t, testenv.PostgresDSN)
-	owner, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := pgtest.EnsureCitext(t.Context(), owner, migrations.PostgresMigrationLockID); err != nil {
-		t.Fatalf("install citext: %v", err)
-	}
-	schema := fmt.Sprintf("scratch_%d", time.Now().UnixNano())
-	if _, err := owner.ExecContext(t.Context(), `CREATE SCHEMA `+schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = owner.ExecContext(context.Background(), `DROP SCHEMA `+schema+` CASCADE`)
-		_ = owner.Close()
-	})
-	db, err := sql.Open("pgx", schemaDSN(dsn, schema))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
-}
-
-func schemaDSN(dsn string, schema string) string {
-	separator := "?"
-	if strings.Contains(dsn, "?") {
-		separator = "&"
-	}
-	return dsn + separator + "search_path=" + schema + ",public"
-}
-
-// scratchDBBefore is a scratch schema as an installation that last upgraded
+// databaseBefore is the database of an installation that last upgraded
 // before the migration named by suffix has it: every earlier migration ran, in
 // its own transaction, and is recorded where the runner records it. The runner
 // then upgrades it like any installation.
-func scratchDBBefore(t *testing.T, suffix string) *sql.DB {
+func databaseBefore(t *testing.T, suffix string) *sql.DB {
 	t.Helper()
-	db := emptyScratchDB(t)
+	db := pgtest.Empty(t)
 	all, err := migrations.List(migrations.Postgres)
 	if err != nil {
 		t.Fatal(err)
@@ -569,43 +532,19 @@ func scratchDBBefore(t *testing.T, suffix string) *sql.DB {
 	if upgrade < 0 {
 		t.Fatalf("no migration is named like %q", suffix)
 	}
-	if _, err := db.ExecContext(t.Context(), `CREATE TABLE schema_migrations (
-		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), duration_ms BIGINT NOT NULL DEFAULT 0)`); err != nil {
-		t.Fatal(err)
-	}
-	for _, migration := range all[:upgrade] {
-		tx, err := db.BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.ExecContext(t.Context(), migration.SQL); err != nil {
-			t.Fatalf("%s: %v", migration.Name, err)
-		}
-		if _, err := tx.ExecContext(t.Context(), `INSERT INTO schema_migrations (version, name) VALUES ($1, $2)`, migration.Version, migration.Name); err != nil {
-			t.Fatal(err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
+	if err := migrations.ApplyPostgresUpTo(t.Context(), db, all[upgrade].Version-1); err != nil {
+		t.Fatalf("migrate to just before %s: %v", all[upgrade].Name, err)
 	}
 	return db
 }
 
-// pinnedStore is a store over base's schema that runs every statement on one
+// pinnedStore is a store on base's database that runs every statement on one
 // connection of its own, with its own clock, and returns that connection's
 // backend PID, so a test can name the backend that waits and the one it waits
 // for.
 func pinnedStore(t *testing.T, base *Store, now func() time.Time) (*Store, int) {
 	t.Helper()
-	var schema string
-	if err := base.db.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("pgx", schemaDSN(os.Getenv("OHMYRASP_POSTGRES_TEST_DSN"), schema))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := pgtest.Reopen(t, base.db)
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	var pid int
@@ -750,7 +689,7 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 		"the worker never sends what was cancelled while it was sending": alertCancelledDeliveryIsNeverSent,
 	} {
 		t.Run(name, func(t *testing.T) {
-			store, admin := openScratchStore(t)
+			store, admin := openStore(t)
 			store.now = newTickingClock().Now
 			check(t, alertHarness{Store: store, Admin: admin, Elapse: func(t *testing.T, d time.Duration) {
 				t.Helper()
@@ -889,8 +828,7 @@ func (f alertFixture) deliveries(query control.AlertDeliveryQuery) []control.Ale
 	return deliveries
 }
 
-// brief renders deliveries for failure messages: the shared integration
-// database holds other tests' deliveries, and a full dump buries the point.
+// brief renders deliveries for failure messages: a full dump buries the point.
 func brief(deliveries []control.AlertDelivery) string {
 	parts := make([]string, len(deliveries))
 	for i, d := range deliveries {
@@ -1589,7 +1527,7 @@ func alertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, h alert
 // one application queues a delivery for that application's event and none for
 // the same event of another application.
 func TestPostgresStoreAlertRulesFireOnlyForTheirApplication(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	h := alertHarness{Store: store, Admin: admin}
 	a, b := newAlertFixture(t, h), newAlertFixture(t, h)
 	rule := a.rule(a.app.ID, "Application a only", "true")

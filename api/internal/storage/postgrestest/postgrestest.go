@@ -1,5 +1,6 @@
 // Package postgrestest opens the store for the tests of the packages that use
-// it: a migrated, seeded installation in a schema of its own.
+// it: a migrated, seeded installation in a database of its own, or one still
+// to be upgraded.
 package postgrestest
 
 import (
@@ -10,6 +11,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -24,7 +26,7 @@ const (
 )
 
 // Open returns a store on a fresh installation that reads the time from now
-// (time.Now when nil). The schema is dropped when the test ends.
+// (time.Now when nil). The database is dropped when the test ends.
 func Open(t testing.TB, now func() time.Time) *postgres.Store {
 	t.Helper()
 	store, _ := OpenDB(t, now)
@@ -35,10 +37,7 @@ func Open(t testing.TB, now func() time.Time) *postgres.Store {
 // tests that change what the store keeps behind its back.
 func OpenDB(t testing.TB, now func() time.Time) (*postgres.Store, *sql.DB) {
 	t.Helper()
-	db, _ := pgtest.Schema(t, migrations.PostgresMigrationLockID)
-	if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
+	db := migrationstest.Open(t)
 	store, err := postgres.NewStore(db, now).WithBootstrapAdmin(AdminEmail, AdminPassword, "Default Admin")
 	if err != nil {
 		t.Fatalf("bootstrap administrator: %v", err)
@@ -59,4 +58,45 @@ func AdminContext(t testing.TB, store *postgres.Store, ctx context.Context) cont
 	}
 	ctx = control.WithAuthorization(ctx, control.Authorization{SessionToken: session.Token, User: user})
 	return tenancy.WithScope(ctx, user.EntitlementScope())
+}
+
+// lastReleased is the last migration release v0.4.0 shipped.
+const lastReleased = 37
+
+// SlowUpgrade returns the DSN of an installation at release v0.4.0's schema
+// whose upgrade takes longer than limit, as one that holds many events does: a
+// migration of the event table runs until limit has passed since it began.
+func SlowUpgrade(t testing.TB, limit time.Duration) string {
+	t.Helper()
+	ctx := t.Context()
+	db := pgtest.Empty(t)
+	if err := migrations.ApplyPostgresUpTo(ctx, db, lastReleased); err != nil {
+		t.Fatalf("migrate to the last release: %v", err)
+	}
+	holder, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.ExecContext(ctx, `LOCK TABLE event_ingest_outbox IN ACCESS SHARE MODE`); err != nil {
+		t.Fatalf("hold the event table: %v", err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
+	go func() {
+		defer close(done)
+		defer func() { _ = holder.Rollback() }()
+		for ctx.Err() == nil {
+			var migrating bool
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'event_ingest_outbox'::regclass AND NOT granted)`).Scan(&migrating); err != nil {
+				t.Errorf("watch the upgrade: %v", err)
+				return
+			}
+			if migrating {
+				time.Sleep(limit + limit/4)
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	return pgtest.DSN(t, db)
 }

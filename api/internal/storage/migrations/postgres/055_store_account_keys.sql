@@ -10,9 +10,9 @@
 --
 -- The accounts this leaves without a key, every one there is, are keyed by
 -- the API when it starts (EnsureSeedData), because only it computes the key.
--- Accounts that share a key stop that start, named, without any of them
--- keyed: which of them is the account is an administrator's choice. An
--- account whose email names no account (control.AccountKey refuses it) keeps
+-- Accounts that share a key are refused, named, before anything is written,
+-- by this migration's check (oneAccountPerKey): which of them is the account
+-- is an administrator's choice. An account whose email names no account (control.AccountKey refuses it) keeps
 -- no key and cannot sign in, as before.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS account_key TEXT COLLATE "C";
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_account_key ON users (account_key);

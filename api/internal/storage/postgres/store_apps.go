@@ -178,9 +178,6 @@ func (s *Store) CreateApplication(ctx context.Context, input control.Application
 
 func (s *Store) UpdateApplication(ctx context.Context, appID string, patch control.ApplicationPatch) (control.Application, error) {
 	changed := map[string]any{}
-	if patch.Name != nil {
-		changed["name"] = *patch.Name
-	}
 	if patch.Description != nil {
 		changed["description"] = *patch.Description
 	}
@@ -202,10 +199,12 @@ func (s *Store) UpdateApplication(ctx context.Context, appID string, patch contr
 		`, patch.Name, patch.Description, s.now().UTC(), appID); err != nil {
 			return control.Application{}, mapConstraintError(err)
 		}
-		if err := s.audit(ctx, tx, control.AuditApplicationUpdate, appID, changed); err != nil {
+		updated, err := s.readApplication(ctx, tx, appID)
+		if err != nil {
 			return control.Application{}, err
 		}
-		return s.readApplication(ctx, tx, appID)
+		changed["name"] = updated.Name
+		return updated, s.audit(ctx, tx, control.AuditApplicationUpdate, appID, changed)
 	})
 }
 
@@ -296,9 +295,6 @@ func (s *Store) CreateEnvironment(ctx context.Context, appID string, input contr
 
 func (s *Store) UpdateEnvironment(ctx context.Context, appID string, envID string, patch control.EnvironmentPatch) (control.Environment, error) {
 	changed := map[string]any{"application_id": appID}
-	if patch.Name != nil {
-		changed["name"] = *patch.Name
-	}
 	var kind *string
 	if patch.Kind != nil {
 		normalized := control.NormalizeEnvironmentKind(*patch.Kind)
@@ -329,6 +325,7 @@ func (s *Store) UpdateEnvironment(ctx context.Context, appID string, envID strin
 		if err != nil {
 			return control.Environment{}, mapConstraintError(err)
 		}
+		changed["name"] = env.Name
 		return env, s.audit(ctx, tx, control.AuditEnvironmentUpdate, envID, changed)
 	})
 }
