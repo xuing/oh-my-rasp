@@ -64,8 +64,8 @@ func TestAuditExportCountsAndReadsOneSnapshot(t *testing.T) {
 	}
 }
 
-// auditSource records entries under names no other test uses, so that a
-// store shared between tests lists only these.
+// auditSource records entries under an action and resources of its own, apart
+// from those the store records for the test's other calls.
 type auditSource struct {
 	store    *Store
 	action   string
@@ -73,8 +73,7 @@ type auditSource struct {
 }
 
 func newAuditSource(store *Store) auditSource {
-	suffix := control.NewID("t")
-	return auditSource{store: store, action: "test.entry." + suffix, resource: "test-" + suffix + "-"}
+	return auditSource{store: store, action: "test.entry.recorded", resource: "test-"}
 }
 
 func (a auditSource) filter() control.AuditFilter {

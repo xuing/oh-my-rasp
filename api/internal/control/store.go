@@ -14,6 +14,8 @@ import (
 // Store keeps the installation. Its lists and totals hold only the applications
 // of the scope on ctx (tenancy.FromContext), and a context without one sees
 // nothing: a caller no user signed in for states its own (tenancy.WithScope).
+// A record named by its id was checked against the scope at the request edge,
+// which asks ResourceOwners whose it is.
 type Store interface {
 	OperatorStore
 	ListApplications(ctx context.Context) ([]Application, error)
