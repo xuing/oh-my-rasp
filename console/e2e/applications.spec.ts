@@ -32,6 +32,8 @@ test("an application is created, renamed, given an environment, rotated and dele
   await expect(ready.getByText(t.applications.secretOnce)).toBeVisible();
   await expect(ready.getByRole("textbox", { name: t.applications.secret })).toHaveValue(secret);
   await expect(ready.getByText(secret)).toBeVisible(); // as the daemon reads it
+  await ready.getByRole("button", { name: t.common.copy(t.applications.secret), exact: true }).click();
+  await expect(ready.getByRole("button", { name: t.common.copy(t.applications.secret), exact: true })).toBeFocused();
   await ready.getByRole("button", { name: t.common.close, exact: true }).click();
   await expect(ready).toBeHidden();
   await expect(page.getByRole("textbox", { name: t.applications.secret })).toHaveCount(0);
@@ -42,7 +44,11 @@ test("an application is created, renamed, given an environment, rotated and dele
   const sidebar = page.getByRole("navigation", { name: t.nav.sectionApplication, exact: true });
   await sidebar.getByRole("link", { name: t.nav.appSettings, exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: t.nav.appSettings, exact: true })).toBeVisible();
-  await page.getByLabel(t.applications.name, { exact: true }).fill(renamed);
+  const nameField = page.getByLabel(t.applications.name, { exact: true });
+  await nameField.fill("");
+  await nameField.press("ControlOrMeta+V");
+  await expect(nameField, "the copied secret is on the clipboard").toHaveValue(secret);
+  await nameField.fill(renamed);
   await page.getByRole("button", { name: t.common.saveChanges }).click();
   await expect(page.getByText(t.appSettings.saved, { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: t.shell.switchApplication })).toContainText(renamed);

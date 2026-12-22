@@ -24,7 +24,8 @@ LABEL org.opencontainers.image.title="OhMyRASP Control Plane" \
 	org.opencontainers.image.source="${SOURCE}"
 COPY --from=build /out/ohmyrasp-api /ohmyrasp-api
 COPY --from=build /out/ohmyrasp-migrate /ohmyrasp-migrate
-COPY --from=console /src/dist /console
+# Readable by the user it runs as, whatever the umask of the checkout it was built from.
+COPY --from=console --chmod=a+rX /src/dist /console
 ENV OHMYRASP_CONSOLE_DIR=/console
 EXPOSE 8080
 ENTRYPOINT ["/ohmyrasp-api"]

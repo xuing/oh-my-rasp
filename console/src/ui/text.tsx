@@ -1,6 +1,7 @@
 import { Check, Copy } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n";
+import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { Button } from "./button";
 import { Tooltip } from "./controls";
@@ -21,7 +22,7 @@ export function CopyButton({ value, name, className }: { value: string; name: st
         size="icon-sm"
         className={cn("text-fg-subtle", className)}
         aria-label={t.common.copy(name)}
-        onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}
+        onClick={(event) => void copyText(value, event.currentTarget).then(() => setCopied(true))}
       >
         {copied ? <Check className="text-accent-text" /> : <Copy />}
       </Button>
