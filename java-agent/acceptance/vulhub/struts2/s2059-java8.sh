@@ -113,6 +113,17 @@ if docker exec "$protected_name" test -e "$marker"; then
 fi
 ohmyrasp_expect_block "$protected_log" "Struts2 S2-059" \
   java8_request_expression_parameter java8_command_execution_exploit_primitive
+# The first request runs nothing, but it would leave the application open to every later one.
+for _ in $(seq 1 30); do
+  blocked="$(grep -c '"algorithm":"java8_request_expression_parameter".*"action":"block"' "$protected_log" || true)"
+  (( blocked < 2 )) || break
+  sleep 1
+done
+if (( blocked < 2 )); then
+  cat "$protected_log" >&2
+  echo "Struts2 S2-059: ${blocked} of the exploit's two requests blocked by java8_request_expression_parameter" >&2
+  exit 1
+fi
 wait_for "$protected_name" "$protected_port"  # and the application still serves
 
 echo "vulhub Struts2 S2-059 Java8 acceptance passed"
