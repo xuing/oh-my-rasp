@@ -30,7 +30,7 @@ func (s *Store) GetSystemSettings(ctx context.Context) (control.SystemSettings, 
 }
 
 // systemSettings reads the settings through q. The row exists from the
-// start (migration 054); one nobody has edited holds no value and no editor.
+// start (migration type_system_settings); one nobody has edited holds no value and no editor.
 func (s *Store) systemSettings(ctx context.Context, q reader) (control.SystemSettings, error) {
 	return scanSystemSettings(q.QueryRowContext(ctx, `SELECT `+systemSettingsColumns+` FROM installation_settings`))
 }

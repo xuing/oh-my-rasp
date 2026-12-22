@@ -317,16 +317,19 @@ func Convert(ctx context.Context, tx *sql.Tx) error {
 	if len(planned.refusals) > 0 {
 		return preflight.Refused(planned.refusals)
 	}
-	// Revisions count an organization's assignments from the organization's
-	// own down, in scope order.
+	// Revisions count the assignments from the installation's own down, in
+	// scope order.
 	rank := map[string]int{"organization": 0, "application": 1, "environment": 2}
 	slices.SortFunc(planned.assignments, func(a, b assignment) int {
-		return cmp.Or(strings.Compare(a.scope.organization, b.scope.organization),
-			cmp.Compare(rank[a.scope.kind], rank[b.scope.kind]), strings.Compare(a.scope.key(), b.scope.key()))
+		return cmp.Or(cmp.Compare(rank[a.scope.kind], rank[b.scope.kind]), strings.Compare(a.scope.key(), b.scope.key()))
 	})
-	revisions := map[string]int{}
-	for _, a := range planned.assignments {
-		revisions[a.scope.organization]++
+	for i, a := range planned.assignments {
+		// The organization's assignment is the installation's: there is one
+		// organization, or the upgrade was refused.
+		kind, key := a.scope.kind, a.scope.key()
+		if kind == "organization" {
+			kind, key = "installation", "installation"
+		}
 		var id [8]byte
 		if _, err := rand.Read(id[:]); err != nil {
 			return err
@@ -336,18 +339,15 @@ func Convert(ctx context.Context, tx *sql.Tx) error {
 			environment = a.scope.id
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO policy_assignments (id, organization_id, revision, scope_kind, scope_key, application_id, environment_id,
+			INSERT INTO policy_assignments (id, revision, scope_kind, scope_key, application_id, environment_id,
 				policy_id, policy_version, canary_percent, created_at)
-			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, 100, now())`,
-			"pas_"+hex.EncodeToString(id[:]), a.scope.organization, revisions[a.scope.organization], a.scope.kind, a.scope.key(),
-			application, environment, a.target.policy, a.target.version); err != nil {
+			VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, $8, 100, now())`,
+			"pas_"+hex.EncodeToString(id[:]), i+1, kind, key, application, environment, a.target.policy, a.target.version); err != nil {
 			return fmt.Errorf("write a policy assignment: %w", err)
 		}
 	}
-	for organization, revision := range revisions {
-		if _, err := tx.ExecContext(ctx, `UPDATE organizations SET assignment_revision = $2 WHERE id = $1`, organization, revision); err != nil {
-			return fmt.Errorf("count an organization's assignments: %w", err)
-		}
+	if _, err := tx.ExecContext(ctx, `UPDATE installation_state SET assignment_revision = $1`, len(planned.assignments)); err != nil {
+		return fmt.Errorf("count the policy assignments: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, retirePointers); err != nil {
 		return fmt.Errorf("drop the policy pointers: %w", err)

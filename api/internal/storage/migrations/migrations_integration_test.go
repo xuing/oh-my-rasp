@@ -564,6 +564,7 @@ func legacyPointers(t *testing.T) (*sql.Conn, []Migration) {
 		t.Fatalf("apply migrations before the upgrade: %v", err)
 	}
 	if _, err := conn.ExecContext(t.Context(), `
+		INSERT INTO installation_state (id) VALUES (TRUE);
 		INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');
 		INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES
 			('app_live', 'org_default', 'Live', 'hash', 'preview'),
@@ -616,15 +617,13 @@ func legacyPointers(t *testing.T) (*sql.Conn, []Migration) {
 func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	conn, all := legacyPointers(t)
 	ctx := t.Context()
-	// The upgrade ran while a database still held organizations, which the
-	// later move to one tenant drops; it is checked as it left them.
 	if err := applyPostgresMigrations(ctx, conn, all[:policyConversion(t, all)+1]); err != nil {
 		t.Fatalf("apply the upgrade: %v", err)
 	}
 
 	rows, err := conn.QueryContext(ctx, `
-		SELECT organization_id, revision, scope_key, policy_id, policy_version, canary_percent, baseline_policy_id IS NULL, superseded_at IS NULL
-		FROM policy_assignments ORDER BY organization_id, revision`)
+		SELECT revision, scope_kind, scope_key, policy_id, policy_version, canary_percent, baseline_policy_id IS NULL, superseded_at IS NULL
+		FROM policy_assignments ORDER BY revision`)
 	if err != nil {
 		t.Fatalf("read assignments: %v", err)
 	}
@@ -632,26 +631,26 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	var got []string
 	for rows.Next() {
 		var revision, version, percent int
-		var organization, scope, policy string
+		var kind, scope, policy string
 		var noBaseline, current bool
-		if err := rows.Scan(&organization, &revision, &scope, &policy, &version, &percent, &noBaseline, &current); err != nil {
+		if err := rows.Scan(&revision, &kind, &scope, &policy, &version, &percent, &noBaseline, &current); err != nil {
 			t.Fatal(err)
 		}
 		if !noBaseline || !current {
 			t.Fatalf("%s: carried assignments are full and current", scope)
 		}
-		got = append(got, fmt.Sprintf("%s %d %s %s@%d %d%%", organization, revision, scope, policy, version, percent))
+		got = append(got, fmt.Sprintf("%d %s %s %s@%d %d%%", revision, kind, scope, policy, version, percent))
 	}
 	want := []string{
-		"org_default 1 organization pol_a@1 100%", "org_default 2 application:app_other pol_other@1 100%",
-		"org_default 3 environment:env_own pol_a@3 100%",
+		"1 installation installation pol_a@1 100%", "2 application application:app_other pol_other@1 100%",
+		"3 environment environment:env_own pol_a@3 100%",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("assignments %v, want %v", got, want)
 	}
 	var revision int
-	if err := conn.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = 'org_default'`).Scan(&revision); err != nil || revision != 3 {
-		t.Fatalf("organization revision %d, %v", revision, err)
+	if err := conn.QueryRowContext(ctx, `SELECT assignment_revision FROM installation_state`).Scan(&revision); err != nil || revision != 3 {
+		t.Fatalf("assignment revision %d, %v", revision, err)
 	}
 	// Nothing was left out or widened, so the conversion has nothing to tell
 	// the audit log.

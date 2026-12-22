@@ -20,7 +20,8 @@ import (
 )
 
 // legacyOrganizationID is the one organization a schema held before the
-// installation became the tenant (migration 051).
+// installation became the tenant (migration
+// make_the_installation_the_tenant).
 const legacyOrganizationID = "org_default"
 
 // legacySettings is a scratch schema migrated by the runner up to just before

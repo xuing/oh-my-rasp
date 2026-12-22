@@ -1,8 +1,9 @@
 -- Policy assignments replace the policy pointers of organizations,
 -- applications and environments, the copy each agent kept of them, and the
 -- rollout state of policy versions. Every assignment change is a row; the
--- current row of a scope has no superseded_at, and the organization's
--- assignment_revision counts the changes.
+-- current row of a scope has no superseded_at, and the installation's
+-- assignment_revision counts the changes. The widest scope is the
+-- installation, which takes over what the organization pointed at.
 
 -- The locks keep every other writer out between the copy and the drops
 -- below, so nothing lands in what is copied away. They do not fence off old
@@ -12,8 +13,6 @@
 -- before these tables, can deadlock with this statement. Old replicas are
 -- stopped before the upgrade.
 LOCK TABLE organizations, applications, environments, agents, policies, policy_versions IN ACCESS EXCLUSIVE MODE;
-
-ALTER TABLE organizations ADD COLUMN IF NOT EXISTS assignment_revision BIGINT NOT NULL DEFAULT 0;
 
 -- Versions are immutable. rules_digest identifies a version's rules so the
 -- same rules submitted again find it; versions from before are digested the
@@ -101,11 +100,13 @@ WHERE labels ? 'runtime_state' AND labels->'runtime_state' IS DISTINCT FROM pg_t
 
 DROP FUNCTION pg_temp.canonical_runtime_state(jsonb);
 
--- Authors are recorded as they were when they wrote: the user id and the
--- email it had, with no foreign key, so changing or deleting the account
--- leaves history as it was.
+-- Authors are recorded as they were when they wrote: the user id, and the
+-- email and name it had, with no foreign key, so changing or deleting the
+-- account leaves history as it was. Versions from before have no name.
 ALTER TABLE policy_versions DROP CONSTRAINT IF EXISTS policy_versions_created_by_fkey;
-ALTER TABLE policy_versions ADD COLUMN IF NOT EXISTS created_by_email TEXT;
+ALTER TABLE policy_versions
+	ADD COLUMN IF NOT EXISTS created_by_email TEXT,
+	ADD COLUMN IF NOT EXISTS created_by_name TEXT;
 UPDATE policy_versions v SET
 	rule_count = CASE WHEN jsonb_typeof(rules) = 'array' THEN jsonb_array_length(rules) ELSE 0 END,
 	created_by_email = (SELECT u.email FROM users u WHERE u.id = v.created_by);
@@ -117,9 +118,8 @@ ALTER TABLE policy_versions ADD CONSTRAINT policy_versions_rule_count_check
 
 CREATE TABLE IF NOT EXISTS policy_assignments (
 	id TEXT PRIMARY KEY,
-	organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-	revision BIGINT NOT NULL,
-	scope_kind TEXT NOT NULL CHECK (scope_kind IN ('organization', 'application', 'environment')),
+	revision BIGINT NOT NULL UNIQUE,
+	scope_kind TEXT NOT NULL,
 	scope_key TEXT NOT NULL,
 	application_id TEXT REFERENCES applications(id) ON DELETE CASCADE,
 	environment_id TEXT REFERENCES environments(id) ON DELETE CASCADE,
@@ -131,9 +131,9 @@ CREATE TABLE IF NOT EXISTS policy_assignments (
 	restored_from TEXT REFERENCES policy_assignments(id) ON DELETE SET NULL,
 	created_by TEXT,
 	created_by_email TEXT,
+	created_by_name TEXT,
 	created_at TIMESTAMPTZ NOT NULL,
 	superseded_at TIMESTAMPTZ,
-	UNIQUE (organization_id, revision),
 	FOREIGN KEY (policy_id, policy_version) REFERENCES policy_versions(policy_id, version) ON DELETE RESTRICT,
 	FOREIGN KEY (baseline_policy_id, baseline_policy_version) REFERENCES policy_versions(policy_id, version) ON DELETE RESTRICT,
 	CONSTRAINT policy_assignments_target_check CHECK (
@@ -142,17 +142,17 @@ CREATE TABLE IF NOT EXISTS policy_assignments (
 		(baseline_policy_id IS NULL) = (baseline_policy_version IS NULL)
 		AND (baseline_policy_id IS NOT NULL) = (canary_percent IS NOT NULL AND canary_percent < 100)),
 	CONSTRAINT policy_assignments_scope_check CHECK (
-		(scope_kind = 'organization' AND application_id IS NULL AND environment_id IS NULL AND scope_key = 'organization')
+		(scope_kind = 'installation' AND application_id IS NULL AND environment_id IS NULL AND scope_key = 'installation')
 		OR (scope_kind = 'application' AND application_id IS NOT NULL AND environment_id IS NULL AND scope_key = 'application:' || application_id)
 		OR (scope_kind = 'environment' AND application_id IS NOT NULL AND environment_id IS NOT NULL AND scope_key = 'environment:' || environment_id))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_policy_assignments_current
-	ON policy_assignments (organization_id, scope_key)
+	ON policy_assignments (scope_key)
 	WHERE superseded_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_policy_assignments_history
-	ON policy_assignments (organization_id, scope_key, revision DESC);
+	ON policy_assignments (scope_key, revision DESC);
 
 -- The conversion is Go (package legacypolicy, registered for this migration)
 -- and runs next in the same transaction, under the locks above. It writes one

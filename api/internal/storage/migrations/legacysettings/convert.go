@@ -103,7 +103,7 @@ BEGIN
 	IF pg_trigger_depth() > 1 THEN
 		RETURN NULL;
 	END IF;
-	RAISE EXCEPTION 'application_settings is read-only: protection settings moved to protection_settings in migration 040'
+	RAISE EXCEPTION 'application_settings is read-only: protection settings moved to protection_settings'
 		USING ERRCODE = 'read_only_sql_transaction',
 			HINT = 'This API instance runs a release older than its database; upgrade it.';
 END

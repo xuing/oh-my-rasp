@@ -59,7 +59,7 @@ func (p protectionSettings) empty() bool {
 		p.allowlistEnabled == nil && p.allowlistEntries == nil && p.decisionModel == nil
 }
 
-// decisionModel is protection_settings.decision_model as migration 040 writes
+// decisionModel is protection_settings.decision_model as the conversion writes
 // it: the thirteen members every model the API stores has.
 type decisionModel struct {
 	Enabled           bool     `json:"enabled"`
@@ -103,7 +103,7 @@ type plan struct {
 	refused  []preflight.Refusal
 }
 
-// planConversion works out what migration 040 writes for the legacy rows.
+// planConversion works out what the conversion writes for the legacy rows.
 // Each scope converts by the resolver of aad5950f (domain.md R2, R3): a row
 // replaced the defaults, or at an environment the application's value, as a
 // whole, except that an environment's hardening row without outside_request
