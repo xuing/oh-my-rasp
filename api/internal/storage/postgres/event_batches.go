@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
@@ -33,26 +34,28 @@ func (s *Store) PurgeEvents(ctx context.Context, eventIDs []string) ([]string, e
 	})
 }
 
-// purgeEvents purges the events among eventIDs that are in the recycle bin,
-// in one statement: it marks them, clears what they reported (the rows stay
+// purgeEvents purges the events among eventIDs that are in the recycle bin
+// and in the caller's scope, in one statement: it marks them, clears what they reported (the rows stay
 // so their ids keep deduplicating replayed batches) and removes the alert
 // deliveries they fired; then it bumps their months. It returns the purged
 // ids in request order. It runs inside a console change, which holds the
 // installation lock exclusively, so nothing else writes these events or
 // their deliveries meanwhile.
 func purgeEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, now time.Time) ([]string, error) {
+	where, args := tenancy.FromContext(ctx).PostgreSQL("e.application_id",
+		[]string{"e.id = ANY($1::text[])", "e.purged_at IS NULL", "e.deleted_at IS NOT NULL"}, []any{eventIDs, now})
 	rows, err := tx.QueryContext(ctx, `
 		WITH purged AS (
 			UPDATE event_ingest_outbox e
 			SET purged_at = $2, message = '', attributes = '{}'::jsonb, hook = '', algorithm = '',
 				severity = '', reported_severity = NULL, policy_id = NULL, policy_version = 0
-			WHERE e.id = ANY($1::text[]) AND e.purged_at IS NULL AND e.deleted_at IS NOT NULL
+			WHERE `+strings.Join(where, " AND ")+`
 			RETURNING e.id, e.occurred_at
 		), fired AS (
 			DELETE FROM alert_deliveries d USING purged WHERE d.event_id = purged.id
 		)
 		SELECT id, occurred_at FROM purged
-	`, eventIDs, now)
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -83,21 +86,15 @@ func purgeEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, now time.Ti
 	return purged, nil
 }
 
-// changeEvents judges the batch against the events as they are now
-// (control.JudgeEventBatch), runs change and audits the ids it changed, in one
-// console transaction.
+// changeEvents runs change and audits the ids it changed, in one console
+// transaction. An id change finds nothing to do for is left out of the answer:
+// the event may be in the requested state already, or gone since the caller
+// listed it.
 func (s *Store) changeEvents(ctx context.Context, action control.AuditAction, eventIDs []string, change func(context.Context, *sql.Tx, time.Time) ([]string, error)) ([]string, error) {
 	if len(eventIDs) == 0 {
 		return []string{}, nil
 	}
 	return within(ctx, s, console, func(ctx context.Context, tx *sql.Tx) ([]string, error) {
-		owners, err := resourceOwners(ctx, tx, control.ResourceEvent, eventIDs)
-		if err != nil {
-			return nil, err
-		}
-		if err := control.JudgeEventBatch(tenancy.FromContext(ctx), eventIDs, owners); err != nil {
-			return nil, err
-		}
 		changed, err := change(ctx, tx, s.now().UTC())
 		if err != nil {
 			return nil, err
@@ -112,14 +109,17 @@ func (s *Store) changeEvents(ctx context.Context, action control.AuditAction, ev
 }
 
 // updateEvents sets columns on the events among eventIDs that meet condition
-// and returns the ids it changed, in request order. $1 is eventIDs; values
+// and are in the caller's scope, and returns the ids it changed, in request
+// order. $1 is eventIDs; values
 // follow from $2.
 func updateEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, set string, condition string, values ...any) ([]string, error) {
+	where, args := tenancy.FromContext(ctx).PostgreSQL("e.application_id",
+		[]string{"e.id = ANY($1::text[])", condition}, append([]any{eventIDs}, values...))
 	rows, err := tx.QueryContext(ctx, `
 		UPDATE event_ingest_outbox e SET `+set+`
-		WHERE e.id = ANY($1::text[]) AND `+condition+`
+		WHERE `+strings.Join(where, " AND ")+`
 		RETURNING e.id
-	`, append([]any{eventIDs}, values...)...)
+	`, args...)
 	if err != nil {
 		return nil, err
 	}

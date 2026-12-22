@@ -4324,7 +4324,7 @@ components:
       properties:
         ids:
           type: array
-          description: The ids that changed; ids already in the requested state are left out
+          description: The ids that changed. An id is left out when it is in the requested state already or no longer exists
           items: {type: string}
     KeyCount:
       type: object

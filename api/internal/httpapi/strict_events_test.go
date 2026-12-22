@@ -328,14 +328,7 @@ func TestEventBatchesReportTheIdsTheyChanged(t *testing.T) {
 	expectField(t, fieldErrors(t, empty), "/ids", control.FieldTooShort)
 	repeated := client.raw(t, http.MethodPost, "/api/v1/events/recycle-bin/delete", token, nil, map[string]any{"ids": []string{b, b}})
 	expectField(t, fieldErrors(t, repeated), "/ids", control.FieldInvalid)
-	missing := client.raw(t, http.MethodPost, "/api/v1/events/recycle-bin/delete", token, nil, map[string]any{"ids": []string{b, "evt_missing"}})
-	if missing.Code != http.StatusBadRequest {
-		t.Fatalf("expected an administrator's batch naming a missing event to be refused with 400, got %d", missing.Code)
-	}
-	expectField(t, fieldErrors(t, missing), "/ids/1", control.FieldNotFound)
-	if live := client.request(t, http.MethodGet, "/api/v1/events", token, nil); !slices.Equal(itemIDs(t, live), []string{b}) {
-		t.Fatalf("expected the refused batch to change nothing, got %v live", itemIDs(t, live))
-	}
+	expect("delete one that is gone too", batch("delete", "evt_missing", b), b)
 }
 
 // An event as the daemon reports it exports its request and detail members,

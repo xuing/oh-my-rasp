@@ -333,9 +333,8 @@ func TestPostgresStoreEventRecycleBin(t *testing.T) {
 	}
 
 	stranger := scopedOperator(t, store, admin, "stranger", newEventSource(t, store, admin).app.ID)
-	_, err = store.DeleteEvents(stranger.In(ctx), []string{b.ID})
-	if !errors.Is(err, control.ErrForbidden) {
-		t.Fatalf("expected an operator of another application to be refused, got %v", err)
+	if changed, err := store.DeleteEvents(stranger.In(ctx), []string{b.ID}); err != nil || len(changed) != 0 {
+		t.Fatalf("expected an operator of another application to change nothing, got %v (%v)", changed, err)
 	}
 	elsewhere := tenancy.WithScope(ctx, tenancy.Only("app_elsewhere"))
 	if _, err := store.GetEvent(elsewhere, b.ID); !errors.Is(err, control.ErrNotFound) {
@@ -454,11 +453,9 @@ func TestPostgresStoreCleanupDeletesTheEventsItSelects(t *testing.T) {
 }
 
 // TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre checks that a
-// batch is refused as a whole when the actor, as they are when the change is
-// made, may not change every event in it: an application deleted since the edge
-// authorized the request, an event that has vanished, an actor who is gone or
-// disabled. Ids that name no event refuse the batch for an actor who sees every
-// application too, naming each such id.
+// batch changes the events the actor may change as they are when the change is
+// made, whatever became of the others since the actor listed them, and that an
+// actor who is gone or disabled changes none.
 func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T) {
 	store, _ := openStore(t)
 	admin := storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
@@ -489,43 +486,16 @@ func TestPostgresStoreEventBatchesAreJudgedAgainstTheActorAsTheyAre(t *testing.T
 	if err := store.DeleteApplication(admin.In(ctx), doomed.app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
-	for name, change := range map[string]func(context.Context, []string) ([]string, error){
-		"restore": store.RestoreEvents, "purge": store.PurgeEvents,
-	} {
-		changed, err := change(operator.In(ctx), []string{ownEvents[0], doomedEvent})
-		if !errors.Is(err, control.ErrForbidden) || len(changed) != 0 {
-			t.Fatalf("%s: expected a batch with an event of a deleted application to be refused whole, got %v (%v)", name, changed, err)
-		}
-		inBin(append(slices.Clone(ownEvents), doomedEvent)...)
+	// Neither an event outside the caller's applications nor one that is gone
+	// keeps the rest of the batch from changing.
+	batch := []string{ownEvents[0], doomedEvent, "evt_gone"}
+	if changed, err := store.PurgeEvents(operator.In(ctx), batch); err != nil || !slices.Equal(changed, ownEvents[:1]) {
+		t.Fatalf("expected a scoped actor's batch to change that actor's own event only, got %v (%v)", changed, err)
 	}
-	_, err := store.PurgeEvents(operator.In(ctx), []string{ownEvents[0], "evt_vanished"})
-	if !errors.Is(err, control.ErrForbidden) {
-		t.Fatalf("expected a scoped actor's batch naming a missing event to be refused, got %v", err)
-	}
-	inBin(append(slices.Clone(ownEvents), doomedEvent)...)
-	if changed, err := store.PurgeEvents(operator.In(ctx), ownEvents[:1]); err != nil || !slices.Equal(changed, ownEvents[:1]) {
-		t.Fatalf("expected a batch within the entitlements to go through, got %v (%v)", changed, err)
-	}
-	for name, change := range map[string]func(context.Context, []string) ([]string, error){
-		"delete": store.DeleteEvents, "restore": store.RestoreEvents, "purge": store.PurgeEvents,
-	} {
-		changed, err := change(admin.In(ctx), []string{doomedEvent, "evt_vanished", ownEvents[1], "evt_gone"})
-		var invalid control.ValidationError
-		if !errors.As(err, &invalid) || len(changed) != 0 {
-			t.Fatalf("%s: expected an administrator's batch naming missing events to be refused whole, got %v (%v)", name, changed, err)
-		}
-		want := []control.FieldError{
-			{Path: "/ids/1", Code: control.FieldNotFound, Message: "does not name an event"},
-			{Path: "/ids/3", Code: control.FieldNotFound, Message: "does not name an event"},
-		}
-		if !slices.Equal(invalid.Fields, want) {
-			t.Fatalf("%s: expected each missing id named, got %+v", name, invalid.Fields)
-		}
-		inBin(doomedEvent, ownEvents[1])
-	}
+	inBin(doomedEvent, ownEvents[1])
 	// The event of a deleted application survives it, and an actor who sees
 	// every application may still change it.
-	if changed, err := store.RestoreEvents(admin.In(ctx), []string{doomedEvent}); err != nil || !slices.Equal(changed, []string{doomedEvent}) {
+	if changed, err := store.RestoreEvents(admin.In(ctx), []string{doomedEvent, "evt_gone"}); err != nil || !slices.Equal(changed, []string{doomedEvent}) {
 		t.Fatalf("expected an administrator to restore the event of a deleted application, got %v (%v)", changed, err)
 	}
 
