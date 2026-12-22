@@ -106,6 +106,8 @@ fn default_phase() -> String {
     "suspicious_miss".into()
 }
 
+/// What the decision model is told of the request. Not who sent it: the model judges what a call
+/// does, and its provider is a third party. A `remote_addr` that an older agent sends is ignored.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DecisionRequestContext {
     #[serde(default)]
@@ -116,9 +118,7 @@ pub struct DecisionRequestContext {
     pub query: String,
     #[serde(default)]
     pub content_type: String,
-    #[serde(default)]
-    pub remote_addr: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::peer::without")]
     pub headers: BTreeMap<String, String>,
     #[serde(default)]
     pub parameters: BTreeMap<String, String>,

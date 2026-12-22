@@ -24,13 +24,15 @@ public final class SemanticContext {
 
   private SemanticContext() {}
 
-  /** Minimal request context snapshot decoupled from primary/backport model classes. */
+  /**
+   * What the decision model is told of the request, decoupled from primary/backport model classes. Not who sent it:
+   * the model judges what a call does, and its provider is a third party.
+   */
   public static final class RequestInfo {
     public final String method;
     public final String uri;
     public final String query;
     public final String contentType;
-    public final String remoteAddr;
     public final Map<String, String> headers;
     public final Map<String, String> parameters;
 
@@ -39,14 +41,12 @@ public final class SemanticContext {
         String uri,
         String query,
         String contentType,
-        String remoteAddr,
         Map<String, String> headers,
         Map<String, String> parameters) {
       this.method = method;
       this.uri = uri;
       this.query = query;
       this.contentType = contentType;
-      this.remoteAddr = remoteAddr;
       this.headers = headers;
       this.parameters = parameters;
     }
@@ -159,8 +159,6 @@ public final class SemanticContext {
               MAX_FIELD_CHARS));
       sb.append(",\"content_type\":");
       appendJsonString(sb, truncate(nonNull(request.contentType), 128));
-      sb.append(",\"remote_addr\":");
-      appendJsonString(sb, truncate(nonNull(request.remoteAddr), 64));
       sb.append(",\"headers\":");
       appendRedactedHeaders(sb, request.headers);
       sb.append(",\"parameters\":");

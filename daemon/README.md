@@ -184,6 +184,7 @@ When `cloud.usable()` is true (`enabled = true` with non-empty `backend_url`, `a
 | `src/store.rs` | Bounded in-memory event ring, capped (512-key) counters, 32-entry JVM lifecycle list, latency reservoir |
 | `src/control.rs` | `ControlState` controller, atomic `0640`/`0600` writes, and `.bak` last-good recovery |
 | `src/declarative.rs` | Declarative `custom_rules` validation, control-size error/status DTOs, and passthrough persistence |
+| `src/peer.rs` | Where a request holds the address it came from (`remote_addr` and the proxy headers), taken out of what leaves the host apart from the uploaded event |
 | `src/case_export.rs` | Secret-redacted offline feedback case exporter backing `GET /api/events/export-cases` |
 | `src/cloud.rs` | `reqwest` HTTP client for `/api/v1` with typed `UploadError` classification and `Retry-After` handling |
 | `src/uploader.rs` | Decoupled HTTP Shipper and Control/Heartbeat tasks, jittered backoff, and persisted `agent-identity.json` |
