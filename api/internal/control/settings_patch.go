@@ -130,13 +130,18 @@ func settingPointer(name string) string {
 	return "/" + strings.ReplaceAll(name, ".", "/")
 }
 
-// AuditDetails records which fields a change sets and clears.
-func (c SettingsChange) AuditDetails(scope SettingsScope) map[string]any {
+// AuditDetails records whose settings a change is to, by the names of the
+// application and the environment, and which fields it sets and clears.
+func (c SettingsChange) AuditDetails(scope SettingsScope, application string, environment string) map[string]any {
 	cleared := make([]string, 0, len(c.clear))
 	for _, field := range c.clear {
 		cleared = append(cleared, field.name)
 	}
-	return map[string]any{"environment_id": scope.EnvironmentID, "set": c.set.Names(), "clear": cleared}
+	details := map[string]any{"name": application, "environment_id": scope.EnvironmentID, "set": c.set.Names(), "clear": cleared}
+	if environment != "" {
+		details["environment_name"] = environment
+	}
+	return details
 }
 
 // ApplySettingsChange checks a prepared change against the scope's stored

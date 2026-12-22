@@ -97,7 +97,7 @@ func (s *Store) UpdateScopeSettings(ctx context.Context, scope control.SettingsS
 		if err := s.writeSettings(ctx, tx, scope, fields, stored.Revision); err != nil {
 			return control.ScopeSettings{}, err
 		}
-		if err := s.audit(ctx, tx, control.AuditSettingsUpdate, scope.ApplicationID, change.AuditDetails(scope)); err != nil {
+		if err := s.audit(ctx, tx, control.AuditSettingsUpdate, scope.ApplicationID, change.AuditDetails(scope, application.Name, environment.Name)); err != nil {
 			return control.ScopeSettings{}, err
 		}
 		return s.scopeSettings(ctx, tx, scope)
@@ -150,25 +150,28 @@ func (s *Store) writeSettings(ctx context.Context, tx *sql.Tx, scope control.Set
 // environment store, in one statement so both come from one snapshot. A
 // scope that stores nothing reads as zero StoredSettings.
 func (s *Store) storedSettings(ctx context.Context, q reader, scope control.SettingsScope) (control.StoredSettings, control.StoredSettings, error) {
-	var environmentFound bool
+	var applicationName string
+	var environmentName sql.NullString
 	var application, environment settingsRow
-	targets := append([]any{&environmentFound}, application.targets()...)
+	targets := append([]any{&applicationName, &environmentName}, application.targets()...)
 	targets = append(targets, environment.targets()...)
 	err := q.QueryRowContext(ctx, `
-		SELECT e.id IS NOT NULL, `+settingsColumns("sa")+`, `+settingsColumns("se")+`
+		SELECT a.name, e.name, `+settingsColumns("sa")+`, `+settingsColumns("se")+`
 		FROM applications a
 		LEFT JOIN environments e ON e.id = $2 AND e.application_id = a.id
 		LEFT JOIN protection_settings sa ON sa.application_id = a.id AND sa.environment_id IS NULL
 		LEFT JOIN protection_settings se ON se.environment_id = e.id
 		WHERE a.id = $1 AND a.deleted_at IS NULL
 	`, scope.ApplicationID, scope.EnvironmentID).Scan(targets...)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && scope.EnvironmentID != "" && !environmentFound) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && scope.EnvironmentID != "" && !environmentName.Valid) {
 		return control.StoredSettings{}, control.StoredSettings{}, control.ErrNotFound
 	}
 	if err != nil {
 		return control.StoredSettings{}, control.StoredSettings{}, err
 	}
-	return application.stored(), environment.stored(), nil
+	own, inner := application.stored(), environment.stored()
+	own.Name, inner.Name = applicationName, environmentName.String
+	return own, inner, nil
 }
 
 // settingsColumns are what one settingsRow is read from.

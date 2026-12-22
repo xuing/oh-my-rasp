@@ -290,6 +290,63 @@ func TestAuditLogEntryOpensById(t *testing.T) {
 	}
 }
 
+// An entry names what the action was done to, as it was called then: also when
+// the change did not touch the name, and after the thing is renamed or gone.
+func TestAuditEntriesNameWhatTheActionWasDoneTo(t *testing.T) {
+	client := newTestClientWithServer(t, NewServer(testStore(t, time.Now), discardLogger()))
+	token := client.login(t)
+	app, envID := client.createApplication(t, "payments-api")
+	agentID := client.registerAgent(t, appHeaders(app.ID, app.Secret), envID, "pay-1")
+	policyID := client.createPolicy(t, "Strict", []control.Rule{{Name: "Log exec", Hook: "command", Action: "log", Expression: "message contains exec"}})
+	person, _ := client.createUser(t, "ada@example.test", []control.Role{control.RoleViewer}, tenancy.All())
+	rule := client.createAlertRule(t, control.AlertRule{Name: "Attacks", EventType: "attack", Severity: "high", Target: "https://hooks.example.test/T0/secret"})
+
+	appPath, scope := "/api/v1/applications/"+app.ID, map[string]any{"kind": "environment", "application_id": app.ID, "environment_id": envID}
+	newest := func(action string) map[string]any {
+		t.Helper()
+		return arrayValue(t, client.get(t, "/api/v1/audit-logs?limit=1&action="+action, token), "items")[0].(map[string]any)
+	}
+	for _, step := range []struct {
+		method, path string
+		body         map[string]any
+		action, name string
+	}{
+		{http.MethodPatch, appPath, map[string]any{"expected_revision": 1, "description": "Takes payments"}, "application.update", "payments-api"},
+		{http.MethodPatch, appPath + "/environments/" + envID, map[string]any{"expected_revision": 1, "kind": "staging"}, "environment.update", "production"},
+		{http.MethodPatch, appPath + "/settings", map[string]any{"expected_revision": client.get(t, appPath+"/settings", token)["revision"], "hardening": map[string]any{"mode": "monitor"}}, "settings.update", "payments-api"},
+		{http.MethodPatch, "/api/v1/agents/" + agentID, map[string]any{"expected_revision": 1, "ignored": true}, "agent.update", "pay-1"},
+		{http.MethodPatch, "/api/v1/agents/" + agentID, map[string]any{"expected_revision": 2, "alias": "Till 1"}, "agent.update", "Till 1"},
+		{http.MethodPatch, "/api/v1/policies/" + policyID, map[string]any{"expected_revision": 1, "description": "Blocks"}, "policy.update", "Strict"},
+		{http.MethodPost, "/api/v1/policies/" + policyID + "/versions", map[string]any{"based_on_latest": 1, "rules": []any{map[string]any{"name": "Block exec", "hook": "command", "action": "block", "expression": "message contains exec"}}}, "policy.version.create", "Strict"},
+		{http.MethodPost, "/api/v1/policy-assignments", map[string]any{"expected_revision": 0, "scope": scope, "action": "assign", "policy_id": policyID, "version": 2}, "policy.assignment.change", "Strict"},
+		{http.MethodPost, "/api/v1/policy-assignments", map[string]any{"expected_revision": 1, "scope": scope, "action": "unassign"}, "policy.assignment.change", "Strict"},
+		{http.MethodPatch, "/api/v1/alert-rules/" + rule, map[string]any{"expected_revision": 1, "enabled": false}, "alert_rule.update", "Attacks"},
+		{http.MethodPatch, "/api/v1/users/" + person.ID, map[string]any{"expected_revision": 1, "name": "Ada"}, "user.update", "ada@example.test"},
+		{http.MethodDelete, "/api/v1/users/" + person.ID, nil, "user.delete", "ada@example.test"},
+		{http.MethodPatch, appPath, map[string]any{"expected_revision": 2, "name": "checkout-api"}, "application.update", "checkout-api"},
+		{http.MethodDelete, appPath, nil, "application.delete", "checkout-api"},
+	} {
+		client.request(t, step.method, step.path, token, step.body)
+		if entry := newest(step.action); entry["resource_name"] != step.name {
+			t.Errorf("%s %s %v: expected the %s entry to name %q, got %v", step.method, step.path, step.body, step.action, step.name, entry)
+		}
+	}
+	if created := newest("application.create"); created["resource_name"] != "payments-api" {
+		t.Errorf("expected the entry to keep the name the application was created with, got %v", created)
+	}
+	if details := objectValue(t, newest("policy.assignment.change"), "details"); details["application_name"] != "payments-api" || details["environment_name"] != "production" {
+		t.Errorf("expected an assignment to name its scope, got %v", details)
+	}
+	// Signing in is done to nothing that has a name.
+	if name, named := newest("auth.login")["resource_name"]; named {
+		t.Errorf("expected a sign-in to name nothing, got %v", name)
+	}
+	rows := readCSV(t, client.raw(t, http.MethodGet, "/api/v1/audit-logs/export?action=application.delete", token, nil, nil))
+	if last := len(rows[0]) - 1; len(rows) != 2 || rows[0][last] != "resource_name" || rows[1][last] != "checkout-api" {
+		t.Errorf("expected the export to name the application in its last column, got %q", rows)
+	}
+}
+
 func readCSV(t *testing.T, rec *httptest.ResponseRecorder) [][]string {
 	t.Helper()
 	if rec.Code != http.StatusOK {

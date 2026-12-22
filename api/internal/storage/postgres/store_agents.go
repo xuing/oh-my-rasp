@@ -346,6 +346,7 @@ func (s *Store) UpdateAgent(ctx context.Context, agentID string, patch control.A
 		if patch.Alias != nil {
 			edited.Alias = *patch.Alias
 		}
+		details["name"] = edited.DisplayName()
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE agents
 			SET alias = $2, search_key = $3, sort_key = $4,

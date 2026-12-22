@@ -63,8 +63,10 @@ type AllowlistFields struct {
 
 // StoredSettings is what one scope stores. Revision counts its writes; a scope
 // that stores nothing has revision 0, and stored rows are never removed while
-// their scope exists, so a revision never repeats.
+// their scope exists, so a revision never repeats. Name is the name of the
+// application or the environment.
 type StoredSettings struct {
+	Name      string
 	Fields    SettingsFields
 	Revision  int64
 	UpdatedBy *RecordedActor

@@ -331,7 +331,10 @@ func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
 			t.Fatalf("%s: expected exactly one audit row, got %d: %+v", step, len(rows), rows)
 		}
 		row := rows[0]
-		want := map[string]any{"environment_id": wantEnvironment, "set": wantSet, "clear": wantClear}
+		want := map[string]any{"name": app.Name, "environment_id": wantEnvironment, "set": wantSet, "clear": wantClear}
+		if wantEnvironment != "" {
+			want["environment_name"] = env.Name
+		}
 		if row.Actor.ID != admin.User.ID || row.Resource != app.ID || asJSON(row.Details) != asJSON(want) {
 			t.Fatalf("%s: expected the row {actor %s, resource %s, details %s}, got {actor %s, resource %s, details %s}",
 				step, admin.User.ID, app.ID, asJSON(want), row.Actor.ID, row.Resource, asJSON(row.Details))
