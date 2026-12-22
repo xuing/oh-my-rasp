@@ -251,9 +251,10 @@ coverage, separate from the Java 25 behavioral replay suite:
   reaches `/console/css/%252e%252e%252fconsole.portal` with the README-shaped
   `ShellSession("Runtime.exec('touch ...')")` handle and creates
   `/tmp/ohmyrasp-weblogic-14883-success`; protected mode starts quietly after
-  the WebLogic JDO metadata allowlist refinement and blocks the encoded console
-  auth-bypass path with `java8_request_path_confusion` before ShellSession
-  command execution.
+  the WebLogic JDO metadata allowlist refinement and blocks the request with
+  `java8_request_dynamic_script_config` on the `ShellSession` handle before the
+  command runs. Earlier runs were blocked by `java8_request_path_confusion` on
+  the encoded console path, which the script accepts as the second line.
 - [x] Refine Java 8/11/17 multipart upload filename coverage for real Jersey
   multipart stacks: the dedicated upload transformers now hook
   `org.glassfish.jersey.media.multipart.ContentDisposition.getFileName`, and
@@ -590,16 +591,17 @@ coverage, separate from the Java 25 behavioral replay suite:
   CVE-2022-23221 on OpenJDK 8. The baseline `/h2-console/login.do` JDBC URL
   uses `INIT=CREATE TRIGGER ... //javascript` to execute `id` and returns
   `uid=0(root)` in the H2 error response; the protected Java 8 agent starts
-  quietly and blocks the H2 JDBC URL sink with
-  `java8_jdbc_h2_code_execution` before command output is produced.
+  quietly and blocks the request with `java8_request_dynamic_script_config`,
+  ahead of the H2 JDBC URL sink, before command output is produced.
 - [x] Run the first real Java 8 H2 Console JNDI-driver Vulhub application
   acceptance: `acceptance/vulhub/h2database/42392-java8.sh` starts
   `vulhub/spring-with-h2database:2.0.204` baseline/protected containers for H2
   CVE-2021-42392 on OpenJDK 8. The baseline `/h2-console/login.do` request
   uses `driver=javax.naming.InitialContext` and an LDAP URL, reaching an
   outbound LDAP listener; the protected Java 8 agent starts quietly and blocks
-  `InitialContext.lookup` with `java8_jndi_remote_lookup`, so the protected
-  outbound listener receives no connection.
+  the request with `java8_request_jndi_lookup`, ahead of
+  `InitialContext.lookup`, so the protected outbound listener receives no
+  connection.
 - [x] Run the first real Java 8 XStream Vulhub application acceptance:
   `acceptance/vulhub/xstream/21351-java8.sh` starts
   `vulhub/xstream:1.4.15` baseline/protected containers for
@@ -616,8 +618,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   ysoserial JRMPListener on the Docker gateway, receives a CommonsCollections6
   second-stage object, and creates `/tmp/ohmyrasp-xstream29505-success`; the
   protected Java 8 agent starts quietly and blocks
-  `org.apache.commons.collections.functors.ChainedTransformer` with
-  `java8_deserialization_gadget_class` before marker creation.
+  the request with `java8_request_xml_polymorphic_gadget`, ahead of
+  `org.apache.commons.collections.functors.ChainedTransformer`, before marker
+  creation.
 - [x] Run the first real Java 8 H2 Console post-login SQL Vulhub application
   acceptance: `acceptance/vulhub/h2database/10054-java8.sh` starts
   `vulhub/spring-with-h2database:1.4.197` baseline/protected containers for H2
@@ -625,8 +628,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   `jdbc:h2:mem:test`; the baseline `/h2-console/query.do` trigger JavaScript
   executes `id` and returns `uid=0(root)` in the H2 error response, while the
   protected Java 8 agent starts quietly, keeps the safe login quiet, and blocks
-  Nashorn script compilation with `java8_script_engine_runtime_execution`
-  before command output is produced.
+  the SQL with `java8_sql_h2_code_execution`, ahead of Nashorn script
+  compilation, before command output is produced.
   Following the JDBC instrumentation changes, the Spring Boot applications
   from the H2 environments in this ledger were also checked on Java 8 with
   ordinary Console report queries. The HTML result cells contained the
@@ -639,16 +642,17 @@ coverage, separate from the Java 25 behavioral replay suite:
   `/dataSetParam/verification;swagger-ui/` validation-rule JavaScript executes
   `id` and returns `uid=0(root)`; the protected Java 8 agent starts quietly,
   including no MyBatis mapper DTD startup false positive, and blocks the
-  request-supplied script at `ScriptEngine.eval` with
-  `java8_script_engine_runtime_execution`.
+  request with `java8_request_dynamic_script_config`, ahead of
+  `ScriptEngine.eval`.
 - [x] Run the first real Java 8 Apache Druid Vulhub application acceptance:
   `acceptance/vulhub/apache-druid/java8.sh` starts
   `vulhub/apache-druid:0.20.0` baseline/protected containers for
   CVE-2021-25646 on OpenJDK 8. The baseline
   `/druid/indexer/v1/sampler` JavaScript parser function executes `id` and
   returns `uid=0(root)`; the protected Java 8 agent starts quietly across
-  Druid's child Java processes and blocks Rhino `Context.compileFunction` with
-  `java8_script_engine_runtime_execution` before command output is returned.
+  Druid's child Java processes and blocks the request with
+  `java8_request_dynamic_script_config`, ahead of Rhino
+  `Context.compileFunction`, before command output is returned.
 - [x] Run the first real Java 8 Apache Unomi Vulhub application acceptance:
   `acceptance/vulhub/unomi/java8.sh` starts
   `vulhub/unomi:1.5.1` plus Elasticsearch 7.9.3 baseline/protected pairs for
@@ -675,9 +679,10 @@ coverage, separate from the Java 25 behavioral replay suite:
   `/webtools/control/xmlrpc;/?USERNAME=&PASSWORD=&requirePasswordChange=Y`
   request deserializes a CommonsBeanutils1 `<serializable>` value and creates
   `/tmp/ohmyrasp-ofbiz-49070-success`, while protected mode keeps
-  startup/readiness quiet and blocks `ObjectInputStream.resolveClass` with
-  `java8_deserialization_gadget_class` on `TemplatesImpl` before marker
-  creation.
+  startup/readiness quiet and blocks the request with
+  `java8_request_empty_credential_bypass`, because the authentication bypass
+  travels with the payload. `ObjectInputStream.resolveClass` is not reached and
+  no marker is created.
   The [packaged parser check](../../java-agent/probes/http-invoker/XmlRpcReadCheck.java) exercises the XML-RPC library selected by both OFBiz releases using local values. See the [17.12.01 build manifest](https://github.com/apache/ofbiz-framework/blob/release17.12.01/build.gradle) and the build manifest in the [18.12.09 source archive](https://archive.apache.org/dist/ofbiz/apache-ofbiz-18.12.09.zip).
 - [x] Run the real Java 11 Adobe ColdFusion CVE-2023-26360 Vulhub application
   acceptance: `acceptance/vulhub/coldfusion/26360-java11.sh` starts
@@ -762,9 +767,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   `/webtools/control/ProgramExport/?USERNAME=&PASSWORD=&requirePasswordChange=Y`
   Groovy submission returns `java.lang.Exception: uid=0(root)` from
   `'id'.execute().text`; the protected Java 8 agent starts quietly and blocks
-  the Groovy-triggered `Runtime.exec(String)` sink with
-  `java8_command_execution_exploit_primitive` before command output is
-  returned.
+  the request with `java8_request_empty_credential_bypass`, because the
+  authentication bypass travels with the script. The Groovy-triggered
+  `Runtime.exec(String)` sink is not reached and no command output is returned.
 - [x] Run the real Java 8 Apache OFBiz multipart ProgramExport Vulhub
   application acceptance: `acceptance/vulhub/ofbiz/38856-java8.sh`
   starts `vulhub/ofbiz:18.12.14` baseline/protected containers for
@@ -783,9 +788,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   a JSP webshell over `applications/accounting/webapp/accounting/index.jsp`
   and executes `id` through `/accounting/index.jsp?cmd=id`, returning
   `uid=0(root)`; the protected Java 8 agent starts quietly, keeps remote
-  payload fetch quiet, and blocks the webroot JSP write at
-  `FileOutputStream.open` with `java8_file_script_write` before the original
-  `index.jsp` is replaced.
+  payload fetch quiet, and blocks the request with
+  `java8_request_remote_import_script_write`, ahead of the webroot JSP write at
+  `FileOutputStream.open`, before the original `index.jsp` is replaced.
 - [x] Re-run the real Java 8 Apache OFBiz viewdatafile acceptance on
   2026-06-10 after the current backport hook changes:
   `acceptance/vulhub/ofbiz/45195-java8.sh` passed again
@@ -861,8 +866,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   unauthenticated `/nacos/v1/cs/ops/data/removal` and
   `/nacos/v1/cs/ops/derby` flow, creates an `Exec.exec` Java function, and
   returns `uid=0(root)` from `Runtime.exec("id")`; the protected Java 8 agent
-  starts quietly and blocks the database Java routine process sink with
-  `java8_command_execution_exploit_primitive`.
+  starts quietly and blocks the SQL with `java8_sql_derby_code_execution`,
+  ahead of the database Java routine process sink.
 - [x] Run the real Java 8 Alibaba Nacos CVE-2021-29441 Vulhub application
   acceptance: `acceptance/vulhub/nacos/29441-java8.sh` starts
   `vulhub/nacos:1.4.0` baseline/protected containers on OpenJDK 8. The baseline
@@ -894,8 +899,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   validation-error `POST /login.action` flow evaluates the submitted
   `username` OGNL value during Struts form-field repopulation and creates
   `/tmp/ohmyrasp-s2001-success`; the protected Java 8 agent starts quietly and
-  blocks the OGNL `ProcessBuilder.start` sink with
-  `java8_command_execution_exploit_primitive`, so the marker is not created.
+  blocks the request with `java8_request_expression_parameter`, ahead of the
+  OGNL `ProcessBuilder.start` sink, so the marker is not created.
 - [x] Run the first real Java 8 Struts2 S2-005 Vulhub application acceptance:
   `acceptance/vulhub/struts2/s2005-java8.sh` builds the local Vulhub
   `struts2/s2-005` image from `S2-005.war` on `vulhub/tomcat:8.5` and starts
@@ -904,8 +909,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   Vulhub-style `\u0023` escape chain, executes
   `Runtime.exec(String[])`, and creates `/tmp/ohmyrasp-s2005-success`; the
   protected Java 8 agent starts quietly after the local XWork XML include
-  refinement and blocks the later process sink with
-  `java8_command_execution_exploit_primitive`, so the marker is not created.
+  refinement and blocks the request with
+  `java8_request_expression_parameter_name`, ahead of the later process sink,
+  so the marker is not created.
   Because this changed shared XXE local Struts/XWork metadata handling,
   2026-06-05 LTS Tomcat validation passed in strict order: Java 17 Tomcat
   11 -> 10.1 -> 9, Java 11 Tomcat 10.1 -> 9, and Java 8 Tomcat
@@ -918,8 +924,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   uses the Vulhub `denyMethodExecution=false` and `allowStaticMethodAccess`
   bypass chain, executes `Runtime.exec(String)`, and creates
   `/tmp/ohmyrasp-s2016-success`; the protected Java 8 agent starts quietly and
-  blocks the later process sink with
-  `java8_command_execution_exploit_primitive`, so the marker is not created.
+  blocks the request with `java8_request_expression_parameter_name`, ahead of
+  the later process sink, so the marker is not created.
 - [x] Run the first real Java 8 Struts2 S2-032 Vulhub application acceptance:
   `acceptance/vulhub/struts2/s2032-java8.sh` starts the Vulhub
   `vulhub/struts2:2.3.28` baseline/protected image on OpenJDK 8u252. The
@@ -937,8 +943,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   Vulhub `denyMethodExecution=false` and `allowStaticMethodAccess` bypass
   chain, executes `Runtime.exec(String)`, returns the missing evaluated JSP
   result, and creates `/usr/local/tomcat/ohmyrasp-s2015-success`; the protected
-  Java 8 agent starts quietly and blocks the later process sink with
-  `java8_command_execution_exploit_primitive`, so the marker is not created.
+  Java 8 agent starts quietly and blocks the request with
+  `java8_request_expression_path`, ahead of the later process sink, so the
+  marker is not created.
 - [x] Run the first real Java 8 Struts2 S2-007 Vulhub application acceptance:
   `acceptance/vulhub/struts2/s2007-java8.sh` builds the local Vulhub
   `struts2/s2-007` image from `S2-007.war` on `vulhub/tomcat:8.5` and starts
@@ -946,33 +953,34 @@ coverage, separate from the Java 25 behavioral replay suite:
   conversion-error `POST /user.action` flow evaluates the submitted `age` OGNL
   value during Struts validation error rendering and creates
   `/tmp/ohmyrasp-s2007-success`; the protected Java 8 agent starts quietly and
-  blocks the OGNL `Runtime.exec(String)` sink with
-  `java8_command_execution_exploit_primitive`, so the marker is not created.
+  blocks the request with `java8_request_expression_parameter`, ahead of the
+  OGNL `Runtime.exec(String)` sink, so the marker is not created.
 - [x] Run the first real Java 8 Struts2 S2-008 Vulhub application acceptance:
   `acceptance/vulhub/struts2/s2008-java8.sh` builds the local Vulhub
   `struts2/s2-008` image from `S2-008.war` on `vulhub/tomcat:8.5` and starts
   baseline/protected containers on OpenJDK 8u121. The baseline devMode
   `GET /devmode.action?debug=command&expression=...` flow evaluates the command
   expression and creates `/tmp/ohmyrasp-s2008-success`; the protected Java 8
-  agent starts quietly and blocks the OGNL `Runtime.exec(String)` sink with
-  `java8_command_execution_exploit_primitive`, so the marker is not created.
+  agent starts quietly and blocks the request with
+  `java8_request_expression_parameter`, ahead of the OGNL
+  `Runtime.exec(String)` sink, so the marker is not created.
 - [x] Run the first real Java 8 Struts2 S2-048 Vulhub application acceptance:
   `acceptance/vulhub/struts2/s2048-java8.sh` starts
   `vulhub/struts2:2.3.32-showcase` baseline/protected containers for
   S2-048/CVE-2017-9791 on Java 8u181. The baseline showcase
   `/integration/saveGangster.action` Gangster Name OGNL payload returns
-  `uid=0(root)`; the protected Java 8 agent starts quietly and blocks the OGNL
-  `Runtime.exec(String)` sink with `java8_command_execution_exploit_primitive`,
-  so command output is not returned.
+  `uid=0(root)`; the protected Java 8 agent starts quietly and blocks the
+  request with `java8_request_expression_parameter`, ahead of the OGNL
+  `Runtime.exec(String)` sink, so command output is not returned.
 - [x] Run the first real Java 8 Struts2 S2-009 Vulhub application acceptance:
   `acceptance/vulhub/struts2/s2009-java8.sh` builds the local Vulhub
   `struts2/s2-009` image from `S2-009.war` on `vulhub/tomcat:8.5` and starts
   baseline/protected containers on OpenJDK 8u121. The baseline delegated OGNL
   `name` plus `z[(name)('meh')]` query creates
   `/tmp/ohmyrasp-s2009-success`; the protected Java 8 agent starts quietly after
-  the local Struts validation XML refinement and blocks the OGNL
-  `Runtime.exec(String)` sink with `java8_command_execution_exploit_primitive`,
-  so the marker is not created.
+  the local Struts validation XML refinement and blocks the request with
+  `java8_request_expression_parameter`, ahead of the OGNL
+  `Runtime.exec(String)` sink, so the marker is not created.
   Because this changed shared XXE local Struts metadata handling, 2026-06-05
   LTS Tomcat validation passed in strict order: Java 17 Tomcat 11 -> 10.1 -> 9,
   Java 11 Tomcat 10.1 -> 9, and Java 8 Tomcat 10.0 -> 9 -> 8.5.
@@ -983,8 +991,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   `POST /user.action` `name` flow reaches the redirect result
   `/index.jsp?name=${name}`, evaluates the submitted OGNL value, and creates
   `/tmp/ohmyrasp-s2012-success`; the protected Java 8 agent starts quietly and
-  blocks the OGNL `ProcessBuilder.start` sink with
-  `java8_command_execution_exploit_primitive`, so the marker is not created.
+  blocks the request with `java8_request_expression_parameter`, ahead of the
+  OGNL `ProcessBuilder.start` sink, so the marker is not created.
 - [x] Run the first real Java 8 Struts2 S2-013/S2-014 Vulhub application
   acceptance: `acceptance/vulhub/struts2/s2013-java8.sh` builds the
   local Vulhub `struts2/s2-013` image from `S2-013.war` on
@@ -1000,9 +1008,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   `vulhub/struts2:2.5.12-rest-showcase` baseline/protected containers for
   S2-052. The baseline Vulhub REST/XStream XML polymorphic gadget reaches
   `ProcessBuilder.start` and creates `/tmp/ohmyrasp-s2052-success`; the
-  protected Java 8 agent starts quietly and blocks the XStream-triggered
-  process sink with `java8_command_execution_exploit_primitive`, so the marker
-  is not created.
+  protected Java 8 agent starts quietly and blocks the request with
+  `java8_request_xml_polymorphic_gadget`, ahead of the XStream-triggered
+  process sink, so the marker is not created.
   Because this changed shared command-hook handling for XStream
   deserialization stacks, 2026-06-05 LTS Tomcat validation passed in order:
   `acceptance/runtime/java17.sh` for Tomcat 11 -> 10.1 -> 9,
@@ -1013,9 +1021,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   `vulhub/struts2:s2-053` baseline/protected containers for S2-053 on Java
   8u121. The baseline `redirectUri` payload keeps the Vulhub-required trailing
   newline and returns `uid=0(root)` from `/hello.action`; the protected Java 8
-  agent starts quietly and blocks the OGNL `ProcessBuilder.start` sink with
-  `java8_command_execution_exploit_primitive`, so command output is not
-  returned.
+  agent starts quietly and blocks the request with
+  `java8_request_expression_parameter`, ahead of the OGNL
+  `ProcessBuilder.start` sink, so command output is not returned.
 - [x] Run the first real Java 8 Struts2 S2-057 Vulhub application acceptance:
   `acceptance/vulhub/struts2/s2057-java8.sh` starts
   `vulhub/struts2:2.3.34-showcase` baseline/protected containers for
@@ -1024,8 +1032,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   `/struts2-showcase/.../actionChain1.action` executes `id` and returns
   `uid=0(root)` from the action-chain redirect flow; the protected Java 8
   agent starts quietly after the JSF/Struts XML metadata whitelist and shaded
-  ASM packaging fixes, blocks the OGNL `Runtime.exec` sink with
-  `java8_command_execution_exploit_primitive`, and returns no command output.
+  ASM packaging fixes, blocks the request with `java8_request_expression_path`,
+  ahead of the OGNL `Runtime.exec` sink, and returns no command output.
   Because this changed shared hook metadata handling and agent packaging,
   2026-06-05 LTS Tomcat validation passed in order:
   `acceptance/runtime/java17.sh` for Tomcat 11 -> 10.1 -> 9,
@@ -1036,17 +1044,17 @@ coverage, separate from the Java 25 behavioral replay suite:
   `vulhub/struts2:2.5.16` baseline/protected containers for
   S2-059/CVE-2019-0230. The baseline two-step `id` parameter OGNL payload
   creates `/tmp/ohmyrasp-s2059-success`; the protected Java 8 agent starts
-  quietly and blocks the second-step OGNL `Runtime.exec` sink with
-  `java8_command_execution_exploit_primitive`, so the marker is not created.
+  quietly and blocks the request with `java8_request_expression_parameter`,
+  ahead of the second-step OGNL `Runtime.exec` sink, so the marker is not
+  created.
 - [x] Run the first real Java 8 Struts2 S2-061 Vulhub application acceptance:
   `acceptance/vulhub/struts2/s2061-java8.sh` starts
   `vulhub/struts2:2.5.25` baseline/protected containers for
   S2-061/CVE-2020-17530. The baseline Vulhub multipart `id` parameter OGNL
   payload instantiates FreeMarker `Execute` and returns `uid=0(root)` from
   `/index.action`; the protected Java 8 agent starts quietly and blocks the
-  resulting `Runtime.exec(String)` sink with
-  `java8_command_execution_exploit_primitive`, so command output is not
-  returned.
+  request with `java8_request_expression_parameter`, ahead of the resulting
+  `Runtime.exec(String)` sink, so command output is not returned.
 - [x] Run the first real Java 8 Liferay Portal Vulhub application acceptance:
   `acceptance/vulhub/liferay-portal/7961-java8.sh` starts
   `vulhub/liferay-portal:7.2.0-ga1` sequential baseline/protected containers
@@ -1055,8 +1063,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   loads a controlled `LifExp.class` from the attacker HTTP server and creates
   `/tmp/ohmyrasp-liferay-7961-success`; the protected Java 8 agent starts
   quietly after the Tika external-parser and localhost browser-launch
-  false-positive fixes and blocks the remote `URLClassLoader` codebase with
-  `java8_classloader_remote_codebase`, so the marker is not created.
+  false-positive fixes and blocks the request with
+  `java8_request_typed_parameter_deserialization`, ahead of the remote
+  `URLClassLoader` codebase, so the marker is not created.
   Because this changed shared command-hook false-positive handling,
   2026-06-05 LTS Tomcat validation passed in order:
   `acceptance/runtime/java17.sh` for Tomcat 11 -> 10.1 -> 9,
@@ -1102,9 +1111,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   `vulhub/tomcat:8.5.19`-derived CVE-2017-12615 image and starts
   baseline/protected containers on Java 8u141. The baseline `PUT
   /ohmyrasp12615.jsp/` writes a JSP and `GET /ohmyrasp12615.jsp` executes it;
-  the protected Java 8 agent starts quietly and blocks the Tomcat webroot JSP
-  write with `java8_file_script_write`, so the uploaded JSP returns 404 and
-  never executes.
+  the protected Java 8 agent starts quietly and blocks the request with
+  `java8_request_server_side_script_put`, ahead of the Tomcat webroot JSP
+  write, so the uploaded JSP returns 404 and never executes.
 - The current [Spark submit rule](../detection.md#spark-rest-submission-authorization)
   checks the deployment role at validated submission. A
   [packaged-agent test](../../java-agent/probes/spark-submit/check.py)
@@ -1334,9 +1343,9 @@ coverage, separate from the Java 25 behavioral replay suite:
   `vulhub/jenkins:2.138`. The baseline creates
   `/tmp/ohmyrasp-jenkins-1000861-success` through the unauthenticated
   `SecureGroovyScript/checkScript?sandbox=true` Groovy syntax-validation chain;
-  the protected Java 8 container starts quietly and blocks the
-  `Runtime.exec(String)` sink with `java8_command_execution_exploit_primitive`
-  before the marker is created.
+  the protected Java 8 container starts quietly and blocks the request with
+  `java8_request_dynamic_script_config`, ahead of the `Runtime.exec(String)`
+  sink, before the marker is created.
 - [x] Run the real Java 17 Jenkins CVE-2024-23897 Vulhub application
   acceptance: `acceptance/vulhub/jenkins/23897-java17.sh` starts
   `vulhub/jenkins:2.441` on Temurin 17.0.9. The baseline downloads
@@ -1369,12 +1378,13 @@ coverage, separate from the Java 25 behavioral replay suite:
   application acceptance:
   `acceptance/vulhub/spring/security-oauth-java8.sh` starts
   `vulhub/spring-security-oauth2:2.0.8` on OpenJDK 8u162. The baseline uses
-  `admin:admin` Basic Auth and a Vulhub-style no-whitespace
+  Basic Auth with a password set for the test (the agent refuses the shipped
+  `admin:admin`) and a Vulhub-style no-whitespace
   `Character.toString(...).concat(...)` SpEL payload in `response_type` to
-  create `/tmp/ohmyrasp-spring4977-success` through `Runtime.exec(String)`;
-  the protected Java 8 container starts quietly and blocks the whitelabel
-  error-page command sink with `java8_command_execution_exploit_primitive`
-  before marker creation.
+  create `/tmp/ohmyrasp-spring4977-success` through `Runtime.exec(String)`; the
+  protected Java 8 container starts quietly and blocks the request with
+  `java8_request_expression_parameter`, ahead of the whitelabel error-page
+  command sink, before marker creation.
 - [x] Run the real Java 8 Spring Security CVE-2022-22978 Vulhub application
   acceptance: `acceptance/vulhub/spring/security-22978-java8.sh`
   starts `vulhub/spring-security:5.6.3` on OpenJDK 8u212. The baseline denies
@@ -1405,25 +1415,27 @@ coverage, separate from the Java 25 behavioral replay suite:
   `PATCH /customers/1` with a JSON Patch SpEL path and creates
   `/tmp/ohmyrasp-spring8046-success` through `Runtime.exec(String)` even though
   the vulnerable request returns 400 after SpEL evaluation; the protected Java
-  8 container starts quietly and blocks the JSON Patch command sink with
-  `java8_command_execution_exploit_primitive` before marker creation.
+  8 container starts quietly and blocks the request with
+  `java8_request_json_patch_expression`, ahead of the JSON Patch command sink,
+  before marker creation.
 - [x] Run the real Java 8 Spring Data Commons CVE-2018-1273 Vulhub
   application acceptance:
   `acceptance/vulhub/spring/data-commons-java8.sh` starts
   `vulhub/spring-data-commons:2.0.5` on OpenJDK 8u162. The baseline sends
   `POST /users?page=&size=5` with a `username[...]` SpEL parameter name and
   creates `/tmp/ohmyrasp-spring1273-success` through `Runtime.exec(String)`;
-  the protected Java 8 container starts quietly and blocks the binder-triggered
-  command sink with `java8_command_execution_exploit_primitive` before marker
-  creation.
+  the protected Java 8 container starts quietly and blocks the request with
+  `java8_request_expression_parameter_name`, ahead of the binder-triggered
+  command sink, before marker creation.
 - [x] Run the real Java 8 Spring Messaging CVE-2018-1270 Vulhub application
   acceptance: `acceptance/vulhub/spring/messaging-java8.sh` starts
   `vulhub/spring-messaging:5.0.4` on OpenJDK 8u162. The baseline uses the
   Vulhub SockJS downgrade flow, subscribes with a STOMP `selector` SpEL header,
   sends to `/app/hello`, and creates `/tmp/ohmyrasp-spring1270-success`
   through `Runtime.exec(String)`; the protected Java 8 container starts
-  quietly and blocks the selector-triggered command sink with
-  `java8_command_execution_exploit_primitive` before marker creation.
+  quietly and blocks the request with
+  `java8_request_message_selector_expression`, ahead of the selector-triggered
+  command sink, before marker creation.
 - [x] Record the real Java 7 Spring WebFlow CVE-2017-4971 legacy boundary:
   `acceptance/vulhub/spring/webflow-java7-legacy.sh` starts
   `vulhub/spring-webflow:2.4.4` on OpenJDK 7u121/Tomcat 8.0.43. The baseline
@@ -1777,19 +1789,21 @@ coverage, separate from the Java 25 behavioral replay suite:
 - [x] Run the first real Java 11 Vulhub application acceptance:
   `acceptance/vulhub/activemq/java11.sh` starts
   `vulhub/activemq:5.17.3` baseline/protected containers for ActiveMQ
-  CVE-2022-41678. The baseline authenticated Jolokia Log4j2 flow invokes
-  `org.apache.logging.log4j2:* setConfigText`, writes and executes
+  CVE-2022-41678. Both consoles use a changed password, because the agent
+  refuses the shipped `admin:admin`. The baseline authenticated Jolokia Log4j2
+  flow invokes `org.apache.logging.log4j2:* setConfigText`, writes and executes
   `webapps/admin/shell.jsp`, then the authenticated JFR flow reaches
   `jdk.management.jfr:type=FlightRecorder.copyTo` and writes
   `webapps/admin/shelljfr.jsp`; the protected container starts quietly and
-  blocks both webroot write variants with `java11_jmx_script_file_write`.
+  blocks both webroot write variants with `java11_file_script_write`.
 - [x] Run the first real Java 11 Spring WebMVC Vulhub application acceptance:
   `acceptance/vulhub/spring/java11.sh` starts
   `vulhub/spring-webmvc:5.3.17` baseline/protected containers for Spring
   Framework CVE-2022-22965. The baseline data-binding request reconfigures
   Tomcat AccessLogValve, writes `webapps/ROOT/tomcatwar.jsp`, and verifies the
-  JSP webshell executes `id`; the protected Java 11 agent blocks the same
-  AccessLogValve JSP write with `java11_file_script_write`.
+  JSP webshell executes `id`; the protected Java 11 agent blocks the request
+  with `java11_request_java_bean_pollution`, ahead of the same AccessLogValve
+  JSP write.
 - [x] Run the first real Java 11 HertzBeat Vulhub application acceptance:
   `acceptance/vulhub/hertzbeat/java11.sh` starts
   `vulhub/hertzbeat:1.4.4` baseline/protected containers for HertzBeat
@@ -1938,8 +1952,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   `Runtime.exec('cat /etc/passwd')` expression reaches the vulnerable sink and
   returns the expected `ProcessImpl cannot be cast` error; the protected Java
   17 agent starts without Jetty/Servlet/Spring runtime-DTD XXE false positives
-  and blocks the same expression with
-  `java17_command_execution_exploit_primitive`.
+  and blocks the request with `java17_request_expression_parameter`, ahead of
+  the same expression.
 - [x] Re-run the real Java 17 GeoServer Vulhub application acceptance for
   CVE-2022-41852 family coverage:
   `acceptance/vulhub/geoserver/java17.sh` starts
@@ -1947,8 +1961,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   `GetPropertyValue` `valueReference=exec(...)` path proves the shared
   `Runtime.exec` XPath expression class referenced by CVE-2022-41852 and
   CVE-2024-36401. Baseline reaches the vulnerable sink, while protected mode
-  blocks `java17_command_execution_exploit_primitive` before command-output
-  evidence is returned. Evidence:
+  blocks the request with `java17_request_expression_parameter` before
+  command-output evidence is returned. Evidence:
   `/tmp/ohmyrasp-geoserver-41852-family-java17-20260610234613.log`.
 - [x] Run real Java 17 GeoServer Vulhub application acceptance for
   CVE-2021-40822: `acceptance/vulhub/geoserver/40822-java17.sh`
@@ -2038,8 +2052,8 @@ coverage, separate from the Java 25 behavioral replay suite:
   `vulhub/jimureport:1.6.0` plus MySQL baseline/protected containers for
   CVE-2023-4450. The baseline FreeMarker SSTI SQL body executes
   `cat /etc/passwd` and returns passwd content; the protected Java 17 agent
-  blocks the same FreeMarker `Execute` process sink with
-  `java17_command_execution_exploit_primitive`.
+  blocks the request with `java17_request_template_parameter`, ahead of the
+  same FreeMarker `Execute` process sink.
 - [x] Run the first real Java 17 Spring Boot/Jetty Vulhub application
   acceptance: `acceptance/vulhub/spring/boot-jetty-java17.sh` starts
   `vulhub/spring-boot-jetty:3.2.4` baseline/protected containers for
@@ -2478,13 +2492,13 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 ### AJ-Report / JimuReport
 
-- [x] AJ-Report - CNVD-2024-15077 `dataSetParam/verification;swagger-ui` script validation (`request_aj_report_cnvd_2024_15077_validation_rules`; real Java8 acceptance: `acceptance/vulhub/aj-report/java8.sh` blocks `java8_script_engine_runtime_execution`)
-- [x] JimuReport - CVE-2023-4450 FreeMarker SQL template body (`request_jmreport_freemarker_sql`; real Java17 acceptance: `acceptance/vulhub/jimureport/java17.sh` blocks `java17_command_execution_exploit_primitive`)
+- [x] AJ-Report - CNVD-2024-15077 `dataSetParam/verification;swagger-ui` script validation (`request_aj_report_cnvd_2024_15077_validation_rules`; real Java8 acceptance: `acceptance/vulhub/aj-report/java8.sh` blocks `java8_request_dynamic_script_config`)
+- [x] JimuReport - CVE-2023-4450 FreeMarker SQL template body (`request_jmreport_freemarker_sql`; real Java17 acceptance: `acceptance/vulhub/jimureport/java17.sh` blocks `java17_request_template_parameter`)
 
 ### Apache CXF / Druid / Kafka
 
 - [x] Apache CXF - CVE-2024-28752 Aegis/JAXB XOP `href` file/SSRF reference (`xop_attachment_cxf_cve_2024_28752_aegis_file_read`; real Java8 acceptance: `acceptance/vulhub/apache-cxf/java8.sh` blocks `java8_file_sensitive_read` (`attachment_file_open`) through both `org.apache.cxf.aegis.type.mtom.AttachmentUtil` and core `org.apache.cxf.attachment.AttachmentUtil.getAttachmentDataSource`)
-- [x] Apache Druid - CVE-2021-25646 JavaScript sampler execution (`request_druid_cve_2021_25646_javascript_sampler`; real Java8 acceptance: `acceptance/vulhub/apache-druid/java8.sh` blocks `java8_directory_userinput` on the `/etc` firehose before reaching `java8_script_engine_runtime_execution`)
+- [x] Apache Druid - CVE-2021-25646 JavaScript sampler execution (`request_druid_cve_2021_25646_javascript_sampler`; real Java8 acceptance: `acceptance/vulhub/apache-druid/java8.sh` blocks `java8_request_dynamic_script_config` on the submitted function; the `/etc` firehose and the script engine are second lines, `java8_directory_userinput` and `java8_script_engine_runtime_execution`)
 - [x] Apache Druid / Kafka - CVE-2023-25194 JAAS JNDI sampler config (`jndi_kafka_cve_2023_25194_druid_sampler_jaas`; real Java8 acceptance: `acceptance/vulhub/apache-druid/25194-java8.sh` blocks `java8_jaas_jndi_remote_provider` before the directory lookup reaches the LDAP listener)
 
 ### Apereo CAS / Java RMI / JMeter / Log4j
@@ -2509,21 +2523,21 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] Apache Shiro - CVE-2010-3863 dot-segment auth bypass shape (`request_shiro_cve_2010_3863_dot_segment_admin`; real Java8 acceptance: `acceptance/vulhub/shiro/java8.sh` blocks `java8_request_path_confusion`)
 - [x] Apache Shiro - CVE-2016-4437 default rememberMe crypto key (`request_shiro_cve_2016_4437_default_rememberme`; real Java8 acceptance: `acceptance/vulhub/shiro/4437-java8.sh` blocks `java8_request_default_crypto_cookie`)
 - [x] Apache Shiro - CVE-2020-1957 semicolon traversal bypass shape (`request_shiro_cve_2020_1957_semicolon_traversal_admin`; real Java8 acceptance: `acceptance/vulhub/shiro/java8.sh` blocks `java8_request_path_confusion`)
-- [x] Apache Struts2 - S2-001/S2-007/S2-008/S2-009/S2-012/S2-013/S2-048/S2-053 OGNL request expressions (`request_expression_parameter`; real Java8 acceptances: S2-001 `acceptance/vulhub/struts2/s2001-java8.sh`, S2-007 `acceptance/vulhub/struts2/s2007-java8.sh`, S2-008 `acceptance/vulhub/struts2/s2008-java8.sh`, S2-009 `acceptance/vulhub/struts2/s2009-java8.sh`, S2-012 `acceptance/vulhub/struts2/s2012-java8.sh`, S2-013 `acceptance/vulhub/struts2/s2013-java8.sh`, S2-048 `acceptance/vulhub/struts2/s2048-java8.sh`, and S2-053 `acceptance/vulhub/struts2/s2053-java8.sh` block `java8_command_execution_exploit_primitive`)
+- [x] Apache Struts2 - S2-001/S2-007/S2-008/S2-009/S2-012/S2-013/S2-048/S2-053 OGNL request expressions (`request_expression_parameter`; real Java8 acceptances: S2-001 `acceptance/vulhub/struts2/s2001-java8.sh`, S2-007 `acceptance/vulhub/struts2/s2007-java8.sh`, S2-008 `acceptance/vulhub/struts2/s2008-java8.sh`, S2-009 `acceptance/vulhub/struts2/s2009-java8.sh`, S2-012 `acceptance/vulhub/struts2/s2012-java8.sh`, S2-048 `acceptance/vulhub/struts2/s2048-java8.sh`, and S2-053 `acceptance/vulhub/struts2/s2053-java8.sh` block `java8_request_expression_parameter`; S2-013 `acceptance/vulhub/struts2/s2013-java8.sh` blocks `java8_command_execution_exploit_primitive`)
 - [x] Apache Struts2 - S2-014 dollar OGNL includeParams bypass (`request_struts2_s2014_dollar_ognl_includeparams`; real Java8 acceptance: `acceptance/vulhub/struts2/s2013-java8.sh` exercises the local `struts2/s2-013` S2-013/S2-014 build and blocks `java8_command_execution_exploit_primitive`)
 - [x] Apache Struts2 - S2-003 escaped hash parameter-name OGNL origin (`request_struts2_s2003_eval_parameter_name`; current Vulhub snapshot has no `struts2/s2-003` environment, so this remains a source-availability boundary rather than real Vulhub acceptance)
-- [x] Apache Struts2 - S2-005/S2-016 parameter-name OGNL (`request_expression_parameter_name`; real Java8 acceptances: S2-005 `acceptance/vulhub/struts2/s2005-java8.sh` and S2-016 `acceptance/vulhub/struts2/s2016-java8.sh` block `java8_command_execution_exploit_primitive`)
+- [x] Apache Struts2 - S2-005/S2-016 parameter-name OGNL (`request_expression_parameter_name`; real Java8 acceptances: S2-005 `acceptance/vulhub/struts2/s2005-java8.sh` and S2-016 `acceptance/vulhub/struts2/s2016-java8.sh` block `java8_request_expression_parameter_name`)
 - [x] Apache Struts2 - S2-032 / CVE-2016-3081 dynamic method parameter-name OGNL (`request_struts2_cve_2016_3081_s2032_method_parameter_name`; real Java8 acceptance: `acceptance/vulhub/struts2/s2032-java8.sh` blocks `java8_command_execution_exploit_primitive`)
-- [x] Apache Struts2 - S2-015 action path OGNL (`request_struts2_s2015_action_path`; real Java8 acceptance: `acceptance/vulhub/struts2/s2015-java8.sh` blocks `java8_command_execution_exploit_primitive`)
+- [x] Apache Struts2 - S2-015 action path OGNL (`request_struts2_s2015_action_path`; real Java8 acceptance: `acceptance/vulhub/struts2/s2015-java8.sh` blocks `java8_request_expression_path`)
 - [x] Apache Struts2 - S2-045 / CVE-2017-5638 content-type OGNL (`request_struts2_cve_2017_5638_s2045_content_type`; real Java8 acceptance: `acceptance/vulhub/struts2/s2045-java8.sh` blocks `java8_command_execution_exploit_primitive`)
 - [x] Apache Struts2 - S2-046 / CVE-2017-5638 multipart filename OGNL (`fileUpload_struts2_cve_2017_5638_s2046_filename`; real Java8 acceptance: `acceptance/vulhub/struts2/s2046-java8.sh` blocks `java8_command_execution_exploit_primitive`)
-- [x] Apache Struts2 - S2-052 REST XML polymorphic gadget (`request_struts2_s2052_xml_polymorphic_gadget`; real Java8 acceptance: `acceptance/vulhub/struts2/s2052-java8.sh` blocks `java8_command_execution_exploit_primitive`)
-- [x] Apache Struts2 - S2-057 / CVE-2018-11776 namespace path OGNL (`request_struts2_cve_2018_11776_s2057_namespace_path`; real Java8 acceptance: `acceptance/vulhub/struts2/s2057-java8.sh` blocks `java8_command_execution_exploit_primitive`)
-- [x] Apache Struts2 - S2-059 / CVE-2019-0230 forced OGNL request expression (`request_struts2_cve_2019_0230_s2059_forced_ognl`; real Java8 acceptance: `acceptance/vulhub/struts2/s2059-java8.sh` blocks `java8_command_execution_exploit_primitive`)
-- [x] Apache Struts2 - S2-061 / CVE-2020-17530 FreeMarker Execute multipart payload (`request_struts2_cve_2020_17530_s2061_freemarker_execute`; real Java8 acceptance: `acceptance/vulhub/struts2/s2061-java8.sh` blocks `java8_command_execution_exploit_primitive`)
+- [x] Apache Struts2 - S2-052 REST XML polymorphic gadget (`request_struts2_s2052_xml_polymorphic_gadget`; real Java8 acceptance: `acceptance/vulhub/struts2/s2052-java8.sh` blocks `java8_request_xml_polymorphic_gadget`)
+- [x] Apache Struts2 - S2-057 / CVE-2018-11776 namespace path OGNL (`request_struts2_cve_2018_11776_s2057_namespace_path`; real Java8 acceptance: `acceptance/vulhub/struts2/s2057-java8.sh` blocks `java8_request_expression_path`)
+- [x] Apache Struts2 - S2-059 / CVE-2019-0230 forced OGNL request expression (`request_struts2_cve_2019_0230_s2059_forced_ognl`; real Java8 acceptance: `acceptance/vulhub/struts2/s2059-java8.sh` blocks `java8_request_expression_parameter`)
+- [x] Apache Struts2 - S2-061 / CVE-2020-17530 FreeMarker Execute multipart payload (`request_struts2_cve_2020_17530_s2061_freemarker_execute`; real Java8 acceptance: `acceptance/vulhub/struts2/s2061-java8.sh` blocks `java8_request_expression_parameter`)
 - [x] Apache Struts2 - S2-066 / CVE-2023-50164 upload filename override (`request_struts2_cve_2023_50164_s2066_upload_filename_override`; real Java17 acceptance: `acceptance/vulhub/struts2/upload-java17.sh` blocks `fileUpload_multipart_script`)
 - [x] Apache Struts2 - S2-067 / CVE-2024-53677 upload filename override (`request_struts2_cve_2024_53677_s2067_upload_filename_override`; real Java17 acceptance: `acceptance/vulhub/struts2/upload-java17.sh` blocks `fileUpload_multipart_script`)
-- [x] Apache Tomcat - CVE-2017-12615 DefaultServlet JSP PUT shape (`request_tomcat_cve_2017_12615_server_side_script_put`; real Java8 acceptance: `acceptance/vulhub/tomcat/12615-java8.sh` blocks `java8_file_script_write`)
+- [x] Apache Tomcat - CVE-2017-12615 DefaultServlet JSP PUT shape (`request_tomcat_cve_2017_12615_server_side_script_put`; real Java8 acceptance: `acceptance/vulhub/tomcat/12615-java8.sh` blocks `java8_request_server_side_script_put`)
 - [x] Apache Tomcat - CVE-2020-1938 / CNVD-2020-10487 Ghostcat AJP include replay (`request_tomcat_cnvd_2020_10487_ghostcat_include`; real Java8 acceptance: `acceptance/vulhub/tomcat/1938-java8.sh` blocks `java8_request_forged_include_attribute`)
 - [x] Apache Tomcat - CVE-2025-24813 session file deserialization (`deserialization_tomcat_cve_2025_24813_session_file`; real Java8 acceptance: `acceptance/vulhub/tomcat/24813-java8.sh` blocks `java8_request_session_file_deserialization`)
 - [x] Apache Tomcat Tribes - CVE-2026-29146 EncryptInterceptor padding-oracle predecessor post-oracle deserialization sink (`deserialization_tomcat_cve_2026_29146_tribes_padding_oracle`; covered by the same real Java8 acceptance as CVE-2026-34486 because `acceptance/vulhub/tomcat/34486-java8.sh` proves the post-oracle Tribes receiver deserializes a CommonsCollections gadget and blocks `java8_deserialization_gadget_class` before marker creation)
@@ -2565,9 +2579,9 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] DataEase - CVE-2024-56511 geo whitelist traversal (`request_dataease_geo_whitelist_traversal`; real OpenJDK21 runtime acceptance: `acceptance/vulhub/dataease/56511-java21.sh` blocks `java17_request_path_confusion`)
 - [x] DataEase - CVE-2025-32966 H2 datasource validation config (`request_dataease_cve_2025_32966_h2_datasource_validate`; real OpenJDK21 runtime acceptance: `acceptance/vulhub/dataease/32966-java21.sh` blocks forged-JWT continuation via `java17_request_jwt_verification_failure` at the gateway before reaching `java17_jdbc_h2_code_execution`)
 - [x] DataEase - CVE-2025-49001 invalid JWT continuation (`request_dataease_cve_2025_49001_user_info_invalid_jwt`; real OpenJDK21 runtime acceptance: `acceptance/vulhub/dataease/49001-java21.sh` blocks `java17_request_jwt_verification_failure`)
-- [x] H2 Database - CVE-2018-10054 console SQL ALIAS/TRIGGER execution (`sql_h2_console_query`; real Java8 acceptance: `acceptance/vulhub/h2database/10054-java8.sh` blocks `java8_script_engine_runtime_execution`)
-- [x] H2 Database - CVE-2021-42392 console JNDI driver URL (`request_h2_cve_2021_42392_console_jndi_driver`; real Java8 acceptance: `acceptance/vulhub/h2database/42392-java8.sh` blocks `java8_jndi_remote_lookup`)
-- [x] H2 Database - CVE-2022-23221 console JDBC INIT login URL (`request_h2_console_login_jdbc_init`; real Java8 acceptance: `acceptance/vulhub/h2database/23221-java8.sh` blocks `java8_jdbc_h2_code_execution`)
+- [x] H2 Database - CVE-2018-10054 console SQL ALIAS/TRIGGER execution (`sql_h2_console_query`; real Java8 acceptance: `acceptance/vulhub/h2database/10054-java8.sh` blocks `java8_sql_h2_code_execution`)
+- [x] H2 Database - CVE-2021-42392 console JNDI driver URL (`request_h2_cve_2021_42392_console_jndi_driver`; real Java8 acceptance: `acceptance/vulhub/h2database/42392-java8.sh` blocks `java8_request_jndi_lookup`)
+- [x] H2 Database - CVE-2022-23221 console JDBC INIT login URL (`request_h2_console_login_jdbc_init`; real Java8 acceptance: `acceptance/vulhub/h2database/23221-java8.sh` blocks `java8_request_dynamic_script_config`)
 - [x] Metabase - CVE-2021-41277 GeoJSON local file URL (`readFile_metabase_cve_2021_41277_geojson_file_url`; real Java11 acceptance: `acceptance/vulhub/metabase/41277-java11.sh` blocks `java11_file_sensitive_read`)
 - [x] Metabase - CVE-2023-38646 setup validate H2 INIT (`request_metabase_cve_2023_38646_setup_validate`; real Java11 acceptance: `acceptance/vulhub/metabase/38646-java11.sh` blocks `java11_script_engine_runtime_execution`)
 
@@ -2582,7 +2596,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] WebLogic - CVE-2017-10271 WorkContext XMLDecoder (`xml_decoder_runtime_weblogic_workcontext`; real Java6 legacy boundary: `acceptance/vulhub/weblogic/10271-java6-legacy.sh` proves baseline WorkContext XMLDecoder `ProcessBuilder.start` marker creation and the agent's `unsupported-java` skip line (the JVM starts unprotected) on Java 6u45)
 - [x] WebLogic - CVE-2018-2628 T3 JRMPClient deserialization replay (`deserialization_weblogic_cve_2018_2628_t3_jrmpclient`; real Java6 legacy boundary: `acceptance/vulhub/weblogic/2628-java6-legacy.sh` proves baseline JRMPClient2 marker creation and the agent's `unsupported-java` skip line (the JVM starts unprotected) on Java 6u45)
 - [x] WebLogic - CVE-2018-2894 WS_UTC Web Service Test Page JSP upload (`fileUpload_weblogic_cve_2018_2894_ws_utc_jsp`; real Java8 acceptance: `acceptance/vulhub/weblogic/2894-java8.sh` blocks Jersey multipart `ContentDisposition.getFileName` with `fileUpload_multipart_script` before JSP write)
-- [x] WebLogic - CVE-2020-14882 / CVE-2020-14883 console ShellSession handle (`request_weblogic_cve_2020_14883_console_shellsession`; real Java8 acceptance: `acceptance/vulhub/weblogic/14883-java8.sh` blocks `java8_request_path_confusion` before ShellSession execution)
+- [x] WebLogic - CVE-2020-14882 / CVE-2020-14883 console ShellSession handle (`request_weblogic_cve_2020_14883_console_shellsession`; real Java8 acceptance: `acceptance/vulhub/weblogic/14883-java8.sh` blocks `java8_request_dynamic_script_config` before ShellSession execution)
 - [x] WebLogic - CVE-2019-2725 console FileSystemXmlApplicationContext handle (`request_weblogic_cve_2019_2725_console_filesystemxml`; current Vulhub snapshot has no `weblogic/CVE-2019-2725` environment, so this remains a source-availability boundary rather than real Vulhub acceptance)
 - [x] WebLogic - CVE-2023-21839 IIOP JNDI deserialization replay (`deserialization_weblogic_cve_2023_21839_iiop_jndi`; real Java8 acceptance: `acceptance/vulhub/weblogic/21839-java8.sh` blocks `java8_jndi_remote_lookup` before the protected WebLogic container connects to the LDAP listener)
 
@@ -2590,10 +2604,10 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 - [x] GeoServer - CVE-2021-40822 TestWfsPost SSRF (`ssrf_geoserver_cve_2021_40822_testwfspost`; real Java17 acceptance: `acceptance/vulhub/geoserver/40822-java17.sh` blocks `java17_ssrf_request_parameter_url` at `HTTP.connect` (`http_direct_connect`) before any relay request reaches the listener)
 - [x] GeoServer - CVE-2022-24816 / CVE-2023-35042 Jiffle WPS runtime script (`jiffle_runtime_geoserver_cve_2022_24816_wms`, `jiffle_runtime_geoserver_cve_2023_35042_jai_ext_wms`; real Java17 acceptance: `acceptance/vulhub/geoserver/24816-java17.sh` blocks `java17_java_compile_runtime_execution` at Janino `JavaCompiler.getTask` before Jiffle execution can reach `java17_command_execution_exploit_primitive`)
-- [x] GeoServer - CVE-2022-41852 WFS valueReference XPath reference (`request_geoserver_cve_2022_41852_wfs_valuereference_get`; covered by the same real Java17 acceptance as CVE-2024-36401 because `acceptance/vulhub/geoserver/java17.sh` proves the shared WFS `GetPropertyValue` `valueReference=exec(...)` XPath expression reaches `Runtime.exec` and blocks `java17_command_execution_exploit_primitive` before command-output evidence is returned)
+- [x] GeoServer - CVE-2022-41852 WFS valueReference XPath reference (`request_geoserver_cve_2022_41852_wfs_valuereference_get`; covered by the same real Java17 acceptance as CVE-2024-36401 because `acceptance/vulhub/geoserver/java17.sh` proves the shared WFS `GetPropertyValue` `valueReference=exec(...)` XPath expression reaches `Runtime.exec` in the baseline and blocks `java17_request_expression_parameter` before command-output evidence is returned)
 - [x] GeoServer - CVE-2023-25157 CQL filter SQL injection (`request_geoserver_cve_2023_25157_cql_filter_sqli`; real Java17 acceptance: `acceptance/vulhub/geoserver/25157-java17.sh` blocks `java17_request_ogc_filter_sql_injection`)
 - [x] GeoServer - CVE-2023-25158 CQL filter SQL injection reference (`request_geoserver_cve_2023_25158_cql_filter_sqli`; covered by the same real Java17 acceptance: `acceptance/vulhub/geoserver/25157-java17.sh`)
-- [x] GeoServer - CVE-2024-36401 WFS valueReference XPath (`request_geoserver_cve_2024_36401_wfs_valuereference_get`; real Java17 acceptance: `acceptance/vulhub/geoserver/java17.sh` blocks `java17_command_execution_exploit_primitive`)
+- [x] GeoServer - CVE-2024-36401 WFS valueReference XPath (`request_geoserver_cve_2024_36401_wfs_valuereference_get`; real Java17 acceptance: `acceptance/vulhub/geoserver/java17.sh` blocks `java17_request_expression_parameter`)
 - [x] GlassFish - CVE-2017-1000028 overlong UTF-8 traversal (`request_glassfish_cve_2017_1000028_overlong_traversal`; real Java8 acceptance: `acceptance/vulhub/glassfish/1000028-java8.sh` blocks `java8_request_path_confusion`)
 - [x] Jetty - CVE-2021-28164/CVE-2021-28169/CVE-2021-34429 internal resource decoding (`request_jetty_cve_2021_28164_encoded_dot_webinf`, `request_jetty_cve_2021_28169_concat_double_decode`, `request_jetty_cve_2021_34429_unicode_dot_webinf`, `request_jetty_cve_2021_34429_nul_dot_webinf`, `request_jetty_cve_2021_34429_nul_dotdot_webinf`; real Java8 acceptances: Jetty 9.4.37 `acceptance/vulhub/jetty/28164-java8.sh`, Jetty 9.4.40 ConcatServlet `acceptance/vulhub/jetty/28169-java8.sh`, and Jetty 9.4.40 all 3 ambiguous-path variants `acceptance/vulhub/jetty/34429-java8.sh` block `java8_request_path_confusion` while keeping benign static/root requests quiet)
 - [x] Openfire - CVE-2008-6508 setup traversal auth bypass shape (`request_openfire_cve_2008_6508_setup_traversal`; covered by the same real Java17 acceptance as CVE-2023-32315 because `openfire/CVE-2023-32315/README.md` identifies CVE-2008-6508 as the original setup traversal predecessor and `acceptance/vulhub/openfire/java17.sh` proves the current setup traversal family with `%u002e%u002e` and lenient `%2>` variants blocks `java17_request_path_confusion` before administrator persistence)
@@ -2603,9 +2617,9 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 - [x] Apache HugeGraph - CVE-2024-27348 Gremlin Groovy execution (`request_hugegraph_cve_2024_27348_gremlin_rce`; real Java11 acceptance: `acceptance/vulhub/hugegraph/java11.sh` blocks `java11_command_execution_exploit_primitive`)
 - [x] Apache HugeGraph - CVE-2024-43441 default JWT secret (`request_hugegraph_cve_2024_43441_default_jwt_secret`; real Java11 acceptance: `acceptance/vulhub/hugegraph/43441-java11.sh` blocks `java11_request_default_jwt_secret`)
-- [x] Liferay Portal - CVE-2020-7961 JSONWS typed parameter (`request_liferay_jsonws_typed_parameter`; real Java8 acceptance: `acceptance/vulhub/liferay-portal/7961-java8.sh` blocks `java8_classloader_remote_codebase` at `URLClassLoader` class-definition (`url_class_definition`) after skipping OSGi bundle classloaders cleanly with zero startup detections)
+- [x] Liferay Portal - CVE-2020-7961 JSONWS typed parameter (`request_liferay_jsonws_typed_parameter`; real Java8 acceptance: `acceptance/vulhub/liferay-portal/7961-java8.sh` blocks `java8_request_typed_parameter_deserialization`, ahead of `URLClassLoader` class-definition, after skipping OSGi bundle classloaders cleanly with zero startup detections)
 - [x] Nacos - CVE-2021-29441 `Nacos-Server` identity bypass (`request_nacos_cve_2021_29441_list_users`, `request_nacos_cve_2021_29441_create_user`; real Java8 acceptance: `acceptance/vulhub/nacos/29441-java8.sh` blocks `java8_request_internal_identity`)
-- [x] Nacos - CVE-2021-29442 Derby ops SQL execution (`sql_nacos_cve_2021_29442_derby_ops_code_execution`; real Java8 acceptance: `acceptance/vulhub/nacos/java8.sh` blocks `java8_command_execution_exploit_primitive`)
+- [x] Nacos - CVE-2021-29442 Derby ops SQL execution (`sql_nacos_cve_2021_29442_derby_ops_code_execution`; real Java8 acceptance: `acceptance/vulhub/nacos/java8.sh` blocks `java8_sql_derby_code_execution`)
 - [x] Nexus Repository - CVE-2019-7238 ExtDirect JEXL filter (`request_nexus_cve_2019_7238_extdirect_jexl_filter`; real Java8 acceptance: `acceptance/vulhub/nexus/7238-java8.sh` blocks `java8_jexl_runtime_execution`)
 - [x] Nexus Repository - CVE-2018-16621 ExtDirect role EL predecessor (`request_nexus_cve_2018_16621_extdirect_role_el`; covered by the same real Java8 acceptance as CVE-2020-10204 because `acceptance/vulhub/nexus/10204-java8.sh` proves the shared ExtDirect `coreui_User.update` `roles` EL payload reaches marker-creating command execution and blocks `java8_el_runtime_execution` before marker creation)
 - [x] Nexus Repository - CVE-2020-10199 Go group EL (`request_nexus_cve_2020_10199_go_group_el`; real Java8 acceptance: `acceptance/vulhub/nexus/10199-java8.sh` blocks `java8_el_runtime_execution`)
@@ -2615,7 +2629,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 ### Jenkins / Mojarra / Neo4j / XXL-JOB
 
 - [x] Jenkins - CVE-2017-1000353 CLI SignedObject deserialization (`deserialization_jenkins_cve_2017_1000353_cli_signed_object`; real Java8 acceptance: `acceptance/vulhub/jenkins/1000353-java8.sh` blocks `java8_deserialization_gadget_class`)
-- [x] Jenkins - CVE-2018-1000861 Groovy checkScript validation (`request_jenkins_cve_2018_1000861_checkscript`; real Java8 acceptance: `acceptance/vulhub/jenkins/1000861-java8.sh` blocks `java8_command_execution_exploit_primitive`)
+- [x] Jenkins - CVE-2018-1000861 Groovy checkScript validation (`request_jenkins_cve_2018_1000861_checkscript`; real Java8 acceptance: `acceptance/vulhub/jenkins/1000861-java8.sh` blocks `java8_request_dynamic_script_config`)
 - [x] Jenkins - CVE-2024-23897 CLI argument file expansion (`readFile_jenkins_cve_2024_23897_proc_environ`, `readFile_jenkins_cve_2024_23897_connect_node_passwd`; real Java17 acceptance: `acceptance/vulhub/jenkins/23897-java17.sh` blocks `java17_file_sensitive_read`)
 - [x] Mojarra JSF - ViewState deserialization (`request_mojarra_jsf_viewstate_deserialization`; real Java7 legacy boundary: `acceptance/vulhub/mojarra/viewstate-java7-legacy.sh`)
 - [x] Neo4j Shell - CVE-2021-34371 RMI `setSessionVariable` deserialization (`deserialization_neo4j_cve_2021_34371_shell_rmi`; real Java8 acceptance: `acceptance/vulhub/neo4j/34371-java8.sh` blocks `java8_deserialization_gadget_class`)
@@ -2635,12 +2649,12 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] MeterSphere - CVE-2021-45788 case-list sort SQL injection (`request_metersphere_cve_2021_45788_case_sort_sqli`; real Java8 acceptance: `acceptance/vulhub/metersphere/45788-java8.sh` blocks `java8_sql_identifier_injection` at `Connection.prepareStatement` (`mapper_substitution_at_jdbc`) across PageHelper `CountSqlParser` while keeping normal `asc` sorting quiet)
 - [x] MeterSphere - plugin add Java archive upload (`fileUpload_metersphere_plugin_add_jar_upload`; real Java8 acceptance: `acceptance/vulhub/metersphere/plugin-java8.sh` blocks `fileUpload_java_archive` at `MultipartUpload.filename` under explicit deployment policy `ohmyrasp.archiveUpload.POST/plugin/add=deny` (`archive_upload_denied`) before disk write)
 - [x] OFBiz - CVE-2020-9496 XML-RPC serialized payload (`deserialization_ofbiz_cve_2020_9496_xmlrpc_serialized`; real Java8 acceptance: `acceptance/vulhub/ofbiz/9496-java8.sh` blocks `java8_deserialization_gadget_class`)
-- [x] OFBiz - CVE-2023-49070 XML-RPC serialized payload (`deserialization_ofbiz_cve_2023_49070_xmlrpc_serialized`; real Java8 acceptance: `acceptance/vulhub/ofbiz/49070-java8.sh` blocks `java8_deserialization_gadget_class`)
-- [x] OFBiz - CVE-2023-51467 ProgramExport Groovy expression (`request_ofbiz_cve_2023_51467_programexport`; real Java8 acceptance: `acceptance/vulhub/ofbiz/51467-java8.sh` blocks `java8_command_execution_exploit_primitive`)
-- [x] OFBiz - CVE-2024-32113 controller-view state desync predecessor (`request_ofbiz_cve_2024_32113_viewdatafile_remote_import`; covered by the same real Java8 acceptance as CVE-2024-45195 because `acceptance/vulhub/ofbiz/45195-java8.sh` proves the shared unauthenticated controller/view state desync reaches `viewdatafile` remote JSP import and blocks `java8_file_script_write` before webroot replacement)
-- [x] OFBiz - CVE-2024-36104 controller-view state desync predecessor (`request_ofbiz_cve_2024_36104_viewdatafile_remote_import`; covered by the same real Java8 acceptance as CVE-2024-45195 because `acceptance/vulhub/ofbiz/45195-java8.sh` proves the shared unauthenticated controller/view state desync reaches `viewdatafile` remote JSP import and blocks `java8_file_script_write` before webroot replacement)
+- [x] OFBiz - CVE-2023-49070 XML-RPC serialized payload (`deserialization_ofbiz_cve_2023_49070_xmlrpc_serialized`; real Java8 acceptance: `acceptance/vulhub/ofbiz/49070-java8.sh` blocks `java8_request_empty_credential_bypass`)
+- [x] OFBiz - CVE-2023-51467 ProgramExport Groovy expression (`request_ofbiz_cve_2023_51467_programexport`; real Java8 acceptance: `acceptance/vulhub/ofbiz/51467-java8.sh` blocks `java8_request_empty_credential_bypass`)
+- [x] OFBiz - CVE-2024-32113 controller-view state desync predecessor (`request_ofbiz_cve_2024_32113_viewdatafile_remote_import`; covered by the same real Java8 acceptance as CVE-2024-45195 because `acceptance/vulhub/ofbiz/45195-java8.sh` proves the shared unauthenticated controller/view state desync reaches `viewdatafile` remote JSP import and blocks `java8_request_remote_import_script_write` before webroot replacement)
+- [x] OFBiz - CVE-2024-36104 controller-view state desync predecessor (`request_ofbiz_cve_2024_36104_viewdatafile_remote_import`; covered by the same real Java8 acceptance as CVE-2024-45195 because `acceptance/vulhub/ofbiz/45195-java8.sh` proves the shared unauthenticated controller/view state desync reaches `viewdatafile` remote JSP import and blocks `java8_request_remote_import_script_write` before webroot replacement)
 - [x] OFBiz - CVE-2024-38856 ProgramExport multipart Groovy expression (`request_ofbiz_cve_2024_38856_programexport`; real Java8 acceptance: `acceptance/vulhub/ofbiz/38856-java8.sh` blocks `java8_command_execution_exploit_primitive`)
-- [x] OFBiz - CVE-2024-45195 viewdatafile remote import JSP write (`request_ofbiz_cve_2024_45195_viewdatafile_remote_import`; real Java8 acceptance: `acceptance/vulhub/ofbiz/45195-java8.sh` blocks `java8_file_script_write`)
+- [x] OFBiz - CVE-2024-45195 viewdatafile remote import JSP write (`request_ofbiz_cve_2024_45195_viewdatafile_remote_import`; real Java8 acceptance: `acceptance/vulhub/ofbiz/45195-java8.sh` blocks `java8_request_remote_import_script_write`)
 - [x] OFBiz - CVE-2024-45507 remote decorator template source (`request_ofbiz_cve_2024_45507_remote_decorator_source`; real Java8 acceptance: `acceptance/vulhub/ofbiz/45507-java8.sh` blocks `java8_request_template_source`)
 - [x] OpenTSDB - CVE-2020-35476 generated yrange script (`writeFile_opentsdb_cve_2020_35476_generated_yrange_script`, `request_opentsdb_cve_2020_35476_yrange_plot_command`; real Java8 acceptance: `acceptance/vulhub/opentsdb/java8.sh` blocks `java8_file_generated_plot_script_command`)
 - [x] OpenTSDB - CVE-2023-25826 generated key script (`writeFile_opentsdb_cve_2023_25826_generated_key_script`, `request_opentsdb_cve_2023_25826_key_plot_command`; real Java8 acceptance: `acceptance/vulhub/opentsdb/java8.sh` blocks `java8_file_generated_plot_script_command`)
@@ -2649,15 +2663,15 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 
 ### Spring / SkyWalking / Unomi
 
-- [x] Spring Security OAuth - CVE-2016-4977 response_type SpEL (`request_spring_cve_2016_4977_oauth_response_type_spel`; real Java8 acceptance: `acceptance/vulhub/spring/security-oauth-java8.sh` blocks `java8_command_execution_exploit_primitive`)
+- [x] Spring Security OAuth - CVE-2016-4977 response_type SpEL (`request_spring_cve_2016_4977_oauth_response_type_spel`; real Java8 acceptance: `acceptance/vulhub/spring/security-oauth-java8.sh` blocks `java8_request_expression_parameter`)
 - [x] Spring WebFlow - CVE-2017-4971 binding SpEL (`request_spring_cve_2017_4971_webflow_binding_spel`; real Java7 legacy boundary: `acceptance/vulhub/spring/webflow-java7-legacy.sh`)
-- [x] Spring Data REST - CVE-2017-8046 JSON Patch SpEL (`request_spring_cve_2017_8046_json_patch_spel`; real Java8 acceptance: `acceptance/vulhub/spring/data-rest-java8.sh` blocks `java8_command_execution_exploit_primitive`)
-- [x] Spring Messaging - CVE-2018-1270 STOMP selector SpEL (`request_spring_cve_2018_1270_stomp_selector`; real Java8 acceptance: `acceptance/vulhub/spring/messaging-java8.sh` blocks `java8_command_execution_exploit_primitive`)
+- [x] Spring Data REST - CVE-2017-8046 JSON Patch SpEL (`request_spring_cve_2017_8046_json_patch_spel`; real Java8 acceptance: `acceptance/vulhub/spring/data-rest-java8.sh` blocks `java8_request_json_patch_expression`)
+- [x] Spring Messaging - CVE-2018-1270 STOMP selector SpEL (`request_spring_cve_2018_1270_stomp_selector`; real Java8 acceptance: `acceptance/vulhub/spring/messaging-java8.sh` blocks `java8_request_message_selector_expression`)
 - [x] Spring Framework - CVE-2018-1271 path normalization reference (`request_spring_cve_2018_1271_path_normalization_reference`; covered by the same real Java8 acceptance as Nexus CVE-2024-4956 because `acceptance/vulhub/nexus/4956-java8.sh` proves the repeated-encoded-slash canonicalization bypass discloses `/etc/passwd` and blocks `java8_request_path_confusion` before `java8_file_sensitive_read` or passwd content is returned)
-- [x] Spring Data Commons - CVE-2018-1273 binder SpEL (`request_spring_cve_2018_1273_data_commons_binding_spel`; real Java8 acceptance: `acceptance/vulhub/spring/data-commons-java8.sh` blocks `java8_command_execution_exploit_primitive`)
+- [x] Spring Data Commons - CVE-2018-1273 binder SpEL (`request_spring_cve_2018_1273_data_commons_binding_spel`; real Java8 acceptance: `acceptance/vulhub/spring/data-commons-java8.sh` blocks `java8_request_expression_parameter_name`)
 - [x] Spring Cloud Gateway - CVE-2022-22947 route SpEL (`request_spring_cve_2022_22947_gateway_route_spel`; real Java8 acceptance: `acceptance/vulhub/spring/gateway-java8.sh` blocks `java8_command_execution_exploit_primitive`)
 - [x] Spring Cloud Function - CVE-2022-22963 routing-expression SpEL (`request_spring_cve_2022_22963_functionrouter_spel`; real Java8 acceptance: `acceptance/vulhub/spring/function-java8.sh` blocks `java8_command_execution_exploit_primitive`)
-- [x] Spring Framework - CVE-2022-22965 Tomcat access-log JSP write (`request_spring_cve_2022_22965_tomcatwar_accesslog_jsp`; real Java11 acceptance: `acceptance/vulhub/spring/java11.sh` blocks `java11_file_script_write`)
+- [x] Spring Framework - CVE-2022-22965 Tomcat access-log JSP write (`request_spring_cve_2022_22965_tomcatwar_accesslog_jsp`; real Java11 acceptance: `acceptance/vulhub/spring/java11.sh` blocks `java11_request_java_bean_pollution`)
 - [x] Spring Security - CVE-2022-22978 RegexRequestMatcher LF/CR bypass (`request_spring_cve_2022_22978_regex_requestmatcher_lf`, `request_spring_cve_2022_22978_regex_requestmatcher_cr`; real Java8 acceptance: `acceptance/vulhub/spring/security-22978-java8.sh` blocks `java8_request_path_confusion`)
 - [x] Spring Framework - CVE-2025-41242 ghost-bits path traversal (`request_spring_cve_2025_41242_ghostbits_path_traversal`; real Java17 acceptance: `acceptance/vulhub/spring/boot-jetty-java17.sh` blocks `java17_request_path_confusion`)
 - [x] SkyWalking 8.3.0 - GraphQL metricName SQL identifier injection (`request_skywalking_8_3_0_graphql_metricname_sqli`; real Java8 acceptance: `acceptance/vulhub/skywalking/java8.sh` blocks `java8_sql_identifier_injection` at SkyWalking `H2LogQueryDAO.queryLogs`)
@@ -2672,7 +2686,7 @@ The matrix indexes upstream README paths. Checked entries have a ledger or alias
 - [x] Jackson - CVE-2017-17485 Spring XML polymorphic JSON bypass (`deserialization_jackson_cve_2017_17485_spring_xml`; real Java7 legacy boundary: `acceptance/vulhub/jackson/java7-legacy.sh`)
 - [x] SnakeYAML - H2 `JdbcConnection` type (`deserialization_snakeyaml_h2_type`; real Java11 acceptance: `acceptance/vulhub/hertzbeat/java11.sh` blocks `java11_jdbc_h2_code_execution`)
 - [x] XStream - CVE-2021-21351 `JdbcRowSetImpl` JNDI XML gadget (`request_xstream_cve_2021_21351_jdbcrowset_jndi_xml_gadget`; real Java8 acceptance: `acceptance/vulhub/xstream/21351-java8.sh` blocks `java8_request_typed_payload_deserialization` at request body ingestion before reaching `java8_jndi_remote_lookup`)
-- [x] XStream - CVE-2021-29505 `RegistryImpl_Stub` RMI XML gadget (`request_xstream_cve_2021_29505_registryimpl_rmi_xml_gadget`; real Java8 acceptance: `acceptance/vulhub/xstream/29505-java8.sh` blocks `java8_deserialization_gadget_class`)
+- [x] XStream - CVE-2021-29505 `RegistryImpl_Stub` RMI XML gadget (`request_xstream_cve_2021_29505_registryimpl_rmi_xml_gadget`; real Java8 acceptance: `acceptance/vulhub/xstream/29505-java8.sh` blocks `java8_request_xml_polymorphic_gadget`)
 
 ## Candidates
 

@@ -23,10 +23,12 @@ same patch as any new Java-compatible Vulhub replay.
   `java8_command_execution_shell_meta` for POSIX shell control syntax from a request or a
   supported runtime configuration launcher. It logs by default and only blocks when
   `ohmyrasp.java8.block` or `OHMYRASP_JAVA8_BLOCK` is enabled.
-  It also treats process execution reached from Solr
-  `org.apache.solr.core.RunExecutableListener` as exploit-grade behavior,
-  because the command value has already crossed the vulnerable Solr config API
-  and post-commit listener boundary.
+  Where a script below names a `java8_request_*` or `java8_sql_*` rule, that
+  rule stops the attack before the process starts, and the script accepts the
+  command rule as the second line. It also treats process execution reached
+  from Solr `org.apache.solr.core.RunExecutableListener` as exploit-grade
+  behavior, because the command value has already crossed the vulnerable Solr
+  config API and post-commit listener boundary.
   Process execution reached from dynamic expression-language stacks such as
   MVEL, Elasticsearch-shaded MVEL, OGNL, Groovy, Apache Commons JEXL, Spring
   SpEL, and Spring WebFlow also
@@ -95,10 +97,11 @@ same patch as any new Java-compatible Vulhub replay.
   indexing quiet and blocks the Groovy-triggered `Runtime.exec(String)` sink.
   `acceptance/vulhub/spring/security-oauth-java8.sh` provides real
   Vulhub application evidence for Spring Security OAuth whitelabel SpEL:
-  2.0.8 baseline authenticates as `admin:admin`, sends a Vulhub-style
-  no-whitespace `response_type` expression, and creates
+  2.0.8 baseline authenticates with a password set for the test, sends a
+  Vulhub-style no-whitespace `response_type` expression, and creates
   `/tmp/ohmyrasp-spring4977-success`, while protected mode keeps startup quiet
-  and blocks the error-page `Runtime.exec(String)` sink.
+  and blocks the request with `java8_request_expression_parameter`, ahead of
+  the error-page `Runtime.exec(String)` sink.
   `acceptance/vulhub/spring/gateway-java8.sh` provides real Vulhub
   application evidence for Spring SpEL route configuration: Spring Cloud
   Gateway 3.1.0 CVE-2022-22947 baseline registers an actuator route, refreshes
@@ -115,31 +118,37 @@ same patch as any new Java-compatible Vulhub replay.
   application evidence for Spring Data REST JSON Patch expressions: 2.6.6
   baseline sends a `PATCH /customers/1` JSON Patch path expression and creates
   `/tmp/ohmyrasp-spring8046-success`, while protected mode keeps startup quiet
-  and blocks the SpEL-triggered `Runtime.exec(String)` sink.
+  and blocks the request with `java8_request_json_patch_expression`, ahead of
+  the SpEL-triggered `Runtime.exec(String)` sink.
   `acceptance/vulhub/spring/data-commons-java8.sh` provides real
   Vulhub application evidence for Spring Data Commons binder property paths:
   2.0.5 baseline posts a `username[...]` parameter-name SpEL payload and
   creates `/tmp/ohmyrasp-spring1273-success`, while protected mode keeps
-  startup quiet and blocks the binder-triggered `Runtime.exec(String)` sink.
+  startup quiet and blocks the request with
+  `java8_request_expression_parameter_name`, ahead of the binder-triggered
+  `Runtime.exec(String)` sink.
   `acceptance/vulhub/spring/messaging-java8.sh` provides real Vulhub
   application evidence for Spring Messaging STOMP selector expressions: 5.0.4
   baseline opens the SockJS downgrade stream, subscribes with a SpEL
   `selector` header, sends to `/app/hello`, and creates
   `/tmp/ohmyrasp-spring1270-success`, while protected mode keeps startup quiet
-  and blocks the selector-triggered `Runtime.exec(String)` sink.
+  and blocks the request with `java8_request_message_selector_expression`,
+  ahead of the selector-triggered `Runtime.exec(String)` sink.
   `acceptance/vulhub/jenkins/1000861-java8.sh` provides real Vulhub
   application evidence for Groovy validation stacks: Jenkins 2.138
   CVE-2018-1000861 baseline invokes the unauthenticated
   `SecureGroovyScript/checkScript` syntax-validation path and creates
   `/tmp/ohmyrasp-jenkins-1000861-success`, while protected mode keeps startup
-  quiet and blocks the Groovy-triggered `Runtime.exec(String)` sink.
+  quiet and blocks the request with `java8_request_dynamic_script_config`,
+  ahead of the Groovy-triggered `Runtime.exec(String)` sink.
   `acceptance/vulhub/ofbiz/51467-java8.sh` provides real Vulhub
   application evidence for OFBiz ProgramExport Groovy execution: 18.12.10
   baseline reaches the unauthenticated
   `/webtools/control/ProgramExport/?USERNAME=&PASSWORD=&requirePasswordChange=Y`
   path and returns `uid=0(root)` from `'id'.execute().text`, while protected
-  mode keeps startup/readiness quiet and blocks the Groovy-triggered
-  `Runtime.exec(String)` sink with `java8_command_execution_exploit_primitive`.
+  mode keeps startup/readiness quiet and blocks the request with
+  `java8_request_empty_credential_bypass`, ahead of the Groovy-triggered
+  `Runtime.exec(String)` sink.
   `acceptance/vulhub/ofbiz/38856-java8.sh` provides follow-up evidence
   for OFBiz 18.12.14 CVE-2024-38856: the baseline multipart
   `/webtools/control/main/ProgramExport` request uses the README
@@ -150,7 +159,8 @@ same patch as any new Java-compatible Vulhub replay.
   `acceptance/vulhub/nacos/java8.sh` provides real Vulhub application
   evidence for database Java routine stacks: Nacos 1.4.0 CVE-2021-29442
   baseline uses Derby SQLJ to load an `Exec.exec` function and returns
-  `uid=0(root)`, while protected mode blocks the Derby-triggered
+  `uid=0(root)`, while protected mode blocks the SQL with
+  `java8_sql_derby_code_execution`, ahead of the Derby-triggered
   `Runtime.exec("id")` sink.
   `acceptance/vulhub/struts2/s2045-java8.sh` provides real Vulhub
   application evidence for OGNL expression stacks: Struts2 2.3.30 S2-045
@@ -166,27 +176,30 @@ same patch as any new Java-compatible Vulhub replay.
   `acceptance/vulhub/struts2/s2048-java8.sh` verifies Struts2
   2.3.32 showcase S2-048/CVE-2017-9791: baseline posts the Gangster Name OGNL
   payload to `/integration/saveGangster.action` and returns `uid=0(root)`,
-  while protected mode blocks the OGNL `Runtime.exec(String)` sink with
-  `java8_command_execution_exploit_primitive`.
+  while protected mode blocks the request with
+  `java8_request_expression_parameter`, ahead of the OGNL
+  `Runtime.exec(String)` sink.
   `acceptance/vulhub/struts2/s2001-java8.sh` verifies local Vulhub
   Struts2 S2-001 on OpenJDK 8u121: baseline posts a validation-error
   `/login.action` form whose `username` value is evaluated during Struts field
   repopulation and creates `/tmp/ohmyrasp-s2001-success`, while protected mode
-  blocks the later `ProcessBuilder.start` sink with
-  `java8_command_execution_exploit_primitive`.
+  blocks the request with `java8_request_expression_parameter`, ahead of the
+  later `ProcessBuilder.start` sink.
   `acceptance/vulhub/struts2/s2005-java8.sh` verifies local Vulhub
   Struts2 S2-005 on OpenJDK 8u121: baseline sends the Vulhub
   `\u0023`-escaped parameter-name OGNL chain to
   `/example/HelloWorld.action` and creates `/tmp/ohmyrasp-s2005-success`,
   while protected mode starts quietly after the XWork local XML include
-  refinement and blocks the later `Runtime.exec(String[])` sink with
-  `java8_command_execution_exploit_primitive`.
+  refinement and blocks the request with
+  `java8_request_expression_parameter_name`, ahead of the later
+  `Runtime.exec(String[])` sink.
   `acceptance/vulhub/struts2/s2016-java8.sh` verifies local Vulhub
   Struts2 S2-016 on OpenJDK 8u121: baseline sends the redirect-prefix
   parameter-name OGNL chain to `/index.action`, uses the Vulhub
   `denyMethodExecution=false` and `allowStaticMethodAccess` bypass, and
-  creates `/tmp/ohmyrasp-s2016-success`, while protected mode blocks the later
-  `Runtime.exec(String)` sink with `java8_command_execution_exploit_primitive`.
+  creates `/tmp/ohmyrasp-s2016-success`, while protected mode blocks the
+  request with `java8_request_expression_parameter_name`, ahead of the later
+  `Runtime.exec(String)` sink.
   `acceptance/vulhub/struts2/s2032-java8.sh` verifies Vulhub Struts2
   S2-032/CVE-2016-3081 on OpenJDK 8u252: baseline sends the README-shaped
   dynamic-method-invocation `method:` parameter-name OGNL chain to
@@ -198,30 +211,32 @@ same patch as any new Java-compatible Vulhub replay.
   `${...}.action` payload through the wildcard `/{1}.jsp` result, uses the
   Vulhub `denyMethodExecution=false` and `allowStaticMethodAccess` bypass, and
   creates `/usr/local/tomcat/ohmyrasp-s2015-success`, while protected mode
-  blocks the later `Runtime.exec(String)` sink with
-  `java8_command_execution_exploit_primitive`.
+  blocks the request with `java8_request_expression_path`, ahead of the later
+  `Runtime.exec(String)` sink.
   `acceptance/vulhub/struts2/s2007-java8.sh` verifies local Vulhub
   Struts2 S2-007 on OpenJDK 8u121: baseline posts an integer-conversion-error
   `/user.action` form whose `age` value is evaluated during validation error
   rendering and creates `/tmp/ohmyrasp-s2007-success`, while protected mode
-  blocks the later `Runtime.exec(String)` sink with
-  `java8_command_execution_exploit_primitive`.
+  blocks the request with `java8_request_expression_parameter`, ahead of the
+  later `Runtime.exec(String)` sink.
   `acceptance/vulhub/struts2/s2008-java8.sh` verifies local Vulhub
   Struts2 S2-008 on OpenJDK 8u121: baseline sends the devMode
   `/devmode.action?debug=command&expression=...` OGNL command flow and creates
-  `/tmp/ohmyrasp-s2008-success`, while protected mode blocks the later
-  `Runtime.exec(String)` sink with `java8_command_execution_exploit_primitive`.
+  `/tmp/ohmyrasp-s2008-success`, while protected mode blocks the request with
+  `java8_request_expression_parameter`, ahead of the later
+  `Runtime.exec(String)` sink.
   `acceptance/vulhub/struts2/s2009-java8.sh` verifies local Vulhub
   Struts2 S2-009 on OpenJDK 8u121: baseline delegates OGNL evaluation through
   the `name` and `z[(name)('meh')]` query parameters and creates
-  `/tmp/ohmyrasp-s2009-success`, while protected mode blocks the later
-  `Runtime.exec(String)` sink with `java8_command_execution_exploit_primitive`.
+  `/tmp/ohmyrasp-s2009-success`, while protected mode blocks the request with
+  `java8_request_expression_parameter`, ahead of the later
+  `Runtime.exec(String)` sink.
   `acceptance/vulhub/struts2/s2012-java8.sh` verifies local Vulhub
   Struts2 S2-012 on OpenJDK 8u121: baseline posts a non-empty
   `/user.action` `name` form value that is evaluated by the redirect result
   `/index.jsp?name=${name}` and creates `/tmp/ohmyrasp-s2012-success`, while
-  protected mode blocks the later `ProcessBuilder.start` sink with
-  `java8_command_execution_exploit_primitive`.
+  protected mode blocks the request with `java8_request_expression_parameter`,
+  ahead of the later `ProcessBuilder.start` sink.
   `acceptance/vulhub/struts2/s2013-java8.sh` verifies local Vulhub
   Struts2 S2-013/S2-014 on OpenJDK 8u121: baseline sends a dollar-OGNL
   `GET /link.action?a=${...}` includeParams value, the rendered `<s:a>` link
@@ -232,23 +247,26 @@ same patch as any new Java-compatible Vulhub replay.
   `acceptance/vulhub/struts2/s2052-java8.sh` verifies Struts2
   2.5.12 REST/XStream S2-052: baseline posts the Vulhub XML polymorphic
   gadget to `/orders/3/edit` and creates `/tmp/ohmyrasp-s2052-success`, while
-  protected mode blocks the XStream-triggered `ProcessBuilder.start` sink with
-  `java8_command_execution_exploit_primitive`.
+  protected mode blocks the request with
+  `java8_request_xml_polymorphic_gadget`, ahead of the XStream-triggered
+  `ProcessBuilder.start` sink.
   `acceptance/vulhub/struts2/s2053-java8.sh` verifies Struts2 S2-053:
   baseline posts the Vulhub `redirectUri` OGNL value with its required
   trailing newline to `/hello.action` and returns `uid=0(root)`, while
-  protected mode blocks the OGNL `ProcessBuilder.start` sink with
-  `java8_command_execution_exploit_primitive`.
+  protected mode blocks the request with `java8_request_expression_parameter`,
+  ahead of the OGNL `ProcessBuilder.start` sink.
   `acceptance/vulhub/struts2/s2057-java8.sh` verifies Struts2
   2.3.34 showcase S2-057/CVE-2018-11776 namespace OGNL: baseline requests the
   Vulhub action-chain redirect URL and returns `uid=0(root)` in the redirect
   response, while protected mode keeps Tomcat/Struts startup quiet and blocks
-  the OGNL `Runtime.exec` sink with `java8_command_execution_exploit_primitive`.
+  the request with `java8_request_expression_path`, ahead of the OGNL
+  `Runtime.exec` sink.
   `acceptance/vulhub/struts2/s2059-java8.sh` provides real Vulhub
   evidence for Struts2 2.5.16 S2-059 forced OGNL double evaluation: baseline
   sends the two-step Vulhub `id` parameter payload and creates
-  `/tmp/ohmyrasp-s2059-success`, while protected mode blocks the second-step
-  OGNL `Runtime.exec` sink with `java8_command_execution_exploit_primitive`.
+  `/tmp/ohmyrasp-s2059-success`, while protected mode blocks the request with
+  `java8_request_expression_parameter`, ahead of the second-step OGNL
+  `Runtime.exec` sink.
 - The Java 8 era track also hooks `InitialContext.lookup` and `lookupLink`.
   Remote LDAP/RMI/IIOP/CORBA naming URLs log `java8_jndi_remote_lookup`; local
   `java:comp/env` lookups are ignored. This targets JNDI exploitation behavior
@@ -265,8 +283,9 @@ same patch as any new Java-compatible Vulhub replay.
   `acceptance/vulhub/h2database/42392-java8.sh` provides real Vulhub
   application evidence: H2 Console CVE-2021-42392 baseline submits
   `driver=javax.naming.InitialContext` with an LDAP URL and reaches an
-  outbound LDAP listener, while protected mode blocks `InitialContext.lookup`
-  before any outbound LDAP connection is made.
+  outbound LDAP listener, while protected mode blocks the request with
+  `java8_request_jndi_lookup`, ahead of `InitialContext.lookup`, before any
+  outbound LDAP connection is made.
   `acceptance/vulhub/xstream/21351-java8.sh` provides real Vulhub
   application evidence: XStream 1.4.15 CVE-2021-21351 baseline unmarshals the
   `JdbcRowSetImpl` XML gadget and reaches an outbound LDAP listener, while
@@ -324,8 +343,9 @@ same patch as any new Java-compatible Vulhub replay.
   `RegistryImpl_Stub` XML body, reaches a ysoserial JRMPListener, receives a
   CommonsCollections6 second-stage object, and creates
   `/tmp/ohmyrasp-xstream29505-success`, while protected mode blocks
+  the request with `java8_request_xml_polymorphic_gadget`, ahead of
   `org.apache.commons.collections.functors.ChainedTransformer` class
-  resolution before the marker file is created.
+  resolution, before the marker file is created.
 - The Java 8 era track hooks `FileInputStream`, `FileOutputStream`,
   `RandomAccessFile`, `File.renameTo`, and `java.nio.file.Files` content
   read/write, byte-channel open, path-to-path copy, and path-to-path move APIs.
@@ -370,8 +390,9 @@ same patch as any new Java-compatible Vulhub replay.
   replace `applications/accounting/webapp/accounting/index.jsp` and returns
   `uid=0(root)` from `/accounting/index.jsp?cmd=id`, while protected mode
   keeps startup/readiness and remote payload fetch quiet and blocks the
-  lower-level `FileOutputStream.open` sink with `java8_file_script_write`
-  before the original `index.jsp` is replaced.
+  request with `java8_request_remote_import_script_write`, ahead of the
+  lower-level `FileOutputStream.open` sink, before the original `index.jsp` is
+  replaced.
   `acceptance/vulhub/apache-cxf/java8.sh` provides real Vulhub application
   evidence for XML attachment file reads: Apache CXF 3.2.14 CVE-2024-28752
   baseline resolves an Aegis/XOP `href="file:///etc/hosts"` reference and
@@ -391,8 +412,9 @@ same patch as any new Java-compatible Vulhub replay.
   `acceptance/vulhub/tomcat/12615-java8.sh` provides real Vulhub
   application evidence for server-side script writes: Tomcat 8.5.19
   CVE-2017-12615 baseline accepts `PUT /ohmyrasp12615.jsp/` and executes the
-  uploaded JSP, while protected mode blocks the webroot JSP write before the
-  file can be executed.
+  uploaded JSP, while protected mode blocks the request with
+  `java8_request_server_side_script_put`, ahead of the webroot JSP write,
+  before the file can be executed.
   `acceptance/vulhub/flink/17519-java8.sh` provides real Vulhub
   application evidence for Netty REST local file reads: Flink 1.11.2
   CVE-2020-17519 baseline returns `/etc/passwd` through a double-encoded
@@ -425,8 +447,9 @@ same patch as any new Java-compatible Vulhub replay.
   `acceptance/vulhub/h2database/23221-java8.sh` provides real Vulhub
   application evidence: H2 Console CVE-2022-23221 on OpenJDK 8 returns
   `uid=0(root)` from a baseline `INIT=CREATE TRIGGER ... //javascript` login
-  URL, while protected mode keeps startup quiet and blocks the H2 JDBC URL
-  sink before command output is produced.
+  URL, while protected mode keeps startup quiet and blocks the request with
+  `java8_request_dynamic_script_config`, ahead of the H2 JDBC URL sink, before
+  command output is produced.
   `acceptance/vulhub/linkis/44645-java8.sh` provides real Vulhub
   application evidence for the MySQL branch: baseline Linkis 1.3.0 on OpenJDK
   8 authenticates with `hadoop` / `hadoop` and connects to an attacker-controlled
@@ -473,18 +496,21 @@ same patch as any new Java-compatible Vulhub replay.
   application evidence for compiled scripts: H2 1.4.197 CVE-2018-10054
   baseline compiles a console-submitted trigger JavaScript and returns
   `uid=0(root)`, while protected mode keeps startup and safe login quiet and
-  blocks Nashorn script compilation before command output is produced.
+  blocks the SQL with `java8_sql_h2_code_execution`, ahead of Nashorn script
+  compilation, before command output is produced.
   `acceptance/vulhub/aj-report/java8.sh` provides real Vulhub
   application evidence for request-supplied validation scripts: AJ-Report
   1.4.0 CNVD-2024-15077 baseline evaluates a `validationRules` JavaScript body
   and returns `uid=0(root)`, while protected mode keeps startup quiet and
-  blocks `ScriptEngine.eval` before command output is returned.
+  blocks the request with `java8_request_dynamic_script_config`, ahead of
+  `ScriptEngine.eval`, before command output is returned.
   `acceptance/vulhub/apache-druid/java8.sh` provides real Vulhub application
   evidence for Rhino-backed JavaScript parser functions: Druid 0.20.0
   CVE-2021-25646 baseline evaluates the sampler JavaScript and returns
   `uid=0(root)`, while protected mode keeps startup quiet across Druid's child
-  Java processes and blocks Rhino `Context.compileFunction` before command
-  output is returned.
+  Java processes and blocks the request with
+  `java8_request_dynamic_script_config`, ahead of Rhino
+  `Context.compileFunction`, before command output is returned.
 - The Java 8 era track hooks Java source compilation through
   `JavacTool.getTask` and Janino-style `cook`/`compile(String...)` sources.
   Source containing `Runtime.exec`, `ProcessBuilder.start`, or nested
@@ -732,21 +758,22 @@ same patch as any new Java-compatible Vulhub replay.
   existing protected behavior matrix.
 - `acceptance/vulhub/activemq/java11.sh` is the first real Java 11
   Vulhub application acceptance. It runs `vulhub/activemq:5.17.3` twice:
-  baseline authenticates to Jolokia, verifies the CVE-2022-41678 Log4j2
+  baseline authenticates to Jolokia with a changed password (the agent refuses
+  the shipped `admin:admin`), verifies the CVE-2022-41678 Log4j2
   `setConfigText` configuration rewrite writes and executes `/admin/shell.jsp`,
   then verifies the JFR `copyTo` webroot write path can reach
   `jdk.management.jfr:type=FlightRecorder.copyTo`; protected mode injects
   `agents/java11`, keeps startup quiet, blocks the Log4j2 webroot write before
-  `shell.jsp` appears, and blocks the same JFR `copyTo` operation with
-  `java11_jmx_script_file_write`.
+  `shell.jsp` appears, and blocks the same JFR `copyTo` operation, both with
+  `java11_file_script_write`.
 - `acceptance/vulhub/spring/java11.sh` runs the first real Java 11
   Spring WebMVC Vulhub application acceptance. It starts
   `vulhub/spring-webmvc:5.3.17` baseline/protected pairs for CVE-2022-22965.
   Baseline uses Spring data binding to reconfigure Tomcat AccessLogValve,
   writes `webapps/ROOT/tomcatwar.jsp`, and verifies the JSP executes `id`;
   protected mode injects `agents/java11`, keeps normal Tomcat WAR expansion and
-  Jasper JSP compilation quiet, and blocks the AccessLogValve JSP write with
-  `java11_file_script_write`.
+  Jasper JSP compilation quiet, and blocks the request with
+  `java11_request_java_bean_pollution`, ahead of the AccessLogValve JSP write.
 - `acceptance/vulhub/hertzbeat/java11.sh` runs the first real
   HertzBeat Java 11 Vulhub application acceptance. It starts
   `vulhub/hertzbeat:1.4.4` baseline/protected pairs for CVE-2024-42323.
@@ -870,18 +897,19 @@ same patch as any new Java-compatible Vulhub replay.
   `addNetworkConnector(java.lang.String)` Broker MBean invocation for
   CVE-2024-32114 plus CVE-2026-34197. It also runs
   `vulhub/activemq:6.2.2` baseline/protected pairs, verifies unauthenticated
-  Jolokia returns 401, then authenticates with `admin:admin` for the
-  CVE-2026-34197 MBean invocation. Protected mode injects `agents/java17`,
-  verifies startup stays quiet for ActiveMQ's local JSP tag-library runtime
-  DTDs, and blocks the same JMX remote configuration request with
-  `java17_jmx_remote_config_source` on both ActiveMQ versions.
+  Jolokia returns 401, then authenticates with a changed password (the agent
+  refuses the shipped `admin:admin`) for the CVE-2026-34197 MBean invocation.
+  Protected mode injects `agents/java17`, verifies startup stays quiet for
+  ActiveMQ's local JSP tag-library runtime DTDs, and blocks the same JMX remote
+  configuration request with `java17_jmx_remote_config_source` on both ActiveMQ
+  versions.
 - `acceptance/vulhub/geoserver/java17.sh` runs the first real Java 17
   GeoServer Vulhub application acceptance. It starts `vulhub/geoserver:2.23.2`
   baseline/protected pairs for CVE-2024-36401 WFS `valueReference` expression
   execution. Baseline reaches `Runtime.exec` and returns the expected
   `ProcessImpl` type error; protected mode injects `agents/java17`, keeps
-  Jetty/Servlet/Spring runtime DTD startup quiet, and blocks the same request
-  with `java17_command_execution_exploit_primitive`.
+  Jetty/Servlet/Spring runtime DTD startup quiet, and blocks the request with
+  `java17_request_expression_parameter`, ahead of `Runtime.exec`.
 - The [Vulhub ledger](vulhub-coverage.md) records the historical GeoServer
   CVE-2021-40822 application run and the limits of its factory-level evidence.
 - `acceptance/vulhub/geoserver/25157-java17.sh` runs real Java 17
@@ -932,8 +960,9 @@ same patch as any new Java-compatible Vulhub replay.
   `vulhub/jimureport:1.6.0` plus MySQL baseline/protected pairs for
   CVE-2023-4450. Baseline submits the vulnerable FreeMarker SSTI SQL body and
   verifies `cat /etc/passwd` output is returned; protected mode injects
-  `agents/java17`, keeps startup quiet, and blocks the FreeMarker `Execute`
-  process sink with `java17_command_execution_exploit_primitive`.
+  `agents/java17`, keeps startup quiet, and blocks the request with
+  `java17_request_template_parameter`, ahead of the FreeMarker `Execute`
+  process sink.
 - `acceptance/vulhub/spring/boot-jetty-java17.sh` runs the first real
   Spring Boot Jetty Java 17 Vulhub application acceptance. It starts
   `vulhub/spring-boot-jetty:3.2.4` baseline/protected pairs for
@@ -1064,7 +1093,9 @@ How some of these rules decide:
   `/console/css/%252e%252e%252fconsole.portal` auth-bypass path with a
   `ShellSession` handle and creates
   `/tmp/ohmyrasp-weblogic-14883-success`, while protected mode blocks the
-  encoded console path before the MVEL ShellSession command executes.
+  request before the MVEL ShellSession command executes. The first rule to
+  match is `java8_request_dynamic_script_config` on the handle; earlier runs
+  were blocked by `java8_request_path_confusion` on the encoded path.
 - `request_internal_resource` covers requests where a protected Java web
   application resource directory such as `WEB-INF` or `META-INF` only appears
   after percent, double-percent, Unicode, or lenient decoding. This targets
@@ -1312,11 +1343,11 @@ How some of these rules decide:
   `acceptance/vulhub/struts2/s2046-java8.sh` verifies the sibling
   S2-046 multipart filename OGNL path with the same process-sink enforcement.
   `acceptance/vulhub/struts2/s2057-java8.sh` verifies the S2-057
-  namespace path OGNL flow through the Vulhub action-chain redirect with the
-  same process-sink enforcement.
+  namespace path OGNL flow through the Vulhub action-chain redirect and is
+  stopped earlier, by `java8_request_expression_path`.
   `acceptance/vulhub/struts2/s2059-java8.sh` verifies the Struts2
-  S2-059/CVE-2019-0230 forced tag-attribute double-evaluation path with the
-  same generic OGNL process-sink enforcement.
+  S2-059/CVE-2019-0230 forced tag-attribute double-evaluation path, stopped by
+  `java8_request_expression_parameter`.
 - `request_jndi_lookup` covers request parameters or headers that carry
   Log4j-style `${jndi:...}` lookup payloads resolving to remote naming
   protocols such as LDAP, RMI, or DNS. It also covers request-time JNDI
@@ -1329,7 +1360,7 @@ How some of these rules decide:
   CVE-2021-44228 `/solr/admin/cores?action=${jndi:ldap://...}` request and the
   `/h2-console/login.do` JNDI driver form post. The Java 8 runtime track also
   proves the same Solr 8.11.0, H2 2.0.204, and XStream 1.4.15 Vulhub
-  applications through sink-level baseline/protected acceptances in
+  applications through baseline/protected acceptances in
   `acceptance/vulhub/log4j/solr-java8.sh` and
   `acceptance/vulhub/h2database/42392-java8.sh`, and
   `acceptance/vulhub/xstream/21351-java8.sh`.
