@@ -9,10 +9,11 @@
 -- older builds kept, and makes application_settings refuse writes. The table itself
 -- is dropped by a later migration.
 
--- updated_by is the id of the user who wrote the row and updated_by_email the
--- email they had then. Neither is a foreign key: deleting or renaming a user
--- must not rewrite who changed what, and a foreign key would make a settings
--- write wait for a concurrent update of that user's row.
+-- updated_by is the id of the user who wrote the row, and updated_by_email and
+-- updated_by_name the email and name they had then (a converted row has no
+-- name). None is a foreign key: deleting or renaming a user must not rewrite
+-- who changed what, and a foreign key would make a settings write wait for a
+-- concurrent update of that user's row.
 CREATE TABLE protection_settings (
 	application_id TEXT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
 	environment_id TEXT REFERENCES environments(id) ON DELETE CASCADE,
@@ -26,6 +27,7 @@ CREATE TABLE protection_settings (
 	revision BIGINT NOT NULL CHECK (revision > 0),
 	updated_by TEXT,
 	updated_by_email TEXT,
+	updated_by_name TEXT,
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

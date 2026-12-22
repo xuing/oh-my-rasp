@@ -1,5 +1,5 @@
 -- performance_events becomes a content-free projection like security_events
--- (015): what the agent overhead and policy performance datasets read, each
+-- (009): what the agent overhead and policy performance datasets read, each
 -- measure NULL when the event did not report it.
 CREATE OR REPLACE TABLE performance_events (
 	month UInt32,

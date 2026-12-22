@@ -105,7 +105,7 @@ func TestPostgresUpgradedInstallationWithoutUsersDoesNotSeedAdmin(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(all, func(m migrations.Migration) bool { return strings.HasPrefix(m.Name, "039_") })
+	i := slices.IndexFunc(all, func(m migrations.Migration) bool { return strings.HasSuffix(m.Name, "_record_installation_initialization.sql") })
 	if i < 0 {
 		t.Fatal("installation marker migration not found")
 	}

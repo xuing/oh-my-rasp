@@ -5,9 +5,11 @@
 -- user has since been deleted; the first start must not recreate the admin.
 -- Every other table has a mandatory foreign key chain to one of these, except
 -- event_ingest_outbox, which holds events with no foreign keys at all.
+-- assignment_revision counts the changes of policy assignments.
 CREATE TABLE IF NOT EXISTS installation_state (
 	id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
-	initialized_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	initialized_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	assignment_revision BIGINT NOT NULL DEFAULT 0
 );
 
 INSERT INTO installation_state (id)

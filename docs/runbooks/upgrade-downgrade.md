@@ -10,7 +10,7 @@ This runbook covers control-plane upgrades and downgrades for Docker Compose and
 2. It reads both databases and checks that every Agent will go on enforcing what it enforces now. If anything cannot be carried over unchanged, it refuses: nothing is written to either database, and it lists each item with the reason and what to do.
 3. It migrates PostgreSQL, then ClickHouse. If it stops part way, run it again and it continues.
 
-The migrations have no time limit, because an upgrade that changes the events table takes longer the more events PostgreSQL holds: allow one to two minutes for each million. PostgreSQL also needs free disk of two to three times the size of its database while the table is rewritten. The log names each migration as it starts, so its last line shows what is running.
+The migrations have no time limit, because an upgrade that rewrites the events table takes longer the more events PostgreSQL holds. PostgreSQL then also needs free disk for a second copy of the table and its indexes, and for its write-ahead log. The upgrade notes of each release in the [changelog](../../CHANGELOG.md) say what to allow for. The log names each migration as it starts, so its last line shows what is running.
 
 The API starts only on databases that are exactly at its own schema. Otherwise it exits and says why.
 

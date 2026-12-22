@@ -1,7 +1,7 @@
 -- The organization-wide settings were free-form key/value rows nothing
 -- validated: the console's two settings beside retention, canary and
--- enforcement keys that nothing ever read. They become typed columns of one
--- row per organization, and the key/value table is retired. Locking it first
+-- enforcement keys that nothing ever read. They become typed columns of the
+-- installation's one row, and the key/value table is retired. Locking it first
 -- makes an old replica's write fail loudly instead of landing in a table
 -- nobody reads.
 LOCK TABLE system_settings IN ACCESS EXCLUSIVE MODE;
@@ -10,8 +10,14 @@ LOCK TABLE system_settings IN ACCESS EXCLUSIVE MODE;
 -- API's grammars for the two settings, written out for Postgres: what the API
 -- accepts the column holds, and what it refuses the column refuses, which is
 -- also how the copy below decides what an old value is worth keeping.
-CREATE TABLE organization_settings (
-	organization_id TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
+--
+-- The row exists from the start, at revision 1, like every resource the console
+-- edits: the first edit is prepared against revision 1 as every later one is
+-- against the revision it read. A row nobody has edited holds no values and no
+-- editor, which reads as never edited.
+CREATE TABLE installation_settings (
+	id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
+	revision BIGINT NOT NULL DEFAULT 1,
 	public_url TEXT CHECK (public_url ~ '^[Hh][Tt][Tt][Pp][Ss]?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._~-]+)(:0*([1-9]|[1-9][0-9]{1,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?(/([A-Za-z0-9._~!$&''()*+,;=:@/-]|%[0-9A-Fa-f]{2})*)?$' AND length(public_url) <= 2048),
 	agent_minimum_version TEXT CHECK (agent_minimum_version ~ '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$' AND length(agent_minimum_version) <= 40),
 	-- Who last changed any member, and when, as recorded then; no link to users.
@@ -21,6 +27,7 @@ CREATE TABLE organization_settings (
 	updated_by_name TEXT,
 	updated_at TIMESTAMPTZ
 );
+INSERT INTO installation_settings DEFAULT VALUES;
 
 -- What an operator chose and the typed row cannot hold stays readable here:
 --   SELECT key, value, reason, updated_by, updated_at FROM unmigrated_system_settings;
@@ -51,7 +58,6 @@ DECLARE
 	migrated_at TIMESTAMPTZ;
 	editor RECORD;
 BEGIN
-	INSERT INTO organization_settings (organization_id) SELECT id FROM organizations;
 	FOR legacy IN
 		SELECT s.key, s.value, s.updated_by, s.updated_at FROM system_settings s
 		WHERE EXISTS (SELECT 1 FROM audit_logs a WHERE a.action = 'system_settings.upsert' AND a.resource = s.key)
@@ -78,9 +84,9 @@ BEGIN
 		END IF;
 		BEGIN
 			IF legacy.key = 'server.public_url' THEN
-				UPDATE organization_settings SET public_url = candidate;
+				UPDATE installation_settings SET public_url = candidate;
 			ELSE
-				UPDATE organization_settings SET agent_minimum_version = candidate;
+				UPDATE installation_settings SET agent_minimum_version = candidate;
 			END IF;
 			migrated_key := legacy.key;
 			migrated_at := legacy.updated_at;
@@ -97,11 +103,10 @@ BEGIN
 		WHERE a.action = 'system_settings.upsert' AND a.resource = migrated_key
 		ORDER BY a.created_at DESC, a.id DESC LIMIT 1;
 		IF FOUND THEN
-			UPDATE organization_settings
+			UPDATE installation_settings
 			SET updated_by = editor.actor_id, updated_by_email = editor.actor_email, updated_by_name = editor.actor_name, updated_at = migrated_at;
 		END IF;
 	END IF;
-	DELETE FROM organization_settings WHERE public_url IS NULL AND agent_minimum_version IS NULL;
 END
 $migrate$;
 

@@ -15,38 +15,35 @@ ALTER TABLE alert_rules
 ALTER TABLE alert_rules
 	ADD COLUMN IF NOT EXISTS legacy_condition BOOLEAN NOT NULL DEFAULT true;
 
--- Cancelling a rule's queued deliveries is a status of its own; a delivery a
--- worker has dispatched is in flight while its lease lasts, and no
--- cancellation can recall it. A delivery records the activation and the owner (the rule's
--- application, NULL for an organization-wide rule) of the rule that queued it;
--- deliveries recorded before have an unknown owner and count as
--- organization-wide. Existing rows take the column defaults, which are then
--- dropped so every new delivery states both. The new checks are added NOT
--- VALID, which takes no table scan while this transaction holds the table; the
--- next migration validates them without blocking writes.
+-- Migration 036 added attempt_count beside attempts, and every read since took
+-- the larger. attempts holds it alone now.
+UPDATE alert_deliveries SET attempts = attempt_count WHERE attempt_count > attempts;
 ALTER TABLE alert_deliveries
-	ADD COLUMN IF NOT EXISTS rule_activation BIGINT NOT NULL DEFAULT 1,
-	ADD COLUMN IF NOT EXISTS rule_application_id TEXT,
-	ADD COLUMN IF NOT EXISTS ownership_known BOOLEAN NOT NULL DEFAULT false;
+	DROP COLUMN attempt_count,
+	-- Cancelling a rule's queued deliveries is a status of its own; a delivery
+	-- a worker has dispatched is in flight while its lease lasts, and no
+	-- cancellation can recall it.
+	DROP CONSTRAINT alert_deliveries_status_check,
+	ADD CONSTRAINT alert_deliveries_status_check
+		CHECK (status IN ('queued', 'delivered', 'failed', 'cancelled')),
+	-- A delivery records the activation and the owner (the rule's application,
+	-- NULL for an organization-wide rule) of the rule that queued it;
+	-- deliveries recorded before have an unknown owner and count as
+	-- organization-wide. Existing rows take the column defaults, which are
+	-- dropped below so every new delivery states both.
+	ADD COLUMN rule_activation BIGINT NOT NULL DEFAULT 1,
+	ADD COLUMN rule_application_id TEXT,
+	ADD COLUMN ownership_known BOOLEAN NOT NULL DEFAULT false,
+	ADD CONSTRAINT alert_deliveries_ownership_check
+		CHECK (ownership_known OR rule_application_id IS NULL),
+	-- The delivery worker now words its errors for readers who may not see the
+	-- target and records them here, emptying last_error. What last_error holds,
+	-- every error recorded so far and any an earlier replica records during the
+	-- upgrade, can hold the whole target URL and stays untrusted.
+	ADD COLUMN sanitized_last_error TEXT NOT NULL DEFAULT '';
 ALTER TABLE alert_deliveries
 	ALTER COLUMN rule_activation DROP DEFAULT,
 	ALTER COLUMN ownership_known DROP DEFAULT;
-
--- The delivery worker now words its errors for readers who may not see the
--- target and records them in sanitized_last_error, emptying last_error. What
--- last_error holds, every error recorded so far and any an earlier replica
--- records during the upgrade, can hold the whole target URL and stays
--- untrusted.
-ALTER TABLE alert_deliveries
-	ADD COLUMN IF NOT EXISTS sanitized_last_error TEXT NOT NULL DEFAULT '';
-ALTER TABLE alert_deliveries DROP CONSTRAINT IF EXISTS alert_deliveries_status_check;
-ALTER TABLE alert_deliveries
-	ADD CONSTRAINT alert_deliveries_status_check
-	CHECK (status IN ('queued', 'delivered', 'failed', 'cancelled')) NOT VALID;
-ALTER TABLE alert_deliveries DROP CONSTRAINT IF EXISTS alert_deliveries_ownership_check;
-ALTER TABLE alert_deliveries
-	ADD CONSTRAINT alert_deliveries_ownership_check
-	CHECK (ownership_known OR rule_application_id IS NULL) NOT VALID;
 
 -- Rules whose target is not an http(s) URL (the placeholder rules earlier
 -- releases seeded) could only ever fail their deliveries. They stay listed,
@@ -63,7 +60,7 @@ FROM alert_rules r
 WHERE r.id = d.alert_rule_id AND NOT r.enabled AND d.status = 'queued';
 
 -- Newest-first paging of deliveries, and the last delivery of each rule.
-CREATE INDEX IF NOT EXISTS idx_alert_deliveries_org_created_id
-	ON alert_deliveries (organization_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_alert_deliveries_created_id
+	ON alert_deliveries (created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_alert_deliveries_rule_created_id
 	ON alert_deliveries (alert_rule_id, created_at DESC, id DESC);

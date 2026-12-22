@@ -12,8 +12,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 59 {
-		t.Fatalf("expected 59 postgres migrations, got %d", len(got))
+	if len(got) != 53 {
+		t.Fatalf("expected 53 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -33,7 +33,7 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"CREATE TABLE IF NOT EXISTS alert_rules",
 		"CREATE TABLE IF NOT EXISTS alert_deliveries",
 		"CREATE TABLE IF NOT EXISTS event_ingest_outbox",
-		"CREATE TABLE IF NOT EXISTS event_months",
+		"CREATE TABLE event_months",
 		"CREATE TABLE IF NOT EXISTS daemon_settings",
 		"CREATE TABLE IF NOT EXISTS daemon_workloads",
 		"agent_secret_value",
@@ -84,16 +84,14 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"idx_alert_deliveries_claimable",
 		"idx_alert_deliveries_lease_retry",
 		"idx_event_ingest_outbox_claimable",
-		"idx_applications_organization_name_active",
+		"idx_applications_name_active",
 		"WHERE deleted_at IS NULL",
-		"DROP CONSTRAINT IF EXISTS applications_organization_id_name_key",
 		"CREATE TABLE IF NOT EXISTS installation_state",
 		"idx_event_ingest_outbox_browse",
 		"idx_event_ingest_outbox_remote_addr",
-		"CREATE TABLE IF NOT EXISTS event_retractions",
 		"CREATE TABLE IF NOT EXISTS policy_assignments",
 		"idx_policy_assignments_current",
-		"ADD COLUMN IF NOT EXISTS assignment_revision BIGINT NOT NULL DEFAULT 0",
+		"assignment_revision BIGINT NOT NULL DEFAULT 0",
 	}
 	for _, fragment := range required {
 		if !strings.Contains(combined, fragment) {
@@ -107,8 +105,8 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list clickhouse migrations: %v", err)
 	}
-	if len(got) != 18 {
-		t.Fatalf("expected 18 clickhouse migrations, got %d", len(got))
+	if len(got) != 11 {
+		t.Fatalf("expected 11 clickhouse migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -123,8 +121,6 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 		"ENGINE = ReplacingMergeTree",
 		"ENGINE = SummingMergeTree",
 		"ENGINE = AggregatingMergeTree",
-		"ENGINE = ReplacingMergeTree(row_version, is_deleted)",
-		"CONSTRAINT generation_assigned CHECK generation > 0",
 		"algorithm_canonical String DEFAULT algorithm",
 		"SimpleAggregateFunction(sum, UInt64)",
 		"SimpleAggregateFunction(max, UInt64)",
@@ -132,8 +128,7 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 		"max_ns",
 		"p95_latency_us",
 		"policy_version UInt32",
-		"DROP TABLE IF EXISTS hook_events",
-		"DROP TABLE IF EXISTS crash_events",
+		"DROP TABLE IF EXISTS hook_events, crash_events",
 		"PARTITION BY month",
 		"latency_us Nullable(UInt64)",
 	}
