@@ -116,7 +116,7 @@ raw = (
         ]
     )
     + "&execution="
-    + urllib.parse.quote(payload, safe="")
+    + payload
     + "&_eventId=submit&submit=LOGIN"
 )
 status, body = request("/cas/login", raw)
