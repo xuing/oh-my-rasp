@@ -35,8 +35,8 @@ func Open(t testing.TB, now func() time.Time) *postgres.Store {
 // tests that change what the store keeps behind its back.
 func OpenDB(t testing.TB, now func() time.Time) (*postgres.Store, *sql.DB) {
 	t.Helper()
-	db, _ := pgtest.Schema(t, migrations.PostgresMigrationLockID)
-	if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
+	db, _ := pgtest.Schema(t)
+	if err := migrations.Upgrade(t.Context(), migrations.Stores{Postgres: db}); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	store, err := postgres.NewStore(db, now).WithBootstrapAdmin(AdminEmail, AdminPassword, "Default Admin")

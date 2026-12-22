@@ -4,8 +4,9 @@
 -- still; the conversion is Go (package legacysettings, registered for this
 -- migration) and runs next in the same transaction: it copies every legacy row
 -- a release could have written so that agents read what they read before,
--- audits the rest as settings.migration_skipped, removes the credentials older
--- builds kept, and makes application_settings refuse writes. The table itself
+-- refuses any other row agents read, which undoes this migration, audits the
+-- rows no agent read as settings.migration_skipped, removes the credentials
+-- older builds kept, and makes application_settings refuse writes. The table itself
 -- is dropped by a later migration.
 
 -- updated_by is the id of the user who wrote the row and updated_by_email the

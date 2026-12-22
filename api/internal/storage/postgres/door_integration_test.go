@@ -11,6 +11,8 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
+	"github.com/ohmyrasp/control-plane/internal/storage/installationlock"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 )
 
 // These tests hold the installation lock from the outside, park one request
@@ -130,6 +132,41 @@ func TestAgentsAndWorkersRunBesideEachOtherAndAConsoleChangeWaitsForThem(t *test
 	requireBlocked(t, store, "the console change", job, w, change)
 	job.release(t)
 	requireAnswer(t, "the console change", requireFinished(t, "the console change", change), http.StatusCreated, "")
+}
+
+// An upgrade never runs beside a writer: it waits for every write that has
+// begun, of a console, an agent or a worker, and while it runs a write waits
+// its turn and answers "unavailable", which a client retries. The stopped
+// writer is enforced, whatever the operator's procedure forgot.
+func TestAnUpgradeAndAWriterExcludeEachOther(t *testing.T) {
+	store, _ := openScratchStore(t)
+	f := newEdgeFixture(t, store)
+	w := newWorker(t, store)
+
+	// The worker has one connection, so the upgrade runs whole on the one it
+	// holds the lock on.
+	writer := shareInstallation(t, store)
+	upgrade := pending(func() error {
+		return migrations.Upgrade(t.Context(), migrations.Stores{Postgres: w.db})
+	})
+	requireBlocked(t, store, "the upgrade", writer, w, upgrade)
+	writer.release(t)
+	if err := requireFinished(t, "the upgrade", upgrade); err != nil {
+		t.Fatalf("the upgrade after the writer: %v", err)
+	}
+
+	impatient := *store
+	impatient.lockWait = 50 * time.Millisecond
+	conn := must(w.db.Conn(t.Context()))
+	defer conn.Close()
+	finish, err := installationlock.Hold(t.Context(), conn) // as Upgrade holds it
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireAnswer(t, "a console change during an upgrade", f.on(&impatient).createEnvironment(session(f.admin), "retried"), http.StatusServiceUnavailable, "unavailable")
+	requireAnswer(t, "a heartbeat during an upgrade", f.on(&impatient).heartbeat("degraded"), http.StatusServiceUnavailable, "")
+	finish()
+	requireAnswer(t, "the retry", f.on(&impatient).createEnvironment(session(f.admin), "retried"), http.StatusCreated, "")
 }
 
 // A write that cannot get its turn within the lock wait answers

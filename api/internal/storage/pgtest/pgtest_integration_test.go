@@ -12,8 +12,6 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
-const testLockID = 0x6f686d7970677465
-
 func TestEnsureCitextFailsWhenTheExtensionLivesOutsidePublic(t *testing.T) {
 	dsn := testenv.Require(t, testenv.PostgresDSN)
 	ctx := t.Context()
@@ -43,16 +41,16 @@ func TestEnsureCitextFailsWhenTheExtensionLivesOutsidePublic(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = scratch.Close() })
 
-	if err := EnsureCitext(ctx, scratch, testLockID); err != nil {
+	if err := EnsureCitext(ctx, scratch); err != nil {
 		t.Fatalf("install into an empty database: %v", err)
 	}
-	if err := EnsureCitext(ctx, scratch, testLockID); err != nil {
+	if err := EnsureCitext(ctx, scratch); err != nil {
 		t.Fatalf("a second call must be a no-op: %v", err)
 	}
 	if _, err := scratch.ExecContext(ctx, `DROP EXTENSION citext CASCADE; CREATE SCHEMA stray; CREATE EXTENSION citext SCHEMA stray`); err != nil {
 		t.Fatalf("move citext to another schema: %v", err)
 	}
-	err = EnsureCitext(ctx, scratch, testLockID)
+	err = EnsureCitext(ctx, scratch)
 	if err == nil {
 		t.Fatal("citext in another schema must be reported")
 	}

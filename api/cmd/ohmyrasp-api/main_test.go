@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	pgstore "github.com/ohmyrasp/control-plane/internal/storage/postgres"
 )
@@ -49,7 +48,7 @@ func TestBuildStoreRefusesABootstrapEmailNoAccountCanHold(t *testing.T) {
 }
 
 func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.T) {
-	_, dsn := pgtest.Schema(t, migrations.PostgresMigrationLockID)
+	_, dsn := pgtest.Schema(t)
 	t.Setenv("OHMYRASP_POSTGRES_DSN", dsn)
 	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")

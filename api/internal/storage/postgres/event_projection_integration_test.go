@@ -48,7 +48,7 @@ func openProjectionClickHouse(t *testing.T) *sql.DB {
 		t.Fatalf("open clickhouse database: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if err := migrations.Apply(t.Context(), db, migrations.ClickHouse); err != nil {
+	if err := migrations.ApplyClickHouseUpTo(t.Context(), db, migrations.Latest); err != nil {
 		t.Fatalf("apply clickhouse migrations: %v", err)
 	}
 	return db

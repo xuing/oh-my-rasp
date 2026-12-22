@@ -171,18 +171,45 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		cleanup()
 		return nil, nil, func() {}, err
 	}
-	if envBool("OHMYRASP_AUTO_MIGRATE", false) {
-		logger.Info("applying postgres migrations")
-		if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
-			_ = db.Close()
-			cleanup()
-			return nil, nil, func() {}, err
-		}
-	}
 	previousCleanup := cleanup
 	cleanup = func() {
 		_ = db.Close()
 		previousCleanup()
+	}
+	var chDB *sql.DB
+	if clickHouseDSN != "" {
+		chDB, err = sql.Open("clickhouse", clickHouseDSN)
+		if err != nil {
+			cleanup()
+			return nil, nil, func() {}, err
+		}
+		chDB.SetMaxOpenConns(10)
+		chDB.SetMaxIdleConns(5)
+		chDB.SetConnMaxLifetime(30 * time.Minute)
+		closePostgres := cleanup
+		cleanup = func() {
+			_ = chDB.Close()
+			closePostgres()
+		}
+		if err := chDB.PingContext(ctx); err != nil {
+			cleanup()
+			return nil, nil, func() {}, err
+		}
+	}
+	// The API serves exactly the schema its migrations leave. It brings the
+	// stores there itself when asked to, and otherwise refuses to start on
+	// any other: one a migrator has yet to upgrade, or one this build cannot
+	// stand on.
+	stores := migrations.Stores{Postgres: db, ClickHouse: chDB}
+	if envBool("OHMYRASP_AUTO_MIGRATE", false) {
+		logger.Info("upgrading the stores")
+		err = migrations.Upgrade(ctx, stores)
+	} else {
+		err = migrations.Verify(ctx, stores)
+	}
+	if err != nil {
+		cleanup()
+		return nil, nil, func() {}, err
 	}
 	// The password is needed only to initialize an empty database; the store
 	// refuses to seed without it and starts an initialized one without.
@@ -201,36 +228,10 @@ func buildStore(ctx context.Context, logger *slog.Logger) (control.Store, httpap
 		store.WithSessionCache(valkeyCache)
 		logger.Info("postgres store valkey session cache enabled")
 	}
-	if clickHouseDSN != "" {
-		chDB, err := sql.Open("clickhouse", clickHouseDSN)
-		if err != nil {
-			cleanup()
-			return nil, nil, func() {}, err
-		}
-		chDB.SetMaxOpenConns(10)
-		chDB.SetMaxIdleConns(5)
-		chDB.SetConnMaxLifetime(30 * time.Minute)
-		if err := chDB.PingContext(ctx); err != nil {
-			_ = chDB.Close()
-			cleanup()
-			return nil, nil, func() {}, err
-		}
-		if envBool("OHMYRASP_AUTO_MIGRATE", false) {
-			logger.Info("applying clickhouse migrations")
-			if err := migrations.Apply(ctx, chDB, migrations.ClickHouse); err != nil {
-				_ = chDB.Close()
-				cleanup()
-				return nil, nil, func() {}, err
-			}
-		}
+	if chDB != nil {
 		analytics := chstore.NewAnalytics(chDB, time.Now).
 			WithAsyncInsert(envBool("OHMYRASP_CLICKHOUSE_ASYNC_INSERT", false))
 		store.WithEventAnalytics(analytics)
-		previousCleanup := cleanup
-		cleanup = func() {
-			_ = chDB.Close()
-			previousCleanup()
-		}
 		logger.Info("clickhouse analytics enabled")
 	}
 	if err := store.EnsureSeedData(ctx); err != nil {

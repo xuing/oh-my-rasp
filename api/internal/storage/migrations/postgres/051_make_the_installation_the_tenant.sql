@@ -4,15 +4,8 @@
 -- points to and the predicate on it in every statement go.
 --
 -- A database that somehow holds another organization is refused before
--- anything is written: its rows would silently merge into one tenant.
-DO $refuse$
-BEGIN
-	IF EXISTS (SELECT 1 FROM organizations WHERE id <> 'org_default') THEN
-		RAISE EXCEPTION 'this database holds an organization other than org_default; an installation is one tenant, so its data cannot be merged automatically'
-			USING HINT = 'Move the other organization''s data to an installation of its own, delete it here, and migrate again.';
-	END IF;
-END
-$refuse$;
+-- anything is written, by this migration's check (oneTenant): its rows would
+-- silently merge into one tenant.
 
 -- A replica of the previous version still writes organization ids. With the
 -- tables locked its write waits, then fails on the missing column, instead of

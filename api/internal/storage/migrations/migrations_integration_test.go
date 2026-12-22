@@ -14,6 +14,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations/preflight"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
@@ -30,7 +31,7 @@ func scratchConn(t *testing.T) *sql.Conn {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
-	if err := pgtest.EnsureCitext(ctx, db, PostgresMigrationLockID); err != nil {
+	if err := pgtest.EnsureCitext(ctx, db); err != nil {
 		t.Fatalf("install citext: %v", err)
 	}
 	schema := fmt.Sprintf("migration_test_%d", time.Now().UnixNano())
@@ -535,82 +536,89 @@ func waitForAdvisoryLock(t *testing.T, observer *sql.Conn, pid int, key int64) {
 	t.Fatalf("backend %d never waited for advisory lock %d", pid, key)
 }
 
-// The assignment model replaces the policy pointers in the same transaction
-// that creates it: each pointer that meets the invariants of an assignment
-// becomes one full assignment, the others are recorded in the audit log with
-// the old pointer and leave their scope inheriting, and the pointer columns are
-// gone.
-func TestPolicyPointersBecomeAssignments(t *testing.T) {
+// policyConversion is the index of the migration that replaces policy
+// pointers with assignments.
+func policyConversion(t *testing.T, all []Migration) int {
+	t.Helper()
+	at := slices.IndexFunc(all, func(m Migration) bool {
+		return strings.HasSuffix(m.Name, "_replace_policy_pointers_with_assignments.sql")
+	})
+	if at < 0 {
+		t.Fatal("assignment migration not found")
+	}
+	return at
+}
+
+// legacyPointers is a database just before the assignment migration, holding
+// pointers whose agents all enforce the version their scope names: the
+// organization's policy, an application with its own and an environment with
+// its own, beside pointers v0.4.0 read as none and a deleted application.
+func legacyPointers(t *testing.T) (*sql.Conn, []Migration) {
+	t.Helper()
 	all, err := List(Postgres)
 	if err != nil {
 		t.Fatal(err)
 	}
-	upgrade := slices.IndexFunc(all, func(m Migration) bool {
-		return strings.HasSuffix(m.Name, "_replace_policy_pointers_with_assignments.sql")
-	})
-	if upgrade < 0 {
-		t.Fatal("assignment migration not found")
-	}
 	conn := scratchConn(t)
-	ctx := t.Context()
-	if err := applyPostgresMigrations(ctx, conn, all[:upgrade]); err != nil {
+	if err := applyPostgresMigrations(t.Context(), conn, all[:policyConversion(t, all)]); err != nil {
 		t.Fatalf("apply migrations before the upgrade: %v", err)
 	}
-	if _, err := conn.ExecContext(ctx, `
-		INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization'), ('org_two', 'Second Organization');
+	if _, err := conn.ExecContext(t.Context(), `
+		INSERT INTO organizations (id, name) VALUES ('org_default', 'Default Organization');
 		INSERT INTO applications (id, organization_id, name, secret_hash, secret_preview) VALUES
 			('app_live', 'org_default', 'Live', 'hash', 'preview'),
 			('app_gone', 'org_default', 'Gone', 'hash', 'preview'),
 			('app_other', 'org_default', 'Other', 'hash', 'preview'),
-			('app_empty', 'org_default', 'Empty', 'hash', 'preview'),
-			('app_archived', 'org_default', 'Archived', 'hash', 'preview'),
-			('app_cross', 'org_default', 'Cross', 'hash', 'preview'),
-			('app_half', 'org_default', 'Half', 'hash', 'preview'),
-			('app_zero', 'org_default', 'Zero', 'hash', 'preview'),
-			('app_two', 'org_two', 'Two', 'hash', 'preview');
+			('app_half', 'org_default', 'Half', 'hash', 'preview');
 		UPDATE applications SET deleted_at = now() WHERE id = 'app_gone';
 		INSERT INTO environments (id, application_id, name, kind) VALUES
 			('env_live', 'app_live', 'production', 'production'),
-			('env_dangling', 'app_live', 'staging', 'staging'),
-			('env_foreign', 'app_live', 'testing', 'staging'),
-			('env_own', 'app_other', 'production', 'production'),
-			('env_half', 'app_live', 'qa', 'staging');
-		INSERT INTO policies (id, organization_id, name, application_id, archived_at) VALUES
-			('pol_a', 'org_default', 'A', NULL, NULL),
-			('pol_other', 'org_default', 'Other application', 'app_other', NULL),
-			('pol_empty', 'org_default', 'Empty', NULL, NULL),
-			('pol_archived', 'org_default', 'Archived', NULL, now()),
-			('pol_two', 'org_two', 'Two', 'app_two', NULL),
-			('pol_cross', 'org_two', 'Shared by the other organization', NULL, NULL),
-			('pol_zero', 'org_default', 'Zero', NULL, NULL);
+			('env_gone', 'app_gone', 'production', 'production'),
+			('env_other', 'app_other', 'production', 'production'),
+			('env_own', 'app_other', 'staging', 'staging'),
+			('env_half', 'app_half', 'qa', 'staging');
+		INSERT INTO policies (id, organization_id, name, application_id) VALUES
+			('pol_a', 'org_default', 'A', NULL),
+			('pol_other', 'org_default', 'Other application', 'app_other'),
+			('pol_empty', 'org_default', 'Empty', NULL),
+			('pol_zero', 'org_default', 'Zero', NULL);
 		INSERT INTO policy_versions (policy_id, version, status, rules, canary_percent) VALUES
 			('pol_a', 1, 'active', '[{"name": "r"}]', 100),
 			('pol_a', 2, 'canary', '[{"name": "r2"}]', 25),
+			('pol_a', 3, 'active', '[{"name": "r3"}]', 100),
 			('pol_other', 1, 'active', '[{"name": "o"}]', 100),
 			('pol_empty', 1, 'active', '[]', 100),
-			('pol_archived', 1, 'active', '[{"name": "x"}]', 100),
-			('pol_two', 1, 'active', '[{"name": "t"}]', 100),
-			('pol_cross', 1, 'active', '[{"name": "c"}]', 100),
 			('pol_zero', 0, 'active', '[{"name": "z"}]', 100);
-		UPDATE organizations SET policy_id = 'pol_a', policy_version = 1 WHERE id = 'org_default';
-		UPDATE organizations SET policy_id = 'pol_two', policy_version = 1 WHERE id = 'org_two';
-		UPDATE applications SET policy_id = 'pol_a', policy_version = 2 WHERE id IN ('app_live', 'app_gone');
-		UPDATE applications SET policy_id = 'pol_empty', policy_version = 1 WHERE id = 'app_empty';
-		UPDATE applications SET policy_id = 'pol_archived', policy_version = 1 WHERE id = 'app_archived';
+		UPDATE organizations SET policy_id = 'pol_a', policy_version = 1;
 		UPDATE applications SET policy_id = 'pol_other', policy_version = 1 WHERE id = 'app_other';
-		UPDATE environments SET policy_id = 'pol_a', policy_version = 9 WHERE id = 'env_dangling';
-		UPDATE environments SET policy_id = 'pol_other', policy_version = 1 WHERE id = 'env_foreign';
-		UPDATE environments SET policy_id = 'pol_other', policy_version = 1 WHERE id = 'env_own';
-		UPDATE applications SET policy_id = 'pol_cross', policy_version = 1 WHERE id = 'app_cross';
+		UPDATE environments SET policy_id = 'pol_a', policy_version = 3 WHERE id = 'env_own';
+		-- A deleted application's canary: nothing runs it.
+		UPDATE applications SET policy_id = 'pol_a', policy_version = 2 WHERE id = 'app_gone';
+		-- Pointers v0.4.0 read as none: half of one, and a version of 0.
 		UPDATE applications SET policy_id = 'pol_a', policy_version = NULL WHERE id = 'app_half';
-		UPDATE applications SET policy_id = 'pol_zero', policy_version = 0 WHERE id = 'app_zero';
 		UPDATE environments SET policy_id = NULL, policy_version = 7 WHERE id = 'env_half';
+		UPDATE environments SET policy_id = 'pol_zero', policy_version = 0 WHERE id = 'env_live';
+		INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at, policy_id, policy_version) VALUES
+			('agt_live', 'app_live', 'env_live', 'live', 'java', '0.4.0', 'online', now(), 'pol_a', 1),
+			('agt_unset', 'app_half', 'env_half', 'unset', 'java', '0.4.0', 'online', now(), NULL, NULL),
+			('agt_other', 'app_other', 'env_other', 'other', 'java', '0.4.0', 'online', now(), 'pol_other', 1),
+			('agt_own', 'app_other', 'env_own', 'own', 'java', '0.4.0', 'online', now(), 'pol_a', 3),
+			('agt_gone', 'app_gone', 'env_gone', 'gone', 'java', '0.4.0', 'online', now(), 'pol_a', 2);
 	`); err != nil {
 		t.Fatalf("create pointers: %v", err)
 	}
-	// The upgrade ran while an installation could hold several organizations,
-	// which the later move to one tenant refuses; it is checked as it left them.
-	if err := applyPostgresMigrations(ctx, conn, all[:upgrade+1]); err != nil {
+	return conn, all
+}
+
+// The assignment model replaces the policy pointers in the same transaction
+// that creates it: each pointer whose agents all enforced its version becomes
+// one full assignment, and the pointer columns are gone.
+func TestPolicyPointersBecomeAssignments(t *testing.T) {
+	conn, all := legacyPointers(t)
+	ctx := t.Context()
+	// The upgrade ran while a database still held organizations, which the
+	// later move to one tenant drops; it is checked as it left them.
+	if err := applyPostgresMigrations(ctx, conn, all[:policyConversion(t, all)+1]); err != nil {
 		t.Fatalf("apply the upgrade: %v", err)
 	}
 
@@ -635,72 +643,21 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s %d %s %s@%d %d%%", organization, revision, scope, policy, version, percent))
 	}
 	want := []string{
-		"org_default 1 organization pol_a@1 100%", "org_default 2 application:app_live pol_a@2 100%",
-		"org_default 3 application:app_other pol_other@1 100%", "org_default 4 environment:env_own pol_other@1 100%",
+		"org_default 1 organization pol_a@1 100%", "org_default 2 application:app_other pol_other@1 100%",
+		"org_default 3 environment:env_own pol_a@3 100%",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("assignments %v, want %v", got, want)
 	}
 	var revision int
-	if err := conn.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = 'org_default'`).Scan(&revision); err != nil || revision != 4 {
+	if err := conn.QueryRowContext(ctx, `SELECT assignment_revision FROM organizations WHERE id = 'org_default'`).Scan(&revision); err != nil || revision != 3 {
 		t.Fatalf("organization revision %d, %v", revision, err)
 	}
-
-	// Every pointer that was not carried, and every carried canary, leaves one
-	// audit record saying what the pointer was and why.
-	type record struct {
-		action, resource string
-		details          map[string]any
-	}
-	skipped := func(organization, scope string, policy any, version any, note string) record {
-		return record{"policy.assignment.migration_skipped", scope, map[string]any{"organization_id": organization, "scope": scope, "policy_id": policy, "version": version, "note": note}}
-	}
-	records := []record{
-		{"policy.assignment.migrate", "<the assignment>", map[string]any{"organization_id": "org_default", "scope": "application:app_live", "policy_id": "pol_a", "version": 2,
-			"note": "A canary of 25% now covers every agent of the scope."}},
-		skipped("org_default", "application:app_gone", "pol_a", 2, "The scope was deleted, so its policy was not carried over."),
-		skipped("org_default", "environment:env_dangling", "pol_a", 9, "The assigned policy version no longer exists, so nothing was carried over."),
-		skipped("org_default", "application:app_empty", "pol_empty", 1, "The assigned policy version has no rules, so nothing was carried over."),
-		skipped("org_default", "application:app_archived", "pol_archived", 1, "The assigned policy is archived, so nothing was carried over."),
-		skipped("org_default", "environment:env_foreign", "pol_other", 1, "The assigned policy belongs to an application this scope is not part of, so nothing was carried over."),
-		skipped("org_two", "organization", "pol_two", 1, "The assigned policy belongs to an application this scope is not part of, so nothing was carried over."),
-		skipped("org_default", "application:app_cross", "pol_cross", 1, "The assigned policy belongs to another organization, so nothing was carried over."),
-		skipped("org_default", "application:app_half", "pol_a", nil, "The scope named a policy but no version of it, so nothing was carried over."),
-		skipped("org_default", "environment:env_half", nil, 7, "The scope named version 7 of no policy, so nothing was carried over."),
-		skipped("org_default", "application:app_zero", "pol_zero", 0, "The scope named version 0, which no version can have, so nothing was carried over."),
-	}
-	canonical := func(r record) string {
-		encoded, err := json.Marshal(r.details)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return r.action + " " + r.resource + " " + string(encoded)
-	}
-	var expected []string
-	for _, r := range records {
-		expected = append(expected, canonical(r))
-	}
-	auditRows, err := conn.QueryContext(ctx, `SELECT action, CASE WHEN resource LIKE 'pas\_%' THEN '<the assignment>' ELSE resource END, details::text FROM audit_logs`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer auditRows.Close()
-	var recorded []string
-	for auditRows.Next() {
-		var r record
-		var details string
-		if err := auditRows.Scan(&r.action, &r.resource, &details); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal([]byte(details), &r.details); err != nil {
-			t.Fatal(err)
-		}
-		recorded = append(recorded, canonical(r))
-	}
-	slices.Sort(expected)
-	slices.Sort(recorded)
-	if !slices.Equal(recorded, expected) {
-		t.Fatalf("audit records:\n%s\nwant:\n%s", strings.Join(recorded, "\n"), strings.Join(expected, "\n"))
+	// Nothing was left out or widened, so the conversion has nothing to tell
+	// the audit log.
+	var audited int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM audit_logs`).Scan(&audited); err != nil || audited != 0 {
+		t.Fatalf("%d audit records after an exact conversion, %v", audited, err)
 	}
 
 	for table, column := range map[string]string{"organizations": "policy_id", "applications": "policy_version", "environments": "policy_id", "agents": "policy_id", "policy_versions": "canary_percent"} {
@@ -724,8 +681,45 @@ func TestPolicyPointersBecomeAssignments(t *testing.T) {
 	if err := conn.QueryRowContext(ctx, `SELECT rule_count FROM policy_versions WHERE policy_id = 'pol_a' AND version = 1`).Scan(&full); err != nil || full != 1 {
 		t.Fatalf("rule_count of a version with one rule: %d, %v", full, err)
 	}
-	if _, err := conn.ExecContext(ctx, `INSERT INTO policy_versions (policy_id, version, rules, rule_count) VALUES ('pol_a', 3, '[{"name": "x"}]', 0)`); err == nil || !strings.Contains(err.Error(), "policy_versions_rule_count_check") {
+	if _, err := conn.ExecContext(ctx, `INSERT INTO policy_versions (policy_id, version, rules, rule_count) VALUES ('pol_a', 4, '[{"name": "x"}]', 0)`); err == nil || !strings.Contains(err.Error(), "policy_versions_rule_count_check") {
 		t.Fatalf("a version whose count disagrees with its rules must be refused: %v", err)
+	}
+}
+
+// The conversion itself refuses what its check refuses: a rollout that turns
+// partial after the checks of an upgrade ran, which only a writer outside the
+// installation lock can do (a replica of v0.4.0 that was not stopped), stops
+// the migration, and its transaction leaves the database as it was. Nothing
+// is widened to every agent.
+func TestTheAssignmentMigrationRefusesAPartialRolloutAndUndoesItself(t *testing.T) {
+	conn, all := legacyPointers(t)
+	ctx := t.Context()
+	if _, err := conn.ExecContext(ctx, `
+		UPDATE applications SET policy_id = 'pol_a', policy_version = 2 WHERE id = 'app_live';
+		UPDATE agents SET policy_id = 'pol_a', policy_version = 2 WHERE id = 'agt_live';
+	`); err != nil {
+		t.Fatal(err)
+	}
+	at := policyConversion(t, all)
+	err := applyPostgresMigrations(ctx, conn, all[:at+1])
+	var refused preflight.Refused
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), `version 2 of policy "A" (pol_a)`) || !strings.Contains(err.Error(), "canary at 25%") {
+		t.Fatalf("expected the migration to refuse the canary by name, got %v", err)
+	}
+	applied, err := appliedVersions(ctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied[all[at].Version] || len(applied) != at {
+		t.Fatalf("the refused migration is recorded: %v", applied)
+	}
+	var pointer sql.NullString
+	var assignments sql.NullString
+	if err := conn.QueryRowContext(ctx, `SELECT policy_id || '@' || policy_version, to_regclass('policy_assignments')::text FROM applications WHERE id = 'app_live'`).Scan(&pointer, &assignments); err != nil {
+		t.Fatalf("the pointer columns after a refused migration: %v", err)
+	}
+	if pointer.String != "pol_a@2" || assignments.Valid {
+		t.Fatalf("the refused migration left the pointer %q and the table %q", pointer.String, assignments.String)
 	}
 }
 
@@ -959,7 +953,7 @@ func TestPostgresMigrationsSeeRowsCommittedWhileTheyRun(t *testing.T) {
 }
 
 // ApplyPostgresUpTo leaves a database as an older release left it: the
-// migrations up to the version applied and recorded, none after; Apply then
+// migrations up to the version applied and recorded, none after; Upgrade then
 // resumes from there.
 func TestApplyPostgresUpToStopsAtItsVersion(t *testing.T) {
 	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
@@ -1002,17 +996,18 @@ func TestApplyPostgresUpToStopsAtItsVersion(t *testing.T) {
 		return out
 	}
 
-	stop := all[len(all)/2].Version
+	// An upgrade starts from the last release or later, so the stop is there.
+	stop := released[Postgres] + 2
 	if err := ApplyPostgresUpTo(t.Context(), db, stop); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := recorded(), versions(all[:len(all)/2+1]); !slices.Equal(got, want) {
+	if got, want := recorded(), versions(all[:stop]); !slices.Equal(got, want) {
 		t.Fatalf("after ApplyPostgresUpTo(%d): versions %v, expected %v", stop, got, want)
 	}
-	if err := Apply(t.Context(), db, Postgres); err != nil {
+	if err := Upgrade(t.Context(), Stores{Postgres: db}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := recorded(), versions(all); !slices.Equal(got, want) {
-		t.Fatalf("after Apply: versions %v, expected %v", got, want)
+		t.Fatalf("after Upgrade: versions %v, expected %v", got, want)
 	}
 }
