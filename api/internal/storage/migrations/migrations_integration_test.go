@@ -90,7 +90,7 @@ func TestInstallationMarkerCountsExistingInstallationsAsInitialized(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	marker := slices.IndexFunc(all, func(m Migration) bool { return strings.HasPrefix(m.Name, "039_") })
+	marker := slices.IndexFunc(all, func(m Migration) bool { return strings.HasSuffix(m.Name, "_record_installation_initialization.sql") })
 	if marker < 0 {
 		t.Fatal("installation marker migration not found")
 	}

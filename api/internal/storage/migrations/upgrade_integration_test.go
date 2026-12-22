@@ -437,11 +437,12 @@ func TestADatabaseWhoseMigrationsWereEditedSinceIsRefused(t *testing.T) {
 	if err := Verify(ctx, stores); err != nil {
 		t.Fatalf("a database this build migrated: %v", err)
 	}
-	// As if migration 045 had other text when this database applied it.
-	if _, err := stores.Postgres.ExecContext(ctx, `UPDATE schema_migrations SET checksum = repeat('0', 64) WHERE version = 45`); err != nil {
+	// As if this migration had other text when the database applied it.
+	edited := must(List(Postgres))[released[Postgres]].Name
+	if _, err := stores.Postgres.ExecContext(ctx, `UPDATE schema_migrations SET checksum = repeat('0', 64) WHERE name = $1`, edited); err != nil {
 		t.Fatal(err)
 	}
-	requireRefused(t, stores, "the postgres migration record", "045_replace_policy_pointers_with_assignments.sql", "changed after this database applied them", "Drop this database, create it empty")
+	requireRefused(t, stores, "the postgres migration record", edited, "changed after this database applied them", "Drop this database, create it empty")
 	var refused preflight.Refused
 	if err := Verify(ctx, stores); !errors.As(err, &refused) {
 		t.Fatalf("the API started on a database with an edited migration: %v", err)

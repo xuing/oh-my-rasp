@@ -12,8 +12,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 59 {
-		t.Fatalf("expected 59 postgres migrations, got %d", len(got))
+	if len(got) != 58 {
+		t.Fatalf("expected 58 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -33,7 +33,7 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"CREATE TABLE IF NOT EXISTS alert_rules",
 		"CREATE TABLE IF NOT EXISTS alert_deliveries",
 		"CREATE TABLE IF NOT EXISTS event_ingest_outbox",
-		"CREATE TABLE IF NOT EXISTS event_months",
+		"CREATE TABLE event_months",
 		"CREATE TABLE IF NOT EXISTS daemon_settings",
 		"CREATE TABLE IF NOT EXISTS daemon_workloads",
 		"agent_secret_value",
@@ -90,7 +90,6 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"CREATE TABLE IF NOT EXISTS installation_state",
 		"idx_event_ingest_outbox_browse",
 		"idx_event_ingest_outbox_remote_addr",
-		"CREATE TABLE IF NOT EXISTS event_retractions",
 		"CREATE TABLE IF NOT EXISTS policy_assignments",
 		"idx_policy_assignments_current",
 		"ADD COLUMN IF NOT EXISTS assignment_revision BIGINT NOT NULL DEFAULT 0",
