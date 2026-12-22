@@ -7,7 +7,10 @@ import { popoverSurface } from "./menu";
 export const Popover = P.Root;
 export const PopoverTrigger = P.Trigger;
 
-/** A filterable list that opens from its trigger. `label` says what is chosen there: it names the panel and its search field. */
+/**
+ * A filterable list that opens from its trigger. `label` says what is chosen there: it names the panel and its search
+ * field. It closes without an animation: a list still fading out would reopen with the last search in its field.
+ */
 export function PopoverCommand({ label, className, ...props }: ComponentProps<typeof Command> & { label: string }) {
   return (
     <P.Portal>

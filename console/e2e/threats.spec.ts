@@ -118,6 +118,8 @@ test("an instance filter is picked by name, kept in the URL, and the list says h
     await route.fulfill({ response, json: contract(zListAgentsResponse, { items, total: items.length }) });
   });
   await page.goto(`/apps/${seed.application.id}/threats`);
+  // Whoever opens the picker again right after a choice must not meet the one that is still closing.
+  await page.addStyleTag({ content: "[data-state=closed] { animation-duration: 1s !important }" });
   const picker = page.getByRole("button", { name: new RegExp(`^${t.threats.instance}`) });
   await picker.click();
   await page.getByPlaceholder(t.threats.instance).fill(seed.agent.hostname);

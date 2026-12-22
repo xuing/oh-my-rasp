@@ -10,13 +10,15 @@ export const MenuRadioGroup = M.RadioGroup;
 
 export const popoverSurface =
   "z-50 min-w-44 overflow-hidden rounded-lg border border-border bg-surface p-1 text-sm shadow-pop " +
-  "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98 " +
-  "data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98";
+  "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98";
+
+const menuSurface =
+  popoverSurface + " data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98";
 
 export function MenuContent({ className, align = "end", sideOffset = 6, ...props }: ComponentProps<typeof M.Content>) {
   return (
     <M.Portal>
-      <M.Content align={align} sideOffset={sideOffset} className={cn(popoverSurface, className)} {...props} />
+      <M.Content align={align} sideOffset={sideOffset} className={cn(menuSurface, className)} {...props} />
     </M.Portal>
   );
 }
@@ -57,7 +59,7 @@ export function MenuSubTrigger({ className, ...props }: ComponentProps<typeof M.
 export function MenuSubContent({ className, ...props }: ComponentProps<typeof M.SubContent>) {
   return (
     <M.Portal>
-      <M.SubContent sideOffset={6} className={cn(popoverSurface, className)} {...props} />
+      <M.SubContent sideOffset={6} className={cn(menuSurface, className)} {...props} />
     </M.Portal>
   );
 }
