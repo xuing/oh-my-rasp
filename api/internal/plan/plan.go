@@ -8,20 +8,42 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// Operation is how the requests of one operation are read.
+// Operation is who may call one operation and how its requests are read.
 type Operation struct {
-	// Name is the operation's operationId.
-	Name       string
-	Parameters []*Parameter
+	// Name is the operation's operationId; Method and Pattern are the route
+	// the contract serves it at.
+	Name, Method, Pattern string
+	Capability            Capability
+	Parameters            []*Parameter
 	// Body is nil when the operation declares none.
 	Body *Body
 }
+
+// Capability is who may call an operation, as the contract declares it for
+// each one, as x-capability: Public, Session, Agent, or a value of the
+// contract's Capability enum, which a signed-in person must hold.
+type Capability string
+
+const (
+	// Public operations take no credentials.
+	Public Capability = "public"
+	// Session operations serve any signed-in person.
+	Session Capability = "session"
+	// Agent operations serve agents and daemons, by their application's
+	// credentials.
+	Agent Capability = "agent"
+)
+
+// CapabilityExtension is the member of an operation object that declares
+// its Capability.
+const CapabilityExtension = "x-capability"
 
 // Where a request carries a parameter (Parameter.In). A parameter carried
 // anywhere else does not compile.
@@ -78,13 +100,20 @@ type Body struct {
 
 // Compile is the plan of the operation the contract declares at method and
 // pattern, whose handler takes a body of the Go type body (nil without
-// one). strict holds a request to everything its schemas say, as the
-// console contract does; the frozen agent contract is only read, its
-// handlers answering what they always did. It fails when the contract
-// says something a request cannot be read by, when the Go type is not the
-// one the schema describes, or when the body's limits do not hold the
-// largest body its schema allows.
-func Compile(doc *openapi3.T, method string, pattern string, body reflect.Type, strict bool) (*Operation, error) {
+// one). A request is held to everything its schemas say, as the console
+// contract does, unless an agent makes it: the frozen agent contract is
+// only read, its handlers answering what they always did. It fails when
+// the operation does not declare its Capability, when the contract says
+// something a request cannot be read by, when the Go type is not the one
+// the schema describes, or when the body's limits do not hold the largest
+// body its schema allows.
+func Compile(doc *openapi3.T, method string, pattern string, body reflect.Type) (*Operation, error) {
+	return compileOperation(doc, method, pattern, body, nil)
+}
+
+// compileOperation is Compile, holding a request to its whole schema when
+// strict says so, and when strict is nil unless an agent makes it.
+func compileOperation(doc *openapi3.T, method string, pattern string, body reflect.Type, strict *bool) (*Operation, error) {
 	item := doc.Paths.Value(pattern)
 	var declared *openapi3.Operation
 	if item != nil {
@@ -93,9 +122,17 @@ func Compile(doc *openapi3.T, method string, pattern string, body reflect.Type, 
 	if declared == nil {
 		return nil, fmt.Errorf("the contract declares no operation %s %s", method, pattern)
 	}
-	op := &Operation{Name: declared.OperationID}
+	op := &Operation{Name: declared.OperationID, Method: method, Pattern: pattern}
 	fail := func(format string, args ...any) (*Operation, error) {
 		return nil, fmt.Errorf("%s: %s", op.Name, fmt.Sprintf(format, args...))
+	}
+	var err error
+	if op.Capability, err = capability(doc, declared); err != nil {
+		return fail("%v", err)
+	}
+	if strict == nil {
+		holds := op.Capability != Agent
+		strict = &holds
 	}
 	parameters := declared.Parameters
 	for _, shared := range item.Parameters {
@@ -104,7 +141,7 @@ func Compile(doc *openapi3.T, method string, pattern string, body reflect.Type, 
 		}
 	}
 	for _, ref := range parameters {
-		parameter, err := compileParameter(ref.Value, strict)
+		parameter, err := compileParameter(ref.Value, *strict)
 		if err != nil {
 			return fail("%v", err)
 		}
@@ -121,7 +158,7 @@ func Compile(doc *openapi3.T, method string, pattern string, body reflect.Type, 
 	if !request.Required || len(request.Content) != 1 || media == nil || media.Schema == nil {
 		return fail("a request body must be required and JSON alone, with a schema")
 	}
-	root, err := compile(media.Schema.Value, body, strict, op.Name)
+	root, err := compile(media.Schema.Value, body, *strict, op.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +181,23 @@ func Compile(doc *openapi3.T, method string, pattern string, body reflect.Type, 
 	op.Body.structure = allocated(int64(body.Size())) + root.structure(body, int64(limits.Values))
 	op.Body.perValue = root.perValue(body)
 	return op, nil
+}
+
+// capability is the Capability the operation declares.
+func capability(doc *openapi3.T, declared *openapi3.Operation) (Capability, error) {
+	value, _ := declared.Extensions[CapabilityExtension].(string)
+	switch c := Capability(value); c {
+	case "":
+		return "", fmt.Errorf("it must declare %s: %s, %s, %s or a value of the Capability enum", CapabilityExtension, Public, Session, Agent)
+	case Public, Session, Agent:
+		return c, nil
+	}
+	if doc.Components != nil {
+		if enum := doc.Components.Schemas["Capability"]; enum != nil && enum.Value != nil && slices.Contains(enum.Value.Enum, any(value)) {
+			return Capability(value), nil
+		}
+	}
+	return "", fmt.Errorf("its %s %q is none of %s, %s, %s or a value of the Capability enum", CapabilityExtension, value, Public, Session, Agent)
 }
 
 func compileParameter(parameter *openapi3.Parameter, strict bool) (*Parameter, error) {
