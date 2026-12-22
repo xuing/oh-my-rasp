@@ -87,7 +87,7 @@ services:
 
   clickhouse:
     logging: *default-logging
-    image: clickhouse/clickhouse-server:26.11.23.9
+    image: clickhouse/clickhouse-server:26.11.24.18
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER}
