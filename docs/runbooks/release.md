@@ -82,13 +82,13 @@ git push origin "v$VERSION"
 
 `release.yml` strips the leading `v` from `v*.*.*` tags, or accepts manual `workflow_dispatch` with `version=<version>`.
 
-If the release has migrations, make it the one the next version upgrades from. Until then the migrations it shipped can still be edited by mistake. In the first change after the tag:
+If the release has migrations, pin them. Until then they can still be edited by mistake. In the first change after the tag:
 
 ```bash
 api/internal/storage/migrations/testdata/released.sh "v$VERSION"   # pins the checksum of every migration the tag holds
 ```
 
-Then set `lastRelease` and `released` in [upgrade.go](../../api/internal/storage/migrations/upgrade.go) to the tag and its last migration of each store. Upgrades from an older release then have to go through this one.
+`lastRelease` and `released` in [upgrade.go](../../api/internal/storage/migrations/upgrade.go) name the oldest release that a build still upgrades, and its last migration. Move them only to stop supporting that release. Its installations then have to upgrade to the named release first.
 
 ## GitHub Action Pinning
 
