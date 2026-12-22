@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+### Highlights
+
+- **A new web console.** It is built around one application and says what a change will do before you make it. It is in English, Chinese and Japanese.
+- **A smaller control plane.** One container serves the API and the console, and PostgreSQL is the only database. nginx and ClickHouse are gone.
+- **Fewer false alerts.** Builds, tests, uploads and framework startup are recognized for what they are. Where ordinary software does the same thing as an attack, some findings are now reported and no longer blocked.
+- **An upgrade that checks first.** It refuses, before it writes anything, whatever would change what an agent enforces.
+
+This release has breaking changes for API clients, for deployments and for the order of an upgrade. Read the upgrade notes first.
+
+### Verification
+
+- 125 of 125 Vulhub exploit scripts for Java 8 and later passed on the agent of this release, one build per Java line. The attack works without the agent and is stopped with it.
+- The 12 advisories that the shirudo package lists were replayed against the universal `ohmyrasp-agent-all.jar`, and all passed.
+- The benign corpus raised 0 findings on 416 inputs.
+
 ### Upgrade notes
 
 - Back up PostgreSQL first: the migrations below are forward-only, so a downgrade means restoring that backup ([upgrade runbook](docs/runbooks/upgrade-downgrade.md)).
@@ -54,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Ordinary builds, tests and uploads raise fewer false alerts.** The agents check who makes a call before they call it an attack. They recognize the JDK's own JMX registry lookup, the Git queries of JGit and Gradle, Maven compiling its own sources, XML catalogs on the class path, project DTDs, and class loaders that fill a private cache. Java source that only names a dangerous call in a comment or a string no longer counts as one ([Upload names and background activity](docs/detection.md#upload-names-and-background-activity)).
 - **Some findings are now reported and no longer blocked.** A login with a known default credential on a management path is one, unless a policy on a JDK 21 or 25 agent blocks it. Outside a request, so are a process that a Groovy, JavaScript or `javax.script` script starts, an XML entity fetched over a protocol, Java source compiled at run time that starts a process, and an archive or class written into a web root without `../` in its path. A script that Elasticsearch or a Gremlin server (HugeGraph) runs for a client is still blocked, and so is an entity that names a protected file ([Outside an HTTP request](docs/detection.md#outside-an-http-request)).
 - **An agent can report an observation, which is not an attack.** It is something the application did that is worth a record and was judged harmless, such as an upload with a plain `.html` name. The console lists it in Threats under the type Observation. It counts in no attack figure and triggers no alert on attacks.
+- The JDK's own FTP client is checked when it connects. Creating and configuring the connection object no longer counts as an outbound request.
 - A finding outside a request that looks like background work, such as a build writing an archive, keeps its record with severity `high` at most. What is blocked does not change by it.
 
 ### Fixed
