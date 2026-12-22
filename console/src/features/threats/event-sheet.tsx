@@ -7,6 +7,7 @@ import { actorName } from "@/api/actor";
 import type { SecurityEvent } from "@/api/gen/types.gen";
 import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
+import { PolicyLink } from "../policies/running-policy";
 import { scoped, useAppScope } from "@/shell/app-scope";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
@@ -80,6 +81,7 @@ function EventDetail({ event }: { event: SecurityEvent }) {
   const { t, fmt } = useI18n();
   const { app } = useAppScope();
   const environment = app.environments.find((candidate) => candidate.id === event.environment_id);
+  const source = event.request?.remote_addr;
   const request = [event.request?.method, [event.request?.uri, event.request?.query].filter(Boolean).join("?")].filter(Boolean).join(" ");
   const attributes = event.attributes && Object.keys(event.attributes).length > 0 ? JSON.stringify(event.attributes, null, 2) : undefined;
   const items = [
@@ -98,23 +100,29 @@ function EventDetail({ event }: { event: SecurityEvent }) {
         </span>
       ),
     },
+    ...(source
+      ? [
+          {
+            label: t.threats.source,
+            value: (
+              <span className="grid gap-0.5">
+                <span className="flex flex-wrap items-baseline gap-x-3">
+                  <code className="font-mono text-[13px] break-all">{source}</code>
+                  <Link to="/apps/$appId/threats" params={{ appId: app.id }} search={{ remote_addr: source, range: "all" }} className={linkClass}>
+                    {t.threats.fromSource}
+                  </Link>
+                </span>
+                <span className="text-xs text-fg-subtle">{t.threats.sourceHint}</span>
+              </span>
+            ),
+          },
+        ]
+      : []),
     ...(event.hook ? [{ label: t.threats.hook, value: <code className="font-mono text-[13px]">{event.hook}</code> }] : []),
     ...(event.algorithm ? [{ label: t.threats.algorithm, value: <code className="font-mono text-[13px]">{event.algorithm}</code> }] : []),
     {
       label: t.threats.policyInForce,
-      value: event.policy_id ? (
-        <Link
-          to="/policies/$policyId"
-          params={{ policyId: event.policy_id }}
-          search={{ version: event.policy_version, q: event.algorithm }}
-          className={cn("font-mono text-[13px]", linkClass)}
-        >
-          {event.policy_id}
-          {event.policy_version ? ` · v${event.policy_version}` : ""}
-        </Link>
-      ) : (
-        <span className="text-fg-subtle">{t.threats.notReported}</span>
-      ),
+      value: event.policy ? <PolicyLink policy={event.policy} find={event.algorithm} /> : <span className="text-fg-subtle">{t.threats.notReported}</span>,
     },
     ...(event.confidence !== undefined ? [{ label: t.threats.confidence, value: fmt.percent(event.confidence / 100, 0) }] : []),
     ...(event.latency_us !== undefined ? [{ label: t.threats.latency, value: fmt.duration(event.latency_us) }] : []),

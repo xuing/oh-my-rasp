@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -60,9 +61,10 @@ func NormalizeEventSeverity(reported string) string {
 // IngestedEvent is the event a store keeps for a reported one. It takes only
 // the members a report may set: the server's own (deletion, purge, agent
 // details) start empty. The severity is kept as reported and read once, into
-// the severity every reader uses; the time is now when none was reported; attributes are
-// copied through JSON, as Postgres keeps them. ID is the reported one, for
-// the store to scope or replace.
+// the severity every reader uses; the time is now when none was reported;
+// attributes are copied through JSON, as Postgres keeps them, with the peer's
+// address in one spelling. ID is the reported one, for the store to scope or
+// replace.
 func IngestedEvent(reported SecurityEvent, now time.Time) (SecurityEvent, error) {
 	at := reported.OccurredAt
 	if at.IsZero() {
@@ -75,6 +77,7 @@ func IngestedEvent(reported SecurityEvent, now time.Time) (SecurityEvent, error)
 	if err != nil {
 		return SecurityEvent{}, err
 	}
+	respellRemoteAddr(attributes)
 	return SecurityEvent{
 		ID:               reported.ID,
 		Type:             reported.Type,
@@ -113,15 +116,47 @@ func EventActionClass(reported string) string {
 // reported one.
 type EventRequest struct {
 	Method, URI, Query string
+	// RemoteAddr is the peer the application's container named.
+	RemoteAddr string
 }
 
 // EventRequestOf reads the request from the daemon's dotted attributes
 // ("request.uri") or from a nested "request" object other producers send.
 func EventRequestOf(attributes map[string]any) EventRequest {
 	return EventRequest{
-		Method: requestAttribute(attributes, "method"),
-		URI:    requestAttribute(attributes, "uri"),
-		Query:  requestAttribute(attributes, "query"),
+		Method:     requestAttribute(attributes, "method"),
+		URI:        requestAttribute(attributes, "uri"),
+		Query:      requestAttribute(attributes, "query"),
+		RemoteAddr: requestAttribute(attributes, "remote_addr"),
+	}
+}
+
+// remoteAddress is the one spelling of an IP address that events are stored
+// and filtered by. Containers spell one address in several ways: Tomcat
+// writes IPv6 in full, Jetty in brackets, and a dual-stack socket an IPv4
+// peer as ::ffff:a.b.c.d. A zone names an interface of the reporting host.
+func remoteAddress(reported string) (string, bool) {
+	text := strings.TrimSpace(reported)
+	if inner, ok := strings.CutPrefix(text, "["); ok {
+		text = strings.TrimSuffix(inner, "]")
+	}
+	addr, err := netip.ParseAddr(text)
+	if err != nil {
+		return "", false
+	}
+	return addr.Unmap().WithZone("").String(), true
+}
+
+// respellRemoteAddr rewrites the peer address attributes report, where
+// EventRequestOf reads it, as remoteAddress spells it. What is no address
+// stays as reported.
+func respellRemoteAddr(attributes map[string]any) {
+	nested, _ := attributes["request"].(map[string]any)
+	for key, members := range map[string]map[string]any{"request.remote_addr": attributes, "remote_addr": nested} {
+		reported, _ := members[key].(string)
+		if address, ok := remoteAddress(reported); ok {
+			members[key] = address
+		}
 	}
 }
 
@@ -183,7 +218,10 @@ type EventFilter struct {
 	Actions       []string
 	Hook          string
 	Algorithm     string
-	// Search matches the message or the request URI, ignoring case.
+	// RemoteAddr is the address of the request's peer, in any spelling.
+	RemoteAddr string
+	// Search matches the message, the request URI or the peer's address,
+	// ignoring case.
 	Search string
 	// From and To bound occurred_at to [From, To); unset is unbounded.
 	From EventTime
@@ -212,6 +250,13 @@ func (f EventFilter) Normalize() (EventFilter, error) {
 		if utf8.RuneCountInString(text.value) > maxEventFilterText {
 			fields = append(fields, FieldError{Path: text.path, Code: FieldTooLong, Message: fmt.Sprintf("must be at most %d characters", maxEventFilterText)})
 		}
+	}
+	if f.RemoteAddr != "" {
+		address, ok := remoteAddress(f.RemoteAddr)
+		if !ok {
+			fields = append(fields, FieldError{Path: "/remote_addr", Code: FieldInvalidFormat, Message: "must be an IPv4 or IPv6 address"})
+		}
+		f.RemoteAddr = address
 	}
 	if len(fields) > 0 {
 		return EventFilter{}, ValidationError{Fields: fields}

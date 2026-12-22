@@ -1,23 +1,23 @@
 import { z } from "zod";
-import type { ListBaselineFindingsData, ListDependenciesData } from "@/api/gen/types.gen";
-import { zListBaselineFindingsQuery, zListDependenciesQuery } from "@/api/gen/zod.gen";
+import type { ListBaselineChecksData, ListDependenciesData } from "@/api/gen/types.gen";
+import { zListBaselineChecksQuery, zListDependenciesQuery } from "@/api/gen/zod.gen";
 
 const dependencies = zListDependenciesQuery.shape;
-const findings = zListBaselineFindingsQuery.shape;
+const checks = zListBaselineChecksQuery.shape;
 
 /** Both views keep their filters in the URL; switching views starts the other one unfiltered. */
 export const softwareSearch = z.object({
   view: z.enum(["dependencies", "baseline"]).optional().catch(undefined),
   // q feeds whichever view is shown, so it keeps to both views' rule.
-  q: dependencies.q.and(findings.q).catch(undefined),
+  q: dependencies.q.and(checks.q).catch(undefined),
   ecosystem: dependencies.ecosystem.catch(undefined),
   risk: z.enum(["vulnerable", "exploited"]).optional().catch(undefined),
   min_severity: dependencies.min_severity.catch(undefined),
-  severity: findings.severity.catch(undefined),
-  status: findings.status.catch(undefined),
+  severity: checks.severity.catch(undefined),
+  status: checks.status.catch(undefined),
   offset: z.number().int().min(0).optional().catch(undefined),
   dependency: z.string().optional().catch(undefined),
-  finding: z.string().optional().catch(undefined),
+  check: z.string().optional().catch(undefined),
 });
 
 export type SoftwareSearch = z.infer<typeof softwareSearch>;
@@ -34,12 +34,13 @@ export function dependencyFilters(search: SoftwareSearch, scope: Scope): NonNull
   };
 }
 
-export function findingFilters(search: SoftwareSearch, scope: Scope): NonNullable<ListBaselineFindingsData["query"]> {
+/** What the baseline view shows: these select its checks, and the findings a check opens to, so its counts match them. */
+export function checkFilters(search: SoftwareSearch, scope: Scope): NonNullable<ListBaselineChecksData["query"]> {
   return { ...scope, q: search.q?.trim() || undefined, severity: search.severity, status: search.status };
 }
 
 export const hasDependencyFilters = (search: SoftwareSearch) => Boolean(search.q?.trim() || search.ecosystem || search.risk || search.min_severity);
-export const hasFindingFilters = (search: SoftwareSearch) => Boolean(search.q?.trim() || search.severity || search.status);
+export const hasCheckFilters = (search: SoftwareSearch) => Boolean(search.q?.trim() || search.severity || search.status);
 export const clearedFilters = {
   q: undefined,
   ecosystem: undefined,

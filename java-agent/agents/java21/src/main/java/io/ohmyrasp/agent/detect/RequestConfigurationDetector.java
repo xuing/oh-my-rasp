@@ -190,13 +190,7 @@ final class RequestConfigurationDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactSchedulerShellJobQuery(request.query()),
-        parameters,
-        request.headers(),
-        request.body());
+    return request.rewritten(redactSchedulerShellJobQuery(request.query()), parameters, request.headers(), request.body());
   }
 
   private static String redactSchedulerShellJobQuery(String query) {
@@ -268,12 +262,7 @@ final class RequestConfigurationDetector {
         parameters.put(name, values == null ? List.of() : values);
       }
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactDebugProcessLaunchQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactDebugProcessLaunchQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactDebugProcessLaunchQuery(String query) {
@@ -403,12 +392,7 @@ final class RequestConfigurationDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactDynamicScriptConfigQuery(request, controlPath),
-        parameters,
-        request.headers());
+    return request.rewritten(redactDynamicScriptConfigQuery(request, controlPath), parameters, request.headers());
   }
 
   private static String redactDynamicScriptConfigQuery(RequestContext request, boolean controlPath) {
@@ -596,12 +580,7 @@ final class RequestConfigurationDetector {
       String value = field.getValue();
       headers.put(field.getKey(), jndiLookupProtocol(value).isBlank() ? value : "[redacted]");
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactJndiLookupQuery(request.query(), jndiDriverSelector),
-        parameters,
-        headers);
+    return request.rewritten(redactJndiLookupQuery(request.query(), jndiDriverSelector), parameters, headers);
   }
 
   private static String redactJndiLookupQuery(String query, boolean jndiDriverSelector) {

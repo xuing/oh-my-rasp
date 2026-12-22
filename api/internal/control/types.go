@@ -219,6 +219,9 @@ type SecurityEvent struct {
 	PurgedAt *time.Time `json:"-"`
 	// Agent is filled by browsing reads; nil when the agent no longer exists.
 	Agent *EventAgent `json:"-"`
+	// PolicyName is filled by browsing reads; empty when PolicyID names no
+	// policy the event's application can run.
+	PolicyName string `json:"-"`
 }
 
 const DefaultAgentOfflineTTL = 90 * time.Second
@@ -315,13 +318,16 @@ func (f BaselineFinding) AgentDisplayName() string {
 	return cmp.Or(f.AgentAlias, f.AgentHostname, f.AgentID)
 }
 
-// BaselineFindingQuery filters findings; the caller's applications come from
-// the context (tenancy.FromContext).
+// BaselineFindingQuery filters findings, for the list of them and the list of
+// their checks; the caller's applications come from the context
+// (tenancy.FromContext).
 type BaselineFindingQuery struct {
 	ApplicationID string
 	EnvironmentID string
 	Severity      string
 	Status        string
+	// CheckID keeps one check, by its exact id.
+	CheckID string
 	// Q matches the title, check id or resource, ignoring case.
 	Q      string
 	Limit  int
@@ -330,6 +336,26 @@ type BaselineFindingQuery struct {
 
 type BaselineFindingPage struct {
 	Items []BaselineFinding
+	Total int
+}
+
+// BaselineCheck is one check over the findings a query selects: how many have
+// each status, and what the one observed last says of the check.
+type BaselineCheck struct {
+	CheckID     string
+	Title       string
+	Category    string
+	Severity    string
+	Remediation string
+	Failed      int
+	Warning     int
+	Passed      int
+	Suppressed  int
+	ObservedAt  time.Time
+}
+
+type BaselineCheckPage struct {
+	Items []BaselineCheck
 	Total int
 }
 
@@ -473,6 +499,19 @@ type AlertDelivery struct {
 	// worded LastError, naming the target by scheme and host only. An error
 	// recorded by an earlier version, unset here, can hold the whole URL.
 	LastErrorSanitized bool `json:"-"`
+	// ApplicationName and Event are filled when deliveries are listed.
+	ApplicationName string             `json:"-"`
+	Event           AlertDeliveryEvent `json:"-"`
+}
+
+// AlertDeliveryEvent is what a list of deliveries says of the event each is
+// about.
+type AlertDeliveryEvent struct {
+	Message    string
+	Severity   string
+	OccurredAt EventTime
+	Hook       string
+	Algorithm  string
 }
 
 // AlertDispatch is one send of one delivery: Token fences its completion, and

@@ -1048,22 +1048,26 @@ fn every_golden_detection_uploads_the_body_the_daemon_builds() {
                 "{name} detail.{key}"
             );
         }
-        for key in ["method", "uri", "query"] {
+        for key in ["method", "uri", "query", "remote_addr"] {
             assert_eq!(
                 attributes.get(&format!("request.{key}")),
                 raw.get("request").and_then(|r| r.get(key)),
                 "{name} request.{key}"
             );
         }
-        // Parameters and headers stay local: only the method, URI and query string are forwarded.
+        // Parameters and headers stay local: only the method, URI, query string and peer are forwarded.
         let members: BTreeSet<&String> = attributes
             .keys()
             .filter(|k| k.starts_with("request."))
             .collect();
         assert!(
-            members
-                .iter()
-                .all(|k| ["request.method", "request.uri", "request.query"].contains(&k.as_str())),
+            members.iter().all(|k| [
+                "request.method",
+                "request.uri",
+                "request.query",
+                "request.remote_addr"
+            ]
+            .contains(&k.as_str())),
             "{name}: {members:?}"
         );
     }

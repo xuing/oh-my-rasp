@@ -13,16 +13,17 @@ export function useCoverage(applicationId?: string) {
   return useQuery({ ...listPolicyCoverageOptions({ query: { application_id: applicationId } }), enabled: may("listPolicyCoverage") });
 }
 
-/** A policy version by name, opening its rules. */
-export function PolicyLink({ policy, className }: { policy: PolicyRef; className?: string }) {
+/** A policy version by name, opening its rules, or with `find` those that name it. Version 0 is one the agent did not say. */
+export function PolicyLink({ policy, find, className }: { policy: PolicyRef; find?: string | undefined; className?: string }) {
   return (
     <Link
       to="/policies/$policyId"
       params={{ policyId: policy.policy_id }}
-      search={{ version: policy.version }}
+      search={{ version: policy.version || undefined, q: find }}
       className={cn("font-medium", linkClass, className)}
     >
-      {policy.policy_name || policy.policy_id} v{policy.version}
+      {policy.policy_name || policy.policy_id}
+      {policy.version ? ` v${policy.version}` : null}
     </Link>
   );
 }

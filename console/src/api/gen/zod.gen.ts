@@ -1091,6 +1091,17 @@ export const zEventSeverity = z.enum([
 ]);
 
 /**
+ * What the event a delivery is about says happened. getEvent answers the whole event.
+ */
+export const zAlertDeliveryEvent = z.object({
+    message: z.string(),
+    severity: zEventSeverity,
+    occurred_at: z.iso.datetime({ offset: true }),
+    hook: z.string().optional(),
+    algorithm: z.string().optional()
+});
+
+/**
  * From the agent's action, ignoring ASCII case and the ASCII spaces and control characters around it: block or blocked→blocked, log or logged→logged, anything else or missing→unknown. The overview's attack counts classify actions the same way.
  */
 export const zEventAction = z.enum([
@@ -1108,7 +1119,8 @@ export const zEventAgentRef = z.object({
 export const zEventRequest = z.object({
     method: z.string().optional(),
     uri: z.string().optional(),
-    query: z.string().optional()
+    query: z.string().optional(),
+    remote_addr: z.string().optional()
 });
 
 export const zSecurityEvent = z.object({
@@ -1118,8 +1130,7 @@ export const zSecurityEvent = z.object({
     environment_id: z.string(),
     agent_id: z.string(),
     agent: zEventAgentRef.optional(),
-    policy_id: z.string().optional(),
-    policy_version: z.int().optional(),
+    policy: zPolicyRef.optional(),
     hook: z.string().optional(),
     algorithm: z.string().optional(),
     severity: zEventSeverity,
@@ -1207,6 +1218,27 @@ export const zBaselineSeverity = z.enum([
     'low',
     'info'
 ]);
+
+/**
+ * One check over the findings that match the filters: `failed`, `warning`, `passed` and `suppressed` count them by status, one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category`, `severity` and `remediation` are those of the finding observed last.
+ */
+export const zBaselineCheck = z.object({
+    check_id: z.string(),
+    title: z.string(),
+    category: z.string(),
+    severity: zBaselineSeverity,
+    remediation: z.string().optional(),
+    failed: z.int(),
+    warning: z.int(),
+    passed: z.int(),
+    suppressed: z.int(),
+    observed_at: z.iso.datetime({ offset: true })
+});
+
+export const zBaselineCheckList = z.object({
+    items: z.array(zBaselineCheck),
+    total: z.int()
+});
 
 export const zBaselineStatus = z.enum([
     'failed',
@@ -1336,10 +1368,12 @@ export const zAlertRuleList = z.object({
 export const zAlertDelivery = z.object({
     id: z.string(),
     application_id: z.string().optional(),
+    application_name: z.string().optional(),
     alert_rule_id: z.string().optional(),
     alert_rule_name: z.string(),
     event_id: z.string(),
     event_type: zAlertEventType,
+    event: zAlertDeliveryEvent.optional(),
     severity: zVulnerabilitySeverity,
     target: z.string(),
     status: zAlertDeliveryStatus,
@@ -1689,6 +1723,11 @@ export const zEventTypeQuery = z.array(zEventType).max(5);
 export const zSeverityQuery = z.array(zEventSeverity).max(6);
 
 export const zActionQuery = z.array(zEventAction).max(3);
+
+/**
+ * Events whose request came from this IPv4 or IPv6 address, in any spelling. Anything else is 400.
+ */
+export const zRemoteAddrQuery = z.string();
 
 /**
  * Process liveness.
@@ -2161,11 +2200,27 @@ export const zGetDependencySummaryQuery = z.object({
  */
 export const zGetDependencySummaryResponse = zDependencySummary;
 
+export const zListBaselineChecksQuery = z.object({
+    application_id: zResourceId.optional(),
+    environment_id: zResourceId.optional(),
+    severity: zBaselineSeverity.optional(),
+    status: zBaselineStatus.optional(),
+    q: z.string().max(200).optional(),
+    limit: z.int().gte(1).lte(500).optional().default(100),
+    offset: z.int().gte(0).optional().default(0)
+});
+
+/**
+ * Checks, worst first
+ */
+export const zListBaselineChecksResponse = zBaselineCheckList;
+
 export const zListBaselineFindingsQuery = z.object({
     application_id: zResourceId.optional(),
     environment_id: zResourceId.optional(),
     severity: zBaselineSeverity.optional(),
     status: zBaselineStatus.optional(),
+    check_id: z.string().optional(),
     q: z.string().max(200).optional(),
     limit: z.int().gte(1).lte(500).optional().default(100),
     offset: z.int().gte(0).optional().default(0)
@@ -2437,6 +2492,7 @@ export const zListEventsQuery = z.object({
     algorithm: z.string().max(200).optional(),
     agent_id: zResourceId.optional(),
     policy_id: zResourceId.optional(),
+    remote_addr: z.string().optional(),
     q: z.string().max(200).optional(),
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional(),
@@ -2460,6 +2516,7 @@ export const zGetEventFacetsQuery = z.object({
     algorithm: z.string().max(200).optional(),
     agent_id: zResourceId.optional(),
     policy_id: zResourceId.optional(),
+    remote_addr: z.string().optional(),
     q: z.string().max(200).optional(),
     from: z.iso.datetime({ offset: true }).optional(),
     to: z.iso.datetime({ offset: true }).optional(),

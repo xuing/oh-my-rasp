@@ -17,9 +17,11 @@ class DetectorEngineDispatchTest {
         Map.of("user-agent", "nikto", "authorization", basic));
     assertEquals("request_default_credential", engine.detectRequest(multiple).orElseThrow().algorithm());
 
-    var credentials = new RequestContext("GET", "/manager/html", "", Map.of(), Map.of("authorization", basic));
+    var credentials = new RequestContext("GET", "/manager/html", "", Map.of(), Map.of("authorization", basic))
+        .withRemoteAddr("203.0.113.7");
     var finding = engine.detectRequest(credentials).orElseThrow();
     assertEquals("request_default_credential", finding.algorithm());
     assertEquals("Basic [redacted]", finding.request().headers().get("authorization"));
+    assertEquals("203.0.113.7", finding.request().remoteAddr());
   }
 }

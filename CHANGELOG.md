@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Writes from API replicas still on the previous version fail once migration 051 has run, because the column they write is gone. Stop the old replicas or finish the rollout quickly.
 - On its first start the API gives every account a sign-in key, its email lowercased. If two accounts' emails are equal once lowercased, the API refuses to start, keys no account, and names the accounts in the error. Give all but one of each group another email (`UPDATE users SET email = ... WHERE id = ...`) or delete them, then start again.
 - ClickHouse's `security_events` and `performance_events` tables are recreated empty and rebuilt from PostgreSQL, newest month first. Until `ohmyrasp_event_projection_unprojected_months` reaches zero, the event overview and observability views show fewer events than PostgreSQL holds.
+- PostgreSQL migration `059_index_events_by_remote_addr.sql` rewrites the event table and builds an index on it while the table is locked, so the API ingests no events until it is done. Allow for the time and for free disk space the size of the table.
 - API clients must send `expected_revision` with every update (see Changed below): updates without it are refused with `400`.
-- API clients that read a policy-assignment preview, an agent's policy status or the algorithm catalogue must read the new members (see Changed below).
+- API clients that read a policy-assignment preview, an agent's policy status, an event's policy or the algorithm catalogue must read the new members (see Changed below).
 
 ### Changed
 
@@ -31,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The API answers what an assignment change will do.** A preview lists `changes`: how many agents go from which version to which, unchanged ones included. It also gives `smallest_canary_percent`, the smallest canary that reaches one of them. `target_agents`, `baseline_agents` and `unprotected_agents` are gone.
 - **An agent that reported no installed policy is `not_reported`.** The policy status `unknown` is gone, and an agent whose report names no installed policy no longer counts as `drift`. An agent carries `installed_policy`, with the policy's name, in place of the `installed_policy_id` and `installed_policy_version` of its `runtime_state`. The agent contract still answers both.
+- **An event names the policy it was judged by.** `GET /api/v1/events` and `GET /api/v1/events/{event_id}` answer `policy`, with the policy's id, name and version, in place of `policy_id` and `policy_version`. Agents still send those two, and the filter is still `policy_id`.
 - **Every detection algorithm has a title and a description.** `GET /api/v1/policies/algorithms` lists each algorithm as `id`, `title` and `description` (was the bare id). The default rules take their names and descriptions from it. Policy versions made before keep their rules as they are.
 - **A rule that can never match is refused.** An expression that excludes the hook or the algorithm its rule names is answered at `/expression`. A built-in rule that names an algorithm needs no expression. The algorithm `<hook>_match`, which no agent ever reported, is no longer accepted.
 
@@ -41,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `GET /api/v1/users/{userID}` returns one user (`admin`).
+- **Events name the address they came from.** The agents on every line report the peer of the request a detection belongs to, `getRemoteAddr()`, as `request.remote_addr`. An event's `request` returns it, `GET /api/v1/events` and `GET /api/v1/events/facets` take it as the filter `remote_addr`, and `q` matches it. `X-Forwarded-For` is not read: behind a proxy, let the container resolve the client ([Request address](docs/agent.md#request-address)). Agents, daemon and API all have to be upgraded; events stored earlier have no address.
+- **An alert delivery says what happened.** `GET /api/v1/alert-deliveries` answers each delivery with `application_name` and `event`: the event's message, severity, time, hook and algorithm. A caller without `events:read` gets no `event`. The delivery's own `severity` is still the rule's.
+- `GET /api/v1/baseline-checks` lists baseline findings by check, the worst first: how many failed, warn, passed or are suppressed, with the title and the remediation of the one observed last. `GET /api/v1/baseline-findings` takes `check_id`, which opens one check to its hosts.
 - `GET /api/v1/policy-coverage` says what runs in each environment: the assignment in force, the number of agents on each policy version, and how many agents only report.
 - Settings carry `inherited`, the value each field takes when it is cleared, and an application's settings name the environments that set something themselves (`environments_with_own`).
 - `POST /api/v1/policies/test` answers with `checks`: everything the rule asks of the event, what the event holds, and whether it matched.

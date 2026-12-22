@@ -165,6 +165,22 @@ export function ThreatsPage() {
       cell: (event) => (event.type === "attack" ? <ActionBadge action={event.action} /> : null),
     },
     {
+      id: "source",
+      header: t.threats.source,
+      width: 9.5,
+      rank: 2,
+      cell: (event) => {
+        const address = event.request?.remote_addr;
+        return address ? (
+          <span title={address} className="block truncate font-mono text-[13px] text-fg-muted">
+            {address}
+          </span>
+        ) : (
+          <span className="text-fg-subtle">—</span>
+        );
+      },
+    },
+    {
       id: "confidence",
       header: t.threats.confidence,
       align: "right",
@@ -310,6 +326,7 @@ export function ThreatsPage() {
             onChange={(hook) => setSearch({ hook })}
           />
         ) : null}
+        {search.remote_addr ? <FilterChip label={t.threats.source} value={search.remote_addr} onRemove={() => setSearch({ remote_addr: undefined })} /> : null}
         {search.algorithm ? <FilterChip label={t.threats.algorithm} value={search.algorithm} onRemove={() => setSearch({ algorithm: undefined })} /> : null}
       </FilterBar>
 

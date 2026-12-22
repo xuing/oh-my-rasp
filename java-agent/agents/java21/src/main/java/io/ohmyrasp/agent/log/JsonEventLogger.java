@@ -1016,6 +1016,9 @@ public final class JsonEventLogger {
     field(builder, "method", current.method()).append(',');
     field(builder, "uri", EventRedactor.redactRequestUri(current.uri())).append(',');
     field(builder, "query", redactedQuery(current.query())).append(',');
+    if (!current.remoteAddr().isEmpty()) {
+      field(builder, "remote_addr", current.remoteAddr()).append(',');
+    }
     builder.append("\"parameters\":");
     parameterMap(builder, current.parameters());
     builder.append(',');

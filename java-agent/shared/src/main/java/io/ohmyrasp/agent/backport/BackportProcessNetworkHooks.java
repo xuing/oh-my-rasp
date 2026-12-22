@@ -32,6 +32,7 @@ import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
 import static io.ohmyrasp.agent.backport.BackportSqlHooks.*;
 import static io.ohmyrasp.agent.backport.BackportFileHooks.*;
 import static io.ohmyrasp.agent.backport.BackportDeserExpressionHooks.*;
+import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestOrigin;
 import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Process launch, JNDI, HTTP/SSRF transport, and Base64 hooks for the backport lines. */
@@ -222,19 +223,16 @@ final class BackportProcessNetworkHooks {
     if (block) throw line().block("OhMyRASP blocked a remote JNDI lookup");
   }
 
-  static final HttpTransportObservation.Submissions<List<String>> HTTP_SUBMISSIONS =
-      new HttpTransportObservation.Submissions<List<String>>();
+  static final HttpTransportObservation.Submissions<RequestOrigin> HTTP_SUBMISSIONS =
+      new HttpTransportObservation.Submissions<RequestOrigin>();
 
   static void captureHttpSubmission(Object exchange, java.net.URI uri) {
     if (inactive()) return;
     if (RaspRuntime.detectionOff()) return;
     List<String> urls = requestUrls();
     // A submission inside a request carries that request onto the thread that runs the exchange, whether or not
-    // the request supplied a URL, as on the primary: the exchange's finding is then inside a request. One from a
-    // request with a body carries that too (BodyOrigin), so the exchange's event is built as on the request.
-    List<String> origin = urls != null ? urls : DISPATCH.inRequest() ? java.util.Collections.<String>emptyList() : null;
-    if (origin != null && requestHasBody()) origin = new BodyOrigin(origin);
-    HTTP_SUBMISSIONS.capture(exchange, origin);
+    // the request supplied a URL, as on the primary: the exchange's finding is then inside a request.
+    HTTP_SUBMISSIONS.capture(exchange, urls != null || DISPATCH.inRequest() ? RequestOrigin.of(urls) : null);
     if (urls != null && uri != null && urls.contains(urlParts(uri).comparisonKey)) {
       HttpTransportObservation.selectedSubmission(exchange, uri);
     }
@@ -266,7 +264,7 @@ final class BackportProcessNetworkHooks {
 
   static void inspectHttpExchange(Object exchange, java.net.URI uri, String peer) {
     long started = System.nanoTime();
-    List<String> origin = HTTP_SUBMISSIONS.origin(exchange);
+    RequestOrigin origin = HTTP_SUBMISSIONS.origin(exchange);
     Finding finding = classifyUrlOpen(uri, origin, peer, HttpTransportObservation.changedOrigin(exchange, uri));
     if (finding == null) {
       recordRuleTiming(ORD_SSRF_COMMON, false, started);
@@ -279,15 +277,14 @@ final class BackportProcessNetworkHooks {
       return;
     }
     // An exchange submitted inside a request carries it (origin): inside a request on whatever thread runs it.
-    boolean carried = origin instanceof BodyOrigin && CARRIED_BODY.get() == null;
-    if (carried) CARRIED_BODY.set(Boolean.TRUE);
+    if (origin != null) CARRIED.set(origin);
     try {
       boolean block = shouldBlockCarried(finding, origin != null);
       recordRuleTiming(finding.algorithm, block, started);
       emitHttpDestination(finding, "HTTP.acquireExchange",
           peer == null ? "http_exchange_acquire" : "http_resolved_route", block, peer);
     } finally {
-      if (carried) CARRIED_BODY.remove();
+      CARRIED.remove();
     }
   }
 
@@ -297,15 +294,6 @@ final class BackportProcessNetworkHooks {
     if (body != null && body.version() > 0) return true;
     RequestSnapshot request = CURRENT_REQUEST.get();
     return request != null && request.formBody;
-  }
-
-  /** The URLs a request with a body supplied, carried with an operation it submitted to another thread. */
-  static final class BodyOrigin extends ArrayList<String> {
-    private static final long serialVersionUID = 1L;
-
-    BodyOrigin(List<String> urls) {
-      super(urls);
-    }
   }
 
   static void beforeUrlConnectionFactory(URL url) {

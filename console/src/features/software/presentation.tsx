@@ -1,4 +1,5 @@
-import type { BaselineStatus, Dependency } from "@/api/gen/types.gen";
+import type { BaselineCheck, BaselineStatus, Dependency } from "@/api/gen/types.gen";
+import { zBaselineStatus } from "@/api/gen/zod.gen";
 import { useI18n } from "@/i18n";
 import { Badge, type BadgeTone } from "@/ui/badge";
 import { Tooltip } from "@/ui/controls";
@@ -10,6 +11,29 @@ const statusTones: Record<BaselineStatus, BadgeTone> = { failed: "danger", warni
 export function FindingStatus({ status }: { status: BaselineStatus }) {
   const { t } = useI18n();
   return <Badge tone={statusTones[status]}>{t.software.statuses[status]}</Badge>;
+}
+
+const countTones: Record<BaselineStatus, string> = {
+  failed: "font-medium text-danger-text",
+  warning: "font-medium text-warn-text",
+  passed: "text-fg-muted",
+  suppressed: "text-fg-subtle",
+};
+
+/** How the hosts of a check fared, worst first, without the outcomes nobody had: "2 failed · 14 passed". */
+export function CheckCounts({ check }: { check: BaselineCheck }) {
+  const { t, fmt } = useI18n();
+  return (
+    <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm tnum">
+      {zBaselineStatus.options
+        .filter((status) => check[status] > 0)
+        .map((status) => (
+          <span key={status} className={countTones[status]}>
+            {t.software.counts[status](fmt.number(check[status]))}
+          </span>
+        ))}
+    </span>
+  );
 }
 
 export function KevBadge() {

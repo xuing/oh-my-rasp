@@ -41,6 +41,7 @@ export const operationCapability = {
   listAlertRules: "alert_rules:read",
   listApplications: "applications:read",
   listAuditLogs: "audit_logs:read",
+  listBaselineChecks: "events:read",
   listBaselineFindings: "events:read",
   listDependencies: "events:read",
   listEvents: "events:read",

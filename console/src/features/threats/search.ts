@@ -16,6 +16,7 @@ export const threatsSearch = z.object({
   algorithm: query.algorithm.catch(undefined),
   agent: query.agent_id.catch(undefined),
   policy: query.policy_id.catch(undefined),
+  remote_addr: query.remote_addr.catch(undefined),
   // A preset window, or `custom` with bounds of its own; either bound may be open.
   range: z
     .union([timeRangeSchema, z.literal("custom")])
@@ -60,6 +61,7 @@ export function eventFilters(
     algorithm: search.algorithm || undefined,
     agent_id: search.agent || undefined,
     policy_id: search.policy || undefined,
+    remote_addr: search.remote_addr || undefined,
     q: search.q?.trim() || undefined,
     from: custom ? search.from : from,
     to: custom ? search.to : undefined,
@@ -69,7 +71,15 @@ export function eventFilters(
 
 export const hasFilters = (search: ThreatsSearch) =>
   Boolean(
-    search.q?.trim() || search.type || search.severity?.length || search.action?.length || search.hook || search.algorithm || search.agent || search.policy,
+    search.q?.trim() ||
+    search.type ||
+    search.severity?.length ||
+    search.action?.length ||
+    search.hook ||
+    search.algorithm ||
+    search.agent ||
+    search.policy ||
+    search.remote_addr,
   );
 
 export const clearedFilters = {
@@ -81,4 +91,5 @@ export const clearedFilters = {
   algorithm: undefined,
   agent: undefined,
   policy: undefined,
+  remote_addr: undefined,
 } as const;

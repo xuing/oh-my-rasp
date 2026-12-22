@@ -371,8 +371,10 @@ export type SecurityEvent = {
     environment_id: string;
     agent_id: string;
     agent?: EventAgentRef;
-    policy_id?: string;
-    policy_version?: number;
+    /**
+     * The policy the agent judged the event by. Absent when it reported none. `policy_name` is empty when the id it reported names no policy this application can run.
+     */
+    policy?: PolicyRef;
     hook?: string;
     algorithm?: string;
     severity: EventSeverity;
@@ -609,6 +611,33 @@ export type BaselineFinding = {
     observed_at: string;
 };
 
+/**
+ * One check over the findings that match the filters: `failed`, `warning`, `passed` and `suppressed` count them by status, one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category`, `severity` and `remediation` are those of the finding observed last.
+ */
+export type BaselineCheck = {
+    check_id: string;
+    title: string;
+    category: string;
+    severity: BaselineSeverity;
+    remediation?: string;
+    failed: number;
+    warning: number;
+    passed: number;
+    suppressed: number;
+    /**
+     * When the check was last observed
+     */
+    observed_at: string;
+};
+
+export type BaselineCheckList = {
+    items: Array<BaselineCheck>;
+    /**
+     * Checks that match
+     */
+    total: number;
+};
+
 export type BaselineFindingInput = {
     application_id: string;
     environment_id: string;
@@ -757,6 +786,7 @@ export type AlertDelivery = {
      */
     id: string;
     application_id?: string;
+    application_name?: string;
     /**
      * Absent once the rule is deleted
      */
@@ -764,6 +794,13 @@ export type AlertDelivery = {
     alert_rule_name: string;
     event_id: string;
     event_type: AlertEventType;
+    /**
+     * Absent for a caller without events:read. An event in the recycle bin is still here; purging one removes its deliveries.
+     */
+    event?: AlertDeliveryEvent;
+    /**
+     * The severity of the rule, when it queued the delivery. The event's own is `event.severity`.
+     */
     severity: VulnerabilitySeverity;
     /**
      * Webhook URLs often carry credentials, so the full URL is shown only to callers who have alert_rules:manage and whose application access includes the application of the rule that owns the delivery, even after that rule was deleted (an installation-wide rule needs access to every application). Everyone else gets scheme://host/….
@@ -781,6 +818,17 @@ export type AlertDelivery = {
     last_error_withheld?: boolean;
     created_at: string;
     delivered_at?: string;
+};
+
+/**
+ * What the event a delivery is about says happened. getEvent answers the whole event.
+ */
+export type AlertDeliveryEvent = {
+    message: string;
+    severity: EventSeverity;
+    occurred_at: string;
+    hook?: string;
+    algorithm?: string;
 };
 
 export type ObservabilityReport = {
@@ -1276,6 +1324,9 @@ export type PolicyScopeView = PolicyScope & {
 export type PolicyRef = {
     policy_id: string;
     policy_name: string;
+    /**
+     * 0 when an agent reported the policy without its version
+     */
     version: number;
 };
 
@@ -1467,6 +1518,10 @@ export type EventRequest = {
     method?: string;
     uri?: string;
     query?: string;
+    /**
+     * The peer as the application's container names it, an IP address in its canonical spelling. X-Forwarded-For is not read.
+     */
+    remote_addr?: string;
 };
 
 export type EventPage = {
@@ -1891,6 +1946,11 @@ export type EventTypeQuery = Array<EventType>;
 export type SeverityQuery = Array<EventSeverity>;
 
 export type ActionQuery = Array<EventAction>;
+
+/**
+ * Events whose request came from this IPv4 or IPv6 address, in any spelling. Anything else is 400.
+ */
+export type RemoteAddrQuery = string;
 
 export type GetHealthData = {
     body?: never;
@@ -4183,6 +4243,65 @@ export type GetDependencySummaryResponses = {
 
 export type GetDependencySummaryResponse = GetDependencySummaryResponses[keyof GetDependencySummaryResponses];
 
+export type ListBaselineChecksData = {
+    body?: never;
+    path?: never;
+    query?: {
+        application_id?: ResourceId;
+        /**
+         * Requires application_id
+         */
+        environment_id?: ResourceId;
+        severity?: BaselineSeverity;
+        status?: BaselineStatus;
+        /**
+         * Matches title, check id or resource
+         */
+        q?: string;
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/v1/baseline-checks';
+};
+
+export type ListBaselineChecksErrors = {
+    /**
+     * The request body or a parameter is invalid (`invalid_request`, `invalid_json`, `batch_too_large`).
+     */
+    400: Error;
+    /**
+     * Authentication is missing, expired or rejected (`unauthorized`; `invalid_credentials` on sign-in).
+     */
+    401: Error;
+    /**
+     * The caller may not perform this operation on this resource (`forbidden`).
+     */
+    403: Error;
+    /**
+     * A referenced resource does not exist (`not_found`, `agent_not_found`).
+     */
+    404: Error;
+    /**
+     * Rate limited (`rate_limited`) or sign-in locked after repeated failures (`login_locked`).
+     */
+    429: Error;
+    /**
+     * The server failed to process the request (`internal_error`).
+     */
+    500: Error;
+};
+
+export type ListBaselineChecksError = ListBaselineChecksErrors[keyof ListBaselineChecksErrors];
+
+export type ListBaselineChecksResponses = {
+    /**
+     * Checks, worst first
+     */
+    200: BaselineCheckList;
+};
+
+export type ListBaselineChecksResponse = ListBaselineChecksResponses[keyof ListBaselineChecksResponses];
+
 export type ListBaselineFindingsData = {
     body?: never;
     path?: never;
@@ -4194,6 +4313,10 @@ export type ListBaselineFindingsData = {
         environment_id?: ResourceId;
         severity?: BaselineSeverity;
         status?: BaselineStatus;
+        /**
+         * One check, by the exact id listBaselineChecks gives it
+         */
+        check_id?: string;
         /**
          * Matches title, check id or resource
          */
@@ -5545,7 +5668,11 @@ export type ListEventsData = {
         agent_id?: ResourceId;
         policy_id?: ResourceId;
         /**
-         * Matches message or request URI
+         * Events whose request came from this IPv4 or IPv6 address, in any spelling. Anything else is 400.
+         */
+        remote_addr?: string;
+        /**
+         * Matches message, request URI or remote address
          */
         q?: string;
         /**
@@ -5620,6 +5747,10 @@ export type GetEventFacetsData = {
         algorithm?: string;
         agent_id?: ResourceId;
         policy_id?: ResourceId;
+        /**
+         * Events whose request came from this IPv4 or IPv6 address, in any spelling. Anything else is 400.
+         */
+        remote_addr?: string;
         q?: string;
         /**
          * Inclusive lower bound

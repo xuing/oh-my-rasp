@@ -45,7 +45,7 @@ func (s *strictServer) GetEventFacets(ctx context.Context, request generated.Get
 	p := request.Params
 	filter, err := eventFilter(generated.ListEventsParams{
 		ApplicationId: p.ApplicationId, EnvironmentId: p.EnvironmentId, Type: p.Type, Severity: p.Severity, Action: p.Action,
-		Hook: p.Hook, Algorithm: p.Algorithm, AgentId: p.AgentId, PolicyId: p.PolicyId, Q: p.Q, From: p.From, To: p.To, Deleted: p.Deleted,
+		Hook: p.Hook, Algorithm: p.Algorithm, AgentId: p.AgentId, PolicyId: p.PolicyId, RemoteAddr: p.RemoteAddr, Q: p.Q, From: p.From, To: p.To, Deleted: p.Deleted,
 	})
 	if err != nil {
 		return nil, err
@@ -147,6 +147,7 @@ func eventFilter(p generated.ListEventsParams) (control.EventFilter, error) {
 		Actions:       enumStrings(p.Action),
 		Hook:          stringFromPointer(p.Hook),
 		Algorithm:     stringFromPointer(p.Algorithm),
+		RemoteAddr:    stringFromPointer(p.RemoteAddr),
 		Search:        stringFromPointer(p.Q),
 		From:          from,
 		To:            to,
@@ -201,7 +202,6 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		ApplicationId: event.ApplicationID,
 		EnvironmentId: event.EnvironmentID,
 		AgentId:       event.AgentID,
-		PolicyId:      presentString(event.PolicyID),
 		Hook:          presentString(event.Hook),
 		Algorithm:     presentString(event.Algorithm),
 		Severity:      generated.EventSeverity(event.Severity),
@@ -210,8 +210,8 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		OccurredAt:    event.OccurredAt.Time(),
 		DeletedAt:     event.DeletedAt,
 	}
-	if event.PolicyVersion != 0 {
-		out.PolicyVersion = &event.PolicyVersion
+	if event.PolicyID != "" {
+		out.Policy = openAPIPolicyRef(&control.PolicyRef{PolicyID: event.PolicyID, PolicyName: event.PolicyName, Version: event.PolicyVersion})
 	}
 	if attributes := reportedAttributes(event); len(attributes) > 0 {
 		out.Attributes = &attributes
@@ -224,7 +224,7 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		out.LatencyUs = &micros
 	}
 	if request := control.EventRequestOf(event.Attributes); request != (control.EventRequest{}) {
-		out.Request = &generated.EventRequest{Method: presentString(request.Method), Uri: presentString(request.URI), Query: presentString(request.Query)}
+		out.Request = &generated.EventRequest{Method: presentString(request.Method), Uri: presentString(request.URI), Query: presentString(request.Query), RemoteAddr: presentString(request.RemoteAddr)}
 	}
 	if event.Agent != nil {
 		out.Agent = &generated.EventAgentRef{Id: event.Agent.ID, Hostname: presentString(event.Agent.Hostname), DisplayName: event.Agent.DisplayName()}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -374,6 +375,58 @@ func TestBaselineFindingsListNamesTheReportingAgent(t *testing.T) {
 	requireNamesEqual(t, findingChecks(t, c.get(t, "/api/v1/baseline-findings?severity=critical&status=failed")), "jvm.a")
 }
 
+// A person reads which checks fail and on how many hosts, the worst first, and
+// opens one check to its hosts.
+func TestBaselineChecksCountTheirFindingsWorstFirst(t *testing.T) {
+	c := newInventoryClient(t)
+	second := c.registerAgent(t, defaultAppHeaders(), "env_default", "inventory-2")
+	report := func(agent, check, resource, severity, status, title, remediation string, minute int) {
+		c.requestWithHeaders(t, http.MethodPost, "/api/v1/baseline-findings", defaultAppHeaders(), map[string]any{
+			"application_id": "app_default", "environment_id": "env_default", "agent_id": agent, "check_id": check, "resource": resource,
+			"severity": severity, "status": status, "title": title, "remediation": remediation, "category": "jvm",
+			"observed_at": time.Date(2026, 5, 30, 12, minute, 0, 0, time.UTC),
+		})
+	}
+	report(c.agentID, "debug.port", "", "info", "failed", "Debug port open", "", 1)
+	report(c.agentID, "tls.legacy", "", "critical", "warning", "Legacy TLS allowed", "", 1)
+	report(c.agentID, "jmx.auth", "", "critical", "passed", "JMX asks for a password", "", 1)
+	report(c.agentID, "ssh.keys", "", "critical", "suppressed", "SSH keys shared", "", 1)
+	report(c.agentID, "file.a", "/etc/a", "high", "failed", "Files writable", "", 1)
+	report(c.agentID, "file.b", "/etc/a", "high", "failed", "Files readable", "", 1)
+	report(c.agentID, "file.b", "/etc/b", "high", "failed", "Files readable", "", 1)
+	// The agents disagree about this one: what was observed last names it.
+	report(second, "jvm.manager", "", "high", "passed", "Security manager", "Start the JVM with a policy.", 9)
+	report(c.agentID, "jvm.manager", "", "medium", "failed", "Old wording", "Old advice", 2)
+
+	counts := func(query string) []string {
+		var rows []string
+		for _, item := range arrayValue(t, c.get(t, "/api/v1/baseline-checks"+query), "items") {
+			check := item.(map[string]any)
+			rows = append(rows, fmt.Sprintf("%s %v/%v/%v/%v", check["check_id"], check["failed"], check["warning"], check["passed"], check["suppressed"]))
+		}
+		return rows
+	}
+	requireNamesEqual(t, counts(""), "file.b 2/0/0/0", "file.a 1/0/0/0", "jvm.manager 1/0/1/0", "debug.port 1/0/0/0", "tls.legacy 0/1/0/0", "jmx.auth 0/0/1/0", "ssh.keys 0/0/0/1")
+	requireNamesEqual(t, counts("?status=failed&severity=high"), "file.b 2/0/0/0", "file.a 1/0/0/0")
+	requireNamesEqual(t, counts("?q=%2Fetc%2Fb"), "file.b 1/0/0/0")
+
+	page := c.get(t, "/api/v1/baseline-checks?limit=1&offset=2")
+	want := map[string]any{
+		"check_id": "jvm.manager", "title": "Security manager", "category": "jvm", "severity": "high", "remediation": "Start the JVM with a policy.",
+		"failed": 1.0, "warning": 0.0, "passed": 1.0, "suppressed": 0.0, "observed_at": "2026-05-30T12:09:00Z",
+	}
+	if items := arrayValue(t, page, "items"); page["total"] != 7.0 || len(items) != 1 || !reflect.DeepEqual(items[0], want) {
+		t.Fatalf("the third of seven checks: %v, want %v", page, want)
+	}
+
+	var hosts []string
+	for _, item := range arrayValue(t, c.get(t, "/api/v1/baseline-findings?check_id=jvm.manager"), "items") {
+		finding := item.(map[string]any)
+		hosts = append(hosts, objectValue(t, finding, "agent")["display_name"].(string)+" "+finding["status"].(string))
+	}
+	requireNamesEqual(t, hosts, "inventory-2 passed", "inventory-1 failed")
+}
+
 func findingChecks(t *testing.T, list map[string]any) []string {
 	t.Helper()
 	checks := []string{}
@@ -416,11 +469,15 @@ func TestInventoryReadsStayWithinTheCallersApplications(t *testing.T) {
 	if findings := f.client.request(t, http.MethodGet, "/api/v1/baseline-findings", f.token, nil); findings["total"].(float64) != 0 {
 		t.Fatalf("findings leak another application: %#v", findings)
 	}
+	if checks := f.client.request(t, http.MethodGet, "/api/v1/baseline-checks", f.token, nil); checks["total"].(float64) != 0 || len(arrayValue(t, checks, "items")) != 0 {
+		t.Fatalf("checks leak another application: %#v", checks)
+	}
 	for _, path := range []string{
 		"/api/v1/dependencies?application_id=" + f.app,
 		"/api/v1/dependencies/summary?application_id=" + f.app + "&environment_id=" + f.env,
 		"/api/v1/dependencies/export?application_id=" + f.app,
 		"/api/v1/baseline-findings?application_id=" + f.app,
+		"/api/v1/baseline-checks?application_id=" + f.app,
 	} {
 		assertErrorBody(t, f.client.raw(t, http.MethodGet, path, f.token, nil, nil), http.StatusNotFound, map[string]any{"error": "not_found", "message": "The requested resource does not exist."})
 	}

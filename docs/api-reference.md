@@ -122,22 +122,18 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 ### Events and Recycle Bin
 
-All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept optional `application_id`, `environment_id`, `agent_id`, `policy_id`, `severity`, `hook`, `occurred_after` (RFC3339), `occurred_before` (RFC3339), and `limit` (`1..1000`) query parameters. All `POST` ingest routes return `202 Accepted`.
+`GET /api/v1/events` and `GET /api/v1/events/facets` take the same filters: `application_id`, `environment_id`, `type`, `severity`, `action`, `hook`, `algorithm`, `agent_id`, `policy_id`, `remote_addr`, `q`, `from`, `to` and `deleted` (`true` selects the recycle bin). `remote_addr` is one IPv4 or IPv6 address in any spelling, compared exactly with the [address of the request's peer](agent.md#request-address); anything else is `400`. `q` matches the message, the request URI or the address. All `POST` ingest routes return `202 Accepted`.
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/events/attack` | Bearer | List attack events |
+| `GET` | `/api/v1/events` | Bearer | List events, newest first, a page at a time (`limit`, `cursor`), each with the agent that reported it and the policy it was judged by |
+| `GET` | `/api/v1/events/facets` | Bearer | Count the events the filters select, by type, severity, action and hook |
 | `POST` | `/api/v1/events/attack` | App headers | Ingest attack event (`202`) |
-| `GET` | `/api/v1/events/hook` | Bearer | List hook events |
 | `POST` | `/api/v1/events/hook` | App headers | Ingest hook event (`202`) |
-| `GET` | `/api/v1/events/performance` | Bearer | List performance telemetry events |
 | `POST` | `/api/v1/events/performance` | App headers | Ingest performance event (`202`) |
-| `GET` | `/api/v1/events/crash` | Bearer | List crash events |
 | `POST` | `/api/v1/events/crash` | App headers | Ingest crash event (`202`) |
-| `GET` | `/api/v1/events/error` | Bearer | List error events |
 | `POST` | `/api/v1/events/error` | App headers | Ingest error event (`202`) |
 | `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export a strictly secret-redacted offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview |
-| `GET` | `/api/v1/events/recycle-bin` | Bearer | List soft-deleted events (`type` filter + event filters) |
 | `POST` | `/api/v1/events/recycle-bin/delete` | Bearer (`admin`, `security_engineer`) | Soft-delete events (excluded from normal lists/overview) |
 | `POST` | `/api/v1/events/recycle-bin/restore` | Bearer (`admin`, `security_engineer`) | Restore soft-deleted events |
 | `POST` | `/api/v1/events/recycle-bin/purge` | Bearer (`admin`, `security_engineer`) | Permanently purge deleted events |
@@ -150,7 +146,8 @@ All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept opt
 | `POST` | `/api/v1/dependencies` | App headers | Ingest dependency observation (`202`) |
 | `GET` | `/api/v1/dependencies/export` | Bearer | Export dependency observations |
 | `GET` | `/api/v1/dependencies/summary` | Bearer | Aggregate dependency summary (`application_id`, `agent_id`) |
-| `GET` | `/api/v1/baseline-findings` | Bearer | List baseline posture findings (`application_id`, `environment_id`, `agent_id`, `severity`, `status`, `category`, `observed_after`, `observed_before`, `limit`) |
+| `GET` | `/api/v1/baseline-checks` | Bearer | List baseline findings by check, the worst first (`application_id`, `environment_id`, `severity`, `status`, `q`, `limit`, `offset`), each with its number of findings by status |
+| `GET` | `/api/v1/baseline-findings` | Bearer | List baseline findings (the same filters, and `check_id` for the hosts of one check) |
 | `POST` | `/api/v1/baseline-findings` | App headers | Ingest baseline finding (`202`) |
 
 ### Analytics and Observability
@@ -173,7 +170,7 @@ All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept opt
 | `GET` | `/api/v1/alert-rules/{alertRuleID}` | Bearer | Get one alert rule |
 | `PATCH` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Update alert rule at `expected_revision` |
 | `DELETE` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Delete alert rule and cancel its queued deliveries (`204`) |
-| `GET` | `/api/v1/alert-deliveries` | Bearer | List alert delivery history (`application_id` filter) |
+| `GET` | `/api/v1/alert-deliveries` | Bearer | List alert deliveries, newest first, a page at a time (`application_id`, `rule_id`, `status`, `limit`, `cursor`), each with its application's name and what its event says happened |
 | `GET` | `/api/v1/audit-logs` | Bearer | List operation audit logs |
 
 ## Running the API

@@ -31,7 +31,8 @@ def main():
         if "test-only-reactive-header" in log.read_text():
             raise AssertionError("authorization header in agent spool")
         detections = [e for e in events if e.get("algorithm")]
-        if [(e["algorithm"], e["action"], e["request"]["uri"]) for e in detections] != [(rule, "log", "/a")]:
+        if [(e["algorithm"], e["action"], e["request"]["uri"], e["request"].get("remote_addr"))
+                for e in detections] != [(rule, "log", "/a", "127.0.0.1")]:
             raise AssertionError(detections)
         limited_log = work / "limited.jsonl"
         limited_cp = os.pathsep.join([directory, *(str(jar) for jar in args.libs.resolve().glob("*.jar")
