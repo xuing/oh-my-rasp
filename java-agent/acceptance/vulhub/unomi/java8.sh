@@ -79,7 +79,7 @@ start_elasticsearch() {
     "$es_image" >/dev/null
 
   for attempt in $(seq 1 120); do
-    if docker logs "$name" 2>&1 | grep -q "started"; then
+    if grep -q "started" <(docker logs "$name" 2>&1); then
       printf 'elasticsearch_ready_attempt=%s\n' "$attempt" >> "${dir}/attempts.log"
       return
     fi

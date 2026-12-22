@@ -69,7 +69,7 @@ expect_protected_startup_without_detection() {
 
 container_gateway() {
   local name="$1"
-  docker exec "$name" sh -c 'ip route' | awk '/default/ {print $3; exit}'
+  docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$name"
 }
 
 start_listener() {
