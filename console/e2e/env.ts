@@ -1,7 +1,11 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-export const baseURL = process.env.OHMYRASP_E2E_LIVE_URL ?? "http://127.0.0.1:18090";
+/**
+ * Most people open a console at http://<host>:18090, and there a browser withholds what it offers on localhost, the
+ * clipboard among it. A stack on this machine is therefore opened at 0.0.0.0, which reaches it and is not localhost.
+ */
+export const baseURL = (process.env.OHMYRASP_E2E_LIVE_URL ?? "http://127.0.0.1:18090").replace(/^http:\/\/(127\.0\.0\.1|localhost)\b/, "http://0.0.0.0");
 
 /**
  * One directory per stack: the signed-in browser state, the seed and the ownership ledger of a run against one stack

@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The console's copy buttons work at `http://<host>:18090`. Browsers offer the clipboard only over https and on localhost, so elsewhere a click copied nothing.
 - The name of a deleted application, and of the policies it owned, can be used again. Creating another with that name was refused as a duplicate, though nothing showed the old one.
 - Clearing old data works: `POST /api/v1/maintenance/cleanup` answered `501` for every request. It now deletes the selected rows and records the cleanup in one transaction. Events take the rule timings of their time with them, counted as `rule_overhead`.
 - A finding on a form post shows none of the form's other fields. On JDK 21 and 25, a request rule that matched one field wrote the whole form into the event's `request.parameters`, and the same form went to the decision model when it adjudicates findings. Such a finding now reports as one on a JSON body does ([Request bodies](docs/agent.md#request-bodies)).
