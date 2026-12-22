@@ -371,11 +371,11 @@ func openAPIAgentEnrollment(agent control.Agent) generated.AgentEnrollment {
 		PolicyId:      policyID,
 		PolicyVersion: policyVersion,
 		IgnoredAt:     ignoredAt,
-		RuntimeState:  openAPIAgentRuntimeState(agent.RuntimeState),
+		RuntimeState:  openAPIAgentRuntimeReport(agent.RuntimeState),
 	}
 }
 
-func controlAgentRuntimeStateFromOpenAPI(input *generated.AgentRuntimeState) *control.AgentRuntimeState {
+func controlAgentRuntimeStateFromOpenAPI(input *generated.AgentRuntimeReport) *control.AgentRuntimeState {
 	if input == nil {
 		return nil
 	}
@@ -405,44 +405,42 @@ func controlAgentRuntimeStateFromOpenAPI(input *generated.AgentRuntimeState) *co
 	return state
 }
 
+// openAPIAgentRuntimeState is the state the console shows; the installed
+// policy is the agent's own member, with its name.
 func openAPIAgentRuntimeState(state *control.AgentRuntimeState) *generated.AgentRuntimeState {
 	if state == nil {
 		return nil
 	}
-	out := &generated.AgentRuntimeState{
+	return &generated.AgentRuntimeState{
+		Mode:                 nonZero(state.Mode),
+		OutsideRequest:       nonZero(state.OutsideRequest),
 		ControlWriteRefused:  state.ControlWriteRefused,
 		HookMissesCount:      state.HookMissesCount,
 		HookMissesSuppressed: state.HookMissesSuppressed,
+		AgentLine:            nonZero(state.AgentLine),
+		JavaVersion:          nonZero(state.JavaVersion),
+		DaemonVersion:        nonZero(state.DaemonVersion),
 	}
-	if state.Mode != "" {
-		v := state.Mode
-		out.Mode = &v
+}
+
+// openAPIAgentRuntimeReport is the state as the daemon sent it, which the
+// agent contract answers back whole.
+func openAPIAgentRuntimeReport(state *control.AgentRuntimeState) *generated.AgentRuntimeReport {
+	if state == nil {
+		return nil
 	}
-	if state.OutsideRequest != "" {
-		v := state.OutsideRequest
-		out.OutsideRequest = &v
+	return &generated.AgentRuntimeReport{
+		Mode:                   nonZero(state.Mode),
+		OutsideRequest:         nonZero(state.OutsideRequest),
+		InstalledPolicyId:      nonZero(state.InstalledPolicyID),
+		InstalledPolicyVersion: nonZero(state.InstalledPolicyVersion),
+		ControlWriteRefused:    state.ControlWriteRefused,
+		HookMissesCount:        state.HookMissesCount,
+		HookMissesSuppressed:   state.HookMissesSuppressed,
+		AgentLine:              nonZero(state.AgentLine),
+		JavaVersion:            nonZero(state.JavaVersion),
+		DaemonVersion:          nonZero(state.DaemonVersion),
 	}
-	if state.InstalledPolicyID != "" {
-		v := state.InstalledPolicyID
-		out.InstalledPolicyId = &v
-	}
-	if state.InstalledPolicyVersion != 0 {
-		v := state.InstalledPolicyVersion
-		out.InstalledPolicyVersion = &v
-	}
-	if state.AgentLine != "" {
-		v := state.AgentLine
-		out.AgentLine = &v
-	}
-	if state.JavaVersion != "" {
-		v := state.JavaVersion
-		out.JavaVersion = &v
-	}
-	if state.DaemonVersion != "" {
-		v := state.DaemonVersion
-		out.DaemonVersion = &v
-	}
-	return out
 }
 
 func openAPIRules(rules []control.Rule) []generated.Rule {

@@ -72,7 +72,7 @@ func TestFleetReadsAreBoundedInSQL(t *testing.T) {
 	}
 	requireScanned(t, "a page of 7 agents", rows, 7+slack)
 	rows.reset()
-	filtered, err := store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyUnknown}, Limit: 3})
+	filtered, err := store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyNotReported}, Limit: 3})
 	if err != nil || filtered.Total != agents || len(filtered.Items) != 3 {
 		t.Fatalf("a filter is applied before the page: total %d items %d, %v", filtered.Total, len(filtered.Items), err)
 	}
@@ -226,7 +226,7 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	store, rows := countingRows(t, f.store)
 	version := 1
 	preview, err := store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeInstallation}, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
-	if err != nil || preview.AffectedAgents != environments-len(overridden) || preview.TargetAgents != environments-len(overridden) || len(preview.OverriddenScopes) != 4 {
+	if err != nil || preview.AffectedAgents != environments-len(overridden) || len(preview.Changes) != 1 || len(preview.OverriddenScopes) != 4 {
 		t.Fatalf("installation preview: %+v (%v)", preview, err)
 	}
 	// The four overrides it names, the revision, the target, the counts.

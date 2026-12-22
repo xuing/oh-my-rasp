@@ -253,7 +253,7 @@ func TestPreviewIsOneSnapshotOfAgentsAndAssignments(t *testing.T) {
 	}
 	draft := control.AssignmentDraft{Scope: installationScope(), Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: new(1)}
 	before, err := f.store.PreviewPolicyAssignment(ctx, draft)
-	if err != nil || before.AffectedAgents != 2 || before.TargetAgents != 2 || len(before.OverriddenScopes) != 1 {
+	if err != nil || before.AffectedAgents != 2 || before.Changes[0].Agents != 2 || len(before.OverriddenScopes) != 1 {
 		t.Fatalf("before: the two agents outside the override are decided: %#v, %v", before, err)
 	}
 
@@ -272,7 +272,7 @@ func TestPreviewIsOneSnapshotOfAgentsAndAssignments(t *testing.T) {
 		t.Fatalf("the preview must be the state at revision %d:\n%#v\nwant\n%#v (%v)", before.Revision, got.value, before, got.err)
 	}
 	after, err := f.store.PreviewPolicyAssignment(ctx, draft)
-	if err != nil || after.Revision != before.Revision+1 || after.AffectedAgents != 3 || after.TargetAgents != 3 || len(after.OverriddenScopes) != 0 {
+	if err != nil || after.Revision != before.Revision+1 || after.AffectedAgents != 3 || after.Changes[0].Agents != 3 || len(after.OverriddenScopes) != 0 {
 		t.Fatalf("after: the agent that stayed and the two the override no longer covers: %#v, %v", after, err)
 	}
 }

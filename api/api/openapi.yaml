@@ -875,7 +875,7 @@ paths:
       operationId: createPolicy
       x-capability: "policies:manage"
       tags: [policies]
-      description: "Creates the policy and its version 1. Without `rules`, version 1 holds the default rules."
+      description: "Creates the policy and its version 1. Without `rules`, version 1 holds the default rules, all with `action`."
       requestBody:
         x-body-limits: {bytes: 1064960, values: 65536, depth: 8}
         required: true
@@ -2397,6 +2397,36 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         '500':
           $ref: "#/components/responses/InternalError"
+  /api/v1/policy-coverage:
+    get:
+      operationId: listPolicyCoverage
+      x-capability: "policies:read"
+      tags: [policies]
+      description: "What runs in each environment the caller may see, or in those of one application: the assignment in force there and how many\
+        \ agents are due to run each version. All of it is one snapshot, and counts leave out ignored agents."
+      parameters:
+      - $ref: "#/components/parameters/ApplicationIDQuery"
+      responses:
+        '200':
+          description: One item per environment, by application name and then environment name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyCoverageList"
+        '400':
+          $ref: "#/components/responses/BadRequest"
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '403':
+          $ref: "#/components/responses/Forbidden"
+        '404':
+          $ref: "#/components/responses/NotFound"
+        '429':
+          $ref: "#/components/responses/TooManyRequests"
+        '500':
+          $ref: "#/components/responses/InternalError"
+        '503':
+          $ref: "#/components/responses/Unavailable"
   /api/v1/policy-assignments/history:
     get:
       operationId: listPolicyAssignmentHistory
@@ -3295,6 +3325,10 @@ components:
         ignored_at: {type: string, format: date-time}
         effective_policy:
           $ref: "#/components/schemas/EffectivePolicy"
+        installed_policy:
+          $ref: "#/components/schemas/PolicyRef"
+          description: "What the daemon last reported as installed. Absent when it has reported none. `policy_name` is empty when the id it reported\
+            \ names no policy this application can run."
         runtime_state:
           $ref: "#/components/schemas/AgentRuntimeState"
         reported_status:
@@ -3306,14 +3340,20 @@ components:
       properties:
         mode: {type: string}
         outside_request: {type: string}
-        installed_policy_id: {type: string}
-        installed_policy_version: {type: integer}
         control_write_refused: {type: boolean}
         hook_misses_count: {type: integer}
         hook_misses_suppressed: {type: integer}
         agent_line: {type: string}
         java_version: {type: string}
         daemon_version: {type: string}
+    AgentRuntimeReport:
+      description: What a daemon sends of its state with a heartbeat.
+      allOf:
+      - $ref: "#/components/schemas/AgentRuntimeState"
+      - type: object
+        properties:
+          installed_policy_id: {type: string}
+          installed_policy_version: {type: integer}
     AgentRegistration:
       type: object
       required: [environment_id, hostname, version]
@@ -3330,7 +3370,7 @@ components:
           type: string
           description: "online, offline, degraded or disabled, in any ASCII letter case and with surrounding ASCII whitespace, kept as sent. An empty string reports online and is recorded as `online`."
         runtime_state:
-          $ref: "#/components/schemas/AgentRuntimeState"
+          $ref: "#/components/schemas/AgentRuntimeReport"
     PolicyAlgorithmCatalog:
       type: object
       required: [items]
@@ -3346,7 +3386,15 @@ components:
         hook: {type: string}
         algorithms:
           type: array
-          items: {type: string}
+          items:
+            $ref: "#/components/schemas/Algorithm"
+    Algorithm:
+      type: object
+      required: [id, title, description]
+      properties:
+        id: {type: string}
+        title: {type: string, description: "What it catches, in a few words"}
+        description: {type: string, description: What it looks at and when it reports}
     PolicyVersion:
       allOf:
       - $ref: "#/components/schemas/PolicyVersionSummary"
@@ -3386,7 +3434,7 @@ components:
         algorithm: {type: string}
         action: {type: string}
         severity: {type: string}
-        expression: {type: string}
+        expression: {type: string, description: Empty when the rule's hook and algorithm say all it matches}
         tags:
           type: array
           items: {type: string}
@@ -3404,7 +3452,7 @@ components:
             $ref: "#/components/schemas/RuleInput"
     RuleInput:
       type: object
-      required: [name, hook, expression]
+      required: [name, hook]
       properties:
         type:
           $ref: "#/components/schemas/RuleType"
@@ -3422,7 +3470,10 @@ components:
           type: string
           enum: [log, block, ignore]
         severity: {type: string}
-        expression: {type: string}
+        expression:
+          type: string
+          description: "Conditions that narrow the rule, joined by &&. A built-in rule that names an algorithm needs none: it then matches every\
+            \ detection of that algorithm. One that names another algorithm or hook than the rule's own could never match and is refused."
         tags:
           maxItems: 16
           type: array
@@ -3450,12 +3501,31 @@ components:
         event_id: {type: string}
     RuleTestResult:
       type: object
-      required: [matched, action, algorithm, confidence]
+      required: [matched, action, algorithm, confidence, checks]
       properties:
         matched: {type: boolean}
         action: {type: string}
         algorithm: {type: string}
         confidence: {type: integer}
+        checks:
+          type: array
+          description: "Everything the rule asks of the event, in order: its hook, its algorithm, each condition of its expression, each condition\
+            \ of `when`. The rule matches when every check does. What the rule leaves open has no check."
+          items:
+            $ref: "#/components/schemas/RuleCheck"
+    RuleCheck:
+      type: object
+      required: [path, expected, matched]
+      properties:
+        path:
+          type: string
+          description: "The member of the rule it checks: /hook, /algorithm, /expression (once for each of its conditions) or /when/0"
+        expected: {type: string, description: "The hook, the algorithm, or the condition as `field operator \"value\"`"}
+        actual:
+          type: string
+          description: "What the event holds there, cut to 500 characters. Absent when it holds nothing there, and for a condition on `any`, which\
+            \ reads the whole event."
+        matched: {type: boolean}
     SecurityEvent:
       type: object
       required: [id, type, application_id, environment_id, agent_id, severity, message, occurred_at]
@@ -4006,7 +4076,7 @@ components:
         policy_version: {type: integer}
         ignored_at: {type: string, format: date-time}
         runtime_state:
-          $ref: "#/components/schemas/AgentRuntimeState"
+          $ref: "#/components/schemas/AgentRuntimeReport"
     AgentPolicyDocument:
       type: object
       required: [version, status, rules, canary_percent, created_at]
@@ -4413,30 +4483,51 @@ components:
         environment_id: {type: string}
         hardening:
           type: object
-          required: [effective, own, sources]
+          required: [effective, inherited, own, sources]
           properties:
             effective:
               $ref: "#/components/schemas/Hardening"
+            inherited:
+              $ref: "#/components/schemas/Hardening"
+              description: The value each field takes when this scope does not set it
             own:
               $ref: "#/components/schemas/HardeningFields"
             sources:
               $ref: "#/components/schemas/HardeningSources"
         allowlist:
           type: object
-          required: [effective, own, sources]
+          required: [effective, inherited, own, sources]
           properties:
             effective:
               $ref: "#/components/schemas/Allowlist"
+            inherited:
+              $ref: "#/components/schemas/Allowlist"
+              description: The value each field takes when this scope does not set it
             own:
               $ref: "#/components/schemas/AllowlistOwn"
             sources:
               $ref: "#/components/schemas/AllowlistSources"
         decision_model:
           $ref: "#/components/schemas/DecisionModelSetting"
+        environments_with_own:
+          type: array
+          description: "The application's environments that set something themselves, by name. Only on an application's settings."
+          items:
+            $ref: "#/components/schemas/EnvironmentOwnSettings"
         updated_at: {type: string, format: date-time}
         updated_by:
           $ref: "#/components/schemas/Actor"
         revision: {type: string, description: Changes whenever any setting that feeds this scope changes}
+    EnvironmentOwnSettings:
+      type: object
+      required: [environment_id, fields]
+      properties:
+        environment_id: {type: string}
+        fields:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/SettingField"
     SettingField:
       type: string
       enum: [hardening.mode, hardening.block_reflection_abuse, hardening.block_process_execution, hardening.outside_request, allowlist.enabled,
@@ -4471,9 +4562,9 @@ components:
       enum: [current, outdated, unknown]
     AgentPolicyStatus:
       type: string
-      description: "in_sync / drift: the daemon's reported installed policy matches / differs from the effective one. refused: the daemon could\
-        \ not write the policy file. unknown: no report yet. unassigned: no effective policy."
-      enum: [in_sync, drift, refused, unknown, unassigned]
+      description: "in_sync / drift: the installed policy the daemon reports matches / differs from the effective one. not_reported: the daemon has\
+        \ reported no installed policy. refused: the daemon could not write the policy file. unassigned: no effective policy."
+      enum: [in_sync, drift, not_reported, refused, unassigned]
     EffectivePolicy:
       type: object
       required: [policy_id, policy_name, version, scope_kind, assignment_id, rollout]
@@ -4542,6 +4633,41 @@ components:
           $ref: "#/components/schemas/Actor"
         created_at: {type: string, format: date-time}
         superseded_at: {type: string, format: date-time}
+    PolicyCoverageList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PolicyCoverage"
+    PolicyCoverage:
+      type: object
+      required: [application_id, environment_id, agents, running, reporting_only]
+      properties:
+        application_id: {type: string}
+        environment_id: {type: string}
+        assignment:
+          $ref: "#/components/schemas/PolicyAssignment"
+          description: "The assignment in force: the environment's own, else its application's, else the installation's (`scope.kind` says which).\
+            \ Absent when none covers the environment."
+        agents: {type: integer, description: Agents of the environment that are not ignored}
+        running:
+          type: array
+          description: "Those agents by the version each is due to run, the largest group first. Empty when the environment has no agents."
+          items:
+            $ref: "#/components/schemas/PolicyShare"
+        reporting_only:
+          type: integer
+          description: "Of `agents`, those whose daemon reports monitor mode: they block nothing, whatever the policy says."
+    PolicyShare:
+      type: object
+      required: [agents]
+      properties:
+        policy:
+          $ref: "#/components/schemas/PolicyRef"
+          description: Absent for agents that run no policy
+        agents: {type: integer}
     PolicyAssignmentList:
       type: object
       required: [items, revision]
@@ -4631,6 +4757,9 @@ components:
           $ref: "#/components/schemas/PolicyName"
         description: {type: string, maxLength: 500}
         application_id: {type: string, description: Omit for an installation-wide policy}
+        action:
+          $ref: "#/components/schemas/DefaultRulesAction"
+          description: "What the default rules do when they match; block when absent. Not allowed with `rules`, which carry their own."
         rules:
           type: array
           minItems: 1
@@ -4670,6 +4799,12 @@ components:
       properties:
         based_on_latest:
           $ref: "#/components/schemas/BasedOnLatest"
+        action:
+          $ref: "#/components/schemas/DefaultRulesAction"
+          description: What the default rules do when they match; block when absent
+    DefaultRulesAction:
+      type: string
+      enum: [block, log]
     EventType:
       type: string
       enum: [attack, hook, performance, crash, error]
@@ -4976,7 +5111,7 @@ components:
               description: Analytics rows older than the cutoff (events and rule-overhead rollups) are deleted asynchronously
     PolicyAssignmentPreview:
       type: object
-      required: [revision, affected_agents, target_agents, baseline_agents, overridden_scopes]
+      required: [revision, affected_agents, changes, overridden_scopes]
       properties:
         revision: {type: integer, minimum: 0}
         target:
@@ -4986,18 +5121,33 @@ components:
           $ref: "#/components/schemas/PolicyRef"
           description: "What agents outside the canary run. For a percentage change of an existing canary, its captured baseline."
         affected_agents: {type: integer, description: Agents whose effective policy this change decides}
-        target_agents:
+        changes:
+          type: array
+          description: "Those agents by what each runs now and what it would run, one item per distinct pair. An item whose `from` equals its\
+            \ `to` counts agents the change leaves as they are."
+          items:
+            $ref: "#/components/schemas/PolicyChange"
+        smallest_canary_percent:
           type: integer
-          description: "Of those, agents that would run the target"
-        baseline_agents:
-          type: integer
-          description: "Of those, agents outside the canary that would run the baseline"
-        unprotected_agents: {type: integer, description: Agents left with no policy (unassign with nothing to inherit)}
+          minimum: 1
+          maximum: 100
+          description: "The smallest `canary_percent` that reaches at least one of those agents. Absent when there are none."
         overridden_scopes:
           type: array
           description: "Enclosed scopes with their own assignment, which this change does not reach"
           items:
             $ref: "#/components/schemas/PolicyScopeView"
+    PolicyChange:
+      type: object
+      required: [agents]
+      properties:
+        from:
+          $ref: "#/components/schemas/PolicyRef"
+          description: Absent for agents that run no policy now
+        to:
+          $ref: "#/components/schemas/PolicyRef"
+          description: Absent for agents the change leaves without a policy
+        agents: {type: integer}
     AllowlistOwn:
       type: object
       properties:

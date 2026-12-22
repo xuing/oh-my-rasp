@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -87,6 +88,17 @@ func TestPolicyVersionsAnswerCreatedOrExisting(t *testing.T) {
 	if again["version"].(float64) != 3 {
 		t.Fatalf("restoring defaults again answers version 3: %#v", again)
 	}
+	logging := requireStatus(t, "restore defaults to log", client.raw(t, http.MethodPost, path+"/restore-default", token, nil, map[string]any{"based_on_latest": 3, "action": "log"}), http.StatusCreated)
+	if rule := logging["rules"].([]any)[0].(map[string]any); rule["action"] != "log" {
+		t.Fatalf("the restored rules only log: %#v", rule)
+	}
+	requireStatus(t, "create from defaults to log", client.raw(t, http.MethodPost, "/api/v1/policies", token, nil, map[string]any{"name": "Watch", "action": "log"}), http.StatusCreated)
+	both := requireStatus(t, "an action beside rules", client.raw(t, http.MethodPost, "/api/v1/policies", token, nil, map[string]any{"name": "Both", "action": "log", "rules": []any{logRuleBody}}), http.StatusBadRequest)
+	requireFields(t, "an action beside rules", both, "/action not_allowed")
+	bare := map[string]any{"name": "Bare", "hook": "sql", "algorithm": "sql_userinput", "action": "block"}
+	contradictory := map[string]any{"name": "Never", "hook": "sql", "algorithm": "sql_userinput", "action": "block", "expression": `algorithm == "sql_policy"`}
+	never := requireStatus(t, "a rule that can never match", client.raw(t, http.MethodPost, path+"/versions", token, nil, map[string]any{"based_on_latest": 4, "rules": []any{bare, contradictory}}), http.StatusBadRequest)
+	requireFields(t, "a rule that can never match", never, "/rules/1/expression conflict")
 	version := requireStatus(t, "get version", client.raw(t, http.MethodGet, path+"/versions/1", token, nil, nil), http.StatusOK)
 	if rules := version["rules"].([]any); len(rules) != 1 || rules[0].(map[string]any)["id"] == "" {
 		t.Fatalf("version 1 keeps its rules: %#v", version)
@@ -138,6 +150,17 @@ func TestAssignmentConflictsNameOnlyStaleness(t *testing.T) {
 	list := requireStatus(t, "list", client.raw(t, http.MethodGet, "/api/v1/policy-assignments?application_id=app_default", token, nil, nil), http.StatusOK)
 	if list["revision"].(float64) != 1 || len(list["items"].([]any)) != 1 {
 		t.Fatalf("list: %#v", list)
+	}
+	client.registerAgent(t, defaultAppHeaders(), "env_default", "covered")
+	coverage := requireStatus(t, "coverage", client.raw(t, http.MethodGet, "/api/v1/policy-coverage?application_id=app_default", token, nil, nil), http.StatusOK)["items"].([]any)
+	if len(coverage) != 1 {
+		t.Fatalf("one environment: %#v", coverage)
+	}
+	item := coverage[0].(map[string]any)
+	running := item["running"].([]any)
+	if item["environment_id"] != "env_default" || item["agents"].(float64) != 1 || item["reporting_only"].(float64) != 0 || item["assignment"].(map[string]any)["id"] != row["id"] ||
+		len(running) != 1 || running[0].(map[string]any)["policy"].(map[string]any)["policy_id"] != policyID || running[0].(map[string]any)["agents"].(float64) != 1 {
+		t.Fatalf("the environment's agent runs the assigned policy: %#v", item)
 	}
 	policy := requireStatus(t, "get policy", client.raw(t, http.MethodGet, "/api/v1/policies/"+policyID, token, nil, nil), http.StatusOK)
 	if policy["assignment_count"].(float64) != 1 || len(policy["assignments"].([]any)) != 1 {
@@ -218,7 +241,8 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 		"in-sync": {"installed_policy_id": policyID, "installed_policy_version": 1},
 		"drift":   {"installed_policy_id": policyID, "installed_policy_version": 7},
 		"refused": {"installed_policy_id": policyID, "installed_policy_version": 1, "control_write_refused": true},
-		"unknown": nil,
+		"silent":  nil,
+		"empty":   {"daemon_version": "1.0.0"},
 	} {
 		id := client.registerAgent(t, otherApp, otherEnv, name)
 		if state != nil {
@@ -228,7 +252,7 @@ func TestAgentListFiltersByStatusArrays(t *testing.T) {
 	for query, want := range map[string][]string{
 		"policy_status=in_sync&policy_status=drift":      {"drift", "in-sync"},
 		"policy_status=unassigned&policy_status=refused": {"refused", "unassigned"},
-		"policy_status=unknown":                          {"unknown"},
+		"policy_status=not_reported":                     {"empty", "silent"},
 	} {
 		if got := ids(query); !slices.Equal(got, want) {
 			t.Fatalf("%s: %v, want %v", query, got, want)
@@ -326,7 +350,11 @@ func TestRuleTestNamesExactlyOneEvent(t *testing.T) {
 	token := client.login(t)
 	event := map[string]any{"type": "attack", "hook": "command", "message": "exec /bin/sh"}
 	matched := requireStatus(t, "hand-written event", client.raw(t, http.MethodPost, "/api/v1/policies/test", token, nil, map[string]any{"rule": logRuleBody, "event": event}), http.StatusOK)
-	if matched["matched"] != true {
+	wantChecks := []any{
+		map[string]any{"path": "/hook", "expected": "command", "actual": "command", "matched": true},
+		map[string]any{"path": "/expression", "expected": `message contains "exec"`, "actual": "exec /bin/sh", "matched": true},
+	}
+	if matched["matched"] != true || !reflect.DeepEqual(matched["checks"], wantChecks) {
 		t.Fatalf("rule test: %#v", matched)
 	}
 	both := requireStatus(t, "both", client.raw(t, http.MethodPost, "/api/v1/policies/test", token, nil, map[string]any{"rule": logRuleBody, "event": event, "event_id": "evt_x"}), http.StatusBadRequest)

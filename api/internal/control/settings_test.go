@@ -227,6 +227,9 @@ func TestSettingsLayerEnvironmentOverApplicationOverDefaults(t *testing.T) {
 	if env.Effective.Hardening != wantHardening {
 		t.Fatalf("expected %+v, got %+v", wantHardening, env.Effective.Hardening)
 	}
+	if want := (control.Hardening{Mode: "enforce", BlockReflectionAbuse: true, BlockProcessExecution: true, OutsideRequest: "log"}); env.Inherited.Hardening != want || !slices.Equal(env.Inherited.Allowlist.Entries, []string{"/health"}) {
+		t.Fatalf("expected the application's values over the defaults as inherited, got %+v", env.Inherited)
+	}
 	wantSources := control.SettingsSources{
 		Mode: control.SourceApplication, BlockReflectionAbuse: control.SourceEnvironment, BlockProcessExecution: control.SourceDefault,
 		OutsideRequest: control.SourceEnvironment, AllowlistEnabled: control.SourceDefault, AllowlistEntries: control.SourceApplication,
@@ -245,6 +248,9 @@ func TestSettingsLayerEnvironmentOverApplicationOverDefaults(t *testing.T) {
 	app := control.ResolveSettings(control.SettingsScope{ApplicationID: "app"}, application, control.StoredSettings{})
 	if app.Revision != "3" || app.Sources.OutsideRequest != control.SourceApplication || app.Effective.Hardening.OutsideRequest != "log" {
 		t.Fatalf("the application's view ignores its environments, got %+v", app)
+	}
+	if app.Inherited.Hardening != control.DefaultHardening() || len(app.Inherited.Allowlist.Entries) != 0 {
+		t.Fatalf("an application inherits the defaults, got %+v", app.Inherited)
 	}
 
 	bare := control.ResolveSettings(scope, control.StoredSettings{}, control.StoredSettings{})

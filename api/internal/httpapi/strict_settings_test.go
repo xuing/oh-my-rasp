@@ -63,11 +63,17 @@ func TestSettingsOperationsReportLayersAndFeedTheAgentPolicy(t *testing.T) {
 	hardening := objectValue(t, env, "hardening")
 	wantHardening := map[string]any{
 		"effective": map[string]any{"mode": "enforce", "block_reflection_abuse": true, "block_process_execution": false, "outside_request": "log"},
+		"inherited": map[string]any{"mode": "enforce", "block_reflection_abuse": true, "block_process_execution": true, "outside_request": "log"},
 		"own":       map[string]any{"block_process_execution": false},
 		"sources":   map[string]any{"mode": "application", "block_reflection_abuse": "default", "block_process_execution": "environment", "outside_request": "application"},
 	}
 	if env["revision"] != "1.1" || !reflect.DeepEqual(hardening, wantHardening) {
 		t.Fatalf("expected the layered hardening at revision 1.1, got %v %v", env["revision"], hardening)
+	}
+	own := arrayValue(t, client.request(t, http.MethodGet, appSettingsPath, token, nil), "environments_with_own")
+	wantOwn := []any{map[string]any{"environment_id": "env_default", "fields": []any{"hardening.block_process_execution", "allowlist.enabled", "allowlist.entries"}}}
+	if _, present := env["environments_with_own"]; present || !reflect.DeepEqual(own, wantOwn) {
+		t.Fatalf("the application's settings, and only those, name the environments that differ, got %v", own)
 	}
 	model = objectValue(t, env, "decision_model")
 	if model["configured"] != true || model["source"] != "application" || objectValue(t, model, "value")["endpoint"] != "https://scorer.example.com/v1/score" {

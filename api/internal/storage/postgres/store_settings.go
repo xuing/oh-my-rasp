@@ -5,16 +5,54 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
 func (s *Store) ScopeSettings(ctx context.Context, scope control.SettingsScope) (control.ScopeSettings, error) {
-	application, environment, err := s.storedSettings(ctx, s.one(), scope)
+	return within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) (control.ScopeSettings, error) {
+		return s.scopeSettings(ctx, tx, scope)
+	})
+}
+
+func (s *Store) scopeSettings(ctx context.Context, tx *sql.Tx, scope control.SettingsScope) (control.ScopeSettings, error) {
+	application, environment, err := s.storedSettings(ctx, tx, scope)
 	if err != nil {
 		return control.ScopeSettings{}, err
 	}
-	return control.ResolveSettings(scope, application, environment), nil
+	settings := control.ResolveSettings(scope, application, environment)
+	if scope.EnvironmentID == "" {
+		settings.EnvironmentsWithOwn, err = environmentsWithOwn(ctx, tx, scope.ApplicationID)
+	}
+	return settings, err
+}
+
+// environmentsWithOwn reads which environments of the application set
+// something themselves. One that cleared all it had set keeps its row.
+func environmentsWithOwn(ctx context.Context, tx *sql.Tx, appID string) ([]control.EnvironmentOwnSettings, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT e.id, `+settingsColumns("se")+`
+		FROM environments e
+		JOIN protection_settings se ON se.environment_id = e.id
+		WHERE e.application_id = $1
+		ORDER BY e.name COLLATE "C", e.id`, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	environments := []control.EnvironmentOwnSettings{}
+	for rows.Next() {
+		var id string
+		var row settingsRow
+		if err := rows.Scan(append([]any{&id}, row.targets()...)...); err != nil {
+			return nil, err
+		}
+		if fields := row.stored().Fields.Names(); len(fields) > 0 {
+			environments = append(environments, control.EnvironmentOwnSettings{EnvironmentID: id, Fields: fields})
+		}
+	}
+	return environments, rows.Err()
 }
 
 func (s *Store) ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (control.ApplicationConfig, error) {
@@ -62,11 +100,7 @@ func (s *Store) UpdateScopeSettings(ctx context.Context, scope control.SettingsS
 		if err := s.audit(ctx, tx, "settings.update", scope.ApplicationID, change.AuditDetails(scope)); err != nil {
 			return control.ScopeSettings{}, err
 		}
-		application, environment, err = s.storedSettings(ctx, tx, scope)
-		if err != nil {
-			return control.ScopeSettings{}, err
-		}
-		return control.ResolveSettings(scope, application, environment), nil
+		return s.scopeSettings(ctx, tx, scope)
 	})
 }
 
@@ -121,13 +155,7 @@ func (s *Store) storedSettings(ctx context.Context, q reader, scope control.Sett
 	targets := append([]any{&environmentFound}, application.targets()...)
 	targets = append(targets, environment.targets()...)
 	err := q.QueryRowContext(ctx, `
-		SELECT e.id IS NOT NULL,
-			sa.hardening_mode, sa.block_reflection_abuse, sa.block_process_execution, sa.outside_request,
-			sa.allowlist_enabled, sa.allowlist_entries::text, sa.decision_model::text, COALESCE(sa.revision, 0), sa.updated_at,
-			sa.updated_by, sa.updated_by_email, sa.updated_by_name,
-			se.hardening_mode, se.block_reflection_abuse, se.block_process_execution, se.outside_request,
-			se.allowlist_enabled, se.allowlist_entries::text, se.decision_model::text, COALESCE(se.revision, 0), se.updated_at,
-			se.updated_by, se.updated_by_email, se.updated_by_name
+		SELECT e.id IS NOT NULL, `+settingsColumns("sa")+`, `+settingsColumns("se")+`
 		FROM applications a
 		LEFT JOIN environments e ON e.id = $2 AND e.application_id = a.id
 		LEFT JOIN protection_settings sa ON sa.application_id = a.id AND sa.environment_id IS NULL
@@ -141,6 +169,13 @@ func (s *Store) storedSettings(ctx context.Context, q reader, scope control.Sett
 		return control.StoredSettings{}, control.StoredSettings{}, err
 	}
 	return application.stored(), environment.stored(), nil
+}
+
+// settingsColumns are what one settingsRow is read from.
+func settingsColumns(alias string) string {
+	return strings.ReplaceAll(`@.hardening_mode, @.block_reflection_abuse, @.block_process_execution, @.outside_request,
+		@.allowlist_enabled, @.allowlist_entries::text, @.decision_model::text, COALESCE(@.revision, 0), @.updated_at,
+		@.updated_by, @.updated_by_email, @.updated_by_name`, "@", alias)
 }
 
 type settingsRow struct {

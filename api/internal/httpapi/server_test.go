@@ -825,8 +825,8 @@ func containsAlgorithmCatalogItem(items []any, hook string, algorithm string) bo
 			continue
 		}
 		for _, item := range algorithms {
-			if item == algorithm {
-				return true
+			if entry, ok := item.(map[string]any); ok && entry["id"] == algorithm {
+				return entry["title"] != "" && entry["description"] != ""
 			}
 		}
 	}
