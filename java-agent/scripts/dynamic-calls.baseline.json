@@ -29,9 +29,6 @@
    "io/ohmyrasp/agent/detect/RequestConfigurationDetector$DebugProcessLaunchMatch": {
     "record": 3
    },
-   "io/ohmyrasp/agent/detect/RequestConfigurationDetector$DynamicScriptConfigValue": {
-    "record": 3
-   },
    "io/ohmyrasp/agent/detect/RequestExpressionDetector$OgcFilterSqlInjectionMatch": {
     "record": 3
    },
@@ -39,9 +36,6 @@
     "record": 3
    },
    "io/ohmyrasp/agent/detect/RequestJson$JsonStringToken": {
-    "record": 3
-   },
-   "io/ohmyrasp/agent/detect/RequestPayloadDetector$TypedParameterName": {
     "record": 3
    },
    "io/ohmyrasp/agent/detect/RequestPayloadDetector$TypedPayloadDeserializationMatch": {

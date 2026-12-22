@@ -7,7 +7,6 @@ import io.ohmyrasp.agent.rules.request.HttpRequestView;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * Shared hook dispatch metadata and canonical registry-backed rule-to-hook resolution for both
@@ -121,25 +120,6 @@ public final class SemanticHookSupport {
         + " "
         + (cleanUri == null ? "" : cleanUri)
         + (cleanQuery == null || cleanQuery.isEmpty() ? "" : "?" + cleanQuery);
-  }
-
-  /**
-   * What the decision model is told of a finding under review: {@code details}, the details an event shows of it, as
-   * {@code {key=value, ...}} without credentials. In the order of the keys, so that one finding is always one text.
-   */
-  public static String findingText(Map<String, String> details) {
-    if (details.isEmpty()) {
-      return "";
-    }
-    StringBuilder text = new StringBuilder(128).append('{');
-    for (Map.Entry<String, String> detail : new TreeMap<String, String>(details).entrySet()) {
-      if (text.length() > 1) {
-        text.append(", ");
-      }
-      String value = EventRedactor.redactDetail(detail.getKey(), detail.getValue());
-      text.append(detail.getKey()).append('=').append(value == null ? "" : value);
-    }
-    return text.append('}').toString();
   }
 
   /**

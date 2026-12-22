@@ -1,9 +1,12 @@
 package io.ohmyrasp.agent.semantic;
 
 import io.ohmyrasp.agent.redact.EventRedactor;
+import io.ohmyrasp.agent.util.Redaction;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.StringTokenizer;
+import java.util.TreeMap;
 
 /**
  * Redacted, bounded request + sink + stack JSON serializer for the frozen {@code schema_version=1}
@@ -57,11 +60,16 @@ public final class SemanticContext {
     public final String algorithm;
     public final String message;
     public final String severity;
+    /** The payload the model reviews: the details, each redacted by itself. The raw ones are not kept. */
+    final String text;
 
-    public FindingInfo(String algorithm, String message, String severity) {
+    /** {@code details} are the ones an event shows of the finding. */
+    public FindingInfo(
+        int hookIndex, String algorithm, String message, String severity, Map<String, String> details) {
       this.algorithm = algorithm;
       this.message = message;
       this.severity = severity;
+      this.text = findingText(hookIndex, details);
     }
   }
 
@@ -91,7 +99,8 @@ public final class SemanticContext {
 
   /**
    * Serializes a redacted, bounded {@code schema_version=1} evaluation or async-observe payload
-   * with optional preceding {@code request_chain} breadcrumbs and observe envelope metadata.
+   * with optional preceding {@code request_chain} breadcrumbs and observe envelope metadata. The payload is
+   * {@code sinkPayload}, or the text of {@code deterministicFinding} when there is one.
    *
    * <p>The last four describe an observation to the daemon, which writes its event: they are left out
    * without an {@code observationId}, and the model is not told them. {@code remoteAddr} is the peer of the
@@ -121,7 +130,10 @@ public final class SemanticContext {
     sb.append(",\"phase\":");
     appendJsonString(sb, phase == null ? "suspicious_miss" : phase);
 
-    String redactedSink = redactSink(hookIndex, sinkPayload);
+    String redactedSink =
+        deterministicFinding == null
+            ? redactSink(hookIndex, sinkPayload)
+            : deterministicFinding.text;
     sb.append(",\"sink_payload\":");
     appendJsonString(sb, truncate(redactedSink, MAX_SINK_CHARS));
 
@@ -285,6 +297,38 @@ public final class SemanticContext {
       sb.append(",\"remote_addr\":");
       appendJsonString(sb, truncate(remoteAddr, 64));
     }
+  }
+
+  /**
+   * {@code {key=value, ...}}, in the order of the keys, so that one finding is always one text. Each value is redacted
+   * before the text is put together: read as one text, {@code operand=command,} would be a query with a secret.
+   */
+  private static String findingText(int hookIndex, Map<String, String> details) {
+    if (details.isEmpty()) {
+      return "";
+    }
+    StringBuilder text = new StringBuilder(128).append('{');
+    for (Map.Entry<String, String> detail : new TreeMap<String, String>(details).entrySet()) {
+      if (text.length() > 1) {
+        text.append(", ");
+      }
+      StringBuilder value = new StringBuilder();
+      StringTokenizer words = new StringTokenizer(nonNull(detail.getValue()), " \t\r\n", true);
+      String name = ""; // of what the next word is the value: {"password": "x"}
+      while (words.hasMoreTokens()) {
+        String word = words.nextToken();
+        if (word.trim().isEmpty()) {
+          value.append(word);
+          continue;
+        }
+        value.append(Redaction.givesCredential(name + word) ? Redaction.MARKER : word);
+        name = word.endsWith(":") ? word : "";
+      }
+      text.append(detail.getKey())
+          .append('=')
+          .append(redactSink(hookIndex, EventRedactor.redactDetail(detail.getKey(), value.toString())));
+    }
+    return text.append('}').toString();
   }
 
   private static String redactSink(int hookIndex, String raw) {

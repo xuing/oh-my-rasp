@@ -43,13 +43,20 @@ public final class Redaction {
 
   /** The one name rule for a request's {@code parameters} and for the parameters inside its query. */
   public static boolean isRedactedParameterName(String name) {
-    String normalized = normalizeName(name);
-    return contains(CREDENTIAL_NAMES, normalized) || contains(EXECUTABLE_SOURCE_NAMES, normalized);
+    return isCredentialName(name) || contains(EXECUTABLE_SOURCE_NAMES, normalizeName(name));
   }
 
-  /** Whether {@code name} names a credential. */
+  /** Whether {@code name} names a credential, or whose credential it is: {@code password}, {@code db_password}. */
   public static boolean isCredentialName(String name) {
-    return contains(CREDENTIAL_NAMES, normalizeName(name));
+    if (contains(CREDENTIAL_NAMES, normalizeName(name))) {
+      return true;
+    }
+    for (int i = name == null ? -1 : name.indexOf('_'); i >= 0; i = name.indexOf('_', i + 1)) {
+      if (contains(CREDENTIAL_NAMES, normalizeName(name.substring(i + 1)))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -70,6 +77,52 @@ public final class Redaction {
       String next = percentDecode(current);
       if (next.equals(current) || round == MAX_DECODE_ROUNDS) {
         return false;
+      }
+      current = next;
+    }
+  }
+
+  /**
+   * Whether {@code word}, or what it decodes to, gives a credential's value beside its name: {@code password:x},
+   * {@code {"password":"x"}}, {@code ("password","x")}, {@code <password>x} and {@code password%3Dx} do,
+   * {@code /etc/passwd} and {@code user[password]} do not. Nor does what another rule reads and leaves the rest of: a
+   * word with a {@code ?} or {@code =} ({@link #redactedQuery}), or {@code Authorization:Bearer}, whose value is the
+   * next word.
+   */
+  public static boolean givesCredential(String word) {
+    if (word.indexOf('?') >= 0 || word.indexOf('=') >= 0) {
+      return false;
+    }
+    String current = word;
+    for (int round = 0; ; round++) {
+      for (int i = 1; i + 1 < current.length(); i++) {
+        char ch = current.charAt(i);
+        char before = current.charAt(i - 1);
+        if (ch != ':' && ch != '=' && ch != '>' && (ch != ',' || (before != '"' && before != '\''))) {
+          continue;
+        }
+        String value = current.substring(i + 1);
+        if (value.equalsIgnoreCase("Bearer") || value.equalsIgnoreCase("Basic")) {
+          continue;
+        }
+        int end = i;
+        while (end > 0 && "\"'\\])} ".indexOf(current.charAt(end - 1)) >= 0) {
+          end--;
+        }
+        int start = end;
+        while (start > 0 && isTokenChar(current.charAt(start - 1), true)) {
+          start--;
+        }
+        if (namesCredential(current.substring(start, end))) {
+          return true;
+        }
+      }
+      String next = percentDecode(current);
+      if (next.equals(current)) {
+        return false;
+      }
+      if (round == MAX_DECODE_ROUNDS) {
+        return true;
       }
       current = next;
     }

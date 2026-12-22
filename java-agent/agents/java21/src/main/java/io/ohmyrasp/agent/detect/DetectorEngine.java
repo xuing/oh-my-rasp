@@ -1,17 +1,11 @@
 package io.ohmyrasp.agent.detect;
 
 import io.ohmyrasp.agent.rules.request.RequestCredentialRules;
-import static io.ohmyrasp.agent.rules.request.RequestCredentialRules.looksLikeJavaBeanPollution;
-import static io.ohmyrasp.agent.rules.request.RequestTextUtil.normalizeBindingPath;
 import static io.ohmyrasp.agent.detect.DetectorStrings.abbreviate;
 import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
-import static io.ohmyrasp.agent.detect.DetectorStrings.percentDecode;
-import static io.ohmyrasp.agent.detect.FilePaths.WINDOWS_ABSOLUTE_PATH;
-import static io.ohmyrasp.agent.detect.FilePaths.containsParentSegment;
 import static io.ohmyrasp.agent.detect.RequestDecoding.addLowByteVariants;
 import static io.ohmyrasp.agent.detect.RequestDecoding.collapsePathDotSegments;
 import static io.ohmyrasp.agent.detect.RequestDecoding.decodedPathVariants;
-import static io.ohmyrasp.agent.detect.RequestDecoding.decodedVariants;
 import static io.ohmyrasp.agent.detect.RequestDecoding.hasConfusingDotSegment;
 import static io.ohmyrasp.agent.detect.RequestDecoding.pathVariants;
 import static io.ohmyrasp.agent.detect.RequestDecoding.stripServletPathParameters;
@@ -19,7 +13,6 @@ import static io.ohmyrasp.agent.detect.RequestDecoding.stripServletPathParameter
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -109,14 +102,14 @@ public final class DetectorEngine {
     if (jwtFinding.isPresent() && add(out, firstOnly, jwtFinding.orElseThrow())) return;
     Optional<Detection> cookieFinding = CredentialDetector.defaultEncryptedCookieFinding(request);
     if (cookieFinding.isPresent() && add(out, firstOnly, cookieFinding.orElseThrow())) return;
-    Optional<Detection> stateFinding = SerializedRequestState.serializedClientStateFinding(request);
-    if (stateFinding.isPresent() && add(out, firstOnly, stateFinding.orElseThrow())) return;
+    var clientState = RequestCredentialRules.serializedClientState(request);
+    if (clientState != null && add(out, firstOnly, RequestValues.finding(clientState, request))) return;
     Optional<Detection> credentialFinding = CredentialDetector.defaultCredentialFinding(request);
     if (credentialFinding.isPresent() && add(out, firstOnly, credentialFinding.orElseThrow())) return;
     Optional<Detection> emptyFinding = CredentialDetector.emptyCredentialFinding(request);
     if (emptyFinding.isPresent() && add(out, firstOnly, emptyFinding.orElseThrow())) return;
     var pollution = RequestCredentialRules.javaBeanPollution(request);
-    if (pollution != null && add(out, firstOnly, RequestValues.finding(pollution, redactJavaBeanPollutionRequest(request)))) return;
+    if (pollution != null && add(out, firstOnly, RequestValues.finding(pollution, request))) return;
     Optional<Detection> configurationFinding = RequestConfigurationDetector.configuration(request);
     if (configurationFinding.isPresent() && add(out, firstOnly, configurationFinding.orElseThrow())) return;
     Optional<Detection> loaderFinding = RequestTemplateDetector.loader(request);
@@ -142,7 +135,7 @@ public final class DetectorEngine {
     var script = RequestCredentialRules.serverSideScriptPut(request);
     if (script != null && add(out, firstOnly, RequestValues.finding(script, request))) return;
     var upload = RequestCredentialRules.uploadFilenameOverride(request);
-    if (upload != null && add(out, firstOnly, RequestValues.finding(upload, redactUploadFilenameOverrideRequest(request)))) return;
+    if (upload != null && add(out, firstOnly, RequestValues.finding(upload, request))) return;
     Optional<Map.Entry<String, String>> internalForward = requestControlledInternalForward(request);
     if (internalForward.isPresent()) {
       Map.Entry<String, String> forward = internalForward.orElseThrow();
@@ -208,115 +201,6 @@ public final class DetectorEngine {
       }
     }
     return Optional.empty();
-  }
-
-  private static RequestContext redactJavaBeanPollutionRequest(RequestContext request) {
-    if (request == null) {
-      return RequestContext.empty();
-    }
-    var parameters = new LinkedHashMap<String, List<String>>();
-    for (var field : request.parameters().entrySet()) {
-      var name = field.getKey();
-      var values = field.getValue();
-      if (!looksLikeJavaBeanPollution(name)) {
-        parameters.put(name, values);
-        continue;
-      }
-      var redactedValues = new ArrayList<String>();
-      for (int i = 0; i < values.size(); i++) {
-        redactedValues.add("[redacted]");
-      }
-      parameters.put(name, List.copyOf(redactedValues));
-    }
-    return request.rewritten(redactJavaBeanPollutionQuery(request.query()), parameters, request.headers(), request.body());
-  }
-
-  private static String redactJavaBeanPollutionQuery(String query) {
-    if (query == null || query.isBlank()) {
-      return query == null ? "" : query;
-    }
-    String[] parts = query.split("&", -1);
-    for (int i = 0; i < parts.length; i++) {
-      int separator = parts[i].indexOf('=');
-      String rawName = separator >= 0 ? parts[i].substring(0, separator) : parts[i];
-      if (looksLikeJavaBeanPollution(percentDecode(rawName))) {
-        parts[i] = rawName + "=[redacted]";
-      }
-    }
-    return String.join("&", parts);
-  }
-
-  private static boolean uploadFilenameOverrideParameter(String parameterName) {
-    if (parameterName == null || parameterName.isBlank()) {
-      return false;
-    }
-    String normalized = normalizeBindingPath(parameterName).replace("_", "").replace("-", "");
-    return normalized.equals("filename")
-        || normalized.endsWith(".filename")
-        || normalized.endsWith("filename");
-  }
-
-  private static Optional<String> uploadFilenameOverrideTarget(String value) {
-    if (value == null || value.isBlank()) {
-      return Optional.empty();
-    }
-    for (String variant : decodedVariants(value)) {
-      String normalized = variant.trim().replace('\\', '/');
-      if (normalized.isBlank()) {
-        continue;
-      }
-      if (normalized.indexOf('\0') >= 0 || containsParentSegment(normalized)) {
-        return Optional.of("traversal");
-      }
-      if (normalized.startsWith("/")
-          || normalized.startsWith("//")
-          || WINDOWS_ABSOLUTE_PATH.matcher(normalized).matches()) {
-        return Optional.of("absolute");
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static RequestContext redactUploadFilenameOverrideRequest(RequestContext request) {
-    if (request == null) {
-      return RequestContext.empty();
-    }
-    var parameters = new LinkedHashMap<String, List<String>>();
-    for (var field : request.parameters().entrySet()) {
-      var name = field.getKey();
-      var values = field.getValue();
-      var redactedValues = new ArrayList<String>();
-      for (String value : values == null ? List.<String>of() : values) {
-        redactedValues.add(
-            uploadFilenameOverrideParameter(name)
-                    && uploadFilenameOverrideTarget(value).isPresent()
-                ? "[redacted]"
-                : value);
-      }
-      parameters.put(name, List.copyOf(redactedValues));
-    }
-    return request.rewritten(redactUploadFilenameOverrideQuery(request.query()), parameters, request.headers(), request.body());
-  }
-
-  private static String redactUploadFilenameOverrideQuery(String query) {
-    if (query == null || query.isBlank()) {
-      return query == null ? "" : query;
-    }
-    String[] parts = query.split("&", -1);
-    for (int i = 0; i < parts.length; i++) {
-      int separator = parts[i].indexOf('=');
-      if (separator <= 0) {
-        continue;
-      }
-      String rawName = parts[i].substring(0, separator);
-      String name = percentDecode(rawName);
-      String value = percentDecode(parts[i].substring(separator + 1));
-      if (uploadFilenameOverrideParameter(name)
-          && uploadFilenameOverrideTarget(value).isPresent()) {
-        parts[i] = rawName + "=[redacted]";
-      }
-    }
-    return String.join("&", parts);
   }
 
   private static boolean looksLikeInternalIdentityBypass(
@@ -477,5 +361,4 @@ public final class DetectorEngine {
     }
     return false;
   }
-
 }

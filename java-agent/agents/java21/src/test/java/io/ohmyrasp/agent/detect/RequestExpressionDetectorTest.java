@@ -1719,7 +1719,7 @@ final class RequestExpressionDetectorTest {
     assertEquals(
         String.valueOf(expressionName.length()),
         result.orElseThrow().details().get("expressionLength"));
-    assertEquals(List.of("vulhub"), result.orElseThrow().request().parameters().get("_[redacted]"));
+    assertEquals(List.of("[redacted]"), result.orElseThrow().request().parameters().get("_[redacted]"));
     assertTrue(!result.orElseThrow().request().parameters().containsKey(expressionName));
     assertEquals("_[redacted]=[redacted]", result.orElseThrow().request().query());
   }

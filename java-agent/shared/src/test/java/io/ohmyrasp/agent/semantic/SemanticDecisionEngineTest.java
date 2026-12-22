@@ -643,6 +643,50 @@ final class SemanticDecisionEngineTest {
     }
   }
 
+  /** Each detail of a finding is redacted by itself: a word beside a key is not a secret, a credential's value is. */
+  @Test
+  void aFindingsPayloadHidesCredentialsAndKeepsTheOtherWords() {
+    for (String kept : new String[] {"/etc/passwd", "cmd", "user[password]", "command, 24 chars", "http://evil/shell.jsp",
+        "T(java.lang.Runtime).getRuntime().exec('id')", "http://auth.example.com:8080/login", ""}) {
+      assertEquals("{input_value=" + kept + ", z=1}", payload(SemanticConfig.HOOK_READFILE, "input_value", kept));
+    }
+    String[][] hidden = {
+        {"password=S3cr3t", "password=[redacted]"},
+        {"a password=S3cr3t b", "a password=[redacted] b"},
+        {"http://h/cb?next=1&token=S3cr3t", "http://h/cb?next=1&token=[redacted]"},
+        {"http://u:S3cr3t@h/x", "http://[redacted]@h/x"},
+        {"/login?token=S3cr3t", "/login?token=[redacted]"},
+        {"Authorization:Bearer S3cr3t", "Authorization:Bearer [redacted]"},
+        {"{\"user\":\"a\",\"password\":\"S3cr3t\"}", "[redacted]"},
+        {"{\"user\": \"a\", \"password\": \"S3cr3t\"}", "{\"user\": \"a\", \"password\": [redacted]"},
+        {"echo password: S3cr3t", "echo password: [redacted]"},
+        {"Authorization: Bearer S3cr3t", "Authorization: Bearer [redacted]"},
+        {"<password>S3cr3t</password>", "[redacted]"},
+        {"password:BasicS3cr3t", "[redacted]"},
+        {"set(\"token\",\"S3cr3t\")", "[redacted]"},
+        {"password%3DS3cr3t", "[redacted]"},
+        {"mysql -pS3cr3t db", "mysql -p[redacted] db"},
+        {"mysql -password S3cr3t db", "mysql -password [redacted] db"}};
+    for (String[] value : hidden) {
+      assertEquals("{input_value=" + value[1] + ", z=1}", payload(SemanticConfig.HOOK_COMMAND, "input_value", value[0]));
+    }
+    for (String key : new String[] {"command", "expression", "payload"}) {
+      assertEquals("{" + key + "=[redacted], z=1}", payload(SemanticConfig.HOOK_COMMAND, key, "db_password:S3cr3t"));
+    }
+    assertEquals("{query=ALTER USER a IDENTIFIED BY '[redacted]', z=1}",
+        payload(SemanticConfig.HOOK_SQL, "query", "ALTER USER a IDENTIFIED BY 'S3cr3t'"));
+  }
+
+  /** The payload the model gets for a finding with the detail {@code key} and one more. */
+  private static String payload(int hookIndex, String key, String value) {
+    Map<String, String> details = new HashMap<String, String>();
+    details.put(key, value);
+    details.put("z", "1");
+    String json = SemanticContext.toJson(hookIndex, "rule", SemanticDecisionEngine.PHASE_ADJUDICATE_FINDING, null, null,
+        null, new SemanticContext.FindingInfo(hookIndex, "rule", "msg", "high", details));
+    return json.replaceFirst("(?s).*\"sink_payload\":\"(.*)\",\"suspicious_signals\".*", "$1").replace("\\\"", "\"");
+  }
+
   @Test
   void requestSinkRedactsSchemelessQuerySecretsAndEmptyHooksDisablesAndSkippedStaysSkipped()
       throws Exception {
@@ -786,9 +830,9 @@ final class SemanticDecisionEngineTest {
               SemanticConfig.HOOK_SQL,
               "sql_injection",
               SemanticDecisionEngine.PHASE_ADJUDICATE_FINDING,
-              "SELECT 1",
               null,
-              new SemanticContext.FindingInfo("sql_injection", "msg", "high"),
+              null,
+              new SemanticContext.FindingInfo(SemanticConfig.HOOK_SQL, "sql_injection", "msg", "high", Collections.singletonMap("query", "SELECT 1")),
               null);
       assertEquals(SemanticDecisionEngine.VERDICT_SKIPPED, skipped.verdict);
 
@@ -800,9 +844,9 @@ final class SemanticDecisionEngineTest {
               SemanticConfig.HOOK_SQL,
               "sql_injection",
               SemanticDecisionEngine.PHASE_ADJUDICATE_FINDING,
-              "SELECT 1",
               null,
-              new SemanticContext.FindingInfo("sql_injection", "msg", "high"),
+              null,
+              new SemanticContext.FindingInfo(SemanticConfig.HOOK_SQL, "sql_injection", "msg", "high", Collections.singletonMap("query", "SELECT 1")),
               null);
       assertTrue(rogue.degraded, "unauthenticated local listener response must be rejected");
       assertEquals("invalid_server_proof", rogue.reason);

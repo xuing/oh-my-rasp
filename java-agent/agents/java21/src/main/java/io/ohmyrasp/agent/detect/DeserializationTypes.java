@@ -31,17 +31,6 @@ final class DeserializationTypes {
         || "io.ohmyrasp.playground.EvilSerialized".equals(name);
   }
 
-  static int xmlGadgetClassPriority(String className) {
-    if (POLYMORPHIC_CONSTRUCTION_BLACKLIST.contains(className)
-        || listedClass(className, false)) {
-      return 0;
-    }
-    if (deserializationGadgetType(className)) {
-      return 1;
-    }
-    return 2;
-  }
-
   static boolean dangerousDeserializationType(String className) {
     return dangerousType(className, true);
   }

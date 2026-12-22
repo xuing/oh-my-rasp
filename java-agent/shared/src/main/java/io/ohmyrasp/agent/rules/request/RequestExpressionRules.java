@@ -148,9 +148,17 @@ public final class RequestExpressionRules {
   private static final Set<String> PLOT_CONTEXT_PARAMETERS =
       setOf("m", "start", "end", "wxh", "style", "grid", "json", "yrange", "y2range", "xrange", "x2range", "key");
 
+  /** The names, as an engine normalizes them, of an OGC request's filter. */
+  public static final Set<String> OGC_FILTER_PARAMETERS = setOf("cqlfilter", "ecqlfilter", "filter");
+
+  /** SQL that an OGC filter has no use for. */
+  public static final Pattern OGC_FILTER_SQL =
+      Pattern.compile(
+          "(?is)(?:--|/\\*|\\bunion\\s+(?:all\\s+)?select\\b|\\bcast\\s*\\(\\s*\\(?\\s*\\(?\\s*select\\b|\\bselect\\b.{0,160}\\b(?:version|current_database|database|user)\\s*\\(|\\b(?:pg_sleep|sleep|benchmark)\\s*\\()");
+
   private RequestExpressionRules() {}
 
-  /** See {@link SharedRequestEvaluator#withholds}. */
+  /** Whether the rule {@code family} withholds this value: see {@link SharedRequestEvaluator#reported}. */
   static boolean withholds(String family, HttpRequestView request, String name, String value) {
     switch (family) {
       case "request_jndi_lookup":
@@ -161,6 +169,12 @@ public final class RequestExpressionRules {
         String engine = requestExpressionParameterEngine(value);
         return isRequestExpressionParameterContext(request, name, engine)
             && dangerousRequestExpressionValue(engine, value);
+      case "request_expression_parameter_name":
+        // What follows a name's expression may be the rest of it.
+        return expressionName(name);
+      case "request_ogc_filter_sql_injection":
+        return OGC_FILTER_PARAMETERS.contains(normalizeParameterName(name).replace(".", ""))
+            && OGC_FILTER_SQL.matcher(percentDecode(value)).find();
       case "request_xxe_payload":
         return xxePayloadScheme(value).length() > 0;
       case "request_plot_command_injection":
@@ -170,7 +184,7 @@ public final class RequestExpressionRules {
     }
   }
 
-  /** See {@link SharedRequestEvaluator#withholdsHeader}. */
+  /** {@link #withholds} for the value of a header. */
   static boolean withholdsHeader(String family, String name, String value) {
     return ("request_jndi_lookup".equals(family) && jndiLookupProtocol(value).length() > 0)
         || ("request_expression_header".equals(family) && dangerousExpressionHeader(name, value));
@@ -180,7 +194,7 @@ public final class RequestExpressionRules {
    * The parameters that hand a dangerous expression to another one, and those others: the rule {@code
    * request_expression_parameter} withholds every value of both.
    */
-  public static Set<String> delegatedExpressionParameters(HttpRequestView request) {
+  static Set<String> delegatedExpressionParameters(HttpRequestView request) {
     Set<String> names = new HashSet<String>();
     for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
       for (String value : entry.getValue()) {
@@ -418,8 +432,8 @@ public final class RequestExpressionRules {
       return null;
     }
     for (String name : request.parameters().keySet()) {
-      String engine = requestExpressionParameterEngine(name);
-      if (engine.length() > 0 && dangerousRequestExpressionValue(engine, name)) {
+      if (expressionName(name)) {
+        String engine = requestExpressionParameterEngine(name);
         return new RequestRuleMatch(
             "request_expression_parameter_name",
             90,
@@ -439,6 +453,11 @@ public final class RequestExpressionRules {
       }
     }
     return null;
+  }
+
+  /** Whether a parameter's name carries a runtime expression. */
+  static boolean expressionName(String name) {
+    return dangerousRequestExpressionValue(requestExpressionParameterEngine(name), name);
   }
 
   public static RequestRuleMatch expressionPath(HttpRequestView request) {
@@ -665,7 +684,7 @@ public final class RequestExpressionRules {
     return "expression";
   }
 
-  public static boolean dangerousExpressionHeader(String name, String value) {
+  private static boolean dangerousExpressionHeader(String name, String value) {
     if (isBlank(value)) {
       return false;
     }
@@ -1084,7 +1103,7 @@ public final class RequestExpressionRules {
     return false;
   }
 
-  public static String deobfuscateLog4jLookup(String value) {
+  private static String deobfuscateLog4jLookup(String value) {
     String normalized = lower(value);
     for (int i = 0; i < 3; i++) {
       normalized = LOG4J_DEFAULT_LOOKUP.matcher(normalized).replaceAll("$1");
@@ -1094,7 +1113,7 @@ public final class RequestExpressionRules {
     return normalized;
   }
 
-  public static String xxePayloadScheme(String value) {
+  private static String xxePayloadScheme(String value) {
     if (isBlank(value)) {
       return "";
     }

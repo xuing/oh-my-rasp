@@ -97,9 +97,12 @@ public final class RequestCredentialRules {
           "urlclassloader",
           "systemclassloader");
 
+  private static final Set<String> TOKEN_HEADERS =
+      setOf("authorization", "x-de-token", "x-auth-token", "x-access-token", "x-jwt-token");
+
   private RequestCredentialRules() {}
 
-  /** See {@link SharedRequestEvaluator#withholds}. */
+  /** Whether the rule {@code family} withholds this value: see {@link SharedRequestEvaluator#reported}. */
   static boolean withholds(String family, String name, String value) {
     switch (family) {
       case "request_serialized_client_state":
@@ -113,6 +116,12 @@ public final class RequestCredentialRules {
       default:
         return false;
     }
+  }
+
+  /** {@link #withholds} for a header: the one a credential came in, and those a token may have come in. */
+  static boolean withholdsHeader(String family, String name) {
+    return ("request_default_credential".equals(family) && "authorization".equalsIgnoreCase(name))
+        || ("request_jwt_verification_failure".equals(family) && TOKEN_HEADERS.contains(lower(name)));
   }
 
   public static RequestRuleMatch serializedClientState(HttpRequestView request) {
@@ -228,7 +237,7 @@ public final class RequestCredentialRules {
     return new DefaultCredential(credentialId, mechanism, normUser, usernameSource);
   }
 
-  public static boolean isCredentialPasswordName(String name) {
+  private static boolean isCredentialPasswordName(String name) {
     return DEFAULT_CREDENTIAL_PASSWORD_PARAMETERS.contains(normalizeParameterName(name));
   }
 
@@ -276,7 +285,7 @@ public final class RequestCredentialRules {
     return null;
   }
 
-  public static boolean looksLikeJavaBeanPollution(String parameterName) {
+  private static boolean looksLikeJavaBeanPollution(String parameterName) {
     if (isBlank(parameterName)) {
       return false;
     }
@@ -498,7 +507,7 @@ public final class RequestCredentialRules {
     return null;
   }
 
-  public static boolean isClientStateParameterName(String name) {
+  private static boolean isClientStateParameterName(String name) {
     String normalized = normalizeParameterName(name);
     return CLIENT_STATE_PARAMETER_NAMES.contains(normalized) || normalized.endsWith(".viewstate");
   }
@@ -509,7 +518,7 @@ public final class RequestCredentialRules {
     StatePayload(String encoding, int length) { this.encoding = encoding; this.length = length; }
   }
 
-  public static StatePayload serializedClientStatePayload(String value) {
+  private static StatePayload serializedClientStatePayload(String value) {
     if (isBlank(value) || value.length() > 262144) {
       return null;
     }

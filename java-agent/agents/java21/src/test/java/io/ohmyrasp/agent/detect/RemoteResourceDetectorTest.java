@@ -206,9 +206,6 @@ final class RemoteResourceDetectorTest {
       var result = RemoteResourceDetector.detectJndi(target, request());
       assertAlgorithm(result, "jndi_disable_all");
     }
-    assertTrue(RemoteResourceDetector.JNDI_LOOKUP_PROTOCOLS.contains("dns"));
-    assertTrue(RemoteResourceDetector.JNDI_LOOKUP_PROTOCOLS.contains("iiopname"));
-    assertTrue(RemoteResourceDetector.JNDI_LOOKUP_PROTOCOLS.contains("nis"));
   }
 
   @Test

@@ -3,11 +3,11 @@ package io.ohmyrasp.agent.backport;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
 import io.ohmyrasp.agent.rules.general.SessionIdRules;
 import io.ohmyrasp.agent.rules.request.HttpRequestInput;
+import io.ohmyrasp.agent.rules.request.RequestConfigPayloadRules;
 import io.ohmyrasp.agent.rules.request.RequestExpressionRules;
 import io.ohmyrasp.agent.rules.request.RequestRuleMatch;
 import io.ohmyrasp.agent.rules.request.SharedRequestEvaluator;
 import io.ohmyrasp.agent.serialization.StreamTypeNames;
-import io.ohmyrasp.agent.util.Redaction;
 import io.ohmyrasp.agent.http.BodyEvidence;
 import io.ohmyrasp.agent.http.PercentEncodedText;
 import java.lang.reflect.Array;
@@ -15,10 +15,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.crypto.Cipher;
@@ -92,10 +90,6 @@ final class BackportRequestClassifier {
 
   static final Pattern OGC_REQUEST_CONTROL_PATH =
       Pattern.compile("(?i)(?:^|/)(?:ows|wfs|wms|wps)(?:[;/]|/|$)");
-
-  static final Pattern OGC_FILTER_SQL_INJECTION_VALUE =
-      Pattern.compile(
-          "(?is)(?:--|/\\*|\\bunion\\s+(?:all\\s+)?select\\b|\\bcast\\s*\\(\\s*\\(?\\s*\\(?\\s*select\\b|\\bselect\\b.{0,160}\\b(?:version|current_database|database|user)\\s*\\(|\\b(?:pg_sleep|sleep|benchmark)\\s*\\()");
 
   static final String HUGEGRAPH_DEFAULT_JWT_SECRET = "FXQXbJtbCLxODc6tGci732pkH1cyf8Qg";
 
@@ -202,73 +196,14 @@ final class BackportRequestClassifier {
   }
 
   /**
-   * {@code request} as a finding of the rule {@code family} reports on it: the marker in place of each value a request
-   * rule decides on, in the parameters, the query, the headers and the path, and no input at all where a mapper put
-   * one into the SQL. The JDK 21 and 25 agent withholds the same.
+   * {@code request} as a finding reports on it: with no input at all where a mapper put one into the SQL, or where a
+   * filter went on with the request whose token it had rejected.
    */
   static HttpRequestInput reported(String family, String basis, HttpRequestInput request) {
-    if ("mapper_substitution_at_jdbc".equals(basis)) {
+    if ("mapper_substitution_at_jdbc".equals(basis) || "rejected_token_dispatch".equals(basis)) {
       return new HttpRequestInput(request.method(), request.uri(), "", null, null, "");
     }
-    if (!family.startsWith("request_")) {
-      return request;
-    }
-    Set<String> delegated = "request_expression_parameter".equals(family)
-        ? RequestExpressionRules.delegatedExpressionParameters(request) : Collections.<String>emptySet();
-    Map<String, List<String>> parameters = new java.util.LinkedHashMap<String, List<String>>();
-    for (Map.Entry<String, List<String>> field : request.parameters().entrySet()) {
-      List<String> values = new ArrayList<String>(field.getValue().size());
-      for (String value : field.getValue()) {
-        values.add(delegated.contains(field.getKey()) || withholds(family, request, field.getKey(), value)
-            ? Redaction.MARKER : value);
-      }
-      parameters.put(reportedName(family, field.getKey()), values);
-    }
-    String[] pieces = request.query().split("&", -1);
-    StringBuilder query = new StringBuilder(request.query().length());
-    for (int i = 0; i < pieces.length; i++) {
-      int separator = pieces[i].indexOf('=');
-      String name = separator < 0 ? pieces[i] : pieces[i].substring(0, separator);
-      String field = percentDecode(name);
-      String value = separator < 0 ? "" : percentDecode(pieces[i].substring(separator + 1));
-      String shown = reportedName(family, name);
-      boolean withheld = !shown.equals(name) || delegated.contains(field) || withholds(family, request, field, value);
-      query.append(i == 0 ? "" : "&").append(withheld ? shown + "=" + Redaction.MARKER : pieces[i]);
-    }
-    Map<String, String> headers = new java.util.LinkedHashMap<String, String>();
-    for (Map.Entry<String, String> header : request.headers().entrySet()) {
-      headers.put(header.getKey(), SharedRequestEvaluator.withholdsHeader(family, header.getKey(), header.getValue())
-          ? Redaction.MARKER : header.getValue());
-    }
-    String uri = "request_expression_path".equals(family) ? "/" + Redaction.MARKER : request.uri();
-    return new HttpRequestInput(request.method(), uri, query.toString(), parameters, headers, "");
-  }
-
-  /** {@link SharedRequestEvaluator#withholds}, and the same of the request rules this class has of its own. */
-  private static boolean withholds(String family, HttpRequestInput request, String name, String value) {
-    switch (family) {
-      case "request_typed_payload_deserialization":
-        return typedPayloadMatch(value) != null;
-      case "request_debug_process_launch":
-        return isDebugProcessLaunchParameter(name);
-      case "request_ogc_filter_sql_injection":
-        return isOgcFilterSqlParameter(name) && dangerousOgcFilterSqlValue(value);
-      case "request_template_source":
-        // JDK 21 and 25 also decide on these names, and withhold them.
-        String source = normalizeParameterName(name);
-        return isTemplateSourceParameterName(name) || source.contains("bundle") || source.startsWith("locale")
-            || "javaclass".equals(source);
-      default:
-        return SharedRequestEvaluator.withholds(family, request, name, value);
-    }
-  }
-
-  /** A parameter's name without the expression a request rule found in it. */
-  private static String reportedName(String family, String name) {
-    return "request_expression_parameter_name".equals(family)
-        && RequestExpressionRules.dangerousRequestExpressionValue(
-            RequestExpressionRules.requestExpressionParameterEngine(name), name)
-        ? RequestExpressionRules.safeExpressionParameterNamePrefix(name) + Redaction.MARKER : name;
+    return family.startsWith("request_") ? SharedRequestEvaluator.reported(family, request) : request;
   }
 
   static Map<String, String> readRequestHeaders(Object request) {
@@ -574,13 +509,7 @@ final class BackportRequestClassifier {
   }
 
   static boolean isDebugProcessLaunchParameter(String name) {
-    String normalized = normalizeParameterName(name);
-    return "exepath".equals(normalized)
-        || "executable".equals(normalized)
-        || "executablepath".equals(normalized)
-        || "command".equals(normalized)
-        || "commandline".equals(normalized)
-        || "cmd".equals(normalized);
+    return RequestConfigPayloadRules.DEBUG_PROCESS_LAUNCH_PARAMETERS.contains(normalizeParameterName(name));
   }
 
   static Finding classifyOgcFilterSqlInjectionRequest(Map<?, ?> parameters, String uri) {
@@ -656,17 +585,14 @@ final class BackportRequestClassifier {
   }
 
   static boolean isOgcFilterSqlParameter(String name) {
-    String normalized = normalizeParameterName(name);
-    return "cqlfilter".equals(normalized)
-        || "ecqlfilter".equals(normalized)
-        || "filter".equals(normalized);
+    return RequestExpressionRules.OGC_FILTER_PARAMETERS.contains(normalizeParameterName(name));
   }
 
   static boolean dangerousOgcFilterSqlValue(String value) {
     if (value == null || value.trim().length() == 0) {
       return false;
     }
-    return OGC_FILTER_SQL_INJECTION_VALUE.matcher(percentDecode(value)).find();
+    return RequestExpressionRules.OGC_FILTER_SQL.matcher(percentDecode(value)).find();
   }
 
   static Finding classifyTemplateSourceRequest(Map<?, ?> parameters, String uri) {

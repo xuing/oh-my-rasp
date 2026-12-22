@@ -47,10 +47,10 @@ final class RedactionTest {
   @Test
   void aCredentialsNameIsReadAsATokenOfAFieldName() {
     for (String name : new String[] {"password", "user[password]", "login.api-key", "%70assword", "X-Api-Key",
-        "access_token", "AUTH"}) {
+        "access_token", "AUTH", "db_password", "j_password", "oauth.client_secret", "MY_ACCESS_TOKEN"}) {
       assertEquals(true, Redaction.namesCredential(name), name);
     }
-    for (String name : new String[] {"passwordless", "cmd", "author", "tokens", "", null}) {
+    for (String name : new String[] {"passwordless", "password_hint", "cmd", "author", "tokens", "_", "", null}) {
       assertEquals(false, Redaction.namesCredential(name), String.valueOf(name));
     }
   }

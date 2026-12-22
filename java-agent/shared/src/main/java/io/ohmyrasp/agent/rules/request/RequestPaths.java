@@ -3,9 +3,13 @@ package io.ohmyrasp.agent.rules.request;
 import io.ohmyrasp.agent.http.PercentEncodedText;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /** Container-compatible decoding of path variants consumed by request rules. */
 public final class RequestPaths {
+  public static final Pattern PROTECTED_WEBAPP_RESOURCE =
+      Pattern.compile("(?i)(?:^|[/?&=])((?:web-inf|meta-inf))(?:[/\\\\?&#=]|$)");
+
   private RequestPaths() {}
 
   public static List<String> pathVariants(String path) {
@@ -201,5 +205,4 @@ public final class RequestPaths {
     }
     return changed ? decoded.toString() : value;
   }
-
 }

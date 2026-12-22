@@ -14,7 +14,7 @@ import static io.ohmyrasp.agent.detect.FilePaths.looksLikeApplicationSecretPath;
 import static io.ohmyrasp.agent.detect.FilePaths.requestControlsReadPath;
 import static io.ohmyrasp.agent.detect.FilePaths.sensitiveFileLocation;
 import static io.ohmyrasp.agent.detect.HostFileMutationDetector.fileOperationFromDynamicCode;
-import static io.ohmyrasp.agent.detect.RequestDecoding.PROTECTED_WEBAPP_RESOURCE;
+import static io.ohmyrasp.agent.rules.request.RequestPaths.PROTECTED_WEBAPP_RESOURCE;
 import static io.ohmyrasp.agent.detect.RequestDecoding.collapsePathDotSegments;
 import static io.ohmyrasp.agent.detect.RequestDecoding.hasConfusingDotSegment;
 import static io.ohmyrasp.agent.detect.RequestDecoding.pathVariants;

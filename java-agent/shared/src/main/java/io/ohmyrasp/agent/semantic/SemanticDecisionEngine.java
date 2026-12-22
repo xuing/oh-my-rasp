@@ -136,37 +136,14 @@ public final class SemanticDecisionEngine {
         stateGeneration);
   }
 
-  /** Evaluates a second-opinion adjudication call for an already-matched deterministic finding. */
+  /**
+   * Evaluates a second opinion on an already-matched finding, whose details are the payload, with per-request
+   * breadcrumbs/budget and async observe when non-blocking.
+   */
   public static Outcome adjudicateFinding(
       SemanticConfig config,
       int hookIndex,
       String operation,
-      String sinkPayload,
-      SemanticContext.RequestInfo request,
-      SemanticContext.FindingInfo deterministicFinding,
-      SemanticBrokerClient.OwnIoGuard ownIoGuard) {
-    return evaluate(
-        SHARED_CLIENT,
-        config,
-        hookIndex,
-        operation,
-        PHASE_ADJUDICATE_FINDING,
-        sinkPayload,
-        request,
-        null,
-        deterministicFinding,
-        ownIoGuard,
-        true,
-        null,
-        0L);
-  }
-
-  /** Evaluates adjudication with per-request breadcrumbs/budget and async observe when non-blocking. */
-  public static Outcome adjudicateFinding(
-      SemanticConfig config,
-      int hookIndex,
-      String operation,
-      String sinkPayload,
       SemanticContext.RequestInfo request,
       String remoteAddr,
       SemanticContext.FindingInfo deterministicFinding,
@@ -180,7 +157,7 @@ public final class SemanticDecisionEngine {
         hookIndex,
         operation,
         PHASE_ADJUDICATE_FINDING,
-        sinkPayload,
+        null,
         request,
         remoteAddr,
         deterministicFinding,
@@ -271,14 +248,15 @@ public final class SemanticDecisionEngine {
 
     // Charge per-request budget, replay prior semantic blocks, and check accepted observation
     // deduplication BEFORE expensive serialization/redaction.
+    String told = deterministicFinding == null ? sinkPayload : deterministicFinding.text;
     long blockFp = 0L;
     long observeFp = 0L;
     if (trace != null) {
-      blockFp = trace.blockFingerprint(hookIndex, operation, sinkPayload);
+      blockFp = trace.blockFingerprint(hookIndex, operation, told);
       observeFp =
           canBlock
               ? 0L
-              : trace.observeFingerprint(stateGeneration, hookIndex, operation, sinkPayload);
+              : trace.observeFingerprint(stateGeneration, hookIndex, operation, told);
       int admit = trace.checkAndAdmit(stateGeneration, hookIndex, blockFp, observeFp, canBlock);
       if (admit == SemanticRequestTrace.ADMIT_PRIOR_BLOCK) {
         trace.recordBreadcrumb(
@@ -363,7 +341,7 @@ public final class SemanticDecisionEngine {
             // Commit the post-breadcrumb chain fingerprint so immediate identical repeats
             // deduplicate cleanly while any intervening distinct sink evolution still observes.
             long postObserveFp =
-                trace.observeFingerprint(stateGeneration, hookIndex, operation, sinkPayload);
+                trace.observeFingerprint(stateGeneration, hookIndex, operation, told);
             trace.commitObservedFingerprint(stateGeneration, postObserveFp);
           }
           return Outcome.OBSERVED;

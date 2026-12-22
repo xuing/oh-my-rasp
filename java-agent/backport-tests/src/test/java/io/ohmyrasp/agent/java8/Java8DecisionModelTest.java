@@ -103,7 +103,7 @@ final class Java8DecisionModelTest {
     String told = sentOn(new Java8RequestBodyTest.FormRequest("/app/ping", "note", "hunter2-Secret")
         .field("host", "127.0.0.1; id"), PING);
     assertTrue(told.contains("\"sink_payload\":\"{decision_basis=request_shell_syntax, input_field=host, "
-        + "input_value=127.0.0.1; id, operand=[redacted] 24 chars}\""), told);
+        + "input_value=127.0.0.1; id, operand=command, 24 chars}\""), told);
     assertTrue(told.contains("\"uri\":\"/app/ping\""), told);
     assertTellsNone(told, "note", "hunter2", "echo");
     assertTrue(told.contains("\"parameters\":{}"), told);

@@ -2,10 +2,8 @@ package io.ohmyrasp.agent.detect;
 
 import static io.ohmyrasp.agent.detect.DetectorStrings.abbreviate;
 import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
-import static io.ohmyrasp.agent.detect.DetectorStrings.normalizeParameterName;
 import static io.ohmyrasp.agent.detect.DetectorStrings.percentDecode;
 import io.ohmyrasp.agent.rules.request.RequestCredentialRules;
-import static io.ohmyrasp.agent.rules.request.RequestCredentialRules.isCredentialPasswordName;
 import static io.ohmyrasp.agent.rules.request.RequestCredentialRules.startsWithJavaSerializationStream;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
@@ -13,7 +11,6 @@ import io.ohmyrasp.agent.rules.general.SessionIdRules;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,7 +22,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/** Credential, signed-token and cookie evidence, with the redaction for each finding. */
+/** Credential, signed-token and cookie evidence. */
 public final class CredentialDetector {
   private CredentialDetector() {}
 
@@ -132,7 +129,7 @@ public final class CredentialDetector {
     if (request == null || !request.active()) return Optional.empty();
     var match = RequestCredentialRules.defaultCredential(request.uri(), request.parameters(), request.header("authorization").orElse(""));
     if (match != null) {
-      RequestContext redactedRequest = redactCredentialRequest(request);
+      RequestContext redactedRequest = RequestValues.reported("request_default_credential", request);
       return Optional.of(
           Detection.log(
               "request",
@@ -183,8 +180,7 @@ public final class CredentialDetector {
       return Optional.empty();
     }
     String hook = mechanism == null || mechanism.isBlank() ? "jwt" : mechanism;
-    RequestContext redactedRequest =
-        redactJwtTokenRequest(safeRequest, tokenSource.orElseThrow().source());
+    RequestContext redactedRequest = RequestValues.reported("request_jwt_verification_failure", safeRequest);
     return Optional.of(
         Detection.log(
             "request",
@@ -236,19 +232,6 @@ public final class CredentialDetector {
       return true;
     }
     return "x-de-token".equals(tokenSource.source()) && lower(uri).contains("/de2api/");
-  }
-
-  private static RequestContext redactJwtTokenRequest(RequestContext request, String tokenSource) {
-    if (request == null) {
-      return RequestContext.empty();
-    }
-    var headers = new LinkedHashMap<>(request.headers());
-    if ("authorization".equals(tokenSource)) {
-      headers.put("authorization", "Bearer [redacted]");
-    } else if (headers.containsKey(tokenSource)) {
-      headers.put(tokenSource, "[redacted]");
-    }
-    return request.rewritten(request.query(), request.parameters(), headers, request.body());
   }
 
   private static Optional<JwtDefaultSecretMatch> defaultJwtSecretMatch(RequestContext request) {
@@ -354,46 +337,6 @@ public final class CredentialDetector {
     } catch (RuntimeException | java.security.GeneralSecurityException e) {
       return Optional.empty();
     }
-  }
-
-  private static RequestContext redactCredentialRequest(RequestContext request) {
-    if (request == null) {
-      return RequestContext.empty();
-    }
-    var parameters = new LinkedHashMap<String, List<String>>();
-    for (var field : request.parameters().entrySet()) {
-      var name = field.getKey();
-      var values = field.getValue();
-      if (isCredentialPasswordName(name)) {
-        parameters.put(name, List.of("[redacted]"));
-      } else {
-        parameters.put(name, values == null ? List.of() : values);
-      }
-    }
-    var headers = new LinkedHashMap<String, String>(request.headers());
-    String authorization = headers.getOrDefault("authorization", "");
-    if (authorization.regionMatches(true, 0, "Basic ", 0, "Basic ".length())) {
-      headers.put("authorization", "Basic [redacted]");
-    }
-    return request.rewritten(redactCredentialQuery(request.query()), parameters, headers);
-  }
-
-  private static String redactCredentialQuery(String query) {
-    if (query == null || query.isBlank()) {
-      return query == null ? "" : query;
-    }
-    String[] parts = query.split("&", -1);
-    for (int i = 0; i < parts.length; i++) {
-      int separator = parts[i].indexOf('=');
-      if (separator <= 0) {
-        continue;
-      }
-      String name = parts[i].substring(0, separator);
-      if (isCredentialPasswordName(percentDecode(name))) {
-        parts[i] = name + "=[redacted]";
-      }
-    }
-    return String.join("&", parts);
   }
 
   private static Optional<String> jwtHmacAlgorithm(String headerPart) {

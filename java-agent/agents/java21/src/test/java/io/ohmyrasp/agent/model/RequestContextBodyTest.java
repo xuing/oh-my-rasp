@@ -47,7 +47,7 @@ final class RequestContextBodyTest {
     for (RequestContext request : List.of(parsed, read)) {
       for (RequestContext copy : List.of(request.withoutBody(), request.publicEnvelope(),
           request.withBodyParameters(), request.withOnlyBodyParameters(), request.withUri("/redacted"),
-          request.rewritten("", Map.of(), Map.of()), request.rewritten("", Map.of(), Map.of(), "{}"))) {
+          request.rewritten("", Map.of(), Map.of()))) {
         assertEquals("203.0.113.7", copy.remoteAddr());
         assertTrue(copy.bodyDerived());
       }

@@ -9,7 +9,7 @@ import static io.ohmyrasp.agent.detect.FilePaths.sensitiveFileLocation;
 import static io.ohmyrasp.agent.net.OutboundUrlRules.SSRF_PROTOCOLS;
 import static io.ohmyrasp.agent.net.OutboundUrlRules.isLocalArchiveUrl;
 import static io.ohmyrasp.agent.net.OutboundUrlRules.looksObfuscatedHost;
-import static io.ohmyrasp.agent.detect.RequestDecoding.PROTECTED_WEBAPP_RESOURCE;
+import static io.ohmyrasp.agent.rules.request.RequestPaths.PROTECTED_WEBAPP_RESOURCE;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonConfigBody;
 import static io.ohmyrasp.agent.detect.RequestJson.jsonStringFields;
 import static io.ohmyrasp.agent.detect.RequestValues.bodyHasSinkValue;
