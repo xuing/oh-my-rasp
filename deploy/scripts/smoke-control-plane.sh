@@ -16,6 +16,12 @@ WEB_URL="${WEB_URL:-http://localhost:${WEB_PORT:-18091}}"
 ADMIN_EMAIL="${ADMIN_EMAIL:-${OHMYRASP_BOOTSTRAP_ADMIN_EMAIL:-admin@ohmyrasp.local}}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-${OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD:-change-me}}"
 
+# A server with a scrape token answers /metrics to nobody else.
+metrics_auth=()
+if [[ -n "${OHMYRASP_METRICS_TOKEN:-}" ]]; then
+  metrics_auth=(-H "Authorization: Bearer $OHMYRASP_METRICS_TOKEN")
+fi
+
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
@@ -97,9 +103,10 @@ wait_for_url_matching() {
   local url="$2"
   local pattern="$3"
   local output="$4"
+  shift 4
 
   for attempt in {1..60}; do
-    if curl -fsS "$url" > "$output" && grep -Eq "$pattern" "$output"; then
+    if curl -fsS "$@" "$url" > "$output" && grep -Eq "$pattern" "$output"; then
       return 0
     fi
     sleep 2
@@ -116,8 +123,8 @@ wait_for_url_matching() {
 echo "Checking health endpoints"
 wait_for_url "API health" "$API_URL/healthz" "$tmp_dir/health.json"
 wait_for_url "API readiness" "$API_URL/readyz" "$tmp_dir/ready.json"
-wait_for_url_matching "API metrics" "$API_URL/metrics" "ohmyrasp_api_up 1" "$tmp_dir/metrics-ready.txt"
-wait_for_url_matching "web console" "$WEB_URL/" "OhMyRasp" "$tmp_dir/web.html"
+wait_for_url_matching "API metrics" "$API_URL/metrics" "ohmyrasp_api_up 1" "$tmp_dir/metrics-ready.txt" "${metrics_auth[@]}"
+wait_for_url_matching "web console" "$WEB_URL/" "<title>OhMyRASP" "$tmp_dir/web.html"
 
 echo "Logging in"
 request_json POST /api/v1/auth/login "$tmp_dir/login.json" "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}"
@@ -275,7 +282,7 @@ do
 done
 
 echo "Checking operational metrics"
-curl -fsS "$API_URL/metrics" > "$tmp_dir/metrics.txt"
+curl -fsS "${metrics_auth[@]}" "$API_URL/metrics" > "$tmp_dir/metrics.txt"
 grep -q "ohmyrasp_agents_total" "$tmp_dir/metrics.txt"
 grep -q "ohmyrasp_agent_last_seen_timestamp_seconds" "$tmp_dir/metrics.txt"
 grep -q "ohmyrasp_event_ingest_lag_seconds" "$tmp_dir/metrics.txt"

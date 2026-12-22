@@ -1,5 +1,5 @@
 openapi: 3.1.0
-info: {title: OhMyRasp Control Plane API, version: 0.1.0, summary: Self-hosted RASP control platform API for one installation.}
+info: {title: OhMyRASP Control Plane API, version: 0.1.0, summary: Self-hosted RASP control platform API for one installation.}
 servers:
 - {url: /}
 security:

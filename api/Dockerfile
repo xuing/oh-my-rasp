@@ -10,8 +10,8 @@ FROM gcr.io/distroless/static-debian13:nonroot
 ARG VERSION=dev
 ARG REVISION=unknown
 ARG SOURCE=https://github.com/ohmyrasp/oh-my-rasp
-LABEL org.opencontainers.image.title="OhMyRasp Control API" \
-	org.opencontainers.image.description="Self-hosted OhMyRasp control plane API and migration binary" \
+LABEL org.opencontainers.image.title="OhMyRASP Control API" \
+	org.opencontainers.image.description="Self-hosted OhMyRASP control plane API and migration binary" \
 	org.opencontainers.image.version="${VERSION}" \
 	org.opencontainers.image.revision="${REVISION}" \
 	org.opencontainers.image.source="${SOURCE}"
