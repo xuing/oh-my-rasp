@@ -91,6 +91,40 @@ test("a user is added, reset, disabled, enabled and deleted", async ({ page, see
   await expect(row).toHaveCount(0);
 });
 
+test("a search still being committed when a user is opened does not ask to discard the draft", async ({ page, seed, api: client }) => {
+  const { data: user } = await createUser({
+    client,
+    throwOnError: true,
+    body: {
+      name: `${seed.tag} searched`,
+      email: `${seed.tag}-searched@example.com`,
+      password: `${seed.tag}-password`,
+      roles: ["viewer"],
+      access: { mode: "all", application_ids: [] },
+    },
+  });
+  // The pause after typing (300 ms) lasts long enough here for the draft to be there first.
+  await page.addInitScript(() => {
+    const later = window.setTimeout.bind(window);
+    window.setTimeout = ((run: () => void, ms?: number) => later(run, ms === 300 ? 2_000 : ms)) as typeof window.setTimeout;
+  });
+  await page.goto("/admin/users");
+  const link = page.getByRole("row", { name: new RegExp(user.email) }).getByRole("link");
+  await expect(link).toBeVisible();
+  await page.getByRole("searchbox", { name: t.users.searchPlaceholder }).fill(user.email);
+  await link.click();
+  const name = page.getByRole("dialog", { name: user.name }).getByLabel(t.users.nameLabel, { exact: true });
+  await name.fill(`${user.name} draft`);
+  expect(page.url()).not.toMatch(/[?&]q=/);
+
+  await expect(page).toHaveURL(/[?&]q=/);
+  await expect(page.getByRole("dialog", { name: t.common.discardTitle })).toHaveCount(0);
+  await expect(name).toHaveValue(`${user.name} draft`);
+  // Leaving with the draft still asks.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: t.common.discardTitle })).toBeVisible();
+});
+
 test("your own row says You, and your role and access cannot be changed", async ({ page }) => {
   await page.goto("/admin/users");
   const row = page.getByRole("row").filter({ has: page.getByText(t.users.you, { exact: true }) });

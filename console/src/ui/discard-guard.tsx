@@ -1,8 +1,19 @@
-import { useBlocker } from "@tanstack/react-router";
+import { type ShouldBlockFn, useBlocker } from "@tanstack/react-router";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n";
 import { ConfirmDialog } from "./dialog";
 import { useConfirmDismiss } from "./overlay";
+
+type Move = Parameters<ShouldBlockFn>[0];
+
+/**
+ * The text of a list's search box (`q`) is committed once typing pauses, so it can land after a form was opened from
+ * the list. It narrows the list behind the form and takes no form away.
+ */
+function onlySearches({ current, next }: Move) {
+  const place = ({ pathname, search }: Move["next"]) => JSON.stringify([pathname, Object.entries({ ...search, q: undefined }).sort()]);
+  return place(current) === place(next);
+}
 
 /**
  * Asks before unsaved edits are thrown away, whether by leaving the page (links, back, reload, closing the tab), by
@@ -29,7 +40,8 @@ export function useDiscardGuard(
     current.current = edited;
   });
   const blocks = useCallback(() => current.current && !leaving.current, []);
-  const blocker = useBlocker({ shouldBlockFn: blocks, enableBeforeUnload: blocks, withResolver: true });
+  const blocksMove = useCallback((move: Move) => blocks() && !onlySearches(move), [blocks]);
+  const blocker = useBlocker({ shouldBlockFn: blocksMove, enableBeforeUnload: blocks, withResolver: true });
   const leave = async (then: () => unknown) => {
     leaving.current = true;
     try {
