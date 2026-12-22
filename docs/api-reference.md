@@ -81,9 +81,9 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/applications/{appID}/environments` | Bearer (`admin`, `security_engineer`) | Create environment under an application (`201`) |
 | `PATCH` | `/api/v1/applications/{appID}/environments/{envID}` | Bearer (`admin`, `security_engineer`) | Rename an environment or change its kind at `expected_revision` |
 | `DELETE` | `/api/v1/applications/{appID}/environments/{envID}` | Bearer (`admin`, `security_engineer`) | Remove an environment (`204`; `409` while agents are registered in it) |
-| `GET` | `/api/v1/applications/{appID}/settings` | Bearer | Read effective application settings |
+| `GET` | `/api/v1/applications/{appID}/settings` | Bearer | Read an application's settings: the values in effect, the ones set here, what each would be if cleared (`inherited`), and the environments that set something themselves (`environments_with_own`) |
 | `PATCH` | `/api/v1/applications/{appID}/settings` | Bearer (`admin`, `security_engineer`) | Set or `clear` application settings at `expected_revision` |
-| `GET` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer | Read effective environment override settings; `inherited` names the members a setting takes from the application's (today `protection.hardening`'s `outside_request`) |
+| `GET` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer | Read an environment's settings: the values in effect, the ones set here, and what each would be if cleared (`inherited`) |
 | `PATCH` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer (`admin`, `security_engineer`) | Set or `clear` environment settings at `expected_revision` |
 | `POST` | `/api/v1/applications/{appID}/secret/rotate` | Bearer (`admin`, `security_engineer`) | Rotate application secret |
 

@@ -83,15 +83,27 @@ type SettingsScope struct {
 type ScopeSettings struct {
 	Scope     SettingsScope
 	Effective EffectiveSettings
+	// Inherited is what would be in effect if this scope set nothing: the
+	// value each field takes when it is cleared here.
+	Inherited EffectiveSettings
 	Own       SettingsFields
 	Sources   SettingsSources
 	Revision  string
 	UpdatedBy *RecordedActor
 	UpdatedAt time.Time
+	// EnvironmentsWithOwn are the environments of an application that set
+	// something themselves, by name; nil for an environment's settings.
+	EnvironmentsWithOwn []EnvironmentOwnSettings
 
 	// agentModel is the decision model agents receive: the one in effect, nil
 	// when no scope configures one.
 	agentModel *DecisionModel
+}
+
+// EnvironmentOwnSettings names the fields one environment sets.
+type EnvironmentOwnSettings struct {
+	EnvironmentID string
+	Fields        []string
 }
 
 // EffectiveSettings are the settings in effect at a scope. DecisionModel is
@@ -130,16 +142,33 @@ func DefaultHardening() Hardening {
 // for an environment, the environment store. Pass a zero environment for an
 // application's own settings.
 func ResolveSettings(scope SettingsScope, application StoredSettings, environment StoredSettings) ScopeSettings {
-	app, env := application.Fields, environment.Fields
-	own := application
+	own, inheritedFrom := application, SettingsFields{}
 	revision := strconv.FormatInt(application.Revision, 10)
 	if scope.EnvironmentID != "" {
-		own = environment
+		own, inheritedFrom = environment, application.Fields
 		revision += "." + strconv.FormatInt(environment.Revision, 10)
 	}
+	view := ScopeSettings{
+		Scope:     scope,
+		Own:       own.Fields.clone(),
+		Revision:  revision,
+		UpdatedBy: clonePointer(own.UpdatedBy),
+		UpdatedAt: own.UpdatedAt,
+	}
+	view.Effective, view.Sources = layerSettings(application.Fields, environment.Fields)
+	view.Inherited, _ = layerSettings(inheritedFrom, SettingsFields{})
+	if view.Sources.DecisionModel != SourceDefault {
+		view.agentModel = cloneDecisionModel(&view.Effective.DecisionModel)
+	}
+	return view
+}
+
+// layerSettings is what an environment's fields over its application's, over
+// the defaults, come to.
+func layerSettings(app SettingsFields, env SettingsFields) (EffectiveSettings, SettingsSources) {
 	defaults := DefaultHardening()
-	var view ScopeSettings
-	effective, sources := &view.Effective, &view.Sources
+	var effective EffectiveSettings
+	var sources SettingsSources
 	effective.Hardening.Mode, sources.Mode = layered(defaults.Mode, app.Hardening.Mode, env.Hardening.Mode)
 	effective.Hardening.BlockReflectionAbuse, sources.BlockReflectionAbuse = layered(defaults.BlockReflectionAbuse, app.Hardening.BlockReflectionAbuse, env.Hardening.BlockReflectionAbuse)
 	effective.Hardening.BlockProcessExecution, sources.BlockProcessExecution = layered(defaults.BlockProcessExecution, app.Hardening.BlockProcessExecution, env.Hardening.BlockProcessExecution)
@@ -147,16 +176,7 @@ func ResolveSettings(scope SettingsScope, application StoredSettings, environmen
 	effective.Allowlist.Enabled, sources.AllowlistEnabled = layered(false, app.Allowlist.Enabled, env.Allowlist.Enabled)
 	effective.Allowlist.Entries, sources.AllowlistEntries = layered([]string{}, app.Allowlist.Entries, env.Allowlist.Entries)
 	effective.DecisionModel, sources.DecisionModel = layered(DefaultDecisionModel(), app.DecisionModel, env.DecisionModel)
-	if sources.DecisionModel != SourceDefault {
-		view.agentModel = cloneDecisionModel(&effective.DecisionModel)
-	}
-	view.Scope = scope
-	view.Effective = view.Effective.clone()
-	view.Own = own.Fields.clone()
-	view.Revision = revision
-	view.UpdatedBy = clonePointer(own.UpdatedBy)
-	view.UpdatedAt = own.UpdatedAt
-	return view
+	return effective.clone(), sources
 }
 
 func layered[T any](fallback T, application *T, environment *T) (T, SettingSource) {
