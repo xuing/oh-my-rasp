@@ -54,7 +54,7 @@ One file per rule id. Effects count the file's attack cases; rules are the ids t
 | [request_dynamic_script_config](../rules/cases/request_dynamic_script_config.toml) | 2 | 1 | block 2 | `request_dynamic_script_config` | block 2 | `request_dynamic_script_config` |
 | [request_empty_credential_bypass](../rules/cases/request_empty_credential_bypass.toml) | 1 | 1 | block 1 | `request_empty_credential_bypass` | block 1 | `request_empty_credential_bypass` |
 | [request_expression_header](../rules/cases/request_expression_header.toml) | 1 | 1 | block 1 | `request_expression_header` | block 1 | `request_expression_header` |
-| [request_expression_parameter](../rules/cases/request_expression_parameter.toml) | 2 | 1 | block 2 | `request_expression_parameter` | block 2 | `request_expression_parameter` |
+| [request_expression_parameter](../rules/cases/request_expression_parameter.toml) | 3 | 2 | block 3 | `request_expression_parameter` | block 3 | `request_expression_parameter` |
 | [request_expression_parameter_name](../rules/cases/request_expression_parameter_name.toml) | 1 | 1 | block 1 | `request_expression_parameter_name` | block 1 | `request_expression_parameter_name` |
 | [request_expression_path](../rules/cases/request_expression_path.toml) | 1 | 1 | block 1 | `request_expression_path` | block 1 | `request_expression_path` |
 | [request_forged_include_attribute](../rules/cases/request_forged_include_attribute.toml) | 1 | 1 | block 1 | `request_forged_include_attribute` | block 1 | `request_forged_include_attribute` |
@@ -142,7 +142,7 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `request_dynamic_script_config` | 2 | 1 | block 2 | [request_dynamic_script_config](../rules/cases/request_dynamic_script_config.toml) |
 | `request_empty_credential_bypass` | 1 | 1 | block 1 | [request_empty_credential_bypass](../rules/cases/request_empty_credential_bypass.toml) |
 | `request_expression_header` | 1 | 1 | block 1 | [request_expression_header](../rules/cases/request_expression_header.toml) |
-| `request_expression_parameter` | 2 | 1 | block 2 | [request_expression_parameter](../rules/cases/request_expression_parameter.toml) |
+| `request_expression_parameter` | 3 | 2 | block 3 | [request_expression_parameter](../rules/cases/request_expression_parameter.toml) |
 | `request_expression_parameter_name` | 1 | 1 | block 1 | [request_expression_parameter_name](../rules/cases/request_expression_parameter_name.toml) |
 | `request_expression_path` | 1 | 1 | block 1 | [request_expression_path](../rules/cases/request_expression_path.toml) |
 | `request_forged_include_attribute` | 1 | 1 | block 1 | [request_forged_include_attribute](../rules/cases/request_forged_include_attribute.toml) |
@@ -244,7 +244,7 @@ Each id that some case names on this engine: the attack cases that name it, the 
 | `request_dynamic_script_config` | 2 | 1 | block 2 | [request_dynamic_script_config](../rules/cases/request_dynamic_script_config.toml) |
 | `request_empty_credential_bypass` | 1 | 1 | block 1 | [request_empty_credential_bypass](../rules/cases/request_empty_credential_bypass.toml) |
 | `request_expression_header` | 1 | 1 | block 1 | [request_expression_header](../rules/cases/request_expression_header.toml) |
-| `request_expression_parameter` | 2 | 1 | block 2 | [request_expression_parameter](../rules/cases/request_expression_parameter.toml) |
+| `request_expression_parameter` | 3 | 2 | block 3 | [request_expression_parameter](../rules/cases/request_expression_parameter.toml) |
 | `request_expression_parameter_name` | 1 | 1 | block 1 | [request_expression_parameter_name](../rules/cases/request_expression_parameter_name.toml) |
 | `request_expression_path` | 1 | 1 | block 1 | [request_expression_path](../rules/cases/request_expression_path.toml) |
 | `request_forged_include_attribute` | 1 | 1 | block 1 | [request_forged_include_attribute](../rules/cases/request_forged_include_attribute.toml) |
