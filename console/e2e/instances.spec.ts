@@ -12,6 +12,24 @@ test("the seeded host is listed online with its version and policy", async ({ pa
   await expect(row).toContainText(seed.policy.name);
 });
 
+test("a cancelled rename cannot be sent while its dialog fades out", async ({ page, seed }) => {
+  const sent: string[] = [];
+  page.on("request", (request) => void (request.method() === "PATCH" && sent.push(request.url())));
+  await page.goto(`/apps/${seed.application.id}/instances?agent=${seed.agent.id}`);
+  await page.getByRole("button", { name: t.instances.rename }).click();
+  const dialog = page.getByRole("dialog", { name: t.instances.rename });
+  await dialog.getByLabel(t.instances.alias).fill(`${seed.tag}-cancelled`);
+  const submit = await dialog.getByRole("button", { name: t.instances.rename }).boundingBox();
+  await page.addStyleTag({ content: "[data-state=closed] { animation-duration: 1s !important }" });
+  await dialog.getByRole("button", { name: t.common.cancel }).click();
+
+  const closing = page.locator("[role=dialog][data-state=closed]");
+  await expect(closing).toBeVisible();
+  await page.mouse.click(submit!.x + submit!.width / 2, submit!.y + submit!.height / 2);
+  await expect(closing).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
 test("an instance opens from the keyboard, and its alias shows in the list", async ({ page, seed }) => {
   const alias = `${seed.tag}-alias`;
   await page.goto(`/apps/${seed.application.id}/instances`);
