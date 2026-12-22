@@ -133,7 +133,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/events/performance` | App headers | Ingest performance event (`202`) |
 | `POST` | `/api/v1/events/crash` | App headers | Ingest crash event (`202`) |
 | `POST` | `/api/v1/events/error` | App headers | Ingest error event (`202`) |
-| `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export a strictly secret-redacted offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview |
+| `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export an offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview. It holds the detector's inputs as observed, which can include credentials or personal data: review it before you share it |
 | `POST` | `/api/v1/events/recycle-bin/delete` | Bearer (`admin`, `security_engineer`) | Soft-delete events (excluded from normal lists/overview) |
 | `POST` | `/api/v1/events/recycle-bin/restore` | Bearer (`admin`, `security_engineer`) | Restore soft-deleted events |
 | `POST` | `/api/v1/events/recycle-bin/purge` | Bearer (`admin`, `security_engineer`) | Permanently purge deleted events |
@@ -142,10 +142,10 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/dependencies` | Bearer | List dependencies (`application_id`, `agent_id`, `name`, `ecosystem`, `vulnerability_severity`, `observed_after`, `observed_before`, `limit`) |
+| `GET` | `/api/v1/dependencies` | Bearer | List dependencies, the most severe vulnerability first (`application_id`, `environment_id`, `q`, `ecosystem`, `min_severity`, `vulnerable`, `known_exploited`, `limit`, `offset`) |
 | `POST` | `/api/v1/dependencies` | App headers | Ingest dependency observation (`202`) |
-| `GET` | `/api/v1/dependencies/export` | Bearer | Export dependency observations |
-| `GET` | `/api/v1/dependencies/summary` | Bearer | Aggregate dependency summary (`application_id`, `agent_id`) |
+| `GET` | `/api/v1/dependencies/export` | Bearer | Export dependencies as CSV (the same filters, no paging) |
+| `GET` | `/api/v1/dependencies/summary` | Bearer | Aggregate dependency summary (the same filters, no paging) |
 | `GET` | `/api/v1/baseline-checks` | Bearer | List baseline findings by check, the worst first (`application_id`, `environment_id`, `severity`, `status`, `q`, `limit`, `offset`), each with its number of findings by status |
 | `GET` | `/api/v1/baseline-findings` | Bearer | List baseline findings (the same filters, and `check_id` for the hosts of one check) |
 | `POST` | `/api/v1/baseline-findings` | App headers | Ingest baseline finding (`202`) |
