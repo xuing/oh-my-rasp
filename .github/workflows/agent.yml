@@ -2,6 +2,9 @@ name: agent
 
 on:
   push:
+    # A pull request runs this suite through pr-compatibility.yml.
+    branches:
+      - main
     paths:
       - "java-agent/**"
       - "deploy/shirudo/**"
