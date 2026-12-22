@@ -403,11 +403,13 @@ func (s *Store) assignmentFacts(ctx context.Context, q reader, draft control.Ass
 	}
 	facts.Target.PolicyRef = control.PolicyRef{PolicyID: policyID, Version: number}
 	err = q.QueryRowContext(ctx, `
-		SELECT p.name, COALESCE(p.application_id, ''), p.archived_at IS NOT NULL, v.version IS NOT NULL, COALESCE(v.rule_count, 0)
+		SELECT p.name, COALESCE(p.application_id, ''), p.archived_at IS NOT NULL, v.version IS NOT NULL, COALESCE(v.rule_count, 0),
+			COALESCE(jsonb_path_query_first(v.rules, '$[*] ? (@.uriSource == "container").name') #>> '{}', '')
 		FROM policies p
 		LEFT JOIN policy_versions v ON v.policy_id = p.id AND v.version = $2
 		WHERE p.id = $1 AND `+livePolicies,
-		policyID, number).Scan(&facts.Target.PolicyName, &facts.Target.ApplicationID, &facts.Target.Archived, &facts.Target.VersionFound, &facts.Target.RuleCount)
+		policyID, number).Scan(&facts.Target.PolicyName, &facts.Target.ApplicationID, &facts.Target.Archived, &facts.Target.VersionFound, &facts.Target.RuleCount,
+		&facts.Target.ContainerURIRule)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:

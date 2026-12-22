@@ -156,7 +156,7 @@ export const ja: Catalog = {
     all: "全期間",
   },
   events: {
-    type: { attack: "攻撃", hook: "フック未検出", performance: "パフォーマンス", crash: "クラッシュ", error: "エラー" },
+    type: { attack: "攻撃", hook: "観測", performance: "パフォーマンス", crash: "クラッシュ", error: "エラー" },
     severity: { critical: "緊急", high: "高", medium: "中", low: "低", info: "情報", unknown: "不明" },
     action: { blocked: "ブロック", logged: "記録のみ", unknown: "不明" },
   },
@@ -489,6 +489,8 @@ export const ja: Catalog = {
     copyGone: "このポリシーはコピーできなくなりました（アーカイブまたは削除済み）。別のものを選んでください。",
     assignPolicyGone: "選択したポリシーは割り当てられなくなりました（アーカイブまたは削除済み）。選び直してください。",
     assignVersionGone: "選択したバージョンは利用できなくなりました。選び直してください。",
+    readsContainerUri:
+      "このバージョンはまだ割り当てられません。サーバーがディスパッチした URI を参照するルールが含まれていますが、読み取れると確認したインスタンスがありません。",
     copyHint: "最新バージョンのルールをコピーします。",
     created: (name) => `ポリシー ${name} を作成しました`,
     installationDefault: "すべてのアプリケーションのデフォルト",
@@ -589,6 +591,9 @@ export const ja: Catalog = {
     tagsHint: "カンマで区切ります。",
     outsideRequest: "リクエスト外の呼び出しにも適用",
     outsideRequestHint: "スケジュールジョブなど、HTTP リクエストの外で行われた呼び出しにも一致させます。",
+    uriSource: "参照する URI",
+    uriSources: { wrapper: "アプリケーションから見た URI", container: "サーバーがディスパッチした URI" },
+    uriSourceNotAssignable: "保存とテストはできますが、まだ割り当てられません。この URI を読み取れると確認したインスタンスがないためです。",
     declarativeNoIgnore: "宣言型ルールは記録かブロックのみです。",
     predicateField: {
       arg: "引数",
@@ -631,6 +636,7 @@ export const ja: Catalog = {
     runTest: "テストを実行",
     matched: "一致",
     notMatched: "不一致",
+    undecided: "判定できません",
     confidence: (n) => `信頼度 ${n}`,
     whereItRuns: "実行範囲",
     notAssigned: "どこにも割り当てられていません。",
@@ -687,6 +693,7 @@ export const ja: Catalog = {
     matchesAll: "このフックが報告するものすべてに一致します。",
     eventHas: "イベントの値",
     eventHasNothing: "イベントにこの項目はありません。",
+    uriNotRecorded: "このイベントには、ルールが参照する URI が記録されていません。",
     condition: "条件",
     updateTo: (version: number) => `バージョン ${version} に更新`,
     goBackTo: (version: number) => `バージョン ${version} に戻す`,

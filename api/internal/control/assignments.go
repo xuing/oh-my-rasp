@@ -414,6 +414,9 @@ type AssignableVersion struct {
 	Archived      bool
 	PolicyFound   bool
 	VersionFound  bool
+	// ContainerURIRule names a rule of the version that reads the container's
+	// URI, empty when none does.
+	ContainerURIRule string
 }
 
 // AssignmentFacts are the stored state an assignment change is decided
@@ -526,6 +529,10 @@ func (v AssignableVersion) assignableTo(scope PolicyScope, policyPath string, ve
 		return InvalidField(versionPath, FieldNotFound, "does not name a version of this policy")
 	case v.RuleCount == 0:
 		return InvalidField(versionPath, FieldNotAllowed, "names a version without rules")
+	case v.ContainerURIRule != "":
+		// An agent that does not know the member reads the application's URI
+		// instead, and the rule would block or miss other requests than it says.
+		return InvalidField(versionPath, FieldNotAllowed, fmt.Sprintf("names a version whose rule %q reads the container's URI, which no agent has confirmed it supports", v.ContainerURIRule))
 	}
 	return nil
 }

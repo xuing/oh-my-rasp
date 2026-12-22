@@ -105,7 +105,7 @@ GRAFANA_ADMIN_PASSWORD=
 OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD=
 ```
 
-`.env.example` 中的可选字段包括 `OHMYRASP_BOOTSTRAP_APP_SECRET` 和 `OHMYRASP_METRICS_TOKEN`（见[指标抓取访问控制](subsystems/control-plane.md#application-entitlements)）。
+`.env.example` 中的可选字段包括 `OHMYRASP_BOOTSTRAP_APP_SECRET` 和 `OHMYRASP_METRICS_TOKEN`（见[指标抓取访问控制](api-reference.md#application-entitlements)）。
 
 ### 启动服务栈
 

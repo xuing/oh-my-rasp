@@ -225,6 +225,9 @@ func controlRule(input generated.RuleInput) control.Rule {
 	if input.Type != nil {
 		rule.Type = string(*input.Type)
 	}
+	if input.UriSource != nil {
+		rule.URISource = string(*input.UriSource)
+	}
 	if input.Tags != nil {
 		rule.Tags = *input.Tags
 	}

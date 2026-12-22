@@ -106,14 +106,8 @@ public final class Java8FileTransformer implements ClassFileTransformer {
       if (!"<init>".equals(name)) {
         return methodVisitor;
       }
-      if ("java/io/FileOutputStream".equals(className) && hasPathFirstArg(descriptor)) {
-        return new AdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {
-          @Override
-          protected void onMethodEnter() {
-            loadArg(0);
-            invokeStatic(HOOKS, BEFORE_FILE_WRITE);
-          }
-        };
+      if ("java/io/FileOutputStream".equals(className)) {
+        return StreamReadVisitor.outputConstructor(methodVisitor, access, descriptor, HOOKS.getInternalName(), true);
       }
       return methodVisitor;
     }
@@ -155,11 +149,14 @@ public final class Java8FileTransformer implements ClassFileTransformer {
         };
       }
       if (isNioPathSecondWrite(name, descriptor)) {
+        final boolean pathCopy = "copy".equals(name);
         return new AdviceAdapter(Opcodes.ASM9, methodVisitor, access, name, descriptor) {
           @Override
           protected void onMethodEnter() {
+            if (pathCopy) loadArg(0);
             loadArg(1);
-            invokeStatic(HOOKS, BEFORE_NIO_FILE_WRITE);
+            if (pathCopy) invokeStatic(HOOKS, Method.getMethod("void beforePathCopy(Object, Object)"));
+            else invokeStatic(HOOKS, BEFORE_NIO_FILE_WRITE);
           }
         };
       }
@@ -168,11 +165,6 @@ public final class Java8FileTransformer implements ClassFileTransformer {
 
     private static boolean isFileRenameTo(String name, String descriptor) {
       return "renameTo".equals(name) && "(Ljava/io/File;)Z".equals(descriptor);
-    }
-
-    private static boolean hasPathFirstArg(String descriptor) {
-      return descriptor.startsWith("(Ljava/lang/String;")
-          || descriptor.startsWith("(Ljava/io/File;");
     }
 
     private static boolean isNioByteChannelOpen(String name, String descriptor) {

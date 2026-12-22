@@ -1,7 +1,9 @@
 package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.detect.CodeExecutionDetector;
+import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.runtime.AgentRuntime;
 
 /**
  * Expression-language, Java-compilation, script-eval, and native-library hook internals delegated
@@ -72,14 +74,19 @@ final class ExpressionHooks {
   }
 
   static void beforeJavaCompilationSource(String compiler, Object source) {
-    if (HookEmission.detectionDisabled()) {
+    if (HookEmission.detectionDisabled() || !AgentRuntime.get().isAlgorithmEnabled("java_compile_runtime")) {
       return;
     }
     long started = System.nanoTime();
     try {
-      HookEmission.emitTimed(CodeExecutionDetector.detectJavaCompilation(
-          compiler, HookSupport.javaSourceText(source), OhMyRaspHooks.currentRequest()),
-          ORD_JAVA_COMPILE_RUNTIME, started);
+      RequestContext request = OhMyRaspHooks.currentRequest();
+      var finding = CodeExecutionDetector.detectJavaCompilation(compiler, HookSupport.javaSourceText(source), request);
+      if (finding.isPresent() && "javac".equals(compiler) && HookEmission.defaultBackground(request)
+          && JavacSourceReads.mavenSource(source)) {
+        HookEmission.recordRuleTiming(ORD_JAVA_COMPILE_RUNTIME, false, started);
+        return;
+      }
+      HookEmission.emitTimed(finding, ORD_JAVA_COMPILE_RUNTIME, started);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
@@ -87,8 +94,21 @@ final class ExpressionHooks {
     }
   }
 
+  static void observeJavac(CharSequence text, RequestContext origin, boolean currentOwner) {
+    if (text == null || HookEmission.detectionDisabled() || !AgentRuntime.get().isAlgorithmEnabled("java_compile_runtime")) return;
+    long started = System.nanoTime();
+    try {
+      HookEmission.emitTimed(CodeExecutionDetector.detectJavaCompilation("javac", text.toString(), origin),
+          null, currentOwner, ORD_JAVA_COMPILE_RUNTIME, started);
+    } catch (OhMyRaspBlockException blocked) {
+      throw blocked;
+    } catch (Throwable failure) {
+      HookEmission.quiet("observedSource", failure);
+    }
+  }
+
   static void beforeJavaCompilationUnits(String compiler, Object units) {
-    if (HookEmission.detectionDisabled()) {
+    if (HookEmission.detectionDisabled() || !AgentRuntime.get().isAlgorithmEnabled("java_compile_runtime")) {
       return;
     }
     long started = System.nanoTime();

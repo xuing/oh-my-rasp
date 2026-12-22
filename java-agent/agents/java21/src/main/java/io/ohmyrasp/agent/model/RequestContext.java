@@ -21,6 +21,37 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
   // The peer the container names (getRemoteAddr), or "" when it is not known.
   private final String remoteAddr;
   private final String uri;
+  // The URI as the container has it and as the application's wrapper shows it, or null when only one is known. Shared
+  // by every copy of this dispatch's request; it holds strings and the capture generation only.
+  private final ServletUris servletUris;
+
+  private static final class ServletUris {
+    final String container;
+    final long generation;
+    volatile String wrapper;
+    ServletUris(String container, String wrapper, long generation) {
+      this.container = container;
+      this.wrapper = wrapper;
+      this.generation = generation;
+    }
+  }
+
+  /** This request, which its container names {@code container} (null: not known) and its wrapper {@code wrapper} (null: not read). */
+  public RequestContext withServletUris(String container, String wrapper, long generation) {
+    return new RequestContext(method, remoteAddr, bodied, new ServletUris(container, wrapper, generation),
+        dispatcherType, outermostDispatch, parameterSource, uri, query, parameters, headers, body);
+  }
+
+  public String containerUri() { return servletUris == null ? null : servletUris.container; }
+  public String observedWrapperUri() { return servletUris == null ? uri : servletUris.wrapper; }
+  public long uriCaptureGeneration() { return servletUris == null ? -1 : servletUris.generation; }
+  public boolean sharesServletUris(RequestContext other) {
+    return other != null && servletUris != null && servletUris == other.servletUris;
+  }
+  public void rememberWrapperUri(String wrapper) {
+    if (servletUris != null) servletUris.wrapper = wrapper;
+  }
+
   private final String query;
   private final Map<String, List<String>> parameters;
   private final Map<String, String> headers;
@@ -29,6 +60,12 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
   // parameters from it, or the application read some of it. Never cleared, and every copy has it, so that an event
   // made after forgetBody, or from a copy a rule redacted, still reports as on a request with a body (BodyEvidence).
   private volatile boolean bodied;
+  // The live request to ask for the parameters of a form or multipart body once the application has asked for them
+  // itself, or null when there is nothing left to ask. Only the context of the current dispatch has it, never a copy.
+  // Until then the application may hold a value of the body that the agent has not seen: see bodyDerived.
+  private final Object parameterSource;
+  private final String dispatcherType;
+  private final boolean outermostDispatch;
   // What the application has read of the body so far, set by the request-body hooks, with the inputs derived from
   // it: one object, replaced whole, so that a cache made from a state that forgetBody dropped is never published.
   private volatile Recorded recorded;
@@ -54,16 +91,21 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
       Map<String, List<String>> parameters,
       Map<String, String> headers,
       String body) {
-    this(method == null ? "" : method, "", false, uri == null ? "" : uri, query == null ? "" : query,
-        immutableCopy(parameters), inOrder(headers), boundedBody(body));
+    this(method == null ? "" : method, "", false, null, "REQUEST", true, null, uri == null ? "" : uri,
+        query == null ? "" : query, immutableCopy(parameters), inOrder(headers), boundedBody(body));
   }
 
-  /** Sets every field; nothing is null and the maps are immutable. */
-  private RequestContext(String method, String remoteAddr, boolean bodied, String uri, String query,
+  /** Sets every field: the only place that does. Nothing but what a comment says is null, and the maps are immutable. */
+  private RequestContext(String method, String remoteAddr, boolean bodied, ServletUris servletUris,
+      String dispatcherType, boolean outermostDispatch, Object parameterSource, String uri, String query,
       Map<String, List<String>> parameters, Map<String, String> headers, String body) {
     this.method = method;
     this.remoteAddr = remoteAddr;
     this.bodied = bodied || !body.isEmpty();
+    this.servletUris = servletUris;
+    this.dispatcherType = dispatcherType;
+    this.outermostDispatch = outermostDispatch;
+    this.parameterSource = parameterSource;
     this.uri = uri;
     this.query = query;
     this.parameters = parameters;
@@ -73,23 +115,40 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
 
   /** This request, received from {@code remoteAddr}. */
   public RequestContext withRemoteAddr(String remoteAddr) {
-    return new RequestContext(
-        method, remoteAddr == null ? "" : remoteAddr, bodied, uri, query, parameters, headers, body);
+    return new RequestContext(method, remoteAddr == null ? "" : remoteAddr, bodied, servletUris, dispatcherType,
+        outermostDispatch, parameterSource, uri, query, parameters, headers, body);
+  }
+
+  /** This request, dispatched as {@code dispatcherType} (null: the request object cannot say, as before Servlet 3.0). */
+  public RequestContext withDispatch(String dispatcherType, boolean outermostDispatch) {
+    return new RequestContext(method, remoteAddr, bodied, servletUris, dispatcherType, outermostDispatch,
+        parameterSource, uri, query, parameters, headers, body);
   }
 
   /** This request, marked as one whose parameters the container parsed (in part) from its body. */
   public RequestContext withFormBody() {
-    return new RequestContext(method, remoteAddr, true, uri, query, parameters, headers, body);
+    return new RequestContext(method, remoteAddr, true, servletUris, dispatcherType, outermostDispatch,
+        parameterSource, uri, query, parameters, headers, body);
+  }
+
+  /**
+   * This request, whose form or multipart body the agent has not read the parameters of: {@code source} is asked for
+   * them after the application has asked itself, so that the agent never makes the container read a body.
+   */
+  public RequestContext withBodyParametersPending(Object source) {
+    return new RequestContext(method, remoteAddr, bodied, servletUris, dispatcherType, outermostDispatch, source,
+        uri, query, parameters, headers, body);
   }
 
   /**
    * This request showing other content, with no recorded body state: how every redacted or reduced copy is made.
-   * What is true of the request whatever a copy shows, its method, its peer and that it has a body, is not the
-   * caller's to give.
+   * What is true of the request whatever a copy shows, its method, its peer, its dispatch and that it has a body, is
+   * not the caller's to give.
    */
   private RequestContext copy(
       String uri, String query, Map<String, List<String>> parameters, Map<String, String> headers, String body) {
-    return new RequestContext(method, remoteAddr, bodied, uri, query, parameters, headers, body);
+    return new RequestContext(method, remoteAddr, bodyDerived(), servletUris, dispatcherType, outermostDispatch, null,
+        uri, query, parameters, headers, body);
   }
 
   /** This request with its URI as a rule redacted it, and without the body's text. */
@@ -100,6 +159,38 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
   /** This request with its query, parameters and headers as a rule redacted them, and without the body's text. */
   public RequestContext rewritten(String query, Map<String, List<String>> parameters, Map<String, String> headers) {
     return copy(uri, query == null ? "" : query, immutableCopy(parameters), inOrder(headers), "");
+  }
+
+  /** Whether the application has not asked yet for the parameters of this request's form or multipart body. */
+  public boolean bodyParametersPending() {
+    return parameterSource != null;
+  }
+
+  /** The servlet dispatcher type of this dispatch, or null when the request object cannot say (Servlet 2.5). */
+  public String dispatcherType() {
+    return dispatcherType;
+  }
+
+  /** Whether this dispatch is the outermost servlet dispatch of its thread. */
+  public boolean outermostDispatch() {
+    return outermostDispatch;
+  }
+
+  public Object parameterSource() {
+    return parameterSource;
+  }
+
+  /**
+   * This request with the container's parsed parameters after the application itself asked for them. Any body the
+   * application already read stays observed; the live request reference does not survive.
+   */
+  public RequestContext withParameters(Map<String, List<String>> newParameters, boolean parsedFromBody) {
+    var next = new RequestContext(method, remoteAddr, bodied || parsedFromBody, servletUris, dispatcherType,
+        outermostDispatch, null, uri, query, immutableCopy(newParameters), headers, "");
+    RequestBodySnapshot seen = bodySnapshot();
+    if (seen != null) next.observeBody(seen);
+    next.bodyDecided(bodyDecided);
+    return next;
   }
 
   public static RequestContext empty() {
@@ -156,10 +247,10 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
 
   /**
    * Whether an event on this request is built from structured evidence only (see BodyEvidence), because the request
-   * has a body that this context, or the one it is a copy of, may tell of.
+   * has a body that this context, or the one it is a copy of, may tell of. A form nobody has asked for counts as one.
    */
   public boolean bodyDerived() {
-    return bodied;
+    return bodied || parameterSource != null;
   }
 
   /** The body state version the request rules were last decided on for this context (0: none). */

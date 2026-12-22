@@ -126,8 +126,7 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
     )
     console_cmd = (
         f"cd console && {console_install}"
-        "npm run i18n:check && npm run check:api-types && npm run test:rbac && "
-        "npm run lint && npm run typecheck && npm run build"
+        "npm test && npm run build"
     )
 
     fast_build_dir = resolve_fast_build_dir()
@@ -186,15 +185,14 @@ def build_fast_steps(cache_dir: Path, changed_only: bool, base_ref: str | None) 
         Step(
             "api",
             "Go control-plane API tests against the integration services, with persistent GOMODCACHE and GOCACHE",
-            gates.with_ci_services(
-                f'docker run --rm --network host --user "$(id -u):$(id -g)" '
-                f'-e HOME=/tmp -e GOCACHE=/go-build-cache -e GOMODCACHE=/go/pkg/mod {gates.API_TEST_ENV_FLAGS} '
-                f'-v {shlex.quote(str(go_cache) + ":/go/pkg/mod")} -v {shlex.quote(str(go_build_cache) + ":/go-build-cache")} -v "$PWD/api:/src" -w /src '
-                f'"{go_image_expr}" go test ./...'),
+            f'{gates.WITH_TEST_SERVICES} docker run --rm {gates.API_TEST_FLAGS} --user "$(id -u):$(id -g)" '
+            f'-e HOME=/tmp -e GOCACHE=/go-build-cache -e GOMODCACHE=/go/pkg/mod '
+            f'-v {shlex.quote(str(go_cache) + ":/go/pkg/mod")} -v {shlex.quote(str(go_build_cache) + ":/go-build-cache")} -v "$PWD:/src" -w /src/api '
+            f'"{go_image_expr}" go test ./...',
         ),
         Step(
             "console-fast",
-            "React console i18n, OpenAPI types, RBAC parity, lint, typecheck, build",
+            "React console: generated code, format, lint, types, unit tests, build",
             console_cmd,
         ),
         Step(

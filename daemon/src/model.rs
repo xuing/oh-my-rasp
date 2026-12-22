@@ -37,10 +37,10 @@
 //! and say it with `event` (`ohmyrasp-hook-miss`, `ohmyrasp-hook-miss-suppressed`).
 //! [`AgentEvent::hook_miss`] reads the first as a bounded, typed [`HookMiss`]. A diagnostic is
 //! not a detection: it stays in the local status view and the daemon log. A record that has the
-//! shape of a detection (an `algorithm` with an `action`, or `"kind":"detection"`) is a detection
+//! shape of a detection and a diagnostic marker is treated as a detection
 //! whatever else it says: a diagnostic is only a line the agent wrote as one, with no detection
 //! members, and a conflicting record is never allowed to take a detection out of the attack log and
-//! the upload.
+//! the upload. Only explicit filename and module-cache audit shapes become hook observations.
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -48,11 +48,13 @@ use serde_json::{Map, Value, json};
 use crate::identity_store::PolicyRef;
 
 /// What a line is, as far as the daemon is concerned. Only a [`Detection`](Self::Detection) is
-/// recorded as an attack and offered to the uploader.
+/// recorded as an attack. Observations and new hook misses have separate upload types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventClass {
     /// A security detection: the attack log, the detection counters and the upload.
     Detection,
+    /// An explicit audit observation, forwarded as a hook and counted separately.
+    Observation,
     /// A latency sample: the latency panel only.
     Telemetry,
     /// An agent lifecycle line (the start line): the agent entry of the local status view only.
@@ -163,7 +165,7 @@ pub struct AgentEvent {
     /// RFC3339 timestamp of when the daemon ingested the line.
     pub received_at: String,
     /// The line's `kind`; when it has none, the kind inferred from its `event` member and fields:
-    /// `"detection"`, `"lifecycle"`, `"diagnostic"`, or `"unknown"`. Any value is kept as written.
+    /// Includes `"observation"` only for a verified audit shape.
     pub kind: String,
     pub timestamp: String,
     pub hook: String,
@@ -192,7 +194,7 @@ impl AgentEvent {
         Some(Self {
             seq,
             received_at,
-            kind: kind_field(&raw),
+            kind: kind_field(&raw, trimmed),
             timestamp: timestamp_field(&raw),
             hook: str_field(&raw, "hook").unwrap_or_default(),
             algorithm: str_field(&raw, "algorithm").unwrap_or_default(),
@@ -208,11 +210,22 @@ impl AgentEvent {
     pub fn class(&self) -> EventClass {
         match self.kind.as_str() {
             "detection" => EventClass::Detection,
+            "observation" => EventClass::Observation,
             "telemetry" => EventClass::Telemetry,
             "lifecycle" => EventClass::Lifecycle,
             "diagnostic" => EventClass::Diagnostic,
             _ => EventClass::Ignored,
         }
+    }
+
+    /// WAL replay parses the stored JSON again. A conflicting observation (including
+    /// duplicate JSON keys) must remain an attack after serialization removes duplicates.
+    pub fn wal_payload(&self) -> Value {
+        let mut raw = self.raw.clone();
+        if self.is_detection() && observation_marker(&raw) {
+            raw["kind"] = json!("detection");
+        }
+        raw
     }
 
     /// Which diagnostic this line is, when it is one: the writer and the name (`hook_miss` or
@@ -384,10 +397,86 @@ impl AgentEvent {
         self.action.eq_ignore_ascii_case("block")
     }
 
-    /// Map confidence to the control-plane severity bucket (mirrors the Java
-    /// `ControlPlaneClient.severity`).
+    /// A scope is asserted by the agent. A missing request alone says nothing about
+    /// where the operation came from. Conflicting or malformed evidence never qualifies.
+    fn background_observation(&self) -> bool {
+        if !self.is_detection()
+            || self.action != "log"
+            || self.raw.get("evidence_scope").and_then(Value::as_str) != Some("background")
+            || self.raw.get("confidence").and_then(Value::as_i64) != Some(self.confidence)
+        {
+            return false;
+        }
+        // Only the two explicit agent formats qualify, even if a conflicting
+        // diagnostic would still be routed and retained as a detection.
+        let primary_format = match (self.raw.get("kind"), self.raw.get("event")) {
+            (Some(kind), None) if kind == "detection" => true,
+            (None, Some(event)) if event == "ohmyrasp-detection" => false,
+            _ => return false,
+        };
+        if primary_format != self.raw.get("request").is_some() {
+            return false;
+        }
+        if let Some(request) = self.raw.get("request") {
+            let Some(fields) = request.as_object() else {
+                return false;
+            };
+            if fields.len() != 5
+                || !fields.iter().all(|(key, value)| match key.as_str() {
+                    "method" | "uri" | "query" => value == "",
+                    "parameters" | "headers" => value.as_object().is_some_and(Map::is_empty),
+                    _ => false,
+                })
+            {
+                return false;
+            }
+        }
+        let Some(details) = self.raw.get("details").and_then(Value::as_object) else {
+            return false;
+        };
+        if ["policy_basis", "input_field", "input_value", "operand"]
+            .iter()
+            .any(|key| details.contains_key(*key))
+            || ["requestControlled", "request_controlled"]
+                .iter()
+                .any(|key| {
+                    details
+                        .get(*key)
+                        .is_some_and(|v| v != "false" && v != false)
+                })
+        {
+            return false;
+        }
+
+        let allowed = |primary: &str, backport: &str| match self.algorithm.split_once('_') {
+            Some(("java8" | "java11" | "java17", rule)) => !primary_format && rule == backport,
+            _ => primary_format && self.algorithm == primary,
+        };
+        match details.get("decision_basis") {
+            Some(Value::String(basis)) => match basis.as_str() {
+                "deployment_artifact" | "source_webroot" => {
+                    allowed("writeFile_script", "file_script_write")
+                }
+                "local_entity" => allowed("xxe_protocol", "xxe_external_entity_protocol"),
+                "jmx_connector_lookup" => allowed("jndi_disable_all", "jndi_remote_lookup"),
+                "script_evaluation" => {
+                    allowed("script_runtime", "command_execution_exploit_primitive")
+                }
+                _ => false,
+            },
+            None => allowed("java_compile_runtime", "java_compile_runtime_execution"),
+            _ => false,
+        }
+    }
+
+    /// Keep confidence and detection routing intact. Only explicitly scoped,
+    /// eligible observations move from critical to high.
     pub fn severity(&self) -> &'static str {
+        if self.class() == EventClass::Observation {
+            return "low";
+        }
         match self.confidence {
+            90..=95 if self.background_observation() => "high",
             c if c >= 90 => "critical",
             c if c >= 75 => "high",
             c if c >= 50 => "medium",
@@ -405,6 +494,13 @@ impl AgentEvent {
         let mut attributes = Map::new();
         attributes.insert("action".into(), Value::String(self.action.clone()));
         attributes.insert("confidence".into(), json!(self.confidence));
+        if let Some(scope) = self
+            .raw
+            .get("evidence_scope")
+            .filter(|v| *v == "background")
+        {
+            attributes.insert("evidence_scope".into(), scope.clone());
+        }
         if let Some(latency) = self.latency_us {
             attributes.insert("latency_us".into(), json!(latency));
         }
@@ -439,7 +535,6 @@ impl AgentEvent {
     /// Build the `/events/attack` request body, enriching the agent event with
     /// the cloud identity owned by the daemon.
     pub fn to_cloud_attack(&self, ident: &CloudIdentity) -> Value {
-        let attributes = self.detection_attributes();
         let mut body = Map::new();
         body.insert("application_id".into(), Value::String(ident.app_id.clone()));
         body.insert(
@@ -472,7 +567,10 @@ impl AgentEvent {
                 self.timestamp.clone()
             }),
         );
-        body.insert("attributes".into(), Value::Object(attributes));
+        body.insert(
+            "attributes".into(),
+            Value::Object(self.detection_attributes()),
+        );
         Value::Object(body)
     }
 
@@ -495,7 +593,7 @@ impl AgentEvent {
 
     /// Build a `SecurityEventBatchItem` for `POST /api/v1/events/batch`.
     ///
-    /// - Security detections become `type: "attack"`.
+    /// - Security detections become `type: "attack"`. Audit observations become `type: "hook"`.
     /// - Deduplicated `HookMiss` diagnostics become `type: "error"`, `hook: "diagnostic"`,
     ///   `algorithm: "hook_miss"` (never `type: "attack"`).
     /// - All other event classes (`Telemetry`, `Lifecycle`, `Ignored`, and
@@ -525,25 +623,27 @@ impl AgentEvent {
         };
 
         match self.class() {
-            EventClass::Detection => {
-                let attributes = self.detection_attributes();
-                Some(BatchEventItem {
-                    client_event_id,
-                    event_type: "attack".into(),
-                    policy_id,
-                    policy_version,
-                    hook: self.hook.clone(),
-                    algorithm: self.algorithm.clone(),
-                    severity: self.severity().into(),
-                    message: if self.message.is_empty() {
-                        "agent event".into()
-                    } else {
-                        self.message.clone()
-                    },
-                    occurred_at,
-                    attributes,
-                })
-            }
+            kind @ (EventClass::Detection | EventClass::Observation) => Some(BatchEventItem {
+                client_event_id,
+                event_type: if kind == EventClass::Observation {
+                    "hook"
+                } else {
+                    "attack"
+                }
+                .into(),
+                policy_id,
+                policy_version,
+                hook: self.hook.clone(),
+                algorithm: self.algorithm.clone(),
+                severity: self.severity().into(),
+                message: if self.message.is_empty() {
+                    "agent event".into()
+                } else {
+                    self.message.clone()
+                },
+                occurred_at,
+                attributes: self.detection_attributes(),
+            }),
             EventClass::Diagnostic => {
                 let miss = self.hook_miss()?;
                 let mut attributes = Map::new();
@@ -793,12 +893,197 @@ fn infer_kind(raw: &Value) -> &'static str {
 /// The label an ignored line is counted under when its `kind` is present but not a string.
 pub const NON_STRING_KIND: &str = "(non-string)";
 
+fn observation_marker(raw: &Value) -> bool {
+    raw.get("kind").is_some_and(|v| v == "observation")
+        || raw
+            .get("event")
+            .is_some_and(|v| v == "ohmyrasp-observation")
+}
+
+/// Parse only prospective audits twice. A typed decode rejects duplicate routing
+/// keys that a JSON map would collapse, e.g. conflicting block and observe actions.
+fn html_observation(raw: &Value, line: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Audit {
+        kind: Option<String>,
+        event: Option<String>,
+        hook: String,
+        algorithm: String,
+        action: String,
+        confidence: i64,
+        details: Details,
+    }
+    #[derive(serde::Deserialize)]
+    struct Details {
+        decision_basis: String,
+    }
+    let Ok(audit) = serde_json::from_str::<Audit>(line) else {
+        return false;
+    };
+    if audit.action != "observe"
+        || audit.algorithm != "fileUpload_multipart_html"
+        || audit.details.decision_basis != "html_filename_only"
+        || ["diagnostic", "telemetry", "evidence_scope"]
+            .iter()
+            .any(|k| raw.get(*k).is_some())
+    {
+        return false;
+    }
+    match (audit.kind.as_deref(), audit.event.as_deref()) {
+        (Some("observation"), None) => {
+            raw.get("event").is_none() && audit.hook == "fileUpload" && audit.confidence == 90
+        }
+        (None, Some("ohmyrasp-observation")) => {
+            raw.get("kind").is_none()
+                && audit.hook == "MultipartUpload.filename"
+                && audit.confidence == 82
+        }
+        _ => false,
+    }
+}
+
+/// Check only the lexical evidence sent by the agent. The daemon may be on a
+/// different filesystem and must not resolve the supplied path or open it.
+fn module_cache_path(path: &str, member: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+
+    // Require at least one module directory between the cache and the member.
+    static CACHE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"/\.(?:[A-Za-z0-9_-]+-)?cache(?:/[A-Za-z0-9_-]+)+$")
+            .expect("valid cache segment")
+    });
+    static CLASS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[A-Za-z_$][A-Za-z0-9_$]*(?:/[A-Za-z_$][A-Za-z0-9_$]*)+\.class$")
+            .expect("valid class entry")
+    });
+    let Some(root) = path
+        .strip_suffix(member)
+        .and_then(|prefix| prefix.strip_suffix('/'))
+    else {
+        return false;
+    };
+    if !root.starts_with('/')
+        || path.encode_utf16().count() > 1024
+        || member.len() > 512
+        || root.contains(['\\', '%', ':'])
+        || root.chars().any(char::is_control)
+        || !CACHE.is_match(root)
+        || !CLASS.is_match(member)
+        || !member.contains("/html/")
+    {
+        return false;
+    }
+    // Exactly one html segment, already required inside the package. A
+    // deployment segment anywhere else (including before the cache) conflicts.
+    let mut html = false;
+    let Some(stem) = path[1..].strip_suffix(".class") else {
+        return false;
+    };
+    for part in stem.split('/') {
+        match part.to_ascii_lowercase().as_str() {
+            "html" if !html => html = true,
+            "" | "." | ".." | "webapp" | "webapps" | "webroot" | "root" | "www" | "wwwroot"
+            | "htdocs" | "html" | "public" | "static" | "upload" | "uploads" | "web-inf" => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    html
+}
+
+/// A separate typed decode rejects duplicate fields even when the last value
+/// would look eligible in the parsed map. Preserve the existing HTML contract.
+fn module_cache_observation(raw: &Value, line: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Audit {
+        kind: Option<String>,
+        event: Option<String>,
+        hook: String,
+        algorithm: String,
+        action: String,
+        confidence: i64,
+        details: Details,
+        request: Option<Request>,
+        #[serde(rename = "message")]
+        _message: Option<String>,
+        #[serde(rename = "timestamp")]
+        _timestamp: Option<serde::de::IgnoredAny>,
+        #[serde(rename = "latency_us")]
+        _latency_us: Option<u64>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Details {
+        decision_basis: String,
+        path: String,
+        member: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        method: String,
+        uri: String,
+        query: String,
+        parameters: Map<String, Value>,
+        headers: Map<String, Value>,
+    }
+
+    let Ok(audit) = serde_json::from_str::<Audit>(line) else {
+        return false;
+    };
+    if audit.action != "observe"
+        || audit.confidence != 90
+        || audit.details.decision_basis != "module_cache_class"
+        || !module_cache_path(&audit.details.path, &audit.details.member)
+    {
+        return false;
+    }
+    match (audit.kind.as_deref(), audit.event.as_deref()) {
+        (Some("observation"), None) => {
+            raw.get("event").is_none()
+                && audit.hook == "writeFile"
+                && audit.algorithm == "writeFile_script"
+                && raw["request"].is_object()
+                && audit.request.is_some_and(|r| {
+                    r.method.is_empty()
+                        && r.uri.is_empty()
+                        && r.query.is_empty()
+                        && r.parameters.is_empty()
+                        && r.headers.is_empty()
+                })
+        }
+        (None, Some("ohmyrasp-observation")) => {
+            raw.get("kind").is_none()
+                && raw.get("request").is_none()
+                && audit.hook == "FileOutputStream.open"
+                && matches!(
+                    audit.algorithm.as_str(),
+                    "java8_file_script_write"
+                        | "java11_file_script_write"
+                        | "java17_file_script_write"
+                )
+        }
+        _ => false,
+    }
+}
+
 /// The `kind` as written, or inferred when the line has none. A `kind` that is present and not a
 /// string is a writer saying something the daemon cannot read: it is never inferred from the other
 /// members, which would let a malformed line pass as a detection. A `"kind":"diagnostic"` on a
 /// record that has the shape of a detection is read as the detection it is shaped like: the agents'
 /// diagnostics carry no `algorithm` or `action`.
-fn kind_field(raw: &Value) -> String {
+fn kind_field(raw: &Value, line: &str) -> String {
+    if observation_marker(raw) {
+        let valid = match raw["details"]["decision_basis"].as_str() {
+            Some("html_filename_only") => html_observation(raw, line),
+            Some("module_cache_class") => module_cache_observation(raw, line),
+            _ => false,
+        };
+        return if valid { "observation" } else { "detection" }.into();
+    }
     match raw.get("kind") {
         Some(Value::String(kind)) if kind == "diagnostic" && detection_shaped(raw) => {
             "detection".to_string()
@@ -879,6 +1164,388 @@ mod tests {
         assert!(ev.is_block());
         assert!(ev.is_detection());
         assert_eq!(ev.severity(), "critical");
+    }
+
+    #[test]
+    fn only_exact_html_observations_can_leave_the_attack_route() {
+        let primary = json!({
+            "kind":"observation", "hook":"fileUpload", "algorithm":"fileUpload_multipart_html",
+            "action":"observe", "confidence":90, "details":{"decision_basis":"html_filename_only"}
+        });
+        let backport = json!({
+            "event":"ohmyrasp-observation", "hook":"MultipartUpload.filename",
+            "algorithm":"fileUpload_multipart_html", "action":"observe", "confidence":82,
+            "details":{"decision_basis":"html_filename_only", "operand":"[redacted]"}
+        });
+        for valid in [&primary, &backport] {
+            let event = parse(&valid.to_string());
+            assert_eq!(event.class(), EventClass::Observation);
+            assert_eq!(event.wal_payload(), *valid);
+            assert!(!event.is_detection() && !event.is_block());
+            for conflict in [
+                json!({"action":"block"}),
+                json!({"action":"log"}),
+                json!({"algorithm":"other"}),
+                json!({"hook":"other"}),
+                json!({"confidence":99}),
+                json!({"details":{}}),
+                json!({"details":{"decision_basis":"other"}}),
+                json!({"diagnostic":"hook_miss"}),
+                json!({"evidence_scope":"background"}),
+                json!({"kind":"detection"}),
+                json!({"event":"ohmyrasp-detection"}),
+                json!({"kind":"observation","event":"ohmyrasp-observation"}),
+            ] {
+                let mut raw = valid.clone();
+                raw.as_object_mut()
+                    .unwrap()
+                    .extend(conflict.as_object().unwrap().clone());
+                let event = parse(&raw.to_string());
+                assert_eq!(event.class(), EventClass::Detection, "{raw}");
+                assert_eq!(
+                    parse(&event.wal_payload().to_string()).class(),
+                    EventClass::Detection
+                );
+                assert_eq!(
+                    event.to_cloud_batch_item(None, "id").unwrap().event_type,
+                    "attack"
+                );
+            }
+        }
+        for line in [
+            r#"{"kind":"detection","kind":"observation","hook":"fileUpload","algorithm":"fileUpload_multipart_html","action":"observe","confidence":90,"details":{"decision_basis":"html_filename_only"}}"#,
+            r#"{"event":"ohmyrasp-observation","hook":"MultipartUpload.filename","algorithm":"fileUpload_multipart_html","action":"block","action":"observe","confidence":82,"details":{"decision_basis":"html_filename_only"}}"#,
+            r#"{"kind":"observation","hook":"fileUpload","algorithm":"fileUpload_multipart_html","action":"observe","confidence":90,"details":{"decision_basis":"other","decision_basis":"html_filename_only"}}"#,
+        ] {
+            let event = parse(line);
+            assert!(event.is_detection());
+            assert!(parse(&event.wal_payload().to_string()).is_detection());
+        }
+    }
+
+    fn cache_event() -> Value {
+        json!({
+            "kind":"observation", "hook":"writeFile", "algorithm":"writeFile_script",
+            "action":"observe", "confidence":90,
+            "request":{"method":"","uri":"","query":"","headers":{},"parameters":{}},
+            "details":{"decision_basis":"module_cache_class",
+                "path":"/tmp/module-check/.example-lib-cache/reports/org/example/html/AdminList.class",
+                "member":"org/example/html/AdminList.class"}
+        })
+    }
+
+    fn assert_attack(line: &str) {
+        let event = parse(line);
+        assert!(event.is_detection(), "{line}");
+        assert!(parse(&event.wal_payload().to_string()).is_detection());
+    }
+
+    #[test]
+    fn module_cache_requires_an_exact_background_writer_and_empty_request() {
+        let primary = cache_event();
+        let backport = json!({
+            "event":"ohmyrasp-observation", "action":"observe", "confidence":90,
+            "hook":"FileOutputStream.open", "algorithm":"java11_file_script_write",
+            "details":primary["details"]
+        });
+        for valid in [&primary, &backport] {
+            let event = parse(&valid.to_string());
+            assert_eq!(event.class(), EventClass::Observation);
+            assert_eq!(event.wal_payload(), *valid);
+            for (key, value) in [
+                ("action", json!("block")),
+                ("confidence", json!(91)),
+                ("event", json!("ohmyrasp-detection")),
+                ("kind", json!("detection")),
+                ("hook", json!("other")),
+                ("request", json!(null)),
+                ("algorithm", json!("javaN_file_script_write")),
+                ("evidence_scope", json!("background")),
+            ] {
+                let mut invalid = valid.clone();
+                invalid[key] = value;
+                assert_attack(&invalid.to_string());
+            }
+            for (key, value) in [
+                ("decision_basis", "deployment_artifact"),
+                ("requestControlled", "true"),
+                ("member", "org/example/html/adminlist.class"),
+            ] {
+                let mut invalid = valid.clone();
+                invalid["details"][key] = json!(value);
+                assert_attack(&invalid.to_string());
+            }
+        }
+        for (source, key) in [(&primary, "uri"), (&backport, "method")] {
+            let mut invalid = source.clone();
+            invalid["request"][key] = json!("present");
+            assert_attack(&invalid.to_string());
+        }
+        let mut missing = primary.clone();
+        missing.as_object_mut().unwrap().remove("request");
+        assert_attack(&missing.to_string());
+        for field in ["path", "member", "method", "request", "action"] {
+            let key = format!(r#""{field}":"#);
+            let extra = format!(r#""{field}":"conflict",{key}"#);
+            assert_attack(&primary.to_string().replacen(&key, &extra, 1));
+        }
+    }
+
+    #[test]
+    fn module_cache_requires_complete_bounded_paths() {
+        let member = format!(
+            "org/html/{}.class",
+            "A".repeat(512 - "org/html/.class".len())
+        );
+        let base = "/tmp/.cache/";
+        let prefix = format!(
+            "{base}{}/",
+            "a".repeat(1024 - base.len() - member.len() - 1)
+        );
+        assert!(module_cache_path(&format!("{prefix}{member}"), &member));
+        assert!(!module_cache_path(&format!("/x{prefix}{member}"), &member));
+        let long = format!("a{member}");
+        assert!(!module_cache_path(&format!("{base}reports/{long}"), &long));
+    }
+
+    #[test]
+    fn module_cache_rejects_ambiguous_paths_and_deployment_segments() {
+        let valid =
+            |root: &str, member: &str| module_cache_path(&format!("{root}/{member}"), member);
+        let member = "org/example/html/Part$1.class";
+        let root = "/tmp/.cache/reports";
+        assert!(valid(root, member));
+        assert!(valid("/opt/.lib_A2-cache/reports", member));
+        for bad in [
+            "relative/.cache/reports",
+            "//tmp/.cache/reports",
+            "/tmp/.cache",
+            "/tmp/.cache/",
+            "/tmp/.cache/./abc",
+            "/tmp/.cache/../abc",
+            "/tmp/.cache/a%20b",
+            "/tmp/.cache/a:b",
+            "/tmp/.cache/a\\b",
+            "/tmp/.cache/a\nb",
+            "/tmp/.-cache/reports",
+            "/tmp/.a.b-cache/reports",
+        ] {
+            assert!(!valid(bad, member), "{bad}");
+        }
+        for seg in [
+            "webapp", "WebApps", "WEBROOT", "ROOT", "www", "wwwroot", "htdocs", "html", "public",
+            "static", "upload", "uploads", "WEB-INF",
+        ] {
+            assert!(!valid(&format!("/tmp/{seg}/.cache/reports"), member));
+            assert!(!valid(root, &format!("org/{seg}/html/X.class")));
+        }
+        for bad in [
+            "html/A.class",
+            "org/html.class",
+            "org/html/.class",
+            "org/html/9A.class",
+            "org/html/html.class",
+            "org/html/ROOT.class",
+            "org//html/A.class",
+            "/org/html/A.class",
+            "org/html/X.Y.class",
+            "org/é/html/A.class",
+            "org/html/A.CLASS",
+            "org/htmL/X.class",
+            "org/a-b/html/A.class",
+        ] {
+            assert!(!valid(root, bad), "{bad}");
+        }
+        assert!(!module_cache_path(&format!("{root}{member}"), member));
+    }
+
+    fn background_event(algorithm: &str, basis: Option<&str>) -> Value {
+        let mut raw = json!({
+            "hook": "sample", "algorithm": algorithm, "action": "log",
+            "confidence": 95, "evidence_scope": "background", "details": {}
+        });
+        if algorithm.starts_with("java8_")
+            || algorithm.starts_with("java11_")
+            || algorithm.starts_with("java17_")
+        {
+            raw["event"] = json!("ohmyrasp-detection");
+        } else {
+            raw["kind"] = json!("detection");
+            raw["request"] = json!({"method":"","uri":"","query":"","parameters":{},"headers":{}});
+        }
+        if let Some(basis) = basis {
+            raw["details"]["decision_basis"] = json!(basis);
+        }
+        raw
+    }
+
+    #[test]
+    fn background_scope_applies_only_to_explicit_rule_and_basis_pairs() {
+        let pairs = [
+            (
+                "writeFile_script",
+                "file_script_write",
+                Some("deployment_artifact"),
+            ),
+            (
+                "writeFile_script",
+                "file_script_write",
+                Some("source_webroot"),
+            ),
+            (
+                "xxe_protocol",
+                "xxe_external_entity_protocol",
+                Some("local_entity"),
+            ),
+            (
+                "jndi_disable_all",
+                "jndi_remote_lookup",
+                Some("jmx_connector_lookup"),
+            ),
+            (
+                "script_runtime",
+                "command_execution_exploit_primitive",
+                Some("script_evaluation"),
+            ),
+            (
+                "java_compile_runtime",
+                "java_compile_runtime_execution",
+                None,
+            ),
+        ];
+        for (primary, backport, basis) in pairs {
+            for rule in [
+                primary.to_owned(),
+                format!("java8_{backport}"),
+                format!("java11_{backport}"),
+                format!("java17_{backport}"),
+            ] {
+                for (_, _, candidate) in pairs {
+                    let raw = background_event(&rule, candidate);
+                    let eligible = candidate == basis
+                        || (primary == "writeFile_script"
+                            && matches!(candidate, Some("deployment_artifact" | "source_webroot")));
+                    assert_eq!(
+                        parse(&raw.to_string()).severity(),
+                        if eligible { "high" } else { "critical" },
+                        "{rule} {candidate:?}"
+                    );
+                }
+            }
+            for invalid in [
+                backport.to_owned(),
+                format!("java21_{backport}"),
+                format!("java17_{primary}"),
+                format!("java8_java8_{backport}"),
+            ] {
+                assert_eq!(
+                    parse(&background_event(&invalid, basis).to_string()).severity(),
+                    "critical"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_evidence_keeps_the_original_bucket() {
+        let original = background_event("java11_jndi_remote_lookup", Some("jmx_connector_lookup"));
+        for key in ["event", "details", "evidence_scope"] {
+            let mut raw = original.clone();
+            raw.as_object_mut().unwrap().remove(key);
+            assert_eq!(parse(&raw.to_string()).severity(), "critical");
+        }
+        for conflicting in [
+            json!({"action":"block"}),
+            json!({"action":"LOG"}),
+            json!({"kind":"diagnostic"}),
+            json!({"kind":"telemetry"}),
+            json!({"event":"ohmyrasp-hook-miss"}),
+            json!({"evidence_scope":true}),
+            json!({"evidence_scope":"other"}),
+            json!({"confidence":95.5}),
+            json!({"confidence":101}),
+            json!({"confidence":100}),
+            json!({"details":{"decision_basis":"jmx_connector_lookup", "input_field":"name"}}),
+            json!({"details":{"decision_basis":"protected_host_entity"}}),
+            json!({"details":{"decision_basis":"jmx_connector_lookup", "requestControlled":"true"}}),
+            json!({"details":{"decision_basis":"jmx_connector_lookup", "request_controlled":true}}),
+            json!({"details":{"decision_basis":"jmx_connector_lookup", "policy_basis":"explicit"}}),
+        ] {
+            let mut raw = original.clone();
+            raw.as_object_mut()
+                .unwrap()
+                .extend(conflicting.as_object().unwrap().clone());
+            assert_eq!(
+                parse(&raw.to_string()).severity(),
+                "critical",
+                "{conflicting}"
+            );
+        }
+        let original = background_event("jndi_disable_all", Some("jmx_connector_lookup"));
+        for request in [
+            json!(null),
+            json!(""),
+            json!([]),
+            json!({"method":"HEAD"}),
+            json!({"uri":"/"}),
+            json!({"query":"x"}),
+            json!({"parameters":{"key":[]}}),
+            json!({"headers":{"X":"a"}}),
+            json!({"method":null}),
+            json!({"headers":[]}),
+            json!({"unrecognized":""}),
+        ] {
+            let mut raw = original.clone();
+            if request.is_object() {
+                raw["request"]
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(request.as_object().unwrap().clone());
+            } else {
+                raw["request"] = request;
+            }
+            assert_eq!(parse(&raw.to_string()).severity(), "critical");
+        }
+        let mut compiler = background_event("java_compile_runtime", None);
+        for details in [
+            json!(null),
+            json!([]),
+            json!({"decision_basis":null}),
+            json!({"decision_basis":""}),
+        ] {
+            compiler["details"] = details;
+            assert_eq!(parse(&compiler.to_string()).severity(), "critical");
+        }
+    }
+
+    #[test]
+    fn background_scope_preserves_upload_routing_confidence_and_lower_buckets() {
+        let ident = CloudIdentity::default();
+        let mut raw = background_event("writeFile_script", Some("deployment_artifact"));
+        for (confidence, expected) in [
+            (49, "low"),
+            (50, "medium"),
+            (75, "high"),
+            (90, "high"),
+            (95, "high"),
+        ] {
+            raw["confidence"] = json!(confidence);
+            let event = parse(&raw.to_string());
+            let body = event.to_cloud_attack_with_id(&ident, "evt");
+            let item = event.to_cloud_batch_item(None, "evt").unwrap();
+            assert_eq!(event.raw, raw);
+            assert_eq!(item.event_type, "attack");
+            assert_eq!(item.severity, expected);
+            assert_eq!(item.to_single_event_body(&ident), body);
+            assert_eq!(body["attributes"]["confidence"], confidence);
+            assert_eq!(body["attributes"]["evidence_scope"], "background");
+            assert_eq!(body["attributes"]["action"], "log");
+            assert_eq!(
+                body["attributes"]["detail.decision_basis"],
+                "deployment_artifact"
+            );
+            assert!(body.get("evidence_scope").is_none());
+        }
     }
 
     #[test]

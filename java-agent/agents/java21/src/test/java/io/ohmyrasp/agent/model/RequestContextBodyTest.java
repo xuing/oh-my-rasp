@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -35,23 +36,43 @@ final class RequestContextBodyTest {
   }
 
   /**
-   * An event is built from a copy of the request. Whichever copy it is, it names the peer the request came from,
-   * and it says that the request had a body, parsed by the container or read by the application.
+   * An event is built from a copy of the request. Whichever copy it is, it names the peer the request came from and
+   * the dispatch it was made in, and it says that the request had a body: parsed by the container, read by the
+   * application, or a form nobody has asked for yet, which only the live context can still ask.
    */
   @Test
-  void everyCopyOfARequestKeepsItsPeerAndThatItHadABody() {
-    RequestContext parsed = context().withFormBody().withRemoteAddr("203.0.113.7");
-    RequestContext read = context().withRemoteAddr("203.0.113.7");
+  void everyCopyOfARequestKeepsWhatIsTrueOfTheRequest() {
+    RequestContext live = context().withRemoteAddr("203.0.113.7").withDispatch("FORWARD", false)
+        .withServletUris("/container", "/wrapper", 7);
+    RequestContext read = live.withServletUris("/container", "/wrapper", 7);
     read.observeBody(RequestBodySnapshot.of("{\"cmd\":\"id\"}", "application/json"));
     read.forgetBody(); // the dispatch ended; another thread goes on with the request
-    for (RequestContext request : List.of(parsed, read)) {
+    for (RequestContext request : List.of(live.withFormBody(), read, live.withBodyParametersPending(new Object()))) {
       for (RequestContext copy : List.of(request.withoutBody(), request.publicEnvelope(),
           request.withBodyParameters(), request.withOnlyBodyParameters(), request.withUri("/redacted"),
           request.rewritten("", Map.of(), Map.of()))) {
-        assertEquals("203.0.113.7", copy.remoteAddr());
+        assertKeeps(request, copy);
         assertTrue(copy.bodyDerived());
+        assertFalse(copy.bodyParametersPending());
       }
+      assertKeeps(request, request.withParameters(Map.of(), false));
     }
+  }
+
+  /** A form is a request with a body until the application asks for it; then it depends on where its fields were. */
+  @Test
+  void aFormThatWasAskedForHasABodyWhenItsFieldsCameFromIt() {
+    RequestContext pending = context().withBodyParametersPending(new Object());
+    assertTrue(pending.bodyDerived());
+    assertTrue(pending.withParameters(Map.of("cmd", List.of("id")), true).bodyDerived());
+    assertFalse(pending.withParameters(Map.of("lang", List.of("en")), false).bodyDerived());
+  }
+
+  private static void assertKeeps(RequestContext request, RequestContext copy) {
+    assertEquals("203.0.113.7", copy.remoteAddr());
+    assertEquals("FORWARD", copy.dispatcherType());
+    assertFalse(copy.outermostDispatch());
+    assertTrue(copy.sharesServletUris(request));
   }
 
   @Test

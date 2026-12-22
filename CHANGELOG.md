@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The console moved to the API's address: `http://<host>:18090` with Docker Compose (was `18091`). Start the stack with `--remove-orphans` once to remove the old `web` container. With Helm, an ingress that names the service `ohmyrasp-web` must name `ohmyrasp-api`, port `8080`; the chart refuses to install until it does ([upgrade runbook](docs/runbooks/upgrade-downgrade.md#helm-upgrade)).
 - API clients must send `expected_revision` with every update (see Changed below): updates without it are refused with `400`.
 - API clients that read a policy-assignment preview, an agent's policy status, an event's policy or the algorithm catalogue must read the new members (see Changed below).
+- Upgrade the daemon before the JDK 8, 11 and 17 agents, or together with them. An older daemon reports their observations (see Changed below) as attacks.
 
 ### Changed
 
@@ -50,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An event names the policy it was judged by.** `GET /api/v1/events` and `GET /api/v1/events/{event_id}` answer `policy`, with the policy's id, name and version, in place of `policy_id` and `policy_version`. Agents still send those two, and the filter is still `policy_id`.
 - **Every detection algorithm has a title and a description.** `GET /api/v1/policies/algorithms` lists each algorithm as `id`, `title` and `description` (was the bare id). The default rules take their names and descriptions from it. Policy versions made before keep their rules as they are.
 - **A rule that can never match is refused.** An expression that excludes the hook or the algorithm its rule names is answered at `/expression`. A built-in rule that names an algorithm needs no expression. The algorithm `<hook>_match`, which no agent ever reported, is no longer accepted.
+- **Ordinary builds, tests and uploads raise fewer false alerts.** The agents check who makes a call before they call it an attack. They recognize the JDK's own JMX registry lookup, the Git queries of JGit and Gradle, Maven compiling its own sources, XML catalogs on the class path, project DTDs, and class loaders that fill a private cache. Java source that only names a dangerous call in a comment or a string no longer counts as one ([Upload names and background activity](docs/detection.md#upload-names-and-background-activity)).
+- **Some findings are now reported and no longer blocked.** A login with a known default credential on a management path is one, unless a policy on a JDK 21 or 25 agent blocks it. Outside a request, so are a process that a Groovy, JavaScript or `javax.script` script starts, an XML entity fetched over a protocol, Java source compiled at run time that starts a process, and an archive or class written into a web root without `../` in its path. A script that Elasticsearch or a Gremlin server (HugeGraph) runs for a client is still blocked, and so is an entity that names a protected file ([Outside an HTTP request](docs/detection.md#outside-an-http-request)).
+- **An agent can report an observation, which is not an attack.** It is something the application did that is worth a record and was judged harmless, such as an upload with a plain `.html` name. The console lists it in Threats under the type Observation. It counts in no attack figure and triggers no alert on attacks.
+- A finding outside a request that looks like background work, such as a build writing an archive, keeps its record with severity `high` at most. What is blocked does not change by it.
 
 ### Fixed
 
@@ -68,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A credential whose name has a prefix, such as `db_password`, `j_password` or `client_secret`, is hidden in the parameters, URLs and matched fields that events and the decision model show. The agents only knew the name alone, such as `password`. A password in JSON text, such as `{"password": "x"}`, is hidden in SQL and in messages too.
 - A request rule names the field it decided on as `parameter` on every line. A JNDI lookup named it `name`, an expression in a header `header`, a JSON Patch path and the two SQL field rules `field`, a repository written into the web root `targetParameter`. Update a filter or a script that reads those details.
 - A finding of a request rule on a request with a body says which field matched. On a form with a JNDI lookup in `q`, it could name another field and show that field's value; for a header it named nothing. It no longer shows the value unless the rule's own details do: the JDK 8, 11 and 17 agents showed it.
+- An application that wraps its requests keeps its own parameters. The agents read the parameter map the application was really given, call an accessor of the application once, and keep a nested dispatch apart from the request around it.
+- The JDK 8, 11 and 17 agents keep writing events to the target they were started with when a library in the JVM changes the environment map.
+- The number beside a severity or an action in the Threats filters counts the events of the types shown. It counted every type.
+- `GET /api/v1/events` with `to=0001-01-01T00:00:00Z` is refused with `400`. It listed every event.
 
 ### Added
 
@@ -81,6 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /api/v1/policies/test` answers with `checks`: everything the rule asks of the event, what the event holds, and whether it matched.
 - Creating a policy from the default rules and restoring them take an `action`: `block` (the default) or `log`, for a first rollout that only reports.
 - `ohmyrasp-migrate -preflight` prints, as JSON, the migrations an upgrade would apply and what it would refuse. It writes nothing and exits 1 when the upgrade would be refused.
+- **A declarative rule can read the URI the server dispatched** instead of the one the application sees, with `"uriSource": "container"` in its JSON. A rule test says when the event did not record that URI. The agents read it from a local control file. The control plane saves and tests such a rule but does not assign it yet, because no agent confirms that its server supports it ([Detection](docs/detection.md)).
+- `banner=false` (`OHMYRASP_BANNER`) keeps the JDK 21 and 25 agent's start message off standard error, for a process whose standard error is data ([Agent](docs/agent.md)).
 
 ## [0.4.0] - 2026-12-02
 

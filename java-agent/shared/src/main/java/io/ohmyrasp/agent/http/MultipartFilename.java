@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.http;
 
+import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.hook.HookActivation;
 import java.lang.ref.WeakReference;
 import io.ohmyrasp.agent.util.WeakOwners;
@@ -9,12 +10,30 @@ import java.util.Set;
 
 /** Classify the receiver's actual multipart contracts without invoking application getters. */
 public final class MultipartFilename {
+  public static final String HTML_NAME = "html_filename_only";
+
+  /** Inspect the unmodified operand. Normalizing a path or trimming a suffix can hide a second signal. */
+  public static boolean plainHtmlName(String name) {
+    if (name == null || name.length() > 255) return false;
+    int dot = name.indexOf('.');
+    if (dot < 1 || (!".html".equalsIgnoreCase(name.substring(dot))
+        && !".htm".equalsIgnoreCase(name.substring(dot)))) return false;
+    for (int i = 0; i < dot; i++) {
+      char c = name.charAt(i);
+      if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+          || c == '-' || c == '_')) return false;
+    }
+    return true;
+  }
+
   public static final int PART = 1;
   public static final int SPRING = 2;
   public static final int KNOWN = 4;
   public static final int SERVLET_REQUEST = 8;
   public static final int SPRING_REQUEST = 16;
   private static final int SERVLET = 32;
+  private static final int PRESENCE = 64;
+  private static final int BASENAME = 128;
   private static final WeakOwners<WeakReference<Object>> WRAPPED = new WeakOwners<WeakReference<Object>>();
   private static final ClassValue<Integer> CONTRACTS = new ClassValue<Integer>() {
     @Override protected Integer computeValue(Class<?> type) {
@@ -106,6 +125,57 @@ public final class MultipartFilename {
     return false;
   }
 
+  // A wrapper created before dynamic attach has no observed constructor write. Read only the
+  // standard wrapper's own delegate field; an overridden application getter may have side effects.
+  private static final ClassValue<java.lang.reflect.Field> WRAPPER_FIELD = new ClassValue<java.lang.reflect.Field>() {
+    @Override protected java.lang.reflect.Field computeValue(Class<?> type) {
+      for (Class<?> at = type; at != null; at = at.getSuperclass()) {
+        String name = at.getName();
+        if (!name.equals("javax.servlet.ServletRequestWrapper") && !name.equals("jakarta.servlet.ServletRequestWrapper")) continue;
+        try {
+          java.lang.reflect.Field field = at.getDeclaredField("request");
+          if (!field.getType().getName().equals(name.substring(0, name.length() - "Wrapper".length()))) return null;
+          field.setAccessible(true);
+          return field;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { return null; }
+      }
+      return null;
+    }
+  };
+
+  private static Object delegate(Object receiver) {
+    WeakReference<Object> previous = WRAPPED.get(receiver);
+    if (previous != null) return previous.get();
+    java.lang.reflect.Field field = WRAPPER_FIELD.get(receiver.getClass());
+    if (field == null) return null;
+    try { return field.get(receiver); }
+    catch (IllegalAccessException unavailable) { return null; }
+  }
+
+  static Object rootRequest(Object receiver) {
+    if (receiver == null) return null;
+    Object original = receiver;
+    Object next = delegate(receiver);
+    if (next == null) return receiver;
+    Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+    while (next != null && seen.add(receiver)) {
+      receiver = next;
+      next = delegate(receiver);
+    }
+    return next == null ? receiver : original;
+  }
+
+  static boolean relatedRequests(Object first, Object second) {
+    if (first == second) return true;
+    if (first == null || second == null) return false;
+    Object root = rootRequest(first);
+    return root != null && root == rootRequest(second);
+  }
+
+  static boolean servletRequest(Object receiver) {
+    return receiver != null && (contracts(receiver.getClass()) & SERVLET_REQUEST) != 0;
+  }
+
   static boolean source(Object dispatch, Object lookup, int kind) {
     return dispatch != null && (contracts(lookup.getClass()) & kind) != 0
         && (dispatch == lookup || wraps(lookup, dispatch) || wraps(dispatch, lookup));
@@ -118,8 +188,60 @@ public final class MultipartFilename {
     final Object receiver;
     final int kind;
     Object request;
+    Object expectedPart;
+    boolean projection;
+    String pendingName;
     String filename, basis, algorithm, policyDigest;
     Scope(Scope parent, Object receiver, int kind) { this.parent = parent; this.receiver = receiver; this.kind = kind; }
+  }
+
+  /** A caller whose bytecode consumes the name before it can escape. No request-wide exemption. */
+  public static Object enterUse(boolean presence) {
+    if (HookActivation.inactive()) return null;
+    Scope scope = new Scope(CURRENT.get(), null, presence ? PRESENCE : BASENAME);
+    CURRENT.set(scope);
+    return scope;
+  }
+
+  public static void expectPart(Object part) {
+    if (HookActivation.inactive()) return;
+    Scope use = CURRENT.get();
+    if (use != null && (use.kind == PRESENCE || use.kind == BASENAME)) use.expectedPart = part;
+  }
+
+  /** Only the immediately enclosing, receiver-bound invocation can consume the proof. */
+  public static String projectedLeaf(String raw, ControlSnapshot control, boolean managedPolicy) {
+    if (HookActivation.inactive() || managedPolicy || control == null || !control.usesDefaultRules()) return null;
+    Scope getter = CURRENT.get();
+    if (getter == null || !getter.projection || raw == null) return null;
+    int slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+    if (slash < 0 || slash == raw.length() - 1) return null;
+    // Encodings, device syntax and expression syntax are not a plain path projection.
+    for (int i = 0; i < raw.length(); i++) {
+      char c = raw.charAt(i);
+      if (c < 32 || c == 127 || c == '%' || c == ':' || c == '$' || c == '#' || c == '{' || c == '}') return null;
+    }
+    String leaf = raw.substring(slash + 1);
+    if (leaf.equals(".") || leaf.equals("..") || !leaf.equals(leaf.trim()) || leaf.endsWith(".")
+        || ArchiveUploadPolicy.isArchive(leaf)) return null;
+    return leaf;
+  }
+
+  /** The presence check discards the value. A basename must be verified before any further use. */
+  public static void deferProjection(String raw) {
+    Scope use = CURRENT.get().parent;
+    if (use.kind == BASENAME) use.pendingName = raw;
+  }
+
+  /** On mismatch return the original for ordinary enforcement. Never change the application value. */
+  public static String unresolvedProjection(String result) {
+    if (HookActivation.inactive()) return null;
+    Scope use = CURRENT.get();
+    if (use == null || use.kind != BASENAME || use.pendingName == null) return null;
+    String raw = use.pendingName;
+    use.pendingName = null;
+    int start = 1 + Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+    return result != null && result.length() == raw.length() - start && raw.endsWith(result) ? null : raw;
   }
 
   /** Enters one filename getter; returns the scope it opened, as the token {@link #exit} takes, or null when none. */
@@ -129,6 +251,10 @@ public final class MultipartFilename {
     Scope parent = CURRENT.get();
     if (!eligible && parent == null) return null;
     Scope scope = new Scope(parent, eligible ? receiver : null, kind);
+    if (parent != null && parent.expectedPart != null) {
+      scope.projection = eligible && kind == PART && parent.expectedPart == receiver;
+      parent.expectedPart = null;
+    }
     CURRENT.set(scope);
     return scope;
   }

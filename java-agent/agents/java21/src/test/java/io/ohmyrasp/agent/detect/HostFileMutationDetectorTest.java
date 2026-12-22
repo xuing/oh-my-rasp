@@ -33,6 +33,18 @@ final class HostFileMutationDetectorTest {
   }
 
   @Test
+  void keepsTheDeploymentDecisionInsideARequest() {
+    for (String extension : List.of("class", "jar", "war")) {
+      String file = "report." + extension;
+      var finding = HostFileMutationDetector.detectFileWrite("/srv/webapps/" + file, request()).orElseThrow();
+      assertEquals("deployment_artifact", finding.details().get("decision_basis"));
+      assertTrue(HostFileMutationDetector.detectFileWrite("/var/reports/" + file, request()).isEmpty());
+    }
+    assertTrue(HostFileMutationDetector.detectFileWrite(
+        "/srv/webapps/reports/WEB-INF/classes/org/example/Report.class", request()).isEmpty());
+  }
+
+  @Test
   void detectsScriptFileWrite() {
     var result = HostFileMutationDetector.detectFileWrite("/usr/local/tomcat/webapps/ROOT/shell.jsp", request());
 
@@ -43,10 +55,19 @@ final class HostFileMutationDetectorTest {
   /** Outside a request the script-write rule of the backports decides, on every line. */
   @Test
   void decidesScriptWritesOutsideARequestWithTheBackportRule() {
-    assertAlgorithm(HostFileMutationDetector.detectFileWrite("/usr/local/tomcat/webapps/ROOT/shell.jsp",
-        RequestContext.empty()), "writeFile_script");
-    assertAlgorithm(HostFileMutationDetector.detectFileWrite("/srv/upload/../webapps/ROOT/x.war",
-        RequestContext.empty()), "writeFile_script");
+    var webroot = HostFileMutationDetector.detectFileWrite("/usr/local/tomcat/webapps/ROOT/shell.jsp",
+        RequestContext.empty()).orElseThrow();
+    assertEquals("writeFile_script", webroot.algorithm());
+    assertEquals("webroot_script", webroot.details().get("decision_basis"));
+    var traversal = HostFileMutationDetector.detectFileWrite("/srv/upload/../webapps/ROOT/x.war",
+        RequestContext.empty()).orElseThrow();
+    assertEquals("path_traversal", traversal.details().get("decision_basis"));
+    var artifact = HostFileMutationDetector.detectFileWrite("/opt/tomcat/webapps/app.war",
+        RequestContext.empty()).orElseThrow();
+    assertEquals("deployment_artifact", artifact.details().get("decision_basis"));
+    var source = HostFileMutationDetector.detectFileWrite("/srv/app/target/tests/webapp/hello.jsp",
+        RequestContext.empty()).orElseThrow();
+    assertEquals("source_webroot", source.details().get("decision_basis"));
     for (String benign : List.of("/tmp/report.jsp", "/srv/app/webapps/ROOT/WEB-INF/lib/app.jar",
         "/home/build/.m2/repository/org/example/lib/1.0/lib-1.0.jar", "/usr/local/tomcat/webapps/ROOT/index.html")) {
       assertTrue(HostFileMutationDetector.detectFileWrite(benign, RequestContext.empty()).isEmpty(), benign);

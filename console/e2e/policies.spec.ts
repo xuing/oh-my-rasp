@@ -412,6 +412,45 @@ test("conditions left behind by switching a rule to built-in neither hold Apply 
   expect(rules.find((candidate) => candidate.name === rule)).not.toHaveProperty("when");
 });
 
+test("a rule that reads the server's URI says so, tests against what was recorded, and explains why it cannot be assigned", async ({
+  page,
+  seed,
+  api: client,
+}) => {
+  const rule = { name: "Deny reports", hook: "request", type: "declarative" as const, action: "block" as const, uriSource: "container" as const };
+  const { data: policy } = await createPolicy({
+    client,
+    throwOnError: true,
+    body: {
+      name: `${seed.tag} container uri`,
+      application_id: seed.application.id,
+      rules: [{ ...rule, when: [{ field: "request.uri", op: "starts_with", value: "/reports" }] }],
+    },
+  });
+  await page.goto(`/policies/${policy.id}`);
+  await page.getByRole("row").filter({ hasText: rule.name }).getByRole("link").click();
+  const sheet = page.getByRole("dialog", { name: rule.name });
+  await expect(sheet.getByText(t.policies.uriSources.container)).toBeVisible();
+
+  // The application's URI alone does not answer for the server's.
+  await sheet.getByRole("radio", { name: t.policies.testSample }).click();
+  await sheet.getByLabel(t.policies.attributes).fill('{"request.uri":"/reports"}');
+  await sheet.getByRole("button", { name: t.policies.runTest }).click();
+  await expect(sheet.getByText(t.policies.undecided, { exact: true })).toBeVisible();
+  await expect(sheet.getByText(t.policies.uriNotRecorded)).toBeVisible();
+  await sheet.getByLabel(t.policies.attributes).fill('{"container_uri":"/reports","uri_source":"container"}');
+  await sheet.getByRole("button", { name: t.policies.runTest }).click();
+  await expect(sheet.getByText(t.policies.matched, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: t.policies.assignAction }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: t.policies.assignWhere }).click();
+  await page.getByRole("option", { name: seed.application.name, exact: true }).click();
+  await expect(dialog.getByText(t.policies.readsContainerUri)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: t.policies.assignAction })).toBeDisabled();
+});
+
 test("a policy set to only log in one go says what that changed, and assigning it says what each instance will run", async ({ page, seed, api: client }) => {
   const options = { client, throwOnError: true } as const;
   const { data: created } = await createApplication({

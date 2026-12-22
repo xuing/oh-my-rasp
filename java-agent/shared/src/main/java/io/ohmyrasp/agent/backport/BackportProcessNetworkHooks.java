@@ -10,8 +10,10 @@ import io.ohmyrasp.agent.net.OutboundUrlRules;
 import io.ohmyrasp.agent.process.PosixShellCommand;
 import io.ohmyrasp.agent.process.WindowsShellCommand;
 import io.ohmyrasp.agent.process.ProcessLaunchIndicators;
+import io.ohmyrasp.agent.process.ScriptService;
 import io.ohmyrasp.agent.process.ShellControlSource;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.rules.general.BuildActivity;
 import io.ohmyrasp.agent.rules.general.CallbackDomain;
 import io.ohmyrasp.agent.rules.general.CommandDestination;
 import io.ohmyrasp.agent.rules.product.solr.SolrExecutableListener;
@@ -23,9 +25,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
-import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
-import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.*;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.*;
 import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
@@ -37,6 +36,11 @@ import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Process launch, JNDI, HTTP/SSRF transport, and Base64 hooks for the backport lines. */
 final class BackportProcessNetworkHooks {
+  static final Pattern REMOTE_JNDI_LOOKUP =
+      Pattern.compile(
+          "(?is)^(?:(ldap|ldaps|rmi|iiop|iiopname|corbaname|corbaloc|dns|nis)://[^\\s\\u0000]{1,2048}"
+              + "|(dns|iiopname):[^/\\s\\u0000][^\\s\\u0000]{0,2047})");
+
   private static final int ORD_COMMAND_EXPLOIT =
       RuleIds.ordinalOf("command_execution_exploit_primitive");
   private static final int ORD_JNDI_DISABLE_ALL = RuleIds.ordinalOf("jndi_disable_all");
@@ -288,12 +292,12 @@ final class BackportProcessNetworkHooks {
     }
   }
 
-  /** Whether the request this thread serves has a body, recorded or parsed by the container. */
+  /** Whether the request this thread serves has a body: recorded, parsed by the container, or a form not asked for. */
   static boolean requestHasBody() {
     RequestBody body = RequestBodyCapture.current();
     if (body != null && body.version() > 0) return true;
     RequestSnapshot request = CURRENT_REQUEST.get();
-    return request != null && request.formBody;
+    return request != null && (request.formBody || request.parameterSource != null);
   }
 
   static void beforeUrlConnectionFactory(URL url) {
@@ -553,12 +557,13 @@ final class BackportProcessNetworkHooks {
           joined, "configured_listener");
     } else if (isGroovyScriptStack(stack)) {
       // A general-purpose script engine starts processes on purpose too: script_evaluation follows outside_request.
+      // A server that runs its clients' scripts is the attack surface itself, so those keep the context class.
       held = new Finding(
           rule("command_execution_exploit_primitive"),
           93,
           "Script evaluation reached a " + line().displayName + " process sink",
           "command",
-          joined, "script_evaluation");
+          joined, ScriptService.onStack(stack) ? "script_service" : "script_evaluation");
     } else if (isDatabaseJavaRoutineCommandStack(stack)) {
       held = new Finding(
           rule("command_execution_exploit_primitive"),
@@ -586,6 +591,11 @@ final class BackportProcessNetworkHooks {
           joined, "command_arguments");
     }
     if (held != null) {
+      if ("script_evaluation".equals(held.decisionBasis) && defaultBackground()) {
+        List<String> frames = new ArrayList<String>(stack.length);
+        for (StackTraceElement frame : stack) frames.add(frame.getClassName());
+        if (BuildActivity.gitMetadata(argv, frames)) return null;
+      }
       return held;
     }
     if (posix != null) {
@@ -726,12 +736,17 @@ final class BackportProcessNetworkHooks {
       return new Finding(rule("jaas_jndi_remote_provider"), confidence,
           "JDK login module lookup selected a listed naming scheme", "lookup", lookup, LookupRoute.basis(operation));
     }
+    String basis = LookupRoute.basis(operation);
+    if ("rmi".equals(scheme) && io.ohmyrasp.agent.naming.JmxConnectorLookup.onStack()) {
+      if (LookupRoute.isLocalJmxRegistry(lookup) && defaultBackground()) return null;
+      basis = "jmx_connector_lookup";
+    }
     return new Finding(
         rule("jndi_remote_lookup"),
         confidence,
         "Remote JNDI lookup reached a " + line().displayName + " naming sink",
         "lookup",
-        lookup, LookupRoute.basis(operation));
+        lookup, basis);
   }
 
   static Finding classifyUrlOpen(Object url) {

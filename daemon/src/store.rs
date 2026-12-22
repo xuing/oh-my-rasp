@@ -86,6 +86,7 @@ struct Inner {
     events: VecDeque<AgentEvent>,
     total: u64,
     detections: u64,
+    observations: u64,
     blocks: u64,
     telemetry: u64,
     by_hook: HashMap<String, u64>,
@@ -169,6 +170,8 @@ pub struct RuleTimingStat {
 pub struct StatsSnapshot {
     pub total: u64,
     pub detections: u64,
+    /// Audit observations forwarded as hook events, outside the local attack log.
+    pub observations: u64,
     pub blocks: u64,
     pub telemetry: u64,
     pub retained: usize,
@@ -226,6 +229,7 @@ impl EventStore {
                 events: VecDeque::new(),
                 total: 0,
                 detections: 0,
+                observations: 0,
                 blocks: 0,
                 telemetry: 0,
                 by_hook: HashMap::new(),
@@ -276,6 +280,11 @@ impl EventStore {
         while inner.events.len() > capacity {
             inner.events.pop_front();
         }
+    }
+
+    pub fn record_observation(&self) {
+        let mut inner = self.inner.lock().expect("store mutex");
+        inner.observations = inner.observations.saturating_add(1);
     }
 
     /// Record a telemetry-only latency sample: it feeds the business-latency
@@ -524,6 +533,7 @@ impl EventStore {
         StatsSnapshot {
             total: inner.total,
             detections: inner.detections,
+            observations: inner.observations,
             blocks: inner.blocks,
             telemetry: inner.telemetry,
             retained: inner.events.len(),

@@ -36,6 +36,14 @@ public abstract class ScopedMethodAdvice extends AdviceAdapter {
   /** Cleanup runs even when none of the original method locals are live. */
   protected abstract void exitDispatch();
 
+  /**
+   * Cleanup on the exceptional path. Defaults to the normal-path emission; override when the exceptional
+   * exit differs (no result value is live there).
+   */
+  protected void exitDispatchExceptionally() {
+    exitDispatch();
+  }
+
   /** Pushes the token the entry left, in {@link #exitDispatch} of a scope that has one. */
   protected final void loadToken() {
     if (token < 0) throw new IllegalStateException("this scope has no token");
@@ -77,7 +85,7 @@ public abstract class ScopedMethodAdvice extends AdviceAdapter {
     mv.visitFrame(Opcodes.F_NEW, locals.length, locals, 1, new Object[] {"java/lang/Throwable"});
     int failure = newLocal(Type.getType(Throwable.class));
     storeLocal(failure);
-    exitDispatch();
+    exitDispatchExceptionally();
     loadLocal(failure);
     mv.visitInsn(ATHROW);
     super.visitMaxs(maxStack, maxLocals);

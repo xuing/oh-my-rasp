@@ -43,7 +43,7 @@ final class HookMissReportTest {
   static final String RECORDED = "prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;";
   static final String CHANGED = "prepare(Ljava/sql/Connection;Ljava/time/Duration;)Ljava/sql/Statement;";
   static final String TABLE = "# test table\nSqlHookModule " + HANDLER + " report " + RECORDED + "\n";
-  static final ClassLoader APPLICATION = new ClassLoader(null) {};
+  static final ClassLoader APPLICATION = new ClassLoader(HookMissReportTest.class.getClassLoader()) {};
 
   final List<String[]> lines = Collections.synchronizedList(new ArrayList<>());
 

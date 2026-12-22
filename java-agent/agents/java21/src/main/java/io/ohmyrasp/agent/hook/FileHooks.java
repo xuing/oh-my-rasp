@@ -8,6 +8,8 @@ import io.ohmyrasp.agent.file.HostDelete;
 import io.ohmyrasp.agent.file.HostDirectory;
 import io.ohmyrasp.agent.file.HostFileSystem;
 import io.ohmyrasp.agent.file.HostReadPath;
+import io.ohmyrasp.agent.file.JavacClassOutput;
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.file.UnixDeleteVisitor;
 import io.ohmyrasp.agent.file.WindowsDataStream;
 import io.ohmyrasp.agent.http.ArchiveUploadPolicy;
@@ -18,6 +20,7 @@ import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.xml.AttachmentFileRead;
 import io.ohmyrasp.agent.xml.XmlCatalogResolution;
 import java.io.File;
@@ -200,6 +203,26 @@ final class FileHooks {
   }
 
   static void beforeFileWrite(String path, List<String> stackClassNames) {
+    beforeFileWrite(path, stackClassNames, null);
+  }
+
+  private static void beforeFileWrite(String path, List<String> stackClassNames, Object operand) {
+    beforeFileWrite(path, stackClassNames, operand, false);
+  }
+
+  static Detection moduleWrite(Detection event, String path, String member, boolean readOnlyStartup) {
+    // The detector normalizes paths for matching. The receiver verifies the exact, case-sensitive JAR entry.
+    if (!path.endsWith("/" + member)) return event;
+    var details = new LinkedHashMap<>(event.details());
+    details.put("path", path);
+    details.put("member", member);
+    if (!readOnlyStartup) details.put("file_operation", ModuleCache.LOCAL_OPERATION);
+    return new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
+        readOnlyStartup ? ModuleCache.MESSAGE : ModuleCache.LOCAL_MESSAGE, event.request(), Map.copyOf(details));
+  }
+
+  private static void beforeFileWrite(String path, List<String> stackClassNames, Object operand, boolean pathCopy) {
+    ModuleCache cache = ModuleCache.take();
     if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
     if (HookEmission.detectionDisabled()) {
       return;
@@ -213,8 +236,28 @@ final class FileHooks {
       }
       if (File.separatorChar != '\\' || WindowsDataStream.parse(path) == null) {
         long started = System.nanoTime();
-        var writeFinding = HostFileMutationDetector.detectFileWrite(
-            path, OhMyRaspHooks.currentRequest(), stackClassNames);
+        var request = OhMyRaspHooks.currentRequest();
+        var writeFinding = HostFileMutationDetector.detectFileWrite(path, request, stackClassNames);
+        if (archiveEntry == null && writeFinding.isPresent()
+            && "writeFile_script".equals(writeFinding.get().algorithm())
+            && "deployment_artifact".equals(writeFinding.get().details().get("decision_basis"))
+            && HookEmission.defaultBackground(request)) {
+          if (JavacClassOutput.matches(operand)) {
+            writeFinding = Optional.empty();
+          } else if (cache != null) {
+            var origin = cache.origin(path);
+            if (origin != null) {
+              writeFinding = Optional.of(moduleWrite(writeFinding.get(), path, origin.member, origin.readOnlyStartup));
+            }
+          }
+        }
+        if (pathCopy && writeFinding.isPresent()) {
+          var event = writeFinding.get();
+          var details = new LinkedHashMap<>(event.details());
+          details.put("file_operation", "Files.copy");
+          writeFinding = Optional.of(new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(),
+              event.confidence(), event.message(), event.request(), details));
+        }
         HookEmission.emitTimed(writeFinding, ORD_WRITEFILE_SCRIPT, started);
         if (writeFinding.isEmpty() && SemanticHooks.isActive()) {
           SemanticHooks.probeWriteFile("File.write", path, OhMyRaspHooks.currentRequest());
@@ -456,6 +499,9 @@ final class FileHooks {
 
   static void afterMultipartLookup(Object result, Object request, int kind, boolean bulk) {
     RequestHooks.dispatch().multipartResult(request, result, kind, bulk);
+    if (kind == MultipartFilename.SERVLET_REQUEST) {
+      RequestHooks.adoptAfterMultipartLookup(request);
+    }
   }
 
   static void inspectMultipartFilename(String filename, boolean archiveOnly) {
@@ -465,6 +511,7 @@ final class FileHooks {
   }
 
   static void beforeFileUpload(String filename) {
+    if (filename == null) return;
     inspectFileUpload(filename, false);
   }
 
@@ -484,6 +531,21 @@ final class FileHooks {
               filename, OhMyRaspHooks.currentRequest(), decision, HookEmission.policy().loaded());
       if (finding.isPresent()) {
         Detection event = finding.get();
+        if ("fileUpload_path_traversal".equals(event.algorithm())) {
+          var state = AgentRuntime.get().state();
+          String leaf = MultipartFilename.projectedLeaf(filename, state.snapshot(), state.policy().loaded());
+          if (leaf != null && FileUploadDetector.detectFileUpload(leaf, event.request()).isEmpty()) {
+            MultipartFilename.deferProjection(filename);
+            HookEmission.recordRuleTiming(fallbackOrdinal, false, started);
+            return;
+          }
+        }
+        if ("fileUpload_multipart_html".equals(event.algorithm()) && MultipartFilename.plainHtmlName(filename)) {
+          var details = new LinkedHashMap<>(event.details());
+          details.put("decision_basis", MultipartFilename.HTML_NAME);
+          event = new Detection(event.timestamp(), event.hook(), event.algorithm(), event.action(), event.confidence(),
+              event.message(), event.request(), details);
+        }
         String basis = event.details().getOrDefault("decision_basis", "");
         if (evaluation.policyDigest != null && "fileUpload_java_archive".equals(event.algorithm())
             && basis.equals(decision.denialBasis())) {
@@ -619,12 +681,25 @@ final class FileHooks {
     }
   }
 
+  static void beforePathCopy(Object from, Object to) {
+    if (AgentOwnIo.active() || HookEmission.detectionDisabled()) return;
+    if (from == null || to == null || HostFileSystem.selfCopy(from, to)) {
+      HookSupport.ARCHIVE_ENTRY.remove();
+      return;
+    }
+    if (HookSupport.ARCHIVE_ENTRY.hostDestination(to)) {
+      beforeFileWrite(HookSupport.pathFrom(to), HookSupport.stackTraceClassNames(), to, true);
+    }
+  }
+
   static void beforePathWrite(Object path) {
     if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
     if (HookEmission.detectionDisabled()) {
       return;
     }
-    if (HookSupport.ARCHIVE_ENTRY.hostDestination(path)) beforeFileWrite(HookSupport.pathFrom(path));
+    if (HookSupport.ARCHIVE_ENTRY.hostDestination(path)) {
+      beforeFileWrite(HookSupport.pathFrom(path), HookSupport.stackTraceClassNames(), path);
+    }
   }
 
   static void beforePathWrite(Object path, List<String> stackClassNames) {
@@ -633,7 +708,7 @@ final class FileHooks {
       return;
     }
     if (HookSupport.ARCHIVE_ENTRY.hostDestination(path)) {
-      beforeFileWrite(HookSupport.pathFrom(path), stackClassNames);
+      beforeFileWrite(HookSupport.pathFrom(path), stackClassNames, path);
     }
   }
 
@@ -814,7 +889,10 @@ final class FileHooks {
     }
     long started = System.nanoTime();
     try {
-      if (!XmlCatalogResolution.consumesPackagedDtd(name, target, parserInput, document, literal)) {
+      var runtime = AgentRuntime.get().state();
+      if (!XmlCatalogResolution.consumesPackagedDtd(name, target, parserInput, document, literal,
+          RequestHooks.dispatch().inRequest() || OhMyRaspHooks.currentRequest().active()
+              || runtime.policy().loaded() ? null : runtime.snapshot())) {
         String systemId = XmlCatalogResolution.transportId(target);
         var xxeFinding = NetworkDestinationDetector.detectXxeEntity(
             name, systemId, OhMyRaspHooks.currentRequest(), true);

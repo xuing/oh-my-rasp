@@ -49,6 +49,8 @@ export function normalizeRule(rule: RuleInput | Rule): RuleInput {
   if (rule.tags?.length) out.tags = [...rule.tags];
   if (rule.when?.length) out.when = rule.when.map(({ field, op, value }) => ({ field, op, value }));
   if (rule.outside_request !== undefined) out.outside_request = rule.outside_request;
+  // The wrapper's URI is what a rule reads when it says nothing.
+  if (rule.uriSource === "container") out.uriSource = rule.uriSource;
   return out;
 }
 
@@ -134,7 +136,20 @@ export const hasChanges = (diff: RuleDiff) => diff.changes.length > 0 || diff.re
 export function changedMembers(from: RuleInput, to: RuleInput): Exclude<keyof RuleInput, "id">[] {
   return ruleMembers.filter((member) => JSON.stringify(from[member]) !== JSON.stringify(to[member]));
 }
-const ruleMembers = ["name", "type", "hook", "algorithm", "action", "severity", "expression", "when", "tags", "outside_request", "description"] as const;
+const ruleMembers = [
+  "name",
+  "type",
+  "hook",
+  "algorithm",
+  "action",
+  "severity",
+  "expression",
+  "when",
+  "tags",
+  "outside_request",
+  "uriSource",
+  "description",
+] as const;
 
 /** A server problem pointing into the submitted rules: the rule's index, and the pointer inside that rule ("" for the rule itself). */
 export type RuleProblem = { index: number; pointer: string; problem: FieldError };

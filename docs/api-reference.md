@@ -8,9 +8,17 @@ The OhMyRASP control-plane API (`ohmyrasp-api`, module `github.com/ohmyrasp/cont
 |---|---|---|---|
 | Operator / Console | Bearer session token from `POST /api/v1/auth/login` | `Authorization: Bearer <token>` | All `/api/v1/*` operator routes (RBAC-enforced) |
 | Java Agent / Host Daemon | Application credentials | `X-OhMyRasp-App-ID`, `X-OhMyRasp-App-Secret` | Agent lifecycle, policy pull, event/dependency/baseline ingest |
-| Prometheus Scraper | Optional static bearer token | `Authorization: Bearer <OHMYRASP_METRICS_TOKEN>` | `GET /metrics`. See [scrape access](subsystems/control-plane.md#application-entitlements) |
+| Prometheus Scraper | Optional static bearer token | `Authorization: Bearer <OHMYRASP_METRICS_TOKEN>` | `GET /metrics`. See [scrape access](#application-entitlements) |
 
 Operators have the role `admin`, `security_engineer` or `viewer`. [RBAC and audit boundaries](architecture.md#rbac-and-audit-boundaries) says what each may do.
+
+## Application entitlements
+
+An installation is one tenant: there is no organization in the data model, and "everything" means every application of the installation. Administrators assign application access under **Access → Operators**: a user's `access` is `{"mode": "all"}` or `{"mode": "selected", "application_ids": [...]}`, and `selected` with no ids means no application. Administrators always have `all`. A user update that omits `access` keeps the assignment. A restricted account whose last application is deleted stays restricted.
+
+A user with access to all applications and policy-management permission can manage shared policies. A restricted security engineer can create and manage policies owned by an entitled application. An application-owned policy can roll out only to its owning application or an environment within it. Each operation's scope rule in [operations.go](../api/internal/httpapi/operations.go) enforces this for queries and writes alike.
+
+A configured Prometheus scrape token authorizes a fleet-wide scrape. Without a configured scrape token, creating a restricted operator closes anonymous access to `/metrics`. An operator can then scrape with a session token and receive metrics for their entitled applications. Restricted scrapes bypass the fleet-wide response cache.
 
 ## Rate Limiting and Login Protection
 

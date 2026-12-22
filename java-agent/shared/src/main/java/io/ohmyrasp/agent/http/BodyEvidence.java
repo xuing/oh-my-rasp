@@ -17,7 +17,7 @@ import java.util.Set;
  * <ul>
  * <li>the rule id, category, action and hook as the rule set them, and a fixed message made from the rule id
  *     ({@link #fixedMessage});</li>
- * <li>the detail values of {@link #RULE_CONSTANTS}, which are a rule's own vocabulary;</li>
+ * <li>the detail values of {@link #SHOWN}, which are a rule's own vocabulary and the request's path;</li>
  * <li>for a finding that names the input it decided on (a request rule's {@code parameter}) or whose operand
  *     contains an input value (a sink rule that correlates request input), the name of that one input field cut
  *     to {@link #MAX_NAME_CHARS} characters ({@link #INPUT_FIELD}) and, when an operand contains it, its value cut
@@ -40,10 +40,13 @@ public final class BodyEvidence {
   /** The detail a request rule names the one input it decided on with: a parameter, a header, a member of the body. */
   public static final String PARAMETER = "parameter";
 
-  /** Detail keys whose values are a rule's own constants, never request text: shown as they are. */
-  public static final Set<String> RULE_CONSTANTS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList(
+  /**
+   * Detail keys whose values hold nothing of a body, shown as they are: a rule's own constants, and the paths of the
+   * request a configured rule matched, which an event shows of any request.
+   */
+  public static final Set<String> SHOWN = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList(
       "decision_basis", "policy_basis", "process_operation", "argument_count", "multipart_source",
-      "archive_policy_sha256", "kind")));
+      "archive_policy_sha256", "kind", "uri_source", "container_uri", "request_uri")));
 
   private BodyEvidence() {}
 

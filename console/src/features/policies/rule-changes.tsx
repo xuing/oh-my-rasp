@@ -48,6 +48,7 @@ function describeRuleChange(t: Catalog, from: RuleInput, to: RuleInput): string 
     when: t.policies.conditions,
     tags: t.policies.tags,
     outside_request: t.policies.outsideRequest,
+    uriSource: t.policies.uriSource,
     description: t.policies.descriptionLabel,
   };
   const action = (rule: RuleInput) => t.policies.ruleAction[ruleActions.find((known) => known === rule.action) ?? "log"];

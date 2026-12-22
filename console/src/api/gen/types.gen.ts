@@ -271,6 +271,11 @@ export type PolicyVersion = PolicyVersionSummary & {
 
 export type RuleType = 'builtin' | 'declarative';
 
+/**
+ * Which servlet URI the rule reads: the one the application sees (wrapper, also when absent), or the one the server dispatched (container). Agents read the rule as it is written here, so the member keeps their spelling. No agent confirms yet that it supports container, so a version with such a rule can be saved and tested, and assigning it is refused.
+ */
+export type RuleUriSource = 'wrapper' | 'container';
+
 export type RulePredicate = {
     field: string;
     op: string;
@@ -280,6 +285,7 @@ export type RulePredicate = {
 export type Rule = {
     type?: RuleType;
     outside_request?: boolean;
+    uriSource?: RuleUriSource;
     when?: Array<RulePredicate>;
     id: string;
     name: string;
@@ -305,6 +311,7 @@ export type RuleListInput = {
 export type RuleInput = {
     type?: RuleType;
     outside_request?: boolean;
+    uriSource?: RuleUriSource;
     when?: Array<RulePredicate>;
     id?: string;
     name: string;
@@ -343,6 +350,10 @@ export type RuleTestResult = {
     algorithm: string;
     confidence: number;
     /**
+     * Why the event cannot tell whether the rule matches: the URI the rule reads was not recorded. Absent when the event decides it, also when it lacks that URI and fails another check.
+     */
+    unobserved?: string;
+    /**
      * Everything the rule asks of the event, in order: its hook, its algorithm, each condition of its expression, each condition of `when`. The rule matches when every check does. What the rule leaves open has no check.
      */
     checks: Array<RuleCheck>;
@@ -362,6 +373,10 @@ export type RuleCheck = {
      */
     actual?: string;
     matched: boolean;
+    /**
+     * Why the event cannot answer the check. `matched` is then false.
+     */
+    unobserved?: string;
 };
 
 export type SecurityEvent = {
@@ -1487,6 +1502,9 @@ export type PolicyRestore = {
 
 export type DefaultRulesAction = 'block' | 'log';
 
+/**
+ * attack: a detection. hook: something the application did by itself that an agent noted and judged no attack, such as a class loader filling its cache; it counts in no attack figure. performance, crash, error: reports about the agent and its host.
+ */
 export type EventType = 'attack' | 'hook' | 'performance' | 'crash' | 'error';
 
 /**

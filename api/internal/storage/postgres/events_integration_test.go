@@ -549,15 +549,15 @@ func TestEventTimeBoundsRoundUpToTheMicrosecond(t *testing.T) {
 	justAfter := at.Add(500) // 12:00:00.123456500
 	for _, tc := range []struct {
 		name     string
-		from, to time.Time
+		from, to *time.Time
 		want     []string
 	}{
-		{"from just after the earlier event", justAfter, time.Time{}, []string{later}},
-		{"to just after the earlier event", time.Time{}, justAfter, []string{earlier}},
-		{"to the later event's microsecond", time.Time{}, at.Add(time.Microsecond), []string{earlier}},
-		{"from on a microsecond", at.Add(time.Microsecond), time.Time{}, []string{later}},
-		{"to just after the later event", time.Time{}, at.Add(time.Microsecond + 1), []string{earlier, later}},
-		{"the same instant written in another zone", at.In(time.FixedZone("JST", 9*3600)).Add(500), time.Time{}, []string{later}},
+		{"from just after the earlier event", &justAfter, nil, []string{later}},
+		{"to just after the earlier event", nil, &justAfter, []string{earlier}},
+		{"to the later event's microsecond", nil, new(at.Add(time.Microsecond)), []string{earlier}},
+		{"from on a microsecond", new(at.Add(time.Microsecond)), nil, []string{later}},
+		{"to just after the later event", nil, new(at.Add(time.Microsecond + 1)), []string{earlier, later}},
+		{"the same instant written in another zone", new(at.In(time.FixedZone("JST", 9*3600)).Add(500)), nil, []string{later}},
 	} {
 		from, err := control.EventBoundOf(tc.from, "/from", false)
 		if err != nil {

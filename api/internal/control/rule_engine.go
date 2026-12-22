@@ -107,6 +107,15 @@ func ValidateRule(rule Rule, at string) []FieldError {
 	if rule.Severity != "" && !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, rule.Severity) {
 		add("severity", FieldInvalid, "must be critical, high, medium, low or info")
 	}
+	switch rule.URISource {
+	case "", "wrapper":
+	case uriSourceContainer:
+		if rule.Type == "builtin" {
+			add("uriSource", FieldNotAllowed, "is for declarative rules")
+		}
+	default:
+		add("uriSource", FieldInvalid, "must be wrapper or container")
+	}
 	for j, tag := range rule.Tags {
 		if strings.TrimSpace(tag) == "" {
 			add(fmt.Sprintf("tags/%d", j), FieldRequired, "is empty")
@@ -126,6 +135,9 @@ func ValidateRule(rule Rule, at string) []FieldError {
 	}
 	return problems
 }
+
+// uriSourceContainer has a rule read the URI the servlet container dispatched.
+const uriSourceContainer = "container"
 
 // contradiction is why the rule could never match: a condition that excludes
 // the hook or the algorithm the rule itself names. It is empty when none does.
@@ -226,7 +238,8 @@ func MintRuleIDs(policyID string, normalized []Rule) []Rule {
 
 // TestRule asks the rule of the event and reports every check, those after a
 // failed one included. An event that does not say its hook or algorithm is
-// taken to be of the rule's.
+// taken to be of the rule's. When only the lack of the URI the rule reads
+// keeps it from matching, the result says so instead of claiming a mismatch.
 func TestRule(rule Rule, event SecurityEvent) RuleTestResult {
 	result := RuleTestResult{Action: rule.Action, Algorithm: rule.Algorithm, Checks: []RuleCheck{}}
 	conditions, err := declarative.CompileRule(rule.Expression, rule.Type, rule.Action, rule.Algorithm, rule.When)
@@ -243,7 +256,17 @@ func TestRule(rule Rule, event SecurityEvent) RuleTestResult {
 		check("algorithm", rule.Algorithm, event.Algorithm, event.Algorithm == "" || algorithmsEqual(rule.Algorithm, event.Algorithm))
 	}
 	for _, condition := range conditions {
-		check(condition.Member, conditionText(condition), conditionActual(condition, event), conditionMatches(condition, event))
+		seen, unobserved := event, ""
+		seen.Attributes, seen.Message, unobserved = declarative.RequestEvidence(rule.URISource, rule.Hook, condition.Field, event.Attributes, event.Message)
+		if unobserved != "" {
+			result.Checks = append(result.Checks, RuleCheck{Path: "/" + condition.Member, Expected: conditionText(condition), Unobserved: unobserved})
+			result.Unobserved = unobserved
+			continue
+		}
+		check(condition.Member, conditionText(condition), conditionActual(condition, seen), conditionMatches(condition, seen))
+	}
+	if slices.ContainsFunc(result.Checks, func(c RuleCheck) bool { return !c.Matched && c.Unobserved == "" }) {
+		result.Unobserved = ""
 	}
 	result.Matched = !slices.ContainsFunc(result.Checks, func(c RuleCheck) bool { return !c.Matched })
 	result.Confidence = ruleMatchConfidence(rule, conditions, event, result.Matched)

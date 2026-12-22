@@ -54,7 +54,7 @@ hooks="$ROOT/shared/src/main/java/io/ohmyrasp/agent/backport"
 # decisions call for every write and the primary for the writes made outside an HTTP request.
 script_write="$ROOT/shared/src/main/java/io/ohmyrasp/agent/file/ScriptFileWrite.java"
 require_symbol "$script_write" "isMavenRepositoryArtifactWrite"
-require_symbol "$hooks" "ScriptFileWrite.protectedWrite"
+require_symbol "$hooks" "ScriptFileWrite.protectedWriteBasis"
 # Symbol 2: Nacos internal maintenance-path carve-out.
 require_symbol "$hooks" "isBenignInternalServicePath"
 # Symbol 3: Liferay portal internal-include carve-out (+ its companion helper).
@@ -74,7 +74,7 @@ require_symbol "$hooks" "isKnownLiferayInternalIncludePath"
 #                 carve-out checked above.
 # ---------------------------------------------------------------------------
 primary_detectors="$ROOT/agents/java21/src/main/java/io/ohmyrasp/agent/detect"
-require_symbol "$primary_detectors" "ScriptFileWrite.protectedWrite"
+require_symbol "$primary_detectors" "ScriptFileWrite.protectedWriteBasis"
 require_symbol "$primary_detectors" "isBenignInternalServicePath"
 require_symbol "$primary_detectors" "isKnownLiferayPortalInclude"
 require_symbol "$primary_detectors" "isKnownLiferayInternalIncludePath"

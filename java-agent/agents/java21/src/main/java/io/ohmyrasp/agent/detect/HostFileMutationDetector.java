@@ -101,8 +101,12 @@ public final class HostFileMutationDetector {
                   "path", normalized,
                   "persistence", abbreviate(configPersistence.orElseThrow()))));
     }
-    // Outside a request every line decides with the script-write rule of the backports.
-    if (request.active() ? SCRIPT_FILE.matcher(normalized).matches() : ScriptFileWrite.protectedWrite(path)) {
+    // Use the same deployment-artifact destinations as the backports in both contexts.
+    // Keep the primary request script rule independent, including its original evidence shape.
+    boolean active = request.active();
+    String protectedBasis = !active || ScriptFileWrite.isDeploymentArtifactExtension(normalized)
+        ? ScriptFileWrite.protectedWriteBasis(path) : null;
+    if (protectedBasis != null || (active && SCRIPT_FILE.matcher(normalized).matches())) {
       return Optional.of(
           Detection.log(
               "writeFile",
@@ -110,7 +114,9 @@ public final class HostFileMutationDetector {
               90,
               "Server-side script file write detected",
               request,
-              Map.of("path", normalized)));
+              protectedBasis == null
+                  ? Map.of("path", normalized)
+                  : Map.of("path", normalized, "decision_basis", protectedBasis)));
     }
     return Optional.empty();
   }

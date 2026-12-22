@@ -44,7 +44,8 @@ final class FileHookModule implements HookModule {
       return StreamReadVisitor.outputOpen(methodVisitor, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks");
     }
     if (className.equals("java/io/FileOutputStream") && methodName.equals("<init>")) {
-      return new FileConstructorAdvice(methodVisitor, access, methodName, descriptor);
+      return StreamReadVisitor.outputConstructor(methodVisitor, access, descriptor,
+          "io/ohmyrasp/agent/hook/OhMyRaspHooks", false);
     }
     if (className.equals("java/io/File")) {
       return fileMethod(methodVisitor, access, methodName, descriptor);
@@ -93,13 +94,17 @@ final class FileHookModule implements HookModule {
 
   private MethodVisitor nioFilesMethod(
       MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
+    boolean pathCopy = descriptor.equals(
+        "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;");
     if (methodName.equals("copy")
-        && descriptor.startsWith("(Ljava/io/InputStream;Ljava/nio/file/Path;")) {
+        && (pathCopy || descriptor.startsWith("(Ljava/io/InputStream;Ljava/nio/file/Path;"))) {
       return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
         @Override
         protected void onMethodEnter() {
+          if (pathCopy) loadArg(0);
           loadArg(1);
-          invokeHook("beforePathWrite", "(Ljava/lang/Object;)V");
+          if (pathCopy) invokeHook("beforePathCopy", "(Ljava/lang/Object;Ljava/lang/Object;)V");
+          else invokeHook("beforePathWrite", "(Ljava/lang/Object;)V");
         }
       };
     }
@@ -193,25 +198,4 @@ final class FileHookModule implements HookModule {
     return methodVisitor;
   }
 
-  private static final class FileConstructorAdvice extends EntryAdvice {
-    private final String descriptor;
-
-    FileConstructorAdvice(
-        MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
-      super(methodVisitor, access, methodName, descriptor);
-      this.descriptor = descriptor;
-    }
-
-    @Override
-    protected void onMethodEnter() {
-      if (descriptor.startsWith("(Ljava/lang/String;")) {
-        loadArg(0);
-        invokeHook("beforeFileWrite", "(Ljava/lang/String;)V");
-      } else if (descriptor.startsWith("(Ljava/io/File;")) {
-        loadArg(0);
-        invokeHook(
-            "beforeFileWriteObject", "(Ljava/lang/Object;)V");
-      }
-    }
-  }
 }

@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.xml;
 
+import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.hook.HookActivation;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
@@ -12,6 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Parser-observed origins for packaged and local catalog DTDs; no XML content is retained. */
 public final class XmlCatalogResolution {
   private static final ThreadLocal<Remap> REMAPPED = new ThreadLocal<Remap>();
+  // Confirm the same URL and activation period after openConnection returns.
+  private static final ThreadLocal<PendingCatalog> PENDING_CATALOG = new ThreadLocal<PendingCatalog>();
   private static final ReferenceQueue<Object> COLLECTED = new ReferenceQueue<Object>();
   private static final ConcurrentHashMap<ManagerKey, DocumentOrigin> DOCUMENTS =
       new ConcurrentHashMap<ManagerKey, DocumentOrigin>();
@@ -22,14 +25,32 @@ public final class XmlCatalogResolution {
 
   private interface DocumentOrigin {}
 
+  static final class PendingCatalog extends WeakReference<URL> {
+    final Object lifetime;
+
+    PendingCatalog(URL target, Object lifetime) {
+      super(target);
+      this.lifetime = lifetime;
+    }
+
+    boolean matches(URL target) {
+      return target != null && get() == target && lifetime == HookActivation.lifetime();
+    }
+  }
+
   private static final class Remap {
     final WeakReference<Object> input;
+    final Object lifetime = HookActivation.lifetime();
     final boolean remote;
     final String requestedId;
-    Remap(Object input, boolean remote, String requestedId) {
+    final String schemaBase;
+    Remap(Object input, boolean remote, String requestedId, String baseId) {
       this.input = new WeakReference<Object>(input);
       this.remote = remote;
       this.requestedId = requestedId;
+      this.schemaBase = !remote && baseId != null && baseId.startsWith("file:/")
+          && !baseId.startsWith("file://") && baseId.endsWith(".xsd")
+          && baseId.indexOf('?') < 0 && baseId.indexOf('#') < 0 ? baseId : null;
     }
   }
 
@@ -51,6 +72,9 @@ public final class XmlCatalogResolution {
   // can use a parser-observed origin. A new document, reset, or collection invalidates it.
   public static Object enter(Object manager, String name) {
     if (HookActivation.inactive()) return null;
+    PENDING_CATALOG.remove();
+    // A resolver can supply a stream, or parsing can fail before the URL hook is reached.
+    if (name == null || "[xml]".equals(name)) REMAPPED.remove();
     if (DOCUMENTS.isEmpty() && ACTIVE_CATALOG_DTDS.isEmpty()) return null;
     ManagerKey key;
     while ((key = (ManagerKey) COLLECTED.poll()) != null) {
@@ -69,7 +93,11 @@ public final class XmlCatalogResolution {
       }
       return null;
     }
-    if ("[dtd]".equals(name)) return root;
+    if ("[dtd]".equals(name)) {
+      // Invalidate the previous subset even when this one never opens a URL.
+      ACTIVE_CATALOG_DTDS.remove(lookup);
+      return root;
+    }
     if (name.startsWith("%")) {
       return ACTIVE_CATALOG_DTDS.get(lookup);
     }
@@ -81,6 +109,11 @@ public final class XmlCatalogResolution {
     if ("[xml]".equals(name)) {
       DocumentOrigin root = origin(target);
       if (root != null && parserCaller("setupCurrentEntity")) {
+        if (root instanceof LocalFileEntry && ((LocalFileEntry) root).path.endsWith(".xsd")) {
+          LocalFileEntry schema = (LocalFileEntry) root;
+          schema.lifetime = HookActivation.lifetime();
+          schema.parserThread = new WeakReference<Thread>(Thread.currentThread());
+        }
         DOCUMENTS.put(new ManagerKey(manager, COLLECTED), root);
       }
       return;
@@ -89,8 +122,14 @@ public final class XmlCatalogResolution {
     // W3C XMLSchema.dtd) may expand internal parameter entities before loading sibling
     // parameter-entity .dtd modules (e.g. datatypes.dtd) inside the exact same archive/dir.
     if ("[dtd]".equals(name)) {
+      PendingCatalog accepted = PENDING_CATALOG.get();
+      PENDING_CATALOG.remove();
       Entry dtd = entry(target);
       if (dtd != null && dtd.isDtd() && archiveOnClasspath(dtd) && parserCaller("setupCurrentEntity")) {
+        if (accepted != null && accepted.matches(target)) {
+          dtd.catalogLifetime = accepted.lifetime;
+          dtd.catalogThread = new WeakReference<Thread>(Thread.currentThread());
+        }
         ACTIVE_CATALOG_DTDS.put(new ManagerKey(manager, COLLECTED), dtd);
         return;
       }
@@ -106,7 +145,7 @@ public final class XmlCatalogResolution {
     if (parserInput != null && parserCaller("resolveEntity")) {
       boolean remote = remoteIdentifier(requestedId, baseId);
       if (remote || relativeOrPackagedIdentifier(requestedId, baseId)) {
-        REMAPPED.set(new Remap(parserInput, remote, requestedId));
+        REMAPPED.set(new Remap(parserInput, remote, requestedId, baseId));
         return;
       }
     }
@@ -152,16 +191,31 @@ public final class XmlCatalogResolution {
   }
 
   public static boolean consumesPackagedDtd(String name, URL target, Object input, Object root, String literal) {
+    return consumesPackagedDtd(name, target, input, root, literal, null);
+  }
+
+  /** Callers pass null during requests or explicit policy evaluation. */
+  public static boolean consumesPackagedDtd(String name, URL target, Object input, Object root, String literal,
+      ControlSnapshot control) {
     Remap selected = REMAPPED.get();
-    boolean hasRemap = selected != null && input != null && selected.input.get() == input;
-    if (hasRemap) REMAPPED.remove();
+    REMAPPED.remove();
+    boolean hasRemap = selected != null && input != null && selected.input.get() == input
+        && selected.lifetime == HookActivation.lifetime();
     boolean remappedRemote = hasRemap && selected.remote;
     boolean nestedParamEntity = name != null && name.startsWith("%");
     if (!"[dtd]".equals(name) && !nestedParamEntity) return false;
 
     Entry dest = entry(target);
     if (dest != null) {
-      if (!dest.isDtd()) return false;
+      if (!dest.isDtd()) {
+        if (!nestedParamEntity || !hasRemap || !(root instanceof Entry) || !defaultCatalogPolicy(control)) {
+          return false;
+        }
+        Entry parent = (Entry) root;
+        return parent.catalogLifetime == HookActivation.lifetime() && parent.catalogThread != null
+            && parent.catalogThread.get() == Thread.currentThread()
+            && matchesModule(parent, target, literal, selected.requestedId, selected.remote);
+      }
       if (nestedParamEntity) {
         if (!(root instanceof Entry) || !((Entry) root).isDtd()) return false;
         Entry parent = (Entry) root;
@@ -176,7 +230,14 @@ public final class XmlCatalogResolution {
             || (hasRemap && (parent.containsReference(selected.requestedId, dest) || parent.sameDirectory(dest)));
         if (!matches) return false;
       }
-      return archiveOnClasspath(dest);
+      boolean packaged = archiveOnClasspath(dest);
+      if (packaged && remappedRemote
+          && defaultCatalogPolicy(control) && dest.nested == null && dest.archive.getPath().endsWith(".jar")
+          && transportId(target).equals(literal) && sameResourceName(selected.requestedId, dest)
+          && systemArchive(dest.archive)) {
+        PENDING_CATALOG.set(new PendingCatalog(target, selected.lifetime));
+      }
+      return packaged;
     }
 
     LocalFileEntry localDest = localFile(target);
@@ -196,7 +257,57 @@ public final class XmlCatalogResolution {
       }
       return localFileOnClasspath(localDest.path);
     }
-    return root instanceof LocalFileEntry && ((LocalFileEntry) root).containsReference(literal, localDest);
+    if (root == null && !hasRemap && defaultCatalogPolicy(control)) {
+      return ProjectDtd.matches(literal, localDest.uri, input);
+    }
+    if (!(root instanceof LocalFileEntry)) return false;
+    LocalFileEntry parent = (LocalFileEntry) root;
+    if (parent.containsReference(literal, localDest)) return true;
+    // A public-ID resolver can turn a schema's sibling reference into an absolute file URL.
+    // Require the parser's own document origin, the resolver base and the actual transport to agree.
+    if (!hasRemap || selected.schemaBase == null || !defaultCatalogPolicy(control)
+        || parent.lifetime != selected.lifetime || parent.parserThread == null
+        || parent.parserThread.get() != Thread.currentThread()
+        || !parent.sameSchemaReference(selected.schemaBase, selected.requestedId, literal, localDest)) return false;
+    try {
+      return SystemArchiveOrigins.containsDirectoryPrefix(ClassLoader.getSystemClassLoader(), parent.path);
+    } catch (SecurityException unavailable) {
+      return false;
+    }
+  }
+
+  static boolean defaultCatalogPolicy(ControlSnapshot control) {
+    return control != null && control.usesDefaultRules();
+  }
+
+  private static boolean systemArchive(URI archive) {
+    try {
+      return SystemArchiveOrigins.contains(ClassLoader.getSystemClassLoader(), archive);
+    } catch (SecurityException unavailable) {
+      return false;
+    }
+  }
+
+  private static boolean sameResourceName(String requestedId, Entry dest) {
+    String path = dest.path.getPath();
+    int slash = path.lastIndexOf('/');
+    return slash >= 0 && requestedId != null && requestedId.indexOf('?') < 0 && requestedId.indexOf('#') < 0
+        && requestedId.endsWith(path.substring(slash));
+  }
+
+  // A catalog's parameter-entity modules are data belonging to the application JAR. A suffix alone
+  // does not identify them. Never resolve another URL, read the resource, or trust an unpacked directory.
+  static boolean matchesModule(Object root, URL target, String literal, String requestedId, boolean remote) {
+    if (!(root instanceof Entry)) return false;
+    Entry parent = (Entry) root;
+    Entry dest = entry(target);
+    if (dest == null || !parent.isDtd() || parent.nested != null || !parent.sameDirectory(dest)
+        || !parent.path.getRawPath().equals(parent.path.getPath()) || parent.path.getPath().indexOf('/') < 0
+        || !dest.path.getRawPath().equals(dest.path.getPath())) return false;
+    String path = dest.path.getPath();
+    if (!path.endsWith(".mod") && !path.endsWith(".ent")) return false;
+    String id = transportId(target);
+    return id.equals(literal) && (remote ? sameResourceName(requestedId, dest) : id.equals(requestedId));
   }
 
   private static boolean archiveOnClasspath(Entry dest) {
@@ -437,6 +548,8 @@ public final class XmlCatalogResolution {
     final URI archive;
     final URI nested;
     final URI path;
+    Object catalogLifetime;
+    WeakReference<Thread> catalogThread;
     Entry(URI archive, URI nested, URI path) {
       this.archive = archive;
       this.nested = nested;
@@ -472,6 +585,8 @@ public final class XmlCatalogResolution {
     final URI uri;
     final String path;
     final String parentDir;
+    private Object lifetime;
+    private WeakReference<Thread> parserThread;
     LocalFileEntry(URI uri, String path, String parentDir) {
       this.uri = uri;
       this.path = path;
@@ -480,6 +595,12 @@ public final class XmlCatalogResolution {
     boolean isUnderDir(String dir) {
       return dir != null && dir.length() > 1 && dir.endsWith("/")
           && path.startsWith(dir) && path.length() > dir.length();
+    }
+    boolean sameSchemaReference(String base, String requested, String literal, LocalFileEntry dest) {
+      return path.endsWith(".xsd") && dest.path.endsWith(".dtd") && parentDir.equals(dest.parentDir)
+          && uri.toString().equals(base) && dest.uri.toString().equals(literal)
+          && path.equals(uri.getRawPath()) && dest.path.equals(dest.uri.getRawPath())
+          && dest.path.substring(parentDir.length()).equals(requested) && containsReference(requested, dest);
     }
     boolean containsReference(String literal, LocalFileEntry dest) {
       if (literal == null || !dest.isUnderDir(parentDir)) return false;

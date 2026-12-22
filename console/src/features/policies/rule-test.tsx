@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CircleCheck, CircleX, FlaskConical } from "lucide-react";
+import { CircleCheck, CircleHelp, CircleX, FlaskConical } from "lucide-react";
 import { useState } from "react";
 import { errorMessage } from "@/api/errors";
 import { listEventsOptions, testPolicyRuleMutation } from "@/api/gen/@tanstack/react-query.gen";
@@ -143,7 +143,9 @@ export function RuleTest({ rule }: { rule: RuleInput }) {
         <div aria-live="polite" className="flex flex-wrap items-center gap-2 text-sm">
           {fresh && test.isSuccess ? (
             <>
-              <Badge tone={test.data.matched ? "accent" : "neutral"}>{test.data.matched ? t.policies.matched : t.policies.notMatched}</Badge>
+              <Badge tone={test.data.matched ? "accent" : "neutral"}>
+                {test.data.matched ? t.policies.matched : test.data.unobserved ? t.policies.undecided : t.policies.notMatched}
+              </Badge>
               {test.data.matched ? (
                 <>
                   <RuleActionBadge action={test.data.action} />
@@ -182,13 +184,17 @@ function Check({ check }: { check: RuleCheck }) {
     <li className="grid grid-cols-[1rem_6rem_minmax(0,1fr)] items-baseline gap-x-2">
       {check.matched ? (
         <CircleCheck aria-label={t.policies.matched} className="size-4 translate-y-0.5 text-accent-text" />
+      ) : check.unobserved ? (
+        <CircleHelp aria-label={t.policies.undecided} className="size-4 translate-y-0.5 text-fg-muted" />
       ) : (
         <CircleX aria-label={t.policies.notMatched} className="size-4 translate-y-0.5 text-danger-text" />
       )}
       <span className="text-fg-muted">{label}</span>
       <span className="grid min-w-0 gap-0.5">
         <code className="font-mono text-[13px] break-words">{check.expected}</code>
-        {check.matched ? null : check.actual === undefined ? (
+        {check.matched ? null : check.unobserved ? (
+          <span className="text-xs text-fg-muted">{t.policies.uriNotRecorded}</span>
+        ) : check.actual === undefined ? (
           <span className="text-xs text-fg-muted">{t.policies.eventHasNothing}</span>
         ) : (
           <span className="text-xs text-fg-muted">

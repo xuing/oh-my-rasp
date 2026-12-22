@@ -29,4 +29,4 @@ The [nightly quality workflow](../../.github/workflows/quality-nightly.yml) runs
    ```bash
    python3 scripts/bench-agent-startup.py --jar-a /path/to/baseline.jar --jar-b /path/to/candidate.jar --runs 5
    ```
-6. Escalate any recurring defect pattern from [LESSONS.md](../../LESSONS.md) into an automated gate or ratchet test rather than adding prose warnings.
+6. Turn a defect that comes back into an automated gate or ratchet test rather than a warning in prose.

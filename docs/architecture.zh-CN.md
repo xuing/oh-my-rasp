@@ -100,7 +100,7 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
   - `admin`：在 `security_engineer` 基础上增加用户账号（`users:read`、`users:manage`）、审计日志（`audit_logs:read`）、系统设置与数据清理（`system:manage`）权限。禁用用户会撤销其会话。
 - **机器凭据**：
   - Agent 与应用接口要求携带 `X-OhMyRasp-App-ID` 和 `X-OhMyRasp-App-Secret`。
-  - 全集群指标抓取认证与按运维作用域过滤的指标遵循[应用权限契约](subsystems/control-plane.md#application-entitlements)。
+  - 全集群指标抓取认证与按运维作用域过滤的指标遵循[应用权限契约](api-reference.md#application-entitlements)。
 - **审计追踪**：对用户、应用、密钥、环境、Agent、策略、设置、维护清理（需明确确认 `DELETE`）、告警规则以及事件回收站/摄入路径的变更操作都会记录持久化在 PostgreSQL 中的 `RecordAuditLog` 条目。
 
 ## 相关文档

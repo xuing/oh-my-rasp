@@ -37,6 +37,9 @@ def validate(stdout, log, track, mode):
     expected = {"zip-bytes": None, "zip-copy": None, "virtual-member": None, "old-directory": None,
                 "host-bytes": (file_rule, None), "host-replace": (file_rule, None), "host-channel": (archive_rule, "archive_channel_open"),
                 "bound-directory": (archive_rule, "archive_descriptor_open")}
+    expected.update({"plain-copy": None, "self-copy": None, "equal-path-copy": None, "zip-path-copy": None,
+                     "request-copy": (file_rule, "deployment_artifact"),
+                     "background-copy": (file_rule, "deployment_artifact")})
     if track == "main":
         expected.update({"missing-lookup": None, "closed-reader": None, "closed-during-nested-request": None,
                          "resolved-lookup": (archive_rule, "archive_channel_open")})
@@ -54,11 +57,14 @@ def validate(stdout, log, track, mode):
         finding = expected.pop(case)
         events = detections(log[int(start):int(end)])
         total += len(events)
-        if ((denied == "true") != (finding is not None and mode == "block") or
-                bool(events) != bool(finding) or any(e["algorithm"] != finding[0] or e["action"] != action for e in events)):
+        selected = "log" if case == "background-copy" else action
+        if ((denied == "true") != (finding is not None and selected == "block") or
+                bool(events) != bool(finding) or any(e["algorithm"] != finding[0] or e["action"] != selected for e in events)):
             raise SystemExit(f"incorrect {mode} decisions for {case}")
         if finding and finding[1] and (len(events) != 1 or events[0]["details"].get("decision_basis") != finding[1]):
             raise SystemExit(f"incorrect write-open evidence for {case}")
+        if case in ("request-copy", "background-copy") and events[0]["details"].get("file_operation") != "Files.copy":
+            raise SystemExit(f"missing operation for {case}")
     if expected or len(detections(log)) != total:
         raise SystemExit(f"incomplete receipts or detections outside the tested calls in {mode}")
 

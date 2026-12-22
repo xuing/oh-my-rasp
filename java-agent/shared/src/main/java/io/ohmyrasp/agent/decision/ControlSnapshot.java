@@ -158,6 +158,12 @@ public final class ControlSnapshot {
     return mode != StartupSettings.Mode.OFF;
   }
 
+  /** Only the built-in detectors decide. A caller must also check any separately loaded policy. */
+  public boolean usesDefaultRules() {
+    return detectionEnabled() && rawPolicyJson == null && algorithms.isEmpty()
+        && !decisionModel.enabled && !declarativeRules.isActive();
+  }
+
   /**
    * Whether blocking is permitted under backport/unified mode semantics: BLOCK permits it,
    * MONITOR/OFF forbid it, and unset falls back to {@code standalone || legacyBlockFlag}.

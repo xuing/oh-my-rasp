@@ -35,6 +35,21 @@ func TestEventSeverityAndActionReadAliasesAndUnknown(t *testing.T) {
 	}
 }
 
+// Severity folds ASCII case only, as the migration of the stored severities
+// does in a database of any locale: the dotted capital İ, which Go lowers to
+// i, and the dotless ı, which a Turkish locale makes of I, leave a word
+// unrecognized.
+func TestEventSeverityFoldsCaseInASCIIOnly(t *testing.T) {
+	for reported, want := range map[string]string{
+		"HIGH": "high", "CRITICAL": "critical", "INFO": "info",
+		"H\u0130GH": "unknown", "\u0130NFO": "unknown", "h\u0131gh": "unknown",
+	} {
+		if got := control.NormalizeEventSeverity(reported); got != want {
+			t.Errorf("severity %q: expected %s, got %s", reported, want, got)
+		}
+	}
+}
+
 func expectFields(t *testing.T, err error, want ...control.FieldError) {
 	t.Helper()
 	var validation control.ValidationError
@@ -193,7 +208,7 @@ func TestEventBoundsRoundUpToTheMicrosecond(t *testing.T) {
 	at := time.Date(2026, 6, 1, 9, 0, 0, 123_456_000, time.UTC)
 	bound := func(requested time.Time) control.EventTime {
 		t.Helper()
-		b, err := control.EventBoundOf(requested, "/from", false)
+		b, err := control.EventBoundOf(&requested, "/from", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -272,7 +287,7 @@ func TestEventCursorAcceptsEveryEventTime(t *testing.T) {
 	}
 }
 
-// A bound outside the range of event times selects what an open end selects
+// A bound outside the range of event times, the zero time included, selects what an open end selects
 // when it is on the open side, and is refused where no event could be in the
 // window.
 func TestEventBoundsOutsideTheEventTimesClampOrRefuse(t *testing.T) {
@@ -286,8 +301,10 @@ func TestEventBoundsOutsideTheEventTimesClampOrRefuse(t *testing.T) {
 		{"a start before the first event time", time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC), false, true},
 		{"a start after the year 9999", time.Date(10000, 1, 1, 0, 0, 0, 1_000, time.UTC), false, false},
 		{"an end before the first event time", time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC), true, false},
+		{"a start at the zero time", time.Time{}, false, true},
+		{"an end at the zero time", time.Time{}, true, false},
 	} {
-		bound, err := control.EventBoundOf(tc.at, "/b", tc.upper)
+		bound, err := control.EventBoundOf(&tc.at, "/b", tc.upper)
 		if tc.open && (err != nil || !bound.IsZero()) {
 			t.Fatalf("%s: expected an open end, got %s (%v)", tc.name, bound, err)
 		}

@@ -47,12 +47,3 @@
 python3 scripts/gates.py run api deploy docs
 cd console && npm run build && npm test
 ```
-
-## Application entitlements
-
-An installation is one tenant: there is no organization in the data model, and "everything" means every application of the installation. Administrators assign application access under **Access → Operators**: a user's `access` is `{"mode": "all"}` or `{"mode": "selected", "application_ids": [...]}`, and `selected` with no ids means no application. Administrators always have `all`. A user update that omits `access` keeps the assignment. A restricted account whose last application is deleted stays restricted.
-
-A user with access to all applications and policy-management permission can manage shared policies. A restricted security engineer can create and manage policies owned by an entitled application. An application-owned policy can roll out only to its owning application or an environment within it. Each operation's scope rule in [operations.go](../../api/internal/httpapi/operations.go) enforces this for queries and writes alike.
-
-
-A configured Prometheus scrape token authorizes a fleet-wide scrape. Without a configured scrape token, creating a restricted operator closes anonymous access to `/metrics`. An operator can then scrape with a session token and receive metrics for their entitled applications. Restricted scrapes bypass the fleet-wide response cache.

@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: ohmyrasp
       POSTGRES_DB: ohmyrasp
     ports:
-      - "55432:5432"
+      - "127.0.0.1::5432"
     healthcheck:
       test: [CMD-SHELL, "pg_isready -U ohmyrasp -d ohmyrasp"]
       interval: 5s
@@ -19,7 +19,7 @@ services:
   valkey:
     image: valkey/valkey:9.2.2
     ports:
-      - "56379:6379"
+      - "127.0.0.1::6379"
     healthcheck:
       test: [CMD, valkey-cli, ping]
       interval: 5s

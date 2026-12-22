@@ -7,6 +7,7 @@ import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.process.PosixShellCommand;
 import io.ohmyrasp.agent.process.ProcessLaunch;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.rules.general.BuildActivity;
 import io.ohmyrasp.agent.rules.product.spring.SpringProcessInit;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -77,6 +78,11 @@ final class ProcessHooks {
     var policy = HookEmission.policy();
     var finding = ProcessDetector.detectCommand(
         argv, request, stackClassNames, policy.selectsAlgorithm("command_reflect"));
+    if (finding.isPresent() && "script_runtime".equals(finding.get().algorithm())
+        && "script_evaluation".equals(finding.get().details().get("decision_basis"))
+        && HookEmission.defaultBackground(request) && BuildActivity.gitMetadata(argv, stackClassNames)) {
+      return Optional.empty();
+    }
     if (finding.isEmpty() && request.active()) {
       finding = CodeExecutionDetector.detectWebshellCallableDispatch(
           "process", stackClassNames, request, policy.selectsAlgorithm("webshell_callable"));
@@ -118,6 +124,13 @@ final class ProcessHooks {
     } catch (Throwable failure) {
       HookEmission.quiet("beforeProcessLaunch", failure);
     }
+  }
+
+  static void beforeProcessBuilderStart(ProcessBuilder processBuilder) {
+    if (HookEmission.detectionDisabled()) {
+      return;
+    }
+    beforeProcessBuilderStart(processBuilder, HookSupport.stackTraceClassNames());
   }
 
   static void beforeProcessBuilderStart(ProcessBuilder processBuilder, List<String> stackClassNames) {

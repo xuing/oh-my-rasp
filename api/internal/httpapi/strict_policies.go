@@ -171,9 +171,9 @@ func (s *strictServer) TestPolicyRule(ctx context.Context, request generated.Tes
 	result := control.TestRule(rule, event)
 	checks := make([]generated.RuleCheck, len(result.Checks))
 	for i, check := range result.Checks {
-		checks[i] = generated.RuleCheck{Path: check.Path, Expected: check.Expected, Actual: nonZero(check.Actual), Matched: check.Matched}
+		checks[i] = generated.RuleCheck{Path: check.Path, Expected: check.Expected, Actual: nonZero(check.Actual), Matched: check.Matched, Unobserved: nonZero(check.Unobserved)}
 	}
-	return generated.TestPolicyRule200JSONResponse{Matched: result.Matched, Action: result.Action, Algorithm: result.Algorithm, Confidence: result.Confidence, Checks: checks}, nil
+	return generated.TestPolicyRule200JSONResponse{Matched: result.Matched, Action: result.Action, Algorithm: result.Algorithm, Confidence: result.Confidence, Unobserved: nonZero(result.Unobserved), Checks: checks}, nil
 }
 
 func (s *strictServer) ListPolicyAssignments(ctx context.Context, request generated.ListPolicyAssignmentsRequestObject) (generated.ListPolicyAssignmentsResponseObject, error) {

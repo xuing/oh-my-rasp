@@ -246,6 +246,12 @@ final class NetworkHooks {
         operation = "InitialContext.lookup";
       }
       var jndiFinding = RemoteResourceDetector.detectJndi(url, request, operation);
+      if (jndiFinding.isPresent()
+          && "jmx_connector_lookup".equals(jndiFinding.get().details().get("decision_basis"))
+          && LookupRoute.isLocalJmxRegistry(url) && HookEmission.defaultBackground(request)) {
+        HookEmission.recordRuleTiming(ORD_JNDI_DISABLE_ALL, false, started);
+        return;
+      }
       HookEmission.emitTimed(jndiFinding, ORD_JNDI_DISABLE_ALL, started);
       if (jndiFinding.isEmpty() && SemanticHooks.isActive()) {
         SemanticHooks.probeJndi(operation, url, request);

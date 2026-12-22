@@ -265,6 +265,7 @@ final class Java8DecisionModelTest {
     ControlAccess.poll(control);
     Java8RaspHooks.beforeHttpRequest(request);
     try {
+      if (request instanceof Java8RequestBodyTest.FormRequest) ((Java8RequestBodyTest.FormRequest) request).ask();
       attack.execute();
     } catch (Exception | Error failure) {
       throw failure;

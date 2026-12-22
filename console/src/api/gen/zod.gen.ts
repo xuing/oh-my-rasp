@@ -115,6 +115,11 @@ export const zPolicyAlgorithmCatalog = z.object({
 
 export const zRuleType = z.enum(['builtin', 'declarative']);
 
+/**
+ * Which servlet URI the rule reads: the one the application sees (wrapper, also when absent), or the one the server dispatched (container). Agents read the rule as it is written here, so the member keeps their spelling. No agent confirms yet that it supports container, so a version with such a rule can be saved and tested, and assigning it is refused.
+ */
+export const zRuleUriSource = z.enum(['wrapper', 'container']);
+
 export const zRulePredicate = z.object({
     field: z.string(),
     op: z.string(),
@@ -124,6 +129,7 @@ export const zRulePredicate = z.object({
 export const zRule = z.object({
     type: zRuleType.optional(),
     outside_request: z.boolean().optional(),
+    uriSource: zRuleUriSource.optional(),
     when: z.array(zRulePredicate).max(16).optional(),
     id: z.string(),
     name: z.string(),
@@ -139,6 +145,7 @@ export const zRule = z.object({
 export const zRuleInput = z.object({
     type: zRuleType.optional(),
     outside_request: z.boolean().optional(),
+    uriSource: zRuleUriSource.optional(),
     when: z.array(zRulePredicate).max(16).optional(),
     id: z.string().optional(),
     name: z.string(),
@@ -168,7 +175,8 @@ export const zRuleCheck = z.object({
     path: z.string(),
     expected: z.string(),
     actual: z.string().optional(),
-    matched: z.boolean()
+    matched: z.boolean(),
+    unobserved: z.string().optional()
 });
 
 export const zRuleTestResult = z.object({
@@ -176,6 +184,7 @@ export const zRuleTestResult = z.object({
     action: z.string(),
     algorithm: z.string(),
     confidence: z.int(),
+    unobserved: z.string().optional(),
     checks: z.array(zRuleCheck)
 });
 
@@ -1099,6 +1108,9 @@ export const zPolicyRestore = z.object({
     action: zDefaultRulesAction.optional()
 });
 
+/**
+ * attack: a detection. hook: something the application did by itself that an agent noted and judged no attack, such as a class loader filling its cache; it counts in no attack figure. performance, crash, error: reports about the agent and its host.
+ */
 export const zEventType = z.enum([
     'attack',
     'hook',

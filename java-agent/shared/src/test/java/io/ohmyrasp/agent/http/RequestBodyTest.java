@@ -446,6 +446,30 @@ class RequestBodyTest {
   }
 
   @Test
+  void nestedContainerDenialsBelongToIndependentRequestsAndExpireWithTheirFrames() {
+    ServletDispatchScope<Object, Object> scope =
+        new ServletDispatchScope<Object, Object>(new ThreadLocal<Object>(), new ThreadLocal<Object>(), new ThreadLocal<Object>());
+    Object outer = new Object(), inner = new Object();
+    RuntimeException outerDenial = new IllegalStateException("outer report");
+    RuntimeException innerDenial = new IllegalStateException("inner report");
+    scope.enterContainer(outer);
+    scope.rememberParameterDenial(outerDenial);
+    scope.enterContainer(inner);
+    assertNull(scope.currentParameterDenial());
+    scope.rememberParameterDenial(innerDenial);
+    assertSame(innerDenial, scope.currentParameterDenial());
+    assertSame(outerDenial, scope.parameterDenial(outer));
+    scope.exit();
+    assertSame(outerDenial, scope.currentParameterDenial());
+    assertNull(scope.parameterDenial(inner));
+    scope.enterContainer(inner);
+    assertNull(scope.currentParameterDenial());
+    scope.exit();
+    scope.exit();
+    assertNull(scope.parameterDenial(outer));
+  }
+
+  @Test
   void aDistinctRequestInsideAnotherGetsARecorderOfItsOwnUntilItsDispatchLeaves() {
     RequestBody outer = request("text/plain", null, -1);
     read("ab".getBytes(StandardCharsets.UTF_8), 0, 2);

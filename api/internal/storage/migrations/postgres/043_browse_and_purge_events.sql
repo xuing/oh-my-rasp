@@ -31,10 +31,12 @@ ALTER TABLE event_ingest_outbox
 	ALTER COLUMN reported_severity DROP NOT NULL,
 	ALTER COLUMN reported_severity DROP DEFAULT,
 	-- Read as the normalizer does, trimming the white space Go's
-	-- strings.TrimSpace trims. The expression only fills the column: it is
-	-- dropped below, and ingest writes the column from then on.
+	-- strings.TrimSpace trims and folding A-Z only: COLLATE "C" keeps the
+	-- database's locale out of it (a Turkish one lowers HIGH to hıgh). The
+	-- expression only fills the column: it is dropped below, and ingest writes
+	-- the column from then on.
 	ADD COLUMN severity TEXT NOT NULL GENERATED ALWAYS AS (
-		CASE lower(btrim(reported_severity, E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000'))
+		CASE lower(btrim(reported_severity, E' \t\n\u000B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000') COLLATE "C")
 			WHEN 'critical' THEN 'critical'
 			WHEN 'debug' THEN 'info'
 			WHEN 'error' THEN 'high'

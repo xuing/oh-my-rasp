@@ -32,6 +32,32 @@ public final class WriteNamespaceCheck {
     if (!"observe".equals(mode) && denied != (policy && "block".equals(mode))) throw new AssertionError(name);
   }
 
+  static void pathCopies(String track, String mode, Path temp, Path host, Path members) throws Exception {
+    Path log = Paths.get(System.getProperty("ohmyrasp.log"));
+    Path source = temp.resolve("weekly.txt"), plain = temp.resolve("ordinary.war");
+    Path installed = host.resolve("installed.war"), request = host.resolve("requested.war");
+    try {
+      Files.write(source, REPORT);
+      long start = Files.size(log);
+      Files.copy(source, plain);
+      if (!Arrays.equals(Files.readAllBytes(plain), REPORT)) throw new AssertionError("ordinary copy");
+      long logged = Files.size(log);
+      System.out.println("row,plain-copy,false," + start + "," + logged);
+      Files.copy(source, installed);
+      if (!Arrays.equals(Files.readAllBytes(installed), REPORT)) throw new AssertionError("background copy");
+      System.out.println("row,background-copy,false," + logged + "," + Files.size(log));
+      attempt(track, mode, "self-copy", "weekly", installed, REPORT, false,
+          () -> Files.copy(installed, installed, StandardCopyOption.REPLACE_EXISTING));
+      attempt(track, mode, "equal-path-copy", "weekly", installed, REPORT, false,
+          () -> Files.copy(installed, Paths.get(installed.toString())));
+      Path member = members.resolve("archived.war");
+      attempt(track, mode, "zip-path-copy", "weekly", member, REPORT, false, () -> Files.copy(source, member));
+      attempt(track, mode, "request-copy", "weekly", request, REPORT, true, () -> Files.copy(source, request));
+    } finally {
+      for (Path path : new Path[]{request, installed, plain, source}) Files.deleteIfExists(path);
+    }
+  }
+
   static byte[] archive(String name) throws Exception {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
@@ -126,6 +152,7 @@ public final class WriteNamespaceCheck {
       }
       if (track.equals("main")) primaryArchiveSources(mode, temp);
       Path members = Files.createDirectories(zip.getPath("/webapps"));
+      pathCopies(track, mode, temp, hostDir, members);
       Path member = members.resolve("weekly.jsp");
       attempt(track, mode, "zip-bytes", "weekly", member, REPORT, false, () -> Files.write(member, REPORT));
       Path copied = members.resolve("copy.jsp");

@@ -25,10 +25,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix="jndi-route-") as tmp:
         subprocess.run(["javac", *exports, "-d", tmp, COMMON / "HttpTransportCheck.java",
                         src / "JndiRouteCheck.java", src / "JaasDirectoryCheck.java", src / "jndi/ldapURLContextFactory.java"], check=True)
-        for mode in ("block", "monitor"):
-            log = Path(tmp) / f"{mode}.jsonl"
-            run = subprocess.run(["java", *exports, "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true",
-                                  "-Dohmyrasp.control=none", f"-Dohmyrasp.mode={mode}", "-Dohmyrasp.log.sync=true",
+        control = Path(tmp) / "control.json"
+        control.write_text(json.dumps({"mode": "block", "revision": 1, "algorithms": {"jndi_disable_all": True}}))
+        control.chmod(0o600)
+        for mode, explicit in (("block", False), ("monitor", False), ("block", True)):
+            log = Path(tmp) / f"{mode}-{explicit}.jsonl"
+            run = subprocess.run(["java", *exports, "-Xverify:all", f"-javaagent:{agent}",
+                                  f"-Dohmyrasp.standalone={str(not explicit).lower()}",
+                                  f"-Dohmyrasp.control={control if explicit else 'none'}",
+                                  f"-Dohmyrasp.mode={mode}", "-Dohmyrasp.log.sync=true",
                                   f"-Dohmyrasp.log={log}", "-cp", tmp, "JndiRouteCheck", track, mode],
                                  capture_output=True, text=True, timeout=45)
             if run.returncode:
@@ -47,7 +52,13 @@ def main():
                         (login_rule, "JndiLoginModule.lookup", "url_scheme_selection"): 1}
             if track == "main" and mode == "block":
                 expected[(rule, "InitialContext.lookup", "url_scheme_selection")] += 1
-            if observed != expected or any((e["action"] == "block") != (mode == "block") for e in events):
+            connector = [e for e in events if e["details"].get("decision_basis") == "jmx_connector_lookup"]
+            if explicit:
+                expected[(rule, "InitialContext.lookup", "jmx_connector_lookup")] = 1
+            if len(connector) != int(explicit) or any(e["action"] != "log" for e in connector):
+                raise SystemExit(f"unexpected loopback JMX lookup in {mode}, explicit={explicit}: {dict(observed)}")
+            rest = [e for e in events if e["details"].get("decision_basis") != "jmx_connector_lookup"]
+            if observed != expected or any((e["action"] == "block") != (mode == "block") for e in rest):
                 raise SystemExit(f"unexpected JNDI decisions in {mode}: {dict(observed)}")
 
 

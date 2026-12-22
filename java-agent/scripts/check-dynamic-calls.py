@@ -15,7 +15,7 @@ expressions over strings or enums and instanceof patterns compile without invoke
   check-dynamic-calls.py --update        rewrite dynamic-calls.baseline.json from the JARs
 
 The JARs are the ones java-agent/probes/lines.toml names; build them first (see
-CONTRIBUTING.md). Standard library only; no JDK needed.
+java-agent/AGENTS.md). Standard library only; no JDK needed.
 """
 from __future__ import annotations
 
@@ -321,7 +321,7 @@ def main(argv: list[str] | None = None) -> int:
         jars = {line: jars[line] for line in wanted}
     absent = [str(path) for _, path in jars.values() if not path.is_file()]
     if absent:
-        print("missing JAR(s), build them first (see CONTRIBUTING.md, `gradle :agents:java8:agentJava8Jar ...`):\n  "
+        print("missing JAR(s), build them first (`gradle :agents:java8:agentJava8Jar ...`):\n  "
               + "\n  ".join(absent), file=sys.stderr)
         return 2
     scanned = {line: scan_jar(line, path) for line, (_, path) in jars.items()}

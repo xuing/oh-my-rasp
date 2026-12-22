@@ -1,9 +1,13 @@
 package io.ohmyrasp.agent.hook;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.ohmyrasp.agent.contract.ContractFiles;
+import io.ohmyrasp.agent.detect.HostFileMutationDetector;
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.model.Detection;
+import io.ohmyrasp.agent.model.RequestContext;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.net.URL;
@@ -42,6 +46,61 @@ final class EventContractTest {
     assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeFileWrite(SCRIPT));
 
     ContractFiles.assertGolden("events/primary/detection-block-request.json", only(log));
+  }
+
+  @Test
+  void aVerifiedModuleCacheWriteIsAudited(@TempDir Path dir) throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    OhMyRaspHooks.reportTo(logger(log));
+    String member = "org/example/extension/html/Report.class";
+    String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
+    Detection write = HostFileMutationDetector.detectFileWrite(path, RequestContext.empty()).orElseThrow();
+    HookEmission.emit(java.util.Optional.of(FileHooks.moduleWrite(write, path, member, true)));
+    ContractFiles.assertGolden("events/primary/observation-module-cache.json", only(log));
+  }
+
+  @Test
+  void aTemporaryModuleArchiveKeepsItsBackgroundDetection(@TempDir Path dir) throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    String member = "org/example/extension/html/Report.class";
+    String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
+    OhMyRaspHooks.reportTo(logger(log));
+    Detection write = HostFileMutationDetector.detectFileWrite(path, RequestContext.empty()).orElseThrow();
+    HookEmission.emit(java.util.Optional.of(FileHooks.moduleWrite(write, path, member, false)));
+    String line = only(log);
+    assertTrue(line.contains("\"path\":\"" + path + "\""), line);
+    assertTrue(line.contains("\"member\":\"" + member + "\""), line);
+    assertTrue(line.contains("\"kind\":\"detection\""), line);
+    assertTrue(line.contains("\"action\":\"log\""), line);
+    assertTrue(line.contains("\"file_operation\":\"JarFile.getInputStream\""), line);
+    assertTrue(line.contains("\"evidence_scope\":\"background\""), line);
+  }
+
+  @Test
+  void aDifferentCaseCannotIdentifyAnArchiveMember() {
+    String path = "/tmp/module-check/.example-lib-cache/reports/org/example/html/report.class";
+    Detection write = HostFileMutationDetector.detectFileWrite(path, RequestContext.empty()).orElseThrow();
+    org.junit.jupiter.api.Assertions.assertSame(write,
+        FileHooks.moduleWrite(write, path, "org/example/html/Report.class", true));
+  }
+
+  @Test
+  void aPlainHtmlNameIsRecordedSeparately(@TempDir Path dir) throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    OhMyRaspHooks.reportTo(logger(log));
+    OhMyRaspHooks.beforeFileUpload("report.html");
+    ContractFiles.assertGolden("events/primary/observation-html.json", only(log));
+  }
+
+  @Test
+  void aBackgroundDeploymentKeepsItsDetection(@TempDir Path dir) throws Exception {
+    OhMyRaspHooks.enterHttpRequest(new ContractRequest(), new Object());
+    OhMyRaspHooks.exitHttpRequest();
+    Path log = dir.resolve("events.jsonl");
+    OhMyRaspHooks.reportTo(logger(log));
+    System.setProperty("ohmyrasp.block", "true");
+    OhMyRaspHooks.beforeFileWrite("/srv/webapps/reports/Report.class");
+    ContractFiles.assertGolden("events/primary/detection-background.json", only(log));
   }
 
   @Test

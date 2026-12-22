@@ -4,6 +4,24 @@ The Java agent and the Rust daemon share two local files and no code: the agent 
 
 The directory is under `java-agent/` because the Gradle container the project uses mounts only `java-agent/` (see `scripts/check-agent.sh` and `.github/workflows/agent.yml`). The daemon tests read it as `../java-agent/contracts/agent-daemon`. There is one copy.
 
+The optional top-level detection field `"evidence_scope":"background"` records a decision by
+the agent on the originating thread. The daemon checks the event format, action, rule and
+evidence before adjusting severity. Absence of request fields alone has no effect. The marker
+is preserved in upload attributes for both single events and batches. See
+[background activity](../../../docs/detection.md#upload-names-and-background-activity).
+
+The two `observation-html.json` examples describe a plain HTML upload name under default
+rules. The agent writes `action=observe` with the basis `html_filename_only`. The daemon
+counts it under `observations`, persists it in the WAL and uploads it as a `hook` event.
+Contradictory detection fields keep the attack route. Upgrade the daemon first so it
+recognizes the new observation format. An explicit upload rule keeps the detection format.
+
+The two `observation-module-cache.json` examples carry `action=observe` and
+`decision_basis=module_cache_class`. The agent checks the live archive, loader and destination.
+The daemon requires the matching class member, target path and absence of request evidence
+before using the hook route. It does not access the JVM's files. Policy decisions and
+independent writes keep their normal routing.
+
 ## Files
 
 | Path | Produced by | Compared or read by |
