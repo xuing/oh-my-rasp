@@ -46,8 +46,8 @@ deploy/scripts/validate-observability-assets.sh
 - `ohmyrasp_hook_latency_p95_seconds`: hook execution p95 latency by `hook`.
 - `ohmyrasp_rule_eval_latency_p95_seconds`: rule evaluation p95 latency by `policy_id` and `policy_version`.
 - `ohmyrasp_agent_cpu_overhead_percent`: max reported Agent CPU overhead percentage.
-- `ohmyrasp_event_outbox_undelivered`: PostgreSQL event outbox backlog awaiting ClickHouse delivery (emitted in PostgreSQL mode).
-- `ohmyrasp_metrics_scrape_error`: per-source (`agents`, `overview`, `events`, `observability`, `event_outbox`) store query failure indicator.
+- `ohmyrasp_event_projection_unprojected_months`: months whose events changed in PostgreSQL since ClickHouse analytics was last rebuilt from them; zero once the projection has converged.
+- `ohmyrasp_metrics_scrape_error`: per-source (`agents`, `overview`, `events`, `observability`, `event_projection`) store query failure indicator.
 
 Responses are cached in-memory for `OHMYRASP_METRICS_CACHE_TTL` (default `10s`) with `singleflight` refresh coalescing to bound store query load under concurrent scrapes.
 

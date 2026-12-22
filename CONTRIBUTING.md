@@ -16,7 +16,7 @@ This guide covers the repository layout, supported toolchains, component test su
   - [Deployment, shirudo, and observability checks](#deployment-shirudo-and-observability-checks)
 - [Regenerating generated docs](#regenerating-generated-docs)
 - [Adding a new hook family or detector](#adding-a-new-hook-family-or-detector)
-- [Console i18n expectations](#console-i18n-expectations)
+- [Console text](#console-text)
 - [Detection-rule contributions](#detection-rule-contributions)
 - [Pull request expectations](#pull-request-expectations)
 - [License](#license)
@@ -76,35 +76,41 @@ python3 scripts/gates.py list             # every gate with its paths and comman
 
 ### Go control-plane API
 
+The tests run against PostgreSQL, ClickHouse and Valkey, started from [`deploy/docker-compose.ci-services.yml`](deploy/docker-compose.ci-services.yml) (images and credentials pinned there) and named by the same three variables the `backend` job of [`control.yml`](.github/workflows/control.yml) sets. A test whose service variable is unset fails instead of skipping, so `go test ./...` without the services fails. `python3 scripts/gates.py run api` runs every step below in one command.
+
 ```bash
+# Start the integration services and point the tests at them:
+docker compose -f deploy/docker-compose.ci-services.yml up -d --wait
+export OHMYRASP_POSTGRES_TEST_DSN='postgres://ohmyrasp:ohmyrasp@localhost:55432/ohmyrasp?sslmode=disable'
+export OHMYRASP_CLICKHOUSE_TEST_DSN='clickhouse://ohmyrasp:ohmyrasp@localhost:59000?database=default'
+export OHMYRASP_VALKEY_TEST_ADDR='localhost:56379'
+
 # Via Docker (no local Go required):
 GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' api/Dockerfile)"
 docker run --rm -v "$PWD/api":/src -w /src "$GO_IMAGE" go generate ./...
-docker run --rm -v "$PWD/api":/src -w /src "$GO_IMAGE" go test ./...
+docker run --rm --network host \
+  -e OHMYRASP_POSTGRES_TEST_DSN -e OHMYRASP_CLICKHOUSE_TEST_DSN -e OHMYRASP_VALKEY_TEST_ADDR \
+  -v "$PWD/api":/src -w /src "$GO_IMAGE" go test ./...
 
 # Or with a local Go matching api/go.mod:
-cd api
-go generate ./...
-go test ./...
+(cd api && go generate ./... && go test ./...)
+
+# Stop the services and remove their data:
+docker compose -f deploy/docker-compose.ci-services.yml down -v
 ```
+
+One package needs only the services its tests use: `go test ./internal/storage/valkey` needs Valkey and `OHMYRASP_VALKEY_TEST_ADDR`.
 
 ### React console
 
 ```bash
 cd console
 npm ci
-npm run build       # i18n:check + tsc -b + vite build
-npm test            # i18n:check + lint + typecheck + test:e2e
+npm test            # generated code, Prettier, ESLint and theme classes, typecheck, unit tests
+npm run build       # production build into dist/
 ```
 
-Individual checks in `console/package.json`:
-
-```bash
-npm run i18n:check  # en/zh/ja key parity (console/scripts/i18n-coverage.ts)
-npm run lint        # eslint .
-npm run typecheck   # tsc -b --noEmit
-npm run test:e2e    # playwright test
-```
+What each check covers, and the live suite against a running stack: [docs/console.md](docs/console.md#verification).
 
 ### Java agent
 
@@ -391,14 +397,9 @@ Commit regenerated docs in the same PR as the code change that triggered them.
 
 Update backport builds (`agents/java8`, `agents/java11`, `agents/java17`) when the hook applies to earlier JDKs. Their decisions live once, in `java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java`; a new hook adds its transformer to each line and, when the transformers call a new method, a one-line delegate to each line's `Java<N>RaspHooks`. Their unit tests live once in `java-agent/backport-tests/src/test/java`, written against the java8 line and generated for the java11 and java17 lines at build time (see [java-agent/README.md](java-agent/README.md)): add the test there, and one test covers all three lines. See `docs/development/algorithm-coverage.md` for per-era capabilities.
 
-## Console i18n expectations
+## Console text
 
-The console ships English (`en`), Simplified Chinese (`zh`), and Japanese (`ja`) in `console/src/i18n/messages.ts`. `console/scripts/i18n-coverage.ts` enforces:
-
-1. Identical key sets between `zh` and `ja`.
-2. Every `t("key")` call in TypeScript source files has entries in both `zh` and `ja`.
-
-Run `npm run i18n:check` (included in `npm run build` and `npm test`) before opening a PR.
+The console ships English, Simplified Chinese and Japanese. Every visible string comes from the catalogs in `console/src/i18n/`: `en.ts` is the source, and `zh.ts` and `ja.ts` are typed against it, so a missing or extra key fails `npm run typecheck`, and ESLint rejects literal text in JSX. The rest of the rules are in [console/CONVENTIONS.md](console/CONVENTIONS.md#text).
 
 ## Detection-rule contributions
 

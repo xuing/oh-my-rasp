@@ -59,12 +59,7 @@ final class RequestResourceDetector {
         parameters.put(name, values == null ? List.of() : values);
       }
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactRemoteContentStreamQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactRemoteContentStreamQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactRemoteContentStreamQuery(String query) {
@@ -120,12 +115,7 @@ final class RequestResourceDetector {
         parameters.put(name, values == null ? List.of() : values);
       }
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactRemoteImportScriptWriteQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactRemoteImportScriptWriteQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactRemoteImportScriptWriteQuery(String query) {
@@ -160,12 +150,7 @@ final class RequestResourceDetector {
         parameters.put(name, values == null ? List.of() : values);
       }
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactRepositoryWebrootWriteQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactRepositoryWebrootWriteQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactRepositoryWebrootWriteQuery(String query) {
@@ -214,12 +199,7 @@ final class RequestResourceDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactPlotCommandInjectionQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactPlotCommandInjectionQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactPlotCommandInjectionQuery(String query) {

@@ -68,6 +68,20 @@ def with_not_wired(uncovered: dict[str, dict[str, str]]) -> dict[str, dict[str, 
     return merged
 
 
+def descriptions() -> dict[str, str]:
+    """Rule id or backport family -> the sentence that describes it.
+
+    An id described more than once takes the general sentence before the product-specific one, and the
+    primary agent's before the backports'.
+    """
+    found: dict[str, str] = {}
+    for section in ("primary", "backports"):
+        for name in ("general.json", "product.json"):
+            for rule, text in json.loads((RULES / name).read_text(encoding="utf-8"))[section].items():
+                found.setdefault(rule, text)
+    return found
+
+
 def primary_ids() -> set[str]:
     return _catalogue("primary")
 

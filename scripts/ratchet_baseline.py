@@ -2,10 +2,14 @@
 """Shrink-only architectural and quality ratchet gate.
 
 Tracks comment-stripped code bytes on hotspot files (via a string-literal-aware
-lexer so URLs and markers inside strings are counted as code, not comments) plus
-structural and report invariants (zero HookRegistry instanceof branches, zero
-recorded false positives in FALSE-POSITIVE-REPORT.md, zero unmapped wired rules,
-and non-growing cross-engine rule case divergences).
+lexer so URLs and markers inside strings are counted as code, not comments), the
+largest source file of tracked directories (a key ending in `/`), plus structural
+and report invariants (zero HookRegistry instanceof branches, zero recorded false
+positives in FALSE-POSITIVE-REPORT.md, zero unmapped wired rules, and non-growing
+cross-engine rule case divergences).
+
+A directory's ceiling is the size one file in it may reach. It is set by hand and
+`--prune` leaves it: a directory grows with what the product does, a file should not.
 
 Corpus floors can only increase and ceilings can only decrease. Passing `--against-git-ref REF` checks
 for deleted or relaxed bounds relative to `REF`.
@@ -178,7 +182,7 @@ def measure_code_bytes(root: Path, rel_path: str) -> int:
         )
         if not files:
             raise FileNotFoundError(f"ratchet target directory has no source files: {rel_path}")
-        return sum(strip_comments_to_code_bytes(p.read_text(encoding="utf-8"), p.suffix) for p in files)
+        return max(strip_comments_to_code_bytes(p.read_text(encoding="utf-8"), p.suffix) for p in files)
     if not path.is_file():
         raise FileNotFoundError(f"ratchet target missing: {rel_path}")
     return strip_comments_to_code_bytes(path.read_text(encoding="utf-8"), path.suffix)
@@ -264,8 +268,8 @@ def evaluate(baseline: dict, measured: dict[str, int]) -> tuple[list[str], list[
     for rel_path, ceiling in baseline.get("code_bytes", {}).items():
         actual = measured[f"code_bytes:{rel_path}"]
         if actual > ceiling:
-            failures.append(f"ratchet: {rel_path}: {actual} code_bytes exceeds ceiling {ceiling} (+{actual - ceiling})")
-        elif actual < ceiling:
+            failures.append(f"ratchet: {rel_path}: {actual} code_bytes{' in its largest file' if rel_path.endswith('/') else ''} exceeds ceiling {ceiling} (+{actual - ceiling})")
+        elif actual < ceiling and not rel_path.endswith("/"):
             prunable.append(f"code_bytes:{rel_path} ({ceiling} -> {actual})")
     for key, ceiling in baseline.get("invariants", {}).items():
         actual = measured[f"invariant:{key}"]
@@ -373,7 +377,7 @@ def prune_baseline(baseline: dict, measured: dict[str, int]) -> tuple[dict, int]
     changed = 0
     for rel_path, ceiling in updated["code_bytes"].items():
         actual = measured[f"code_bytes:{rel_path}"]
-        if actual < ceiling:
+        if actual < ceiling and not rel_path.endswith("/"):
             updated["code_bytes"][rel_path] = actual
             changed += 1
     for key, ceiling in updated["invariants"].items():

@@ -3,8 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,410 +10,157 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-func (s *Store) ListSystemSettings(ctx context.Context) ([]control.SystemSetting, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT key, value::text, COALESCE(updated_by, ''), updated_at
-		FROM system_settings
-		ORDER BY key
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var settings []control.SystemSetting
-	for rows.Next() {
-		setting, err := scanSystemSetting(rows)
-		if err != nil {
-			return nil, err
-		}
-		settings = append(settings, setting)
-	}
-	return control.FilterSystemSettings(settings), rows.Err()
-}
-
-func (s *Store) UpsertSystemSetting(ctx context.Context, actorID string, setting control.SystemSetting) (control.SystemSetting, error) {
-	key := normalizeSettingKey(setting.Key)
-	if err := control.ValidateSystemSettingKey(key); err != nil {
-		return control.SystemSetting{}, err
-	}
-	if setting.Value == nil {
-		return control.SystemSetting{}, fmt.Errorf("%w: setting value is required", control.ErrInvalid)
-	}
-	body, err := json.Marshal(setting.Value)
-	if err != nil {
-		return control.SystemSetting{}, err
-	}
-	updatedAt := s.now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.SystemSetting{}, err
-	}
-	defer rollback(tx)
-	row := tx.QueryRowContext(ctx, `
-		INSERT INTO system_settings (key, value, updated_by, updated_at)
-		VALUES ($1, $2::jsonb, NULLIF($3, ''), $4)
-		ON CONFLICT (key)
-		DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-		RETURNING key, value::text, COALESCE(updated_by, ''), updated_at
-	`, key, string(body), actorID, updatedAt)
-	updated, err := scanSystemSetting(row)
-	if err != nil {
-		return control.SystemSetting{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "system_settings.upsert", key, map[string]any{"key": key}); err != nil {
-		return control.SystemSetting{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.SystemSetting{}, err
-	}
-	return updated, nil
-}
-
-func (s *Store) ListApplicationSettings(ctx context.Context, appID string, environmentID string) ([]control.ApplicationSetting, error) {
-	appID = strings.TrimSpace(appID)
-	environmentID = strings.TrimSpace(environmentID)
-	if appID == "" {
-		return nil, fmt.Errorf("%w: application id is required", control.ErrInvalid)
-	}
-	if err := s.validateApplicationSettingScope(ctx, s.db, appID, environmentID); err != nil {
-		return nil, err
-	}
-	settings := make([]control.ApplicationSetting, 0, len(control.MovedApplicationSettingKeys()))
-	for _, key := range control.MovedApplicationSettingKeys() {
-		setting, err := s.effectiveApplicationSetting(ctx, s.db, appID, environmentID, key)
-		if err != nil {
-			return nil, err
-		}
-		settings = append(settings, setting)
-	}
-	return settings, nil
-}
-
-func (s *Store) UpsertApplicationSetting(ctx context.Context, actorID string, setting control.ApplicationSetting) (control.ApplicationSetting, error) {
-	setting.ApplicationID = strings.TrimSpace(setting.ApplicationID)
-	setting.EnvironmentID = strings.TrimSpace(setting.EnvironmentID)
-	setting.Key = normalizeSettingKey(setting.Key)
-	if setting.ApplicationID == "" {
-		return control.ApplicationSetting{}, fmt.Errorf("%w: application id is required", control.ErrInvalid)
-	}
-	if !control.IsApplicationScopedSetting(setting.Key) {
-		return control.ApplicationSetting{}, fmt.Errorf("%w: setting key is not application-scoped", control.ErrInvalid)
-	}
-	if setting.Value == nil {
-		return control.ApplicationSetting{}, fmt.Errorf("%w: setting value is required", control.ErrInvalid)
-	}
-	if err := control.ValidateApplicationSettingValue(setting.Key, setting.Value); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	defer rollback(tx)
-	if err := s.validateApplicationSettingScope(ctx, tx, setting.ApplicationID, setting.EnvironmentID); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	if err := s.mergeDecisionModelSecret(ctx, tx, &setting); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	body, err := json.Marshal(setting.Value)
-	if err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	// Exactly one statement runs: a second QueryRowContext on the transaction while the first row is
-	// unread leaves two queries in flight on one connection, which fails with "bad connection".
-	query := `
-		INSERT INTO application_settings (application_id, environment_id, key, value, updated_by, updated_at)
-		VALUES ($1, NULLIF($2, ''), $3, $4::jsonb, NULLIF($5, ''), $6)
-		ON CONFLICT (application_id, key) WHERE environment_id IS NULL
-		DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-		RETURNING application_id, COALESCE(environment_id, ''), key, value::text, COALESCE(updated_by, ''), updated_at
-	`
-	if setting.EnvironmentID != "" {
-		query = `
-			INSERT INTO application_settings (application_id, environment_id, key, value, updated_by, updated_at)
-			VALUES ($1, $2, $3, $4::jsonb, NULLIF($5, ''), $6)
-			ON CONFLICT (application_id, environment_id, key) WHERE environment_id IS NOT NULL
-			DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-			RETURNING application_id, COALESCE(environment_id, ''), key, value::text, COALESCE(updated_by, ''), updated_at
-		`
-	}
-	row := tx.QueryRowContext(ctx, query, setting.ApplicationID, setting.EnvironmentID, setting.Key, string(body), actorID, s.now().UTC())
-	updated, err := scanApplicationSetting(row)
-	if err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	if err := s.audit(ctx, tx, actorID, "application_settings.upsert", updated.ApplicationID, map[string]any{"environment_id": updated.EnvironmentID, "key": updated.Key}); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	if s.agentPolicyCache != nil {
-		_ = s.agentPolicyCache.InvalidateAgentPolicies(ctx)
-	}
-	return updated, nil
-}
-
-func (s *Store) ResolveApplicationConfig(ctx context.Context, appID string, environmentID string) (control.ApplicationConfig, error) {
-	appID = strings.TrimSpace(appID)
-	environmentID = strings.TrimSpace(environmentID)
-	if appID == "" {
-		return control.ApplicationConfig{}, fmt.Errorf("%w: application id is required", control.ErrInvalid)
-	}
-	if err := s.validateApplicationSettingScope(ctx, s.db, appID, environmentID); err != nil {
-		return control.ApplicationConfig{}, err
-	}
-	settings := map[string]control.ApplicationSetting{}
-	for _, key := range control.MovedApplicationSettingKeys() {
-		if key == control.SettingKeyDecisionModel {
-			if err := s.attachSavedDecisionModel(ctx, s.db, settings, appID, environmentID); err != nil {
-				return control.ApplicationConfig{}, err
-			}
-			continue
-		}
-		setting, err := s.effectiveApplicationSetting(ctx, s.db, appID, environmentID, key)
-		if err != nil {
-			return control.ApplicationConfig{}, err
-		}
-		settings[key] = setting
-	}
-	return control.ApplicationConfigFromSettings(settings), nil
-}
-
-func (s *Store) effectiveApplicationSetting(ctx context.Context, q queryer, appID string, environmentID string, key string) (control.ApplicationSetting, error) {
-	hardening := normalizeSettingKey(key) == "protection.hardening"
-	application, err := s.applicationSettingByScope(ctx, q, appID, "", key)
-	appFound := err == nil
-	switch {
-	case err == nil:
-		if hardening {
-			application.Value = control.DefaultHardeningMembers(application.Value)
-		}
-	case errors.Is(err, sql.ErrNoRows):
-		application = control.DefaultApplicationSetting(appID, environmentID, key, s.now().UTC())
-	default:
-		return control.ApplicationSetting{}, err
-	}
-	if environmentID != "" {
-		setting, err := s.applicationSettingByScope(ctx, q, appID, environmentID, key)
-		if err == nil {
-			if hardening {
-				setting.Value, setting.Inherited = control.InheritHardeningMembers(setting.Value, application.Value)
-			}
-			control.MarkDecisionModelInheritance(&setting, environmentID, appFound, true)
-			return setting, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return control.ApplicationSetting{}, err
-		}
-		if hardening {
-			application.Inherited = control.InheritableHardeningMembers()
-		}
-	}
-	control.MarkDecisionModelInheritance(&application, environmentID, appFound, false)
-	return application, nil
-}
-
-func (s *Store) MaintenanceCleanup(ctx context.Context, actorID string, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
+// MaintenanceCleanup takes the data a cleanup selects out of the store in
+// one console transaction, which also records what analytics must take out
+// beside it, audits it, and bumps the months of the events it took last:
+// analytics follows from what committed (event_projection.go). A dry run
+// counts the same rows in one snapshot and writes nothing.
+func (s *Store) MaintenanceCleanup(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
 	request, err := control.NormalizeMaintenanceCleanupRequest(request)
 	if err != nil {
 		return control.MaintenanceCleanupReport{}, err
 	}
-	if request.ApplicationID != "" {
-		exists, err := rowExists(ctx, s.db, `SELECT 1 FROM applications WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, request.ApplicationID, s.organizationID)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		if !exists {
-			return control.MaintenanceCleanupReport{}, control.ErrNotFound
-		}
+	report := control.MaintenanceCleanupReport{ApplicationID: request.ApplicationID, Before: request.Before, DryRun: request.DryRun}
+	switch {
+	case request.DryRun || !request.IncludeEvents:
+		report.Analytics = control.CleanupAnalyticsSkipped
+	case s.analytics == nil:
+		report.Analytics = control.CleanupAnalyticsUnavailable
+	default:
+		report.Analytics = control.CleanupAnalyticsQueued
 	}
-	report := emptyMaintenanceCleanupReport(request)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return control.MaintenanceCleanupReport{}, err
+	if request.DryRun {
+		report.Counts, err = within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) (control.MaintenanceCleanupCounts, error) {
+			return countCleanup(ctx, tx, request)
+		})
+		return report, err
 	}
-	defer rollback(tx)
-	if request.IncludeAlertDeliveries {
-		count, err := s.countCleanupRows(ctx, tx, "alert_deliveries", "created_at", request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
+	err = s.transact(ctx, console, func(ctx context.Context, tx *sql.Tx) error {
+		if report.Counts, err = countCleanup(ctx, tx, request); err != nil {
+			return err
 		}
-		report.Counts["alert_deliveries"] = count
-		if !request.DryRun {
-			if err := s.deleteCleanupRows(ctx, tx, "alert_deliveries", "created_at", request); err != nil {
-				return control.MaintenanceCleanupReport{}, err
+		var months []control.EventTime
+		if request.IncludeEvents {
+			if months, err = cleanupEvents(ctx, tx, request); err != nil {
+				return err
 			}
 		}
-	}
-	if request.IncludeEvents {
-		count, err := s.countCleanupRows(ctx, tx, "event_ingest_outbox", "occurred_at", request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		report.Counts["events"] = count
-		if !request.DryRun {
-			if err := s.deleteCleanupRows(ctx, tx, "event_ingest_outbox", "occurred_at", request); err != nil {
-				return control.MaintenanceCleanupReport{}, err
+		for _, class := range cleanupClasses {
+			if class.included(request) {
+				where, args := cleanupWhere("t", class.table, class.age, request)
+				if _, err := tx.ExecContext(ctx, `DELETE FROM `+class.table+` AS t `+where, args...); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	if request.IncludeDependencies {
-		count, err := s.countCleanupRows(ctx, tx, "dependency_inventory", "last_observed_at", request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		report.Counts["dependencies"] = count
-		if !request.DryRun {
-			if err := s.deleteCleanupRows(ctx, tx, "dependency_inventory", "last_observed_at", request); err != nil {
-				return control.MaintenanceCleanupReport{}, err
-			}
-		}
-	}
-	if request.IncludeBaselineFindings {
-		count, err := s.countCleanupRows(ctx, tx, "baseline_findings", "observed_at", request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		report.Counts["baseline_findings"] = count
-		if !request.DryRun {
-			if err := s.deleteCleanupRows(ctx, tx, "baseline_findings", "observed_at", request); err != nil {
-				return control.MaintenanceCleanupReport{}, err
-			}
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return control.MaintenanceCleanupReport{}, err
-	}
-	if analytics, ok := s.analytics.(MaintenanceAnalytics); ok {
-		analyticsReport, err := analytics.CleanupOperationalData(ctx, request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		for key, count := range analyticsReport.Counts {
-			report.Counts[key] = count
-		}
-	}
-	if !request.DryRun {
-		if err := s.audit(ctx, s.db, actorID, "maintenance.cleanup", "operational-data", map[string]any{
+		if err := s.audit(ctx, tx, control.AuditMaintenanceCleanup, "operational-data", map[string]any{
 			"application_id": request.ApplicationID,
-			"before":         request.Before.Format(time.RFC3339),
+			"before":         request.Before.Format(time.RFC3339Nano),
 			"counts":         report.Counts,
 		}); err != nil {
-			return control.MaintenanceCleanupReport{}, err
+			return err
 		}
+		return touchEventMonths(ctx, tx, months)
+	})
+	if err != nil {
+		return control.MaintenanceCleanupReport{}, err
 	}
 	return report, nil
 }
 
-func (s *Store) ListAuditLogs(ctx context.Context) ([]control.AuditLog, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, COALESCE(actor_id, ''), action, resource, details::text, created_at
-		FROM audit_logs
-		ORDER BY created_at DESC
-		LIMIT 500
-	`)
+// cleanupClasses are the classes a cleanup takes by their own age, besides
+// events: table holds them, age is the column that dates them and count is
+// where the report counts them.
+var cleanupClasses = []struct {
+	table, age string
+	included   func(control.MaintenanceCleanupRequest) bool
+	count      func(*control.MaintenanceCleanupCounts) *int
+}{
+	{"alert_deliveries", "created_at",
+		func(r control.MaintenanceCleanupRequest) bool { return r.IncludeAlertDeliveries },
+		func(c *control.MaintenanceCleanupCounts) *int { return &c.AlertDeliveries }},
+	{"application_dependencies", "last_observed_at",
+		func(r control.MaintenanceCleanupRequest) bool { return r.IncludeDependencies },
+		func(c *control.MaintenanceCleanupCounts) *int { return &c.Dependencies }},
+	{"baseline_findings", "observed_at",
+		func(r control.MaintenanceCleanupRequest) bool { return r.IncludeBaselineFindings },
+		func(c *control.MaintenanceCleanupCounts) *int { return &c.BaselineFindings }},
+}
+
+// cleanupEvents deletes the events the cleanup selects, and with them their
+// deliveries (ON DELETE CASCADE), and records the analytics cleanup that
+// goes with them. It returns an event of each month it took events from.
+func cleanupEvents(ctx context.Context, tx *sql.Tx, request control.MaintenanceCleanupRequest) ([]control.EventTime, error) {
+	where, args := cleanupWhere("t", "event_ingest_outbox", "occurred_at", request)
+	rows, err := tx.QueryContext(ctx, `
+		WITH taken AS (DELETE FROM event_ingest_outbox AS t `+where+` RETURNING t.occurred_at)
+		SELECT min(occurred_at) FROM taken GROUP BY date_trunc('month', occurred_at AT TIME ZONE 'UTC')
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var logs []control.AuditLog
+	var months []control.EventTime
 	for rows.Next() {
-		var log control.AuditLog
-		var details string
-		if err := rows.Scan(&log.ID, &log.ActorID, &log.Action, &log.Resource, &details, &log.CreatedAt); err != nil {
+		var at control.EventTime
+		if err := rows.Scan(&at); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(details), &log.Details); err != nil {
-			return nil, err
+		months = append(months, at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var application *string
+	if request.ApplicationID != "" {
+		application = &request.ApplicationID
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO analytics_cleanups (before, application_id) VALUES ($1, $2)`, request.Before, application)
+	return months, err
+}
+
+// countCleanup counts the rows the cleanup takes, each once: a delivery of
+// an event the cleanup takes is cascaded, whatever its age.
+func countCleanup(ctx context.Context, tx *sql.Tx, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupCounts, error) {
+	var counts control.MaintenanceCleanupCounts
+	events, args := cleanupWhere("e", "event_ingest_outbox", "occurred_at", request)
+	if request.IncludeEvents {
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*), COALESCE(SUM((SELECT COUNT(*) FROM alert_deliveries AS d WHERE d.event_id = e.id)), 0)
+			FROM event_ingest_outbox AS e `+events, args...).Scan(&counts.Events, &counts.CascadedAlertDeliveries); err != nil {
+			return counts, err
 		}
-		logs = append(logs, log)
 	}
-	return logs, rows.Err()
-}
-
-func (s *Store) RecordAuditLog(ctx context.Context, actorID string, action string, resource string, details map[string]any) error {
-	return s.audit(ctx, s.db, actorID, action, resource, details)
-}
-
-func emptyMaintenanceCleanupReport(request control.MaintenanceCleanupRequest) control.MaintenanceCleanupReport {
-	return control.MaintenanceCleanupReport{
-		ApplicationID: request.ApplicationID,
-		Before:        request.Before,
-		DryRun:        request.DryRun,
-		Counts: map[string]int{
-			"events":                   0,
-			"dependencies":             0,
-			"baseline_findings":        0,
-			"alert_deliveries":         0,
-			"clickhouse_events":        0,
-			"clickhouse_event_details": 0,
-			"clickhouse_dependencies":  0,
-			"clickhouse_rollups":       0,
-		},
+	for _, class := range cleanupClasses {
+		if !class.included(request) {
+			continue
+		}
+		where, _ := cleanupWhere("t", class.table, class.age, request)
+		if class.table == "alert_deliveries" && request.IncludeEvents {
+			where += ` AND NOT EXISTS (SELECT 1 FROM event_ingest_outbox AS e ` + events + ` AND e.id = t.event_id)`
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+class.table+` AS t `+where, args...).Scan(class.count(&counts)); err != nil {
+			return counts, err
+		}
 	}
+	return counts, nil
 }
 
-func (s *Store) countCleanupRows(ctx context.Context, q queryer, table string, timeColumn string, request control.MaintenanceCleanupRequest) (int, error) {
-	where, args := cleanupWhere(table, timeColumn, request)
-	var count int
-	if err := q.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s AS t %s`, table, where), args...).Scan(&count); err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
-func (s *Store) deleteCleanupRows(ctx context.Context, q queryer, table string, timeColumn string, request control.MaintenanceCleanupRequest) error {
-	where, args := cleanupWhere(table, timeColumn, request)
-	_, err := q.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS t %s`, table, where), args...)
-	return err
-}
-
-func cleanupWhere(table string, timeColumn string, request control.MaintenanceCleanupRequest) (string, []any) {
+// cleanupWhere selects, from table as alias, the rows from before the
+// cutoff by their age column, of the request's application when it names
+// one. Its arguments are the cutoff and the application, in that order,
+// whatever the table.
+func cleanupWhere(alias string, table string, age string, request control.MaintenanceCleanupRequest) (string, []any) {
 	args := []any{request.Before}
-	where := fmt.Sprintf(`WHERE t.%s < $1`, timeColumn)
+	where := fmt.Sprintf(`WHERE %s.%s < $1`, alias, age)
 	if request.ApplicationID == "" {
 		return where, args
 	}
 	args = append(args, request.ApplicationID)
 	if table == "alert_deliveries" {
-		where += ` AND EXISTS (
-			SELECT 1 FROM event_ingest_outbox AS e
-			WHERE e.id = t.event_id AND e.application_id = $2
-		)`
-		return where, args
+		return where + fmt.Sprintf(` AND EXISTS (SELECT 1 FROM event_ingest_outbox AS owner WHERE owner.id = %s.event_id AND owner.application_id = $2)`, alias), args
 	}
-	where += ` AND t.application_id = $2`
-	return where, args
-}
-
-func scanSystemSetting(row interface {
-	Scan(...any) error
-}) (control.SystemSetting, error) {
-	var setting control.SystemSetting
-	var valueJSON string
-	if err := row.Scan(&setting.Key, &valueJSON, &setting.UpdatedBy, &setting.UpdatedAt); err != nil {
-		return control.SystemSetting{}, err
-	}
-	if err := json.Unmarshal([]byte(valueJSON), &setting.Value); err != nil {
-		return control.SystemSetting{}, err
-	}
-	return setting, nil
-}
-
-func scanApplicationSetting(row interface {
-	Scan(...any) error
-}) (control.ApplicationSetting, error) {
-	var setting control.ApplicationSetting
-	var valueJSON string
-	if err := row.Scan(&setting.ApplicationID, &setting.EnvironmentID, &setting.Key, &valueJSON, &setting.UpdatedBy, &setting.UpdatedAt); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	if err := json.Unmarshal([]byte(valueJSON), &setting.Value); err != nil {
-		return control.ApplicationSetting{}, err
-	}
-	return setting, nil
+	return where + fmt.Sprintf(` AND %s.application_id = $2`, alias), args
 }
 
 func normalizeSettingKey(key string) string {

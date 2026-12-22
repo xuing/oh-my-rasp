@@ -1,163 +1,125 @@
 package control
 
 import (
-	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
-func (s *MemoryStore) IngestDependency(_ context.Context, dep Dependency) (Dependency, error) {
-	dep = NormalizeDependency(dep)
-	if dep.Name == "" {
-		return Dependency{}, fmt.Errorf("%w: dependency name is required", ErrInvalid)
+// Severity ranks order dependencies by their worst vulnerability. Rank 0 is
+// "no vulnerability"; a vulnerability whose severity is none of the four
+// known ones ranks as unknown, below low, so it is still counted as risk.
+const (
+	severityRankNone     = 0
+	severityRankUnknown  = 1
+	severityRankLow      = 2
+	severityRankMedium   = 3
+	severityRankHigh     = 4
+	severityRankCritical = 5
+)
+
+const (
+	inventoryDefaultLimit = 100
+	inventoryMaxLimit     = 500
+	inventoryMaxQuery     = 200
+	inventoryMaxEcosystem = 50
+)
+
+var (
+	vulnerabilitySeverities = []string{"critical", "high", "medium", "low"}
+	baselineSeverities      = []string{"critical", "high", "medium", "low", "info"}
+	baselineStatuses        = []string{"failed", "warning", "passed", "suppressed"}
+)
+
+// SeverityRank is the rank of a vulnerability severity name; names other
+// than critical, high, medium and low rank as unknown.
+func SeverityRank(severity string) int {
+	switch severity {
+	case "critical":
+		return severityRankCritical
+	case "high":
+		return severityRankHigh
+	case "medium":
+		return severityRankMedium
+	case "low":
+		return severityRankLow
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	dep.ID = newID("dep")
-	if dep.ObservedAt.IsZero() {
-		dep.ObservedAt = s.now()
-	}
-	s.dependencies[dep.ID] = dep
-	s.audit(actorIDForAgent(dep.AgentID), "dependency.ingest", dep.ID, map[string]any{
-		"application_id": dep.ApplicationID,
-		"ecosystem":      dep.Ecosystem,
-		"package_path":   dep.PackagePath,
-		"name":           dep.Name,
-		"version":        dep.Version,
-	})
-	return dep, nil
+	return severityRankUnknown
 }
 
-func (s *MemoryStore) IngestBaselineFinding(_ context.Context, finding BaselineFinding) (BaselineFinding, error) {
-	finding = NormalizeBaselineFinding(finding)
-	if finding.CheckID == "" || finding.Title == "" || finding.ApplicationID == "" || finding.EnvironmentID == "" || finding.AgentID == "" {
-		return BaselineFinding{}, fmt.Errorf("%w: baseline finding scope, check, and title are required", ErrInvalid)
+func severityOfRank(rank int) string {
+	switch rank {
+	case severityRankCritical:
+		return "critical"
+	case severityRankHigh:
+		return "high"
+	case severityRankMedium:
+		return "medium"
+	case severityRankLow:
+		return "low"
+	case severityRankUnknown:
+		return "unknown"
 	}
-	if !slices.Contains([]string{"critical", "high", "medium", "low", "info"}, finding.Severity) {
-		return BaselineFinding{}, fmt.Errorf("%w: unsupported baseline severity", ErrInvalid)
-	}
-	if !slices.Contains([]string{"failed", "warning", "passed", "suppressed"}, finding.Status) {
-		return BaselineFinding{}, fmt.Errorf("%w: unsupported baseline status", ErrInvalid)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	finding.ID = newID("bsl")
-	if finding.ObservedAt.IsZero() {
-		finding.ObservedAt = s.now()
-	}
-	s.baselineFindings[finding.ID] = finding
-	s.audit(actorIDForAgent(finding.AgentID), "baseline.ingest", finding.ID, map[string]any{
-		"application_id": finding.ApplicationID,
-		"environment_id": finding.EnvironmentID,
-		"agent_id":       finding.AgentID,
-		"check_id":       finding.CheckID,
-		"severity":       finding.Severity,
-		"status":         finding.Status,
-	})
-	return finding, nil
+	return ""
 }
 
-func (s *MemoryStore) ListDependencies(_ context.Context, query DependencyQuery) ([]Dependency, error) {
-	query = NormalizeDependencyQuery(query)
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	dependencies := make([]Dependency, 0, len(s.dependencies))
-	for _, dep := range s.dependencies {
-		if DependencyMatchesQuery(dep, query) {
-			dependencies = append(dependencies, dep)
-		}
+// Assess sorts the vulnerabilities (highest severity, then CVSS, then id) and
+// computes MaxSeverity and KnownExploited from all of them, so no reader has
+// to trust the order the reporter used. A dependency without vulnerabilities
+// has no MaxSeverity.
+func (d *Dependency) Assess() {
+	slices.SortStableFunc(d.Vulnerabilities, compareVulnerabilities)
+	rank := severityRankNone
+	d.KnownExploited = false
+	for _, vulnerability := range d.Vulnerabilities {
+		rank = max(rank, SeverityRank(vulnerability.Severity))
+		d.KnownExploited = d.KnownExploited || vulnerability.KnownExploited
 	}
-	sort.Slice(dependencies, func(i, j int) bool { return dependencies[i].ObservedAt.After(dependencies[j].ObservedAt) })
-	if len(dependencies) > query.Limit {
-		dependencies = dependencies[:query.Limit]
-	}
-	return dependencies, nil
+	d.MaxSeverity = severityOfRank(rank)
 }
 
-func (s *MemoryStore) DependencySummary(_ context.Context, queries ...DependencyQuery) (DependencySummary, error) {
-	query := first(queries)
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	summary := DependencySummary{
-		DependenciesByEcosystem:   map[string]int{},
-		VulnerabilitiesBySeverity: map[string]int{},
+// SeverityRank is the rank of the dependency's worst vulnerability, 0 for
+// none. Assess must have run.
+func (d Dependency) SeverityRank() int {
+	if d.MaxSeverity == "" {
+		return severityRankNone
 	}
-	for _, dep := range s.dependencies {
-		if !query.Scope.Matches(dep.ApplicationID, query.ApplicationID) {
-			continue
-		}
-		if query.AgentID != "" && dep.AgentID != query.AgentID {
-			continue
-		}
-		summary.DependencyCount++
-		incrementIfPresent(summary.DependenciesByEcosystem, dep.Ecosystem)
-		if len(dep.Vulnerabilities) > 0 {
-			summary.VulnerableDependencyCount++
-		}
-		for _, vulnerability := range dep.Vulnerabilities {
-			incrementIfPresent(summary.VulnerabilitiesBySeverity, vulnerability.Severity)
-			if vulnerability.KnownExploited {
-				summary.KnownExploitedCount++
-			}
-		}
-	}
-	return summary, nil
+	return SeverityRank(d.MaxSeverity)
 }
 
-func NormalizeDependencyQuery(query DependencyQuery) DependencyQuery {
-	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
-	query.AgentID = strings.TrimSpace(query.AgentID)
-	query.VulnerabilitySeverity = strings.ToLower(strings.TrimSpace(query.VulnerabilitySeverity))
-	query.Limit = listLimit(query.Limit)
-	return query
+// MaxCVSS is the highest CVSS score among the vulnerabilities, 0 for none.
+func (d Dependency) MaxCVSS() float64 {
+	score := 0.0
+	for _, vulnerability := range d.Vulnerabilities {
+		score = max(score, vulnerability.CVSS)
+	}
+	return score
 }
 
-func DependencyMatchesQuery(dep Dependency, query DependencyQuery) bool {
-	if !query.Scope.Matches(dep.ApplicationID, query.ApplicationID) {
-		return false
+func compareVulnerabilities(a, b DependencyVulnerability) int {
+	if byRank := SeverityRank(b.Severity) - SeverityRank(a.Severity); byRank != 0 {
+		return byRank
 	}
-	if query.AgentID != "" && dep.AgentID != query.AgentID {
-		return false
+	switch {
+	case a.CVSS > b.CVSS:
+		return -1
+	case a.CVSS < b.CVSS:
+		return 1
 	}
-	if query.Name != "" && dep.Name != query.Name {
-		return false
-	}
-	if query.Ecosystem != "" && dep.Ecosystem != query.Ecosystem {
-		return false
-	}
-	if query.VulnerabilitySeverity != "" && !DependencyHasVulnerabilitySeverity(dep, query.VulnerabilitySeverity) {
-		return false
-	}
-	if !query.ObservedAfter.IsZero() && dep.ObservedAt.Before(query.ObservedAfter) {
-		return false
-	}
-	if !query.ObservedBefore.IsZero() && dep.ObservedAt.After(query.ObservedBefore) {
-		return false
-	}
-	return true
+	return strings.Compare(a.ID, b.ID)
 }
 
-func (s *MemoryStore) ListBaselineFindings(_ context.Context, query BaselineFindingQuery) ([]BaselineFinding, error) {
-	query = NormalizeBaselineFindingQuery(query)
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	findings := make([]BaselineFinding, 0, len(s.baselineFindings))
-	for _, finding := range s.baselineFindings {
-		if BaselineFindingMatchesQuery(finding, query) {
-			findings = append(findings, finding)
-		}
-	}
-	sort.Slice(findings, func(i, j int) bool { return findings[i].ObservedAt.After(findings[j].ObservedAt) })
-	if len(findings) > query.Limit {
-		findings = findings[:query.Limit]
-	}
-	return findings, nil
-}
-
+// NormalizeDependency trims and lowercases what reporters send and sorts the
+// vulnerabilities. Every reported vulnerability is kept as reported, repeated
+// ids included, since the copies can carry different remediation; only a CVSS
+// score outside 0 to 10 means "no score".
 func NormalizeDependency(dep Dependency) Dependency {
 	dep.ApplicationID = strings.TrimSpace(dep.ApplicationID)
+	dep.EnvironmentID = strings.TrimSpace(dep.EnvironmentID)
 	dep.AgentID = strings.TrimSpace(dep.AgentID)
 	dep.Name = strings.TrimSpace(dep.Name)
 	dep.Version = strings.TrimSpace(dep.Version)
@@ -165,20 +127,46 @@ func NormalizeDependency(dep Dependency) Dependency {
 	dep.PackagePath = strings.TrimSpace(dep.PackagePath)
 	dep.Licenses = normalizeStringList(dep.Licenses)
 	dep.Vulnerabilities = normalizeDependencyVulnerabilities(dep.Vulnerabilities)
+	dep.Assess()
 	return dep
 }
 
-func DependencyHasVulnerabilitySeverity(dep Dependency, severity string) bool {
-	severity = strings.ToLower(strings.TrimSpace(severity))
-	if severity == "" {
-		return true
-	}
-	for _, vulnerability := range dep.Vulnerabilities {
-		if strings.ToLower(strings.TrimSpace(vulnerability.Severity)) == severity {
-			return true
+func normalizeDependencyVulnerabilities(vulnerabilities []DependencyVulnerability) []DependencyVulnerability {
+	var result []DependencyVulnerability
+	for _, vulnerability := range vulnerabilities {
+		vulnerability.ID = strings.TrimSpace(vulnerability.ID)
+		vulnerability.Severity = strings.ToLower(strings.TrimSpace(vulnerability.Severity))
+		vulnerability.FixedVersion = strings.TrimSpace(vulnerability.FixedVersion)
+		if vulnerability.ID == "" && vulnerability.Severity == "" {
+			continue
 		}
+		if vulnerability.CVSS < 0 || vulnerability.CVSS > 10 || math.IsNaN(vulnerability.CVSS) {
+			vulnerability.CVSS = 0
+		}
+		result = append(result, vulnerability)
 	}
-	return false
+	slices.SortStableFunc(result, compareVulnerabilities)
+	return result
+}
+
+// ValidateDependency refuses a report with nothing to identify the package.
+func ValidateDependency(dep Dependency) error {
+	if dep.Name == "" {
+		return fmt.Errorf("%w: dependency name is required", ErrInvalid)
+	}
+	return nil
+}
+
+// ObservationTime is the instant a report is stored under: the reporter's, or
+// now when it sent none, cut to the microsecond because that is all PostgreSQL
+// keeps. The store applies it before it compares, persists or answers, so two
+// instants closer than that are equal everywhere, the later arrival wins, and
+// an answer equals what a later read returns.
+func ObservationTime(observed time.Time, now func() time.Time) time.Time {
+	if observed.IsZero() {
+		observed = now()
+	}
+	return observed.UTC().Truncate(time.Microsecond)
 }
 
 func NormalizeBaselineFinding(finding BaselineFinding) BaselineFinding {
@@ -201,55 +189,131 @@ func NormalizeBaselineFinding(finding BaselineFinding) BaselineFinding {
 	return finding
 }
 
-func NormalizeBaselineFindingQuery(query BaselineFindingQuery) BaselineFindingQuery {
-	query.Severity = strings.ToLower(strings.TrimSpace(query.Severity))
-	query.Status = strings.ToLower(strings.TrimSpace(query.Status))
-	query.Category = strings.ToLower(strings.TrimSpace(query.Category))
-	query.Limit = listLimit(query.Limit)
-	return query
+// ValidateBaselineFinding checks what the database would otherwise refuse
+// with a constraint error, so a bad report is answered as invalid input.
+func ValidateBaselineFinding(finding BaselineFinding) error {
+	if finding.CheckID == "" || finding.Title == "" || finding.ApplicationID == "" || finding.EnvironmentID == "" || finding.AgentID == "" {
+		return fmt.Errorf("%w: baseline finding scope, check, and title are required", ErrInvalid)
+	}
+	if !slices.Contains(baselineSeverities, finding.Severity) {
+		return fmt.Errorf("%w: unsupported baseline severity", ErrInvalid)
+	}
+	if !slices.Contains(baselineStatuses, finding.Status) {
+		return fmt.Errorf("%w: unsupported baseline status", ErrInvalid)
+	}
+	return nil
 }
 
-func BaselineFindingMatchesQuery(finding BaselineFinding, query BaselineFindingQuery) bool {
-	if !query.Scope.Matches(finding.ApplicationID, query.ApplicationID) {
-		return false
+// NormalizeDependencyQuery validates the filters as the caller sent them, then
+// trims them and applies the default page. The contract's enums are case
+// sensitive and its length limits count what was sent, so checking after
+// normalizing would accept values the contract forbids. The store calls it,
+// so every caller gets the same answer.
+func NormalizeDependencyQuery(query DependencyQuery) (DependencyQuery, error) {
+	var fields []FieldError
+	fields = checkLength(fields, "/q", query.Q, inventoryMaxQuery)
+	fields = checkLength(fields, "/ecosystem", query.Ecosystem, inventoryMaxEcosystem)
+	fields = checkEnum(fields, "/min_severity", query.MinSeverity, vulnerabilitySeverities)
+	query.Limit, query.Offset, fields = normalizePaging(query.Limit, query.Offset, fields)
+	if len(fields) > 0 {
+		return DependencyQuery{}, ValidationError{Fields: fields}
 	}
-	if query.EnvironmentID != "" && finding.EnvironmentID != query.EnvironmentID {
-		return false
-	}
-	if query.AgentID != "" && finding.AgentID != query.AgentID {
-		return false
-	}
-	if query.Severity != "" && finding.Severity != query.Severity {
-		return false
-	}
-	if query.Status != "" && finding.Status != query.Status {
-		return false
-	}
-	if query.Category != "" && finding.Category != query.Category {
-		return false
-	}
-	if !query.ObservedAfter.IsZero() && finding.ObservedAt.Before(query.ObservedAfter) {
-		return false
-	}
-	if !query.ObservedBefore.IsZero() && finding.ObservedAt.After(query.ObservedBefore) {
-		return false
-	}
-	return true
+	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
+	query.EnvironmentID = strings.TrimSpace(query.EnvironmentID)
+	query.Q = strings.TrimSpace(query.Q)
+	query.Ecosystem = strings.ToLower(strings.TrimSpace(query.Ecosystem))
+	return query, nil
 }
 
-func normalizeDependencyVulnerabilities(vulnerabilities []DependencyVulnerability) []DependencyVulnerability {
-	if len(vulnerabilities) == 0 {
-		return nil
+// NormalizeBaselineFindingQuery is NormalizeDependencyQuery for findings.
+func NormalizeBaselineFindingQuery(query BaselineFindingQuery) (BaselineFindingQuery, error) {
+	var fields []FieldError
+	fields = checkLength(fields, "/q", query.Q, inventoryMaxQuery)
+	fields = checkEnum(fields, "/severity", query.Severity, baselineSeverities)
+	fields = checkEnum(fields, "/status", query.Status, baselineStatuses)
+	query.Limit, query.Offset, fields = normalizePaging(query.Limit, query.Offset, fields)
+	if len(fields) > 0 {
+		return BaselineFindingQuery{}, ValidationError{Fields: fields}
 	}
-	result := make([]DependencyVulnerability, 0, len(vulnerabilities))
-	for _, vulnerability := range vulnerabilities {
-		vulnerability.ID = strings.TrimSpace(vulnerability.ID)
-		vulnerability.Severity = strings.ToLower(strings.TrimSpace(vulnerability.Severity))
-		vulnerability.FixedVersion = strings.TrimSpace(vulnerability.FixedVersion)
-		if vulnerability.ID == "" && vulnerability.Severity == "" {
-			continue
+	query.ApplicationID = strings.TrimSpace(query.ApplicationID)
+	query.EnvironmentID = strings.TrimSpace(query.EnvironmentID)
+	query.Q = strings.TrimSpace(query.Q)
+	return query, nil
+}
+
+// checkLength holds a value to the contract's maxLength as it was submitted:
+// a caller that trims afterwards still answers for the padding it sent.
+func checkLength(fields []FieldError, path, value string, limit int) []FieldError {
+	if utf8.RuneCountInString(value) > limit {
+		return append(fields, FieldError{Path: path, Code: FieldTooLong, Message: fmt.Sprintf("must be at most %d characters", limit)})
+	}
+	return fields
+}
+
+func checkEnum(fields []FieldError, path, value string, allowed []string) []FieldError {
+	if value == "" || slices.Contains(allowed, value) {
+		return fields
+	}
+	return append(fields, FieldError{Path: path, Code: FieldInvalid, Message: "must be " + joinWithOr(allowed)})
+}
+
+func joinWithOr(words []string) string {
+	last := len(words) - 1
+	return strings.Join(words[:last], ", ") + " or " + words[last]
+}
+
+func normalizePaging(limit, offset int, fields []FieldError) (int, int, []FieldError) {
+	switch {
+	case limit == 0:
+		limit = inventoryDefaultLimit
+	case limit < 1 || limit > inventoryMaxLimit:
+		fields = append(fields, FieldError{Path: "/limit", Code: FieldOutOfRange, Message: "must be between 1 and 500"})
+	}
+	if offset < 0 {
+		fields = append(fields, FieldError{Path: "/offset", Code: FieldOutOfRange, Message: "must be 0 or more"})
+	}
+	return limit, offset, fields
+}
+
+// InventoryPaging resolves the limit and offset a request carried, nil when
+// absent, against the contract's bounds.
+func InventoryPaging(limit, offset *int) (int, int, error) {
+	l, o := 0, 0
+	if limit != nil {
+		l = *limit
+		if l == 0 {
+			l = -1 // an explicit 0 is out of range, not "use the default"
 		}
-		result = append(result, vulnerability)
 	}
-	return result
+	if offset != nil {
+		o = *offset
+	}
+	_, _, fields := normalizePaging(l, o, nil)
+	if len(fields) > 0 {
+		return 0, 0, ValidationError{Fields: fields}
+	}
+	if l == 0 {
+		l = inventoryDefaultLimit
+	}
+	return l, o, nil
+}
+
+// NewSeverityCounts is the BySeverity map of a summary with nothing counted.
+func NewSeverityCounts() map[string]int {
+	return map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "unknown": 0}
+}
+
+// SortedEcosystemCounts orders ecosystems by count, then name.
+func SortedEcosystemCounts(counts map[string]int) []DependencyEcosystemCount {
+	sorted := make([]DependencyEcosystemCount, 0, len(counts))
+	for ecosystem, count := range counts {
+		sorted = append(sorted, DependencyEcosystemCount{Ecosystem: ecosystem, Count: count})
+	}
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Count != sorted[j].Count {
+			return sorted[i].Count > sorted[j].Count
+		}
+		return sorted[i].Ecosystem < sorted[j].Ecosystem
+	})
+	return sorted
 }

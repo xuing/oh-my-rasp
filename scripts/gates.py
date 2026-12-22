@@ -27,6 +27,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ALL_LINES = "java8,java11,java17,java17-on-21,java21,java25"
 GO = '"$(awk \'$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }\' api/Dockerfile)"'
+CI_SERVICES = "docker compose -f deploy/docker-compose.ci-services.yml"
+# The service variables of the backend job in control.yml, for a container on the host network.
+API_TEST_ENV = {
+    "OHMYRASP_POSTGRES_TEST_DSN": "postgres://ohmyrasp:ohmyrasp@localhost:55432/ohmyrasp?sslmode=disable",
+    "OHMYRASP_CLICKHOUSE_TEST_DSN": "clickhouse://ohmyrasp:ohmyrasp@localhost:59000?database=default",
+    "OHMYRASP_VALKEY_TEST_ADDR": "localhost:56379",
+}
+API_TEST_ENV_FLAGS = " ".join(f"-e {name}='{value}'" for name, value in API_TEST_ENV.items())
+
+
+def with_ci_services(command: str) -> str:
+    """command with the API's integration services up, as control.yml runs it: logs on failure, teardown always.
+    Services that already run belong to someone else, and so do their volumes: they are used and left as they are."""
+    return (f"if [ -z \"$({CI_SERVICES} ps -q)\" ]; then trap '{CI_SERVICES} down -v' EXIT; fi; "
+            f"{{ {CI_SERVICES} up -d --wait && {command}; }} || {{ {CI_SERVICES} logs --no-color; exit 1; }}")
 
 
 @dataclass(frozen=True)
@@ -84,14 +99,18 @@ GATES = (
           f"java-agent/scripts/check-agent.sh --artifact all --line {ALL_LINES} all"), needs="docker", slow=True,
          local="agent.yml runs probes/run.py for each row of the runtime-compatibility matrix, "
                "with each line's JAR and then with --artifact all"),
-    Gate("api", "Go control-plane API tests, including the generated-bindings freshness test", ("api/",),
-         (f'mkdir -p "${{OHMYRASP_GO_MODCACHE:-$HOME/.cache/ohmyrasp-go-modcache}}" && '
-          f'docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOMODCACHE=/go/pkg/mod '
-          f'-v "${{OHMYRASP_GO_MODCACHE:-$HOME/.cache/ohmyrasp-go-modcache}}":/go/pkg/mod -v "$PWD/api":/src -w /src {GO} go test ./...',),
+    Gate("api", "Go control-plane API tests against PostgreSQL, ClickHouse and Valkey, including the generated-bindings freshness test",
+         ("api/", "deploy/docker-compose.ci-services.yml"),
+         (with_ci_services(
+             f'mkdir -p "${{OHMYRASP_GO_MODCACHE:-$HOME/.cache/ohmyrasp-go-modcache}}" && '
+             f'docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/go-build '
+             f'-e GOMODCACHE=/go/pkg/mod {API_TEST_ENV_FLAGS} '
+             f'-v "${{OHMYRASP_GO_MODCACHE:-$HOME/.cache/ohmyrasp-go-modcache}}":/go/pkg/mod -v "$PWD/api":/src -w /src '
+             f'{GO} go test ./...'),),
          needs="docker",
          local="control.yml runs `go test ./...` with the integration services up"),
-    Gate("console", "React console: i18n parity, build, lint, types, end-to-end", ("console/",),
-         ("cd console && npm ci", "cd console && npm run build", "cd console && npm test"),
+    Gate("console", "React console: generated code, format, lint, theme classes, types, unit tests, build", ("console/",),
+         ("cd console && npm ci", "cd console && npm test", "cd console && npm run build"),
          ci="control.yml", needs="node"),
     Gate("daemon", "Rust daemon: format, lints, tests (the tests read the agent-daemon contract examples)",
          ("daemon/", "java-agent/contracts/"),

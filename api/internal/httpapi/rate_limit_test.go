@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 func TestRateLimiterRejectsAPIRequests(t *testing.T) {
-	server := NewServer(testMemoryStore(time.Now), slog.Default()).
+	server := NewServer(testStore(t, time.Now), slog.Default()).
 		WithRateLimiter(staticLimiter{allowed: false}, 1, time.Minute)
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"admin@ohmyrasp.local","password":"change-me"}`))
@@ -31,7 +32,7 @@ func TestRateLimiterRejectsAPIRequests(t *testing.T) {
 }
 
 func TestRateLimiterSkipsHealthEndpoints(t *testing.T) {
-	server := NewServer(testMemoryStore(time.Now), slog.Default()).
+	server := NewServer(testStore(t, time.Now), slog.Default()).
 		WithRateLimiter(staticLimiter{allowed: false}, 1, time.Minute)
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/healthz", nil)
@@ -46,7 +47,7 @@ func TestRateLimiterSkipsHealthEndpoints(t *testing.T) {
 func TestUntrustedProxyCannotSpoofForwardedIP(t *testing.T) {
 	limiter := newRecordingLimiter(1)
 	// Default server has no trusted proxies configured.
-	handler := NewServer(testMemoryStore(time.Now), discardLogger()).
+	handler := NewServer(testStore(t, time.Now), discardLogger()).
 		WithRateLimiter(limiter, 1, time.Minute).
 		Routes()
 
@@ -83,7 +84,7 @@ func TestTrustedProxyHonorsForwardedHeadersRightToLeft(t *testing.T) {
 		t.Fatalf("parse trusted proxies: %v", err)
 	}
 	limiter := newRecordingLimiter(10)
-	server := NewServer(testMemoryStore(time.Now), discardLogger()).
+	server := NewServer(testStore(t, time.Now), discardLogger()).
 		WithTrustedProxies(prefixes).
 		WithRateLimiter(limiter, 10, time.Minute)
 	handler := server.Routes()
@@ -130,16 +131,17 @@ func TestTrustedProxyHonorsForwardedHeadersRightToLeft(t *testing.T) {
 }
 
 func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
-	store := testMemoryStore(time.Now)
-	app, err := store.CreateApplication(context.Background(), "usr_admin", control.Application{Name: "Rate Limit App"})
+	store := testStore(t, time.Now)
+	admin := seededAdmin(t, store)
+	app, err := store.CreateApplication(admin.In(context.Background()), control.Application{Name: "Rate Limit App"})
 	if err != nil {
 		t.Fatalf("create app: %v", err)
 	}
-	env, err := store.CreateEnvironment(context.Background(), "usr_admin", app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(context.Background()), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	agentA, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+	agentA, err := storetest.RegisterAgent(context.Background(), store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "node-a",
 		Runtime:       "java",
@@ -148,7 +150,7 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register agent A: %v", err)
 	}
-	agentB, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+	agentB, err := storetest.RegisterAgent(context.Background(), store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "node-b",
 		Runtime:       "java",
@@ -183,31 +185,27 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 		return rec.Code
 	}
 
-	// Exhaust agent A's quota (limit=1); use a fresh IP on the second call so
-	// the identity bucket (agent:A) is what rejects, not the IP bucket.
-	if code := callHeartbeat(agentA.ID, "198.51.100.10:40001"); code != http.StatusOK {
+	// Every call comes from one address, as from a fleet behind one gateway.
+	const gateway = "198.51.100.10:40001"
+	if code := callHeartbeat(agentA.ID, gateway); code != http.StatusOK {
 		t.Fatalf("agent A first heartbeat: expected 200, got %d", code)
 	}
-	if code := callHeartbeat(agentA.ID, "198.51.100.11:40002"); code != http.StatusTooManyRequests {
+	if code := callHeartbeat(agentA.ID, gateway); code != http.StatusTooManyRequests {
 		t.Fatalf("agent A second heartbeat: expected 429, got %d", code)
 	}
 	// Agent B shares the same app credentials, but must have its own bucket.
-	if code := callPolicy(agentB.ID, "198.51.100.20:40003"); code != http.StatusOK {
+	if code := callPolicy(agentB.ID, gateway); code != http.StatusOK {
 		t.Fatalf("agent B first policy pull: expected 200 despite agent A exhaustion, got %d", code)
 	}
-	if code := callPolicy(agentB.ID, "198.51.100.21:40004"); code != http.StatusTooManyRequests {
+	if code := callPolicy(agentB.ID, gateway); code != http.StatusTooManyRequests {
 		t.Fatalf("agent B second policy pull: expected 429, got %d", code)
 	}
 
 	keys := limiter.seenKeys()
 	wantKeys := []string{
-		"ip:198.51.100.10",
 		"agent:" + agentA.ID,
-		"ip:198.51.100.11",
 		"agent:" + agentA.ID,
-		"ip:198.51.100.20",
 		"agent:" + agentB.ID,
-		"ip:198.51.100.21",
 		"agent:" + agentB.ID,
 	}
 	if len(keys) != len(wantKeys) {
@@ -221,16 +219,17 @@ func TestRateLimiterUsesDistinctBucketsPerAgentID(t *testing.T) {
 }
 
 func TestUnauthenticatedAgentRequestsCannotExhaustAgentQuota(t *testing.T) {
-	store := testMemoryStore(time.Now)
-	app, err := store.CreateApplication(context.Background(), "usr_admin", control.Application{Name: "Auth Scope App"})
+	store := testStore(t, time.Now)
+	admin := seededAdmin(t, store)
+	app, err := store.CreateApplication(admin.In(context.Background()), control.Application{Name: "Auth Scope App"})
 	if err != nil {
 		t.Fatalf("create app: %v", err)
 	}
-	env, err := store.CreateEnvironment(context.Background(), "usr_admin", app.ID, control.Environment{Name: "prod", Kind: "production"})
+	env, err := store.CreateEnvironment(admin.In(context.Background()), app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	agent, err := store.RegisterAgent(context.Background(), app.ID, app.Secret, control.Agent{
+	agent, err := storetest.RegisterAgent(context.Background(), store, app.ID, app.Secret, control.Agent{
 		EnvironmentID: env.ID,
 		Hostname:      "node-victim",
 		Runtime:       "java",
@@ -279,6 +278,40 @@ func TestUnauthenticatedAgentRequestsCannotExhaustAgentQuota(t *testing.T) {
 	}
 }
 
+// An address that keeps presenting credentials that name nobody is refused
+// before they are read, whatever it presents next, and other addresses are not.
+func TestRefusedCredentialsUseUpTheirAddress(t *testing.T) {
+	store := testStore(t, time.Now)
+	limiter := newRecordingLimiter(2)
+	handler := NewServer(store, discardLogger()).
+		WithRateLimiter(limiter, 2, time.Minute).
+		Routes()
+	call := func(path string, remoteAddr string, headers map[string]string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = remoteAddr
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	session := map[string]string{"Authorization": "Bearer guess"}
+	secret := map[string]string{"X-OhMyRasp-App-ID": "app_guess", "X-OhMyRasp-App-Secret": "guess"}
+	if code := call("/api/v1/me", "203.0.113.10:1", session); code != http.StatusUnauthorized {
+		t.Fatalf("guessed session: expected 401, got %d", code)
+	}
+	if code := call("/api/v1/agents/agt_1/policy", "203.0.113.10:2", secret); code != http.StatusUnauthorized {
+		t.Fatalf("guessed secret: expected 401, got %d", code)
+	}
+	if code := call("/api/v1/me", "203.0.113.10:3", session); code != http.StatusTooManyRequests {
+		t.Fatalf("a third guess from the address: expected 429, got %d", code)
+	}
+	if code := call("/api/v1/me", "203.0.113.11:1", session); code != http.StatusUnauthorized {
+		t.Fatalf("a guess from another address: expected 401, got %d", code)
+	}
+}
+
 type staticLimiter struct {
 	allowed bool
 }
@@ -290,6 +323,10 @@ func (s staticLimiter) Allow(_ context.Context, _ string, limit int64, window ti
 		Remaining:  0,
 		RetryAfter: window,
 	}, nil
+}
+
+func (s staticLimiter) Room(ctx context.Context, key string, limit int64, window time.Duration) (control.RateLimitDecision, error) {
+	return s.Allow(ctx, key, limit, window)
 }
 
 type recordingLimiter struct {
@@ -311,7 +348,16 @@ func (l *recordingLimiter) Allow(_ context.Context, key string, limit int64, win
 	defer l.mu.Unlock()
 	l.keys = append(l.keys, key)
 	l.counts[key]++
-	count := l.counts[key]
+	return l.decide(l.counts[key], limit, window), nil
+}
+
+func (l *recordingLimiter) Room(_ context.Context, key string, limit int64, window time.Duration) (control.RateLimitDecision, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.decide(l.counts[key]+1, limit, window), nil
+}
+
+func (l *recordingLimiter) decide(count int64, limit int64, window time.Duration) control.RateLimitDecision {
 	effectiveLimit := limit
 	if l.limit > 0 {
 		effectiveLimit = l.limit
@@ -325,7 +371,7 @@ func (l *recordingLimiter) Allow(_ context.Context, key string, limit int64, win
 		Limit:      effectiveLimit,
 		Remaining:  remaining,
 		RetryAfter: window,
-	}, nil
+	}
 }
 
 func (l *recordingLimiter) seenKeys() []string {

@@ -933,7 +933,7 @@ final class RequestExpressionDetectorTest {
 
     assertAlgorithm(result, "request_expression_header");
     assertEquals(
-        "spring.cloud.function.routing-expression", result.orElseThrow().details().get("header"));
+        "spring.cloud.function.routing-expression", result.orElseThrow().details().get("parameter"));
     assertEquals("spel", result.orElseThrow().details().get("engine"));
     assertEquals(
         String.valueOf(expression.length()), result.orElseThrow().details().get("expressionLength"));
@@ -964,7 +964,7 @@ final class RequestExpressionDetectorTest {
 
     assertAlgorithm(result, "request_expression_header");
     assertEquals(
-        "spring.cloud.function.routing-expression", result.orElseThrow().details().get("header"));
+        "spring.cloud.function.routing-expression", result.orElseThrow().details().get("parameter"));
     assertEquals("[redacted]", result.orElseThrow().request().headers().get("spring.cloud.function.routing-expression"));
   }
 
@@ -984,7 +984,7 @@ final class RequestExpressionDetectorTest {
     var result = engine.detectRequest(context);
 
     assertAlgorithm(result, "request_expression_header");
-    assertEquals("content-type", result.orElseThrow().details().get("header"));
+    assertEquals("content-type", result.orElseThrow().details().get("parameter"));
     assertEquals("ognl", result.orElseThrow().details().get("engine"));
     assertEquals(
         String.valueOf(expression.length()), result.orElseThrow().details().get("expressionLength"));
@@ -1048,7 +1048,7 @@ final class RequestExpressionDetectorTest {
 
     assertAlgorithm(result, "request_jndi_lookup");
     assertEquals("parameter", result.orElseThrow().details().get("source"));
-    assertEquals("action", result.orElseThrow().details().get("name"));
+    assertEquals("action", result.orElseThrow().details().get("parameter"));
     assertEquals("ldap", result.orElseThrow().details().get("protocol"));
     assertEquals(
         String.valueOf(payload.length()), result.orElseThrow().details().get("valueLength"));
@@ -1071,7 +1071,7 @@ final class RequestExpressionDetectorTest {
 
     assertAlgorithm(result, "request_jndi_lookup");
     assertEquals("header", result.orElseThrow().details().get("source"));
-    assertEquals("x-api-version", result.orElseThrow().details().get("name"));
+    assertEquals("x-api-version", result.orElseThrow().details().get("parameter"));
     assertEquals("rmi", result.orElseThrow().details().get("protocol"));
     assertEquals("[redacted]", result.orElseThrow().request().headers().get("x-api-version"));
   }
@@ -1095,7 +1095,7 @@ final class RequestExpressionDetectorTest {
 
     assertAlgorithm(result, "request_jndi_lookup");
     assertEquals("parameter", result.orElseThrow().details().get("source"));
-    assertEquals("url", result.orElseThrow().details().get("name"));
+    assertEquals("url", result.orElseThrow().details().get("parameter"));
     assertEquals("ldap", result.orElseThrow().details().get("protocol"));
     assertEquals(String.valueOf(jndiUrl.length()), result.orElseThrow().details().get("valueLength"));
     assertEquals(List.of("[redacted]"), result.orElseThrow().request().parameters().get("url"));
@@ -1476,7 +1476,7 @@ final class RequestExpressionDetectorTest {
     var result = engine.detectRequest(context);
 
     assertAlgorithm(result, "request_json_patch_expression");
-    assertEquals("path", result.orElseThrow().details().get("field"));
+    assertEquals("path", result.orElseThrow().details().get("parameter"));
     assertEquals("spel", result.orElseThrow().details().get("engine"));
     assertEquals(
         String.valueOf(expression.length()), result.orElseThrow().details().get("expressionLength"));
@@ -1501,7 +1501,7 @@ final class RequestExpressionDetectorTest {
     var result = engine.detectRequest(context);
 
     assertAlgorithm(result, "request_json_patch_expression");
-    assertEquals("path", result.orElseThrow().details().get("field"));
+    assertEquals("path", result.orElseThrow().details().get("parameter"));
     assertEquals("spel", result.orElseThrow().details().get("engine"));
     assertEquals(
         String.valueOf(expression.length()), result.orElseThrow().details().get("expressionLength"));

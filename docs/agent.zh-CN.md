@@ -189,6 +189,14 @@ Agent 刻意把类加载开销前置到启动阶段，换取业务线程热路�
 
 所有线路仅记录应用自身读取调用从请求体返回的数据（Servlet 输入流及 Tomcat 的 reader），Agent 从不主动读流，因此应用未读的请求体不会被检查。每个请求最多追踪一个流、上限 8192 字节/字符、完成前最多决策 16 个中间状态；不记录二进制、multipart 或带 `Content-Encoding` 的请求体；不记录跨线程读取（如 `ReadListener` 或 `AsyncContext.start`）及非 Servlet 栈（如 Netty 或 WebFlux）。事件只记字段名而不携带原文，请求结束时清零缓存。详情见[请求体](detection.zh-CN.md#请求体)与[已知限制](detection.zh-CN.md#已知限制)。
 
+### 请求来源地址
+
+在 HTTP 请求内检测到的事件会以 `request.remote_addr` 携带该请求对端的地址。Agent 只在请求进入时读取一次：Servlet 请求读取 `getRemoteAddr()`，WebFlux 读取连接的远端地址（主线 Agent）。由请求发起、在其他线程上执行的操作，携带的是发起它的那个请求的地址。地址未知时不输出该字段。`response_dataLeak` 与 `xss_echo` 事件省略全部请求字段，也包括该字段。
+
+Agent 不读取 `X-Forwarded-For`：客户端可以在其中填写任意值。位于反向代理之后时，对端就是代理本身，除非容器配置了受信任的代理并自行解析客户端地址。Tomcat 使用 [`RemoteIpValve`](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html#Remote_IP_Valve)，它必须先于应用执行；其他容器有对应的机制。
+
+该地址属于个人数据。daemon 会随事件上传它，控制面将其保存在 PostgreSQL 中，直到事件被彻底清除。它不会复制到 ClickHouse。导出的回归用例与[决策模型](decision-model.zh-CN.md#代理架构与信任边界)的上游都不会得到该地址，代理在 `X-Forwarded-For` 等请求头中重复写入的也一并去除。
+
 ## 未生效的 hook
 
 许多 hook 按类名、方法名与描述符定位第三方库。库升级一旦重命名方法或修改描述符，hook 就会静默失效，导致对应防护落空。离线阶段由 [`hook-targets` 探针](../java-agent/docs/HOOK-TARGETS.md)覆盖已登记的库版本；运行期每条线路也会对实际加载的库版本上报诊断（每个 JVM、每对 hook 单元与类最多一条）。

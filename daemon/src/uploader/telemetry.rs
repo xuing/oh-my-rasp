@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::cloud::{CloudClient, RuleOverheadSamplePayload, UploadError, clamp_nonneg_i64};
-use crate::model::CloudIdentity;
+use crate::model::{CloudIdentity, MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST};
 use crate::store::EventStore;
 
 use super::{BackoffPolicy, FlushOutcome, ReregisterSignal};
@@ -20,8 +20,6 @@ const MAX_PENDING_TELEMETRY_BUCKETS: usize = 8;
 /// Periodic interval for flushing aggregated per-rule timing rollups to
 /// `POST /api/v1/telemetry/rule-overhead`.
 const DEFAULT_TELEMETRY_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
-/// Maximum samples per `POST /api/v1/telemetry/rule-overhead` request (matching API limit).
-const MAX_RULE_OVERHEAD_SAMPLES_PER_REQUEST: usize = 500;
 
 /// Sealed telemetry rollup bucket preserving its original `bucket_start` minute
 /// and policy attribution across retries without folding back into newer windows.

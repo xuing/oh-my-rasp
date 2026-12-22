@@ -58,9 +58,8 @@ jobs:
           cache: npm
           cache-dependency-path: console/package-lock.json
       - run: npm ci
-      - run: npm run build
-      - run: npx playwright install --with-deps chromium
       - run: npm test
+      - run: npm run build
 
   helm-manifests:
     runs-on: ubuntu-latest
@@ -100,6 +99,8 @@ jobs:
       OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD: ohmyrasp-ci-admin
       OHMYRASP_BOOTSTRAP_ADMIN_NAME: CI Admin
       OHMYRASP_BOOTSTRAP_APP_SECRET: ohmyrasp-ci-app-secret
+      # The live suite is one administrator doing a day's work in four minutes.
+      OHMYRASP_RATE_LIMIT: "6000"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -118,11 +119,18 @@ jobs:
         run: docker compose -f docker-compose.yml up -d --build
       - name: Run API smoke test
         run: deploy/scripts/smoke-control-plane.sh
-      - name: Run live browser smoke test
+      - name: Run the live console suite
         working-directory: console
         env:
           OHMYRASP_E2E_LIVE_URL: http://127.0.0.1:18091
-        run: npm run test:e2e:live
+        run: npm run test:live
+      - name: Keep live suite traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-live-traces
+          path: console/test-results
+          retention-days: 7
       - name: Dump Compose logs
         if: failure()
         run: docker compose -f docker-compose.yml logs --no-color api web migrate postgres clickhouse valkey prometheus alertmanager grafana

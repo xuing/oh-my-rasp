@@ -45,13 +45,13 @@ The Go backend (`cmd/ohmyrasp-api`) uses `net/http`, `chi`, structured `slog` JS
 - Policy set lifecycle (draft rules, validation, simulation, immutable version promotion, canary rollout, rollback) and agent registration, heartbeats, and policy pulls.
 - Ingestion and filtered queries for security events (plus soft-delete/restore/purge recycle bin), dependency inventory, baseline findings, and runtime overhead reports.
 - System and application-scoped settings, maintenance cleanup, and alert rule evaluation.
-- Background workers (`AlertDeliveryWorker` and `EventOutboxWorker`) and Prometheus exposition at `/metrics` (optionally protected by `OHMYRASP_METRICS_TOKEN`).
+- Background workers (`AlertDeliveryWorker` and `EventProjectionWorker`) and Prometheus exposition at `/metrics` (optionally protected by `OHMYRASP_METRICS_TOKEN`).
 
 See [API Reference](api-reference.md) for endpoints and runtime configuration.
 
 ### Web console (`console/`)
 
-The React console scopes views by a global application and optional environment selector (`src/lib/app-context.ts`). All user-facing strings use `t()` with English-as-key dictionaries (`zh` and `ja` translations verified by `npm run i18n:check`), and styling uses dark/light CSS tokens (`src/styles.css`). See [Console](console.md).
+The console reaches the API only through a client generated from the same OpenAPI contract the server is generated from, down to which capability each operation needs. The URL holds the view: application, environment, filters and the open detail. Text comes from typed catalogs (English is the source; Chinese and Japanese must match its type), and colors from light and dark tokens (`src/styles.css`). See [Console](console.md).
 
 ## Deployment Topologies
 
@@ -71,7 +71,7 @@ When the agent and host daemon run together, they communicate solely through two
    - Written asynchronously (append-only NDJSON) by `JsonEventLogger`.
    - The fields of a line, with the redaction of sensitive headers and parameters, are shown by the example lines in [`java-agent/contracts/agent-daemon/events/`](../java-agent/contracts/agent-daemon/README.md#files), which the agents' tests produce and the daemon's tests parse. The backport agents write a smaller line than the primary one: `"event":"ohmyrasp-detection"` and a numeric epoch-millisecond `timestamp` instead of `kind` and an ISO string, and a separate start line. The daemon classifies a line by `kind`, or by its `event` and fields when it has none; only a detection is logged, counted and uploaded, a start line only fills the `agent` entry of `/api/stats`, and any other kind is counted as ignored. The [fixtures' README](../java-agent/contracts/agent-daemon/README.md#how-the-daemon-reads-a-line) has the table.
    - `telemetry` lines feed only the daemon's local latency percentile panel (`p50`/`p95`/`p99`/`max`/`avg`) and are never forwarded to the control plane.
-   - `tailer.rs` persists its `(dev, ino, offset)` cursor atomically to `<buffer.dir>/spool.cursor.json` after each durable WAL append, detects rotation by inode change (draining the previous descriptor before switching), and bounds per-poll reads; starting with no prior cursor resumes from current EOF unless `--from-start` is passed.
+   - `tailer.rs` records with each line it hands on where reading stands after it (`dev`, `ino`, `offset`, a count of the lines read, and the start and hash of the line's last bytes); the WAL record holding a line is its receipt, and `<buffer.dir>/spool.cursor.json` is only a cache of the newest position. A start resumes from the newest receipt of any state directory, read by the rule the outbox's own recovery keeps records by, and only where the spool still holds the line that position follows. It detects rotation by inode change (draining the previous descriptor before switching), and bounds per-poll reads; starting with no prior cursor resumes from current EOF unless `--from-start` is passed.
 2. **Control file (`control.json`, default `/tmp/ohmyrasp-control.json`)**:
    - Owned by the daemon (`control.rs`) and polled by `AgentRuntime` without restarting the JVM.
    - The document is a JSON object: `mode`, per-algorithm switches (a switch set to `false` disables an algorithm; absent means enabled), an optional `custom_rules` array of hot-updatable declarative rules evaluated on both primary and backport engines, an optional `policy` that carries the raw cloud-assigned policy as a string and is left out once the daemon withdraws it, a monotonic `revision`, and `updated_at`. The example documents in [`java-agent/contracts/agent-daemon/control/`](../java-agent/contracts/agent-daemon/README.md#files) are written by the daemon's `Controller` and read through the agents' production pollers; `control/rejected/` holds documents the agents must ignore. Both agent engines read `mode`, `outside_request`, `algorithms`, `custom_rules`, and `policy` through the shared [`ControlDocument`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/ControlDocument.java) and [`ControlSnapshot`](../java-agent/shared/src/main/java/io/ohmyrasp/agent/decision/ControlSnapshot.java), accept the same mode spellings (`record`, `protect` and the other aliases, in any letter case), and enforce the shared size limit in [`control/limits.properties`](../java-agent/contracts/agent-daemon/control/limits.properties). The daemon refuses to write a larger document (a large cloud policy or `custom_rules` payload, for instance): it keeps the previous document, logs the size and the limit, and reports `control_status.write_refused` in `/api/stats`. The size is measured on the file as found at start-up: a padded file the agents were ignoring is written again when its document fits (`control_status.oversized_file_replaced`), and when it does not fit the refusal says the agents are not applying the daemon's in-memory state (`agents_apply_state` is false).
@@ -79,7 +79,7 @@ When the agent and host daemon run together, they communicate solely through two
 
 A change to either format is made by regenerating those examples and reviewing the diff, as the [fixtures' README](../java-agent/contracts/agent-daemon/README.md) describes: the other side's tests then show what else has to change.
 
-When the cloud uplink is unreachable or disabled, `outbox.rs` persists detections immediately into bounded `0600` segmented WAL files (`<buffer.dir>/outbox/seg-*.ndjson`) with atomic ack checkpoints (`outbox.ack.json`) and a bounded `deadletter.ndjson` for permanently rejected payloads, while a separate HTTP shipper task drains batches without blocking tailing. If the daemon is absent, the agent continues protecting the JVM and appending to its local log.
+When the cloud uplink is unreachable or disabled, `outbox.rs` persists detections immediately into bounded `0600` segmented WAL files (`outbox/seg-*.ndjson` in the state directory of the deployment that received them, `<buffer.dir>/deployments/<key>/`, or of a standalone daemon, `<buffer.dir>/standalone/`) with atomic ack checkpoints (`outbox.ack.json`) and a bounded `deadletter.ndjson` for permanently rejected payloads, while a separate HTTP shipper task drains batches without blocking tailing. If the daemon is absent, the agent continues protecting the JVM and appending to its local log.
 
 ## Storage Boundaries
 
@@ -87,22 +87,22 @@ The control plane splits durable state, analytics, and volatile cache across thr
 
 | Store | Image | Owns | Durability & Failure Behavior |
 |---|---|---|---|
-| **PostgreSQL** | `postgres` | Organizations, users, hashed sessions, applications and hashed secrets, environments, agents, policy sets and immutable promoted versions, dependency inventory, baseline findings, settings, alert rules/deliveries, audit logs, and `event_ingest_outbox`. | Authoritative system of record (`api/internal/storage/migrations/postgres/`). Isolated local experiments can run with `OHMYRASP_STORE=memory`. |
-| **ClickHouse** | `clickhouse/clickhouse-server` | Append-optimized security events, hook/performance/crash detail tables, dependency observations, and rule-overhead rollups (`api/internal/storage/migrations/clickhouse/`). | If ClickHouse is temporarily unreachable, the API writes incoming events to PostgreSQL `event_ingest_outbox` and `EventOutboxWorker` drains them when ClickHouse recovers. |
-| **Valkey** | `valkey/valkey` | Cached user sessions (`ohmyrasp:session:*`), epoch-versioned agent policy cache (`ohmyrasp:agent-policy:*`), atomic fixed-window rate-limit counters (`ohmyrasp:ratelimit:*`, default `600` req/`1m`), and distributed login throttle state (`ohmyrasp:login-throttle:*`). | Volatile cache only (`api/internal/storage/valkey/cache.go`). Rebuildable from PostgreSQL and live traffic; policy mutations bump the cache epoch to invalidate stale entries. |
+| **PostgreSQL** | `postgres` | Users, hashed sessions, applications and hashed secrets, environments, agents, policy sets and immutable promoted versions, dependency inventory, baseline findings, settings, alert rules/deliveries, audit logs, and `event_ingest_outbox`. | Authoritative system of record (`api/internal/storage/migrations/postgres/`). |
+| **ClickHouse** | `clickhouse/clickhouse-server` | A projection of security and performance events without their content, rebuilt from PostgreSQL a month at a time; dependency observations and rule-overhead rollups (`api/internal/storage/migrations/clickhouse/`). | Events are stored in PostgreSQL `event_ingest_outbox` only. While ClickHouse is unreachable the months they changed stay due, and `EventProjectionWorker` rebuilds them when it recovers (`ohmyrasp_event_projection_unprojected_months`). |
+| **Valkey** | `valkey/valkey` | Atomic fixed-window rate-limit counters (`ohmyrasp:ratelimit:*`, default `600` req/`1m`), and distributed login throttle state (`ohmyrasp:login-throttle:*`). | Volatile cache only (`api/internal/storage/valkey/cache.go`). It holds nothing but these counts. Sessions are read from PostgreSQL on every request. Agent policy documents are never cached: every pull is built from PostgreSQL in one snapshot, so a policy, assignment or setting change shows in the next pull. |
 
 ## RBAC and Audit Boundaries
 
 Access control (`api/internal/control/types.go`, `api/internal/httpapi/rbac.go`) separates human operators from workload/agent callers:
 
 - **Human roles**:
-  - `viewer`: read access across applications, agents, policies, events, analytics, settings, alert rules/deliveries, and audit logs.
-  - `security_engineer`: all `viewer` permissions plus managing applications (including secret rotation), agents, policies/evaluation, event lifecycle (including recycle bin), settings, and alert rules.
-  - `admin`: all `security_engineer` permissions plus user account reads and administration (`users:read`, `users:manage`). Disabling a user revokes sessions in both PostgreSQL and Valkey.
+  - `viewer`: read access across applications, agents, policies, events, analytics, protection settings, and alert rules/deliveries.
+  - `security_engineer`: all `viewer` permissions plus managing applications (including secret rotation), agents, policies/evaluation, event lifecycle (including recycle bin), protection settings, and alert rules.
+  - `admin`: all `security_engineer` permissions plus user accounts (`users:read`, `users:manage`), the audit log (`audit_logs:read`), system settings and data cleanup (`system:manage`). Disabling a user revokes their sessions.
 - **Machine credentials**:
   - Agent and application endpoints require `X-OhMyRasp-App-ID` and `X-OhMyRasp-App-Secret`.
   - Fleet-wide scrape authentication and operator-scoped metrics follow the [application entitlement contract](subsystems/control-plane.md#application-entitlements).
-- **Audit trail**: mutating operations on users, applications, secrets, environments, agents, policies, settings, maintenance cleanup (`CLEAR_OPERATIONAL_DATA` confirmation required), alert rules, and event recycle-bin/ingest paths emit `RecordAuditLog` entries persisted in PostgreSQL.
+- **Audit trail**: mutating operations on users, applications, secrets, environments, agents, policies, settings, maintenance cleanup (`DELETE` confirmation required), alert rules, and event recycle-bin/ingest paths emit `RecordAuditLog` entries persisted in PostgreSQL.
 
 ## Related Documentation
 

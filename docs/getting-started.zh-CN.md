@@ -111,6 +111,7 @@ OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD=
 ### 启动服务栈
 
 如果已有基于 PostgreSQL 18 数据的旧 Compose 部署，启动当前版本前请先完成 [PostgreSQL 18 到 19 迁移](runbooks/upgrade-downgrade.md#postgresql-18-to-19)。
+其他已有部署请按[升级手册](runbooks/upgrade-downgrade.md#docker-compose-upgrade)升级，其中会先停止旧版本 API。
 
 ```bash
 docker compose --env-file .env -f docker-compose.yml up -d --build
@@ -345,32 +346,17 @@ go mod download
 
 ### 运行测试
 
-后端（`api/`）：
-
-```bash
-cd api
-go generate ./...
-go test ./...
-```
+后端（`api/`）：测试依赖 PostgreSQL、ClickHouse 与 Valkey，缺少这些服务时会失败。启动服务并运行 `go generate ./...` 与 `go test ./...` 的命令见 `CONTRIBUTING.md` 的 [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api)。
 
 控制台（`console/`）：
 
 ```bash
 cd console
-npm run build   # 运行 i18n:check、tsc -b 与 vite build
-npm test        # 运行 i18n:check、lint、typecheck 与 test:e2e
+npm test        # 生成代码、格式、lint、类型检查、单元测试
+npm run build   # 生产构建到 dist/
 ```
 
-Playwright 端到端测试需要 Chromium（首次运行执行 `npx playwright install chromium`）：
-
-```bash
-cd console
-npx playwright install chromium
-npm run test:e2e       # 针对 http://127.0.0.1:5273 的 Mock API 测试
-npm run test:e2e:live  # 针对 http://127.0.0.1:18091 的实时 Compose 测试
-```
-
-`test:e2e:live` 从 `OHMYRASP_E2E_ADMIN_PASSWORD` / `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`（或根目录 `.env` 文件）读取管理员凭据。
+实况浏览器测试针对 Compose 部署运行，用法见[控制台文档](console.zh-CN.md#验证)。
 
 Java agent（`java-agent/`，需要 `JAVA_HOME` 指向 JDK 25 且 Gradle 版本与“环境准备”一致）：
 
@@ -392,6 +378,7 @@ cargo clippy --all-targets
 ### 常见问题排查
 
 - **PostgreSQL 或 ClickHouse 迁移在启动时失败**：检查 `.env` 中的密码是否包含 `/`。使用 `openssl rand -hex 18` 重新生成。
+- **`migrate` 退出并提示 `the upgrade wrote nothing: refused`**：数据库没有任何改动。提示中列出了升级无法原样保留的内容及处理办法，见[升级会拒绝哪些情况](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses)。
 - **`gradle test` 报 `[JAVA_COMPILER]` 错误**：宿主机只有 JRE 而非完整 JDK。按“环境准备”步骤将 `JAVA_HOME` 指向 JDK 25 安装目录。
 - **找不到 `gradle` 或版本不对**：Ubuntu 仓库自带的 `gradle` 过旧，无法构建本项目。按“环境准备”在 `$HOME/.local` 安装对应版本，或通过 Docker 使用 `java-agent/Dockerfile` 固定的 Gradle 镜像。
 - **拉取新代码后 `npm ci` 失败**：确认当前 Node.js 满足 `console/package.json` 的 `engines.node` 范围，再在 `console/` 下重新运行 `npm ci`。

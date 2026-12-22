@@ -189,6 +189,14 @@ A few hooks ask an application object for text through reflection: the source of
 
 Every line records what the application's own read calls return from a request body (the servlet input stream, and Tomcat's reader) and never reads the body itself, so a body the application does not read is not inspected; what a read returns or throws reaches the application unchanged, except the line's block. One stream per request, one cap per request, the first 8192 bytes or characters, and at most 16 states decided before the body completes; binary, multipart and content-encoded bodies are not recorded; a read on a thread other than the one that entered the servlet (a `ReadListener`, an `AsyncContext.start` worker) is not recorded; non-servlet stacks such as Netty or WebFlux are not covered. An event names the body field its evidence came from and never carries body text, and the agent overwrites what it recorded when the request ends. What is hooked, extracted and decided, and the full list of limits: [request bodies](detection.md#request-bodies) and [known limitations](detection.md#known-limitations).
 
+### Request address
+
+An event detected inside an HTTP request carries the address of the request's peer as `request.remote_addr`. The agent reads it once, when the request enters: `getRemoteAddr()` on a servlet request, the connection's remote address on WebFlux (primary agent). An operation that a request started and another thread runs carries the address of the request that started it. The member is left out when the address is not known. `response_dataLeak` and `xss_echo` events omit all request fields, this one included.
+
+The agent does not read `X-Forwarded-For`: a client can send any value in it. Behind a reverse proxy the peer is the proxy, until the container is told which proxies to trust and resolves the client's address itself. On Tomcat that is the [`RemoteIpValve`](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html#Remote_IP_Valve), which has to run before the application; other containers have an equivalent.
+
+The address is personal data. The daemon uploads it with the event, and the control plane keeps it in PostgreSQL until the event is purged. It is not copied to ClickHouse. Exported regression cases and the provider of the [decision model](decision-model.md#broker-architecture-and-trust-boundary) do not get it, not even where a proxy repeated it in a header such as `X-Forwarded-For`.
+
 ## Hooks that did not apply
 
 Many hooks target a library class by name and a method by name and descriptor. When a library release renames that method or changes its descriptor, the hook stops applying and the attack it guards passes with no detection. Offline, the [`hook-targets` probe](../java-agent/docs/HOOK-TARGETS.md) catches this for the library versions it records. At run time every line reports it too, for the library versions that are actually loaded: one diagnostic line per hook unit and class per JVM.

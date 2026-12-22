@@ -95,263 +95,263 @@ The descriptions live in the [general catalog](../rules/general.json) and [produ
 
 | Algorithm identifier | Cross-product evidence | Product or component dependency |
 |---|---|---|
-| `archive_traversal` | An archive entry and its destination cross the extraction boundary. | — |
-| `base64_avx512_tail_underflow` | — | The candidate input shape targets a particular JDK Base64 decoder implementation. |
-| `classloader_remote` | URLClassLoader hands bytes from a covered remote origin to class definition, or the JDK RMI provider selects its codebase-loader branch. | — |
-| `command_common` | Recognized direct or literal shell file-reader operands select a listed path. Other shell programs are checked for command indicators. | — |
-| `command_config_injection` | — | RocketMQ filter-server ownership of a process launch supplies the configuration context. |
-| `command_config_listener` | — | The Apache Solr executable-listener implementation appears on the process stack. |
-| `command_dnslog` | A directly launched network tool names a listed callback host in a recognized destination argument. | — |
-| `command_error` | Command text matches a configured or built-in suspicious-command, shell-syntax or callback-domain indicator. | — |
-| `command_reflect` | Explicit policy selects reflective dispatch at the process API. | — |
-| `command_semantic_decision` | Optional semantic decision model evaluated suspicious OS process invocation context via the daemon broker. | — |
-| `command_spring_remote_init` | — | HTTP-backed Spring XML supplied the lifecycle setting and Spring dispatched ProcessBuilder.start on that same bean at the JVM process handoff. |
-| `command_userinput` | Request input matches control syntax in the selected inline shell program. File and positional arguments retain their roles. | — |
-| `deleteFile_userinput` | A request-selected host entry escapes the configured deletion root. Exact absolute-path matches can also be selected explicitly by policy. | — |
-| `deserialization_blacklist` | — | Known class families, type-resolution behavior or unmarshaller implementations affect the judgment. |
-| `deserialization_cluster_message` | — | Known cluster, logging or remoting implementation frames supply transport provenance. |
-| `deserialization_fastjson_resource_url` | — | Fastjson autoType resolves a URL-shaped class resource. |
-| `deserialization_gadget` | — | Known class families, type-resolution behavior or unmarshaller implementations affect the judgment. |
-| `deserialization_hessian_type` | — | A built-in Hessian decoder selects a class covered by the allocation policy for reflection or Unsafe allocation. |
-| `deserialization_http_invoker` | — | An explicitly selected policy governs a Spring HTTP Invoker exporter calling ObjectInputStream.readObject for a remote invocation. |
-| `deserialization_http_object_stream` | An explicitly selected policy governs reads from an ObjectInputStream constructed directly over a servlet input stream. | — |
-| `deserialization_jms_object_message` | Object deserialization is correlated with a particular messaging or RPC transport. | — |
-| `deserialization_logging_message` | — | Known cluster, logging or remoting implementation frames supply transport provenance. |
-| `deserialization_polymorphic_type` | — | Known class families, type-resolution behavior or unmarshaller implementations affect the judgment. |
-| `deserialization_protocol_class` | — | The constructor selected for an OpenWire exception belongs to a class outside the Throwable hierarchy. |
-| `deserialization_remoting_transport` | — | Known cluster, logging or remoting implementation frames supply transport provenance. |
-| `deserialization_rmi_registry_bind` | An explicit policy governs remote RMI Registry bind and rebind operations carrying a proxy or reference type. | — |
-| `deserialization_rmi_transport` | Object deserialization is correlated with a particular messaging or RPC transport. | — |
-| `deserialization_semantic_decision` | Optional semantic decision model evaluated suspicious deserialization context via the daemon broker. | — |
-| `deserialization_session_file` | — | The judgment assumes file-backed session persistence and suspicious session-ID semantics. |
-| `deserialization_signed_object` | — | Known cluster, logging or remoting implementation frames supply transport provenance. |
-| `deserialization_webflow_state` | — | Spring Web Flow state restoration supplies the deserialization context. |
-| `deserialization_xmlrpc_serialized` | — | An explicitly selected policy governs Apache XML-RPC reading a serialized extension value through ObjectInputStream. |
-| `directory_reflect` | Explicit directory policy selects a dispatch mechanism or a filesystem location. | — |
-| `directory_unwanted` | Explicit directory policy selects a dispatch mechanism or a filesystem location. | — |
-| `directory_userinput` | A request-selected directory is listed. The evidence distinguishes the protected target, a selected walk and a path-only policy. | — |
-| `dns_blacklist` | A DNS name matches a configured or built-in domain indicator. | — |
-| `el_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `eval_regex` | The operator supplies a pattern to match against evaluation input or SQL. | — |
-| `expression_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `expression_semantic_decision` | Optional semantic decision model evaluated suspicious expression or script evaluation context via the daemon broker. | — |
-| `fileUpload_java_archive` | The application declares deployment authorization and the request supplies an archive. Deployment-context metadata alone requires explicit policy. | — |
-| `fileUpload_multipart_exe` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
-| `fileUpload_multipart_expression` | An upload filename contains expression-language indicators. | — |
-| `fileUpload_multipart_html` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
-| `fileUpload_multipart_script` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
-| `fileUpload_path_traversal` | The submitted filename contains path-escape indicators. | — |
-| `fileUpload_semantic_decision` | Optional semantic decision model evaluated suspicious file upload context via the daemon broker. | — |
-| `fileUpload_webdav` | A WebDAV-style operation targets a script or an unsafe filesystem destination. | — |
-| `include_protocol` | An include target is checked for an external protocol or request-derived path. | — |
-| `include_userinput` | An include target is checked for an external protocol or request-derived path. | — |
-| `java_compile_runtime` | Java source presented to the compiler contains runtime execution primitives. | — |
-| `javascript_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `jdbc_derby_code_loading` | — | Derby connection options enable driver-specific Java code loading. |
-| `jdbc_h2_init` | — | H2 connection initialization is interpreted using that driver’s URL semantics. |
-| `jdbc_mysql_deserialization` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
-| `jexl_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `jiffle_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `jmx_file_write` | A synchronous MBean argument names the same script destination that the JDK opens for writing. The event records a write-open attempt. | — |
-| `jmx_remote_config` | A resolved JMX invocation carries a location expression with configuration indicators. | Compound broker configuration sources include XBean or Spring location expressions. |
-| `jndi_disable_all` | A lookup uses a URL scheme listed by the naming policy. Runtime events identify scheme selection or direct URL-provider lookup. | — |
-| `jndi_jaas_config` | The JDK JNDI login module performs a lookup for which the naming router selects a listed URL scheme. | — |
-| `jndi_semantic_decision` | Optional semantic decision model evaluated suspicious JNDI lookup context via the daemon broker. | — |
-| `link_webshell` | A link or rename selects a script-like destination. | — |
-| `loadLibrary_unc` | A native library load selects a network share. | — |
-| `ognl_blacklist` | — | The OGNL policy uses engine-specific syntax or a configured expression-length limit. |
-| `ognl_length_limit` | — | The OGNL policy uses engine-specific syntax or a configured expression-length limit. |
-| `ognl_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `readFile_argument_expansion` | — | The argument parser's file-expansion convention determines whether a request selected a file. |
-| `readFile_outsideWebroot` | File-read policies use location, remote address or request selection as evidence. | — |
-| `readFile_semantic_decision` | Optional semantic decision model evaluated suspicious file read context via the daemon broker. | — |
-| `readFile_unwanted` | File-read policies use location, remote address or request selection as evidence. | — |
-| `readFile_userinput` | Request input selects a host-file read. Path-only matches require explicit policy. | — |
-| `readFile_userinput_http` | File-read policies use location, remote address or request selection as evidence. | — |
-| `readFile_userinput_unwanted` | File-read policies use location, remote address or request selection as evidence. | — |
-| `rename_webshell` | A link or rename selects a script-like destination. | — |
-| `request_debug_process_launch` | Request route, method and fields suggest a debug process-launch operation. No process receipt is required. | — |
-| `request_default_credential` | — | Known administrative credentials, encryption keys or signing secrets depend on the product and credential format. |
-| `request_default_crypto_cookie` | — | Known administrative credentials, encryption keys or signing secrets depend on the product and credential format. |
-| `request_default_jwt_secret` | — | Known administrative credentials, encryption keys or signing secrets depend on the product and credential format. |
-| `request_dynamic_script_config` | — | Application configuration fields select executable scripts or enable a template loader. |
-| `request_empty_credential_bypass` | — | The meaning of a bypass flag or setup-state field depends on the application's access-control contract. |
-| `request_expression_header` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `request_expression_parameter` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `request_expression_parameter_name` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `request_expression_path` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `request_forged_include_attribute` | The decision uses servlet include attributes and the request context. | A Liferay portal dispatch is a product-specific normal-include exclusion. |
-| `request_internal_forward` | Route and parameter conventions suggest an internal forward or an external template source. | — |
-| `request_internal_identity` | — | The request presents a Nacos internal-service identity. Maintenance routes and control-path conventions affect the decision. |
-| `request_internal_resource` | Alternative interpretations of the request target expose protected web resources or ambiguous path structure. | — |
-| `request_java_bean_pollution` | A request binding name refers to Java class-loader metadata. | — |
-| `request_jndi_lookup` | Request text contains naming-lookup or XML entity syntax. Transport opening is unconfirmed. | — |
-| `request_json_patch_expression` | A JSON Patch path contains an expression indicator. | — |
-| `request_jwt_verification_failure` | — | The DataEase authentication filter hands the same request to its chain after its selected credential fails verification. |
-| `request_message_selector_expression` | A message-selector field contains runtime expression syntax. | — |
-| `request_ogc_filter_sql_injection` | An OGC filter argument contains SQL-control indicators. JDBC execution is unconfirmed. | — |
-| `request_path_confusion` | Alternative interpretations of the request target expose protected web resources or ambiguous path structure. | — |
-| `request_plot_command_injection` | A plotting parameter contains a plot-interpreter command directive. | — |
-| `request_remote_content_stream` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
-| `request_remote_import_script_write` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
-| `request_remote_job_submission` | — | Spark and YARN check their deployment-specific submit roles. Descriptor-only remote artifacts and YARN command indicators require explicit policy selection. |
-| `request_repository_webroot_write` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
-| `request_scanner` | Client-supplied scanner-like user-agent metadata requires an explicit algorithm policy. | — |
-| `request_scheduler_shell_job` | — | Scheduler request fields select a shell-backed job type and supply its source. |
-| `request_semantic_decision` | Optional semantic decision model evaluated suspicious HTTP request context via the daemon broker. | — |
-| `request_serialized_client_state` | Client state in a request contains a Java object stream. | — |
-| `request_server_side_script_put` | An HTTP PUT selects a script-like destination. | — |
-| `request_setup_state_reset` | — | The meaning of a bypass flag or setup-state field depends on the application's access-control contract. |
-| `request_sql_identifier_injection` | An explicitly selected policy inspects SQL-related request fields before any JDBC handoff. | — |
-| `request_sql_sort_injection` | An explicitly selected policy inspects SQL-related request fields before any JDBC handoff. | — |
-| `request_template_loader_enable` | — | Application configuration fields select executable scripts or enable a template loader. |
-| `request_template_parameter` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `request_template_source` | Route and parameter conventions suggest an internal forward or an external template source. | — |
-| `request_typed_parameter_deserialization` | — | Typed binding syntax and known classes or gadget families determine the match. |
-| `request_typed_payload_deserialization` | — | Typed binding syntax and known classes or gadget families determine the match. |
-| `request_upload_filename_override` | — | Upload-binding field conventions determine whether a filename can be overridden. |
-| `request_xml_polymorphic_gadget` | — | Typed binding syntax and known classes or gadget families determine the match. |
-| `request_xxe_payload` | Request text contains naming-lookup or XML entity syntax. Transport opening is unconfirmed. | — |
-| `response_dataLeak` | An explicit response policy matches an identifier format in HTML, JSON or XML. The event records the identifier category. | — |
-| `script_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `spel_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `spring_remote_config` | — | A Spring configuration-loading mechanism receives a remote location. |
-| `sql_derby_code_execution` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
-| `sql_exception` | JDBC evidence includes an error, a configured SQL policy or request-correlated query structure, depending on the identifier. | — |
-| `sql_h2_code_execution` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
-| `sql_identifier_injection` | SQL control syntax is correlated with an identifier or mapper substitution. | The MyBatis branch requires substitution provenance at statement handoff. |
-| `sql_policy` | JDBC evidence includes an error, a configured SQL policy or request-correlated query structure, depending on the identifier. | — |
-| `sql_regex` | The operator supplies a pattern to match against evaluation input or SQL. | — |
-| `sql_semantic_decision` | Optional semantic decision model evaluated suspicious SQL statement context via the daemon broker. | — |
-| `sql_userinput` | JDBC evidence includes an error, a configured SQL policy or request-correlated query structure, depending on the identifier. | — |
-| `ssrf_aws` | — | Cloud metadata endpoints have provider-specific address and path semantics. |
-| `ssrf_common` | Outbound connection evidence includes target, protocol, representation or request correlation. Some destination-only findings require explicit policy. | — |
-| `ssrf_obfuscate` | Outbound connection evidence includes target, protocol, representation or request correlation. Some destination-only findings require explicit policy. | — |
-| `ssrf_protocol` | Outbound connection evidence includes target, protocol, representation or request correlation. Some destination-only findings require explicit policy. | — |
-| `ssrf_semantic_decision` | Optional semantic decision model evaluated suspicious outbound network destination context via the daemon broker. | — |
-| `ssrf_userinput` | Outbound connection evidence includes target, protocol, representation or request correlation. Some destination-only findings require explicit policy. | — |
-| `template_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `webshell_callable` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
-| `webshell_command` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
-| `webshell_eval` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
-| `webshell_file_put_contents` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
-| `webshell_ld_preload` | The monitored operation involves a callable, command, evaluated text, file write or loader environment setting. The individual rule determines the required evidence. | — |
-| `writeFile_NTFS` | Explicit policy selects a writable Windows open of a named data stream. The unnamed default stream uses ordinary base-file policy. | — |
-| `writeFile_config_path` | — | RocketMQ configuration-persistence frames identify the file write. |
-| `writeFile_generated_script` | A file-write decision uses a stream name, dispatch stack, script suffix or generated interpreter content. | — |
-| `writeFile_reflect` | A file-write decision uses a stream name, dispatch stack, script suffix or generated interpreter content. | — |
-| `writeFile_script` | A file-write decision uses a stream name, dispatch stack, script suffix or generated interpreter content. | — |
-| `writeFile_semantic_decision` | Optional semantic decision model evaluated suspicious file write context via the daemon broker. | — |
-| `xml_decoder_runtime` | JavaBeans XML decoding is correlated with runtime invocation or a script-file operation. | — |
-| `xml_decoder_webshell` | JavaBeans XML decoding is correlated with runtime invocation or a script-file operation. | — |
-| `xpath_runtime` | Runtime execution primitives occur in an expression or execution is observed under an evaluator. A library hook identifies the evaluation context. | — |
-| `xss_echo` | An explicit response policy matches verbatim request markup in content supplied to the HTML response hook. | — |
-| `xss_userinput` | An explicit policy can observe or deny markup indicators in submitted text before the application handles it. | — |
-| `xxe_file` | An XML external entity refers to a file. | — |
-| `xxe_protocol` | The XML parser selects an external protocol. At the instrumented transport boundary the agent can check local catalog provenance. | — |
-| `xxe_semantic_decision` | Optional semantic decision model evaluated suspicious XML entity resolution context via the daemon broker. | — |
+| `archive_traversal` | While the application unpacks an archive, an entry's name, such as ../../app.jsp, places the file outside the folder it is unpacked into. | — |
+| `base64_avx512_tail_underflow` | — | Base64 input has the length and padding that make the JDK's fast decoder for AVX-512 processors write outside its buffer (CVE-2026-114938). |
+| `classloader_remote` | The JVM is about to define a class whose bytes came from a remote URL, or RMI chose to load classes from a remote codebase. | — |
+| `command_common` | The application starts a command that attacks commonly use: reading /etc/passwd, opening a reverse shell, or piping a download into a shell. | — |
+| `command_config_injection` | — | RocketMQ's filter server manager starts a shell command with extra shell operators, which happens when its configured home path was changed to hold a command (CVE-2023-33246). |
+| `command_config_listener` | — | Apache Solr's RunExecutableListener, which can be set up through the Solr configuration API, starts a program. |
+| `command_dnslog` | The application starts a network tool such as curl or ping with a destination on a domain that testers and attackers use to confirm that their code ran. | — |
+| `command_error` | The application starts a shell command with an unclosed quote, a common sign of a failed injection attempt. | — |
+| `command_reflect` | The application starts a command through Java reflection instead of a direct call. Checked only when the policy has a rule for it. | — |
+| `command_semantic_decision` | The optional decision model judged a suspicious command, from its arguments and the request, to be an attack. | — |
+| `command_spring_remote_init` | — | A Spring configuration file fetched over HTTP declares a bean that starts a command, and Spring is about to run it. |
+| `command_userinput` | Text from the request supplies shell syntax, such as ; or a pipe, in the command the application runs. A value passed as a plain argument does not count. | — |
+| `deleteFile_userinput` | The request names a file to delete that lies outside the folder the application deletes from. An exact path from the request counts only when the policy has a rule for it. | — |
+| `deserialization_blacklist` | — | Java deserialization is about to load a class on the list of classes that attacks use to run code. |
+| `deserialization_cluster_message` | — | A message between cluster nodes (Tomcat, JGroups or Hazelcast) holds a class that attacks use to run code when it is deserialized. |
+| `deserialization_fastjson_resource_url` | — | JSON input names a type that makes Fastjson look for a class at a URL, the first step in loading an attacker's class. |
+| `deserialization_gadget` | — | Java deserialization is about to load a class from a library whose classes attacks chain together to run code, such as Commons Collections or Commons BeanUtils. |
+| `deserialization_hessian_type` | — | Hessian data names a class that attacks use to run code, and the decoder is about to create an object of it. |
+| `deserialization_http_invoker` | — | A request reaches Spring HTTP Invoker, which deserializes Java objects straight from the request body. Checked only when the policy has a rule for it. |
+| `deserialization_http_object_stream` | The application deserializes Java objects straight from the body of an HTTP request. Checked only when the policy has a rule for it. | — |
+| `deserialization_jms_object_message` | A JMS object message holds a class that attacks use to run code when it is deserialized. | — |
+| `deserialization_logging_message` | — | A log event received over the network by Log4j's socket server holds a class that attacks use to run code when it is deserialized. |
+| `deserialization_polymorphic_type` | — | JSON, XML or YAML input tells the parser to create an object of a class that attacks use to run code. |
+| `deserialization_protocol_class` | — | An OpenWire message to ActiveMQ names a class to create as an exception that is not an exception, the way attacks on ActiveMQ run code. |
+| `deserialization_remoting_transport` | — | Data received through one of WebLogic's own remote call protocols, T3 or IIOP, holds a class that attacks use to run code when it is deserialized. |
+| `deserialization_rmi_registry_bind` | A remote client registers a proxy or a reference in the application's RMI registry. Checked only when the policy has a rule for it. | — |
+| `deserialization_rmi_transport` | Data received through Java RMI holds a class that attacks use to run code when it is deserialized. | — |
+| `deserialization_semantic_decision` | The optional decision model judged a suspicious deserialization, from the class and the request, to be an attack. | — |
+| `deserialization_session_file` | — | The session ID looks like a file path, for example with a slash or a leading dot. Where sessions are kept in files, it makes the server deserialize a file the attacker placed. |
+| `deserialization_signed_object` | — | A remote call, such as one to the Jenkins command line, holds a SignedObject, which attacks use to hide another object from deserialization filters. |
+| `deserialization_webflow_state` | — | The page state that Spring Web Flow reads back from the browser holds a class that attacks use to run code when it is deserialized. |
+| `deserialization_xmlrpc_serialized` | — | Apache XML-RPC deserializes a Java object sent inside an XML-RPC value. Checked only when the policy has a rule for it. |
+| `directory_reflect` | The application lists a directory through Java reflection instead of a direct call. Checked only when the policy has a rule for it. | — |
+| `directory_unwanted` | The application lists a protected system directory, whoever chose it. Checked only when the policy has a rule for it. | — |
+| `directory_userinput` | The request chooses the directory the application lists, and it is a protected system directory. Any other directory counts only when the policy has a rule for it. | — |
+| `dns_blacklist` | The application looks up a name on a domain that testers and attackers use to confirm that their code ran. | — |
+| `el_runtime` | An expression in Java's Expression Language (EL) uses calls that run code or commands, or a command is started while one is evaluated. | — |
+| `eval_regex` | Code the application evaluates matches a regular expression from the policy, or the built-in one for code hidden by encoding. Checked only when the policy has a rule for it. | — |
+| `expression_runtime` | An expression in an engine without a rule of its own uses calls that run code or commands, or a command is started while one is evaluated. | — |
+| `expression_semantic_decision` | The optional decision model judged a suspicious expression or script, from its text and the request, to be an attack. | — |
+| `fileUpload_java_archive` | A request uploads a Java archive (JAR, WAR or similar) that the application's own deployment policy refuses. An upload that only looks like a deployment counts when the policy has a rule for it. | — |
+| `fileUpload_multipart_exe` | An uploaded file has the name of a Windows program or script, such as .exe, .dll or .bat. | — |
+| `fileUpload_multipart_expression` | The name of an uploaded file holds an expression that would run code if the application evaluated it. | — |
+| `fileUpload_multipart_html` | An uploaded file has the name of a web page or script, such as .html or .js, which can attack visitors if the site serves it. | — |
+| `fileUpload_multipart_script` | An uploaded file has the name of a server script, such as .jsp or .php, or of a web server configuration file such as .htaccess. | — |
+| `fileUpload_path_traversal` | The name of an uploaded file holds a path, such as ../, that leads outside the upload folder. | — |
+| `fileUpload_semantic_decision` | The optional decision model judged a suspicious file upload, from the file name and the request, to be an attack. | — |
+| `fileUpload_webdav` | A WebDAV copy or move gives a file the name of a server script, such as .jsp, or puts it in an unsafe place outside the site. | — |
+| `include_protocol` | The application includes a file through a protocol such as http, file or jar instead of a local path. | — |
+| `include_userinput` | The request chooses the file the application includes, and its path leaves the expected folder. Any other path counts only when the policy has a rule for it. | — |
+| `java_compile_runtime` | Java source that the application compiles while running holds calls that start commands or evaluate scripts. | — |
+| `javascript_runtime` | JavaScript evaluated inside the application uses calls that run Java code or commands, or a command is started while it runs. | — |
+| `jdbc_derby_code_loading` | — | A connection URL for the Derby database turns on options that load Java code. |
+| `jdbc_h2_init` | — | A connection URL for the H2 database uses its INIT option to run a script or Java code when it connects. |
+| `jdbc_mysql_deserialization` | — | A MySQL connection URL turns on options that make the driver deserialize Java objects sent by the server, which a hostile server uses to run code. |
+| `jexl_runtime` | An expression in Apache Commons JEXL uses calls that run code or commands, or a command is started while one is evaluated. | — |
+| `jiffle_runtime` | A script in Jiffle, the image processing language that GeoServer uses, holds Java calls that run code or commands. | — |
+| `jmx_file_write` | A management (JMX) operation writes a file to a path given to it, and the file is a server script such as .jsp. | — |
+| `jmx_remote_config` | A management (JMX) operation is given a remote address to load its configuration from, a known way to run code in ActiveMQ. | ActiveMQ broker settings given as an XBean or Spring location count too. |
+| `jndi_disable_all` | The application looks up a remote address through JNDI, such as an ldap:// or rmi:// URL, which can load an attacker's code. This is how Log4Shell works. | — |
+| `jndi_jaas_config` | The JDK's JNDI login module, set up through a login configuration, looks up a remote address such as an ldap:// URL. | — |
+| `jndi_semantic_decision` | The optional decision model judged a suspicious JNDI lookup, from the name and the request, to be an attack. | — |
+| `link_webshell` | A link gives a harmless-looking file, such as an image, the name of a server script such as .jsp. | — |
+| `loadLibrary_unc` | On Windows, the application loads a native library from a network share (a path that starts with two backslashes). | — |
+| `ognl_blacklist` | — | An OGNL expression names a class or a setting that attacks use to run code or to turn off OGNL's own protection. |
+| `ognl_length_limit` | — | An OGNL expression is longer than 400 characters. Applications rarely need that, and attacks often do. |
+| `ognl_runtime` | An OGNL expression uses calls that run code or commands, or a command is started while one is evaluated. | — |
+| `readFile_argument_expansion` | — | A command line parser in the application replaces an argument that starts with @ with the contents of a protected file, as in the Jenkins flaw CVE-2024-23897. |
+| `readFile_outsideWebroot` | The application reads a file in a system directory, whoever chose it. Checked only when the policy has a rule for it. | — |
+| `readFile_semantic_decision` | The optional decision model judged a suspicious file read, from the path and the request, to be an attack. | — |
+| `readFile_unwanted` | The application reads a sensitive file, such as a password file or a private key, whoever chose it. | — |
+| `readFile_userinput` | The request chooses the file the application reads, and it is a protected one. Any other file counts only when the policy has a rule for it. | — |
+| `readFile_userinput_http` | The request gives an http or https address to code that reads files, so the application fetches a page an attacker chose. | — |
+| `readFile_userinput_unwanted` | The request gives a file: or php: address to code that reads files, a way around checks made on ordinary paths. | — |
+| `rename_webshell` | A rename gives a harmless-looking file, such as an image, the name of a server script such as .jsp. | — |
+| `request_debug_process_launch` | A request to a debug page names a program to start. The rule reads the request only and does not confirm that a program started. | — |
+| `request_default_credential` | — | A request to a login or administration page uses a well-known default user name and password. |
+| `request_default_crypto_cookie` | — | A rememberMe cookie, decrypted with a well-known default key of Apache Shiro, holds a serialized Java object. |
+| `request_default_jwt_secret` | — | The request's bearer token (JWT) is signed with a well-known default secret, so anyone could have made it. |
+| `request_dynamic_script_config` | — | A request changes the application's configuration to hold a script that runs code or commands. |
+| `request_empty_credential_bypass` | — | A request to an administration page sends an empty user name and password together with a parameter known to skip the login. |
+| `request_expression_header` | A request header holds an expression that would run code if the application evaluated it. | — |
+| `request_expression_parameter` | A parameter or body field holds an expression that would run code if the application evaluated it. | — |
+| `request_expression_parameter_name` | The name of a request parameter holds an expression that would run code if the application evaluated it. | — |
+| `request_expression_path` | The request path holds an expression that would run code if the application evaluated it. | — |
+| `request_forged_include_attribute` | A request from a client carries the attributes that Java web servers set for their own internal includes, and they point to a protected file. This is how the Ghostcat flaw works. | An include made by the Liferay portal itself does not count. |
+| `request_internal_forward` | A request parameter asks the application to forward to an administration or other internal page. | — |
+| `request_internal_identity` | — | A request to a sensitive path presents the user agent that Nacos servers use among themselves, a known way around Nacos's login. |
+| `request_internal_resource` | The request path, once decoded, leads to a file the web server must not serve, such as one under WEB-INF. | — |
+| `request_java_bean_pollution` | The name of a request parameter leads to the application's class loader, as in the Spring4Shell attack. | — |
+| `request_jndi_lookup` | A parameter or header holds a JNDI lookup of a remote address, such as the ${jndi:ldap://...} text of Log4Shell. | — |
+| `request_json_patch_expression` | The path in a JSON Patch request holds an expression that would run code if the application evaluated it. | — |
+| `request_jwt_verification_failure` | — | In DataEase, a request goes on to the application although the check of its login token (JWT) failed. |
+| `request_message_selector_expression` | The filter of a message subscription (a STOMP selector) holds an expression that would run code if the application evaluated it. | — |
+| `request_ogc_filter_sql_injection` | A filter sent to a map service, such as GeoServer, holds SQL syntax that could change the database query. | — |
+| `request_path_confusion` | The request path is written so that two parts of the application can read it differently, for example with encoded slashes or dots, which can get around access checks. | — |
+| `request_plot_command_injection` | A parameter of a plotting page, such as the one OpenTSDB passes to Gnuplot, holds an instruction that runs a command. | — |
+| `request_remote_content_stream` | — | A request gives Apache Solr a file or remote address to read its content from, or turns that feature on. |
+| `request_remote_import_script_write` | — | A request asks the application to import a file from a remote address and save it under the name of a server script. |
+| `request_remote_job_submission` | — | A request submits a job that runs a shell command, or Spark or YARN accepts one from a user without the role to submit. A job that only names a remote program, and a command sent to YARN, count when the policy has a rule for them. |
+| `request_repository_webroot_write` | — | A request sets a storage location, such as an Elasticsearch snapshot repository, to a folder that the web server runs scripts from. |
+| `request_scanner` | The request's user agent names a known scanner, such as sqlmap or Nikto. Checked only when the policy has a rule for it. | — |
+| `request_scheduler_shell_job` | — | A request gives a job scheduler, such as XXL-JOB, a job of a shell type together with the script to run. |
+| `request_semantic_decision` | The optional decision model judged a suspicious request, from its path, parameters and headers, to be an attack. | — |
+| `request_serialized_client_state` | The page state that a request sends back, such as the JSF view state, holds a serialized Java object. | — |
+| `request_server_side_script_put` | An HTTP PUT request asks to store a file with the name of a server script, such as .jsp. | — |
+| `request_setup_state_reset` | — | A request parameter tries to mark the application as not set up yet, which would let anyone run its setup again. Confluence had this flaw. |
+| `request_sql_identifier_injection` | A request parameter that names a column, field or table holds SQL syntax. The rule reads the request only. Checked only when the policy has a rule for it. | — |
+| `request_sql_sort_injection` | A request parameter that sets the sort order holds SQL syntax. The rule reads the request only. Checked only when the policy has a rule for it. | — |
+| `request_template_loader_enable` | — | A request changes the settings of a template engine so that templates can be loaded from request parameters, the first step of a known attack on Apache Solr. |
+| `request_template_parameter` | A parameter or body field holds template code that would run code if the application rendered it. | — |
+| `request_template_source` | A request to a template or preview page names a template at a remote address or an unsafe path. | — |
+| `request_typed_parameter_deserialization` | — | The name of a request parameter states a Java class for its value, and it is a class that attacks use to run code. |
+| `request_typed_payload_deserialization` | — | The request body states a Java class to create, and it is a class that attacks use to run code. |
+| `request_upload_filename_override` | — | A request parameter replaces the name of an uploaded file with an unsafe path, as in the Struts flaw CVE-2023-50164. |
+| `request_xml_polymorphic_gadget` | — | The XML in the request body names a Java class that attacks use to run code when the XML is turned into objects. |
+| `request_xxe_payload` | A request parameter holds XML that asks the parser to load a file or a remote address. The rule reads the request only and does not confirm that the XML was parsed. | — |
+| `response_dataLeak` | A response holds what looks like a Chinese identity card number, a mobile phone number or a bank card number. Checked only when the policy has a rule for it. | — |
+| `script_runtime` | A Groovy, MVEL or other script evaluated inside the application uses calls that run code or commands, or a command is started while it runs. | — |
+| `spel_runtime` | An expression in the Spring Expression Language (SpEL) uses calls that run code or commands, or a command is started while one is evaluated. | — |
+| `spring_remote_config` | — | Spring loads a configuration file from a remote address. Such a file can create any object and run code. |
+| `sql_derby_code_execution` | — | SQL sent to the Derby database installs a Java archive, changes where the database loads classes from, or defines a routine written in Java. |
+| `sql_exception` | The database rejected a query with an error that injection attempts often cause, such as a syntax error. Checked only when the policy has a rule for it. | — |
+| `sql_h2_code_execution` | — | SQL sent to the H2 database runs a script or defines a function that holds Java code. |
+| `sql_identifier_injection` | Text that the application puts into a query as a column or table name, or through a raw MyBatis ${} placeholder, holds SQL syntax. | In MyBatis, the SQL syntax must come from a raw ${} placeholder. |
+| `sql_policy` | The query itself looks injected, whatever the request held: a text that never closes, a condition that is always true, or functions that attacks use. | — |
+| `sql_regex` | A SQL query matches a regular expression from the policy. Checked only when the policy has a rule for it. | — |
+| `sql_semantic_decision` | The optional decision model judged a suspicious SQL query, from its text and the request, to be an attack. | — |
+| `sql_userinput` | Text from the request became part of the structure of a SQL query, instead of staying a value in it. | — |
+| `ssrf_aws` | — | The application connects to the address where cloud providers serve a machine's metadata, which can hold access keys. |
+| `ssrf_common` | The application connects to a domain that testers and attackers use to confirm that their code ran. | — |
+| `ssrf_obfuscate` | The application connects to a host written in an unusual way, such as an IP address as one number, or to a malformed URL. Attacks do this to get past address checks. | — |
+| `ssrf_protocol` | The application opens a URL with a protocol that attacks use to reach files or internal services, such as gopher, dict or jar. | — |
+| `ssrf_semantic_decision` | The optional decision model judged a suspicious outgoing connection, from its destination and the request, to be an attack. | — |
+| `ssrf_userinput` | The request chooses the address the application connects to, and it is an internal one. An outside address counts only when the policy has a rule for it. | — |
+| `template_runtime` | A template evaluated inside the application uses calls that run code or commands, or a command is started while one is rendered. | — |
+| `webshell_callable` | The request names a function that runs commands, such as exec, and a JSP page calls it through reflection. A call from other code counts only when the policy has a rule for it. | — |
+| `webshell_command` | A JSP page runs a command taken from the request, which is what a web shell does. Other code that does so counts only when the policy has a rule for it. | — |
+| `webshell_eval` | A JSP page evaluates code taken from the request, which is what a web shell does. Other code that does so counts only when the policy has a rule for it. | — |
+| `webshell_file_put_contents` | The application writes code from the request into a file with the name of a server script, such as .jsp. | — |
+| `webshell_ld_preload` | The application starts a command with an environment variable, such as LD_PRELOAD, that loads a chosen library into the new program. | — |
+| `writeFile_NTFS` | On Windows, the application writes to a named stream of a file, such as page.jsp:data, which can hide content or get past checks of file names. Checked only when the policy has a rule for it. | — |
+| `writeFile_config_path` | — | RocketMQ saves its configuration to an unsafe path, such as one under /tmp, which happens when a request changed where the configuration is kept. |
+| `writeFile_generated_script` | The application writes a script file that runs commands, and its content or path comes from the request. | — |
+| `writeFile_reflect` | The application writes a JSP file through Java reflection instead of a direct call. | — |
+| `writeFile_script` | The application writes a file with the name of a server script, such as .jsp, which the web server could then run. | — |
+| `writeFile_semantic_decision` | The optional decision model judged a suspicious file write, from the path and the request, to be an attack. | — |
+| `xml_decoder_runtime` | XML read by Java's XMLDecoder, which can call any method, starts a command. | — |
+| `xml_decoder_webshell` | XML read by Java's XMLDecoder, which can call any method, opens a server script such as .jsp for writing. | — |
+| `xpath_runtime` | An XPath expression uses calls that run Java code or commands, or a command is started while one is evaluated. | — |
+| `xss_echo` | An HTML response repeats script or markup from the request unchanged, so it could run in the visitor's browser. Checked only when the policy has a rule for it. | — |
+| `xss_userinput` | A request parameter holds script or markup that could run in a visitor's browser. The rule reads the request only. Checked only when the policy has a rule for it. | — |
+| `xxe_file` | An XML parser opens a sensitive file, such as /etc/passwd, because the document asked for it. | — |
+| `xxe_protocol` | An XML document makes the parser load something from another place, such as a web address or a network share. | — |
+| `xxe_semantic_decision` | The optional decision model judged a suspicious external reference in an XML document, from its address and the request, to be an attack. | — |
 
 ### Backport agents
 
 | Algorithm identifier | Cross-product evidence | Product or component dependency |
 |---|---|---|
-| `java8_archive_entry_traversal_write`, `java11_archive_entry_traversal_write`, `java17_archive_entry_traversal_write` | An observed archive member selects an absolute or escaping relative host-write operand at a file API or Unix channel open. | — |
-| `java8_base64_avx512_tail_underflow`, `java11_base64_avx512_tail_underflow`, `java17_base64_avx512_tail_underflow` | — | The input shape corresponds to a JDK decoder implementation defect. |
-| `java8_classloader_remote_codebase`, `java11_classloader_remote_codebase`, `java17_classloader_remote_codebase` | URLClassLoader hands bytes from a covered remote origin to class definition, or the JDK RMI provider selects its codebase-loader branch. | — |
-| `java8_command_dnslog`, `java11_command_dnslog`, `java17_command_dnslog` | A directly launched network tool names a listed callback host in a recognized destination argument. | — |
-| `java8_command_error`, `java11_command_error`, `java17_command_error` | Command text matches a built-in suspicious shell-syntax indicator. | — |
-| `java8_command_execution_exploit_primitive`, `java11_command_execution_exploit_primitive`, `java17_command_execution_exploit_primitive` | Process arguments or a deserialization context supply the evidence. Other branches use a product-specific caller. | decision_basis=configured_listener identifies the Solr executable listener. remote_bean_init_dispatch identifies a Spring initializer selected from HTTP-backed XML. Other component-specific callers share this ID with general process branches. |
-| `java8_command_execution_shell_meta`, `java11_command_execution_shell_meta`, `java17_command_execution_shell_meta` | With decision_basis=request_shell_syntax, request input matches control syntax in the selected POSIX, cmd or PowerShell inline program. | decision_basis=configuration_launcher identifies the RocketMQ filter-server branch. The scheduler job branch records decision_basis=scheduled_script. |
-| `command_semantic_decision` | Optional semantic decision model evaluated suspicious OS process invocation context via the daemon broker. | — |
-| `deleteFile_userinput` | A request-selected deletion escapes a configured filesystem root. | — |
-| `java8_deserialization_fastjson_resource_url`, `java11_deserialization_fastjson_resource_url`, `java17_deserialization_fastjson_resource_url` | — | Fastjson autoType reaches a URL-shaped resource lookup. |
-| `java8_deserialization_gadget_class`, `java11_deserialization_gadget_class`, `java17_deserialization_gadget_class` | — | The stream resolver selected a listed class or a proxy implementing a listed interface. The event identifies the resolution operation. |
-| `java8_deserialization_hessian_type`, `java11_deserialization_hessian_type`, `java17_deserialization_hessian_type` | — | A built-in Hessian decoder selects a class covered by the allocation policy for reflection or Unsafe allocation. |
-| `java8_deserialization_protocol_class`, `java11_deserialization_protocol_class`, `java17_deserialization_protocol_class` | — | The constructor selected for an OpenWire exception belongs to a class outside the Throwable hierarchy. |
-| `deserialization_semantic_decision` | Optional semantic decision model evaluated suspicious deserialization context via the daemon broker. | — |
-| `java8_directory_userinput`, `java11_directory_userinput`, `java17_directory_userinput` | A request-selected protected directory or walk reaches a listing operation. | — |
-| `java8_el_runtime_execution`, `java11_el_runtime_execution`, `java17_el_runtime_execution` | An expression at the Unified EL evaluation boundary contains runtime execution syntax. | — |
-| `expression_semantic_decision` | Optional semantic decision model evaluated suspicious expression or script evaluation context via the daemon broker. | — |
-| `fileUpload_java_archive` | The application declares deployment authorization and the request supplies an archive. Deployment-context metadata alone requires explicit policy. | — |
-| `fileUpload_multipart_exe` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
-| `fileUpload_multipart_expression` | An upload filename contains expression-language indicators. | — |
-| `fileUpload_multipart_html` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
-| `fileUpload_multipart_script` | A submitted filename suggests executable, script or active web content. Its suffix alone does not establish execution. | — |
-| `fileUpload_path_traversal` | The submitted filename contains path-escape indicators. | — |
-| `fileUpload_semantic_decision` | Optional semantic decision model evaluated suspicious file upload context via the daemon broker. | — |
-| `java8_file_generated_plot_script_command`, `java11_file_generated_plot_script_command`, `java17_file_generated_plot_script_command` | A directive in plot syntax reaches the output stream opened for that plot file. The event records a write attempt. | — |
-| `java8_file_script_write`, `java11_file_script_write`, `java17_file_script_write` | A file write selects a target with a script or executable suffix. This is a file-type indicator. | Maven repository layout and TeamCity plugin startup provide product-specific exclusions to the general file rule. |
-| `java8_file_sensitive_read`, `java11_file_sensitive_read`, `java17_file_sensitive_read` | A host file open selects a protected location. Request and resolved-path evidence depend on the branch. | — |
-| `java8_jaas_jndi_remote_provider`, `java11_jaas_jndi_remote_provider`, `java17_jaas_jndi_remote_provider` | The JDK JNDI login module performs a lookup for which the naming router selects a listed URL scheme. | — |
-| `java8_java_compile_runtime_execution`, `java11_java_compile_runtime_execution`, `java17_java_compile_runtime_execution` | Source at Java compilation contains runtime execution primitives. | — |
-| `java8_jdbc_derby_code_loading`, `java11_jdbc_derby_code_loading`, `java17_jdbc_derby_code_loading` | — | The Derby connection URL enables driver-specific Java code loading. |
-| `java8_jdbc_h2_code_execution`, `java11_jdbc_h2_code_execution`, `java17_jdbc_h2_code_execution` | — | H2 connection options have driver-specific execution semantics. |
-| `java8_jdbc_mysql_deserialization`, `java11_jdbc_mysql_deserialization`, `java17_jdbc_mysql_deserialization` | — | MySQL driver properties determine the meaning of the JDBC options. |
-| `java8_jexl_runtime_execution`, `java11_jexl_runtime_execution`, `java17_jexl_runtime_execution` | Runtime execution syntax is observed at expression evaluation. The Commons JEXL hook supplies this signal across applications using the library. | — |
-| `java8_jmx_remote_config_source`, `java11_jmx_remote_config_source`, `java17_jmx_remote_config_source` | A resolved JMX operation receives a complete location expression with configuration indicators. The argument alone does not establish a fetch. | The classifier also recognizes broker configuration and XBean or Spring location syntax in the dispatched argument. |
-| `java8_jmx_script_file_write`, `java11_jmx_script_file_write`, `java17_jmx_script_file_write` | A synchronous MBean argument names the same script destination that the JDK opens for writing. The event records a write-open attempt. | — |
-| `java8_jndi_remote_lookup`, `java11_jndi_remote_lookup`, `java17_jndi_remote_lookup` | A lookup uses a URL scheme listed by the naming policy. Runtime events identify scheme selection or direct URL-provider lookup. | — |
-| `jndi_semantic_decision` | Optional semantic decision model evaluated suspicious JNDI lookup context via the daemon broker. | — |
-| `readFile_semantic_decision` | Optional semantic decision model evaluated suspicious file read context via the daemon broker. | — |
-| `java8_request_debug_process_launch`, `java11_request_debug_process_launch`, `java17_request_debug_process_launch` | Debug-route and executable-parameter conventions are request indicators. Process launch is unconfirmed. | — |
-| `java8_request_default_credential`, `java11_request_default_credential`, `java17_request_default_credential` | — | Known administrative credentials, encryption keys or signing secrets depend on the product and credential format. |
-| `java8_request_default_crypto_cookie`, `java11_request_default_crypto_cookie`, `java17_request_default_crypto_cookie` | — | Shiro's rememberMe representation and a known encryption key are required. |
-| `java8_request_default_jwt_secret`, `java11_request_default_jwt_secret`, `java17_request_default_jwt_secret` | — | The submitted JWT is checked against the known HugeGraph default signing secret. |
-| `java8_request_dynamic_script_config`, `java11_request_dynamic_script_config`, `java17_request_dynamic_script_config` | — | Application configuration fields select executable scripts or enable a template loader. |
-| `java8_request_empty_credential_bypass`, `java11_request_empty_credential_bypass`, `java17_request_empty_credential_bypass` | — | The meaning of a bypass flag or setup-state field depends on the application's access-control contract. |
-| `java8_request_expression_header`, `java11_request_expression_header`, `java17_request_expression_header` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `java8_request_expression_parameter`, `java11_request_expression_parameter`, `java17_request_expression_parameter` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `java8_request_expression_parameter_name`, `java11_request_expression_parameter_name`, `java17_request_expression_parameter_name` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `java8_request_expression_path`, `java11_request_expression_path`, `java17_request_expression_path` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `java8_request_forged_include_attribute`, `java11_request_forged_include_attribute`, `java17_request_forged_include_attribute` | Servlet include attributes and the request path indicate an internal include. | Liferay portal dispatch supplies a product-specific normal-include exclusion. |
-| `java8_request_internal_forward`, `java11_request_internal_forward`, `java17_request_internal_forward` | A forwarding parameter names a sensitive route. Dispatch is inferred from request conventions. | — |
-| `java8_request_internal_identity`, `java11_request_internal_identity`, `java17_request_internal_identity` | — | Nacos's internal user-agent convention and maintenance routes determine the judgment. |
-| `java8_request_java_bean_pollution`, `java11_request_java_bean_pollution`, `java17_request_java_bean_pollution` | A request binding name refers to Java class-loader metadata. | — |
-| `java8_request_jndi_lookup`, `java11_request_jndi_lookup`, `java17_request_jndi_lookup` | Request text contains naming-lookup or XML entity syntax. Transport opening is unconfirmed. | — |
-| `java8_request_json_patch_expression`, `java11_request_json_patch_expression`, `java17_request_json_patch_expression` | A JSON Patch path contains an expression indicator. | — |
-| `java8_request_jwt_verification_failure`, `java11_request_jwt_verification_failure`, `java17_request_jwt_verification_failure` | — | The DataEase filter continues after catching a signature or algorithm rejection for its selected credential. |
-| `java8_request_message_selector_expression`, `java11_request_message_selector_expression`, `java17_request_message_selector_expression` | A message-selector field contains runtime expression syntax. | — |
-| `java8_request_ogc_filter_sql_injection`, `java11_request_ogc_filter_sql_injection`, `java17_request_ogc_filter_sql_injection` | An OGC service or route and a filter parameter contain SQL-control indicators. JDBC execution is unconfirmed. | — |
-| `java8_request_path_confusion`, `java11_request_path_confusion`, `java17_request_path_confusion` | Normalization changes path structure or reveals control characters in a sensitive route. | The backports have a TeamCity-specific normal-path exclusion. |
-| `java8_request_plot_command_injection`, `java11_request_plot_command_injection`, `java17_request_plot_command_injection` | A plotting parameter contains a plot-interpreter command directive. | — |
-| `java8_request_remote_content_stream`, `java11_request_remote_content_stream`, `java17_request_remote_content_stream` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
-| `java8_request_remote_import_script_write`, `java11_request_remote_import_script_write`, `java17_request_remote_import_script_write` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
-| `java8_request_remote_job_submission`, `java11_request_remote_job_submission`, `java17_request_remote_job_submission` | — | Spark and YARN check the configured servlet role after job creation or submission has been prepared. |
-| `java8_request_repository_webroot_write`, `java11_request_repository_webroot_write`, `java17_request_repository_webroot_write` | — | The meaning of stream, import or repository configuration fields depends on the application contract. |
-| `java8_request_scheduler_shell_job`, `java11_request_scheduler_shell_job`, `java17_request_scheduler_shell_job` | — | Scheduler request fields select a shell-backed job type and supply its source. |
-| `request_semantic_decision` | Optional semantic decision model evaluated suspicious HTTP request context via the daemon broker. | — |
-| `java8_request_serialized_client_state`, `java11_request_serialized_client_state`, `java17_request_serialized_client_state` | Client state in a request contains a Java object stream. | — |
-| `java8_request_server_side_script_put`, `java11_request_server_side_script_put`, `java17_request_server_side_script_put` | An HTTP PUT selects a script-like destination. | — |
-| `java8_request_session_file_deserialization`, `java11_request_session_file_deserialization`, `java17_request_session_file_deserialization` | — | The file-backed servlet session use case interprets a filesystem-shaped JSESSIONID. The cookie alone does not prove deserialization. |
-| `java8_request_setup_state_reset`, `java11_request_setup_state_reset`, `java17_request_setup_state_reset` | — | The meaning of a bypass flag or setup-state field depends on the application's access-control contract. |
-| `java8_request_template_loader_enable`, `java11_request_template_loader_enable`, `java17_request_template_loader_enable` | — | Application configuration fields select executable scripts or enable a template loader. |
-| `java8_request_template_parameter`, `java11_request_template_parameter`, `java17_request_template_parameter` | An HTTP field or path contains expression or template syntax. These are input indicators. | — |
-| `java8_request_template_source`, `java11_request_template_source`, `java17_request_template_source` | A template or preview parameter selects a remote source. This branch uses route and parameter conventions. | — |
-| `java8_request_typed_parameter_deserialization`, `java11_request_typed_parameter_deserialization`, `java17_request_typed_parameter_deserialization` | — | Typed binding syntax and known classes or gadget families determine the match. |
-| `java8_request_typed_payload_deserialization`, `java11_request_typed_payload_deserialization`, `java17_request_typed_payload_deserialization` | — | The typed request payload matches known class names or implementation-specific triggers. |
-| `java8_request_upload_filename_override`, `java11_request_upload_filename_override`, `java17_request_upload_filename_override` | — | Upload-binding field conventions determine whether a filename can be overridden. |
-| `java8_request_xml_polymorphic_gadget`, `java11_request_xml_polymorphic_gadget`, `java17_request_xml_polymorphic_gadget` | — | Typed binding syntax and known classes or gadget families determine the match. |
-| `java8_request_xxe_payload`, `java11_request_xxe_payload`, `java17_request_xxe_payload` | Request text contains naming-lookup or XML entity syntax. Transport opening is unconfirmed. | — |
-| `java8_script_engine_runtime_execution`, `java11_script_engine_runtime_execution`, `java17_script_engine_runtime_execution` | Script text at an evaluation API contains runtime execution primitives. | — |
-| `java8_sql_derby_code_execution`, `java11_sql_derby_code_execution`, `java17_sql_derby_code_execution` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
-| `java8_sql_h2_code_execution`, `java11_sql_h2_code_execution`, `java17_sql_h2_code_execution` | — | Execution or deserialization depends on the selected database driver's options or SQL extensions. |
-| `java8_sql_identifier_injection`, `java11_sql_identifier_injection`, `java17_sql_identifier_injection` | An identifier argument contains SQL control syntax. | The MyBatis branch requires mapper substitution provenance at JDBC handoff. |
-| `sql_semantic_decision` | Optional semantic decision model evaluated suspicious SQL statement context via the daemon broker. | — |
-| `java8_sql_statement_injection`, `java11_sql_statement_injection`, `java17_sql_statement_injection` | SQL control syntax is assessed at a database statement boundary. | — |
-| `java8_ssrf_cloud_metadata`, `java11_ssrf_cloud_metadata`, `java17_ssrf_cloud_metadata` | — | The outbound destination matches known provider metadata endpoints. |
-| `java8_ssrf_common`, `java11_ssrf_common`, `java17_ssrf_common` | Outbound connection targets a known callback collection domain. | — |
-| `java8_ssrf_loopback_admin`, `java11_ssrf_loopback_admin`, `java17_ssrf_loopback_admin` | An outbound destination matches a loopback administrative-location policy. | — |
-| `java8_ssrf_obfuscate`, `java11_ssrf_obfuscate`, `java17_ssrf_obfuscate` | Outbound connection host uses an obfuscated representation. | — |
-| `java8_ssrf_protocol`, `java11_ssrf_protocol`, `java17_ssrf_protocol` | Outbound connection selects a dangerous non-HTTP protocol scheme. | — |
-| `java8_ssrf_request_parameter_url`, `java11_ssrf_request_parameter_url`, `java17_ssrf_request_parameter_url` | The outbound URL is correlated with a supplied request value. | — |
-| `ssrf_semantic_decision` | Optional semantic decision model evaluated suspicious outbound network destination context via the daemon broker. | — |
-| `java8_writeFile_generated_script`, `java11_writeFile_generated_script`, `java17_writeFile_generated_script` | A request-controlled generated script file write contains an interpreter execution primitive. | — |
-| `writeFile_semantic_decision` | Optional semantic decision model evaluated suspicious file write context via the daemon broker. | — |
-| `java8_xml_decoder_runtime_execution`, `java11_xml_decoder_runtime_execution`, `java17_xml_decoder_runtime_execution` | JavaBeans XML decoding is correlated with a runtime or script-file operation. | — |
-| `java8_xml_decoder_script_file_write`, `java11_xml_decoder_script_file_write`, `java17_xml_decoder_script_file_write` | JavaBeans XML decoding is correlated with a runtime or script-file operation. | — |
-| `java8_xpath_runtime`, `java11_xpath_runtime`, `java17_xpath_runtime` | Runtime execution primitives occur in an XPath expression. | — |
-| `java8_xxe_external_entity_protocol`, `java11_xxe_external_entity_protocol`, `java17_xxe_external_entity_protocol` | The XML parser opens an external entity transport after resolver and input selection. | — |
-| `xxe_semantic_decision` | Optional semantic decision model evaluated suspicious XML entity resolution context via the daemon broker. | — |
+| `java8_archive_entry_traversal_write`, `java11_archive_entry_traversal_write`, `java17_archive_entry_traversal_write` | While the application unpacks an archive, an entry's name, such as ../../app.jsp, places the file outside the folder it is unpacked into. | — |
+| `java8_base64_avx512_tail_underflow`, `java11_base64_avx512_tail_underflow`, `java17_base64_avx512_tail_underflow` | — | Base64 input has the length and padding that make the JDK's fast decoder for AVX-512 processors write outside its buffer (CVE-2026-114938). |
+| `java8_classloader_remote_codebase`, `java11_classloader_remote_codebase`, `java17_classloader_remote_codebase` | The JVM is about to define a class whose bytes came from a remote URL, or RMI chose to load classes from a remote codebase. | — |
+| `java8_command_dnslog`, `java11_command_dnslog`, `java17_command_dnslog` | The application starts a network tool such as curl or ping with a destination on a domain that testers and attackers use to confirm that their code ran. | — |
+| `java8_command_error`, `java11_command_error`, `java17_command_error` | The application starts a shell command with an unclosed quote, a common sign of a failed injection attempt. | — |
+| `java8_command_execution_exploit_primitive`, `java11_command_execution_exploit_primitive`, `java17_command_execution_exploit_primitive` | The application starts a command from inside an expression, a script, a database routine or an object being deserialized, or a command that attacks commonly use. Reported by the agents for Java 8, 11 and 17. | A program started by Apache Solr's RunExecutableListener, or by a bean in a Spring file fetched over HTTP, counts too. |
+| `java8_command_execution_shell_meta`, `java11_command_execution_shell_meta`, `java17_command_execution_shell_meta` | Text from the request supplies shell syntax, such as ; or a pipe, in the command the application runs. | RocketMQ's filter server manager starts a shell command with extra shell operators (CVE-2023-33246), or a job scheduler starts a script file. |
+| `command_semantic_decision` | The optional decision model judged a suspicious command, from its arguments and the request, to be an attack. | — |
+| `deleteFile_userinput` | The request names a file to delete that lies outside the folder the application deletes from. | — |
+| `java8_deserialization_fastjson_resource_url`, `java11_deserialization_fastjson_resource_url`, `java17_deserialization_fastjson_resource_url` | — | JSON input names a type that makes Fastjson look for a class at a URL, the first step in loading an attacker's class. |
+| `java8_deserialization_gadget_class`, `java11_deserialization_gadget_class`, `java17_deserialization_gadget_class` | — | Java deserialization is about to load a class that attacks use to run code, or a proxy for a listed interface. Reported by the agents for Java 8, 11 and 17. |
+| `java8_deserialization_hessian_type`, `java11_deserialization_hessian_type`, `java17_deserialization_hessian_type` | — | Hessian data names a class that attacks use to run code, and the decoder is about to create an object of it. |
+| `java8_deserialization_protocol_class`, `java11_deserialization_protocol_class`, `java17_deserialization_protocol_class` | — | An OpenWire message to ActiveMQ names a class to create as an exception that is not an exception, the way attacks on ActiveMQ run code. |
+| `deserialization_semantic_decision` | The optional decision model judged a suspicious deserialization, from the class and the request, to be an attack. | — |
+| `java8_directory_userinput`, `java11_directory_userinput`, `java17_directory_userinput` | The request chooses the directory the application lists, and it is a protected system directory. | — |
+| `java8_el_runtime_execution`, `java11_el_runtime_execution`, `java17_el_runtime_execution` | An expression in Java's Expression Language (EL) uses calls that run code or commands, or a command is started while one is evaluated. | — |
+| `expression_semantic_decision` | The optional decision model judged a suspicious expression or script, from its text and the request, to be an attack. | — |
+| `fileUpload_java_archive` | A request uploads a Java archive (JAR, WAR or similar) that the application's own deployment policy refuses. | — |
+| `fileUpload_multipart_exe` | An uploaded file has the name of a Windows program or script, such as .exe, .dll or .bat. | — |
+| `fileUpload_multipart_expression` | The name of an uploaded file holds an expression that would run code if the application evaluated it. | — |
+| `fileUpload_multipart_html` | An uploaded file has the name of a web page or script, such as .html or .js, which can attack visitors if the site serves it. | — |
+| `fileUpload_multipart_script` | An uploaded file has the name of a server script, such as .jsp or .php, or of a web server configuration file such as .htaccess. | — |
+| `fileUpload_path_traversal` | The name of an uploaded file holds a path, such as ../, that leads outside the upload folder. | — |
+| `fileUpload_semantic_decision` | The optional decision model judged a suspicious file upload, from the file name and the request, to be an attack. | — |
+| `java8_file_generated_plot_script_command`, `java11_file_generated_plot_script_command`, `java17_file_generated_plot_script_command` | The application writes a script file that runs commands, and its content or path comes from the request. | — |
+| `java8_file_script_write`, `java11_file_script_write`, `java17_file_script_write` | The application writes a file with the name of a server script, such as .jsp, which the web server could then run. | A script that Maven saves in its repository, or that TeamCity unpacks with a plugin at startup, does not count. |
+| `java8_file_sensitive_read`, `java11_file_sensitive_read`, `java17_file_sensitive_read` | The application opens a protected system or credential file, or a file that an XML attachment or a path in the request led to. Reported by the agents for Java 8, 11 and 17. | — |
+| `java8_jaas_jndi_remote_provider`, `java11_jaas_jndi_remote_provider`, `java17_jaas_jndi_remote_provider` | The JDK's JNDI login module, set up through a login configuration, looks up a remote address such as an ldap:// URL. | — |
+| `java8_java_compile_runtime_execution`, `java11_java_compile_runtime_execution`, `java17_java_compile_runtime_execution` | Java source that the application compiles while running holds calls that start commands or evaluate scripts. | — |
+| `java8_jdbc_derby_code_loading`, `java11_jdbc_derby_code_loading`, `java17_jdbc_derby_code_loading` | — | A connection URL for the Derby database turns on options that load Java code. |
+| `java8_jdbc_h2_code_execution`, `java11_jdbc_h2_code_execution`, `java17_jdbc_h2_code_execution` | — | A connection URL for the H2 database uses its INIT option to run a script or Java code when it connects. |
+| `java8_jdbc_mysql_deserialization`, `java11_jdbc_mysql_deserialization`, `java17_jdbc_mysql_deserialization` | — | A MySQL connection URL turns on options that make the driver deserialize Java objects sent by the server, which a hostile server uses to run code. |
+| `java8_jexl_runtime_execution`, `java11_jexl_runtime_execution`, `java17_jexl_runtime_execution` | An expression in Apache Commons JEXL uses calls that run code or commands, or a command is started while one is evaluated. | — |
+| `java8_jmx_remote_config_source`, `java11_jmx_remote_config_source`, `java17_jmx_remote_config_source` | A management (JMX) operation is given a remote address to load its configuration from, a known way to run code in ActiveMQ. | ActiveMQ broker settings given as an XBean or Spring location count too. |
+| `java8_jmx_script_file_write`, `java11_jmx_script_file_write`, `java17_jmx_script_file_write` | A management (JMX) operation writes a file to a path given to it, and the file is a server script such as .jsp. | — |
+| `java8_jndi_remote_lookup`, `java11_jndi_remote_lookup`, `java17_jndi_remote_lookup` | The application looks up a remote address through JNDI, such as an ldap:// or rmi:// URL, which can load an attacker's code. This is how Log4Shell works. | — |
+| `jndi_semantic_decision` | The optional decision model judged a suspicious JNDI lookup, from the name and the request, to be an attack. | — |
+| `readFile_semantic_decision` | The optional decision model judged a suspicious file read, from the path and the request, to be an attack. | — |
+| `java8_request_debug_process_launch`, `java11_request_debug_process_launch`, `java17_request_debug_process_launch` | A request to a debug page names a program to start. The rule reads the request only and does not confirm that a program started. | — |
+| `java8_request_default_credential`, `java11_request_default_credential`, `java17_request_default_credential` | — | A request to a login or administration page uses a well-known default user name and password. |
+| `java8_request_default_crypto_cookie`, `java11_request_default_crypto_cookie`, `java17_request_default_crypto_cookie` | — | A rememberMe cookie, decrypted with a well-known default key of Apache Shiro, holds a serialized Java object. |
+| `java8_request_default_jwt_secret`, `java11_request_default_jwt_secret`, `java17_request_default_jwt_secret` | — | The request's bearer token (JWT) is signed with a well-known default secret, so anyone could have made it. |
+| `java8_request_dynamic_script_config`, `java11_request_dynamic_script_config`, `java17_request_dynamic_script_config` | — | A request changes the application's configuration to hold a script that runs code or commands. |
+| `java8_request_empty_credential_bypass`, `java11_request_empty_credential_bypass`, `java17_request_empty_credential_bypass` | — | A request to an administration page sends an empty user name and password together with a parameter known to skip the login. |
+| `java8_request_expression_header`, `java11_request_expression_header`, `java17_request_expression_header` | A request header holds an expression that would run code if the application evaluated it. | — |
+| `java8_request_expression_parameter`, `java11_request_expression_parameter`, `java17_request_expression_parameter` | A parameter or body field holds an expression that would run code if the application evaluated it. | — |
+| `java8_request_expression_parameter_name`, `java11_request_expression_parameter_name`, `java17_request_expression_parameter_name` | The name of a request parameter holds an expression that would run code if the application evaluated it. | — |
+| `java8_request_expression_path`, `java11_request_expression_path`, `java17_request_expression_path` | The request path holds an expression that would run code if the application evaluated it. | — |
+| `java8_request_forged_include_attribute`, `java11_request_forged_include_attribute`, `java17_request_forged_include_attribute` | A request from a client carries the attributes that Java web servers set for their own internal includes, and they point to a protected file. This is how the Ghostcat flaw works. | An include made by the Liferay portal itself does not count. |
+| `java8_request_internal_forward`, `java11_request_internal_forward`, `java17_request_internal_forward` | A request parameter asks the application to forward to an administration or other internal page. | — |
+| `java8_request_internal_identity`, `java11_request_internal_identity`, `java17_request_internal_identity` | — | A request to a sensitive path presents the user agent that Nacos servers use among themselves, a known way around Nacos's login. |
+| `java8_request_java_bean_pollution`, `java11_request_java_bean_pollution`, `java17_request_java_bean_pollution` | The name of a request parameter leads to the application's class loader, as in the Spring4Shell attack. | — |
+| `java8_request_jndi_lookup`, `java11_request_jndi_lookup`, `java17_request_jndi_lookup` | A parameter or header holds a JNDI lookup of a remote address, such as the ${jndi:ldap://...} text of Log4Shell. | — |
+| `java8_request_json_patch_expression`, `java11_request_json_patch_expression`, `java17_request_json_patch_expression` | The path in a JSON Patch request holds an expression that would run code if the application evaluated it. | — |
+| `java8_request_jwt_verification_failure`, `java11_request_jwt_verification_failure`, `java17_request_jwt_verification_failure` | — | In DataEase, a request goes on to the application although the check of its login token (JWT) failed. |
+| `java8_request_message_selector_expression`, `java11_request_message_selector_expression`, `java17_request_message_selector_expression` | The filter of a message subscription (a STOMP selector) holds an expression that would run code if the application evaluated it. | — |
+| `java8_request_ogc_filter_sql_injection`, `java11_request_ogc_filter_sql_injection`, `java17_request_ogc_filter_sql_injection` | A filter sent to a map service, such as GeoServer, holds SQL syntax that could change the database query. | — |
+| `java8_request_path_confusion`, `java11_request_path_confusion`, `java17_request_path_confusion` | The request path is written so that two parts of the application can read it differently, for example with encoded slashes or dots, which can get around access checks. | Paths that TeamCity normally uses do not count. |
+| `java8_request_plot_command_injection`, `java11_request_plot_command_injection`, `java17_request_plot_command_injection` | A parameter of a plotting page, such as the one OpenTSDB passes to Gnuplot, holds an instruction that runs a command. | — |
+| `java8_request_remote_content_stream`, `java11_request_remote_content_stream`, `java17_request_remote_content_stream` | — | A request gives Apache Solr a file or remote address to read its content from, or turns that feature on. |
+| `java8_request_remote_import_script_write`, `java11_request_remote_import_script_write`, `java17_request_remote_import_script_write` | — | A request asks the application to import a file from a remote address and save it under the name of a server script. |
+| `java8_request_remote_job_submission`, `java11_request_remote_job_submission`, `java17_request_remote_job_submission` | — | Spark or YARN accepts a job from a user without the role to submit. |
+| `java8_request_repository_webroot_write`, `java11_request_repository_webroot_write`, `java17_request_repository_webroot_write` | — | A request sets a storage location, such as an Elasticsearch snapshot repository, to a folder that the web server runs scripts from. |
+| `java8_request_scheduler_shell_job`, `java11_request_scheduler_shell_job`, `java17_request_scheduler_shell_job` | — | A request gives a job scheduler, such as XXL-JOB, a job of a shell type together with the script to run. |
+| `request_semantic_decision` | The optional decision model judged a suspicious request, from its path, parameters and headers, to be an attack. | — |
+| `java8_request_serialized_client_state`, `java11_request_serialized_client_state`, `java17_request_serialized_client_state` | The page state that a request sends back, such as the JSF view state, holds a serialized Java object. | — |
+| `java8_request_server_side_script_put`, `java11_request_server_side_script_put`, `java17_request_server_side_script_put` | An HTTP PUT request asks to store a file with the name of a server script, such as .jsp. | — |
+| `java8_request_session_file_deserialization`, `java11_request_session_file_deserialization`, `java17_request_session_file_deserialization` | — | The session ID looks like a file path, for example with a slash or a leading dot. Where sessions are kept in files, it makes the server deserialize a file the attacker placed. |
+| `java8_request_setup_state_reset`, `java11_request_setup_state_reset`, `java17_request_setup_state_reset` | — | A request parameter tries to mark the application as not set up yet, which would let anyone run its setup again. Confluence had this flaw. |
+| `java8_request_template_loader_enable`, `java11_request_template_loader_enable`, `java17_request_template_loader_enable` | — | A request changes the settings of a template engine so that templates can be loaded from request parameters, the first step of a known attack on Apache Solr. |
+| `java8_request_template_parameter`, `java11_request_template_parameter`, `java17_request_template_parameter` | A parameter or body field holds template code that would run code if the application rendered it. | — |
+| `java8_request_template_source`, `java11_request_template_source`, `java17_request_template_source` | A request to a template or preview page names a template at a remote address or an unsafe path. | — |
+| `java8_request_typed_parameter_deserialization`, `java11_request_typed_parameter_deserialization`, `java17_request_typed_parameter_deserialization` | — | The name of a request parameter states a Java class for its value, and it is a class that attacks use to run code. |
+| `java8_request_typed_payload_deserialization`, `java11_request_typed_payload_deserialization`, `java17_request_typed_payload_deserialization` | — | The request body states a Java class to create, and it is a class that attacks use to run code. |
+| `java8_request_upload_filename_override`, `java11_request_upload_filename_override`, `java17_request_upload_filename_override` | — | A request parameter replaces the name of an uploaded file with an unsafe path, as in the Struts flaw CVE-2023-50164. |
+| `java8_request_xml_polymorphic_gadget`, `java11_request_xml_polymorphic_gadget`, `java17_request_xml_polymorphic_gadget` | — | The XML in the request body names a Java class that attacks use to run code when the XML is turned into objects. |
+| `java8_request_xxe_payload`, `java11_request_xxe_payload`, `java17_request_xxe_payload` | A request parameter holds XML that asks the parser to load a file or a remote address. The rule reads the request only and does not confirm that the XML was parsed. | — |
+| `java8_script_engine_runtime_execution`, `java11_script_engine_runtime_execution`, `java17_script_engine_runtime_execution` | A Groovy, MVEL or other script evaluated inside the application uses calls that run code or commands, or a command is started while it runs. | — |
+| `java8_sql_derby_code_execution`, `java11_sql_derby_code_execution`, `java17_sql_derby_code_execution` | — | SQL sent to the Derby database installs a Java archive, changes where the database loads classes from, or defines a routine written in Java. |
+| `java8_sql_h2_code_execution`, `java11_sql_h2_code_execution`, `java17_sql_h2_code_execution` | — | SQL sent to the H2 database runs a script or defines a function that holds Java code. |
+| `java8_sql_identifier_injection`, `java11_sql_identifier_injection`, `java17_sql_identifier_injection` | Text that the application puts into a query as a column or table name, or through a raw MyBatis ${} placeholder, holds SQL syntax. | In MyBatis, the SQL syntax must come from a raw ${} placeholder. |
+| `sql_semantic_decision` | The optional decision model judged a suspicious SQL query, from its text and the request, to be an attack. | — |
+| `java8_sql_statement_injection`, `java11_sql_statement_injection`, `java17_sql_statement_injection` | Request input changed the structure of a SQL query, or the query itself looks injected, for example with a condition that is always true. Reported by the agents for Java 8, 11 and 17. | — |
+| `java8_ssrf_cloud_metadata`, `java11_ssrf_cloud_metadata`, `java17_ssrf_cloud_metadata` | — | The application connects to the address where cloud providers serve a machine's metadata, which can hold access keys. |
+| `java8_ssrf_common`, `java11_ssrf_common`, `java17_ssrf_common` | The application connects to a domain that testers and attackers use to confirm that their code ran. | — |
+| `java8_ssrf_loopback_admin`, `java11_ssrf_loopback_admin`, `java17_ssrf_loopback_admin` | The request makes the application open an administration page on its own machine. Reported by the agents for Java 8, 11 and 17. | — |
+| `java8_ssrf_obfuscate`, `java11_ssrf_obfuscate`, `java17_ssrf_obfuscate` | The application connects to a host written in an unusual way, such as an IP address as one number, or to a malformed URL. Attacks do this to get past address checks. | — |
+| `java8_ssrf_protocol`, `java11_ssrf_protocol`, `java17_ssrf_protocol` | The application opens a URL with a protocol that attacks use to reach files or internal services, such as gopher, dict or jar. | — |
+| `java8_ssrf_request_parameter_url`, `java11_ssrf_request_parameter_url`, `java17_ssrf_request_parameter_url` | The request chooses the address the application connects to, and it is an internal one. | — |
+| `ssrf_semantic_decision` | The optional decision model judged a suspicious outgoing connection, from its destination and the request, to be an attack. | — |
+| `java8_writeFile_generated_script`, `java11_writeFile_generated_script`, `java17_writeFile_generated_script` | The application writes a script file that runs commands, and its content or path comes from the request. | — |
+| `writeFile_semantic_decision` | The optional decision model judged a suspicious file write, from the path and the request, to be an attack. | — |
+| `java8_xml_decoder_runtime_execution`, `java11_xml_decoder_runtime_execution`, `java17_xml_decoder_runtime_execution` | XML read by Java's XMLDecoder, which can call any method, starts a command. | — |
+| `java8_xml_decoder_script_file_write`, `java11_xml_decoder_script_file_write`, `java17_xml_decoder_script_file_write` | XML read by Java's XMLDecoder, which can call any method, opens a server script such as .jsp for writing. | — |
+| `java8_xpath_runtime`, `java11_xpath_runtime`, `java17_xpath_runtime` | An XPath expression uses calls that run Java code or commands, or a command is started while one is evaluated. | — |
+| `java8_xxe_external_entity_protocol`, `java11_xxe_external_entity_protocol`, `java17_xxe_external_entity_protocol` | An XML document makes the parser load something from another place, such as a web address or a network share. | — |
+| `xxe_semantic_decision` | The optional decision model judged a suspicious external reference in an XML document, from its address and the request, to be an attack. | — |
 
 ## Defined, not wired
 

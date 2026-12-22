@@ -194,10 +194,27 @@ pub fn current_egid() -> u32 {
     unsafe { getegid() }
 }
 
-/// Read a trusted control file (`O_NOFOLLOW`, regular file, owned by daemon euid,
-/// strictly no group/world write bits, size bounded by `max_bytes`).
-pub fn read_trusted_control_file(path: &Path, max_bytes: u64) -> io::Result<String> {
-    let file = open_read_nofollow(path)?;
+/// `O_NONBLOCK`: opening a FIFO for reading then returns at once, so the file-type check below
+/// can refuse it instead of waiting for a writer.
+#[cfg(all(unix, target_os = "linux"))]
+const O_NONBLOCK: i32 = 0o4000;
+#[cfg(all(unix, not(target_os = "linux")))]
+const O_NONBLOCK: i32 = 0x0004;
+
+/// Read a file the daemon trusts to say what it wrote itself: a control file, its backup, the
+/// agent identity or the installation record. `O_NOFOLLOW`, a regular file, owned by the daemon's
+/// euid, no group or world write bits, at most `max_bytes`.
+pub fn read_trusted_file(path: &Path, max_bytes: u64) -> io::Result<String> {
+    let file = {
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+        }
+        opts.open(path)?
+    };
     let meta = file.metadata()?;
     if !meta.file_type().is_file() {
         return Err(io::Error::new(
@@ -243,7 +260,7 @@ pub fn read_trusted_control_file(path: &Path, max_bytes: u64) -> io::Result<Stri
 /// Read a trusted sibling backup file (`O_NOFOLLOW`, regular file, owned by daemon euid,
 /// strictly no group/world write bits, size bounded).
 pub fn read_trusted_backup_file(bak: &Path) -> Option<String> {
-    match read_trusted_control_file(bak, MAX_TRUSTED_CONTROL_READ_BYTES) {
+    match read_trusted_file(bak, MAX_TRUSTED_CONTROL_READ_BYTES) {
         Ok(text) => Some(text),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => {
@@ -384,7 +401,20 @@ pub fn open_new_nofollow(path: &Path, mode: u32) -> io::Result<File> {
 /// 3. Writes `bytes` and calls `sync_all()` on the temp file.
 /// 4. Atomically `rename`s the temp file into `path` (unlinking the temp file on any failure).
 /// 5. `fsync`s the parent directory so the rename is durable across power loss.
-pub fn atomic_write_file(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+///
+/// The error says whether `path` was replaced: readers see the new file once it is renamed into
+/// place, whatever becomes of the directory sync.
+pub fn atomic_write_file(path: &Path, bytes: &[u8], mode: u32) -> Result<(), ReplaceError> {
+    #[cfg(test)]
+    crash::fate(path).map_err(ReplaceError::NotReplaced)?;
+    let parent = rename_into_place(path, bytes, mode).map_err(ReplaceError::NotReplaced)?;
+    #[cfg(test)]
+    crash::renamed(path).map_err(ReplaceError::NotDurable)?;
+    sync_parent_dir(parent).map_err(ReplaceError::NotDurable)
+}
+
+/// Steps 1 to 4 of [`atomic_write_file`]; returns the directory that holds `path`.
+fn rename_into_place<'a>(path: &'a Path, bytes: &[u8], mode: u32) -> io::Result<&'a Path> {
     if let Ok(meta) = std::fs::symlink_metadata(path)
         && meta.file_type().is_symlink()
     {
@@ -422,9 +452,190 @@ pub fn atomic_write_file(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()>
         let _ = std::fs::remove_file(&tmp_path);
         return Err(err);
     }
+    Ok(parent)
+}
 
-    sync_parent_dir(parent)?;
-    Ok(())
+/// How [`atomic_write_file`] failed, by what readers of the path see afterwards.
+#[derive(Debug)]
+pub enum ReplaceError {
+    /// The file at the path is the one that was there before.
+    NotReplaced(io::Error),
+    /// The new file is in place and read from now on, but syncing its directory failed: a
+    /// power loss can still bring the previous file back.
+    NotDurable(io::Error),
+}
+
+impl ReplaceError {
+    pub fn io(&self) -> &io::Error {
+        match self {
+            Self::NotReplaced(err) | Self::NotDurable(err) => err,
+        }
+    }
+}
+
+impl std::fmt::Display for ReplaceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotReplaced(err) => write!(f, "{err}"),
+            Self::NotDurable(err) => {
+                write!(f, "replaced, but syncing its directory failed: {err}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ReplaceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.io())
+    }
+}
+
+impl From<ReplaceError> for io::Error {
+    fn from(err: ReplaceError) -> Self {
+        match err {
+            ReplaceError::NotReplaced(err) => err,
+            ReplaceError::NotDurable(err) => io::Error::new(
+                err.kind(),
+                format!("replaced, but syncing its directory failed: {err}"),
+            ),
+        }
+    }
+}
+
+/// Lets a test decide the fate of each durable write of one thread: made whole, refused while
+/// the process goes on, renamed into place with its directory sync failing, or never made
+/// because the process is gone (every write before the cut is on disk whole, none after it
+/// happened). A test can also hold a write right after its rename, when the new file is
+/// visible and nothing else has happened yet.
+#[cfg(test)]
+pub(crate) mod crash {
+    use std::cell::{Cell, RefCell};
+    use std::io;
+    use std::path::Path;
+
+    /// What becomes of one durable write.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Fate {
+        Made,
+        /// It fails before its file is replaced; the process goes on.
+        Refused,
+        /// Its file is replaced, then syncing the directory fails; the process goes on.
+        Unsynced,
+        /// The process is gone: neither this write nor any later one happens.
+        Crash,
+    }
+
+    type Plan = Box<dyn FnMut(&Path, usize) -> Fate>;
+    type Hook = Box<dyn FnMut(&Path)>;
+
+    thread_local! {
+        static PLAN: RefCell<Option<Plan>> = RefCell::new(None);
+        static AFTER_RENAME: RefCell<Option<Hook>> = RefCell::new(None);
+        static MADE: Cell<usize> = const { Cell::new(0) };
+        static GONE: Cell<bool> = const { Cell::new(false) };
+        /// The write under way renames its file into place and then fails to sync.
+        static UNSYNCED: Cell<bool> = const { Cell::new(false) };
+        static UNSYNCABLE: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// Makes every sync of `dir` on this thread fail from now on (`None`: none fails).
+    pub(crate) fn fail_syncs_of(dir: Option<&Path>) {
+        UNSYNCABLE.set(dir.map(Path::to_path_buf));
+    }
+
+    pub(super) fn syncing(dir: &Path) -> io::Result<()> {
+        if UNSYNCABLE.with_borrow(|failing| failing.as_deref() == Some(dir)) {
+            return Err(io::Error::other("injected failure syncing the directory"));
+        }
+        Ok(())
+    }
+
+    /// Decides the fate of every durable write on this thread from now on, by its path and its
+    /// index among the writes made since the last [`reset_count`].
+    pub(crate) fn plan(plan: impl FnMut(&Path, usize) -> Fate + 'static) {
+        GONE.set(false);
+        PLAN.set(Some(Box::new(plan)));
+    }
+
+    /// Admit `writes` more durable writes on this thread and crash at the next; `None` admits all.
+    pub(crate) fn allow_writes(writes: Option<usize>) {
+        match writes {
+            None => {
+                GONE.set(false);
+                PLAN.set(None);
+            }
+            Some(writes) => {
+                let start = MADE.get();
+                plan(move |_, index| {
+                    if index < start + writes {
+                        Fate::Made
+                    } else {
+                        Fate::Crash
+                    }
+                });
+            }
+        }
+    }
+
+    /// Runs `hook` on this thread right after each durable write is renamed into place.
+    pub(crate) fn after_rename(hook: Option<impl FnMut(&Path) + 'static>) {
+        AFTER_RENAME.set(hook.map(|h| Box::new(h) as Hook));
+    }
+
+    /// The durable writes made (whole or not) on this thread since the last [`reset_count`].
+    pub(crate) fn writes_made() -> usize {
+        MADE.get()
+    }
+
+    pub(crate) fn reset_count() {
+        MADE.set(0);
+    }
+
+    pub(super) fn fate(path: &Path) -> io::Result<()> {
+        if GONE.get() {
+            return Err(io::Error::other("injected crash: the process is gone"));
+        }
+        let index = MADE.get();
+        let fate =
+            PLAN.with_borrow_mut(|plan| plan.as_mut().map_or(Fate::Made, |p| p(path, index)));
+        UNSYNCED.set(fate == Fate::Unsynced);
+        match fate {
+            Fate::Crash => {
+                GONE.set(true);
+                Err(io::Error::other("injected crash: the process is gone"))
+            }
+            Fate::Refused => {
+                MADE.set(index + 1);
+                Err(io::Error::other("injected failure before the rename"))
+            }
+            Fate::Made | Fate::Unsynced => {
+                MADE.set(index + 1);
+                Ok(())
+            }
+        }
+    }
+
+    /// A step that is not a write (a rename, a removal) meets the plan as a write does; one
+    /// that is to fail its sync is simply made.
+    pub(super) fn step(path: &Path) -> io::Result<()> {
+        let fate = fate(path);
+        UNSYNCED.set(false);
+        fate
+    }
+
+    pub(super) fn renamed(path: &Path) -> io::Result<()> {
+        AFTER_RENAME.with_borrow_mut(|hook| {
+            if let Some(hook) = hook.as_mut() {
+                hook(path);
+            }
+        });
+        if UNSYNCED.replace(false) {
+            return Err(io::Error::other(
+                "injected failure syncing the directory after the rename",
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn create_sibling_temp(
@@ -451,14 +662,56 @@ fn create_sibling_temp(
     ))
 }
 
+/// Whether something is at `path` (a symlink included): `false` only when nothing is, an error
+/// when that cannot be told.
+pub(crate) fn exists(path: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// [`ensure_private_dir`], then syncs the directory that holds `path`, whether this call created
+/// it or an earlier one did and was stopped before its sync: nothing put in `path` is depended on
+/// before its entry survives a power loss.
+pub(crate) fn create_private_dir(path: &Path, mode: u32) -> io::Result<()> {
+    ensure_private_dir(path, mode)?;
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => sync_parent_dir(parent),
+        _ => sync_parent_dir(Path::new(".")),
+    }
+}
+
+/// Renames `from` to `to`. The caller syncs both directories.
+pub(crate) fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    crash::step(to)?;
+    std::fs::rename(from, to)
+}
+
+/// Removes the file or the directory tree at `path`. The caller syncs its directory.
+pub(crate) fn remove_entry(path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    crash::step(path)?;
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
 /// Fsync `dir` so renames/unlinks inside it are durable.
 pub fn sync_parent_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    crash::syncing(dir)?;
     #[cfg(unix)]
     {
         let dir_fd = File::open(dir)?;
         match dir_fd.sync_all() {
             Ok(()) => Ok(()),
-            // Some virtual/network filesystems reject fsync on directory fds with EINVAL.
+            // Some virtual/network filesystems reject fsync on directory fds with EINVAL: entries
+            // there are as durable as the filesystem makes them, the one limit accepted here.
             Err(err) if err.kind() == io::ErrorKind::InvalidInput => Ok(()),
             Err(err) => Err(err),
         }
@@ -755,6 +1008,28 @@ mod tests {
         assert_ne!(a, b);
     }
 
+    /// The error of a durable write says what readers of the path see: the new file once it was
+    /// renamed into place, the old one when the write failed before.
+    #[test]
+    fn a_failed_write_says_whether_the_file_was_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.json");
+        atomic_write_file(&path, b"old", 0o600).unwrap();
+
+        crash::plan(|_, _| crash::Fate::Refused);
+        let refused = atomic_write_file(&path, b"new", 0o600).unwrap_err();
+        crash::plan(|_, _| crash::Fate::Unsynced);
+        let unsynced = atomic_write_file(&path, b"newer", 0o600).unwrap_err();
+        crash::allow_writes(None);
+
+        assert!(matches!(refused, ReplaceError::NotReplaced(_)), "{refused}");
+        assert!(
+            matches!(unsynced, ReplaceError::NotDurable(_)),
+            "{unsynced}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
+    }
+
     #[cfg(unix)]
     #[test]
     fn atomic_write_file_sets_exact_mode_and_rejects_symlinks() {
@@ -853,7 +1128,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn read_trusted_control_file_rejects_group_world_writable_and_oversized() {
+    fn read_trusted_file_rejects_group_world_writable_and_oversized() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         // Make parent group/other traversable (like /var/lib/ohmyrasp 0755) to enforce group-write check.
@@ -862,23 +1137,38 @@ mod tests {
         std::fs::write(&path, b"{\"mode\":\"block\"}").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
         assert_eq!(
-            read_trusted_control_file(&path, 1024).unwrap(),
+            read_trusted_file(&path, 1024).unwrap(),
             "{\"mode\":\"block\"}"
         );
 
         // Group-writable control file in a non-private directory must be rejected before parsing.
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).unwrap();
-        let err = read_trusted_control_file(&path, 1024).unwrap_err();
+        let err = read_trusted_file(&path, 1024).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
 
         // World-writable control file must always be rejected.
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o602)).unwrap();
-        let err = read_trusted_control_file(&path, 1024).unwrap_err();
+        let err = read_trusted_file(&path, 1024).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
 
         // Oversized control file must fail with InvalidData.
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let err = read_trusted_control_file(&path, 8).unwrap_err();
+        let err = read_trusted_file(&path, 8).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_trusted_file_refuses_what_is_not_a_regular_file_without_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.unwrap().success());
+        // No writer ever opens the FIFO: a blocking open would hang the test.
+        let err = read_trusted_file(&fifo, 1024).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+        let err = read_trusted_file(dir.path(), 1024).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     }
 }

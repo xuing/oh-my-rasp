@@ -23,13 +23,20 @@ mod contract_tests;
 mod control;
 mod decision;
 mod declarative;
+mod deployment;
+mod identity_store;
+mod installed_policy;
 mod model;
+#[cfg(test)]
+mod openapi;
 mod outbox;
+mod peer;
 mod store;
 mod tailer;
 mod uploader;
 mod util;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -39,9 +46,11 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use crate::cli::Cli;
 use crate::cloud::CloudClient;
-use crate::config::Config;
+use crate::config::{BufferConfig, Config};
 use crate::console::AppState;
 use crate::control::Controller;
+use crate::identity_store::{Deployment, identity_path};
+use crate::installed_policy::InstalledPolicy;
 use crate::model::{AgentEvent, EventClass, HookMiss};
 use crate::outbox::{Outbox, WalRecord};
 use crate::store::{DiagnosticOutcome, EventStore};
@@ -73,11 +82,6 @@ async fn main() -> Result<()> {
         None => None,
     };
 
-    // Shared state (persist bounded 64-entry forwarded HookMiss dedup keys across restarts).
-    let store = Arc::new(EventStore::with_hook_miss_cache(
-        config.store.capacity,
-        config.buffer.dir.join("hook-misses.json"),
-    ));
     let default_mode = config.control.mode()?;
     let control_file_mode = config.control.effective_file_mode()?;
     let controller = Arc::new(Controller::load_or_init_with_mode(
@@ -117,9 +121,35 @@ async fn main() -> Result<()> {
             sock_path.display()
         );
     }
-    // Restore any previously saved trusted cloud overlay before publishing the initial
-    // control projection so daemon restarts keep cloud semantic settings while offline.
-    decision_broker.restore_saved_cloud_policy(controller.snapshot().policy.as_deref());
+    // Cloud uplink (optional). Standalone when not usable.
+    let client = if config.cloud.usable() {
+        Some(Arc::new(CloudClient::new(config.cloud.clone())?))
+    } else {
+        if config.cloud.enabled {
+            tracing::warn!("cloud enabled but identity incomplete; running standalone");
+        } else {
+            tracing::info!("cloud uplink disabled; running standalone");
+        }
+        None
+    };
+    // Settled before anything acts on the control file or receives an event, and before the
+    // initial control projection is published, so that a restart keeps the cloud's semantic
+    // settings while offline.
+    let deployment = client
+        .as_ref()
+        .map(|client| Deployment::of(client.base_url(), &config.cloud));
+    let persisted = open_persisted(
+        &config.buffer,
+        deployment.as_ref(),
+        &controller,
+        &decision_broker,
+    )?;
+    let installed = persisted.installed.clone();
+    // Shared state (persist bounded 64-entry forwarded HookMiss dedup keys across restarts).
+    let store = Arc::new(EventStore::with_hook_miss_cache(
+        config.store.capacity,
+        persisted.dir.join("hook-misses.json"),
+    ));
     let decision_bootstrap_cleanup = if decision_broker.evaluate_endpoint().is_some()
         || decision_broker.evaluate_unix_socket().is_some()
     {
@@ -163,9 +193,10 @@ async fn main() -> Result<()> {
     );
 
     // Durable segmented WAL outbox (never deleted on startup).
-    let outbox = Arc::new(Outbox::open(&config.buffer)?);
+    let outbox = persisted.outbox.clone();
     let wal_notify = Arc::new(Notify::new());
     let cloud_status = CloudStatusHandle::with_outbox(config.cloud.enabled, outbox.clone());
+    cloud_status.update(|s| s.held_events = persisted.held.clone());
     // Single shared monotonic event sequence counter across spool ingestion AND async observe
     // so dashboard row keys and EventStore ordering never move backwards or collide.
     let shared_event_seq = Arc::new(std::sync::atomic::AtomicU64::new(1));
@@ -177,19 +208,8 @@ async fn main() -> Result<()> {
         store: store.clone(),
         wal_notify: wal_notify.clone(),
         next_seq: shared_event_seq.clone(),
+        installed: installed.clone(),
     });
-
-    // Cloud uplink (optional). Standalone when not usable.
-    let client = if config.cloud.usable() {
-        Some(Arc::new(CloudClient::new(config.cloud.clone())?))
-    } else {
-        if config.cloud.enabled {
-            tracing::warn!("cloud enabled but identity incomplete; running standalone");
-        } else {
-            tracing::info!("cloud uplink disabled; running standalone");
-        }
-        None
-    };
 
     // Two-phase shutdown fan-out:
     //   1. `ingest_shutdown` stops the console servers and Task 1 (Tailer + WAL Writer).
@@ -202,8 +222,9 @@ async fn main() -> Result<()> {
     // Tasks 2 & 3: HTTP Shipper + Control / Heartbeat.
     let cloud_joins = uploader::spawn_cloud_tasks(
         config.cloud.clone(),
-        config.buffer.dir.clone(),
+        identity_path(&persisted.dir),
         client,
+        installed.clone(),
         Some(controller.clone()),
         Some(store.clone()),
         outbox.clone(),
@@ -224,22 +245,31 @@ async fn main() -> Result<()> {
     let notify_for_tail = wal_notify.clone();
     let hostname = config.cloud.hostname.clone();
     let seq_for_tail = shared_event_seq.clone();
+    let installed_for_tail = installed.clone();
     let spool_cfg = config.spool.clone();
     let cursor_path = Some(config.buffer.dir.join("spool.cursor.json"));
+    let received = persisted.received;
     let tail_shutdown = ingest_shutdown_rx.clone();
     let tailer_join = tokio::spawn(async move {
         let diag_tx = diag_tx;
-        tailer::run(spool_cfg, cursor_path, tail_shutdown, move |lines| {
-            ingest_tail_lines(
-                lines,
-                &hostname,
-                &seq_for_tail,
-                &store_for_tail,
-                &outbox_for_tail,
-                &notify_for_tail,
-                Some(&diag_tx),
-            )
-        })
+        tailer::run(
+            spool_cfg,
+            cursor_path,
+            received,
+            tail_shutdown,
+            move |lines| {
+                ingest_tail_lines(
+                    lines,
+                    &hostname,
+                    &seq_for_tail,
+                    &store_for_tail,
+                    &outbox_for_tail,
+                    &notify_for_tail,
+                    &installed_for_tail,
+                    Some(&diag_tx),
+                )
+            },
+        )
         .await;
     });
 
@@ -458,11 +488,75 @@ fn spawn_diagnostic_logger() -> (mpsc::Sender<DiagnosticNotice>, tokio::task::Jo
     (tx, join)
 }
 
+/// What the daemon keeps between runs for the deployment it is configured for.
+struct Persisted {
+    /// Where the outbox and the hook-miss reports are: the deployment's directory, or the
+    /// standalone daemon's.
+    dir: PathBuf,
+    installed: Arc<InstalledPolicy>,
+    outbox: Arc<Outbox>,
+    /// The events waiting in outboxes this daemon does not upload from.
+    held: Vec<deployment::HeldEvents>,
+    /// The newest position in the spool any owner received a line to, read once every outbox is
+    /// recovered and before anything can upload from one.
+    received: Option<tailer::SpoolCursor>,
+}
+
+/// Opens what the daemon keeps for `deployment` (none: it runs standalone) under `buffer`, and
+/// restores the decision-model overlay of the cloud policy in the control file unless another
+/// deployment installed that policy: its settings are not this deployment's.
+fn open_persisted(
+    buffer: &BufferConfig,
+    deployment: Option<&Deployment>,
+    controller: &Controller,
+    broker: &decision::DecisionBroker,
+) -> Result<Persisted> {
+    let control_policy = controller.snapshot().policy;
+    let (dir, installed) = match deployment {
+        Some(deployment) => {
+            let dir = deployment::open(buffer, deployment, control_policy.as_deref())?;
+            let record = installed_policy::record_path(&dir);
+            (
+                dir,
+                InstalledPolicy::recover(record, control_policy.as_deref()),
+            )
+        }
+        None => (
+            deployment::open_standalone(&buffer.dir)?,
+            InstalledPolicy::standalone(),
+        ),
+    };
+    broker.restore_saved_cloud_policy(installed.vouched(control_policy.as_deref()));
+    let outbox = Outbox::open(&BufferConfig {
+        dir: dir.clone(),
+        ..buffer.clone()
+    })?;
+    let received = deployment::newest_receipt(&buffer.dir)?;
+    let held = deployment::held_events(&buffer.dir, &dir);
+    for held in &held {
+        tracing::warn!(
+            pending = held.pending,
+            dir = %held.dir.display(),
+            deployment = ?held.deployment,
+            "events this daemon does not upload are waiting: they go out from a daemon configured \
+             for the deployment that received them (none named: nothing says which)"
+        );
+    }
+    Ok(Persisted {
+        dir,
+        installed: Arc::new(installed),
+        outbox: Arc::new(outbox),
+        held,
+        received,
+    })
+}
+
 /// Process one tailer batch: parse lines, stage detections and each *new*
 /// deduplicated `HookMiss` (bounded to 64/host) into the durable WAL *before*
 /// mutating [`EventStore`], commit to WAL, update local state, and notify the
 /// HTTP shipper. Returns `false` if WAL persistence fails so the tailer defers
 /// `spool.cursor.json` and retries cleanly.
+#[allow(clippy::too_many_arguments)]
 fn ingest_tail_lines(
     lines: &[tailer::TailLine],
     hostname: &str,
@@ -470,9 +564,13 @@ fn ingest_tail_lines(
     store: &EventStore,
     outbox: &Outbox,
     wal_notify: &Notify,
+    installed: &InstalledPolicy,
     diag_tx: Option<&mpsc::Sender<DiagnosticNotice>>,
 ) -> bool {
     let received_at = now_rfc3339();
+    // The policy these events are received under stays with them in the WAL, however long they
+    // wait there and whatever is installed when they are uploaded.
+    let policy = installed.current();
     let mut parsed = Vec::with_capacity(lines.len());
     let mut wal_batch = Vec::new();
     let mut batch_new_misses: Vec<HookMiss> = Vec::new();
@@ -486,9 +584,12 @@ fn ingest_tail_lines(
                             line.dev,
                             line.ino,
                             line.line_offset,
+                            &line.text,
                         ),
                         received_at: event.received_at.clone(),
                         raw: event.raw.clone(),
+                        policy: policy.clone(),
+                        received_to: Some(line.end),
                     });
                 }
                 EventClass::Diagnostic => {
@@ -502,9 +603,12 @@ fn ingest_tail_lines(
                                 line.dev,
                                 line.ino,
                                 line.line_offset,
+                                &line.text,
                             ),
                             received_at: event.received_at.clone(),
                             raw: event.raw.clone(),
+                            policy: policy.clone(),
+                            received_to: Some(line.end),
                         });
                     }
                 }
@@ -767,6 +871,7 @@ mod tests {
             cloud_cfg,
             buf_dir.clone(),
             Some(client),
+            Arc::new(InstalledPolicy::standalone()),
             None,
             None,
             outbox.clone(),
@@ -795,33 +900,42 @@ mod tests {
         let notify_tail = wal_notify.clone();
         let cursor_path = Some(buf_dir.join("spool.cursor.json"));
         let tailer_join = tokio::spawn(async move {
-            tailer::run(spool_cfg, cursor_path, ingest_shutdown_rx, move |lines| {
-                let batch: Vec<WalRecord> = lines
-                    .iter()
-                    .filter_map(|line| {
-                        let ev = AgentEvent::parse_line(1, now_rfc3339(), &line.text)?;
-                        (ev.class() == EventClass::Detection).then(|| WalRecord {
-                            client_event_id: outbox::client_event_id(
-                                "host",
-                                line.dev,
-                                line.ino,
-                                line.line_offset,
-                            ),
-                            received_at: ev.received_at,
-                            raw: ev.raw,
+            tailer::run(
+                spool_cfg,
+                cursor_path,
+                None,
+                ingest_shutdown_rx,
+                move |lines| {
+                    let batch: Vec<WalRecord> = lines
+                        .iter()
+                        .filter_map(|line| {
+                            let ev = AgentEvent::parse_line(1, now_rfc3339(), &line.text)?;
+                            (ev.class() == EventClass::Detection).then(|| WalRecord {
+                                client_event_id: outbox::client_event_id(
+                                    "host",
+                                    line.dev,
+                                    line.ino,
+                                    line.line_offset,
+                                    &line.text,
+                                ),
+                                received_at: ev.received_at,
+                                raw: ev.raw,
+                                policy: None,
+                                received_to: None,
+                            })
                         })
-                    })
-                    .collect();
-                if batch.is_empty() {
-                    return true;
-                }
-                if outbox_tail.append_batch(&batch).is_ok() {
-                    notify_tail.notify_one();
-                    true
-                } else {
-                    false
-                }
-            })
+                        .collect();
+                    if batch.is_empty() {
+                        return true;
+                    }
+                    if outbox_tail.append_batch(&batch).is_ok() {
+                        notify_tail.notify_one();
+                        true
+                    } else {
+                        false
+                    }
+                },
+            )
             .await;
         });
 
@@ -857,6 +971,197 @@ mod tests {
         assert_eq!(status.snapshot().pending, 0);
     }
 
+    /// A daemon running for A reads two lines and stops before it commits the spool cursor: a
+    /// crash with both recorded, or a kill in the middle of the append, which leaves the first
+    /// in A's outbox. Started for B, it resumes after the last line A recorded: each event is
+    /// received once, by one deployment, and B receives what A did not, and what the agent
+    /// writes next.
+    #[tokio::test]
+    async fn lines_received_before_a_crash_are_not_received_again_for_another_deployment() {
+        for (case, kept_by_a, torn, received_by_b) in [
+            ("both recorded", 2, false, vec!["b-1"]),
+            ("killed while appending", 1, false, vec!["a-2", "b-1"]),
+            // The second record lacks only its newline: it is not kept, so not received.
+            (
+                "torn one byte before a newline",
+                1,
+                true,
+                vec!["a-2", "b-1"],
+            ),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let buffer = crate::config::BufferConfig {
+                dir: tmp.path().join("buffer"),
+                max_pending: 1000,
+                max_pending_bytes: 1 << 20,
+            };
+            let spool = tmp.path().join("events.jsonl");
+            std::fs::write(&spool, b"").unwrap();
+            let write = |message: &str| {
+                let line = serde_json::json!({
+                    "hook": "sql", "algorithm": "sqli", "action": "block", "message": message,
+                });
+                let mut file = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&spool)
+                    .unwrap();
+                std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes()).unwrap();
+            };
+            let start = |app: &str| {
+                let deployment = crate::identity_store::Deployment {
+                    backend_url: "http://cp/api/v1".into(),
+                    app_id: app.into(),
+                    environment_id: "env".into(),
+                };
+                let dir = deployment::open(&buffer, &deployment, None).unwrap();
+                let outbox = Outbox::open(&crate::config::BufferConfig {
+                    dir,
+                    ..buffer.clone()
+                })
+                .unwrap();
+                let tailer = tailer::Tailer::new(
+                    crate::config::SpoolConfig {
+                        path: spool.clone(),
+                        poll_interval_ms: 20,
+                        from_start: false,
+                        rotate: false,
+                        max_bytes: crate::config::DEFAULT_SPOOL_MAX_BYTES,
+                    },
+                    Some(buffer.dir.join("spool.cursor.json")),
+                    deployment::newest_receipt(&buffer.dir).unwrap(),
+                );
+                (tailer, outbox)
+            };
+            let receive = |lines: &[tailer::TailLine], outbox: &Outbox| {
+                assert!(ingest_tail_lines(
+                    lines,
+                    "host-1",
+                    &std::sync::atomic::AtomicU64::new(1),
+                    &EventStore::new(50),
+                    outbox,
+                    &Notify::new(),
+                    &InstalledPolicy::standalone(),
+                    None,
+                ));
+            };
+            let messages = |outbox: &Outbox| -> Vec<String> {
+                let items = outbox.peek_batch(100).unwrap();
+                items
+                    .iter()
+                    .map(|item| item.record.raw["message"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+
+            let (mut tailer, outbox_a) = start("app_a");
+            assert!(tailer.poll_batch().await.unwrap().lines.is_empty());
+            tailer.commit_cursor().unwrap();
+            write("a-1");
+            write("a-2");
+            let batch = tailer.poll_batch().await.unwrap();
+            receive(&batch.lines, &outbox_a);
+            // The daemon stops here, before `run` commits the cursor.
+            drop((tailer, outbox_a));
+            let dir_a = deployment::dir_of(
+                &buffer.dir,
+                &crate::identity_store::Deployment {
+                    backend_url: "http://cp/api/v1".into(),
+                    app_id: "app_a".into(),
+                    environment_id: "env".into(),
+                },
+            );
+            let segment = dir_a.join("outbox").join("seg-000001.ndjson");
+            let wal = std::fs::read(&segment).unwrap();
+            let kept: usize = wal
+                .split_inclusive(|&b| b == b'\n')
+                .take(kept_by_a + usize::from(torn))
+                .map(<[u8]>::len)
+                .sum::<usize>()
+                - usize::from(torn);
+            std::fs::write(&segment, &wal[..kept]).unwrap();
+
+            let (mut tailer, outbox_b) = start("app_b");
+            write("b-1");
+            let batch = tailer.poll_batch().await.unwrap();
+            receive(&batch.lines, &outbox_b);
+            tailer.commit_cursor().unwrap();
+
+            let outbox_a = Outbox::open(&crate::config::BufferConfig {
+                dir: dir_a,
+                ..buffer.clone()
+            })
+            .unwrap();
+            assert_eq!(messages(&outbox_a), ["a-1", "a-2"][..kept_by_a], "{case}");
+            assert_eq!(messages(&outbox_b), received_by_b, "{case}");
+        }
+    }
+
+    /// A spool truncated in place (copytruncate) restarts at offset 0, and the line written there
+    /// next is another event: the control plane, which drops an event whose id it has, must
+    /// receive it. Read again from the start (`--from-start`), a line keeps its id.
+    #[tokio::test]
+    async fn a_line_written_where_a_truncated_spool_had_another_gets_an_id_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let spool = tmp.path().join("events.jsonl");
+        let detection = |message: &str| {
+            let line = serde_json::json!({
+                "hook": "sql", "algorithm": "sqli", "action": "block", "message": message,
+            });
+            format!("{line}\n")
+        };
+        let outbox = Outbox::open(&crate::config::BufferConfig {
+            dir: tmp.path().join("buffer"),
+            max_pending: 1000,
+            max_pending_bytes: 1 << 20,
+        })
+        .unwrap();
+        let cfg = crate::config::SpoolConfig {
+            path: spool.clone(),
+            poll_interval_ms: 20,
+            from_start: true,
+            rotate: false,
+            max_bytes: crate::config::DEFAULT_SPOOL_MAX_BYTES,
+        };
+        let receive = |lines: &[tailer::TailLine]| {
+            assert!(ingest_tail_lines(
+                lines,
+                "host-1",
+                &std::sync::atomic::AtomicU64::new(1),
+                &EventStore::new(50),
+                &outbox,
+                &Notify::new(),
+                &InstalledPolicy::standalone(),
+                None,
+            ));
+        };
+
+        std::fs::write(&spool, detection("before the truncation")).unwrap();
+        let mut tailer = tailer::Tailer::new(cfg.clone(), None, None);
+        receive(&tailer.poll_batch().await.unwrap().lines);
+        tailer.commit_cursor().unwrap();
+        std::fs::write(&spool, detection("after")).unwrap();
+        let batch = tailer.poll_batch().await.unwrap();
+        assert_eq!(batch.lines[0].line_offset, 0);
+        receive(&batch.lines);
+        tailer.commit_cursor().unwrap();
+        receive(
+            &tailer::Tailer::new(cfg, None, None)
+                .poll_batch()
+                .await
+                .unwrap()
+                .lines,
+        );
+
+        let ids: Vec<String> = outbox
+            .peek_batch(10)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.record.client_event_id)
+            .collect();
+        assert_eq!(ids.len(), 3);
+        assert_ne!(ids[0], ids[1], "a new event at a reused offset");
+        assert_eq!(ids[1], ids[2], "the same line read again");
+    }
+
     #[test]
     fn ingest_tail_lines_forwards_only_new_deduplicated_hook_misses_and_bounds_to_64() {
         let dir = tempfile::tempdir().unwrap();
@@ -875,6 +1180,13 @@ mod tests {
             ino: 2,
             line_offset: offset,
             text,
+            end: tailer::SpoolCursor {
+                dev: 1,
+                ino: 2,
+                offset: offset + 1,
+                seq: 0,
+                line: None,
+            },
         };
 
         let batch = vec![
@@ -909,7 +1221,14 @@ mod tests {
         ];
 
         assert!(ingest_tail_lines(
-            &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &batch,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
 
         // 1 detection + 2 distinct new HookMiss = 3 WAL records.
@@ -930,7 +1249,14 @@ mod tests {
             r#"{"kind":"diagnostic","diagnostic":"hook_miss","unit":"U1","class":"a.C1","reason":"no_agent_call","code_source":"x.jar"}"#.into(),
         )];
         assert!(ingest_tail_lines(
-            &dup_batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &dup_batch,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
         assert_eq!(outbox.stats().pending, 3);
 
@@ -946,7 +1272,14 @@ mod tests {
             })
             .collect();
         assert!(ingest_tail_lines(
-            &many, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &many,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
         assert_eq!(store.stats().hook_misses.len(), 64);
         assert_eq!(
@@ -974,6 +1307,13 @@ mod tests {
             ino: 2,
             line_offset: offset,
             text,
+            end: tailer::SpoolCursor {
+                dev: 1,
+                ino: 2,
+                offset: offset + 1,
+                seq: 0,
+                line: None,
+            },
         };
         let batch = vec![
             mk_line(
@@ -991,7 +1331,14 @@ mod tests {
         ];
 
         assert!(ingest_tail_lines(
-            &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+            &batch,
+            "host-1",
+            &next_seq,
+            &store,
+            &outbox,
+            &notify,
+            &InstalledPolicy::standalone(),
+            None,
         ));
 
         // Only the 1 detection enters the WAL outbox (never rule_timing or hook_latency).
@@ -1024,6 +1371,13 @@ mod tests {
             text: format!(
                 r#"{{"kind":"diagnostic","diagnostic":"hook_miss","unit":"SqlHookModule","class":"{cls}","reason":"no_agent_call","code_source":"mybatis.jar"}}"#
             ),
+            end: tailer::SpoolCursor {
+                dev: 1,
+                ino: 2,
+                offset: offset + 1,
+                seq: 0,
+                line: None,
+            },
         };
 
         // Run 1: two distinct HookMiss lines enter WAL and persist to hook-misses.json.
@@ -1034,7 +1388,14 @@ mod tests {
             let next_seq = std::sync::atomic::AtomicU64::new(1);
             let batch = vec![mk_line(0, "a.One"), mk_line(200, "a.Two")];
             assert!(ingest_tail_lines(
-                &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+                &batch,
+                "host-1",
+                &next_seq,
+                &store,
+                &outbox,
+                &notify,
+                &InstalledPolicy::standalone(),
+                None,
             ));
             assert_eq!(outbox.stats().pending, 2);
             // Simulate uploading & acking both before restart.
@@ -1063,7 +1424,14 @@ mod tests {
                 mk_line(800, "a.Three"),
             ];
             assert!(ingest_tail_lines(
-                &batch, "host-1", &next_seq, &store, &outbox, &notify, None,
+                &batch,
+                "host-1",
+                &next_seq,
+                &store,
+                &outbox,
+                &notify,
+                &InstalledPolicy::standalone(),
+                None,
             ));
             assert_eq!(
                 outbox.stats().pending,
@@ -1074,5 +1442,56 @@ mod tests {
             assert_eq!(pending[0].record.raw["class"], "a.Three");
             assert_eq!(store.stats().hook_misses.len(), 3);
         }
+    }
+
+    #[test]
+    fn a_cloud_overlay_that_another_deployment_installed_is_not_restored() {
+        use crate::identity_store::{PolicyDocument, PolicyRef};
+
+        let dir = tempfile::tempdir().unwrap();
+        let buffer = BufferConfig {
+            dir: dir.path().join("buffer"),
+            max_pending: 100,
+            max_pending_bytes: 1 << 20,
+        };
+        let deployment = |app: &str| Deployment {
+            backend_url: "http://cp".into(),
+            app_id: app.into(),
+            environment_id: "env".into(),
+        };
+        let enabling = serde_json::json!({
+            "policy_id": "pol_dm",
+            "version": 1,
+            "config": { "decision_model": { "enabled": true, "provider": "jev" } },
+        })
+        .to_string();
+        let controller = Controller::load_or_init_with_mode(
+            &dir.path().join("control.json"),
+            crate::control::Mode::Monitor,
+            0o600,
+        )
+        .unwrap();
+        let restart = |app: &str| {
+            let broker = decision::DecisionBroker::disabled();
+            broker.set_bound_addr("127.0.0.1:19801".parse().unwrap());
+            let persisted =
+                open_persisted(&buffer, Some(&deployment(app)), &controller, &broker).unwrap();
+            (persisted, broker.agent_control())
+        };
+        let (ours, _) = restart("app_a");
+        ours.installed
+            .install(
+                &controller,
+                PolicyDocument::parse(enabling).unwrap(),
+                &PolicyRef::default(),
+            )
+            .unwrap();
+
+        assert!(restart("app_a").1.expect("the overlay is restored").enabled);
+        assert_eq!(
+            restart("app_b").1,
+            None,
+            "another deployment's settings must not shape this one"
+        );
     }
 }

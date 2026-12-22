@@ -3,19 +3,24 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	pgstore "github.com/ohmyrasp/control-plane/internal/storage/postgres"
+	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
 )
 
-func TestBuildStoreRequiresExplicitMemoryModeWithoutPostgresDSN(t *testing.T) {
-	t.Setenv("OHMYRASP_STORE", "")
+func TestBuildStoreRequiresAPostgresDSN(t *testing.T) {
 	t.Setenv("OHMYRASP_POSTGRES_DSN", "")
 	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
-	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "memory-test-admin-password")
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
 
-	store, limiter, cleanup, err := buildStore(context.Background(), testLogger())
+	store, limiter, cleanup, err := buildStore(context.Background(), connectTimeout, testLogger())
 	if err == nil {
 		cleanup()
 		t.Fatalf("expected missing postgres dsn error, got store=%T limiter=%T", store, limiter)
@@ -25,39 +30,100 @@ func TestBuildStoreRequiresExplicitMemoryModeWithoutPostgresDSN(t *testing.T) {
 	}
 }
 
-func TestBuildStoreAllowsExplicitMemoryMode(t *testing.T) {
-	t.Setenv("OHMYRASP_STORE", "memory")
-	t.Setenv("OHMYRASP_POSTGRES_DSN", "")
+// The store creates the first administrator only with an email an account
+// can hold: one holding a control character, a trailing line break
+// included, or U+FFFD, no @, or more than 254 characters, stops the server
+// at startup, naming the setting, before the database is dialed.
+func TestBuildStoreRefusesABootstrapEmailNoAccountCanHold(t *testing.T) {
+	t.Setenv("OHMYRASP_POSTGRES_DSN", "postgres://never-dialed.invalid/ohmyrasp")
 	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
-	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "memory-test-admin-password")
-
-	store, limiter, cleanup, err := buildStore(context.Background(), testLogger())
-	defer cleanup()
-	if err != nil {
-		t.Fatalf("build memory store: %v", err)
-	}
-	if store == nil {
-		t.Fatal("expected store")
-	}
-	if limiter != nil {
-		t.Fatalf("expected no limiter without valkey, got %T", limiter)
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
+	for _, email := range []string{"admin@example.test\n", "admin\x1b@example.test", "admin@example.test\ufffd", "admin.example.test", strings.Repeat("a", 243) + "@example.test"} {
+		t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", email)
+		_, _, cleanup, err := buildStore(context.Background(), connectTimeout, testLogger())
+		cleanup()
+		if err == nil || !strings.Contains(err.Error(), "OHMYRASP_BOOTSTRAP_ADMIN_EMAIL must be an email address") {
+			t.Errorf("bootstrap email %q: expected a startup error naming the setting, got %v", email, err)
+		}
 	}
 }
 
-func TestBuildStoreRejectsUnknownStoreMode(t *testing.T) {
-	t.Setenv("OHMYRASP_STORE", "demo")
-	t.Setenv("OHMYRASP_POSTGRES_DSN", "")
+func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.T) {
+	t.Setenv("OHMYRASP_POSTGRES_DSN", pgtest.DSN(t, pgtest.Empty(t)))
 	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
+	t.Setenv("OHMYRASP_AUTO_MIGRATE", "true")
 
-	_, _, cleanup, err := buildStore(context.Background(), testLogger())
-	defer cleanup()
-	if err == nil || !strings.Contains(err.Error(), "OHMYRASP_STORE") {
-		t.Fatalf("expected store mode error, got %v", err)
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "")
+	if _, _, cleanup, err := buildStore(context.Background(), connectTimeout, testLogger()); err == nil {
+		cleanup()
+		t.Fatal("initializing an empty database without the bootstrap password must fail")
+	} else if !errors.Is(err, pgstore.ErrBootstrapPasswordRequired) || !strings.Contains(err.Error(), "OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD") {
+		t.Fatalf("expected the sentinel error naming OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD, got %v", err)
 	}
+
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
+	_, _, cleanup, err := buildStore(context.Background(), connectTimeout, testLogger())
+	if err != nil {
+		t.Fatalf("initialize: %v", err)
+	}
+	cleanup()
+
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "")
+	_, _, cleanup, err = buildStore(context.Background(), connectTimeout, testLogger())
+	if err != nil {
+		t.Fatalf("an initialized installation must start without the bootstrap password: %v", err)
+	}
+	cleanup()
+}
+
+// An API that upgrades the installation itself waits a bounded time for each
+// service to answer, and as long as the upgrade needs for the upgrade.
+func TestAStartThatUpgradesIsNotBoundedByTheConnectTimeout(t *testing.T) {
+	const timeout = 2 * time.Second
+	t.Setenv("OHMYRASP_POSTGRES_DSN", postgrestest.SlowUpgrade(t, timeout))
+	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
+	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
+	t.Setenv("OHMYRASP_AUTO_MIGRATE", "true")
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
+	_, _, cleanup, err := buildStore(context.Background(), timeout, testLogger())
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	cleanup()
 }
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(bytes.NewBuffer(nil), nil))
+}
+
+// The alert delivery settings are checked once, as the worker will use them:
+// a setting that is given must be a positive duration, and the worker refuses
+// a request timeout that leaves no room for the dispatch margins. Each
+// refusal names the setting it is about. The lease setting of earlier
+// versions is no longer read, so no value of it is refused.
+func TestAlertDeliverySettingsAreCheckedAsTheWorkerUsesThem(t *testing.T) {
+	const interval, timeout, lease = "OHMYRASP_ALERT_DELIVERY_INTERVAL", "OHMYRASP_ALERT_DELIVERY_TIMEOUT", "OHMYRASP_ALERT_DELIVERY_LEASE_TTL"
+	for _, tc := range []struct {
+		interval, timeout, lease string
+		refusal                  string
+	}{
+		{"", "", "", ""}, {"", "5s", "", ""}, {"", "90s", "", ""}, {"1s", "", "", ""}, {"", "5s", "1s", ""}, {"", "", "-1s", ""},
+		{"", "0s", "", timeout}, {"", "-3s", "", timeout}, {"", "soon", "", timeout}, {"", "9999999999h", "", timeout},
+		{"", "2562047h47m12s", "", timeout},
+		{"0s", "", "", interval}, {"-1m", "", "", interval},
+	} {
+		t.Setenv(interval, tc.interval)
+		t.Setenv(timeout, tc.timeout)
+		t.Setenv(lease, tc.lease)
+		_, err := alertDeliveryWorker(nil, testLogger())
+		if refused := tc.refusal != ""; refused != (err != nil) {
+			t.Errorf("interval %q, timeout %q, lease %q: refused=%v, got %v", tc.interval, tc.timeout, tc.lease, refused, err)
+			continue
+		}
+		if err != nil && !strings.Contains(err.Error(), tc.refusal) {
+			t.Errorf("interval %q, timeout %q: the refusal names %s: %v", tc.interval, tc.timeout, tc.refusal, err)
+		}
+	}
 }

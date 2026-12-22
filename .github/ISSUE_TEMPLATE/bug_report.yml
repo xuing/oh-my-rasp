@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible defect in OhMyRasp.
+description: Report a reproducible defect in OhMyRASP.
 title: "[bug] "
 labels: ["bug", "needs-triage"]
 body:
@@ -15,7 +15,7 @@ body:
     id: component
     attributes:
       label: Component
-      description: Which part of OhMyRasp is affected?
+      description: Which part of OhMyRASP is affected?
       options:
         - control-plane API (api/)
         - console (console/)

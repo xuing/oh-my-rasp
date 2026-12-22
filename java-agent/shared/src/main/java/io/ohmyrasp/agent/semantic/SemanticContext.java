@@ -24,13 +24,15 @@ public final class SemanticContext {
 
   private SemanticContext() {}
 
-  /** Minimal request context snapshot decoupled from primary/backport model classes. */
+  /**
+   * What the decision model is told of the request, decoupled from primary/backport model classes. Not who sent it:
+   * the model judges what a call does, and its provider is a third party.
+   */
   public static final class RequestInfo {
     public final String method;
     public final String uri;
     public final String query;
     public final String contentType;
-    public final String remoteAddr;
     public final Map<String, String> headers;
     public final Map<String, String> parameters;
 
@@ -39,14 +41,12 @@ public final class SemanticContext {
         String uri,
         String query,
         String contentType,
-        String remoteAddr,
         Map<String, String> headers,
         Map<String, String> parameters) {
       this.method = method;
       this.uri = uri;
       this.query = query;
       this.contentType = contentType;
-      this.remoteAddr = remoteAddr;
       this.headers = headers;
       this.parameters = parameters;
     }
@@ -85,12 +85,17 @@ public final class SemanticContext {
         null,
         null,
         null,
-        0);
+        0,
+        null);
   }
 
   /**
    * Serializes a redacted, bounded {@code schema_version=1} evaluation or async-observe payload
    * with optional preceding {@code request_chain} breadcrumbs and observe envelope metadata.
+   *
+   * <p>The last four describe an observation to the daemon, which writes its event: they are left out
+   * without an {@code observationId}, and the model is not told them. {@code remoteAddr} is the peer of the
+   * request, or empty when it is not known.
    */
   public static String toJson(
       int hookIndex,
@@ -103,21 +108,12 @@ public final class SemanticContext {
       SemanticRequestTrace.Breadcrumb[] requestChain,
       String observationId,
       String observedAt,
-      int requestSeq) {
+      int requestSeq,
+      String remoteAddr) {
     String hookName = SemanticConfig.hookName(hookIndex);
     StringBuilder sb = new StringBuilder(1024);
     sb.append("{\"schema_version\":").append(SCHEMA_VERSION);
-    if (observationId != null && !observationId.isEmpty()) {
-      sb.append(",\"observation_id\":");
-      appendJsonString(sb, truncate(observationId, 96));
-      if (observedAt != null && !observedAt.isEmpty()) {
-        sb.append(",\"observed_at\":");
-        appendJsonString(sb, truncate(observedAt, 64));
-      }
-      if (requestSeq > 0) {
-        sb.append(",\"request_seq\":").append(requestSeq);
-      }
-    }
+    appendEnvelope(sb, observationId, observedAt, requestSeq, remoteAddr);
     sb.append(",\"hook\":");
     appendJsonString(sb, hookName);
     sb.append(",\"operation\":");
@@ -159,8 +155,6 @@ public final class SemanticContext {
               MAX_FIELD_CHARS));
       sb.append(",\"content_type\":");
       appendJsonString(sb, truncate(nonNull(request.contentType), 128));
-      sb.append(",\"remote_addr\":");
-      appendJsonString(sb, truncate(nonNull(request.remoteAddr), 64));
       sb.append(",\"headers\":");
       appendRedactedHeaders(sb, request.headers);
       sb.append(",\"parameters\":");
@@ -251,17 +245,7 @@ public final class SemanticContext {
     // request.method + request.uri (for daemon-side URI authorization) and observe correlation.
     StringBuilder compact = new StringBuilder(768);
     compact.append("{\"schema_version\":").append(SCHEMA_VERSION);
-    if (observationId != null && !observationId.isEmpty()) {
-      compact.append(",\"observation_id\":");
-      appendJsonString(compact, truncate(observationId, 96));
-    }
-    if (observedAt != null && !observedAt.isEmpty()) {
-      compact.append(",\"observed_at\":");
-      appendJsonString(compact, truncate(observedAt, 64));
-    }
-    if (requestSeq > 0) {
-      compact.append(",\"request_seq\":").append(requestSeq);
-    }
+    appendEnvelope(compact, observationId, observedAt, requestSeq, remoteAddr);
     compact.append(",\"hook\":");
     appendJsonString(compact, hookName);
     compact.append(",\"operation\":");
@@ -281,6 +265,26 @@ public final class SemanticContext {
     }
     compact.append('}');
     return compact.toString();
+  }
+
+  private static void appendEnvelope(
+      StringBuilder sb, String observationId, String observedAt, int requestSeq, String remoteAddr) {
+    if (observationId == null || observationId.isEmpty()) {
+      return;
+    }
+    sb.append(",\"observation_id\":");
+    appendJsonString(sb, truncate(observationId, 96));
+    if (observedAt != null && !observedAt.isEmpty()) {
+      sb.append(",\"observed_at\":");
+      appendJsonString(sb, truncate(observedAt, 64));
+    }
+    if (requestSeq > 0) {
+      sb.append(",\"request_seq\":").append(requestSeq);
+    }
+    if (remoteAddr != null && !remoteAddr.isEmpty()) {
+      sb.append(",\"remote_addr\":");
+      appendJsonString(sb, truncate(remoteAddr, 64));
+    }
   }
 
   private static String redactSink(int hookIndex, String raw) {

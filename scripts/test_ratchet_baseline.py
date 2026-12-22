@@ -104,17 +104,23 @@ class RatchetBaselineTest(unittest.TestCase):
         self.assertEqual(len(violations), 1)
         self.assertIn("raised", violations[0])
 
-    def test_measure_code_bytes_supports_non_test_directory_keys(self):
+    def test_a_directory_measures_its_largest_source_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             mod = root / "pkg"
             mod.mkdir()
             (mod / "a.rs").write_text("fn a() {}\n", encoding="utf-8")
-            (mod / "b.rs").write_text("fn b() {}\n", encoding="utf-8")
+            (mod / "b.rs").write_text("fn b() { let longer = 1; }\n", encoding="utf-8")
             (mod / "tests.rs").write_text("fn big_test() { let x = 1; }\n", encoding="utf-8")
             (mod / "catalogue_gen.go").write_text("package pkg\nvar Generated = 123456\n", encoding="utf-8")
-            expected = rb.measure_code_bytes(root, "pkg/a.rs") + rb.measure_code_bytes(root, "pkg/b.rs")
-            self.assertEqual(rb.measure_code_bytes(root, "pkg/"), expected)
+            self.assertEqual(rb.measure_code_bytes(root, "pkg/"), rb.measure_code_bytes(root, "pkg/b.rs"))
+
+    def test_prune_leaves_directory_ceilings(self):
+        baseline = {"code_bytes": {"pkg/": 100, "pkg/a.rs": 100}}
+        measured = {"code_bytes:pkg/": 60, "code_bytes:pkg/a.rs": 60}
+        self.assertEqual(rb.evaluate(baseline, measured), ([], ["code_bytes:pkg/a.rs (100 -> 60)"]))
+        updated, changed = rb.prune_baseline(baseline, measured)
+        self.assertEqual((updated["code_bytes"], changed), ({"pkg/": 100, "pkg/a.rs": 60}, 1))
 
     def test_load_git_renames_against_real_repo_cases(self):
         def git(repo: Path, *args: str) -> None:

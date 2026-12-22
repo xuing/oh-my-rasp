@@ -916,7 +916,7 @@ final class RequestDetectorEngineTest {
     var result = engine.detectRequest(context);
 
     assertAlgorithm(result, "request_repository_webroot_write");
-    assertEquals("body.location", result.orElseThrow().details().get("targetParameter"));
+    assertEquals("body.location", result.orElseThrow().details().get("parameter"));
     assertEquals("jsp", result.orElseThrow().details().get("targetType"));
     assertEquals("webroot", result.orElseThrow().details().get("locationType"));
     assertEquals(
@@ -1074,7 +1074,7 @@ final class RequestDetectorEngineTest {
     var result = SqlRequestIndicators.sqlRequestMetadata(context, "request_sql_sort_injection"::equals).stream().findFirst();
 
     assertAlgorithm(result, "request_sql_sort_injection");
-    assertEquals("type", result.orElseThrow().details().get("field"));
+    assertEquals("type", result.orElseThrow().details().get("parameter"));
     assertEquals(String.valueOf(payload.length()), result.orElseThrow().details().get("valueLength"));
     assertTrue(result.orElseThrow().request().body().isBlank());
   }
@@ -1103,7 +1103,7 @@ final class RequestDetectorEngineTest {
     var result = SqlRequestIndicators.sqlRequestMetadata(context, "request_sql_identifier_injection"::equals).stream().findFirst();
 
     assertAlgorithm(result, "request_sql_identifier_injection");
-    assertEquals("metricName", result.orElseThrow().details().get("field"));
+    assertEquals("metricName", result.orElseThrow().details().get("parameter"));
     assertEquals(String.valueOf(payload.length()), result.orElseThrow().details().get("valueLength"));
     assertTrue(result.orElseThrow().request().body().isBlank());
   }

@@ -1,6 +1,9 @@
 services:
   postgres:
     image: postgres:19.0
+    # Each test has a database of its own, dropped when it ends, and dropping one waits for a checkpoint. Nothing here
+    # outlives the run, so no write has to reach the disk.
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
     environment:
       POSTGRES_USER: ohmyrasp
       POSTGRES_PASSWORD: ohmyrasp

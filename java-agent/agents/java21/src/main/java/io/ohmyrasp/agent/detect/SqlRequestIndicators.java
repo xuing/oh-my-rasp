@@ -103,8 +103,8 @@ public final class SqlRequestIndicators {
 
   private static Detection sqlMetadataFinding(RequestContext request, String algorithm, String field, int length) {
     return Detection.log("request", algorithm, 90, "A request field contains SQL-like text",
-        new RequestContext(request.method(), request.uri(), "", Map.of(), Map.of()),
-        Map.of("field", field, "valueLength", String.valueOf(length), "decision_basis", "request_metadata"));
+        request.rewritten("", Map.of(), Map.of()),
+        Map.of("parameter", field, "valueLength", String.valueOf(length), "decision_basis", "request_metadata"));
   }
 
   private static Optional<SqlSortInjectionMatch> sqlSortInjection(RequestContext request) {

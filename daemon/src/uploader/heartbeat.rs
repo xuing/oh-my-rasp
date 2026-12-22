@@ -1,102 +1,27 @@
 //! Task 3: Control-plane registration, heartbeat loop, and policy synchronization.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
-use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval, sleep};
 
-use crate::cloud::{AgentRuntimeState, CloudClient, UploadError};
+use crate::cloud::{AgentRuntimeReport, CloudClient, UploadError, clamp_nonneg_i64};
 use crate::config::CloudConfig;
 use crate::control::Controller;
+use crate::identity_store::{
+    Deployment, PersistedIdentity, PolicyRef, clear_persisted_identity, load_persisted_identity,
+    reported_policy, save_private_json,
+};
+use crate::installed_policy::InstalledPolicy;
 use crate::model::CloudIdentity;
 use crate::store::EventStore;
-use crate::util::{self, now_rfc3339};
+use crate::util::now_rfc3339;
 
 use super::{BackoffPolicy, CloudStatusHandle, ReregisterSignal};
 
 pub(super) const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// Persisted agent identity + installed policy metadata written atomically
-/// (`0600`) to `<buffer_dir>/agent-identity.json` so restarts reuse the existing
-/// `agent_id` and know which policy version is installed in `control.json`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub(super) struct PersistedIdentity {
-    pub(super) agent_id: String,
-    pub(super) backend_url: String,
-    pub(super) app_id: String,
-    pub(super) environment_id: String,
-    #[serde(default)]
-    pub(super) installed_policy_id: Option<String>,
-    #[serde(default)]
-    pub(super) installed_policy_version: i64,
-}
-
-fn load_persisted_identity(
-    path: &Path,
-    expected_backend_url: &str,
-    expected_app_id: &str,
-    expected_env_id: &str,
-) -> Option<PersistedIdentity> {
-    let text = util::read_to_string_nofollow(path).ok()?;
-    let saved: PersistedIdentity = serde_json::from_str(&text).ok()?;
-    if saved.agent_id.trim().is_empty() {
-        return None;
-    }
-    if saved.backend_url != expected_backend_url
-        || saved.app_id != expected_app_id
-        || saved.environment_id != expected_env_id
-    {
-        tracing::info!(
-            path = %path.display(),
-            "persisted agent identity belongs to a different target/app/environment; will re-register"
-        );
-        return None;
-    }
-    Some(saved)
-}
-
-fn save_persisted_identity(path: &Path, ident: &PersistedIdentity) -> Result<()> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        util::ensure_private_dir(parent, 0o700)?;
-    }
-    let bytes = serde_json::to_vec_pretty(ident)?;
-    util::atomic_write_file(path, &bytes, 0o600)?;
-    Ok(())
-}
-
-fn clear_persisted_identity(path: &Path) {
-    let _ = std::fs::remove_file(path);
-}
-
-/// A policy assignment as the cloud reports it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct PolicyRef {
-    pub(super) id: Option<String>,
-    pub(super) version: i64,
-}
-
-/// The policy to report upstream. With a control file to write, that is the one last written to
-/// it successfully (`installed`, nothing when none is known), whatever the cloud assigns: an
-/// assignment the daemon refused, or could not pull, is not applied, and whether a refusal is
-/// outstanding at this moment does not change what the file holds. Without a control file the
-/// daemon applies nothing and reports the assignment.
-pub(super) fn reported_policy(
-    assigned: PolicyRef,
-    installed: Option<&PolicyRef>,
-    has_control_file: bool,
-) -> PolicyRef {
-    if has_control_file {
-        installed.cloned().unwrap_or_default()
-    } else {
-        assigned
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Task 3: Control / Heartbeat + Persisted agent_id
@@ -112,7 +37,7 @@ pub(super) struct ControlHeartbeatTask {
     reregister_signal: ReregisterSignal,
     status: CloudStatusHandle,
     pub(super) identity: CloudIdentity,
-    pub(super) installed_policy: Option<PolicyRef>,
+    pub(super) installed: Arc<InstalledPolicy>,
     pub(super) backoff: BackoffPolicy,
     shutdown: watch::Receiver<bool>,
 }
@@ -123,6 +48,7 @@ impl ControlHeartbeatTask {
         cfg: CloudConfig,
         identity_path: PathBuf,
         client: Arc<CloudClient>,
+        installed: Arc<InstalledPolicy>,
         controller: Option<Arc<Controller>>,
         store: Option<Arc<EventStore>>,
         identity_tx: watch::Sender<Option<CloudIdentity>>,
@@ -145,7 +71,7 @@ impl ControlHeartbeatTask {
             reregister_signal,
             status,
             identity,
-            installed_policy: None,
+            installed,
             backoff: BackoffPolicy::default(),
             shutdown,
         }
@@ -155,31 +81,23 @@ impl ControlHeartbeatTask {
         // Attempt to reuse persisted agent_id + installed policy metadata across
         // restarts. Reconcile policy via startup heartbeat BEFORE publishing the
         // identity to the shipper so uploads carry the true installed policy.
-        if let Some(saved) = load_persisted_identity(
+        let deployment = self.deployment();
+        let saved = load_persisted_identity(
             &self.identity_path,
-            self.client.base_url(),
-            &self.cfg.app_id,
-            &self.cfg.environment_id,
-        ) {
+            &deployment.backend_url,
+            &deployment.app_id,
+            &deployment.environment_id,
+        );
+        if let Some(saved) = saved {
             tracing::info!(
                 agent_id = %saved.agent_id,
                 path = %self.identity_path.display(),
                 "reusing persisted agent identity"
             );
             self.identity.agent_id = saved.agent_id.clone();
-            let control_has_policy = self
-                .controller
-                .as_ref()
-                .is_none_or(|c| c.snapshot().policy.is_some());
-            if control_has_policy
-                && (saved.installed_policy_id.is_some() || saved.installed_policy_version > 0)
-            {
-                self.installed_policy = Some(PolicyRef {
-                    id: saved.installed_policy_id.clone(),
-                    version: saved.installed_policy_version,
-                });
-                self.identity.policy_id = saved.installed_policy_id.clone();
-                self.identity.policy_version = saved.installed_policy_version;
+            if let Some(installed) = self.installed.current() {
+                self.identity.policy_id = installed.id;
+                self.identity.policy_version = installed.version;
             }
             self.status.update(|s| {
                 s.registered = true;
@@ -261,6 +179,10 @@ impl ControlHeartbeatTask {
         self.ensure_registered().await;
     }
 
+    fn deployment(&self) -> Deployment {
+        Deployment::of(self.client.base_url(), &self.cfg)
+    }
+
     fn publish_identity(&self) {
         let value = if self.identity.agent_id.is_empty() {
             None
@@ -290,10 +212,8 @@ impl ControlHeartbeatTask {
             backend_url: self.client.base_url().to_string(),
             app_id: self.cfg.app_id.clone(),
             environment_id: self.cfg.environment_id.clone(),
-            installed_policy_id: self.identity.policy_id.clone(),
-            installed_policy_version: self.identity.policy_version,
         };
-        if let Err(err) = save_persisted_identity(&self.identity_path, &persisted) {
+        if let Err(err) = save_private_json(&self.identity_path, &persisted) {
             tracing::warn!(
                 %err,
                 path = %self.identity_path.display(),
@@ -302,8 +222,8 @@ impl ControlHeartbeatTask {
         }
     }
 
-    fn build_runtime_state(&self) -> AgentRuntimeState {
-        let mut state = AgentRuntimeState {
+    fn build_runtime_state(&self) -> AgentRuntimeReport {
+        let mut state = AgentRuntimeReport {
             daemon_version: Some(DAEMON_VERSION.to_string()),
             ..Default::default()
         };
@@ -311,7 +231,9 @@ impl ControlHeartbeatTask {
             let (doc, ctrl_status) = controller.view();
             state.mode = Some(doc.mode.as_str().to_string());
             state.outside_request = Some(doc.outside_request_view().effective.to_string());
-            state.control_write_refused = Some(ctrl_status.write_refused.is_some());
+            // The control plane reads this as "the policy it assigns is refused"; a refused
+            // console change on this host is none of its business.
+            state.control_write_refused = Some(ctrl_status.policy_refused.is_some());
         }
         if let Some(policy_id) = &self.identity.policy_id
             && !policy_id.is_empty()
@@ -323,8 +245,8 @@ impl ControlHeartbeatTask {
         }
         if let Some(store) = &self.store {
             let summary = store.runtime_state_summary();
-            state.hook_misses_count = Some(summary.hook_misses_count);
-            state.hook_misses_suppressed = Some(summary.hook_misses_suppressed);
+            state.hook_misses_count = Some(clamp_nonneg_i64(summary.hook_misses_count));
+            state.hook_misses_suppressed = Some(clamp_nonneg_i64(summary.hook_misses_suppressed));
             if !summary.agent_line.is_empty() {
                 state.agent_line = Some(summary.agent_line);
             }
@@ -344,13 +266,28 @@ impl ControlHeartbeatTask {
                 if let Some(id) = assignment.agent_id {
                     self.identity.agent_id = id;
                 }
-                self.backoff.reset();
-
                 let assigned = PolicyRef {
                     id: assignment.policy_id,
                     version: assignment.policy_version,
                 };
-                let (reported, _) = self.settle_policy(assigned).await;
+                let (reported, agent_not_found) = self.settle_policy(assigned).await;
+                if agent_not_found {
+                    // Forgotten between the registration and the first pull: this enrollment
+                    // is not kept, and the next attempt registers again after a back-off.
+                    tracing::warn!(
+                        agent_id = %self.identity.agent_id,
+                        "the control plane does not know the agent it just registered; \
+                         registering again"
+                    );
+                    self.identity.agent_id.clear();
+                    self.status.update(|s| {
+                        s.registered = false;
+                        s.last_error =
+                            Some("register: the first policy pull answered agent_not_found".into());
+                    });
+                    return;
+                }
+                self.backoff.reset();
                 self.identity.policy_id = reported.id.clone();
                 self.identity.policy_version = reported.version;
                 self.persist_identity();
@@ -404,21 +341,9 @@ impl ControlHeartbeatTask {
                     self.ensure_registered().await;
                     return;
                 }
-                let prev_policy = (
-                    self.identity.policy_id.clone(),
-                    self.identity.policy_version,
-                );
                 if self.controller.is_some() || reported.id.is_some() {
                     self.identity.policy_id = reported.id.clone();
                     self.identity.policy_version = reported.version;
-                }
-                if prev_policy
-                    != (
-                        self.identity.policy_id.clone(),
-                        self.identity.policy_version,
-                    )
-                {
-                    self.persist_identity();
                 }
                 self.status.update(|s| {
                     s.connected = true;
@@ -464,55 +389,43 @@ impl ControlHeartbeatTask {
         (
             reported_policy(
                 assigned,
-                self.installed_policy.as_ref(),
+                self.installed.current().as_ref(),
                 self.controller.is_some(),
             ),
             agent_not_found,
         )
     }
 
-    /// Pull policy and apply it to `control.json`. Returns `true` when the control
-    /// plane rejected the request with `404 agent_not_found`.
+    /// Pulls the policy document and installs it in the control file. Returns `true` when the
+    /// control plane answered `404 agent_not_found`; any other failure keeps what is installed.
     async fn refresh_policy(&mut self, assigned: &PolicyRef) -> bool {
-        let Some(controller) = &self.controller else {
+        let Some(controller) = self.controller.clone() else {
             return false;
         };
         if self.identity.agent_id.is_empty() {
             return false;
         }
         match self.client.pull_policy(&self.identity.agent_id).await {
-            Ok(policy) => {
-                let has_policy = policy.is_some();
-                let assignment = assigned
-                    .id
-                    .as_ref()
-                    .map(|id| format!("{id}@{}", assigned.version));
-                match controller.set_policy_assigned(policy, assignment.as_deref()) {
+            Ok(document) => {
+                match self.installed.install(&controller, document, assigned) {
                     Ok(changed) => {
                         if changed {
                             tracing::info!("distributed updated policy to the control file");
                         }
-                        self.installed_policy = has_policy.then(|| assigned.clone());
                     }
-                    Err(err)
-                        if err
-                            .downcast_ref::<crate::control::ControlTooLarge>()
-                            .is_some() => {}
+                    Err(err) if err.is::<crate::control::ControlTooLarge>() => {}
+                    Err(err) if err.is::<crate::control::ControlNotDurable>() => tracing::warn!(
+                        %err,
+                        "installed the policy; a power loss can still bring the previous file \
+                         back, and the installed-policy record explains either"
+                    ),
                     Err(err) => tracing::warn!(%err, "failed to write policy to control file"),
                 }
                 false
             }
             Err(UploadError::AgentNotFound { .. }) => true,
-            Err(UploadError::AuthRejected { status, body }) => {
-                tracing::warn!(
-                    status,
-                    %body,
-                    "policy pull authentication rejected; keeping last policy"
-                );
-                false
-            }
             Err(err) => {
-                tracing::debug!(%err, "policy pull failed; keeping last policy");
+                tracing::warn!(%err, "policy pull failed; keeping the installed policy");
                 false
             }
         }

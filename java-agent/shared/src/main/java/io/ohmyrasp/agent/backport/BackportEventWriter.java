@@ -31,6 +31,7 @@ import static io.ohmyrasp.agent.backport.BackportSqlHooks.*;
 import static io.ohmyrasp.agent.backport.BackportFileHooks.*;
 import static io.ohmyrasp.agent.backport.BackportProcessNetworkHooks.*;
 import static io.ohmyrasp.agent.backport.BackportDeserExpressionHooks.*;
+import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestOrigin;
 import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Shared event formatting, dedup state, redaction, and tiny utilities for the backport hooks. */
@@ -392,6 +393,7 @@ final class BackportEventWriter {
     finding = withoutUrlCredentials(publicFinding(finding));
     if (finding.extra != null) resolvedAddress = null; // derived from an operand a body may have supplied
     String logPath = RaspRuntime.resolveLogPath();
+    String remoteAddr = remoteAddr();
     String event =
         "{"
             + "\"event\":\"ohmyrasp-detection\","
@@ -413,6 +415,7 @@ final class BackportEventWriter {
             + "\"message\":\""
             + json(finding.message)
             + "\","
+            + (remoteAddr.isEmpty() ? "" : "\"request\":{\"remote_addr\":\"" + json(remoteAddr) + "\"},")
             + "\"details\":{\""
             + json(finding.detailKey)
             + "\":\""
@@ -456,53 +459,45 @@ final class BackportEventWriter {
       return finding;
     }
     return new Finding(finding.algorithm, finding.confidence, cleanMessage, finding.detailKey, cleanDetail,
-        finding.decisionBasis, finding.policyDigest, cleanExtra);
+        finding.decisionBasis, finding.policyDigest, cleanExtra, finding.parameter);
   }
 
   /**
    * The finding as an event carries it. On a request with a body (recorded, or a form the container parsed) or
    * an operation carried from one, it is built from an allow-list (see BodyEvidence): the rule's fields and
-   * decision basis, a fixed message, the one input field it matched with its value, and its detail as a kind and a
-   * length; any other finding is as the rule made it. When this fails, the detail and message are dropped.
+   * decision basis, a fixed message, the one input field it matched (with its value when the detail holds it), and
+   * its detail as a kind and a length; any other finding is as the rule made it. When this fails, the detail and message are dropped.
    */
   static Finding publicFinding(Finding finding) {
     try {
       RequestBody body = RequestBodyCapture.current();
       RequestSnapshot request = CURRENT_REQUEST.get();
       boolean bodied = (body != null && body.version() > 0) || (request != null && request.formBody)
-          || CARRIED_BODY.get() != null;
+          || (CARRIED.get() != null && CARRIED.get().bodied);
       if (!bodied) return finding;
-      Map<?, ?> fields = null;
-      if (request != null) {
-        RequestBodySnapshot snapshot = body == null ? null : body.lastSnapshot();
-        fields = snapshot == null ? request.entryParameters
-            : BackportRequestBody.withParameters(request.entryParameters, snapshot.values());
-      }
-      String named = namedParameter(finding.detailValue, fields);
       List<String> operands = finding.detailValue == null ? Collections.<String>emptyList()
           : Collections.singletonList(finding.detailValue);
-      String[] input = BodyEvidence.matched(fields, named, operands);
+      String[] input = BodyEvidence.matched(requestFields(), finding.parameter, operands);
       String[] extra = input == null ? new String[0] : input[1] == null
           ? new String[] {BodyEvidence.INPUT_FIELD, input[0]}
           : new String[] {BodyEvidence.INPUT_FIELD, input[0], BodyEvidence.INPUT_VALUE, input[1]};
       String operand = BodyEvidence.operand(finding.detailKey, operands);
       return new Finding(finding.algorithm, finding.confidence, BodyEvidence.fixedMessage(finding.algorithm),
-          BodyEvidence.OPERAND, operand == null ? "" : operand, finding.decisionBasis, finding.policyDigest, extra);
+          BodyEvidence.OPERAND, operand == null ? "" : operand, finding.decisionBasis, finding.policyDigest, extra, null);
     } catch (Throwable failure) {
       return new Finding(finding.algorithm, finding.confidence, BodyEvidence.fixedMessage(finding.algorithm),
-          BodyEvidence.OPERAND, "", finding.decisionBasis, finding.policyDigest, new String[0]);
+          BodyEvidence.OPERAND, "", finding.decisionBasis, finding.policyDigest, new String[0], null);
     }
   }
 
-  /** The field a request rule names in its composite detail ("... parameter=NAME ..."), when it is an input's. */
-  static String namedParameter(String detail, Map<?, ?> fields) {
-    if (detail == null || fields == null) return null;
-    int at = detail.indexOf(" parameter=");
-    if (at < 0) return null;
-    int from = at + " parameter=".length();
-    int end = detail.indexOf(' ', from);
-    String name = detail.substring(from, end < 0 ? detail.length() : end);
-    return fields.containsKey(name) ? name : null;
+  /** The inputs of this thread's request, the fields of the body it has read so far among them, or null. */
+  static Map<?, ?> requestFields() {
+    RequestSnapshot request = CURRENT_REQUEST.get();
+    if (request == null) return null;
+    RequestBody body = RequestBodyCapture.current();
+    RequestBodySnapshot snapshot = body == null ? null : body.lastSnapshot();
+    return snapshot == null ? request.entryParameters
+        : BackportRequestBody.withParameters(request.entryParameters, snapshot.values());
   }
 
   /** The extra detail pairs of a public finding, as JSON members after the first. */
@@ -516,10 +511,18 @@ final class BackportEventWriter {
   }
 
   /**
-   * Set while a finding of an operation carried from a request with a body is recorded on another thread (an HTTP
-   * exchange a request submitted): its event is built as on that request.
+   * Set while a finding of an operation a request started is decided and recorded, on whatever thread runs it: its
+   * event is built as on that request.
    */
-  static final ThreadLocal<Object> CARRIED_BODY = new ThreadLocal<Object>();
+  static final ThreadLocal<RequestOrigin> CARRIED = new ThreadLocal<RequestOrigin>();
+
+  /** The peer of the request a finding belongs to, or "": the carried request's before this thread's. */
+  static String remoteAddr() {
+    RequestOrigin carried = CARRIED.get();
+    if (carried != null) return carried.remoteAddr;
+    RequestSnapshot request = CURRENT_REQUEST.get();
+    return request == null ? "" : request.remoteAddr;
+  }
 
   static boolean hasText(String value) {
     return value != null && value.trim().length() > 0;

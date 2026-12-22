@@ -3,16 +3,15 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go test ./... \
-	&& CGO_ENABLED=0 go build -o /out/ohmyrasp-api ./cmd/ohmyrasp-api \
+RUN CGO_ENABLED=0 go build -o /out/ohmyrasp-api ./cmd/ohmyrasp-api \
 	&& CGO_ENABLED=0 go build -o /out/ohmyrasp-migrate ./cmd/ohmyrasp-migrate
 
 FROM gcr.io/distroless/static-debian13:nonroot
 ARG VERSION=dev
 ARG REVISION=unknown
 ARG SOURCE=https://github.com/ohmyrasp/oh-my-rasp
-LABEL org.opencontainers.image.title="OhMyRasp Control API" \
-	org.opencontainers.image.description="Self-hosted OhMyRasp control plane API and migration binary" \
+LABEL org.opencontainers.image.title="OhMyRASP Control API" \
+	org.opencontainers.image.description="Self-hosted OhMyRASP control plane API and migration binary" \
 	org.opencontainers.image.version="${VERSION}" \
 	org.opencontainers.image.revision="${REVISION}" \
 	org.opencontainers.image.source="${SOURCE}"

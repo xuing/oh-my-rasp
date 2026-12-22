@@ -1,276 +1,39 @@
 package control
 
 import (
-	"context"
+	"errors"
 	"fmt"
-	"regexp"
+	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"time"
-
-	"github.com/ohmyrasp/control-plane/internal/declarative"
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
+	"unicode/utf8"
 )
 
-func (s *MemoryStore) ListAlertRules(_ context.Context, queries ...AlertRuleQuery) ([]AlertRule, error) {
-	query := first(queries)
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	rules := make([]AlertRule, 0, len(s.alertRules))
-	for _, rule := range s.alertRules {
-		if !alertRuleMatchesQuery(rule, query) {
-			continue
-		}
-		rules = append(rules, rule)
-	}
-	sort.Slice(rules, func(i, j int) bool { return rules[i].Name < rules[j].Name })
-	return rules, nil
-}
+var (
+	alertEventTypes = []string{"attack", "hook", "performance", "crash", "error", "dependency"}
+	alertSeverities = []string{"critical", "high", "medium", "low"}
+)
 
-func (s *MemoryStore) CreateAlertRule(_ context.Context, actorID string, input AlertRule) (AlertRule, error) {
-	rule, err := PrepareAlertRule(input, s.now())
-	if err != nil {
-		return AlertRule{}, err
-	}
-	rule.ID = newID("alr")
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if rule.ApplicationID != "" {
-		if _, ok := s.applications[rule.ApplicationID]; !ok {
-			return AlertRule{}, ErrNotFound
-		}
-	}
-	s.alertRules[rule.ID] = rule
-	s.audit(actorID, "alert_rule.create", rule.ID, map[string]any{"name": rule.Name})
-	return rule, nil
-}
-
-func (s *MemoryStore) UpdateAlertRule(ctx context.Context, actorID string, alertRuleID string, input AlertRule) (AlertRule, error) {
-	rule, err := PrepareAlertRule(input, s.now())
-	if err != nil {
-		return AlertRule{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	current, ok := s.alertRules[alertRuleID]
-	if !ok {
-		return AlertRule{}, ErrNotFound
-	}
-	if scope := tenancy.FromContext(ctx); !scope.Allows(current.ApplicationID) || !scope.Allows(rule.ApplicationID) {
-		return AlertRule{}, ErrForbidden
-	}
-	if rule.ApplicationID != "" {
-		if _, ok := s.applications[rule.ApplicationID]; !ok {
-			return AlertRule{}, ErrNotFound
-		}
-	}
-	rule.ID = alertRuleID
-	rule.CreatedAt = current.CreatedAt
-	s.alertRules[alertRuleID] = rule
-	s.audit(actorID, "alert_rule.update", alertRuleID, map[string]any{"name": rule.Name, "enabled": rule.Enabled})
-	return rule, nil
-}
-
-func (s *MemoryStore) ListAlertDeliveries(_ context.Context, queries ...AlertDeliveryQuery) ([]AlertDelivery, error) {
-	query := first(queries)
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	deliveries := make([]AlertDelivery, 0, len(s.alertDeliveries))
-	for _, delivery := range s.alertDeliveries {
-		if !query.Scope.Matches(delivery.ApplicationID, query.ApplicationID) {
-			continue
-		}
-		deliveries = append(deliveries, delivery)
-	}
-	sort.Slice(deliveries, func(i, j int) bool { return deliveries[i].CreatedAt.After(deliveries[j].CreatedAt) })
-	return deliveries, nil
-}
-
-func (s *MemoryStore) ListQueuedAlertDeliveries(_ context.Context, limit int) ([]AlertDelivery, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if limit <= 0 {
-		limit = 50
-	}
-	now := s.now().UTC()
-	deliveries := make([]AlertDelivery, 0, len(s.alertDeliveries))
-	for _, delivery := range s.alertDeliveries {
-		if delivery.Status == "queued" && (delivery.NextAttemptAt == nil || !delivery.NextAttemptAt.After(now)) {
-			deliveries = append(deliveries, delivery)
-		}
-	}
-	sort.Slice(deliveries, func(i, j int) bool {
-		if deliveries[i].CreatedAt.Equal(deliveries[j].CreatedAt) {
-			return deliveries[i].ID < deliveries[j].ID
-		}
-		return deliveries[i].CreatedAt.Before(deliveries[j].CreatedAt)
-	})
-	if len(deliveries) > limit {
-		deliveries = deliveries[:limit]
-	}
-	return deliveries, nil
-}
-
-func (s *MemoryStore) ClaimAlertDeliveries(_ context.Context, workerID string, limit int, leaseTTL time.Duration) ([]AlertDelivery, error) {
-	workerID = strings.TrimSpace(workerID)
-	if workerID == "" {
-		return nil, fmt.Errorf("%w: worker_id is required", ErrInvalid)
-	}
-	if limit <= 0 {
-		limit = 50
-	}
-	if leaseTTL <= 0 {
-		leaseTTL = 60 * time.Second
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.now().UTC()
-	leaseUntil := now.Add(leaseTTL)
-	candidates := make([]AlertDelivery, 0, len(s.alertDeliveries))
-	for _, delivery := range s.alertDeliveries {
-		if delivery.Status != "queued" {
-			continue
-		}
-		if delivery.NextAttemptAt != nil && delivery.NextAttemptAt.After(now) {
-			continue
-		}
-		if delivery.LeaseUntil != nil && delivery.LeaseUntil.After(now) {
-			continue
-		}
-		candidates = append(candidates, delivery)
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].CreatedAt.Equal(candidates[j].CreatedAt) {
-			return candidates[i].ID < candidates[j].ID
-		}
-		return candidates[i].CreatedAt.Before(candidates[j].CreatedAt)
-	})
-	if len(candidates) > limit {
-		candidates = candidates[:limit]
-	}
-	claimed := make([]AlertDelivery, 0, len(candidates))
-	for _, delivery := range candidates {
-		leaseCopy := leaseUntil
-		delivery.ClaimedBy = workerID
-		delivery.LeaseUntil = &leaseCopy
-		s.alertDeliveries[delivery.ID] = delivery
-		claimed = append(claimed, delivery)
-	}
-	return claimed, nil
-}
-
-func (s *MemoryStore) CompleteAlertDelivery(_ context.Context, workerID string, deliveryID string, status string, lastError string, deliveredAt *time.Time, nextAttemptAt *time.Time) (AlertDelivery, error) {
-	workerID = strings.TrimSpace(workerID)
-	if workerID == "" {
-		return AlertDelivery{}, fmt.Errorf("%w: worker_id is required", ErrInvalid)
-	}
-	if !slices.Contains([]string{"delivered", "failed", "queued"}, status) {
-		return AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", ErrInvalid)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delivery, ok := s.alertDeliveries[deliveryID]
-	if !ok {
-		return AlertDelivery{}, ErrNotFound
-	}
-	now := s.now().UTC()
-	if delivery.Status != "queued" || delivery.ClaimedBy != workerID || delivery.LeaseUntil == nil || !delivery.LeaseUntil.After(now) {
-		return AlertDelivery{}, ErrLeaseLost
-	}
-	delivery.Status = status
-	delivery.Attempts++
-	delivery.LastError = strings.TrimSpace(lastError)
-	delivery.DeliveredAt = deliveredAt
-	delivery.ClaimedBy = ""
-	delivery.LeaseUntil = nil
-	if status == "queued" && nextAttemptAt != nil {
-		nextCopy := nextAttemptAt.UTC()
-		delivery.NextAttemptAt = &nextCopy
-	} else {
-		delivery.NextAttemptAt = nil
-	}
-	s.alertDeliveries[deliveryID] = delivery
-	return delivery, nil
-}
-
-func (s *MemoryStore) RecordAlertDeliveryAttempt(_ context.Context, deliveryID string, status string, lastError string, deliveredAt *time.Time) (AlertDelivery, error) {
-	if !slices.Contains([]string{"delivered", "failed"}, status) {
-		return AlertDelivery{}, fmt.Errorf("%w: alert delivery status is not supported", ErrInvalid)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delivery, ok := s.alertDeliveries[deliveryID]
-	if !ok {
-		return AlertDelivery{}, ErrNotFound
-	}
-	delivery.Status = status
-	delivery.Attempts++
-	delivery.LastError = strings.TrimSpace(lastError)
-	delivery.DeliveredAt = deliveredAt
-	delivery.ClaimedBy = ""
-	delivery.LeaseUntil = nil
-	delivery.NextAttemptAt = nil
-	s.alertDeliveries[deliveryID] = delivery
-	return delivery, nil
-}
-
-func DefaultAlertRules(now time.Time) []AlertRule {
-	return []AlertRule{
-		{
-			ID:          "alr_critical_attack",
-			Name:        "Critical attack event",
-			Description: "Notify security owners when critical attack events are ingested.",
-			Enabled:     true,
-			EventType:   "attack",
-			Severity:    "critical",
-			Condition:   "severity == critical",
-			Target:      "security-operations",
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		},
-		{
-			ID:          "alr_agent_crash",
-			Name:        "Agent crash",
-			Description: "Open an operational alert when an Agent crash is reported.",
-			Enabled:     true,
-			EventType:   "crash",
-			Severity:    "high",
-			Condition:   "event_type == crash",
-			Target:      "platform-operations",
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		},
-	}
-}
-
+// PrepareAlertRule normalizes and checks a rule to store. The condition is
+// stored text, which this version wrote; every problem is reported at once.
 func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
+	input.LegacyCondition = false
 	input.ApplicationID = strings.TrimSpace(input.ApplicationID)
 	input.Name = strings.TrimSpace(input.Name)
 	input.EventType = strings.ToLower(strings.TrimSpace(input.EventType))
 	input.Severity = strings.ToLower(strings.TrimSpace(input.Severity))
 	input.Condition = strings.TrimSpace(input.Condition)
 	input.Target = strings.TrimSpace(input.Target)
-	if input.Name == "" {
-		return AlertRule{}, fmt.Errorf("%w: alert rule name is required", ErrInvalid)
-	}
-	if input.EventType == "" {
-		return AlertRule{}, fmt.Errorf("%w: alert rule event type is required", ErrInvalid)
-	}
-	if !slices.Contains([]string{"attack", "hook", "performance", "crash", "error", "dependency"}, input.EventType) {
-		return AlertRule{}, fmt.Errorf("%w: alert rule event type is not supported", ErrInvalid)
-	}
-	if input.Severity == "" {
-		input.Severity = "high"
-	}
-	if !slices.Contains([]string{"critical", "high", "medium", "low"}, input.Severity) {
-		return AlertRule{}, fmt.Errorf("%w: alert rule severity is not supported", ErrInvalid)
-	}
 	if input.Condition == "" {
 		input.Condition = "true"
 	}
-	if input.Target == "" {
-		return AlertRule{}, fmt.Errorf("%w: alert rule target is required", ErrInvalid)
+	problems := slices.Concat(
+		checkAlertName(input.Name), checkAlertDescription(input.Description), checkAlertEventType(input.EventType),
+		checkAlertSeverity(input.Severity), checkAlertCondition(input.Condition, false), CheckAlertTarget(input.Target),
+	)
+	if len(problems) > 0 {
+		return AlertRule{}, ValidationError{Fields: problems}
 	}
 	if input.CreatedAt.IsZero() {
 		input.CreatedAt = now
@@ -279,95 +42,186 @@ func PrepareAlertRule(input AlertRule, now time.Time) (AlertRule, error) {
 	return input, nil
 }
 
-func alertRuleMatchesQuery(rule AlertRule, query AlertRuleQuery) bool {
-	if !query.Scope.Allows(rule.ApplicationID) {
-		return false
-	}
-	if query.ApplicationID == "" {
-		return true
-	}
-	return rule.ApplicationID == "" || rule.ApplicationID == query.ApplicationID
+// Empty reports whether the patch changes nothing: it names no member, only
+// the revision it was prepared against.
+func (p AlertRulePatch) Empty() bool {
+	p.ExpectedRevision = 0
+	return p == AlertRulePatch{}
 }
 
+// Check reports the problems of the members the patch sets.
+func (p AlertRulePatch) Check() []FieldError {
+	var problems []FieldError
+	if p.Name != nil {
+		problems = append(problems, checkAlertName(strings.TrimSpace(*p.Name))...)
+	}
+	if p.Description != nil {
+		problems = append(problems, checkAlertDescription(*p.Description)...)
+	}
+	if p.EventType != nil {
+		problems = append(problems, checkAlertEventType(strings.ToLower(strings.TrimSpace(*p.EventType)))...)
+	}
+	if p.Severity != nil {
+		problems = append(problems, checkAlertSeverity(strings.ToLower(strings.TrimSpace(*p.Severity)))...)
+	}
+	if p.Condition != nil {
+		problems = append(problems, checkAlertCondition(strings.TrimSpace(*p.Condition), false)...)
+	}
+	if p.Target != nil {
+		problems = append(problems, CheckAlertTarget(strings.TrimSpace(*p.Target))...)
+	}
+	return problems
+}
+
+// ApplyAlertRulePatch returns current with the patch's members replaced.
+// Members the patch leaves out are not checked again, so a rule saved before
+// conditions and targets were validated stays editable.
+func ApplyAlertRulePatch(current AlertRule, patch AlertRulePatch, now time.Time) (AlertRule, error) {
+	if patch.Empty() {
+		return AlertRule{}, InvalidField("", FieldRequired, "must set at least one member")
+	}
+	if problems := patch.Check(); len(problems) > 0 {
+		return AlertRule{}, ValidationError{Fields: problems}
+	}
+	if patch.Name != nil {
+		current.Name = strings.TrimSpace(*patch.Name)
+	}
+	if patch.Description != nil {
+		current.Description = *patch.Description
+	}
+	if patch.Enabled != nil {
+		current.Enabled = *patch.Enabled
+	}
+	if patch.EventType != nil {
+		current.EventType = strings.ToLower(strings.TrimSpace(*patch.EventType))
+	}
+	if patch.Severity != nil {
+		current.Severity = strings.ToLower(strings.TrimSpace(*patch.Severity))
+	}
+	if patch.Condition != nil {
+		current.Condition, current.LegacyCondition = strings.TrimSpace(*patch.Condition), false
+		if current.Condition == "" {
+			current.Condition = "true"
+		}
+	}
+	if patch.Target != nil {
+		current.Target = strings.TrimSpace(*patch.Target)
+	}
+	current.UpdatedAt = now
+	return current, nil
+}
+
+func checkAlertName(name string) []FieldError {
+	switch {
+	case name == "":
+		return []FieldError{{Path: "/name", Code: FieldRequired, Message: "is required"}}
+	case utf8.RuneCountInString(name) > 120:
+		return []FieldError{{Path: "/name", Code: FieldTooLong, Message: "must be at most 120 characters"}}
+	}
+	return nil
+}
+
+func checkAlertDescription(description string) []FieldError {
+	if utf8.RuneCountInString(description) > 500 {
+		return []FieldError{{Path: "/description", Code: FieldTooLong, Message: "must be at most 500 characters"}}
+	}
+	return nil
+}
+
+func checkAlertEventType(eventType string) []FieldError {
+	switch {
+	case eventType == "":
+		return []FieldError{{Path: "/event_type", Code: FieldRequired, Message: "is required"}}
+	case !slices.Contains(alertEventTypes, eventType):
+		return []FieldError{{Path: "/event_type", Code: FieldInvalid, Message: "must be one of " + strings.Join(alertEventTypes, ", ")}}
+	}
+	return nil
+}
+
+func checkAlertSeverity(severity string) []FieldError {
+	switch {
+	case severity == "":
+		return []FieldError{{Path: "/severity", Code: FieldRequired, Message: "is required"}}
+	case !slices.Contains(alertSeverities, severity):
+		return []FieldError{{Path: "/severity", Code: FieldInvalid, Message: "must be one of " + strings.Join(alertSeverities, ", ")}}
+	}
+	return nil
+}
+
+func checkAlertCondition(stored string, legacy bool) []FieldError {
+	var unreadable AlertConditionError
+	if _, err := ParseAlertConditions(stored, legacy); errors.As(err, &unreadable) {
+		return []FieldError{{Path: "/conditions", Code: FieldInvalidFormat, Message: fmt.Sprintf("clause %d %s", unreadable.Clause, unreadable.Message)}}
+	}
+	return nil
+}
+
+// CheckAlertTarget checks a webhook target a caller submits.
+func CheckAlertTarget(target string) []FieldError {
+	switch {
+	case target == "":
+		return []FieldError{{Path: "/target", Code: FieldRequired, Message: "is required"}}
+	case utf8.RuneCountInString(target) > 2048:
+		return []FieldError{{Path: "/target", Code: FieldTooLong, Message: "must be at most 2048 characters"}}
+	}
+	if problem := AlertTargetProblem(target); problem != "" {
+		return []FieldError{{Path: "/target", Code: FieldInvalidFormat, Message: problem}}
+	}
+	return nil
+}
+
+// AlertTargetProblem says why a webhook target cannot be delivered to, or
+// returns "" for an http(s) URL without credentials.
+func AlertTargetProblem(target string) string {
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Hostname() == "" || parsed.Opaque != "" {
+		return "must be an http or https URL"
+	}
+	if scheme := strings.ToLower(parsed.Scheme); scheme != "http" && scheme != "https" {
+		return "must be an http or https URL"
+	}
+	if parsed.User != nil {
+		return "must not contain a user name or password"
+	}
+	return ""
+}
+
+// MatchAlertRule reports whether an event fires the rule: its type, then
+// every condition. A condition that cannot be read never fires.
 func MatchAlertRule(rule AlertRule, event SecurityEvent) bool {
-	if !rule.Enabled || rule.EventType != event.Type {
+	if !rule.Enabled || rule.DeletedAt != nil || rule.EventType != event.Type {
 		return false
 	}
 	if rule.ApplicationID != "" && rule.ApplicationID != event.ApplicationID {
 		return false
 	}
-	condition := strings.TrimSpace(rule.Condition)
-	if condition == "" || strings.EqualFold(condition, "true") {
-		return true
+	clauses, err := parseAlertClauses(rule.Condition, rule.LegacyCondition)
+	if err != nil {
+		return false
 	}
-	parts := strings.Split(condition, "&&")
-	for _, part := range parts {
-		if !matchAlertClause(part, event) {
+	for _, clause := range clauses {
+		if !clause.matches(event) {
 			return false
 		}
 	}
 	return true
 }
 
-func matchAlertClause(clause string, event SecurityEvent) bool {
-	matches := declarative.ConditionPattern.FindStringSubmatch(strings.TrimSpace(clause))
-	if matches == nil {
-		return false
-	}
-	left := strings.ToLower(strings.TrimSpace(matches[1]))
-	operator := strings.ToLower(strings.TrimSpace(matches[2]))
-	right := declarative.Unquote(matches[3])
-	if right == "" {
-		return false
-	}
-	var target string
-	switch left {
-	case "severity", "event.severity":
-		target = event.Severity
-	case "event_type", "type", "event.type":
-		target = event.Type
-	case "hook", "event.hook":
-		target = event.Hook
-	case "algorithm", "event.algorithm":
-		var regex *regexp.Regexp
-		if operator == "matches" {
-			compiled, err := regexp.Compile(right)
-			if err != nil {
-				return false
-			}
-			regex = compiled
-		}
-		return matchAlgorithmCondition(event.Algorithm, operator, right, regex)
-	default:
-		return false
-	}
-	switch operator {
-	case "==":
-		return strings.EqualFold(target, right)
-	case "!=":
-		return !strings.EqualFold(target, right)
-	case "matches":
-		compiled, err := regexp.Compile(right)
-		if err != nil {
-			return false
-		}
-		return compiled.MatchString(target)
-	default:
-		return strings.Contains(strings.ToLower(target), strings.ToLower(right))
-	}
-}
-
+// NewAlertDelivery is the delivery of an event that fired the rule, with the
+// rule's owner and activation as they are at queue time.
 func NewAlertDelivery(rule AlertRule, event SecurityEvent, now time.Time) AlertDelivery {
 	return AlertDelivery{
-		ApplicationID: event.ApplicationID,
-		AlertRuleID:   rule.ID,
-		AlertRuleName: rule.Name,
-		EventID:       event.ID,
-		EventType:     event.Type,
-		Severity:      rule.Severity,
-		Target:        rule.Target,
-		Status:        "queued",
-		Attempts:      0,
-		CreatedAt:     now,
+		ID:                NewID("adl"),
+		ApplicationID:     event.ApplicationID,
+		AlertRuleID:       rule.ID,
+		AlertRuleName:     rule.Name,
+		EventID:           event.ID,
+		EventType:         event.Type,
+		Severity:          rule.Severity,
+		Target:            rule.Target,
+		Status:            "queued",
+		CreatedAt:         now,
+		RuleApplicationID: rule.ApplicationID,
+		RuleActivation:    rule.Activation,
 	}
 }

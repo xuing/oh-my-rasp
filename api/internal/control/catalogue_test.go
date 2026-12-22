@@ -3,6 +3,7 @@ package control
 import (
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestValidateRulesAcceptsGeneratedCatalogueAlgorithms(t *testing.T) {
@@ -21,7 +22,6 @@ func TestValidateRulesAcceptsGeneratedCatalogueAlgorithms(t *testing.T) {
 		{hook: "request", algorithm: "java11_request_default_jwt_secret"},
 		{hook: "writefile", algorithm: "writefile_ntfs"},
 		{hook: "writefile", algorithm: "java8_file_script_write"},
-		{hook: "command", algorithm: "command_match"},
 	}
 
 	rules := make([]Rule, 0, len(cases))
@@ -38,7 +38,7 @@ func TestValidateRulesAcceptsGeneratedCatalogueAlgorithms(t *testing.T) {
 
 	validation := ValidateRules(rules)
 	if !validation.Valid {
-		t.Fatalf("expected all generated-catalogue rules to validate, got errors: %#v", validation.Errors)
+		t.Fatalf("expected all generated-catalogue rules to validate, got errors: %#v", validation.Problems)
 	}
 
 	// Cross-hook assignment must still be rejected.
@@ -46,7 +46,7 @@ func TestValidateRulesAcceptsGeneratedCatalogueAlgorithms(t *testing.T) {
 		{Name: "Wrong hook", Hook: "sql", Algorithm: "archive_traversal", Action: "block", Expression: `algorithm == "archive_traversal"`},
 		{Name: "Unknown rule", Hook: "archive", Algorithm: "archive_nonexistent", Action: "block", Expression: `algorithm == "archive_nonexistent"`},
 	})
-	if bad.Valid || len(bad.Errors) != 2 {
+	if bad.Valid || len(bad.Problems) != 2 {
 		t.Fatalf("expected 2 validation errors for mismatched/unknown algorithms, got %#v", bad)
 	}
 }
@@ -67,7 +67,7 @@ func TestLegacyJava8PolicyAndAlertRulesMatchCanonicalIDsOnRead(t *testing.T) {
 		t.Fatalf("unmarshal legacy policy JSONB: %v", err)
 	}
 	if validation := ValidateRules([]Rule{legacyRule}); !validation.Valid {
-		t.Fatalf("stored legacy java8_* policy must stay valid: %#v", validation.Errors)
+		t.Fatalf("stored legacy java8_* policy must stay valid: %#v", validation.Problems)
 	}
 
 	canonicalEvent := SecurityEvent{
@@ -244,7 +244,7 @@ func TestDerbyJdbcAndDerbySqlNeverAliasEachOther(t *testing.T) {
 }
 
 func TestDefaultPolicyRulesScopedStrictlyToDefaultPolicyEntries(t *testing.T) {
-	rules := DefaultPolicyRules()
+	rules := DefaultPolicyRules("block")
 	if len(rules) == 0 {
 		t.Fatal("expected non-empty DefaultPolicyRules")
 	}
@@ -274,24 +274,6 @@ func TestDefaultPolicyRulesScopedStrictlyToDefaultPolicyEntries(t *testing.T) {
 		if _, ok := byAlg[forbidden]; ok {
 			t.Fatalf("non-default rule %q must NOT be in DefaultPolicyRules", forbidden)
 		}
-	}
-
-	// Exact parity with DefaultPolicyAlgorithms map.
-	expectedCount := 0
-	for hook, algs := range DefaultPolicyAlgorithms {
-		for _, alg := range algs {
-			expectedCount++
-			r, ok := byAlg[alg]
-			if !ok {
-				t.Fatalf("DefaultPolicyAlgorithms[%s] contains %q missing from DefaultPolicyRules", hook, alg)
-			}
-			if r.Hook != hook {
-				t.Fatalf("DefaultPolicyRules[%q] hook=%q want %q", alg, r.Hook, hook)
-			}
-		}
-	}
-	if len(rules) != expectedCount {
-		t.Fatalf("expected %d DefaultPolicyRules matching DefaultPolicyAlgorithms, got %d", expectedCount, len(rules))
 	}
 }
 
@@ -332,8 +314,7 @@ func TestRetiredSelectorsExcludedAndNewlyWiredRulesAuthorable(t *testing.T) {
 		}
 	}
 
-	// All 18 primary rules wired to real JVM hooks are authorable in policies,
-	// while keeping DefaultPolicyAlgorithms strictly scoped to the curated 37 defaults.
+	// All 18 primary rules wired to real JVM hooks are authorable in policies.
 	newlyWired := []struct {
 		hook      string
 		algorithm string
@@ -362,12 +343,38 @@ func TestRetiredSelectorsExcludedAndNewlyWiredRulesAuthorable(t *testing.T) {
 			t.Fatalf("wired primary rule (%s, %s) should be authorable", tc.hook, tc.algorithm)
 		}
 	}
+}
 
-	defaultCount := 0
-	for _, algs := range DefaultPolicyAlgorithms {
-		defaultCount += len(algs)
+// An alert rule reads the severity ingest stored, as the lists do: a reported
+// fatal is critical, and an unknown, padded or mixed-case one is read once,
+// the same way.
+func TestAlertRulesReadSeverityLikeTheLists(t *testing.T) {
+	rule := func(condition string) AlertRule {
+		return AlertRule{Enabled: true, EventType: "attack", Condition: condition}
 	}
-	if defaultCount != 37 {
-		t.Fatalf("expected 37 curated DefaultPolicyAlgorithms, got %d", defaultCount)
+	for _, tc := range []struct {
+		reported, condition string
+		want                bool
+	}{
+		{"fatal", `severity == "critical"`, true},
+		{"FATAL", `event.severity == "critical"`, true},
+		{"critical", `severity == "critical"`, true},
+		{"fatal", `severity != "critical"`, false},
+		{"warning", `severity == "medium"`, true},
+		{"warning", `severity == "warning"`, false},
+		{"weird", `severity == "unknown"`, true},
+		{"", `severity == "unknown"`, true},
+		{"fatal", `severity == "high"`, false},
+		{"\tFATAL\t", `severity == "critical"`, true},
+		{"\u00a0high\u2003", `severity == "high"`, true},
+	} {
+		event, err := IngestedEvent(SecurityEvent{Type: "attack", Severity: tc.reported}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := MatchAlertRule(rule(tc.condition), event)
+		if got != tc.want {
+			t.Errorf("severity %q against %s: expected %v, got %v", tc.reported, tc.condition, tc.want, got)
+		}
 	}
 }

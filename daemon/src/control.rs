@@ -17,8 +17,10 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{AgentDecisionControl, DecisionBroker};
-pub use crate::declarative::{ControlStatus, ControlTooLarge, OversizedFileReplaced, WriteRefused};
-use crate::util::now_rfc3339;
+pub use crate::declarative::{
+    ControlNotDurable, ControlStatus, ControlTooLarge, OversizedFileReplaced, WriteRefused,
+};
+use crate::util::{ReplaceError, now_rfc3339};
 pub use crate::util::{backup_path, default_file_mode, parse_file_mode};
 
 /// The largest control document, in bytes, that the agents read: both agent engines ignore a
@@ -341,7 +343,7 @@ impl Controller {
         // would write from it.
         let bak = backup_path(path);
         let mut found_bytes = None;
-        let state = match crate::util::read_trusted_control_file(
+        let state = match crate::util::read_trusted_file(
             path,
             crate::util::MAX_TRUSTED_CONTROL_READ_BYTES,
         ) {
@@ -490,9 +492,8 @@ impl Controller {
         }
         next.revision += 1;
         next.updated_at = now_rfc3339();
-        self.write(&next, "update")?;
-        *guard = next.clone();
-        Ok(next)
+        self.commit(&mut guard, next, "update", None, |_| Ok(()))?;
+        Ok(guard.clone())
     }
 
     /// Install a cloud-assigned policy document, preserving mode/algorithm
@@ -505,17 +506,17 @@ impl Controller {
         self.set_policy_assigned(policy, None)
     }
 
-    /// [`Controller::set_policy`] for a policy the cloud assigned under `assignment` (its id and
-    /// version, as the cloud reports them). A refusal is identified by that assignment, else by a
-    /// hash of the policy text, and logged once: the same assignment pulled again at the next
-    /// heartbeat is not logged again, even when the document comes out a byte longer or shorter.
-    ///
-    /// When the policy asked for is the one installed, the refusal of an earlier policy no
-    /// longer applies and is cleared.
-    ///
-    /// The cloud's `outside_request` stays inside the policy (`config.hardening`), where the
-    /// agents read it: installing, replacing or withdrawing a policy changes it with the policy
-    /// and never touches the host's top-level member.
+    /// Makes the control file durable where it stands, by syncing its directory: a replacement
+    /// whose own sync failed survives a power loss once this succeeds.
+    pub fn settle(&self) -> std::io::Result<()> {
+        let dir = self
+            .path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        crate::util::sync_parent_dir(dir)
+    }
+
     /// Attach the daemon's semantic decision broker so cloud policy updates strip
     /// upstream credentials and atomically refresh the local evaluate projection.
     pub fn attach_decision_broker(&self, broker: Arc<DecisionBroker>) {
@@ -532,15 +533,43 @@ impl Controller {
         next.decision_model = dm;
         next.revision += 1;
         next.updated_at = now_rfc3339();
-        self.write(&next, "update")?;
-        *guard = next;
+        self.commit(&mut guard, next, "update", None, |_| Ok(()))?;
         Ok(true)
     }
 
+    #[cfg(test)]
     pub fn set_policy_assigned(
         &self,
         policy: Option<String>,
         assignment: Option<&str>,
+    ) -> Result<bool> {
+        self.set_policy_assigned_with(policy, assignment, |_| Ok(()))
+    }
+
+    /// Installs a policy document the cloud assigned under `assignment` (its id and version, as
+    /// the cloud reports them), as [`Controller::update`] does a console change: idempotent, and
+    /// refused whole when the document would be larger than the agents read. A refusal is identified by that assignment, else by a
+    /// hash of the policy text, and logged once: the same assignment pulled again at the next
+    /// heartbeat is not logged again, even when the document comes out a byte longer or shorter.
+    ///
+    /// When the policy asked for is the one installed, the refusal of an earlier policy no
+    /// longer applies and is cleared.
+    ///
+    /// The cloud's `outside_request` stays inside the policy (`config.hardening`), where the
+    /// agents read it: installing, replacing or withdrawing a policy changes it with the policy
+    /// and never touches the host's top-level member.
+    ///
+    /// `before_write` is called with the policy text the document will hold (after the decision
+    /// broker has stripped what must not reach the file), once the write is certain to be
+    /// attempted and before the file is replaced; or, when the file already holds that document
+    /// and the agents read it, before anything acts on it. An error from it stops the write and is returned. This is
+    /// where the caller records what it is about to install, so that a crash right after the
+    /// replacement leaves a record to recover from, and nothing is installed unrecorded.
+    pub fn set_policy_assigned_with(
+        &self,
+        policy: Option<String>,
+        assignment: Option<&str>,
+        before_write: impl FnOnce(Option<&str>) -> Result<()>,
     ) -> Result<bool> {
         let broker = self
             .decision_broker
@@ -566,7 +595,10 @@ impl Controller {
         let dm_unchanged = next_dm
             .as_ref()
             .is_none_or(|dm| guard.decision_model == *dm);
-        if guard.policy == policy && dm_unchanged {
+        // The document is already the one wanted, but only a file the agents read holds it for
+        // them: one they ignore is replaced first, or the change refused.
+        if guard.policy == policy && dm_unchanged && self.agents_read_file() {
+            before_write(policy.as_deref())?;
             if let Some(p) = pending {
                 p.commit();
             }
@@ -583,34 +615,46 @@ impl Controller {
         }
         next.revision += 1;
         next.updated_at = now_rfc3339();
-        self.write_identified(&next, "policy", identity)?;
-        *guard = next;
-        if let Some(p) = pending {
+        let written = self.commit(&mut guard, next, "policy", identity, |next| {
+            before_write(next.policy.as_deref())
+        });
+        if (written.is_ok()
+            || written
+                .as_ref()
+                .is_err_and(|err| err.is::<ControlNotDurable>()))
+            && let Some(p) = pending
+        {
             p.commit();
         }
-        Ok(true)
+        written.map(|()| true)
     }
 
-    /// Whether the last refusal was a policy the cloud assigned.
+    /// Whether the agents read the control file on disk: it is there, and no larger than they
+    /// read.
+    fn agents_read_file(&self) -> bool {
+        std::fs::metadata(&self.path).is_ok_and(|meta| meta.len() <= MAX_CONTROL_BYTES as u64)
+    }
+
+    /// Whether a policy the cloud asks for is refused.
     #[cfg(test)]
     pub fn policy_refused(&self) -> bool {
         self.status
             .lock()
             .expect("control status mutex")
-            .write_refused
-            .as_ref()
-            .is_some_and(|r| r.change == "policy")
+            .policy_refused
+            .is_some()
     }
 
     /// The refusal of a policy is over once the policy the cloud wants is the installed one.
     fn clear_policy_refusal(&self) {
-        let mut status = self.status.lock().expect("control status mutex");
-        if status
-            .write_refused
-            .as_ref()
-            .is_some_and(|r| r.change == "policy")
+        if self
+            .status
+            .lock()
+            .expect("control status mutex")
+            .policy_refused
+            .take()
+            .is_some()
         {
-            status.write_refused = None;
             tracing::info!(
                 "the cloud no longer assigns the policy that was refused; the control file holds \
                  the policy it wants"
@@ -618,27 +662,43 @@ impl Controller {
         }
     }
 
-    /// Write `state` as the control file, unless it is larger than the agents read. On a refusal
-    /// the file is untouched, the refusal is logged and kept for [`Controller::status`], and the
-    /// error is a [`ControlTooLarge`].
-    fn write(&self, state: &ControlState, change: &'static str) -> Result<()> {
-        self.write_identified(state, change, None)
-    }
-
-    /// [`Controller::write`], where `identity` names what is refused (a policy assignment), so
-    /// that a refusal that comes back at every heartbeat is logged once.
-    fn write_identified(
+    /// Makes `next` the daemon's state by writing it as the control file, unless it is larger
+    /// than the agents read: then the file and `current` stay as they are, the refusal is logged
+    /// and kept for [`Controller::status`] (named by `identity`, a policy assignment, so that one
+    /// that comes back at every heartbeat is logged once), and the error is a
+    /// [`ControlTooLarge`]. `before_write` runs once the document is known to fit and before the
+    /// file is replaced; its error stops the write.
+    ///
+    /// `current` becomes `next` exactly when the file is replaced, a replacement whose directory
+    /// sync failed included (the error is then a [`ControlNotDurable`]): the agents read the new
+    /// document from then on, so a later change must build on it.
+    fn commit(
         &self,
-        state: &ControlState,
+        current: &mut ControlState,
+        next: ControlState,
         change: &'static str,
         identity: Option<String>,
+        before_write: impl FnOnce(&ControlState) -> Result<()>,
     ) -> Result<()> {
-        let json = serde_json::to_string_pretty(state)?;
+        let json = serde_json::to_string_pretty(&next)?;
         if json.len() > MAX_CONTROL_BYTES {
             return Err(self.refuse(change, json.len(), None, identity).into());
         }
-        self.persist(&json)?;
-        self.clear_refusal();
+        before_write(&next)?;
+        let replaced = self.persist(&json);
+        if let Err(ReplaceError::NotReplaced(err)) = replaced {
+            return Err(anyhow::Error::new(err)
+                .context(format!("writing control file {}", self.path.display())));
+        }
+        *current = next;
+        self.written(change);
+        if let Err(ReplaceError::NotDurable(source)) = replaced {
+            return Err(ControlNotDurable {
+                path: self.path.clone(),
+                source,
+            }
+            .into());
+        }
         Ok(())
     }
 
@@ -664,8 +724,20 @@ impl Controller {
             });
             return Err(self.refuse("existing", json.len(), message, None).into());
         }
-        self.persist(&json)?;
-        self.clear_refusal();
+        match self.persist(&json) {
+            Ok(()) => {}
+            // The file holds the state the daemon has; the next write syncs the directory again.
+            Err(ReplaceError::NotDurable(err)) => tracing::warn!(
+                %err,
+                path = %self.path.display(),
+                "control file rewritten at start-up, but syncing its directory failed"
+            ),
+            Err(err) => {
+                return Err(anyhow::Error::new(err)
+                    .context(format!("writing control file {}", self.path.display())));
+            }
+        }
+        self.written("existing");
         if let Some(found) = found_oversized {
             let message = format!(
                 "the control file found at start-up was {found} bytes, more than the \
@@ -694,18 +766,25 @@ impl Controller {
         Ok(())
     }
 
-    fn clear_refusal(&self) {
-        let previous = self
-            .status
-            .lock()
-            .expect("control status mutex")
-            .write_refused
-            .take();
-        if previous.is_some() {
+    /// A write of `change` succeeded. A refused console change or start-up file is settled by
+    /// any write; a refused policy only by a policy (see [`ControlStatus`]), but the file it
+    /// left is now one the agents read.
+    fn written(&self, change: &'static str) {
+        let mut status = self.status.lock().expect("control status mutex");
+        if change == "policy" && status.policy_refused.take().is_some() {
+            tracing::info!("the policy the cloud asks for is installed; its refusal is over");
+        }
+        if status.write_refused.take().is_some() {
             tracing::info!("control file written again; the refused change no longer applies");
+        }
+        if let Some(refused) = status.policy_refused.as_mut() {
+            refused.agents_apply_state = true;
         }
     }
 
+    /// Records that `change` was not written because the document would be `size_bytes` long.
+    /// A policy refusal and the refusal of anything else are kept apart (see
+    /// [`ControlStatus`]).
     fn refuse(
         &self,
         change: &'static str,
@@ -722,47 +801,47 @@ impl Controller {
         // stays ignored however many later changes are refused too.
         let on_disk = std::fs::metadata(&self.path).map_or(0, |meta| meta.len() as usize);
         let agents_apply_state = on_disk <= MAX_CONTROL_BYTES;
-        let message = message.unwrap_or_else(|| {
-            if agents_apply_state {
-                refusal.to_string()
-            } else {
-                format!(
-                    "{refusal}; the control file on disk is {on_disk} bytes, more than the \
-                     {MAX_CONTROL_BYTES} bytes the agents read: they ignore it, keep the mode \
-                     they had, and are not applying the daemon's in-memory state"
-                )
-            }
-        });
+        let message = message.unwrap_or_else(|| refusal.to_string());
         let mut status = self.status.lock().expect("control status mutex");
+        let slot = if change == "policy" {
+            &mut status.policy_refused
+        } else {
+            &mut status.write_refused
+        };
         // The cloud policy is pulled again at every heartbeat: say it loudly once per
         // assignment, not each time, and not again because the same text came out a byte longer.
-        let repeated = identity.is_some()
-            && status
-                .write_refused
-                .as_ref()
-                .is_some_and(|r| r.change == change && r.identity == identity);
+        let repeated = identity.is_some() && slot.as_ref().is_some_and(|r| r.policy == identity);
         if repeated {
-            if let Some(refused) = status.write_refused.as_mut() {
+            if let Some(refused) = slot.as_mut() {
                 refused.agents_apply_state = agents_apply_state;
             }
             tracing::debug!(change, size_bytes, "control file write still refused");
         } else {
+            let ignored = if agents_apply_state {
+                String::new()
+            } else {
+                format!(
+                    "; the control file on disk is {on_disk} bytes, more than the \
+                     {MAX_CONTROL_BYTES} bytes the agents read: they ignore it, keep the mode \
+                     they had, and are not applying the daemon's in-memory state"
+                )
+            };
             tracing::error!(
                 change,
                 size_bytes,
                 limit_bytes = MAX_CONTROL_BYTES,
                 agents_apply_state,
                 path = %self.path.display(),
-                "refusing to write the control file: {message}"
+                "refusing to write the control file: {message}{ignored}"
             );
-            status.write_refused = Some(WriteRefused {
+            *slot = Some(WriteRefused {
                 change,
                 size_bytes,
                 limit_bytes: MAX_CONTROL_BYTES,
                 at: now_rfc3339(),
                 message,
                 agents_apply_state,
-                identity,
+                policy: identity,
             });
         }
         refusal
@@ -771,908 +850,24 @@ impl Controller {
     /// Atomically write the control file (`O_CREAT | O_EXCL | O_NOFOLLOW` temp file + `fchmod` +
     /// `fsync` + `rename` + parent dir `fsync`) so the agent never observes a half-written document
     /// or a world-readable TOCTOU window, and preserve a last-known-good `.bak` sibling backup.
-    fn persist(&self, json: &str) -> Result<()> {
-        crate::util::atomic_write_file(&self.path, json.as_bytes(), self.file_mode)
-            .with_context(|| format!("writing control file {}", self.path.display()))?;
-        let bak = backup_path(&self.path);
-        if let Err(err) = crate::util::atomic_write_file(&bak, json.as_bytes(), self.file_mode) {
-            tracing::warn!(
-                %err,
-                path = %bak.display(),
-                "failed to update last-known-good control backup"
-            );
+    /// The backup follows whatever the agents read, so it is written whenever the file was
+    /// replaced.
+    fn persist(&self, json: &str) -> Result<(), ReplaceError> {
+        let replaced = crate::util::atomic_write_file(&self.path, json.as_bytes(), self.file_mode);
+        if !matches!(replaced, Err(ReplaceError::NotReplaced(_))) {
+            let bak = backup_path(&self.path);
+            if let Err(err) = crate::util::atomic_write_file(&bak, json.as_bytes(), self.file_mode)
+            {
+                tracing::warn!(
+                    %err,
+                    path = %bak.display(),
+                    "failed to update last-known-good control backup"
+                );
+            }
         }
-        Ok(())
+        replaced
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn seed(path: &Path, bytes: impl AsRef<[u8]>) {
-        crate::util::atomic_write_file(path, bytes.as_ref(), 0o600).unwrap();
-    }
-
-    #[test]
-    fn mode_round_trips() {
-        for m in [Mode::Off, Mode::Monitor, Mode::Block] {
-            assert_eq!(Mode::parse(m.as_str()), Some(m));
-        }
-        assert_eq!(Mode::parse("RECORD"), Some(Mode::Monitor));
-        assert_eq!(Mode::parse("nonsense"), None);
-    }
-
-    #[test]
-    fn persists_and_bumps_revision() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-        assert!(path.exists());
-        let before = ctrl.snapshot();
-        assert_eq!(before.mode, Mode::Monitor);
-
-        let mut toggles = BTreeMap::new();
-        toggles.insert("sqli".to_string(), false);
-        let after = ctrl.update(Some(Mode::Block), Some(toggles)).unwrap();
-        assert_eq!(after.mode, Mode::Block);
-        assert_eq!(after.algorithms.get("sqli"), Some(&false));
-        assert_eq!(after.revision, before.revision + 1);
-
-        // A fresh controller reads the persisted file back.
-        let reloaded = Controller::load_or_init(&path, Mode::Off).unwrap();
-        assert_eq!(reloaded.snapshot().mode, Mode::Block);
-    }
-
-    #[test]
-    fn policy_passthrough_is_preserved_and_idempotent() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-
-        assert!(ctrl.set_policy(Some("{\"version\":4}".into())).unwrap());
-        assert!(
-            !ctrl.set_policy(Some("{\"version\":4}".into())).unwrap(),
-            "unchanged → no-op"
-        );
-        let rev = ctrl.snapshot().revision;
-
-        // A console mode change must keep the policy intact.
-        ctrl.update(Some(Mode::Block), None).unwrap();
-        let snap = ctrl.snapshot();
-        assert_eq!(snap.policy.as_deref(), Some("{\"version\":4}"));
-        assert_eq!(snap.mode, Mode::Block);
-        assert!(snap.revision > rev);
-
-        // Persisted file round-trips the policy.
-        let reloaded = Controller::load_or_init(&path, Mode::Off).unwrap();
-        assert_eq!(
-            reloaded.snapshot().policy.as_deref(),
-            Some("{\"version\":4}")
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn control_file_is_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-        // Freshly written on load.
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        // Still owner-only after a subsequent rewrite via the temp+rename path.
-        ctrl.update(Some(Mode::Block), None).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-    }
-
-    /// A document whose serialized form is exactly `bytes` long. The policy text is plain, so
-    /// each byte of it is one byte of the file.
-    fn state_of_size(bytes: usize) -> ControlState {
-        let mut state = ControlState {
-            mode: Mode::Monitor,
-            outside_request: None,
-            algorithms: BTreeMap::new(),
-            policy: Some(String::new()),
-            decision_model: None,
-            custom_rules: Vec::new(),
-            revision: 2,
-            updated_at: "2026-01-01T00:00:00Z".into(),
-        };
-        let empty = serde_json::to_string_pretty(&state).unwrap().len();
-        state.policy = Some("a".repeat(bytes - empty));
-        assert_eq!(serde_json::to_string_pretty(&state).unwrap().len(), bytes);
-        state
-    }
-
-    #[test]
-    fn the_document_may_be_exactly_the_limit_and_not_a_byte_more() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-
-        ctrl.write(&state_of_size(MAX_CONTROL_BYTES), "policy")
-            .expect("a document of exactly the limit is written");
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().len() as usize,
-            MAX_CONTROL_BYTES
-        );
-        let file = std::fs::read(&path).unwrap();
-
-        let err = ctrl
-            .write(&state_of_size(MAX_CONTROL_BYTES + 1), "policy")
-            .unwrap_err();
-        let refusal = err
-            .downcast_ref::<ControlTooLarge>()
-            .expect("a ControlTooLarge");
-        assert_eq!(refusal.size_bytes, MAX_CONTROL_BYTES + 1);
-        assert_eq!(refusal.limit_bytes, MAX_CONTROL_BYTES);
-        assert_eq!(std::fs::read(&path).unwrap(), file, "the file is untouched");
-    }
-
-    #[test]
-    fn a_policy_that_makes_the_document_too_large_is_refused_and_the_previous_document_stays() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-        assert!(ctrl.set_policy(Some("{\"version\":1}".into())).unwrap());
-        let file = std::fs::read(&path).unwrap();
-        let before = ctrl.snapshot();
-        assert!(ctrl.status().write_refused.is_none());
-
-        let err = ctrl
-            .set_policy(Some("a".repeat(MAX_CONTROL_BYTES)))
-            .unwrap_err();
-        let refusal = err
-            .downcast_ref::<ControlTooLarge>()
-            .expect("a ControlTooLarge");
-        assert!(refusal.size_bytes > MAX_CONTROL_BYTES);
-        assert_eq!(refusal.limit_bytes, MAX_CONTROL_BYTES);
-        assert!(
-            err.to_string().contains(&refusal.size_bytes.to_string())
-                && err.to_string().contains("1048576"),
-            "the error names the size and the limit: {err}"
-        );
-        // Nothing changed: the file, the state in memory and the revision.
-        assert_eq!(std::fs::read(&path).unwrap(), file);
-        let after = ctrl.snapshot();
-        assert_eq!(after.policy, before.policy);
-        assert_eq!(after.revision, before.revision);
-        let status = ctrl
-            .status()
-            .write_refused
-            .expect("the refusal is reported");
-        assert_eq!(
-            (status.change, status.size_bytes, status.limit_bytes),
-            ("policy", refusal.size_bytes, MAX_CONTROL_BYTES)
-        );
-
-        // A write that succeeds clears the report.
-        assert!(ctrl.set_policy(Some("{\"version\":2}".into())).unwrap());
-        assert!(ctrl.status().write_refused.is_none());
-    }
-
-    #[test]
-    fn a_console_update_that_would_make_the_document_too_large_changes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-        // A policy that fits (with room for any timestamp), leaving no room for a long switch name.
-        let policy = state_of_size(MAX_CONTROL_BYTES - 100).policy;
-        assert!(ctrl.set_policy(policy).unwrap());
-        let file = std::fs::read(&path).unwrap();
-        let revision = ctrl.snapshot().revision;
-
-        let mut toggles = BTreeMap::new();
-        toggles.insert("s".repeat(300), false);
-        let err = ctrl.update(Some(Mode::Block), Some(toggles)).unwrap_err();
-        assert!(err.downcast_ref::<ControlTooLarge>().is_some(), "{err}");
-        assert_eq!(std::fs::read(&path).unwrap(), file);
-        assert_eq!(ctrl.snapshot().mode, Mode::Monitor);
-        assert!(ctrl.snapshot().algorithms.is_empty());
-        assert_eq!(ctrl.snapshot().revision, revision);
-        assert_eq!(ctrl.status().write_refused.unwrap().change, "update");
-    }
-
-    #[test]
-    fn a_file_found_larger_than_the_agents_read_is_kept_and_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let big = format!(
-            "{{\"mode\":\"block\",\"policy\":\"{}\",\"revision\":4}}",
-            "a".repeat(MAX_CONTROL_BYTES)
-        );
-        seed(&path, &big);
-
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).expect("the daemon still starts");
-
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            big,
-            "the file is not rewritten"
-        );
-        assert_eq!(ctrl.snapshot().mode, Mode::Block);
-        assert_eq!(ctrl.status().write_refused.unwrap().change, "existing");
-    }
-
-    /// A hand-edited file padded with blanks is over the limit as found, though the document is
-    /// small: the agents were ignoring it (a mode change in it included). The daemon writes it
-    /// again, and says in the log and the status that the agents apply it from now on.
-    #[test]
-    fn a_file_over_the_limit_as_found_that_fits_once_written_is_rewritten_and_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let padded = format!(
-            "{{\"mode\":\"off\",\"revision\":4}}{}",
-            " ".repeat(MAX_CONTROL_BYTES)
-        );
-        seed(&path, &padded);
-
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-
-        let written = std::fs::read_to_string(&path).unwrap();
-        assert!(written.len() < 1000, "rewritten small: {}", written.len());
-        assert_eq!(ctrl.snapshot().mode, Mode::Off);
-        let status = ctrl.status();
-        assert!(status.write_refused.is_none(), "{status:?}");
-        let replaced = status.oversized_file_replaced.expect("the status says so");
-        assert_eq!(replaced.found_bytes, padded.len());
-        assert_eq!(replaced.written_bytes, written.len());
-        assert_eq!(replaced.limit_bytes, MAX_CONTROL_BYTES);
-        assert!(
-            replaced.message.contains(&padded.len().to_string())
-                && replaced.message.contains("1048576")
-                && replaced.message.contains("will now apply it"),
-            "{}",
-            replaced.message
-        );
-        // A file of exactly the limit is one the agents read: nothing to report.
-        let exact = format!(
-            "{{\"mode\":\"block\"}}{}",
-            " ".repeat(MAX_CONTROL_BYTES - 16)
-        );
-        assert_eq!(exact.len(), MAX_CONTROL_BYTES);
-        seed(&path, &exact);
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-        assert!(ctrl.status().oversized_file_replaced.is_none());
-    }
-
-    /// The file is over the limit and so is the document: it stays, and the refusal says the agents
-    /// are not applying what the daemon holds in memory.
-    #[test]
-    fn a_file_over_the_limit_that_stays_over_says_the_agents_ignore_the_daemons_state() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let big = format!(
-            "{{\"mode\":\"block\",\"policy\":\"{}\"}}",
-            "a".repeat(MAX_CONTROL_BYTES)
-        );
-        seed(&path, &big);
-
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-
-        let refused = ctrl.status().write_refused.expect("refused");
-        assert_eq!(refused.change, "existing");
-        assert!(!refused.agents_apply_state);
-        assert!(
-            refused.message.contains(&big.len().to_string())
-                && refused
-                    .message
-                    .contains("not applying the daemon's in-memory state"),
-            "{}",
-            refused.message
-        );
-        assert!(ctrl.status().oversized_file_replaced.is_none());
-    }
-
-    /// A valid file over the limit whose re-serialised document is over it too stays on disk and
-    /// ignored by the agents. A console change that is refused as well must not turn the status
-    /// into "the agents apply the daemon's state": the file on disk is what decides.
-    #[test]
-    fn a_later_refusal_does_not_say_the_agents_apply_the_state_while_the_file_is_still_ignored() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let big = format!(
-            "{{\"mode\":\"block\",\"policy\":\"{}\"}}",
-            "a".repeat(MAX_CONTROL_BYTES)
-        );
-        seed(&path, &big);
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-        assert!(!ctrl.status().write_refused.unwrap().agents_apply_state);
-
-        let mut toggles = BTreeMap::new();
-        toggles.insert("sqli".to_string(), false);
-        let err = ctrl.update(Some(Mode::Off), Some(toggles)).unwrap_err();
-        assert!(err.downcast_ref::<ControlTooLarge>().is_some(), "{err}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), big, "untouched");
-
-        let refused = ctrl.status().write_refused.unwrap();
-        assert_eq!(refused.change, "update");
-        assert!(!refused.agents_apply_state, "{}", refused.message);
-        assert!(
-            refused
-                .message
-                .contains("not applying the daemon's in-memory state"),
-            "{}",
-            refused.message
-        );
-        // The same for a cloud policy refused on top of it.
-        assert!(
-            ctrl.set_policy(Some("b".repeat(MAX_CONTROL_BYTES)))
-                .is_err()
-        );
-        let refused = ctrl.status().write_refused.unwrap();
-        assert_eq!(refused.change, "policy");
-        assert!(!refused.agents_apply_state);
-    }
-
-    /// A file the agents read (within the limit) whose pretty-printed document is over it stays
-    /// as it is, and the agents are still applying it.
-    #[test]
-    fn a_file_within_the_limit_that_grows_over_it_when_written_is_kept_and_still_applied() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let compact = format!(
-            "{{\"mode\":\"block\",\"policy\":\"{}\"}}",
-            "a".repeat(MAX_CONTROL_BYTES - 40)
-        );
-        assert!(compact.len() <= MAX_CONTROL_BYTES);
-        seed(&path, &compact);
-
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), compact);
-        let refused = ctrl.status().write_refused.expect("refused");
-        assert!(refused.agents_apply_state);
-    }
-
-    /// The same refused assignment, pulled again at every heartbeat, is logged and recorded once
-    /// (the refusal is replaced exactly when it is logged); the size of the document does not
-    /// identify it (the timestamp's width changes it), and another assignment is recorded anew.
-    #[test]
-    fn a_refused_policy_is_logged_once_per_assignment_not_per_size() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctrl =
-            Controller::load_or_init(&dir.path().join("control.json"), Mode::Monitor).unwrap();
-        let big = "a".repeat(MAX_CONTROL_BYTES);
-        let mut first = None;
-        for extra in 0..4 {
-            // A document of another size each time, for the same assignment.
-            let text = format!("{big}{}", "b".repeat(extra));
-            assert!(ctrl.set_policy_assigned(Some(text), Some("p1@3")).is_err());
-            let refused = ctrl.status().write_refused.unwrap();
-            assert_eq!(refused.identity.as_deref(), Some("p1@3"));
-            let first = first.get_or_insert_with(|| (refused.size_bytes, refused.at.clone()));
-            assert_eq!(
-                (refused.size_bytes, &refused.at),
-                (first.0, &first.1),
-                "the refusal was recorded (and logged) again for the same assignment"
-            );
-        }
-
-        // Another assignment is a new refusal.
-        assert!(
-            ctrl.set_policy_assigned(Some(big.clone()), Some("p1@4"))
-                .is_err()
-        );
-        assert_eq!(
-            ctrl.status().write_refused.unwrap().identity.as_deref(),
-            Some("p1@4")
-        );
-
-        // Without an assignment the identity is a hash of the text: the same text is one
-        // refusal, whatever size the document has, and another text is another.
-        assert!(ctrl.set_policy(Some(format!("{big}x"))).is_err());
-        let hashed = ctrl.status().write_refused.unwrap();
-        assert!(hashed.identity.as_deref().unwrap().starts_with("sha:"));
-        assert!(ctrl.set_policy(Some(format!("{big}x"))).is_err());
-        assert_eq!(ctrl.status().write_refused.unwrap().at, hashed.at);
-        assert!(ctrl.set_policy(Some(format!("{big}y"))).is_err());
-        assert_ne!(
-            ctrl.status().write_refused.unwrap().identity,
-            hashed.identity
-        );
-    }
-
-    /// When the policy the cloud wants becomes the installed one (the cloud reverts, or
-    /// withdraws an assignment when none was installed), the refusal no longer applies.
-    #[test]
-    fn a_refusal_of_a_policy_clears_when_the_desired_state_is_the_installed_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctrl =
-            Controller::load_or_init(&dir.path().join("control.json"), Mode::Monitor).unwrap();
-        assert!(ctrl.set_policy(Some("{\"version\":1}".into())).unwrap());
-        assert!(
-            ctrl.set_policy(Some("a".repeat(MAX_CONTROL_BYTES)))
-                .is_err()
-        );
-        assert!(ctrl.policy_refused());
-
-        // The cloud goes back to the installed policy: nothing to write, the refusal is over.
-        assert!(!ctrl.set_policy(Some("{\"version\":1}".into())).unwrap());
-        assert!(ctrl.status().write_refused.is_none());
-        assert!(!ctrl.policy_refused());
-
-        // No policy installed, a too large one refused, then the assignment is withdrawn.
-        let ctrl = Controller::load_or_init(&dir.path().join("other.json"), Mode::Monitor).unwrap();
-        assert!(
-            ctrl.set_policy(Some("a".repeat(MAX_CONTROL_BYTES)))
-                .is_err()
-        );
-        assert!(ctrl.policy_refused());
-        assert!(!ctrl.set_policy(None).unwrap());
-        assert!(ctrl.status().write_refused.is_none());
-    }
-
-    /// A refused console change is not a policy refusal: the cloud agreeing with the installed
-    /// policy does not clear it.
-    #[test]
-    fn the_refusal_of_a_console_change_survives_an_unchanged_policy() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctrl =
-            Controller::load_or_init(&dir.path().join("control.json"), Mode::Monitor).unwrap();
-        let policy = state_of_size(MAX_CONTROL_BYTES - 100).policy;
-        assert!(ctrl.set_policy(policy.clone()).unwrap());
-        let mut toggles = BTreeMap::new();
-        toggles.insert("s".repeat(300), false);
-        assert!(ctrl.update(None, Some(toggles)).is_err());
-        assert!(!ctrl.set_policy(policy).unwrap());
-        assert_eq!(ctrl.status().write_refused.unwrap().change, "update");
-    }
-
-    /// The view is the document and the refusal of the same moment. (That no writer can slip in
-    /// between is by construction: writers record a refusal while they hold the state lock, which
-    /// the view takes first; a test cannot hit so small a window reliably.)
-    #[test]
-    fn the_view_holds_the_document_and_the_refusal_together() {
-        let dir = tempfile::tempdir().unwrap();
-        let ctrl =
-            Controller::load_or_init(&dir.path().join("control.json"), Mode::Monitor).unwrap();
-        assert!(ctrl.set_policy(Some("small".into())).unwrap());
-        assert!(
-            ctrl.set_policy(Some("a".repeat(MAX_CONTROL_BYTES)))
-                .is_err()
-        );
-        let (state, status) = ctrl.view();
-        assert_eq!(state.policy.as_deref(), Some("small"));
-        assert_eq!(state.revision, ctrl.snapshot().revision);
-        assert_eq!(status, ctrl.status());
-        assert_eq!(status.write_refused.unwrap().change, "policy");
-    }
-
-    #[test]
-    fn every_spelling_the_agents_accept_parses_in_any_case() {
-        let spellings = [
-            ("off", Mode::Off),
-            ("disabled", Mode::Off),
-            ("none", Mode::Off),
-            ("monitor", Mode::Monitor),
-            ("record", Mode::Monitor),
-            ("observe", Mode::Monitor),
-            ("log", Mode::Monitor),
-            ("block", Mode::Block),
-            ("blocking", Mode::Block),
-            ("protect", Mode::Block),
-        ];
-        for (word, mode) in spellings {
-            for text in [
-                word.to_string(),
-                word.to_uppercase(),
-                format!("{}{}", word[..1].to_uppercase(), &word[1..]),
-                format!(" {word}\t"),
-            ] {
-                assert_eq!(Mode::parse(&text), Some(mode), "{text:?}");
-            }
-        }
-        // Like Java's trim and toLowerCase(Locale.ROOT): control characters around the word are
-        // ignored, a no-break space is not, and the Kelvin sign is a letter `k`.
-        assert_eq!(Mode::parse("\u{1}block\u{1f}"), Some(Mode::Block));
-        assert_eq!(Mode::parse("\u{a0}block"), None);
-        assert_eq!(Mode::parse("BLOC\u{212a}"), Some(Mode::Block));
-        for text in ["", "nonsense", "blocked", "on", "mon itor"] {
-            assert_eq!(Mode::parse(text), None, "{text:?}");
-        }
-    }
-
-    #[test]
-    fn a_hand_edited_mode_is_kept_and_written_back_as_the_canonical_word() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        seed(
-            &path,
-            r#"{"mode":" Protect ","algorithms":{"sqli":false},"revision":7,"updated_at":"2026-01-01T00:00:00Z"}"#,
-        );
-
-        let ctrl = Controller::load_or_init(&path, Mode::Off).unwrap();
-
-        let state = ctrl.snapshot();
-        assert_eq!(state.mode, Mode::Block, "not reinitialised to the default");
-        assert_eq!(state.revision, 7);
-        assert_eq!(state.algorithms.get("sqli"), Some(&false));
-        let written: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(written["mode"], "block");
-        assert_eq!(written["revision"], 7);
-    }
-
-    #[test]
-    fn a_mode_nobody_accepts_still_reinitialises_the_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        seed(&path, r#"{"mode":"nonsense","revision":7}"#);
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-        assert_eq!(ctrl.snapshot().mode, Mode::Monitor);
-        assert_eq!(ctrl.snapshot().revision, 1);
-    }
-
-    #[test]
-    fn outside_request_reads_block_and_log_in_any_case_and_nothing_else() {
-        for (text, want) in [
-            ("block", Some(OutsideRequest::Block)),
-            (" LOG\t", Some(OutsideRequest::Log)),
-            ("Log", Some(OutsideRequest::Log)),
-            ("monitor", None),
-            ("off", None),
-            ("", None),
-        ] {
-            assert_eq!(OutsideRequest::parse(text), want, "{text:?}");
-        }
-    }
-
-    /// An `outside_request` nobody accepts, in a hand-edited file, is kept as found (the agents
-    /// ignore it and keep the value they had) and the rest of the document applies; the daemon
-    /// neither rewrites it as block nor reinitialises the document.
-    #[test]
-    fn an_unknown_outside_request_is_kept_as_found_and_the_rest_of_the_document_applies() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        for found in [r#""sometimes""#, "true", "7"] {
-            seed(
-                &path,
-                format!(r#"{{"mode":"block","outside_request":{found},"revision":7}}"#),
-            );
-            let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-            let state = ctrl.snapshot();
-            assert_eq!(state.mode, Mode::Block, "{found}: not reinitialised");
-            assert_eq!(state.revision, 7, "{found}");
-            assert_eq!(
-                state.host_outside_request(),
-                HostOutsideRequest::Invalid,
-                "{found}"
-            );
-            assert_eq!(
-                state.outside_request_view().effective,
-                "unchanged",
-                "{found}"
-            );
-            let written: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-            let kept: serde_json::Value = serde_json::from_str(found).unwrap();
-            assert_eq!(written["outside_request"], kept, "{found} kept as found");
-        }
-    }
-
-    /// No member means no host setting: the daemon does not invent one, and the agents keep their
-    /// start-up value (an agent started with outside_request=log stays log).
-    #[test]
-    fn a_document_without_outside_request_has_no_host_setting_and_none_is_written() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        for found in [
-            r#"{"mode":"monitor","revision":3}"#,
-            r#"{"mode":"monitor","outside_request":null,"revision":3}"#,
-        ] {
-            seed(&path, found);
-            let ctrl = Controller::load_or_init(&path, Mode::Off).unwrap();
-            assert_eq!(
-                ctrl.snapshot().host_outside_request(),
-                HostOutsideRequest::Unset
-            );
-            assert_eq!(ctrl.snapshot().mode, Mode::Monitor);
-            assert_eq!(ctrl.snapshot().outside_request_view().effective, "start-up");
-            let written: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-            assert!(
-                written.get("outside_request").is_none(),
-                "{found}: {written}"
-            );
-        }
-    }
-
-    /// A member named twice counts with its last value, as both agent engines read it, instead of
-    /// the document being refused and reinitialised.
-    #[test]
-    fn a_member_named_twice_counts_with_its_last_value() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        seed(
-            &path,
-            r#"{"mode":"off","mode":"block","outside_request":"block","outside_request":"log","revision":9}"#,
-        );
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-        let state = ctrl.snapshot();
-        assert_eq!(state.mode, Mode::Block);
-        assert_eq!(
-            state.host_outside_request(),
-            HostOutsideRequest::Set(OutsideRequest::Log)
-        );
-        assert_eq!(state.revision, 9, "not reinitialised");
-    }
-
-    const POLICY_LOG: &str = r#"{"version":1,"config":{"hardening":{"outside_request":"log"}}}"#;
-
-    /// The cloud's value travels inside the policy and leaves with it: withdrawing the policy, or
-    /// replacing it with one that does not carry the setting, leaves no cloud value behind.
-    #[test]
-    fn withdrawing_or_replacing_the_policy_leaves_no_stale_cloud_value() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
-        assert!(ctrl.set_policy(Some(POLICY_LOG.into())).unwrap());
-        let view = ctrl.snapshot().outside_request_view();
-        assert_eq!(
-            (view.cloud, view.effective, view.source),
-            (Some("log"), "log", "cloud")
-        );
-        assert_eq!(
-            ctrl.snapshot().host_outside_request(),
-            HostOutsideRequest::Unset,
-            "not copied"
-        );
-
-        assert!(ctrl.set_policy(None).unwrap());
-        let view = ctrl.snapshot().outside_request_view();
-        assert_eq!(
-            (view.cloud, view.effective),
-            (None, "start-up"),
-            "withdrawn"
-        );
-
-        assert!(ctrl.set_policy(Some(POLICY_LOG.into())).unwrap());
-        for replacement in [
-            r#"{"version":3}"#,
-            r#"{"version":4,"config":{"hardening":{"outside_request":"sometimes"}}}"#,
-            "not json",
-        ] {
-            assert!(ctrl.set_policy(Some(replacement.into())).unwrap());
-            let view = ctrl.snapshot().outside_request_view();
-            assert_eq!(
-                (view.cloud, view.effective),
-                (None, "start-up"),
-                "{replacement}"
-            );
-        }
-        let written: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert!(written.get("outside_request").is_none(), "{written}");
-    }
-
-    /// The host's value is its own: an unchanged policy and an unrelated policy edit keep it, the
-    /// cloud never overwrites it, a cloud `log` still decides while it is in force, and the host
-    /// can clear it.
-    #[test]
-    fn a_host_setting_stands_through_policy_changes_until_the_host_clears_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init(&path, Mode::Block).unwrap();
-        ctrl.update_with(None, Some(Some(OutsideRequest::Log)), None, None)
-            .unwrap();
-        let rules = r#"{"version":1,"rules":[{"algorithm":"readFile_unwanted","action":"block"}]}"#;
-        assert!(ctrl.set_policy(Some(rules.into())).unwrap());
-        assert!(
-            !ctrl.set_policy(Some(rules.into())).unwrap(),
-            "unchanged policy"
-        );
-        let edited = r#"{"version":2,"rules":[{"algorithm":"sql_userinput","action":"block"}]}"#;
-        assert!(
-            ctrl.set_policy(Some(edited.into())).unwrap(),
-            "unrelated edit"
-        );
-        let view = ctrl.snapshot().outside_request_view();
-        assert_eq!(
-            (view.host, view.effective, view.source),
-            (Some("log"), "log", "host")
-        );
-
-        ctrl.update_with(None, Some(Some(OutsideRequest::Block)), None, None)
-            .unwrap();
-        assert!(ctrl.set_policy(Some(POLICY_LOG.into())).unwrap());
-        let view = ctrl.snapshot().outside_request_view();
-        assert_eq!(
-            (view.host, view.cloud, view.effective, view.source),
-            (Some("block"), Some("log"), "log", "cloud"),
-            "both must allow blocking: the cloud's log decides, the host's block is kept"
-        );
-        assert!(ctrl.set_policy(None).unwrap());
-        let view = ctrl.snapshot().outside_request_view();
-        assert_eq!(
-            (view.host, view.effective),
-            (Some("block"), "block"),
-            "the host's again"
-        );
-
-        ctrl.update_with(None, Some(None), None, None).unwrap();
-        assert_eq!(
-            ctrl.snapshot().host_outside_request(),
-            HostOutsideRequest::Unset,
-            "cleared"
-        );
-        let written: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert!(written.get("outside_request").is_none(), "{written}");
-
-        // A restart reads the host's value back unchanged.
-        ctrl.update_with(None, Some(Some(OutsideRequest::Log)), None, None)
-            .unwrap();
-        let reloaded = Controller::load_or_init(&path, Mode::Off).unwrap();
-        assert_eq!(
-            reloaded.snapshot().host_outside_request(),
-            HostOutsideRequest::Set(OutsideRequest::Log)
-        );
-    }
-
-    #[test]
-    fn default_file_mode_uses_0600_in_tmp_and_0640_outside_tmp() {
-        assert_eq!(
-            default_file_mode(Path::new("/tmp/ohmyrasp-control.json")),
-            0o600
-        );
-        assert_eq!(
-            default_file_mode(Path::new("/run/ohmyrasp/control.json")),
-            0o640
-        );
-        assert_eq!(
-            default_file_mode(Path::new("/opt/ohmyrasp/shared/control.json")),
-            0o640
-        );
-    }
-
-    #[test]
-    fn parse_file_mode_accepts_safe_modes_and_rejects_unsafe_ones() {
-        assert_eq!(parse_file_mode("0640").unwrap(), 0o640);
-        assert_eq!(parse_file_mode("640").unwrap(), 0o640);
-        assert_eq!(parse_file_mode("0o600").unwrap(), 0o600);
-        assert_eq!(parse_file_mode("0644").unwrap(), 0o644);
-        for bad in [
-            "", "  ", "0666", "0662", "0750", "0400", "999", "01000", "abc",
-        ] {
-            assert!(parse_file_mode(bad).is_err(), "{bad:?} must be rejected");
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn control_file_supports_0640_cross_uid_mode_on_write_and_backup() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init_with_mode(&path, Mode::Block, 0o640).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o640);
-        let bak_mode = std::fs::metadata(backup_path(&path))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(bak_mode, 0o640);
-
-        ctrl.update(Some(Mode::Monitor), None).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o640);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn control_file_rejects_symlink_via_o_nofollow() {
-        use std::os::unix::fs::symlink;
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("outside.txt");
-        std::fs::write(&target, b"do not touch").unwrap();
-        let link = dir.path().join("control.json");
-        symlink(&target, &link).unwrap();
-
-        let err = Controller::load_or_init(&link, Mode::Monitor)
-            .err()
-            .expect("symlink control file must fail");
-        assert!(!err.to_string().is_empty());
-        assert_eq!(
-            std::fs::read(&target).unwrap(),
-            b"do not touch",
-            "symlink target must remain untouched"
-        );
-    }
-
-    #[test]
-    fn backup_recovers_corrupted_truncated_or_invalid_utf8_control_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let ctrl = Controller::load_or_init(&path, Mode::Monitor).unwrap();
-        ctrl.update(Some(Mode::Block), None).unwrap();
-        ctrl.set_policy(Some("{\"version\":9}".into())).unwrap();
-        let expected_rev = ctrl.snapshot().revision;
-        assert!(backup_path(&path).exists());
-
-        // Case 1: Truncated / corrupt JSON -> recovers from .bak.
-        std::fs::write(&path, b"{\"mode\":\"block\",").unwrap();
-        let recovered = Controller::load_or_init(&path, Mode::Off).unwrap();
-        assert_eq!(recovered.snapshot().mode, Mode::Block);
-        assert_eq!(recovered.snapshot().revision, expected_rev);
-        assert_eq!(
-            recovered.snapshot().policy.as_deref(),
-            Some("{\"version\":9}")
-        );
-
-        // Case 2: Invalid UTF-8 -> recovers from .bak.
-        std::fs::write(&path, [0xffu8, 0xfe, 0x00]).unwrap();
-        let recovered = Controller::load_or_init(&path, Mode::Off).unwrap();
-        assert_eq!(recovered.snapshot().mode, Mode::Block);
-        assert_eq!(recovered.snapshot().revision, expected_rev);
-
-        // Case 3: Missing primary file while .bak exists -> recovers from .bak.
-        std::fs::remove_file(&path).unwrap();
-        let recovered = Controller::load_or_init(&path, Mode::Off).unwrap();
-        assert_eq!(recovered.snapshot().mode, Mode::Block);
-        assert!(path.exists());
-    }
-
-    #[test]
-    fn corrupted_control_file_without_backup_refuses_to_clobber() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let corrupt = b"{\"mode\":\"block\", broken";
-        seed(&path, corrupt);
-
-        let err = Controller::load_or_init(&path, Mode::Monitor)
-            .err()
-            .expect("corrupted control file with no backup must fail");
-        assert!(
-            err.to_string().contains("refusing to clobber"),
-            "unexpected error: {err:#}"
-        );
-        assert_eq!(
-            std::fs::read(&path).unwrap(),
-            corrupt,
-            "corrupted file must not be overwritten"
-        );
-
-        // Invalid UTF-8 without backup also refuses to clobber.
-        let bad_utf8 = [0xffu8, 0xfe, 0x7b];
-        seed(&path, bad_utf8);
-        assert!(Controller::load_or_init(&path, Mode::Monitor).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bad_utf8);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn backup_rejects_foreign_uid_and_group_or_world_writable_files() {
-        use std::os::unix::fs::PermissionsExt;
-
-        // Pure metadata policy checks.
-        assert!(is_trusted_backup_metadata(1000, 0o600, 1000));
-        assert!(is_trusted_backup_metadata(1000, 0o640, 1000));
-        assert!(!is_trusted_backup_metadata(1001, 0o600, 1000));
-        assert!(!is_trusted_backup_metadata(1000, 0o660, 1000));
-        assert!(!is_trusted_backup_metadata(1000, 0o642, 1000));
-        assert!(!is_trusted_backup_metadata(1000, 0o666, 1000));
-
-        // Real filesystem test: corrupt primary + group-writable .bak -> refused!
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.json");
-        let bak = backup_path(&path);
-        std::fs::write(&path, b"{corrupt").unwrap();
-        std::fs::write(&bak, r#"{"mode":"off","revision":99}"#).unwrap();
-        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o660)).unwrap();
-
-        assert!(
-            Controller::load_or_init(&path, Mode::Block).is_err(),
-            "group-writable .bak must be rejected instead of recovering"
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), b"{corrupt");
-
-        // World-writable .bak is also rejected.
-        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o642)).unwrap();
-        assert!(Controller::load_or_init(&path, Mode::Block).is_err());
-    }
-}
+mod tests;

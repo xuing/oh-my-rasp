@@ -133,7 +133,7 @@ ASM hook at sink
 
 **配置方式。** `outside_request` 取值为 `block`（默认）或 `log`（不区分大小写）。云端与宿主机均可配置，请求之外的上下文相关命中仅在双方都允许阻断时才阻断：
 
-- 云端：在控制台防护配置页设置应用或环境的 `protection.hardening.outside_request`，通过策略 `config.hardening.outside_request` 下发并随策略撤回而失效；未配置的环境继承所属应用。
+- 云端：在控制台“防护”页设置应用或环境的 `protection.hardening.outside_request`，通过策略 `config.hardening.outside_request` 下发并随策略撤回而失效；未配置的环境继承所属应用。
 - 宿主机：由守护进程控制台或运维人员写入控制文件顶层 `outside_request`；缺省或 `null` 时回退到启动值（系统属性、环境变量、烘焙属性，Java 21/25 还支持 agent 参数，详见[配置项](agent.zh-CN.md#配置项)）。
 
 任一方设为 `log` 即只记录不阻断，但不会关停固有利用阻断，也不会覆盖请求内阻断；设为 `log` 后，即便是动作标为 `block` 的策略规则或旧版 `ohmyrasp.block` / `ohmyrasp.force_block` 开关也不会在请求之外阻断上下文相关命中。规则用例覆盖了请求内外与 `log` 设置（[RULE-CASES.md](../java-agent/docs/RULE-CASES.md)）。
@@ -199,7 +199,7 @@ Hook 家族、检测能力、算法签名、验收场景数量与按 JDK 分布�
 
 **决策时机。** Sink 规则对体值应用与请求参数相同的谓词；请求规则在体读取完成以及存在未决策新字节进入下一个 hook 前重新运行（完成前最多决策 16 个中间状态，全请求跨分发评估上限为 `RequestBody.MAX_EVALUATIONS`）。体上触发阻断后，该流的后续读取均会继续抛出同一阻断异常。
 
-**事件携带内容。** 含请求体请求的检测事件按统一白名单构建（[BodyEvidence](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/BodyEvidence.java)），固定消息为 `Rule <id> matched a request that has a body; its operands are withheld`，仅保留规则常量明细、`input_field`（截断至 64 字符）、脱敏后的匹配字段值 `input_value`（先去除 URL 凭据再截断至 256 字符；当字段名包含凭据词如 `password`、`user[token]`、`api-key` 时，其值直接置为 `[redacted]`）以及 `operand` 类型与长度，绝不附带完整请求体原文或参数表。
+**事件携带内容。** 含请求体请求的检测事件按统一白名单构建（[BodyEvidence](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/BodyEvidence.java)），固定消息为 `Rule <id> matched a request that has a body; its operands are withheld`，仅保留规则常量明细、`input_field`（截断至 64 字符；请求规则在 `parameter` 中指明的字段，可以是参数、请求头或请求体成员）、脱敏后的匹配字段值 `input_value`（仅当操作数包含该值时才有，多数请求规则的明细不含该值，因此只给出字段名；先去除 URL 凭据再截断至 256 字符；当字段名包含凭据词如 `password`、`user[token]`、`api-key` 时，其值直接置为 `[redacted]`）以及 `operand` 类型与长度，绝不附带完整请求体原文或参数表。
 
 **阻断对响应的影响。** 阻断以线路阻断异常的形式从决策 hook 抛给应用（主线先尝试设置重定向到阻断页，回溯线直接抛异常），客户端实际收到的状态由容器决定（`request-body.sh` 在单工作线程服务器上实测结果）：
 
@@ -443,7 +443,7 @@ JDK `URLConnection` hook 在响应缓存选择之后、写出请求之前两次�
 
 1. **对抗性正常语料库（[`FpReport.java`](../java-agent/scripts/FpReport.java)）：** 用真实易误碰的正常样本（SQL/ORM CTE 与窗口函数、CMS 富文本与安全文档、OS/DevOps 命令、出站 URL、文件读写删归档、框架启动与类加载、反序列化类、SpEL/OGNL/XPath 表达式、JNDI/DNS 查找、上传、JDBC URL、短参数碰撞、请求体与 Base64 解码）直接驱动检测器类；按类别统计见自动生成的 [`FALSE-POSITIVE-REPORT.md`](../java-agent/docs/FALSE-POSITIVE-REPORT.md)，强制不变量为零误报。
 2. **真机 JVM 打包 Agent 回放（[`benign-app-replay`](../java-agent/probes/benign-app-replay/check.py)）：** 将每份打包后的 Agent JAR（按线路与通用）以严格 `block` 模式挂载到真实的 `javax.servlet` + `jakarta.servlet` 回放应用中，执行 HTTP 请求、文件 I/O、Zip 解压、XML/XPath、出站 HTTP、`ObjectInputStream`、Base64 与正常子进程，在每条 JDK 线路上断言零误报、零应用错误且延迟开销有界。
-3. **线上到离线反馈闭环：** 运维人员可从控制平面（`POST /api/v1/events/{event_id}/export-case`）或宿主机守护进程（`GET /api/events/export-cases`）导出严格脱敏的回归用例，通过 [`scripts/import_feedback.py`](../scripts/import_feedback.py) fail-closed 导入，再通过 [`scripts/cve_loop.py`](../scripts/cve_loop.py) 执行四阶段红/蓝/验证工作流。
+3. **线上到离线反馈闭环：** 运维人员可从控制平面（`POST /api/v1/events/{event_id}/export-case`）或宿主机守护进程（`GET /api/events/export-cases`）导出回归用例。守护进程会对识别出的凭据脱敏；控制平面只保留检测器的输入，并保持原样以便重现判定，分享前请先检查。随后通过 [`scripts/import_feedback.py`](../scripts/import_feedback.py) fail-closed 导入，再通过 [`scripts/cve_loop.py`](../scripts/cve_loop.py) 执行四阶段红/蓝/验证工作流。
 
 对于 `InitialContext.lookup` 与 `lookupLink`，Agent 检查 JDK 用于选择 URL 协议的命名组件（本地绑定含类 URL 显示名不会误报，已安装的 context factory builder 本地处理时跳过 URL 选择；在 `block` 模式下远程协议策略同样覆盖有意发起的 LDAP 目录查询）。
 

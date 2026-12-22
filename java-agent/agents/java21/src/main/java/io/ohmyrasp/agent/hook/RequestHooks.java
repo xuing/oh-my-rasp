@@ -280,7 +280,7 @@ final class RequestHooks {
   private static void emitSubmitRoleDenial(Object request, String service, String operation, long started) {
     try {
       RequestContext context = new RequestContext("POST", HookSupport.invokeString(request, "getRequestURI").orElse(""),
-          "", Map.of(), Map.of());
+          "", Map.of(), Map.of()).withRemoteAddr(REQUEST.get().remoteAddr());
       HookEmission.emitTimed(Optional.of(Detection.log("request", "request_remote_job_submission", 95,
           service + " job submission lacks the deployment's required role", context,
           Map.of("decision_basis", "required_submit_role_denied", "operation", operation))),
@@ -312,7 +312,8 @@ final class RequestHooks {
     long started = System.nanoTime();
     try {
       RequestContext context = new RequestContext(HookSupport.invokeString(request, "getMethod").orElse(""),
-          HookSupport.invokeString(request, "getRequestURI").orElse(""), "", Map.of(), Map.of());
+          HookSupport.invokeString(request, "getRequestURI").orElse(""), "", Map.of(), Map.of())
+          .withRemoteAddr(REQUEST.get().remoteAddr());
       HookEmission.emitTimed(Optional.of(Detection.log("request", "request_jwt_verification_failure", 95,
           "Authentication filter continued the request after rejecting its credential", context,
           Map.of("exception", rejection, "decision_basis", "rejected_token_dispatch",
@@ -651,9 +652,7 @@ final class RequestHooks {
       if (!seen.admitted.containsKey(context)) {
         // What the servlet entry reported for this dispatch's request without its body: the chain's first finding,
         // when the policy and the runtime switches let it be reported.
-        RequestContext withoutBody = new RequestContext(
-            context.method(), context.uri(), context.query(), context.parameters(), context.headers());
-        Optional<Detection> first = DETECTORS.detectRequest(withoutBody);
+        Optional<Detection> first = DETECTORS.detectRequest(context.withoutBody());
         seen.admitted.put(context,
             first.isPresent() && reportable(first.orElseThrow()) ? key(first.orElseThrow()) : List.of());
       }
@@ -713,7 +712,8 @@ final class RequestHooks {
     String query = HookSupport.invokeString(ServletContracts.of(request), request, "getQueryString").orElse("");
     Map<String, List<String>> parameters = readParameterMap(request, query);
     Map<String, String> headers = readHeaders(request);
-    RequestContext context = new RequestContext(method, uri, query, parameters, headers);
+    RequestContext context = new RequestContext(method, uri, query, parameters, headers).withRemoteAddr(
+        HookSupport.invokeString(ServletContracts.of(request), request, "getRemoteAddr").orElse(""));
     return formContent(method, headers.get("content-type")) && parsedFromBody(parameters, query)
         ? context.withFormBody() : context;
   }

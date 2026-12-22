@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::model::{AgentEvent, EventClass};
+use crate::peer;
 use crate::util::now_rfc3339;
 
 const REDACTED: &str = "<REDACTED>";
@@ -173,10 +174,12 @@ pub fn export_cases(events: &[AgentEvent], query: &ExportCasesQuery) -> Value {
         let msg = redact_string(&ev.message, "message", &mut redacted);
         let mut attrs_map = Map::new();
         if let Some(req) = ev.raw.get("request") {
-            attrs_map.insert(
-                "request".to_string(),
-                redact_value(req, "request", &mut redacted, 0),
-            );
+            let mut req = redact_value(req, "request", &mut redacted, 0);
+            if let Some(members) = req.as_object_mut() {
+                let removed = peer::remove_from(members).into_iter();
+                redacted.extend(removed.map(|path| format!("request.{path}")));
+            }
+            attrs_map.insert("request".to_string(), req);
         }
         if let Some(details) = ev.raw.get("details") {
             attrs_map.insert(
@@ -226,10 +229,11 @@ mod tests {
 
     #[test]
     fn export_redaction_corpus() {
-        let samples: Vec<[String; 2]> = serde_json::from_str(include_str!(
-            "../../api/internal/httpapi/testdata/case_export_redaction.json"
-        ))
-        .unwrap();
+        // The API exports detector inputs as observed since events r3 and no
+        // longer shares this corpus; the daemon's scrubbing export keeps it
+        // until its export follows the API's (plan D6).
+        let samples: Vec<[String; 2]> =
+            serde_json::from_str(include_str!("../testdata/case_export_redaction.json")).unwrap();
         for [input, expected] in samples {
             let line = json!({"kind":"detection","hook":"request","algorithm":"request_scanner",
                 "message":input,"details":{"query":input}})
@@ -253,6 +257,42 @@ mod tests {
             );
             println!("EXPORT_SAMPLE {export}");
         }
+    }
+
+    /// Who sent the request is left out wherever the request says it, and the case names what it left out.
+    #[test]
+    fn an_exported_case_does_not_say_who_sent_the_request() {
+        let line = json!({"kind":"detection","hook":"sql","algorithm":"sql_userinput","action":"log",
+            "request":{"method":"GET","uri":"/api/orders","remote_addr":"203.0.113.7","headers":{
+                "X-Forwarded-For":"203.0.113.7, 10.0.0.1","forwarded":"for=203.0.113.7","X-REAL-IP":"203.0.113.7",
+                "user-agent":"curl/8.0"}},
+            "details":{"query":"SELECT 1"}})
+        .to_string();
+        let event = AgentEvent::parse_line(1, "2026-12-02T00:00:00Z".into(), &line).unwrap();
+        let export = export_cases(
+            &[event],
+            &ExportCasesQuery {
+                kind: None,
+                limit: None,
+                source: None,
+                hook: None,
+            },
+        );
+        assert!(!export.to_string().contains("203.0.113.7"), "{export}");
+        let case = &export["cases"][0];
+        assert_eq!(
+            case["attributes"]["request"],
+            json!({"method":"GET","uri":"/api/orders","headers":{"user-agent":"curl/8.0"}})
+        );
+        assert_eq!(
+            case["redacted_fields"],
+            json!([
+                "request.headers.X-Forwarded-For",
+                "request.headers.X-REAL-IP",
+                "request.headers.forwarded",
+                "request.remote_addr"
+            ])
+        );
     }
 
     #[test]

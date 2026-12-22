@@ -1,0 +1,67 @@
+import { useNavigate } from "@tanstack/react-router";
+import { Trash2 } from "lucide-react";
+import { useState } from "react";
+import { deleteApplicationMutation } from "@/api/gen/@tanstack/react-query.gen";
+import { useMe } from "@/api/me";
+import { useI18n } from "@/i18n";
+import { useAppScope } from "@/shell/app-scope";
+import { Button } from "@/ui/button";
+import { ConfirmDialog } from "@/ui/dialog";
+import { Page, PageHeader, Panel } from "@/ui/page";
+import { toast } from "@/ui/toaster";
+import { useAction } from "@/api/use-action";
+import { EnvironmentsPanel } from "./environments-panel";
+import { GeneralPanel } from "./general-panel";
+import { SecretPanel } from "./secret-panel";
+
+export function AppSettingsPage() {
+  const { t } = useI18n();
+  const { app } = useAppScope();
+  const { may } = useMe();
+  return (
+    <Page>
+      <PageHeader title={t.nav.appSettings} description={t.appSettings.description} />
+      <div className="grid max-w-4xl gap-6">
+        <GeneralPanel app={app} />
+        <EnvironmentsPanel app={app} />
+        <SecretPanel app={app} />
+        {may("deleteApplication") ? <DangerPanel /> : null}
+      </div>
+    </Page>
+  );
+}
+
+function DangerPanel() {
+  const { t } = useI18n();
+  const { app } = useAppScope();
+  const navigate = useNavigate();
+  const [confirming, setConfirming] = useState(false);
+  const remove = useAction(
+    {
+      ...deleteApplicationMutation(),
+      onSuccess: async () => {
+        toast.success(t.appSettings.deleted(app.name));
+        // Every draft on this page was about the application just deleted: none of them is worth staying for.
+        await navigate({ to: "/applications", ignoreBlocker: true });
+      },
+    },
+    "inline",
+  );
+  return (
+    <Panel title={t.appSettings.danger} description={t.appSettings.dangerBody} className="border-danger/40">
+      <Button variant="danger" onClick={() => setConfirming(true)}>
+        <Trash2 />
+        {t.appSettings.danger}
+      </Button>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={t.appSettings.deleteTitle(app.name)}
+        description={t.appSettings.dangerBody}
+        confirmLabel={t.appSettings.danger}
+        confirmPhrase={app.name}
+        onConfirm={() => remove.runAsync({ path: { appID: app.id } })}
+      />
+    </Panel>
+  );
+}

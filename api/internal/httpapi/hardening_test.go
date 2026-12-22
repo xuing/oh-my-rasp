@@ -14,16 +14,21 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 type erroringLimiter struct{}
+
+func (erroringLimiter) Room(context.Context, string, int64, time.Duration) (control.RateLimitDecision, error) {
+	return control.RateLimitDecision{}, errors.New("valkey unavailable")
+}
 
 func (erroringLimiter) Allow(context.Context, string, int64, time.Duration) (control.RateLimitDecision, error) {
 	return control.RateLimitDecision{}, errors.New("valkey unavailable")
 }
 
 type readinessStore struct {
-	*control.MemoryStore
+	control.Store
 	readyErr error
 }
 
@@ -32,7 +37,7 @@ func (r readinessStore) CheckReadiness(context.Context) error { return r.readyEr
 // Finding 1: internal errors must not leak their text to clients.
 func TestWriteErrorDoesNotLeakInternalErrors(t *testing.T) {
 	var logBuf bytes.Buffer
-	server := NewServer(testMemoryStore(time.Now), slog.New(slog.NewTextHandler(&logBuf, nil)))
+	server := NewServer(testStore(t, time.Now), slog.New(slog.NewTextHandler(&logBuf, nil)))
 
 	rec := httptest.NewRecorder()
 	server.writeError(rec, errors.New("pq: password authentication failed for secret_table"))
@@ -47,7 +52,7 @@ func TestWriteErrorDoesNotLeakInternalErrors(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode error body: %v", err)
 	}
-	if payload["error"] != "internal_error" || payload["message"] != "internal server error" {
+	if payload["error"] != "internal_error" || payload["message"] != "The server could not complete the request." {
 		t.Fatalf("unexpected generic error body: %#v", payload)
 	}
 	if !strings.Contains(logBuf.String(), "secret_table") {
@@ -60,7 +65,7 @@ func TestWriteErrorDoesNotLeakInternalErrors(t *testing.T) {
 	if typed.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid error, got %d", typed.Code)
 	}
-	if !strings.Contains(typed.Body.String(), "limit must be between 1 and 1000") {
+	if !strings.Contains(typed.Body.String(), "Limit must be between 1 and 1000.") {
 		t.Fatalf("expected typed error message to be preserved, got %s", typed.Body.String())
 	}
 }
@@ -68,7 +73,7 @@ func TestWriteErrorDoesNotLeakInternalErrors(t *testing.T) {
 // Finding 2: rate limiting must cover /metrics and non-health routes while
 // leaving liveness/readiness probes untouched.
 func TestRateLimiterGuardsMetricsAndVersionRoutes(t *testing.T) {
-	handler := NewServer(testMemoryStore(time.Now), discardLogger()).
+	handler := NewServer(testStore(t, time.Now), discardLogger()).
 		WithRateLimiter(staticLimiter{allowed: false}, 1, time.Minute).
 		Routes()
 
@@ -91,7 +96,7 @@ func TestRateLimiterGuardsMetricsAndVersionRoutes(t *testing.T) {
 // Finding 3: the login endpoint fails closed when the limiter backend errors,
 // while ordinary traffic fails open.
 func TestLoginFailsClosedWhenLimiterErrors(t *testing.T) {
-	handler := NewServer(testMemoryStore(time.Now), discardLogger()).
+	handler := NewServer(testStore(t, time.Now), discardLogger()).
 		WithRateLimiter(erroringLimiter{}, 1, time.Minute).
 		Routes()
 
@@ -114,7 +119,7 @@ func TestLoginFailsClosedWhenLimiterErrors(t *testing.T) {
 // Finding 3: repeated failed logins lock the account out.
 func TestLoginLocksOutAfterRepeatedFailures(t *testing.T) {
 	now := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	server := NewServer(testMemoryStore(func() time.Time { return now }), discardLogger())
+	server := NewServer(testStore(t, func() time.Time { return now }), discardLogger())
 	server.now = func() time.Time { return now }
 	server.loginThrottle = newLoginThrottle(3, 15*time.Minute)
 	handler := server.Routes()
@@ -143,7 +148,11 @@ func TestLoginLocksOutAfterRepeatedFailures(t *testing.T) {
 
 // Finding 4: /metrics is gated behind a bearer token when configured.
 func TestMetricsRequiresTokenWhenConfigured(t *testing.T) {
-	handler := NewServer(testMemoryStore(time.Now), discardLogger()).
+	store := testStore(t, time.Now)
+	if _, err := storetest.RegisterAgent(seededAdmin(t, store).In(t.Context()), store, "app_default", "dev-app-secret", control.Agent{EnvironmentID: "env_default", Hostname: "scraped", Runtime: "java"}); err != nil {
+		t.Fatalf("register an agent: %v", err)
+	}
+	handler := NewServer(store, discardLogger()).
 		WithMetricsToken("scrape-secret").
 		Routes()
 
@@ -166,8 +175,8 @@ func TestMetricsRequiresTokenWhenConfigured(t *testing.T) {
 		if rec.Code != tc.want {
 			t.Fatalf("%s: expected %d, got %d", tc.name, tc.want, rec.Code)
 		}
-		if tc.want == http.StatusOK && !strings.Contains(rec.Body.String(), "ohmyrasp_api_up 1") {
-			t.Fatalf("%s: expected metrics body, got %s", tc.name, rec.Body.String())
+		if tc.want == http.StatusOK && !strings.Contains(rec.Body.String(), "\nohmyrasp_agents_total 1\n") {
+			t.Fatalf("%s: expected the metrics of every application, got %s", tc.name, rec.Body.String())
 		}
 	}
 }
@@ -176,12 +185,12 @@ func TestMetricsRequiresTokenWhenConfigured(t *testing.T) {
 func TestMetricsRenderCachedServesWithinTTL(t *testing.T) {
 	current := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return current }
-	store := testMemoryStore(clock)
+	store := testStore(t, clock)
 	recorder := newMetricsRecorder()
-	ctx := context.Background()
+	ctx := scraperContext()
 
 	first := recorder.renderCached(ctx, store, clock, 10*time.Second)
-	if _, err := store.CreateApplication(ctx, "usr_admin", control.Application{Name: "Cache Mutator"}); err != nil {
+	if _, err := store.CreateApplication(seededAdmin(t, store).In(ctx), control.Application{Name: "Cache Mutator"}); err != nil {
 		t.Fatalf("mutate store: %v", err)
 	}
 	if second := recorder.renderCached(ctx, store, clock, 10*time.Second); second != first {
@@ -193,19 +202,27 @@ func TestMetricsRenderCachedServesWithinTTL(t *testing.T) {
 	}
 }
 
+// unreachableLimiter is a rate limiter whose server does not answer.
+type unreachableLimiter struct{ erroringLimiter }
+
+func (unreachableLimiter) CheckReadiness(context.Context) error { return errors.New("valkey down") }
+
 // Finding 5: /readyz reflects real dependency health.
 func TestReadyzReflectsDependencyHealth(t *testing.T) {
-	healthy := NewServer(readinessStore{MemoryStore: testMemoryStore(time.Now)}, discardLogger()).Routes()
+	healthy := NewServer(readinessStore{Store: testStore(t, time.Now)}, discardLogger()).Routes()
 	rec := httptest.NewRecorder()
 	healthy.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ready") {
 		t.Fatalf("expected healthy readiness, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	down := NewServer(readinessStore{MemoryStore: testMemoryStore(time.Now), readyErr: errors.New("postgres down")}, discardLogger()).Routes()
-	rec = httptest.NewRecorder()
-	down.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected 503 when a dependency is down, got %d: %s", rec.Code, rec.Body.String())
+	for _, down := range []*Server{
+		NewServer(readinessStore{Store: testStore(t, time.Now), readyErr: errors.New("postgres down")}, discardLogger()),
+		NewServer(readinessStore{Store: testStore(t, time.Now)}, discardLogger()).WithRateLimiter(unreachableLimiter{}, 1, time.Minute),
+	} {
+		rec = httptest.NewRecorder()
+		down.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		// The shared envelope, without the dependency's own error text.
+		assertErrorBody(t, rec, http.StatusServiceUnavailable, map[string]any{"error": "unavailable", "message": "A required dependency is unreachable."})
 	}
 }

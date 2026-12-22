@@ -1,6 +1,6 @@
 # Helm Production Install Runbook
 
-This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api` (with an optional `migrate` initContainer), `ohmyrasp-web`, the `ohmyrasp-web-nginx` ConfigMap, Services, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
+This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api` (with an optional `migrate` initContainer), `ohmyrasp-web`, Services, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
 
 ## Backing Service Secret
 
@@ -27,7 +27,7 @@ secrets:
   existingSecret: ohmyrasp-control-env
 ```
 
-An existing Secret must provide these keys (`OHMYRASP_METRICS_TOKEN` is optional):
+An existing Secret must provide these keys. `OHMYRASP_METRICS_TOKEN` is optional, and so is `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` once the database is initialized: only the first start needs it, so a running installation can remove the key from the Secret.
 
 ```text
 OHMYRASP_POSTGRES_DSN
@@ -39,9 +39,9 @@ OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
 OHMYRASP_METRICS_TOKEN
 ```
 
-When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only); `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` still references `ohmyrasp-control-env` unless `api.env.bootstrapAdminPassword` is explicitly set.
+When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only); `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` still references `ohmyrasp-control-env` (optionally, as above) unless `api.env.bootstrapAdminPassword` is explicitly set.
 
-Background worker tuning (`api.env.alertDelivery*`, `api.env.eventOutboxDrain*`), `api.env.metricsCacheTtl`, and `api.env.trustedProxies` (`OHMYRASP_TRUSTED_PROXIES`, comma-separated proxy/ingress IPs or CIDRs; empty by default so forwarded headers are ignored unless explicitly trusted) are exposed in `values.yaml`. `api.replicas` supports multi-replica HA (default pinned in `deploy/helm/ohmyrasp-control/values.yaml`) because alert delivery and outbox drain workers coordinate via Postgres `FOR UPDATE SKIP LOCKED` leases.
+Background worker tuning (`api.env.alertDelivery*`, `api.env.eventProjection*`), `api.env.metricsCacheTtl`, and `api.env.trustedProxies` (`OHMYRASP_TRUSTED_PROXIES`, comma-separated proxy/ingress IPs or CIDRs; empty by default so forwarded headers are ignored unless explicitly trusted) are exposed in `values.yaml`. `api.replicas` supports multi-replica HA (default pinned in `deploy/helm/ohmyrasp-control/values.yaml`) because alert delivery workers coordinate via Postgres `FOR UPDATE SKIP LOCKED` leases and one replica at a time rebuilds the analytics event projection under a Postgres advisory lock.
 
 ## Ingress and TLS
 
@@ -232,7 +232,9 @@ helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   --wait
 ```
 
-Verify rollout (when `migrations.enabled=true`, the `migrate` initContainer in `ohmyrasp-api` runs `/ohmyrasp-migrate` after the release ServiceAccount and Secret exist, before the API container starts):
+Before upgrading an existing release, run the [preflight](./upgrade-downgrade.md#preflight).
+
+Verify rollout (when `migrations.enabled=true`, the old API replicas stop first, and the `migrate` initContainer in `ohmyrasp-api` runs `/ohmyrasp-migrate` after the release ServiceAccount and Secret exist, before the API container starts):
 
 ```bash
 kubectl -n ohmyrasp rollout status deploy/ohmyrasp-api

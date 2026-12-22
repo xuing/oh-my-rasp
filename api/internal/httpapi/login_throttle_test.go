@@ -201,20 +201,19 @@ func TestLoginThrottleUsesDistributedStoreAndFallsBackOnError(t *testing.T) {
 	}
 }
 
-func TestLoginThrottleNormalizesRFC5322EmailAddresses(t *testing.T) {
-	if got := normalizeLoginEmail(`"Admin User" <ADMIN@ohmyrasp.local>`); got != "admin@ohmyrasp.local" {
-		t.Fatalf("unexpected normalized email: %q", got)
-	}
-
+// The throttle counts a failed sign-in against the account the store looked
+// up, and only that one: emails with the same account key (case, surrounding
+// white space) share one bucket, and an email that names another account,
+// such as a display-name address around the administrator's, is not counted
+// against the administrator.
+func TestLoginThrottleCountsTheAccountKeyTheStoreLooksUp(t *testing.T) {
 	now := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	server := NewServer(testMemoryStore(func() time.Time { return now }), discardLogger())
+	server := NewServer(testStore(t, func() time.Time { return now }), discardLogger())
 	server.now = func() time.Time { return now }
 	server.loginThrottle = newLoginThrottle(2, 15*time.Minute)
 	handler := server.Routes()
-
-	attempt := func(email string) int {
-		body := fmt.Sprintf(`{"email":%q,"password":"wrong"}`, email)
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
+	attempt := func(email string, password string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(string(mustJSON(t, map[string]string{"email": email, "password": password}))))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = "198.51.100.77:51234"
 		rec := httptest.NewRecorder()
@@ -222,22 +221,29 @@ func TestLoginThrottleNormalizesRFC5322EmailAddresses(t *testing.T) {
 		return rec.Code
 	}
 
-	// Varying RFC 5322 display names resolve to the same mailbox in OpenAPI email
-	// decoding and must hit the same throttle bucket.
-	if code := attempt("One <admin@ohmyrasp.local>"); code != http.StatusUnauthorized {
-		t.Fatalf("attempt 1: expected 401, got %d", code)
+	for i, email := range []string{"One <admin@ohmyrasp.local>", "Two <ADMIN@ohmyrasp.local>", "Three <admin@ohmyrasp.local>"} {
+		if code := attempt(email, "wrong"); code != http.StatusUnauthorized {
+			t.Fatalf("display-name attempt %d: expected 401, got %d", i+1, code)
+		}
 	}
-	if code := attempt("Two <ADMIN@ohmyrasp.local>"); code != http.StatusUnauthorized {
-		t.Fatalf("attempt 2: expected 401, got %d", code)
+	if code := attempt("admin@ohmyrasp.local", "change-me"); code != http.StatusOK {
+		t.Fatalf("failures against other account keys must not lock the administrator, got %d", code)
 	}
-	if code := attempt("Three <admin@ohmyrasp.local>"); code != http.StatusTooManyRequests {
-		t.Fatalf("attempt 3 with new RFC 5322 display name: expected 429 lockout, got %d", code)
+
+	if code := attempt("ADMIN@ohmyrasp.local", "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("case variant: expected 401, got %d", code)
+	}
+	if code := attempt(" admin@OHMYRASP.local\n", "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("padded variant: expected 401, got %d", code)
+	}
+	if code := attempt("admin@ohmyrasp.local", "change-me"); code != http.StatusTooManyRequests {
+		t.Fatalf("failures with the administrator's account key must lock it, got %d", code)
 	}
 }
 
 func TestLoginThrottleIgnoresUntrustedXFFSpoofing(t *testing.T) {
 	now := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
-	server := NewServer(testMemoryStore(func() time.Time { return now }), discardLogger())
+	server := NewServer(testStore(t, func() time.Time { return now }), discardLogger())
 	server.now = func() time.Time { return now }
 	server.loginThrottle = newLoginThrottle(2, 15*time.Minute)
 	handler := server.Routes()

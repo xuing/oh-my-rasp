@@ -12,6 +12,8 @@ type sessionTokenContextKey struct{}
 
 type authenticatedAgentKey struct{}
 
+type agentClientKey struct{}
+
 type authenticatedAgent struct {
 	appID   string
 	agentID string
@@ -42,4 +44,15 @@ func withAuthenticatedAgent(ctx context.Context, appID string, agentID string) c
 func isAuthenticatedAgent(ctx context.Context, appID string, agentID string) bool {
 	auth, ok := ctx.Value(authenticatedAgentKey{}).(authenticatedAgent)
 	return ok && auth.appID == appID && auth.agentID == agentID
+}
+
+// withAgentClient marks a request authenticated with an application secret:
+// an agent or daemon, which is served the frozen agent error contract.
+func withAgentClient(ctx context.Context) context.Context {
+	return context.WithValue(ctx, agentClientKey{}, true)
+}
+
+func isAgentClient(ctx context.Context) bool {
+	agent, _ := ctx.Value(agentClientKey{}).(bool)
+	return agent
 }

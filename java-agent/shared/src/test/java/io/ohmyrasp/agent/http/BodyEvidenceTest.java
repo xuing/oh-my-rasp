@@ -56,10 +56,11 @@ class BodyEvidenceTest {
     body.put("tpl", Arrays.asList("innocent", "http://evil/x.ftl"));
     assertArrayEquals(new String[] {"tpl", "http://evil/x.ftl"},
         BodyEvidence.matched(body, "tpl", Collections.singletonList("uri=/r parameter=tpl source=http://evil/x.ftl")));
-    assertArrayEquals(new String[] {"tpl", "innocent"},
-        BodyEvidence.matched(body, "tpl", Collections.<String>emptyList()), "else its first value");
-    assertArrayEquals(new String[] {"absent", null},
-        BodyEvidence.matched(body, "absent", Collections.<String>emptyList()), "a name the rule gave, without a value");
+    assertArrayEquals(new String[] {"tpl", null},
+        BodyEvidence.matched(body, "tpl", Collections.singletonList("uri=/r parameter=tpl valueLength=17")),
+        "a value the rule withheld is withheld");
+    assertArrayEquals(new String[] {"x-api-version", null},
+        BodyEvidence.matched(body, "x-api-version", Collections.<String>emptyList()), "a header is no input field");
   }
 
   /**
@@ -74,7 +75,7 @@ class BodyEvidenceTest {
     body.put("repository", Collections.singletonList(repository));
     body.put("password", Collections.singletonList("x' OR '1'='1 SENTINEL3"));
 
-    String[] named = BodyEvidence.matched(body, "repository", Collections.<String>emptyList());
+    String[] named = BodyEvidence.matched(body, "repository", Collections.singletonList("url=" + repository));
     assertEquals("repository", named[0]);
     assertFalse(named[1].contains("SENTINEL"), named[1]);
     assertTrue(named[1].contains("git.example/app.git"), "the rest of the URL is the evidence: " + named[1]);
@@ -87,7 +88,7 @@ class BodyEvidenceTest {
         Collections.singletonList("SELECT 1 FROM users WHERE pw = 'x' OR '1'='1 SENTINEL3'"));
     assertArrayEquals(new String[] {"password", Redaction.MARKER}, credential);
     assertArrayEquals(new String[] {"password", Redaction.MARKER},
-        BodyEvidence.matched(body, "password", Collections.<String>emptyList()));
+        BodyEvidence.matched(body, "password", Collections.singletonList("x' OR '1'='1 SENTINEL3")));
   }
 
   /** A credential's name is read as a token of the field's name, as in a URL's parameters. */
@@ -120,7 +121,7 @@ class BodyEvidenceTest {
     for (int i = 0; i < 2 * BodyEvidence.MAX_VALUE_CHARS; i++) path.append('p');
     String url = "http://" + user + ":SENTINEL-first-half-SENTINEL-second-half@host.example/" + path;
 
-    String[] shown = BodyEvidence.matched(fields("callback", url), "callback", Collections.<String>emptyList());
+    String[] shown = BodyEvidence.matched(fields("callback", url), "callback", Collections.singletonList(url));
 
     String whole = "http://" + Redaction.MARKER + "@host.example/" + path;
     assertEquals(whole.substring(0, BodyEvidence.MAX_VALUE_CHARS), shown[1]);
@@ -136,13 +137,13 @@ class BodyEvidenceTest {
     StringBuilder open = new StringBuilder("https://u:SENTINEL");
     while (open.length() < BodyValues.MAX_VALUE_CHARS) open.append('x');
     String[] cut = BodyEvidence.matched(fields("callback", open.toString()), "callback",
-        Collections.<String>emptyList());
+        Collections.singletonList(open.toString()));
     assertEquals("https://" + Redaction.MARKER, cut[1]);
 
     StringBuilder closed = new StringBuilder("https://host.example/SENTINEL-is-a-path-here/");
     while (closed.length() < BodyValues.MAX_VALUE_CHARS) closed.append('x');
     String[] kept = BodyEvidence.matched(fields("callback", closed.toString()), "callback",
-        Collections.<String>emptyList());
+        Collections.singletonList(closed.toString()));
     assertEquals(closed.substring(0, BodyEvidence.MAX_VALUE_CHARS), kept[1]);
   }
 

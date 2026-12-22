@@ -5,3 +5,6 @@ dist-ssr
 .vite
 .DS_Store
 .playwright-mcp
+test-results
+playwright-report
+e2e/.state

@@ -1,18 +1,15 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
-	"net/mail"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/generated"
 )
 
 const (
@@ -21,8 +18,6 @@ const (
 	defaultLoginMaxFailures = 5
 	defaultLoginLockout     = 15 * time.Minute
 	defaultLoginMaxEntries  = 10000
-
-	maxLoginBodyPeek = 1 << 20 // 1 MiB
 )
 
 // LoginThrottleStore backs failed-login lockout tracking in a shared store
@@ -209,7 +204,7 @@ func (s *Server) throttleLogin(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		key := loginThrottleKey(s.clientIP(r), peekLoginEmail(r))
+		key := loginThrottleKey(s.clientIP(r), loginEmail(r))
 		if retry, ok := s.loginThrottle.check(r.Context(), key, s.clock()); !ok {
 			s.writeLoginLocked(w, retry)
 			return
@@ -231,12 +226,7 @@ func (s *Server) writeLoginLocked(w http.ResponseWriter, retryAfter time.Duratio
 		seconds = 1
 	}
 	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
-	writeJSON(w, http.StatusTooManyRequests, map[string]any{
-		"error":       "login_locked",
-		"message":     "too many failed login attempts, try again later",
-		"retry_after": retryAfter.String(),
-		"status":      strconv.Itoa(http.StatusTooManyRequests),
-	})
+	writeErrorResponse(w, http.StatusTooManyRequests, "login_locked", "Too many failed sign-in attempts. Try again later.", nil)
 }
 
 func loginThrottleKey(ip string, email string) string {
@@ -246,34 +236,16 @@ func loginThrottleKey(ip string, email string) string {
 	return "ip:" + ip + "|acct:" + email
 }
 
-// peekLoginEmail extracts the login account from the request body without
-// consuming it: the body is restored so the downstream handler can decode it.
-func peekLoginEmail(r *http.Request) string {
-	if r.Body == nil {
+// loginEmail is the account key a sign-in names (control.LoginEmail), from
+// the body the edge read, which is the one the handler is handed; "" when
+// it names no account.
+func loginEmail(r *http.Request) string {
+	body := generated.RequestBody[generated.LoginJSONRequestBody](r)
+	if body == nil {
 		return ""
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxLoginBodyPeek))
-	_ = r.Body.Close()
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	if err != nil {
-		return ""
-	}
-	var payload struct {
-		Email string `json:"email"`
-	}
-	_ = json.Unmarshal(body, &payload)
-	return normalizeLoginEmail(payload.Email)
-}
-
-func normalizeLoginEmail(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	if addr, err := mail.ParseAddress(trimmed); err == nil && addr != nil && strings.TrimSpace(addr.Address) != "" {
-		return strings.ToLower(strings.TrimSpace(addr.Address))
-	}
-	return strings.ToLower(trimmed)
+	key, _ := control.LoginEmail(body.Email)
+	return key
 }
 
 func isLoginRequest(r *http.Request) bool {

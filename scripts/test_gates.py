@@ -30,6 +30,14 @@ class GatesTest(unittest.TestCase):
                                     f"{gate.id}: `{command}` is not in .github/workflows/{gate.ci}; "
                                     "update the gate or the workflow so they run the same thing")
 
+    def test_api_gate_points_the_tests_at_the_services_ci_starts(self):
+        # A test whose service variable is unset fails, so the gate must set the ones the backend job sets.
+        backend = re.search(r"^  backend:\n((?:    .*\n|\n)+?)^  \S", (WORKFLOWS / "control.yml").read_text(), re.M).group(1)
+        self.assertIn(f"run: {gates.CI_SERVICES} up -d --wait", backend)
+        ci_env = dict(re.findall(r"^      (OHMYRASP_\w+_TEST_\w+): (\S+)$", backend, re.M))
+        self.assertEqual(ci_env, gates.API_TEST_ENV)
+        self.assertIn(gates.API_TEST_ENV_FLAGS, gates.BY_ID["api"].commands[0])
+
     def test_every_gate_script_exists(self):
         for gate in gates.GATES:
             for command in gate.commands:

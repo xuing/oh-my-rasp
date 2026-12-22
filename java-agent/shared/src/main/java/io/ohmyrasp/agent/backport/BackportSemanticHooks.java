@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.backport;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.appendEvent;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.decide;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.line;
+import static io.ohmyrasp.agent.backport.BackportEventWriter.remoteAddr;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.CURRENT_REQUEST;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.DISPATCH;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.requestHeader;
@@ -233,6 +234,7 @@ final class BackportSemanticHooks {
             operation,
             payload,
             reqInfo,
+            remoteAddr(),
             OWN_IO_GUARD,
             canBlock,
             trace,
@@ -377,9 +379,10 @@ final class BackportSemanticHooks {
       return base;
     }
     // Project body-derived findings cleanly before semantic egress (matching BackportEventWriter
-    // publicFinding, including CARRIED_BODY for async exchanges originating from a bodied request).
+    // publicFinding, including an operation carried from a request with a body).
     boolean hasBody =
-        BackportProcessNetworkHooks.requestHasBody() || BackportEventWriter.CARRIED_BODY.get() != null;
+        BackportProcessNetworkHooks.requestHasBody()
+            || (BackportEventWriter.CARRIED.get() != null && BackportEventWriter.CARRIED.get().bodied);
     String safeMessage = hasBody ? BodyEvidence.fixedMessage(finding.algorithm) : finding.message;
     String redactedDetail =
         hasBody ? "" : EventRedactor.redactDetail(finding.detailKey, finding.detailValue);
@@ -396,6 +399,7 @@ final class BackportSemanticHooks {
             finding.algorithm,
             redactedDetail,
             reqInfo,
+            remoteAddr(),
             info,
             OWN_IO_GUARD,
             canBlock,
@@ -457,6 +461,7 @@ final class BackportSemanticHooks {
             operation,
             sinkPayload,
             reqInfo,
+            remoteAddr(),
             OWN_IO_GUARD,
             canBlock,
             trace,
@@ -523,7 +528,6 @@ final class BackportSemanticHooks {
     String uri = servletRequest == null ? "" : requestUri(servletRequest);
     String query = servletRequest == null ? "" : requestQuery(servletRequest);
     String contentType = servletRequest == null ? "" : requestHeader(servletRequest, "Content-Type");
-    String remoteAddr = servletRequest == null ? "" : stringValue(invokeServlet(servletRequest, "getRemoteAddr"));
     Map<String, String> params = new LinkedHashMap<String, String>();
     // Omit form-body-derived parameters when the request carried a body (matching primary publicEnvelope).
     boolean hasBody = BackportProcessNetworkHooks.requestHasBody();
@@ -545,7 +549,16 @@ final class BackportSemanticHooks {
       }
     }
     return new SemanticContext.RequestInfo(
-        method, uri, query, contentType, remoteAddr, null, params);
+        method, uri, query, contentType, headersOf(servletRequest, snap), params);
+  }
+
+  /** The request's headers, read once: a request can bring many calls the model may be asked about. */
+  private static Map<String, String> headersOf(Object servletRequest, RequestSnapshot snap) {
+    if (servletRequest == null) return null;
+    if (snap != null && snap.headers != null) return snap.headers;
+    Map<String, String> headers = BackportRequestClassifier.readRequestHeaders(servletRequest);
+    if (snap != null) snap.headers = headers;
+    return headers;
   }
 
   private static boolean evaluateDeclarative(

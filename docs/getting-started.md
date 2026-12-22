@@ -112,6 +112,7 @@ Optional fields in `.env.example` include `OHMYRASP_BOOTSTRAP_APP_SECRET` and `O
 
 Existing Compose installations with PostgreSQL 18 data should complete the
 [18 to 19 migration](runbooks/upgrade-downgrade.md#postgresql-18-to-19) before starting this version.
+Any other existing installation is upgraded by the [upgrade runbook](runbooks/upgrade-downgrade.md#docker-compose-upgrade), which stops the old API first.
 
 ```bash
 docker compose --env-file .env -f docker-compose.yml up -d --build
@@ -346,32 +347,17 @@ If your host Go is older than the version in `api/go.mod`, add `GOTOOLCHAIN=auto
 
 ### Run tests
 
-Backend (`api/`):
-
-```bash
-cd api
-go generate ./...
-go test ./...
-```
+Backend (`api/`): the tests run against PostgreSQL, ClickHouse and Valkey and fail without them. [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api) in `CONTRIBUTING.md` shows how to start the services and run `go generate ./...` and `go test ./...`.
 
 Console (`console/`):
 
 ```bash
 cd console
-npm run build   # runs i18n:check, tsc -b, and vite build
-npm test        # runs i18n:check, lint, typecheck, and test:e2e
+npm test        # generated code, formatting, lint, typecheck, unit tests
+npm run build   # production build into dist/
 ```
 
-Playwright end-to-end tests require Chromium (`npx playwright install chromium` on first run):
-
-```bash
-cd console
-npx playwright install chromium
-npm run test:e2e       # mocked API tests on http://127.0.0.1:5273
-npm run test:e2e:live  # live Compose tests against http://127.0.0.1:18091
-```
-
-`test:e2e:live` reads admin credentials from `OHMYRASP_E2E_ADMIN_PASSWORD` / `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` (or the root `.env` file).
+The live browser suite runs against the Compose stack; [the console guide](console.md#verification) says how.
 
 Java agent (`java-agent/`, requires `JAVA_HOME` pointing to JDK 25 and the Gradle version from Prerequisites):
 
@@ -393,6 +379,7 @@ cargo clippy --all-targets
 ### Troubleshooting
 
 - **PostgreSQL or ClickHouse migration fails at startup**: check that none of the `.env` passwords contain `/`. Regenerate with `openssl rand -hex 18`.
+- **`migrate` exits with `the upgrade wrote nothing: refused`**: the databases are unchanged. The message names what the upgrade cannot carry over and what to do about it; see [what an upgrade refuses](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses).
 - **`gradle test` fails with `[JAVA_COMPILER]`**: the host has a JRE instead of a JDK. Set `JAVA_HOME` to a JDK 25 installation as shown in Prerequisites.
 - **`gradle` not found or wrong version**: Ubuntu's packaged `gradle` is too old to build this project. Install the Gradle version from Prerequisites under `$HOME/.local` or use the Gradle image pinned in `java-agent/Dockerfile` via Docker.
 - **`npm ci` fails after pulling changes**: ensure the active Node.js satisfies `engines.node` in `console/package.json` and re-run `npm ci` inside `console/`.

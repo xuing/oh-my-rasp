@@ -3,11 +3,7 @@ package migrations
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
-	"errors"
-	"io"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -16,8 +12,8 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 	if err != nil {
 		t.Fatalf("list postgres migrations: %v", err)
 	}
-	if len(got) != 37 {
-		t.Fatalf("expected 37 postgres migrations, got %d", len(got))
+	if len(got) != 53 {
+		t.Fatalf("expected 53 postgres migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -37,6 +33,7 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"CREATE TABLE IF NOT EXISTS alert_rules",
 		"CREATE TABLE IF NOT EXISTS alert_deliveries",
 		"CREATE TABLE IF NOT EXISTS event_ingest_outbox",
+		"CREATE TABLE event_months",
 		"CREATE TABLE IF NOT EXISTS daemon_settings",
 		"CREATE TABLE IF NOT EXISTS daemon_workloads",
 		"agent_secret_value",
@@ -51,6 +48,7 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"ALTER TABLE organizations",
 		"idx_users_organization_disabled",
 		"idx_users_roles",
+		"idx_users_account_key",
 		"CHECK (canary_percent BETWEEN 0 AND 100)",
 		"roles TEXT[] NOT NULL",
 		"rules JSONB NOT NULL",
@@ -69,6 +67,9 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"CREATE TABLE IF NOT EXISTS application_settings",
 		"idx_application_settings_app_key",
 		"idx_application_settings_environment_key",
+		"CREATE TABLE protection_settings",
+		"idx_protection_settings_application",
+		"idx_protection_settings_environment",
 		"DELETE FROM system_settings",
 		"ADD COLUMN IF NOT EXISTS application_id TEXT REFERENCES applications(id) ON DELETE CASCADE",
 		"idx_alert_rules_application_enabled",
@@ -83,6 +84,14 @@ func TestPostgresMigrationsAreSequentialAndCoverControlPlaneTables(t *testing.T)
 		"idx_alert_deliveries_claimable",
 		"idx_alert_deliveries_lease_retry",
 		"idx_event_ingest_outbox_claimable",
+		"idx_applications_name_active",
+		"WHERE deleted_at IS NULL",
+		"CREATE TABLE IF NOT EXISTS installation_state",
+		"idx_event_ingest_outbox_browse",
+		"idx_event_ingest_outbox_remote_addr",
+		"CREATE TABLE IF NOT EXISTS policy_assignments",
+		"idx_policy_assignments_current",
+		"assignment_revision BIGINT NOT NULL DEFAULT 0",
 	}
 	for _, fragment := range required {
 		if !strings.Contains(combined, fragment) {
@@ -96,8 +105,8 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list clickhouse migrations: %v", err)
 	}
-	if len(got) != 8 {
-		t.Fatalf("expected 8 clickhouse migrations, got %d", len(got))
+	if len(got) != 11 {
+		t.Fatalf("expected 11 clickhouse migrations, got %d", len(got))
 	}
 	combined := combineSQL(got)
 	required := []string{
@@ -119,6 +128,9 @@ func TestClickHouseMigrationsCoverEventAndOverheadPipelines(t *testing.T) {
 		"max_ns",
 		"p95_latency_us",
 		"policy_version UInt32",
+		"DROP TABLE IF EXISTS hook_events, crash_events",
+		"PARTITION BY month",
+		"latency_us Nullable(UInt64)",
 	}
 	for _, fragment := range required {
 		if !strings.Contains(combined, fragment) {
@@ -165,15 +177,6 @@ func TestUnsupportedDialectIsRejected(t *testing.T) {
 	}
 }
 
-func TestRecordMigrationStatementUsesDriverPlaceholders(t *testing.T) {
-	if got := recordMigrationStatement(Postgres); !strings.Contains(got, "$1") {
-		t.Fatalf("expected postgres placeholders, got %q", got)
-	}
-	if got := recordMigrationStatement(ClickHouse); !strings.Contains(got, "?") {
-		t.Fatalf("expected clickhouse placeholders, got %q", got)
-	}
-}
-
 func combineSQL(migrations []Migration) string {
 	var builder strings.Builder
 	for i, migration := range migrations {
@@ -186,116 +189,30 @@ func combineSQL(migrations []Migration) string {
 	return builder.String()
 }
 
-type migEvent struct {
-	target string
-	query  string
-}
-
-type migCaptureDriver struct {
-	mu     sync.Mutex
-	events []migEvent
-}
-
-func (d *migCaptureDriver) reset() {
-	d.mu.Lock()
-	d.events = nil
-	d.mu.Unlock()
-}
-
-func (d *migCaptureDriver) record(target string, query string) {
-	d.mu.Lock()
-	d.events = append(d.events, migEvent{target: target, query: strings.Join(strings.Fields(strings.ToLower(query)), " ")})
-	d.mu.Unlock()
-}
-
-func (d *migCaptureDriver) Open(dsn string) (driver.Conn, error) {
-	return &migCaptureConn{drv: d, target: dsn}, nil
-}
-
-type migCaptureConn struct {
-	drv    *migCaptureDriver
-	target string
-}
-
-func (c *migCaptureConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
-func (c *migCaptureConn) Close() error                        { return nil }
-func (c *migCaptureConn) Begin() (driver.Tx, error)           { return nil, errors.New("unused") }
-func (c *migCaptureConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
-	c.drv.record(c.target, query)
-	return driver.RowsAffected(1), nil
-}
-func (c *migCaptureConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
-	c.drv.record(c.target, query)
-	// Report all existing versions already applied so ApplyAll exercises the full
-	// lock -> inspect -> unlock lifecycle cleanly without running 44 DDL statements.
-	var rows [][]driver.Value
-	for v := 1; v <= 36; v++ {
-		rows = append(rows, []driver.Value{int64(v)})
-	}
-	return &migSliceRows{rows: rows}, nil
-}
-
-type migSliceRows struct {
-	rows [][]driver.Value
-	idx  int
-}
-
-func (r *migSliceRows) Columns() []string { return []string{"version"} }
-func (r *migSliceRows) Close() error      { return nil }
-func (r *migSliceRows) Next(dest []driver.Value) error {
-	if r.idx >= len(r.rows) {
-		return io.EOF
-	}
-	copy(dest, r.rows[r.idx])
-	r.idx++
-	return nil
-}
-
-var (
-	registerMigDriver sync.Once
-	migDriver         = &migCaptureDriver{}
-)
-
-func TestMigrationsAdvisoryLockSerializesPostgresAndClickHouse(t *testing.T) {
-	registerMigDriver.Do(func() {
-		sql.Register("migrations-lock-capture-test", migDriver)
-	})
-	migDriver.reset()
-
-	pgDB, err := sql.Open("migrations-lock-capture-test", "pg")
-	if err != nil {
-		t.Fatalf("open fake pg: %v", err)
-	}
-	defer pgDB.Close()
-	chDB, err := sql.Open("migrations-lock-capture-test", "ch")
-	if err != nil {
-		t.Fatalf("open fake ch: %v", err)
-	}
-	defer chDB.Close()
-
-	if err := ApplyAll(context.Background(), pgDB, true, chDB, true); err != nil {
-		t.Fatalf("ApplyAll: %v", err)
-	}
-
-	lockIdx, pgDDLIdx, chDDLIdx, unlockIdx := -1, -1, -1, -1
-	for i, ev := range migDriver.events {
-		switch {
-		case ev.target == "pg" && strings.Contains(ev.query, "pg_advisory_lock"):
-			lockIdx = i
-		case ev.target == "pg" && strings.Contains(ev.query, "create table if not exists schema_migrations"):
-			pgDDLIdx = i
-		case ev.target == "ch" && strings.Contains(ev.query, "create table if not exists schema_migrations"):
-			chDDLIdx = i
-		case ev.target == "pg" && strings.Contains(ev.query, "pg_advisory_unlock"):
-			unlockIdx = i
+// The dependency move is found by its descriptive name whatever number it has
+// when slices merge.
+func TestDependencyInventoryMigrationIsFoundByNameNotNumber(t *testing.T) {
+	const name = "_move_dependencies_to_environment_inventory.sql"
+	for _, tc := range []struct {
+		prefix string
+		all    []Migration
+		want   int
+	}{
+		{"007", []Migration{{Name: "001_create.sql"}, {Name: "007" + name}, {Name: "008_after.sql"}}, 1},
+		{"041", []Migration{{Name: "040_unrelated.sql"}, {Name: "041" + name}, {Name: "042_after.sql"}}, 1},
+		{"123", []Migration{{Name: "122_before.sql"}, {Name: "040_other.sql"}, {Name: "123" + name}}, 2},
+	} {
+		if got := dependencyInventoryMigration(t, tc.all); got != tc.want {
+			t.Errorf("prefix %s: found index %d, want %d", tc.prefix, got, tc.want)
 		}
 	}
-	if lockIdx == -1 || pgDDLIdx == -1 || chDDLIdx == -1 || unlockIdx == -1 {
-		t.Fatalf("missing expected migration lock/DDL sequence: lock=%d pg=%d ch=%d unlock=%d events=%+v",
-			lockIdx, pgDDLIdx, chDDLIdx, unlockIdx, migDriver.events)
-	}
-	if !(lockIdx < pgDDLIdx && pgDDLIdx < chDDLIdx && chDDLIdx < unlockIdx) {
-		t.Fatalf("expected pg_advisory_lock to span both PG and ClickHouse migrations: lock=%d pg=%d ch=%d unlock=%d",
-			lockIdx, pgDDLIdx, chDDLIdx, unlockIdx)
+}
+
+func TestPostgresConversionWithoutItsMigrationIsAnError(t *testing.T) {
+	saved := postgresConversions
+	t.Cleanup(func() { postgresConversions = saved })
+	postgresConversions = map[string]conversion{"renamed_away": {step: func(context.Context, *sql.Tx) error { return nil }}}
+	if _, err := List(Postgres); err == nil || !strings.Contains(err.Error(), `"renamed_away"`) {
+		t.Fatalf("expected an error naming the conversion whose migration is missing, got %v", err)
 	}
 }

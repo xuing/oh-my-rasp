@@ -9,6 +9,8 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::identity_store::PolicyRef;
+use crate::installed_policy::InstalledPolicy;
 use crate::model::AgentEvent;
 use crate::outbox::{Outbox, WalRecord};
 use crate::store::EventStore;
@@ -33,12 +35,16 @@ pub struct ObserveEventSink {
     pub store: Arc<EventStore>,
     pub wal_notify: Arc<tokio::sync::Notify>,
     pub next_seq: Arc<AtomicU64>,
+    /// The policy installed when an observation is admitted is the one it is uploaded under.
+    pub installed: Arc<InstalledPolicy>,
 }
 
 pub(super) struct ObserveJob {
     pub(super) req: DecisionObserveRequest,
     pub(super) enqueued_at: Instant,
     pub(super) admitted_generation: u64,
+    /// The policy installed when the job was admitted.
+    pub(super) policy: Option<PolicyRef>,
 }
 
 /// Owned queue, concurrency budget, and worker handles for async semantic observations.
@@ -49,8 +55,9 @@ pub(super) struct ObserveQueue {
     in_flight_limit: RwLock<Arc<Semaphore>>,
     /// Serializes async observation WAL publication + generation check off the Tokio async pool.
     publish_lock: Arc<tokio::sync::Mutex<()>>,
-    /// Bounded volatile queue sender for non-blocking `POST /api/decision/observe` jobs.
-    pub(super) tx: Mutex<Option<tokio::sync::mpsc::Sender<ObserveJob>>>,
+    /// Bounded volatile queue sender for non-blocking `POST /api/decision/observe` jobs, and the
+    /// installed policy each job is admitted under.
+    pub(super) tx: Mutex<Option<(tokio::sync::mpsc::Sender<ObserveJob>, Arc<InstalledPolicy>)>>,
     /// Fixed background worker tasks draining `tx` into WAL -> EventStore -> `wal_notify`.
     workers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// Approximate count of admitted async observations not yet finished (for shutdown drop accounting).
@@ -93,21 +100,16 @@ pub fn observe_client_event_id(hostname: &str, observation_id: &str) -> String {
     format!("evt_obs_{}", &hex[..24])
 }
 
-fn semantic_rule_id(hook: &str) -> &'static str {
-    match hook.trim().to_ascii_lowercase().as_str() {
-        "command" => "command_semantic_decision",
-        "deserialization" => "deserialization_semantic_decision",
-        "expression" => "expression_semantic_decision",
-        "fileupload" => "fileUpload_semantic_decision",
-        "jndi" => "jndi_semantic_decision",
-        "readfile" => "readFile_semantic_decision",
-        "request" => "request_semantic_decision",
-        "sql" => "sql_semantic_decision",
-        "ssrf" => "ssrf_semantic_decision",
-        "writefile" => "writeFile_semantic_decision",
-        "xxe" => "xxe_semantic_decision",
-        _ => "request_semantic_decision",
-    }
+/// The rule an observation is recorded under; `hook` is trimmed and in lower case.
+fn semantic_rule_id(hook: &str) -> String {
+    let family = match hook {
+        "fileupload" => "fileUpload",
+        "readfile" => "readFile",
+        "writefile" => "writeFile",
+        "command" | "deserialization" | "expression" | "jndi" | "sql" | "ssrf" | "xxe" => hook,
+        _ => "request",
+    };
+    format!("{family}_semantic_decision")
 }
 
 fn build_async_observe_event(
@@ -119,14 +121,10 @@ fn build_async_observe_event(
     let algorithm = semantic_rule_id(&hook_norm);
     let confidence = ((resp.probability * 100.0).round() as i64).clamp(50, 100);
     let prob_str = format!("{:.3}", resp.probability);
-    let message = if resp.provider.is_empty() {
-        format!("Semantic decision model observed {hook_norm} at p={prob_str}")
-    } else {
-        format!(
-            "Semantic decision model observed {hook_norm} at p={prob_str} via {}",
-            resp.provider
-        )
-    };
+    let mut message = format!("Semantic decision model observed {hook_norm} at p={prob_str}");
+    if !resp.provider.is_empty() {
+        message += &format!(" via {}", resp.provider);
+    }
     let mut details = serde_json::Map::new();
     details.insert("decision_basis".into(), json!("semantic_decision_model"));
     details.insert("evaluation_mode".into(), json!("async_observe"));
@@ -179,30 +177,24 @@ fn build_async_observe_event(
     {
         details.insert("adjudicated_algorithm".into(), json!(finding.algorithm));
     }
-    let req_obj = if let Some(r) = &req.eval.request {
-        // Match the agent-daemon RawEvent contract where request.parameters maps each name
-        // to an array of redacted values (e.g. {"target": ["db_audit"]}).
-        let params: BTreeMap<&str, [&str; 1]> = r
-            .parameters
-            .iter()
-            .map(|(k, v)| (k.as_str(), [v.as_str()]))
-            .collect();
-        json!({
-            "method": r.method,
-            "uri": r.uri,
-            "query": r.query,
-            "parameters": params,
-            "headers": r.headers,
-        })
-    } else {
-        json!({
-            "method": "",
-            "uri": "",
-            "query": "",
-            "parameters": {},
-            "headers": {},
-        })
-    };
+    let r = req.eval.request.clone().unwrap_or_default();
+    // Match the agent-daemon RawEvent contract where request.parameters maps each name
+    // to an array of redacted values (e.g. {"target": ["db_audit"]}).
+    let params: BTreeMap<&str, [&str; 1]> = r
+        .parameters
+        .iter()
+        .map(|(k, v)| (k.as_str(), [v.as_str()]))
+        .collect();
+    let mut request = json!({
+        "method": r.method,
+        "uri": r.uri,
+        "query": r.query,
+        "parameters": params,
+        "headers": r.headers,
+    });
+    if !req.remote_addr.is_empty() {
+        request["remote_addr"] = json!(req.remote_addr);
+    }
     // Always record action="log" (the actual action taken on the non-blocking request, even if
     // probability >= block_threshold) and latency_us=0 because remote scoring ran off the business
     // thread (background scoring duration is recorded separately in details.scoring_latency_ms).
@@ -215,7 +207,7 @@ fn build_async_observe_event(
         "confidence": confidence,
         "latency_us": 0,
         "message": message,
-        "request": req_obj,
+        "request": request,
         "details": details,
     })
 }
@@ -238,7 +230,7 @@ impl DecisionBroker {
         let (tx, rx) = tokio::sync::mpsc::channel::<ObserveJob>(cap);
         {
             let mut tx_guard = self.observe.tx.lock().expect("observe tx lock");
-            *tx_guard = Some(tx);
+            *tx_guard = Some((tx, sink.installed.clone()));
         }
         let shared_rx = Arc::new(tokio::sync::Mutex::new(rx));
         let mut handles = Vec::with_capacity(workers);
@@ -392,7 +384,7 @@ impl DecisionBroker {
         }
 
         let tx_opt = self.observe.tx.lock().expect("observe tx lock").clone();
-        let Some(tx) = tx_opt else {
+        let Some((tx, installed)) = tx_opt else {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 DecisionObserveAck {
@@ -407,6 +399,7 @@ impl DecisionBroker {
             req,
             enqueued_at: Instant::now(),
             admitted_generation: generation,
+            policy: installed.current(),
         };
         match tx.try_send(job) {
             Ok(()) => {
@@ -502,6 +495,8 @@ impl DecisionBroker {
             client_event_id,
             received_at: scored_at.clone(),
             raw: raw_event.clone(),
+            policy: job.policy.clone(),
+            received_to: None,
         };
         // Serialize publication + final generation check, and offload blocking WAL fsync onto
         // Tokio's blocking pool so async broker handlers (/challenge, /evaluate) are never stalled.

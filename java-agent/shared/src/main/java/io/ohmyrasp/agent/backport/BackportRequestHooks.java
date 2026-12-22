@@ -354,7 +354,7 @@ final class BackportRequestHooks {
         && requestHeader(request, "Content-Type").trim().regionMatches(true, 0, "multipart/", 0, 10);
     Object raw = deferMultipart ? null : invokeServlet(request, "getParameterMap");
     Map<?, ?> parameters = raw instanceof Map<?, ?> ? (Map<?, ?>) raw : ServletQueryParameters.parse(requestQuery(request));
-    RequestSnapshot snapshot = new RequestSnapshot(parameters);
+    RequestSnapshot snapshot = new RequestSnapshot(parameters, stringValue(invokeServlet(request, "getRemoteAddr")));
     snapshot.formBody = raw instanceof Map<?, ?> && formContent(stringValue(invokeServlet(request, "getMethod")),
         requestHeader(request, "Content-Type"))
         && parsedFromBody(parameters, requestQuery(request));
@@ -657,6 +657,29 @@ final class BackportRequestHooks {
     return urls.contains(key) ? key : "";
   }
 
+  /**
+   * What an operation a request started carries of it to the thread that runs the operation, which may be serving
+   * another request by then: the inputs the request supplied, whether it has a body, and its peer.
+   */
+  static final class RequestOrigin extends ArrayList<String> {
+    private static final long serialVersionUID = 1L;
+    final boolean bodied;
+    final String remoteAddr;
+
+    private RequestOrigin(List<String> inputs, boolean bodied, String remoteAddr) {
+      super(inputs);
+      this.bodied = bodied;
+      this.remoteAddr = remoteAddr;
+    }
+
+    /** The request this thread serves, with {@code inputs} (null: it supplied none). */
+    static RequestOrigin of(List<String> inputs) {
+      RequestSnapshot request = CURRENT_REQUEST.get();
+      return new RequestOrigin(inputs == null ? Collections.<String>emptyList() : inputs,
+          BackportProcessNetworkHooks.requestHasBody(), request == null ? "" : request.remoteAddr);
+    }
+  }
+
   static final class RequestSnapshot {
     String lastUpload;
     // The container parsed some of the parameters from the request's body (a form or multipart body).
@@ -666,6 +689,10 @@ final class BackportRequestHooks {
     // The version of the body state this dispatch decided last (one snapshot per dispatch: a state decided under
     // an include is decided again for the route it returns to).
     int bodyDecided;
+    // The peer as the container names it, or "": never X-Forwarded-For, which is the client's own claim.
+    final String remoteAddr;
+    // The headers as the decision model is told them, or null while no call asked for them.
+    Map<String, String> headers;
     final Map<?, ?> entryParameters;
     final List<String> sqlInputs;
     final List<String> parameterValues;
@@ -716,7 +743,8 @@ final class BackportRequestHooks {
       }
     }
 
-    RequestSnapshot(Map<?, ?> parameters) {
+    RequestSnapshot(Map<?, ?> parameters, String remoteAddr) {
+      this.remoteAddr = remoteAddr;
       entryParameters = parameters;
       sqlInputs = new ArrayList<String>();
       if (parameters != null) {

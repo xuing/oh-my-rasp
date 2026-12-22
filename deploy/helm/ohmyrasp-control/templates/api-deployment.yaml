@@ -6,6 +6,13 @@ metadata:
     app.kubernetes.io/name: ohmyrasp-api
 spec:
   replicas: {{ .Values.api.replicas }}
+  {{- if .Values.migrations.enabled }}
+  # An API runs only on its own schema, and release v0.4.0 does not take the
+  # lock that keeps writes out of an upgrade: the old replicas stop before the
+  # migrate initContainer runs.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: ohmyrasp-api
@@ -137,12 +144,14 @@ spec:
             - name: OHMYRASP_BOOTSTRAP_ADMIN_EMAIL
               value: {{ .Values.api.env.bootstrapAdminEmail | quote }}
             {{- end }}
+            {{- /* Only the first start, which initializes the database, needs the password. */}}
             - name: OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
               {{- if include "ohmyrasp.useSecretEnv" . }}
               valueFrom:
                 secretKeyRef:
                   name: {{ include "ohmyrasp.secretName" . }}
                   key: OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
+                  optional: true
               {{- else if .Values.api.env.bootstrapAdminPassword }}
               value: {{ .Values.api.env.bootstrapAdminPassword | quote }}
               {{- else }}
@@ -150,6 +159,7 @@ spec:
                 secretKeyRef:
                   name: {{ include "ohmyrasp.secretName" . }}
                   key: OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD
+                  optional: true
               {{- end }}
             {{- if .Values.api.env.bootstrapAdminName }}
             - name: OHMYRASP_BOOTSTRAP_ADMIN_NAME
@@ -182,14 +192,10 @@ spec:
               value: {{ .Values.api.env.alertDeliveryInterval | quote }}
             - name: OHMYRASP_ALERT_DELIVERY_TIMEOUT
               value: {{ .Values.api.env.alertDeliveryTimeout | quote }}
-            - name: OHMYRASP_ALERT_DELIVERY_BATCH_SIZE
-              value: {{ .Values.api.env.alertDeliveryBatchSize | quote }}
-            - name: OHMYRASP_EVENT_OUTBOX_DRAIN_ENABLED
-              value: {{ .Values.api.env.eventOutboxDrainEnabled | quote }}
-            - name: OHMYRASP_EVENT_OUTBOX_DRAIN_INTERVAL
-              value: {{ .Values.api.env.eventOutboxDrainInterval | quote }}
-            - name: OHMYRASP_EVENT_OUTBOX_DRAIN_BATCH_SIZE
-              value: {{ .Values.api.env.eventOutboxDrainBatchSize | quote }}
+            - name: OHMYRASP_EVENT_PROJECTION_ENABLED
+              value: {{ .Values.api.env.eventProjectionEnabled | quote }}
+            - name: OHMYRASP_EVENT_PROJECTION_INTERVAL
+              value: {{ .Values.api.env.eventProjectionInterval | quote }}
           readinessProbe:
             httpGet:
               path: /readyz

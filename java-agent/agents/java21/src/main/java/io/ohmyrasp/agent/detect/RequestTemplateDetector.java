@@ -182,12 +182,7 @@ final class RequestTemplateDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactTemplateLoaderEnableQuery(request),
-        parameters,
-        request.headers());
+    return request.rewritten(redactTemplateLoaderEnableQuery(request), parameters, request.headers());
   }
 
   private static String redactTemplateLoaderEnableQuery(RequestContext request) {
@@ -341,12 +336,7 @@ final class RequestTemplateDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactTemplateParameterQuery(request),
-        parameters,
-        request.headers());
+    return request.rewritten(redactTemplateParameterQuery(request), parameters, request.headers());
   }
 
   private static String redactTemplateParameterQuery(RequestContext request) {
@@ -531,12 +521,7 @@ final class RequestTemplateDetector {
         parameters.put(name, values == null ? List.of() : values);
       }
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactTemplateSourceQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactTemplateSourceQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactTemplateSourceQuery(String query) {

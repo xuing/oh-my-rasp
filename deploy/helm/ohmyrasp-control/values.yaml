@@ -50,10 +50,8 @@ api:
     alertDeliveryEnabled: "true"
     alertDeliveryInterval: 10s
     alertDeliveryTimeout: 5s
-    alertDeliveryBatchSize: "50"
-    eventOutboxDrainEnabled: "true"
-    eventOutboxDrainInterval: 15s
-    eventOutboxDrainBatchSize: "200"
+    eventProjectionEnabled: "true"
+    eventProjectionInterval: 15s
 
 migrations:
   enabled: true
