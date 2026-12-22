@@ -9,7 +9,7 @@ import (
 
 // What a settings write recorded is history: changing a user's email or
 // deleting the user must not change who is shown as the editor.
-func TestPostgresSettingsKeepTheEditorOfAChangedOrDeletedUser(t *testing.T) {
+func TestSettingsKeepTheEditorOfAChangedOrDeletedUser(t *testing.T) {
 	store, admin := openStore(t)
 	scope, editor := settingsEditorIsRecorded(t, store, admin)
 	ctx := t.Context()
@@ -37,7 +37,7 @@ func TestPostgresSettingsKeepTheEditorOfAChangedOrDeletedUser(t *testing.T) {
 // disables that user: the scope keeps showing the id, email and name the
 // write recorded. It returns the editor for tests that go further than the
 // store interface (deleting the user).
-func settingsEditorIsRecorded(t *testing.T, store control.Store, admin storetest.Actor) (scope control.SettingsScope, editor control.User) {
+func settingsEditorIsRecorded(t *testing.T, store *Store, admin storetest.Actor) (scope control.SettingsScope, editor control.User) {
 	t.Helper()
 	ctx := t.Context()
 	suffix := control.NewID("ed")

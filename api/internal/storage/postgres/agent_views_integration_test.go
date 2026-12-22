@@ -15,7 +15,7 @@ import (
 // case by Go's Unicode rules and compare bytes, whatever the database's
 // locale: dotted and dotless capitals, Greek, LIKE's own metacharacters and
 // padding search as Go says, and non-ASCII display names page in byte order.
-func agentSearchAndOrderFollowGo(t *testing.T, store control.Store, admin storetest.Actor) {
+func agentSearchAndOrderFollowGo(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := admin.In(t.Context())
 	app, env := f.application("Search")
@@ -105,7 +105,7 @@ var versionCases = map[string]string{
 
 // versionStatusesFollowPrecedence checks each version case on the store's
 // views and its version status filter, and on control.AgentVersionStatus.
-func versionStatusesFollowPrecedence(t *testing.T, store control.Store, admin storetest.Actor) {
+func versionStatusesFollowPrecedence(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := admin.In(t.Context())
 	const minimum = "2.0.0-beta.2"
@@ -137,7 +137,7 @@ func versionStatusesFollowPrecedence(t *testing.T, store control.Store, admin st
 // agentStatusGroupsCountTheViews checks that the groups a metrics scrape
 // reads count the agents as the store's own views classify them, ignored
 // agents included, and only those of applications the scope allows.
-func agentStatusGroupsCountTheViews(t *testing.T, store control.Store, admin storetest.Actor) {
+func agentStatusGroupsCountTheViews(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Grouped")

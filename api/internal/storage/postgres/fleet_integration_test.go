@@ -24,11 +24,11 @@ import (
 
 type fleet struct {
 	t     *testing.T
-	store control.Store
+	store *Store
 	actor storetest.Actor
 }
 
-func newFleet(t *testing.T, store control.Store, admin storetest.Actor) fleet {
+func newFleet(t *testing.T, store *Store, admin storetest.Actor) fleet {
 	t.Helper()
 	return fleet{t: t, store: store, actor: admin}
 }
@@ -78,7 +78,7 @@ func (f fleet) version(policyID string, rules ...control.Rule) control.PolicyVer
 
 // policyNow reads the policy as an edit of it is prepared: at its revision,
 // on its latest version.
-func policyNow(t *testing.T, store control.Store, policyID string) control.Policy {
+func policyNow(t *testing.T, store *Store, policyID string) control.Policy {
 	t.Helper()
 	policy, err := store.GetPolicy(t.Context(), policyID)
 	if err != nil {
@@ -87,14 +87,14 @@ func policyNow(t *testing.T, store control.Store, policyID string) control.Polic
 	return policy
 }
 
-func latest(t *testing.T, store control.Store, policyID string) int {
+func latest(t *testing.T, store *Store, policyID string) int {
 	t.Helper()
 	return policyNow(t, store, policyID).LatestVersion
 }
 
 // setArchived archives or restores the policy as an administrator who read it
 // first.
-func setArchived(t *testing.T, store control.Store, admin storetest.Actor, policyID string, archived bool) (control.Policy, error) {
+func setArchived(t *testing.T, store *Store, admin storetest.Actor, policyID string, archived bool) (control.Policy, error) {
 	t.Helper()
 	patch := control.PolicyPatch{ExpectedRevision: policyNow(t, store, policyID).Revision, Archived: &archived}
 	return store.UpdatePolicy(admin.In(t.Context()), policyID, patch)
@@ -183,7 +183,7 @@ func requireField(t *testing.T, label string, err error, path string, code strin
 
 // agentsOfDeletedApplicationsAreGone checks that deleting an application
 // takes its agents out of every agent read.
-func agentsOfDeletedApplicationsAreGone(t *testing.T, store control.Store, admin storetest.Actor) {
+func agentsOfDeletedApplicationsAreGone(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := admin.In(t.Context())
 	app, env := f.application("Doomed")
@@ -214,7 +214,7 @@ func agentsOfDeletedApplicationsAreGone(t *testing.T, store control.Store, admin
 // policyVersionsAreImmutableAndShared checks one allocation path: identical
 // normalized rules return the version that holds them, other rules make the
 // next version, and invalid or oversized rule lists are refused.
-func policyVersionsAreImmutableAndShared(t *testing.T, store control.Store, admin storetest.Actor) {
+func policyVersionsAreImmutableAndShared(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	policy := f.policy("Versions", "", logRule("first"))
@@ -287,7 +287,7 @@ func policyVersionsAreImmutableAndShared(t *testing.T, store control.Store, admi
 // on the same latest version make one version: the first makes version 2, and
 // every other one learns that it was drafted on a version that is no longer
 // the latest.
-func concurrentIdenticalVersionsAllocateOnce(t *testing.T, store control.Store, admin storetest.Actor) {
+func concurrentIdenticalVersionsAllocateOnce(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	policy := f.policy("Race", "")
 	versions, created := make([]int, 8), make([]bool, 8)
@@ -315,7 +315,7 @@ func concurrentIdenticalVersionsAllocateOnce(t *testing.T, store control.Store, 
 // installation-wide policies and its applications' policies, with only the
 // assignments of scopes it sees, and that an assigned policy cannot be
 // archived.
-func policiesAreVisibleByScope(t *testing.T, store control.Store, admin storetest.Actor) {
+func policiesAreVisibleByScope(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := admin.In(t.Context())
 	appA, envA := f.application("Visible A")
@@ -368,7 +368,7 @@ func policiesAreVisibleByScope(t *testing.T, store control.Store, admin storetes
 // assignmentChangesSerializeOnOneRevision checks the assignment revision:
 // every change raises it, and a change prepared against an older one is
 // refused on /expected_revision.
-func assignmentChangesSerializeOnOneRevision(t *testing.T, store control.Store, admin storetest.Actor) {
+func assignmentChangesSerializeOnOneRevision(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, _ := f.application("Serial")
@@ -408,7 +408,7 @@ func assignmentChangesSerializeOnOneRevision(t *testing.T, store control.Store, 
 
 // canaryAssignmentsFollowTheTreeRules checks when a partial assignment may
 // start, what it falls back to, and that its baseline is captured once.
-func canaryAssignmentsFollowTheTreeRules(t *testing.T, store control.Store, admin storetest.Actor) {
+func canaryAssignmentsFollowTheTreeRules(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	app, env := f.application("Canary")
 	base, next, other := f.policy("Base", ""), f.policy("Next", ""), f.policy("Other", "")
@@ -461,7 +461,7 @@ func canaryAssignmentsFollowTheTreeRules(t *testing.T, store control.Store, admi
 
 // onlyAssignablePoliciesAreAssigned checks the policy and version an
 // assignment names.
-func onlyAssignablePoliciesAreAssigned(t *testing.T, store control.Store, admin storetest.Actor) {
+func onlyAssignablePoliciesAreAssigned(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	appA, _ := f.application("Assignable A")
@@ -493,7 +493,7 @@ func onlyAssignablePoliciesAreAssigned(t *testing.T, store control.Store, admin 
 
 // previewCountsTheBlastRadius checks a preview's counts against the agents
 // it decides and the revision it was read at.
-func previewCountsTheBlastRadius(t *testing.T, store control.Store, admin storetest.Actor) {
+func previewCountsTheBlastRadius(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Blast")
@@ -594,7 +594,7 @@ func requireChanges(t *testing.T, label string, preview control.AssignmentPrevie
 
 // coverageCountsWhatAgentsRun checks that coverage says of each environment
 // what the agent list says of its agents, and which assignment is in force.
-func coverageCountsWhatAgentsRun(t *testing.T, store control.Store, admin storetest.Actor) {
+func coverageCountsWhatAgentsRun(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := admin.In(t.Context())
 	app, production := f.application("Covered")
@@ -675,7 +675,7 @@ func coverageCountsWhatAgentsRun(t *testing.T, store control.Store, admin storet
 
 // assignmentHistoryListsEveryChange checks a scope's history: newest first,
 // unassign rows included, superseded rows marked, restores linked.
-func assignmentHistoryListsEveryChange(t *testing.T, store control.Store, admin storetest.Actor) {
+func assignmentHistoryListsEveryChange(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, _ := f.application("History")
@@ -712,7 +712,7 @@ func assignmentHistoryListsEveryChange(t *testing.T, store control.Store, admin 
 // agentsResolveTheirAssignments checks what agents pull and report: nothing
 // assigned is an empty document, a canary splits agents by bucket, and the
 // views carry the effective policy and derived states.
-func agentsResolveTheirAssignments(t *testing.T, store control.Store, admin storetest.Actor) {
+func agentsResolveTheirAssignments(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := admin.In(t.Context())
 	app, env := f.application("Resolve")
@@ -752,14 +752,12 @@ func agentsResolveTheirAssignments(t *testing.T, store control.Store, admin stor
 	}
 }
 
-// agentViewsDeriveTheirStates checks the derived states and every filter of
-// the agent list.
 // fleetHealthSummarizesTheList checks that fleet health counts what
 // ListAgents lists for the same query, by the states the views carry:
 // online, outdated, and drift or refused. Ignored agents count only when the
 // query includes them, and the query's filters narrow the counts as they
 // narrow the list.
-func fleetHealthSummarizesTheList(t *testing.T, store control.Store, admin storetest.Actor) {
+func fleetHealthSummarizesTheList(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := admin.In(t.Context())
 	setMinimumAgentVersion(t, store, admin, "1.0.0")
@@ -817,7 +815,9 @@ func fleetHealthSummarizesTheList(t *testing.T, store control.Store, admin store
 	}
 }
 
-func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storetest.Actor) {
+// agentViewsDeriveTheirStates checks the derived states and every filter of
+// the agent list.
+func agentViewsDeriveTheirStates(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := admin.In(t.Context())
 	setMinimumAgentVersion(t, store, admin, "1.0.0")
@@ -961,7 +961,7 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 // as sent and derive the agent views' connectivity, the overview counts as
 // online exactly the agents the connectivity filter does, and an empty
 // report is recorded as online.
-func reportedStatusesMeanOneThing(t *testing.T, store control.Store, admin storetest.Actor) {
+func reportedStatusesMeanOneThing(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := admin.In(t.Context())
 	app, env := f.application("Statuses")
@@ -1005,14 +1005,14 @@ func reportedStatusesMeanOneThing(t *testing.T, store control.Store, admin store
 // can see what reads and changes do with an assignment that names it.
 type corruption func(policyID string, version int)
 
-// TestPostgresStoreInconsistentAssignmentsAreUnavailable checks what the store
+// TestInconsistentAssignmentsAreUnavailable checks what the store
 // does when a stored assignment names a version that holds no rules or no
 // longer exists, on either side of a canary. Every read is unavailable for each
 // agent, whatever its canary bucket, and never answers with a guess; a
 // heartbeat is still recorded. A change that would copy the broken reference or
 // make it decide more agents is refused alike in preview and apply. A valid
 // full replacement, or unassigning the broken row, repairs it.
-func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
+func TestInconsistentAssignmentsAreUnavailable(t *testing.T) {
 	store, admin := openStore(t)
 	exec := func(statement string, args ...any) {
 		if _, err := store.db.ExecContext(t.Context(), statement, args...); err != nil {
@@ -1169,7 +1169,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 
 // archivingAdvancesTheAssignmentRevision checks that archiving a policy
 // stales a change prepared before it, since it changes what may be assigned.
-func archivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, admin storetest.Actor) {
+func archivingAdvancesTheAssignmentRevision(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	keep, retire := f.policy("Keep", ""), f.policy("Retire", "")
@@ -1210,7 +1210,7 @@ func archivingAdvancesTheAssignmentRevision(t *testing.T, store control.Store, a
 // agentsAreRegisteredAndDeletedWithTheirDefaults checks what registering fills
 // in, that an empty runtime report is none, and that deleting an agent leaves
 // no finding of it and no dependency that names it.
-func agentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.Store, admin storetest.Actor) {
+func agentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Defaults")
@@ -1252,7 +1252,7 @@ func agentsAreRegisteredAndDeletedWithTheirDefaults(t *testing.T, store control.
 
 // ruleIDsAreCheckedAsStored checks that uniqueness and the size budget are
 // decided on the rules as stored, with their minted ids.
-func ruleIDsAreCheckedAsStored(t *testing.T, store control.Store, admin storetest.Actor) {
+func ruleIDsAreCheckedAsStored(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	policy := f.policy("Minted", "", logRule("minted"))
@@ -1304,7 +1304,7 @@ func ruleIDsAreCheckedAsStored(t *testing.T, store control.Store, admin storetes
 // file as a JSON string, where each quote and backslash costs a byte more, and
 // the agents ignore a file over 1 MiB. The budget is decided on the rules as
 // stored, at the byte, and by what the rules cost there, not by their length.
-func rulesFitTheControlFileTheyAreInstalledIn(t *testing.T, store control.Store, admin storetest.Actor) {
+func rulesFitTheControlFileTheyAreInstalledIn(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	policy := f.policy("Installed", "", logRule("installed"))
@@ -1366,7 +1366,7 @@ func withDescription(rule control.Rule, description string) control.Rule {
 // storedRulesAndMetadataAreNeverShared checks that nothing a caller submits or
 // receives aliases what the store holds: mutating either leaves the stored
 // rules, their digest and the metadata unchanged.
-func storedRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, admin storetest.Actor) {
+func storedRulesAndMetadataAreNeverShared(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Shared")
@@ -1441,9 +1441,9 @@ func storedRulesAndMetadataAreNeverShared(t *testing.T, store control.Store, adm
 	}
 }
 
-// TestPostgresStoreFleet runs each check above on a store of its own.
-func TestPostgresStoreFleet(t *testing.T) {
-	for name, check := range map[string]func(t *testing.T, store control.Store, admin storetest.Actor){
+// TestFleet runs each check above on a store of its own.
+func TestFleet(t *testing.T) {
+	for name, check := range map[string]func(t *testing.T, store *Store, admin storetest.Actor){
 		"AgentsOfDeletedApplicationsAreGone":             agentsOfDeletedApplicationsAreGone,
 		"PolicyVersionsAreImmutableAndShared":            policyVersionsAreImmutableAndShared,
 		"ConcurrentIdenticalVersionsAllocateOnce":        concurrentIdenticalVersionsAllocateOnce,
@@ -1478,7 +1478,7 @@ func TestPostgresStoreFleet(t *testing.T) {
 // setMinimumAgentVersion sets the version agents are compared with. An
 // installation has none until an administrator sets one, and then every
 // agent's version status is unknown.
-func setMinimumAgentVersion(t *testing.T, store control.Store, admin storetest.Actor, version string) {
+func setMinimumAgentVersion(t *testing.T, store *Store, admin storetest.Actor, version string) {
 	t.Helper()
 	change := control.SystemSettingsChange{ExpectedRevision: systemSettingsNow(t, store).Revision, AgentMinimumVersion: control.SettingChange{Set: &version}}
 	if _, err := store.UpdateSystemSettings(admin.In(t.Context()), change); err != nil {
@@ -1486,10 +1486,10 @@ func setMinimumAgentVersion(t *testing.T, store control.Store, admin storetest.A
 	}
 }
 
-// TestPostgresStoreAgentRegistrationNeedsEnvironment checks that a registration
+// TestAgentRegistrationNeedsEnvironment checks that a registration
 // without an environment is invalid input naming /environment_id, while one
 // naming an environment that does not exist is not found.
-func TestPostgresStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
+func TestAgentRegistrationNeedsEnvironment(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Registry " + control.NewID("app")})
@@ -1520,7 +1520,7 @@ func TestPostgresStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
 // everything else from the server, whatever the caller's value held, and that
 // the caller's value is never the stored one: a runtime state pointer the
 // caller keeps and changes afterwards reaches no agent.
-func registrationStoresOnlyWhatItRegisters(t *testing.T, store control.Store, admin storetest.Actor) {
+func registrationStoresOnlyWhatItRegisters(t *testing.T, store *Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
 	app, env := f.application("Registered")
@@ -1542,7 +1542,7 @@ func registrationStoresOnlyWhatItRegisters(t *testing.T, store control.Store, ad
 	}
 }
 
-func viewAgent(t *testing.T, store control.Store, agentID string) control.Agent {
+func viewAgent(t *testing.T, store *Store, agentID string) control.Agent {
 	t.Helper()
 	view, err := store.GetAgent(t.Context(), agentID)
 	if err != nil {
@@ -1551,13 +1551,13 @@ func viewAgent(t *testing.T, store control.Store, agentID string) control.Agent 
 	return view.Agent
 }
 
-// TestPostgresStoreAgentsResolveTheInstallationPolicy checks that agents of two
+// TestAgentsResolveTheInstallationPolicy checks that agents of two
 // applications, registering, heartbeating and pulling at once, each resolve the
 // installation-wide policy; that credentials naming an agent the installation
 // does not hold answer agent_not_found, never the plain not-found the daemon
 // reads as a withdrawn policy; and that every fleet count agrees with the list
 // and leaves out the agents of a deleted application.
-func TestPostgresStoreAgentsResolveTheInstallationPolicy(t *testing.T) {
+func TestAgentsResolveTheInstallationPolicy(t *testing.T) {
 	store, admin := openStore(t)
 	f := newFleet(t, store, admin)
 	policy := f.policy("Installation", "")
@@ -1661,7 +1661,7 @@ func effectiveID(effective *control.EffectivePolicy) string {
 	return effective.PolicyID
 }
 
-// TestPostgresStoreMisplacedAgentsAreUnavailable checks the state the agents
+// TestMisplacedAgentsAreUnavailable checks the state the agents
 // table can hold that no request can create: an agent whose application and
 // environment both exist, but the environment is another application's.
 // Authentication, a heartbeat and a pull each answer it as a failure of the
@@ -1670,7 +1670,7 @@ func effectiveID(effective *control.EffectivePolicy) string {
 // nothing. Agents beside it are unaffected, and moving the agent back repairs
 // it. misplace stores the agent under the environment, bypassing the store as
 // only a database can.
-func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
+func TestMisplacedAgentsAreUnavailable(t *testing.T) {
 	store, admin := openStore(t)
 	// Both foreign keys hold: the agents table was created with one to the
 	// application and one to the environment, and none that ties them together.
@@ -1731,13 +1731,13 @@ func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreLastSeenNeverGoesBack checks that a heartbeat stamped
+// TestLastSeenNeverGoesBack checks that a heartbeat stamped
 // earlier than what the agent last reported, as a clock that steps back stamps
 // it, leaves the agent last seen when it was. A report carries nothing the
 // server could order it by but its arrival, so the one that arrives last still
 // replaces the status and runtime state whole; only the time is held. setNow
 // sets the store's clock.
-func TestPostgresStoreLastSeenNeverGoesBack(t *testing.T) {
+func TestLastSeenNeverGoesBack(t *testing.T) {
 	store, admin := openStore(t)
 	setNow := func(at time.Time) { store.now = func() time.Time { return at } }
 	f := newFleet(t, store, admin)
@@ -1779,13 +1779,13 @@ func TestPostgresStoreLastSeenNeverGoesBack(t *testing.T) {
 	require("a heartbeat after", beat(after, "online", nil), after, "online", "pol_arrived_last")
 }
 
-// TestPostgresStoreAuthorsAreRecordedAtWriteTime checks that a version's author
+// TestAuthorsAreRecordedAtWriteTime checks that a version's author
 // and an assignment's actor are the user id, email and name the account had
 // when they wrote, through an email change and the account's deletion.
 // changeEmail changes the account behind the store's back: the users area never
 // changes an email, which names the account, but what history records must not
 // depend on that.
-func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
+func TestAuthorsAreRecordedAtWriteTime(t *testing.T) {
 	store, admin := openStore(t)
 	exec := func(statement string, args ...any) {
 		if _, err := store.db.ExecContext(t.Context(), statement, args...); err != nil {
@@ -1845,10 +1845,10 @@ func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
 	check("after the account was deleted")
 }
 
-// TestPostgresStatusConstraintMeansWhatGoMeans checks the stored-status
+// TestStatusConstraintMeansWhatGoMeans checks the stored-status
 // constraint against rows written behind the store's back: it holds what
 // control.NormalizedStatus accepts and refuses what it refuses.
-func TestPostgresStatusConstraintMeansWhatGoMeans(t *testing.T) {
+func TestStatusConstraintMeansWhatGoMeans(t *testing.T) {
 	store, _ := openStore(t)
 	ctx := t.Context()
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at)

@@ -7,11 +7,11 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// TestPostgresStoreRejectsDuplicateNames checks that duplicate names are
+// TestRejectsDuplicateNames checks that duplicate names are
 // rejected with the shared conflicts, that names are compared after trimming,
 // and that a deleted application frees its name and those of its policies. Names carry a fresh
 // suffix so the check can rerun against a persistent database.
-func TestPostgresStoreRejectsDuplicateNames(t *testing.T) {
+func TestRejectsDuplicateNames(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	suffix := control.NewID("uniq")

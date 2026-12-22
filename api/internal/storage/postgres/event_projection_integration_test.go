@@ -115,7 +115,7 @@ func unprojected(t *testing.T, store *Store) int {
 
 // A purge commits in Postgres alone; the purged event's counts leave
 // ClickHouse with the next reconcile, which rebuilds its month.
-func TestPostgresPurgedEventsCountsLeaveAnalyticsAfterAReconcile(t *testing.T) {
+func TestPurgedEventsCountsLeaveAnalyticsAfterAReconcile(t *testing.T) {
 	e := openProjectionEnv(t)
 	kept, purged := e.attack(t, 100), e.attack(t, 300)
 	if rebuilt := e.reconcile(t); rebuilt != 1 || e.samples(t) != 2 {
@@ -143,7 +143,7 @@ func TestPostgresPurgedEventsCountsLeaveAnalyticsAfterAReconcile(t *testing.T) {
 
 // Every write that changes what analytics reads leaves its month unprojected:
 // an ingest, a batch, a purge and a cleanup.
-func TestPostgresEveryEventWriteLeavesItsMonthUnprojected(t *testing.T) {
+func TestEveryEventWriteLeavesItsMonthUnprojected(t *testing.T) {
 	r := openEventReplicas(t)
 	store := r.withAnalytics()
 	settle := func() {
@@ -197,7 +197,7 @@ func TestPostgresEveryEventWriteLeavesItsMonthUnprojected(t *testing.T) {
 // A write committed while a month is rebuilt is not in the snapshot the
 // rebuild read, so the month stays unprojected, and the next reconcile
 // brings it in.
-func TestPostgresAWriteDuringARebuildLeavesTheMonthUnprojected(t *testing.T) {
+func TestAWriteDuringARebuildLeavesTheMonthUnprojected(t *testing.T) {
 	r := openEventReplicas(t)
 	store := r.withAnalytics()
 	r.fixture.ingest(t, store, "before")
@@ -221,7 +221,7 @@ func TestPostgresAWriteDuringARebuildLeavesTheMonthUnprojected(t *testing.T) {
 
 // One replica reconciles at a time: while another holds the projection's
 // lock, a reconcile rebuilds nothing and leaves the months to it.
-func TestPostgresOneReplicaReconcilesAtATime(t *testing.T) {
+func TestOneReplicaReconcilesAtATime(t *testing.T) {
 	r := openEventReplicas(t)
 	store := r.withAnalytics()
 	r.fixture.ingest(t, store, "waiting")
@@ -247,7 +247,7 @@ func TestPostgresOneReplicaReconcilesAtATime(t *testing.T) {
 // exactly the unpurged events.
 const restoreProcedureDir = "../../../../deploy/restore/"
 
-func TestPostgresRestoreProcedureRebuildsTheProjection(t *testing.T) {
+func TestRestoreProcedureRebuildsTheProjection(t *testing.T) {
 	e := openProjectionEnv(t)
 	e.attack(t, 100)
 	purged := e.attack(t, 200)
@@ -294,7 +294,7 @@ func TestPostgresRestoreProcedureRebuildsTheProjection(t *testing.T) {
 // The ClickHouse file empties exactly the tables of the projection: a table
 // added to the projection without being added to it would keep rows from
 // before a restore.
-func TestPostgresRestoreProcedureNamesEveryProjectedTable(t *testing.T) {
+func TestRestoreProcedureNamesEveryProjectedTable(t *testing.T) {
 	ch := openProjectionClickHouse(t)
 	rows, err := ch.QueryContext(t.Context(), `SELECT table FROM system.columns WHERE database = currentDatabase() AND name = 'month' ORDER BY table`)
 	if err != nil {

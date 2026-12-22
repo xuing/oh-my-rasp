@@ -45,7 +45,7 @@ func countSessions(t *testing.T, store *Store, userID string) int {
 	return count
 }
 
-func TestPostgresLoginAnswersEveryBadCredentialAlike(t *testing.T) {
+func TestLoginAnswersEveryBadCredentialAlike(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	analyst := createLoginTestUser(t, store, admin)
@@ -67,7 +67,7 @@ func TestPostgresLoginAnswersEveryBadCredentialAlike(t *testing.T) {
 	}
 }
 
-func TestPostgresSessionIssueRechecksTheVerifiedUser(t *testing.T) {
+func TestSessionIssueRechecksTheVerifiedUser(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	analyst := createLoginTestUser(t, store, admin)
@@ -151,7 +151,7 @@ func storedExpiry(t *testing.T, store *Store, token string) time.Time {
 // connection) and then runs after a later one has committed must not
 // overwrite the later time with the one it would have recorded earlier. Each
 // session expires a TTL after the time its own sign-in ended up recording.
-func TestPostgresStalledSignInDoesNotMoveTheLastSignInBackwards(t *testing.T) {
+func TestStalledSignInDoesNotMoveTheLastSignInBackwards(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	person := createLoginTestUser(t, store, admin)
@@ -211,7 +211,7 @@ func TestPostgresStalledSignInDoesNotMoveTheLastSignInBackwards(t *testing.T) {
 // The time is read once the sign-in holds the installation lock: a sign-in
 // that waits for a writer records when it got the lock, and its session
 // expires a TTL after that.
-func TestPostgresSignInRecordsTheTimeItGotTheLock(t *testing.T) {
+func TestSignInRecordsTheTimeItGotTheLock(t *testing.T) {
 	waitStarted := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
 	clock := newClock(waitStarted)
 	store, admin := openStoreAt(t, clock.Now)
@@ -252,7 +252,7 @@ func TestPostgresSignInRecordsTheTimeItGotTheLock(t *testing.T) {
 // The Postgres bootstrap administrator is held to the invariant of every
 // account email when the store takes it: an email no account can have is
 // refused before anything is seeded.
-func TestPostgresBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
+func TestBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
 	longest := strings.Repeat("a", control.MaxAccountEmailLength-len("@example.test")) + "@example.test"
 	for _, email := range []string{"a" + longest, "admin@example.test\n", "admin.example.test"} {
 		if _, err := NewStore(nil, time.Now).WithBootstrapAdmin(email, integrationAdminPassword, "Admin"); err == nil {
@@ -276,7 +276,7 @@ func TestPostgresBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
 // start too, and the administrator may give either of them another email.
 // Given to the keyed one, its key becomes the one its new email names, and
 // the other takes the key it gave up.
-func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
+func TestKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	ctx := t.Context()
 	db := pgtest.Empty(t, "ENCODING 'UTF8'", "LC_COLLATE 'C'", "LC_CTYPE 'C'")
 	all, err := migrations.List(migrations.Postgres)
@@ -406,13 +406,13 @@ func viewer(name string, email string, password string) control.NewUser {
 	return control.NewUser{Name: name, Email: email, Password: password, Roles: []control.Role{control.RoleViewer}, Access: control.UserAccess{Mode: control.AccessAll}}
 }
 
-// TestPostgresStoreComparesAPasswordForMalformedSignInEmails checks that an
+// TestComparesAPasswordForMalformedSignInEmails checks that an
 // email holding a control character or U+FFFD, even around a real account's
 // email and with its password, answers ErrInvalidCredentials after exactly one
 // password comparison, against DummyPasswordHash, as an unknown email does, so
 // neither the answer nor the work tells them apart. Surrounding whitespace is
 // trimmed, so a pasted trailing newline still signs in.
-func TestPostgresStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
+func TestComparesAPasswordForMalformedSignInEmails(t *testing.T) {
 	store, admin := openStore(t)
 	checks := &storetest.PasswordChecks{}
 	store = store.WithPasswordCheck(checks.Check)
@@ -446,11 +446,11 @@ func TestPostgresStoreComparesAPasswordForMalformedSignInEmails(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreRefusesAccountEmailsWithControlCharacters checks that a
+// TestRefusesAccountEmailsWithControlCharacters checks that a
 // user's email is refused at /email when it holds a control character or
 // U+FFFD, or bytes that are not UTF-8, which read as U+FFFD, wherever it holds
 // one: a line break at either end is refused, not trimmed away.
-func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
+func TestRefusesAccountEmailsWithControlCharacters(t *testing.T) {
 	store, admin := openStore(t)
 	for _, email := range []string{"a\x00b@example.test", "a\x1bb@example.test", "a\nb@example.test", "a\ufffdb@example.test", "a\xffb@example.test", "ab@example.test\n", "\tab@example.test", "ab@example.test\r\n"} {
 		_, err := store.CreateUser(admin.In(t.Context()), viewer("Refused", email, "refused-password"))
@@ -463,7 +463,7 @@ func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreNamesAnAccountByItsKey checks that an account is named by
+// TestNamesAnAccountByItsKey checks that an account is named by
 // one identity, its account key (control.AccountKey), in both directions. Every
 // spelling with the account's key (another case, surrounding white space, a
 // capital letter whose lowercase is the account's) signs in to it, comparing
@@ -472,7 +472,7 @@ func TestPostgresStoreRefusesAccountEmailsWithControlCharacters(t *testing.T) {
 // one comparison, against the dummy hash. The longest email an account can have
 // signs in however it is padded; one character more cannot be created and names
 // no account.
-func TestPostgresStoreNamesAnAccountByItsKey(t *testing.T) {
+func TestNamesAnAccountByItsKey(t *testing.T) {
 	store, admin := openStore(t)
 	checks := &storetest.PasswordChecks{}
 	store = store.WithPasswordCheck(checks.Check)
@@ -527,7 +527,7 @@ func TestPostgresStoreNamesAnAccountByItsKey(t *testing.T) {
 // The bootstrap administrator's password and every created user's are stored
 // as bcrypt hashes: the stored value is not the password, and presenting it as
 // the password does not sign in.
-func TestPostgresStoresPasswordsAsHashes(t *testing.T) {
+func TestStoresPasswordsAsHashes(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	analyst, err := store.CreateUser(admin.In(ctx), control.NewUser{
@@ -559,7 +559,7 @@ func TestPostgresStoresPasswordsAsHashes(t *testing.T) {
 
 // The bootstrap administrator's email is stored as its account key, trimmed
 // and lower-cased, even at the longest length an account email may have.
-func TestPostgresBootstrapAdministratorIsStoredByItsAccountKey(t *testing.T) {
+func TestBootstrapAdministratorIsStoredByItsAccountKey(t *testing.T) {
 	longest := strings.Repeat("a", control.MaxAccountEmailLength-len("@example.test")) + "@example.test"
 	store := must(NewStore(migrationstest.Open(t), time.Now).WithBootstrapAdmin(" "+strings.ToUpper(longest)+" ", integrationAdminPassword, "Admin"))
 	if err := store.EnsureSeedData(t.Context()); err != nil {

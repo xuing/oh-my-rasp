@@ -29,7 +29,7 @@ func newApplicationWithEnvironment(t *testing.T, store *Store, admin storetest.A
 
 // A registration that arrives while an environment deletion is in flight
 // finds the environment gone once the deletion commits.
-func TestPostgresRegistrationWaitsForAnEnvironmentDeletionInFlight(t *testing.T) {
+func TestRegistrationWaitsForAnEnvironmentDeletionInFlight(t *testing.T) {
 	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	registrar := newWorker(t, store)
@@ -52,7 +52,7 @@ func TestPostgresRegistrationWaitsForAnEnvironmentDeletionInFlight(t *testing.T)
 
 // An environment deletion that arrives while a registration is in flight
 // finds the registered agent once the registration commits, and refuses.
-func TestPostgresEnvironmentDeletionWaitsForARegistrationInFlight(t *testing.T) {
+func TestEnvironmentDeletionWaitsForARegistrationInFlight(t *testing.T) {
 	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	deleter := newWorker(t, store)
@@ -79,7 +79,7 @@ func TestPostgresEnvironmentDeletionWaitsForARegistrationInFlight(t *testing.T) 
 
 // An application deletion that waits for a registration in flight still
 // lands, and the application's secret stops working.
-func TestPostgresApplicationDeletionWaitsForARegistrationInFlight(t *testing.T) {
+func TestApplicationDeletionWaitsForARegistrationInFlight(t *testing.T) {
 	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	deleter := newWorker(t, store)
@@ -100,7 +100,7 @@ func TestPostgresApplicationDeletionWaitsForARegistrationInFlight(t *testing.T) 
 // Rotations racing on one version, parked together behind a write in flight,
 // are decided when it commits: one wins, every other
 // answers the stale-version conflict, and the winner's secret is the stored one.
-func TestPostgresConcurrentRotationsHaveOneWinner(t *testing.T) {
+func TestConcurrentRotationsHaveOneWinner(t *testing.T) {
 	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	const racers = 4
@@ -150,7 +150,7 @@ func TestPostgresConcurrentRotationsHaveOneWinner(t *testing.T) {
 	}
 }
 
-func TestPostgresStoredEnvironmentKindsOutsideTheEnumReadAsOther(t *testing.T) {
+func TestStoredEnvironmentKindsOutsideTheEnumReadAsOther(t *testing.T) {
 	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	ctx := t.Context()
@@ -176,7 +176,7 @@ func TestPostgresStoredEnvironmentKindsOutsideTheEnumReadAsOther(t *testing.T) {
 
 // A write that violates an integrity constraint answers a domain error, never
 // the driver's.
-func TestPostgresApplicationWritesMapConstraintViolations(t *testing.T) {
+func TestApplicationWritesMapConstraintViolations(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	name := "Named " + control.NewID("app")
@@ -196,7 +196,7 @@ func TestPostgresApplicationWritesMapConstraintViolations(t *testing.T) {
 // An application read shows one moment: the fleet counts and the
 // environments come from the same snapshot even when the agent and the
 // environment are deleted while the read is between its statements.
-func TestPostgresApplicationReadsShowOneSnapshot(t *testing.T) {
+func TestApplicationReadsShowOneSnapshot(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	app, env := newApplicationWithEnvironment(t, store, admin)
@@ -256,7 +256,7 @@ func TestPostgresApplicationReadsShowOneSnapshot(t *testing.T) {
 	}
 }
 
-func listedApplication(t *testing.T, store control.Store, scope tenancy.Scope, id string) (control.Application, bool) {
+func listedApplication(t *testing.T, store *Store, scope tenancy.Scope, id string) (control.Application, bool) {
 	t.Helper()
 	apps, err := store.ListApplications(tenancy.WithScope(t.Context(), scope))
 	if err != nil {
@@ -270,11 +270,11 @@ func listedApplication(t *testing.T, store control.Store, scope tenancy.Scope, i
 	return control.Application{}, false
 }
 
-// TestPostgresStoreReadsApplications checks what a read shows of an
+// TestReadsApplications checks what a read shows of an
 // application: its environments by name with their kinds, fleet counts of
 // agents that are not ignored (online only while the agent reports online), the
 // secret never, and only the applications in the caller's scope.
-func TestPostgresStoreReadsApplications(t *testing.T) {
+func TestReadsApplications(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	created, err := store.CreateApplication(admin.In(ctx), control.Application{
@@ -382,11 +382,11 @@ func TestPostgresStoreReadsApplications(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreCreatesApplicationsAtomically checks that an application
+// TestCreatesApplicationsAtomically checks that an application
 // whose initial environments cannot all be stored is refused whole: two
 // environments of one name are a conflict on the environment's name, and
 // nothing is left behind, not even the application's own name.
-func TestPostgresStoreCreatesApplicationsAtomically(t *testing.T) {
+func TestCreatesApplicationsAtomically(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	name := "Atomic " + control.NewID("app")
@@ -409,12 +409,12 @@ func TestPostgresStoreCreatesApplicationsAtomically(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreUpdatesApplicationsAndEnvironments checks renaming and
+// TestUpdatesApplicationsAndEnvironments checks renaming and
 // re-describing an application, and renaming, re-kinding and deleting its
 // environments, with the shared conflicts: names are unique among live
 // applications and, per application, among its environments; an environment
 // with agents is not deleted.
-func TestPostgresStoreUpdatesApplicationsAndEnvironments(t *testing.T) {
+func TestUpdatesApplicationsAndEnvironments(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	suffix := control.NewID("upd")
@@ -504,11 +504,11 @@ func TestPostgresStoreUpdatesApplicationsAndEnvironments(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreRotatesSecretsByVersion checks that a rotation names the
+// TestRotatesSecretsByVersion checks that a rotation names the
 // version it read: the old secret stops working at once, the new one is shown
 // once, a stale version is the conflict on /expected_secret_version, and of
 // several rotations racing on one version exactly one wins.
-func TestPostgresStoreRotatesSecretsByVersion(t *testing.T) {
+func TestRotatesSecretsByVersion(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{
@@ -595,11 +595,11 @@ func TestPostgresStoreRotatesSecretsByVersion(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreHidesDeletedApplicationDependents checks that nothing serves
+// TestHidesDeletedApplicationDependents checks that nothing serves
 // a deleted application's environments, agents or settings and that every write
 // aimed at them is not found, while its name is free for a new application that
 // starts empty.
-func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
+func TestHidesDeletedApplicationDependents(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	name := "Gone " + control.NewID("app")
@@ -714,7 +714,7 @@ func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion checks that
+// TestSerializesRegistrationWithEnvironmentDeletion checks that
 // registrations and the deletion of their environment end as a serial order of
 // them would. Three registrations into an environment without agents have
 // exactly two outcomes: the deletion goes first and succeeds, every
@@ -723,7 +723,7 @@ func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 // to 3), the environment stays, and every registration succeeded and left its
 // agent. The two serial orders run with explicit sequencing, then the same
 // checks hold while all of them race.
-func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T) {
+func TestSerializesRegistrationWithEnvironmentDeletion(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	app, err := store.CreateApplication(ctx, control.Application{Name: "Race " + control.NewID("app")})
@@ -868,12 +868,12 @@ func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T
 	})
 }
 
-// TestPostgresStoreKeepsADeletedApplicationsInventoryUntilCleanup checks that a
+// TestKeepsADeletedApplicationsInventoryUntilCleanup checks that a
 // deleted application's dependencies and baseline findings are not served by
 // any read (list, summary, export), in the application's own or in an
 // unrestricted one, but stay until a cleanup removes them, which counts them.
 // It cleans up unrestricted, so the store must belong to this test alone.
-func TestPostgresStoreKeepsADeletedApplicationsInventoryUntilCleanup(t *testing.T) {
+func TestKeepsADeletedApplicationsInventoryUntilCleanup(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Inventory " + control.NewID("app"), Environments: []control.Environment{{Name: "production", Kind: "production"}}})
@@ -957,7 +957,7 @@ func TestPostgresStoreKeepsADeletedApplicationsInventoryUntilCleanup(t *testing.
 }
 
 // editApplication updates the application as the caller of ctx.
-func editApplication(ctx context.Context, store control.Store, appID string, patch control.ApplicationPatch) (control.Application, error) {
+func editApplication(ctx context.Context, store *Store, appID string, patch control.ApplicationPatch) (control.Application, error) {
 	if app, err := store.GetApplication(ctx, appID); err == nil {
 		patch.ExpectedRevision = app.Revision
 	}
@@ -965,7 +965,7 @@ func editApplication(ctx context.Context, store control.Store, appID string, pat
 }
 
 // editEnvironment updates the environment as the caller of ctx.
-func editEnvironment(ctx context.Context, store control.Store, appID string, envID string, patch control.EnvironmentPatch) (control.Environment, error) {
+func editEnvironment(ctx context.Context, store *Store, appID string, envID string, patch control.EnvironmentPatch) (control.Environment, error) {
 	if app, err := store.GetApplication(ctx, appID); err == nil {
 		for _, env := range app.Environments {
 			if env.ID == envID {

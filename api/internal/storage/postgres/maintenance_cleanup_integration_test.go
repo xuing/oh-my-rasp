@@ -51,7 +51,7 @@ func (r *eventReplicas) cleanEvents(t *testing.T, store *Store, before time.Time
 // A cleanup deletes, bumps the months it took events from, owes analytics
 // its cleanup and audits it in one transaction: when its audit entry cannot
 // be written, nothing of it is left, and once it can, all of it is.
-func TestPostgresAnAppliedCleanupIsAuditedInItsOwnTransaction(t *testing.T) {
+func TestAnAppliedCleanupIsAuditedInItsOwnTransaction(t *testing.T) {
 	r := openEventReplicas(t)
 	store := r.withAnalytics()
 	march := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
@@ -91,7 +91,7 @@ func TestPostgresAnAppliedCleanupIsAuditedInItsOwnTransaction(t *testing.T) {
 
 // A dry run counts what a cleanup would take and changes nothing: no event,
 // generation, analytics cleanup or audit entry.
-func TestPostgresADryRunWritesNothing(t *testing.T) {
+func TestADryRunWritesNothing(t *testing.T) {
 	r := openEventReplicas(t)
 	store := r.withAnalytics()
 	march := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
@@ -109,7 +109,7 @@ func TestPostgresADryRunWritesNothing(t *testing.T) {
 // Analytics follows a cleanup through the reconciler alone: once it runs,
 // an analytics read no longer counts the events of the cleaned months, nor
 // the rule overhead rollups from before the cutoff, and keeps what is newer.
-func TestPostgresAnalyticsNoLongerCountsWhatACleanupTook(t *testing.T) {
+func TestAnalyticsNoLongerCountsWhatACleanupTook(t *testing.T) {
 	e := openProjectionEnv(t)
 	cutoff := time.Now().UTC().Truncate(time.Microsecond).AddDate(0, -2, 0)
 	e.eventAt(t, e.store, cutoff.AddDate(0, -1, 0))

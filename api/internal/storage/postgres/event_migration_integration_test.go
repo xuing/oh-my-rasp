@@ -99,7 +99,7 @@ func (inst *installationBeforeEvents) upgrade(t *testing.T) *Store {
 // old delivery markers said, so one reconcile rebuilds analytics (which the
 // ClickHouse migrations recreate empty) from every event Postgres holds, the
 // recycle bin included.
-func TestPostgresUpgradeProjectsEveryStoredEvent(t *testing.T) {
+func TestUpgradeProjectsEveryStoredEvent(t *testing.T) {
 	ctx := t.Context()
 	inst := openInstallationBeforeEvents(t)
 	inst.insertEvent(t, "evt_delivered", `delivered_to_clickhouse_at = now()`)
@@ -127,7 +127,7 @@ func TestPostgresUpgradeProjectsEveryStoredEvent(t *testing.T) {
 // An event recycled before the upgrade keeps its deleter's id and gains the
 // email the user had then, and neither changes when the user is renamed or
 // deleted afterwards.
-func TestPostgresUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
+func TestUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
 	ctx := t.Context()
 	inst := openInstallationBeforeEvents(t)
 	const operatorID = "usr_early"
@@ -150,7 +150,7 @@ func TestPostgresUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
 
 // Upgrading reads every stored severity once, as control.NormalizeEventSeverity
 // does, and keeps the value stored before as the reported one.
-func TestPostgresUpgradeReadsStoredSeveritiesAsTheNormalizerDoes(t *testing.T) {
+func TestUpgradeReadsStoredSeveritiesAsTheNormalizerDoes(t *testing.T) {
 	ctx := t.Context()
 	inst := openInstallationBeforeEvents(t)
 	reported := []string{"critical", "FATAL", " warn ", "\u00a0High\u2003", "\tdebug\n", "notice", "weird", "", "\u200bhigh"}

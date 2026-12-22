@@ -16,8 +16,8 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-func TestPostgresUsers(t *testing.T) {
-	for name, check := range map[string]func(*testing.T, control.Store, storetest.Actor){
+func TestUsers(t *testing.T) {
+	for name, check := range map[string]func(*testing.T, *Store, storetest.Actor){
 		"emails are unique":                       userEmailsAreUnique,
 		"input is validated":                      userInputIsValidated,
 		"changes need a live session":             userChangesNeedALiveSession,
@@ -26,14 +26,14 @@ func TestPostgresUsers(t *testing.T) {
 		"deletion keeps the identity":             userDeletionKeepsTheirIdentityInAudit,
 		"passwords change and revoke":             userPasswordsChangeAndRevokeSessions,
 		"disabling ends sessions":                 userDisablingEndsSessions,
-		"access is its own mode": func(t *testing.T, s control.Store, a storetest.Actor) {
+		"access is its own mode": func(t *testing.T, s *Store, a storetest.Actor) {
 			app, err := s.CreateApplication(a.In(t.Context()), control.Application{Name: "Access " + control.NewID("app")})
 			if err != nil {
 				t.Fatal(err)
 			}
 			userAccessIsItsOwnMode(t, s, a, app.ID)
 		},
-		"administrators are checked": func(t *testing.T, s control.Store, a storetest.Actor) {
+		"administrators are checked": func(t *testing.T, s *Store, a storetest.Actor) {
 			userAdministratorsAreChecked(t, s, a, newApplication(t, s, a))
 		},
 		"passwords are compared whole":    userPasswordsAreComparedWhole,
@@ -48,7 +48,7 @@ func TestPostgresUsers(t *testing.T) {
 	}
 }
 
-func newApplication(t *testing.T, store control.Store, actor storetest.Actor) string {
+func newApplication(t *testing.T, store *Store, actor storetest.Actor) string {
 	t.Helper()
 	app, err := store.CreateApplication(actor.In(t.Context()), control.Application{Name: "Scenario " + control.NewID("app")})
 	if err != nil {
@@ -59,7 +59,7 @@ func newApplication(t *testing.T, store control.Store, actor storetest.Actor) st
 
 // An account stored as restricted with no applications, which older releases
 // wrote, keeps meaning "none": reading, listing and editing it never widen it.
-func TestPostgresRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.T) {
+func TestRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Legacy"})
@@ -105,7 +105,7 @@ func TestPostgresRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.
 // Both requests are parked behind the installation lock, each proven to wait
 // there on a backend of its own, before it is released, so they really
 // overlap.
-func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
+func TestAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
 	store, bootstrap := openStore(t)
 	ctx := t.Context()
 	viewer := []control.Role{control.RoleViewer}
@@ -170,7 +170,7 @@ func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
 // index must be valid and ready (a failed build leaves one that is neither),
 // and a partial one must cover the lookup. Records that name a user who acted
 // (recycled events) keep the identity they recorded and hold no foreign key.
-func TestPostgresUserReferencesAreIndexed(t *testing.T) {
+func TestUserReferencesAreIndexed(t *testing.T) {
 	store, _ := openStore(t)
 	for _, want := range []struct{ table, column, predicate string }{
 		{"sessions", "user_id", ""},
@@ -211,7 +211,7 @@ func TestPostgresUserReferencesAreIndexed(t *testing.T) {
 }
 
 // resetPassword sets the user's password as the caller of ctx.
-func resetPassword(ctx context.Context, store control.Store, userID string, password string) error {
+func resetPassword(ctx context.Context, store *Store, userID string, password string) error {
 	user, _ := store.GetUser(ctx, userID)
 	_, err := store.ResetUserPassword(ctx, userID, password, user.Revision)
 	return err
@@ -219,7 +219,7 @@ func resetPassword(ctx context.Context, store control.Store, userID string, pass
 
 // newUser creates an enabled user with the password "initial-password" and
 // returns them.
-func newUser(t *testing.T, store control.Store, admin storetest.Actor, roles []control.Role, access control.UserAccess) control.User {
+func newUser(t *testing.T, store *Store, admin storetest.Actor, roles []control.Role, access control.UserAccess) control.User {
 	t.Helper()
 	user, err := store.CreateUser(admin.In(t.Context()), control.NewUser{
 		Email: control.NewID("person") + "@example.test", Name: "Person", Password: "initial-password", Roles: roles, Access: access,
@@ -305,14 +305,14 @@ func requireRefusal(t *testing.T, what string, err error, field string) {
 	}
 }
 
-func requireNoSession(t *testing.T, store control.Store, what string, actor storetest.Actor) {
+func requireNoSession(t *testing.T, store *Store, what string, actor storetest.Actor) {
 	t.Helper()
 	if _, err := store.UserForToken(t.Context(), actor.SessionToken); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("%s: expected the session to be revoked, got %v", what, err)
 	}
 }
 
-func requireSession(t *testing.T, store control.Store, what string, actor storetest.Actor) {
+func requireSession(t *testing.T, store *Store, what string, actor storetest.Actor) {
 	t.Helper()
 	if _, err := store.UserForToken(t.Context(), actor.SessionToken); err != nil {
 		t.Fatalf("%s: expected the session to stay valid: %v", what, err)
@@ -320,7 +320,7 @@ func requireSession(t *testing.T, store control.Store, what string, actor storet
 }
 
 // signInsOf counts the sign-ins the user authored in the audit trail.
-func signInsOf(t *testing.T, store control.Store, userID string) int {
+func signInsOf(t *testing.T, store *Store, userID string) int {
 	t.Helper()
 	count := 0
 	for _, entry := range auditEntries(t, store, "auth.login", "session") {
@@ -331,7 +331,7 @@ func signInsOf(t *testing.T, store control.Store, userID string) int {
 	return count
 }
 
-func listedUser(t *testing.T, store control.Store, id string) (control.User, bool) {
+func listedUser(t *testing.T, store *Store, id string) (control.User, bool) {
 	t.Helper()
 	users, err := store.ListUsers(t.Context(), control.UserQuery{})
 	if err != nil {
@@ -345,7 +345,7 @@ func listedUser(t *testing.T, store control.Store, id string) (control.User, boo
 	return control.User{}, false
 }
 
-func auditEntries(t *testing.T, store control.Store, action string, resource string) []control.AuditLog {
+func auditEntries(t *testing.T, store *Store, action string, resource string) []control.AuditLog {
 	t.Helper()
 	logs := storetest.AuditLogs(t, store, control.AuditFilter{})
 	var matching []control.AuditLog
@@ -358,7 +358,7 @@ func auditEntries(t *testing.T, store control.Store, action string, resource str
 }
 
 // userEmailsAreUnique checks that an email is taken whatever its case.
-func userEmailsAreUnique(t *testing.T, store control.Store, admin storetest.Actor) {
+func userEmailsAreUnique(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	user := newUser(t, store, admin, viewerRoles(), allApplications)
 	_, err := store.CreateUser(admin.In(t.Context()), control.NewUser{
@@ -374,7 +374,7 @@ func userEmailsAreUnique(t *testing.T, store control.Store, admin storetest.Acto
 // application list: selected with no applications stays selected, nothing
 // widens it, unknown applications are a field error, and administrators
 // always see everything.
-func userAccessIsItsOwnMode(t *testing.T, store control.Store, admin storetest.Actor, applicationID string) {
+func userAccessIsItsOwnMode(t *testing.T, store *Store, admin storetest.Actor, applicationID string) {
 	t.Helper()
 	ctx := t.Context()
 	none := newUser(t, store, admin, viewerRoles(), selectedApplications())
@@ -429,7 +429,7 @@ func userAccessIsItsOwnMode(t *testing.T, store control.Store, admin storetest.A
 }
 
 // userInputIsValidated checks the field errors of create, update and list.
-func userInputIsValidated(t *testing.T, store control.Store, admin storetest.Actor) {
+func userInputIsValidated(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	create := func(user control.NewUser) error {
@@ -501,7 +501,7 @@ func userInputIsValidated(t *testing.T, store control.Store, admin storetest.Act
 // re-validate the session they come with: an unknown session, or one a
 // demotion revoked, is unauthorized and changes nothing. Whether the account
 // may make the change at all is the request's rule, which the edge brings.
-func userChangesNeedALiveSession(t *testing.T, store control.Store, admin storetest.Actor) {
+func userChangesNeedALiveSession(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	target := newUser(t, store, admin, viewerRoles(), allApplications)
@@ -543,7 +543,7 @@ func userChangesNeedALiveSession(t *testing.T, store control.Store, admin storet
 
 // userCallersProtectTheirOwnAccount checks the refusals of a caller acting on
 // themselves.
-func userCallersProtectTheirOwnAccount(t *testing.T, store control.Store, admin storetest.Actor) {
+func userCallersProtectTheirOwnAccount(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	// A second administrator keeps these refusals about "self", not "last admin".
@@ -572,7 +572,7 @@ func userCallersProtectTheirOwnAccount(t *testing.T, store control.Store, admin 
 // lands, the other administrator's session is gone, so the second request is
 // refused and one active administrator remains. (The concurrent form runs on
 // Postgres.) It makes its own administrators, so the shared one stays.
-func administratorsCannotRemoveEachOther(t *testing.T, store control.Store, admin storetest.Actor) {
+func administratorsCannotRemoveEachOther(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	older := newUser(t, store, admin, []control.Role{control.RoleAdmin}, allApplications)
@@ -600,7 +600,7 @@ func administratorsCannotRemoveEachOther(t *testing.T, store control.Store, admi
 
 // userDeletionKeepsTheirIdentityInAudit checks that deleting a user removes
 // their sessions and login and leaves their email in the audit trail.
-func userDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, admin storetest.Actor) {
+func userDeletionKeepsTheirIdentityInAudit(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	person := newUser(t, store, admin, viewerRoles(), allApplications)
@@ -642,7 +642,7 @@ func userDeletionKeepsTheirIdentityInAudit(t *testing.T, store control.Store, ad
 // reset: a wrong current password is a field error that leaves the session
 // alone, the change keeps this session and ends the others, a reset ends
 // them all, and passwords are used exactly as typed.
-func userPasswordsChangeAndRevokeSessions(t *testing.T, store control.Store, admin storetest.Actor) {
+func userPasswordsChangeAndRevokeSessions(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	person := newUser(t, store, admin, viewerRoles(), allApplications)
@@ -697,7 +697,7 @@ func userPasswordsChangeAndRevokeSessions(t *testing.T, store control.Store, adm
 
 // userDisablingEndsSessions checks that disabling and role changes end the
 // user's sessions and that a disabled user can be enabled again.
-func userDisablingEndsSessions(t *testing.T, store control.Store, admin storetest.Actor) {
+func userDisablingEndsSessions(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	person := newUser(t, store, admin, viewerRoles(), allApplications)
@@ -729,7 +729,7 @@ func userDisablingEndsSessions(t *testing.T, store control.Store, admin storetes
 // before the administrator override sets access to all: creating an
 // administrator, promoting a user and editing an administrator refuse ids that
 // name no application, and change nothing.
-func userAdministratorsAreChecked(t *testing.T, store control.Store, admin storetest.Actor, applicationID string) {
+func userAdministratorsAreChecked(t *testing.T, store *Store, admin storetest.Actor, applicationID string) {
 	t.Helper()
 	ctx := t.Context()
 	missing := selectedApplications(applicationID, "app_does_not_exist")
@@ -767,7 +767,7 @@ func userAdministratorsAreChecked(t *testing.T, store control.Store, admin store
 // userPasswordsAreComparedWhole checks that a password that only begins like
 // the stored one is incorrect, at sign-in and as the current password: bcrypt
 // reads at most 72 bytes, and the rest of a longer value must not be ignored.
-func userPasswordsAreComparedWhole(t *testing.T, store control.Store, admin storetest.Actor) {
+func userPasswordsAreComparedWhole(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	longest := strings.Repeat("p", control.MaxPasswordBytes)
@@ -789,10 +789,10 @@ func userPasswordsAreComparedWhole(t *testing.T, store control.Store, admin stor
 	}
 }
 
-// TestPostgresLegacyShortCurrentPasswordStillWorks checks that an account whose
+// TestLegacyShortCurrentPasswordStillWorks checks that an account whose
 // password predates the length rules, here the one the actor is signed in
 // with, can still present it.
-func TestPostgresLegacyShortCurrentPasswordStillWorks(t *testing.T) {
+func TestLegacyShortCurrentPasswordStillWorks(t *testing.T) {
 	store, actor := seedStore(t, migrationstest.Open(t), time.Now, "short")
 	current := "short"
 	if len(current) >= control.MinPasswordLength {
@@ -806,7 +806,7 @@ func TestPostgresLegacyShortCurrentPasswordStillWorks(t *testing.T) {
 // userDeletionKeepsAuthoredRecords checks that records a deleted user
 // authored stay as they were recorded: the system settings and protection
 // settings keep their editor, and a recycled event its deleter.
-func userDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin storetest.Actor) {
+func userDeletionKeepsAuthoredRecords(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Authored " + control.NewID("app")})
@@ -862,7 +862,7 @@ func userDeletionKeepsAuthoredRecords(t *testing.T, store control.Store, admin s
 // userSearchMatchesNameOrEmail checks that the search term is looked for in
 // the name and in the email separately: a term that only appears when the two
 // are read together matches nothing.
-func userSearchMatchesNameOrEmail(t *testing.T, store control.Store, admin storetest.Actor) {
+func userSearchMatchesNameOrEmail(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	tag := strings.ToLower(control.NewID("s"))
 	person, err := store.CreateUser(admin.In(t.Context()), control.NewUser{Email: tag + "@example.test", Name: "Bob " + tag, Password: initialPassword, Roles: viewerRoles(), Access: allApplications})
@@ -886,10 +886,10 @@ func userSearchMatchesNameOrEmail(t *testing.T, store control.Store, admin store
 	}
 }
 
-// TestPostgresSessionsExpireAtTheirExpiryTime checks the boundary: a session is
+// TestSessionsExpireAtTheirExpiryTime checks the boundary: a session is
 // live before its expiry time and gone at it, for reading and for every write
 // that re-validates it. clock is the store's clock.
-func TestPostgresSessionsExpireAtTheirExpiryTime(t *testing.T) {
+func TestSessionsExpireAtTheirExpiryTime(t *testing.T) {
 	clock := newClock(time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC))
 	store, admin := openStoreAt(t, clock.Now)
 	ctx := t.Context()
@@ -923,14 +923,14 @@ func TestPostgresSessionsExpireAtTheirExpiryTime(t *testing.T) {
 	}
 }
 
-// TestPostgresRecordsTheLastSignIn checks, at exact times of the store's clock,
+// TestRecordsTheLastSignIn checks, at exact times of the store's clock,
 // that every successful sign-in is recorded and listed with the session
 // expiring a TTL after it, that a user who never signed in has none, that a
 // refused sign-in changes nothing, and that the recorded time never moves
 // backwards: a sign-in made while the clock reads earlier than the recorded one
 // (another replica running behind) keeps the later time. clock is the store's
 // clock.
-func TestPostgresRecordsTheLastSignIn(t *testing.T) {
+func TestRecordsTheLastSignIn(t *testing.T) {
 	clock := newClock(time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC))
 	store, admin := openStoreAt(t, clock.Now)
 	ctx := t.Context()
@@ -977,7 +977,7 @@ func TestPostgresRecordsTheLastSignIn(t *testing.T) {
 // userResultsCannotChangeTheStore checks that nothing a store method returns
 // aliases stored state: scribbling over every mutable field of each returned
 // user, from every method that returns one, leaves the account as it was.
-func userResultsCannotChangeTheStore(t *testing.T, store control.Store, admin storetest.Actor) {
+func userResultsCannotChangeTheStore(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
 	person := newUser(t, store, admin, viewerRoles(), allApplications)

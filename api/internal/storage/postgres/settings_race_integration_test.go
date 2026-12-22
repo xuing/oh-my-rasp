@@ -31,7 +31,7 @@ type raceScopes struct {
 	env1, env2 control.SettingsScope
 }
 
-func newRaceScopes(t *testing.T, store control.Store, actor storetest.Actor) raceScopes {
+func newRaceScopes(t *testing.T, store *Store, actor storetest.Actor) raceScopes {
 	t.Helper()
 	ctx := t.Context()
 	app, err := store.CreateApplication(actor.In(ctx), control.Application{Name: "Settings race " + control.NewID("race")})
@@ -59,7 +59,7 @@ type raceWrite struct {
 	patch    control.SettingsPatch
 }
 
-func (w raceWrite) run(ctx context.Context, store control.Store, actor storetest.Actor, scopes raceScopes) error {
+func (w raceWrite) run(ctx context.Context, store *Store, actor storetest.Actor, scopes raceScopes) error {
 	patch := w.patch
 	patch.ExpectedRevision = w.revision
 	_, err := store.UpdateScopeSettings(actor.In(ctx), w.scope(scopes), patch)
@@ -68,7 +68,7 @@ func (w raceWrite) run(ctx context.Context, store control.Store, actor storetest
 
 // outcome renders everything the two writes left behind: how each ended, the
 // revision and settings of each scope, and the audit rows of the application.
-func raceOutcome(t *testing.T, store control.Store, scopes raceScopes, errs [2]error) string {
+func raceOutcome(t *testing.T, store *Store, scopes raceScopes, errs [2]error) string {
 	t.Helper()
 	ended := func(err error) string {
 		var conflict control.ConflictError
@@ -158,7 +158,7 @@ var settingsRaces = []struct {
 // Nothing says which writer comes first. Whichever does, the two end as one
 // of the two serial orders: repeated on fresh applications, no
 // run may end any other way.
-func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *testing.T) {
+func TestSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *testing.T) {
 	writes := settingsRaceWrites()
 	setup, admin := openStore(t)
 	for _, race := range settingsRaces {

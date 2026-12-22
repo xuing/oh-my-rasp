@@ -11,14 +11,14 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
-// TestPostgresStoreLayersScopeSettings walks one application and environment
+// TestLayersScopeSettings walks one application and environment
 // through the settings lifecycle: defaults, values set at each scope and
 // inherited, a stale revision refused, fields cleared back to the parent or the
 // default, the decision model replaced whole and withdrawn, and the agent
 // config that follows each step. Results must be copies, scopes outside the
 // application are not found, writes are audited, and deleting the application
 // leaves nothing readable.
-func TestPostgresStoreLayersScopeSettings(t *testing.T) {
+func TestLayersScopeSettings(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	suffix := control.NewID("set")
@@ -210,10 +210,10 @@ func TestPostgresStoreLayersScopeSettings(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreSerializesConcurrentSettingsWrites starts writers that all
+// TestSerializesConcurrentSettingsWrites starts writers that all
 // loaded the same revision: exactly one succeeds, the others are refused as
 // stale, and the stored settings are the winner's.
-func TestPostgresStoreSerializesConcurrentSettingsWrites(t *testing.T) {
+func TestSerializesConcurrentSettingsWrites(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Concurrent settings " + control.NewID("set")})
@@ -264,7 +264,7 @@ func TestPostgresStoreSerializesConcurrentSettingsWrites(t *testing.T) {
 }
 
 // settingsAuditRows is the settings.update rows of one application, by id.
-func settingsAuditRows(t *testing.T, store control.Store, appID string) map[string]control.AuditLog {
+func settingsAuditRows(t *testing.T, store *Store, appID string) map[string]control.AuditLog {
 	t.Helper()
 	logs := storetest.AuditLogs(t, store, control.AuditFilter{})
 	rows := map[string]control.AuditLog{}
@@ -276,14 +276,13 @@ func settingsAuditRows(t *testing.T, store control.Store, appID string) map[stri
 	return rows
 }
 
-// TestPostgresStoreAuditsSettingsWrites checks the audit trail of settings
+// TestAuditsSettingsWrites checks the audit trail of settings
 // writes: each successful write adds exactly one row that names who wrote, the
 // application, the environment (empty at the application), and the settings set
 // and cleared; a write that is stale, invalid or changes nothing adds none. A
 // row read back cannot be used to change the one the store keeps. Details are
-// compared as JSON, which is how an audit log is shown and the one form the
-// stores share (one holds lists as []string, the other as []any).
-func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
+// compared as JSON, which is how an audit log is shown.
+func TestAuditsSettingsWrites(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Audited " + control.NewID("aud")})
@@ -408,12 +407,12 @@ func TestPostgresStoreAuditsSettingsWrites(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreKeepsOneSpellingOfTheDecisionEndpoint checks that a decision
+// TestKeepsOneSpellingOfTheDecisionEndpoint checks that a decision
 // model's endpoint is kept in one spelling whatever the client sent: trimmed,
 // with the scheme in lower case and the host as sent. Sending the same model
 // again in a different spelling is then a write that changes nothing, refused
 // as one and not audited, and a different spelling of another host is a change.
-func TestPostgresStoreKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {
+func TestKeepsOneSpellingOfTheDecisionEndpoint(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Canonical " + control.NewID("can")})

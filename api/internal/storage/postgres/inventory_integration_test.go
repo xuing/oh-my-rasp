@@ -75,7 +75,7 @@ type inventoryFixture struct {
 	reporting context.Context
 }
 
-func newInventoryFixture(t *testing.T, store control.Store, admin storetest.Actor) inventoryFixture {
+func newInventoryFixture(t *testing.T, store *Store, admin storetest.Actor) inventoryFixture {
 	t.Helper()
 	ctx := t.Context()
 	var f inventoryFixture
@@ -102,7 +102,7 @@ func newInventoryFixture(t *testing.T, store control.Store, admin storetest.Acto
 	return f
 }
 
-func (f inventoryFixture) ingestDependency(t *testing.T, store control.Store, dep control.Dependency) control.Dependency {
+func (f inventoryFixture) ingestDependency(t *testing.T, store *Store, dep control.Dependency) control.Dependency {
 	t.Helper()
 	stored, err := store.IngestDependency(f.reporting, dep)
 	if err != nil {
@@ -119,7 +119,7 @@ func dependencyNames(page control.DependencyPage) []string {
 	return names
 }
 
-func listDependencies(t *testing.T, store control.Store, query control.DependencyQuery) control.DependencyPage {
+func listDependencies(t *testing.T, store *Store, query control.DependencyQuery) control.DependencyPage {
 	t.Helper()
 	page, err := store.ListDependencies(tenancy.WithScope(t.Context(), tenancy.All()), query)
 	if err != nil {
@@ -143,11 +143,11 @@ func requireValidation(t *testing.T, what string, err error, path string, code s
 	}
 }
 
-// TestPostgresStoreDependencyInventory checks the dependency grain
+// TestDependencyInventory checks the dependency grain
 // (application, environment, package, version, ecosystem), the severity order
 // of vulnerabilities, the shared filter set of list, summary and stream, the
 // list order and its paging.
-func TestPostgresStoreDependencyInventory(t *testing.T) {
+func TestDependencyInventory(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)
@@ -355,10 +355,10 @@ func repeatRune(r rune, n int) []rune {
 	return runes
 }
 
-// TestPostgresStoreBaselineFindings checks that re-reporting a finding keeps
+// TestBaselineFindings checks that re-reporting a finding keeps
 // its row and id, the list order, the filters, the paging total and the
 // reporting agent's display name.
-func TestPostgresStoreBaselineFindings(t *testing.T) {
+func TestBaselineFindings(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	f := newInventoryFixture(t, store, admin)

@@ -29,7 +29,7 @@ func (o *observabilityStub) Observability(ctx context.Context, query control.Obs
 	return o.report, nil
 }
 
-func TestPostgresObservabilityWithoutAnalyticsStorageIsUnavailableNotEmpty(t *testing.T) {
+func TestObservabilityWithoutAnalyticsStorageIsUnavailableNotEmpty(t *testing.T) {
 	store, _ := openStore(t)
 	store.WithEventAnalytics(nil)
 	report, err := store.Observability(t.Context(), control.ObservabilityQuery{})
@@ -44,7 +44,7 @@ func TestPostgresObservabilityWithoutAnalyticsStorageIsUnavailableNotEmpty(t *te
 	}
 }
 
-func TestPostgresObservabilityNamesAttributedPoliciesAndPassesTheQueryOn(t *testing.T) {
+func TestObservabilityNamesAttributedPoliciesAndPassesTheQueryOn(t *testing.T) {
 	store, admin := openStore(t)
 	policy, err := store.CreatePolicy(admin.In(t.Context()), control.PolicyDraft{Name: "Observed " + control.NewID("pol")})
 	if err != nil {
@@ -92,7 +92,7 @@ func populatedReport(policyIDs ...string) control.ObservabilityReport {
 
 // Naming policies is an extra: an id the database cannot represent, or a lookup
 // that fails, leaves the names off and every dataset in the report.
-func TestPostgresObservabilityKeepsEveryDatasetWhenPolicyNamesCannotBeLookedUp(t *testing.T) {
+func TestObservabilityKeepsEveryDatasetWhenPolicyNamesCannotBeLookedUp(t *testing.T) {
 	policyName := func(store *Store, admin storetest.Actor) control.Policy {
 		policy, err := store.CreatePolicy(admin.In(t.Context()), control.PolicyDraft{Name: "Named " + control.NewID("pol")})
 		if err != nil {
@@ -194,7 +194,7 @@ func anotherStore(t *testing.T, store *Store) *Store {
 	return NewStore(pgtest.Reopen(t, store.db), time.Now)
 }
 
-func TestPostgresOverviewReadsOneSnapshot(t *testing.T) {
+func TestOverviewReadsOneSnapshot(t *testing.T) {
 	store, admin := openStore(t)
 	query, ingest := overviewFixture(t, store, admin)
 	ingest(store, "high", "sql", "block")
@@ -232,7 +232,7 @@ func TestPostgresOverviewReadsOneSnapshot(t *testing.T) {
 
 // Classes are folded in SQL, so a flood of distinct spellings in one bucket
 // costs the database a handful of rows, not one per spelling.
-func TestPostgresOverviewQueriesReturnBoundedRows(t *testing.T) {
+func TestOverviewQueriesReturnBoundedRows(t *testing.T) {
 	store, admin := openStore(t)
 	query, ingest := overviewFixture(t, store, admin)
 	for i := range 60 {
@@ -253,10 +253,10 @@ func TestPostgresOverviewQueriesReturnBoundedRows(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreOverviewCounts runs one set of attacks, errors and
+// TestOverviewCounts runs one set of attacks, errors and
 // recycle-bin events through the store's Overview and checks every figure of the
 // window and of the window before it.
-func TestPostgresStoreOverviewCounts(t *testing.T) {
+func TestOverviewCounts(t *testing.T) {
 	store, admin := openStore(t)
 	ctx := admin.In(t.Context())
 	app, err := store.CreateApplication(ctx, control.Application{Name: "Overview " + control.NewID("app")})
@@ -380,13 +380,13 @@ func TestPostgresStoreOverviewCounts(t *testing.T) {
 	}
 }
 
-// TestPostgresStoreOverviewFoldsSpellings ingests attacks whose severity, hook,
+// TestOverviewFoldsSpellings ingests attacks whose severity, hook,
 // algorithm and action are spelled in ways the overview must fold together: the
 // historical severity names, case and padding, and more than 500 distinct
 // unrecognized values that a cap applied before folding would cut off. Its
 // scenario returns the application whose events it ingested, for
 // withOutboxCleanup to remove.
-func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
+func TestOverviewFoldsSpellings(t *testing.T) {
 	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
 		ctx := admin.In(t.Context())
@@ -441,12 +441,12 @@ func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
 	})
 }
 
-// TestPostgresStoreOverviewCountsEventsUntilTheyArePurged follows an attack and
+// TestOverviewCountsEventsUntilTheyArePurged follows an attack and
 // a performance sample through the recycle bin: the overview, the event totals
 // and, where the store serves them, detection latency and agent overhead count
 // them while they are live, recycled, restored and recycled again, and stop
 // once they are purged.
-func TestPostgresStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
+func TestOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
 	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
 		ctx := admin.In(t.Context())
@@ -518,7 +518,7 @@ func TestPostgresStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
 // overviewApplication is an application with a production environment and a
 // two-hour window of the overview, for the scenarios that feed one kind of
 // attack through the store.
-func overviewApplication(t *testing.T, store control.Store, admin storetest.Actor, label string) (control.Application, control.Environment, control.AnalyticsWindow) {
+func overviewApplication(t *testing.T, store *Store, admin storetest.Actor, label string) (control.Application, control.Environment, control.AnalyticsWindow) {
 	t.Helper()
 	app, err := store.CreateApplication(admin.In(t.Context()), control.Application{Name: label + " " + control.NewID("app")})
 	if err != nil {
@@ -532,12 +532,12 @@ func overviewApplication(t *testing.T, store control.Store, admin storetest.Acto
 	return app, prod, control.AnalyticsWindow{From: from, To: from.Add(2 * time.Hour), Bucket: control.BucketHour}
 }
 
-// TestPostgresStoreOverviewFoldsActionPadding checks that an action is
+// TestOverviewFoldsActionPadding checks that an action is
 // classified after one ASCII trim: padding of control characters and spaces
 // goes, but a no-break or ideographic space is part of the value and makes the
 // action unknown. The window before gets one padded attack too. Its scenario
 // returns the application it ingested for, for withOutboxCleanup to remove.
-func TestPostgresStoreOverviewFoldsActionPadding(t *testing.T) {
+func TestOverviewFoldsActionPadding(t *testing.T) {
 	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
 		app, prod, window := overviewApplication(t, store, admin, "Padding")
@@ -578,12 +578,12 @@ func TestPostgresStoreOverviewFoldsActionPadding(t *testing.T) {
 	})
 }
 
-// TestPostgresStoreOverviewFoldsAlgorithmAliases ingests attacks under two
+// TestOverviewFoldsAlgorithmAliases ingests attacks under two
 // genuine aliases of one algorithm. Twelve other algorithms have three attacks
 // each and the aliases two each, so neither spelling reaches the top ten alone
 // and the folded algorithm, with four, ranks first. Its scenario returns the
 // application it ingested for, for withOutboxCleanup to remove.
-func TestPostgresStoreOverviewFoldsAlgorithmAliases(t *testing.T) {
+func TestOverviewFoldsAlgorithmAliases(t *testing.T) {
 	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
 		const alias, canonical = "command_execution_shell_meta", "command_userinput"
@@ -623,12 +623,12 @@ func TestPostgresStoreOverviewFoldsAlgorithmAliases(t *testing.T) {
 	})
 }
 
-// TestPostgresStoreRuleOverheadNamesOnlyVisiblePolicies checks that a policy is
+// TestRuleOverheadNamesOnlyVisiblePolicies checks that a policy is
 // named only where the caller may see it. An agent chooses the policy id it
 // reports with its telemetry, so an application can report another
 // application's policy id. seed makes the store hold rule overhead of app
 // attributed to each of the policy ids.
-func TestPostgresStoreRuleOverheadNamesOnlyVisiblePolicies(t *testing.T) {
+func TestRuleOverheadNamesOnlyVisiblePolicies(t *testing.T) {
 	store, admin := openStore(t)
 	stub := &observabilityStub{report: control.NewObservabilityReport()}
 	store.WithEventAnalytics(stub)

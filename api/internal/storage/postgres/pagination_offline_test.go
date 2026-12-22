@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestPostgresEventFreshnessReadsTheLatestOfEachType(t *testing.T) {
+func TestEventFreshnessReadsTheLatestOfEachType(t *testing.T) {
 	db := openCaptureDB(t)
 	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
 	capturedDriver.queryHandler = func(query string, args []driver.NamedValue) (driver.Rows, error) {

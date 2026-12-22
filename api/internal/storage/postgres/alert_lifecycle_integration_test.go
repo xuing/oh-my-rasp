@@ -16,6 +16,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/alerting"
 	"github.com/ohmyrasp/control-plane/internal/control"
+	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 // alertCancellationTakesOnlyWhatNoDispatchHolds checks the one cancellation
@@ -23,11 +24,10 @@ import (
 // disable and never dispatched, and one a dispatch holds is in flight, left
 // to finish and record its outcome. Only the dispatch's own token completes
 // it, and only once.
-func alertCancellationTakesOnlyWhatNoDispatchHolds(t *testing.T, h alertHarness) {
+func alertCancellationTakesOnlyWhatNoDispatchHolds(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
-	store := h.Store
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	first := f.rule(f.app.ID, "First", "hook == first")
 	second := f.rule(f.app.ID, "Second", "hook == second")
 	f.fireHook("first", "high")
@@ -38,7 +38,7 @@ func alertCancellationTakesOnlyWhatNoDispatchHolds(t *testing.T, h alertHarness)
 		t.Fatalf("the oldest delivery is dispatched, its attempt counted: %+v %v %v", dispatched, found, err)
 	}
 
-	if err := store.DeleteAlertRule(h.Admin.In(ctx), second.ID); err != nil {
+	if err := store.DeleteAlertRule(admin.In(ctx), second.ID); err != nil {
 		t.Fatalf("delete the second rule while the first is in flight: %v", err)
 	}
 	f.disable(first.ID)
@@ -72,29 +72,28 @@ func alertCancellationTakesOnlyWhatNoDispatchHolds(t *testing.T, h alertHarness)
 // dispatch may take it over, counting another attempt: the first dispatch
 // can no longer record an outcome. A dispatch whose lease ran out that no one
 // took over still records its outcome, since its send was the only one.
-func alertDispatchHoldsUntilItsLeaseRunsOut(t *testing.T, h alertHarness) {
+func alertDispatchHoldsUntilItsLeaseRunsOut(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
-	store := h.Store
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule(f.app.ID, "Taken over", "true")
 	f.fire("high")
 	id := f.delivery(rule.ID).ID
 	if first := dispatchAs(t, store, "worker-a", time.Minute); len(first) != 1 || first[0].LeaseUntil == nil {
 		t.Fatalf("worker-a dispatches the delivery under a lease: %+v", first)
 	}
-	h.Elapse(t, time.Minute-time.Second)
+	elapseLeases(t, store, time.Minute-time.Second)
 	if got := dispatchAs(t, store, "worker-b", time.Minute); len(got) != 0 {
 		t.Fatalf("a second before the lease runs out, the dispatch is not taken over: %s", brief(got))
 	}
-	h.Elapse(t, 2*time.Second)
+	elapseLeases(t, store, 2*time.Second)
 	if got := dispatchAs(t, store, "worker-b", time.Minute); len(got) != 1 || got[0].ID != id || got[0].ClaimedBy != "worker-b" || got[0].Attempts != 2 {
 		t.Fatalf("a second after, worker-b takes it over with a second attempt: %+v", got)
 	}
 	if _, err := store.CompleteAlertDelivery(ctx, "worker-a", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
 		t.Fatalf("the first dispatch can no longer record an outcome, got %v", err)
 	}
-	h.Elapse(t, 2*time.Minute)
+	elapseLeases(t, store, 2*time.Minute)
 	if got, err := store.CompleteAlertDelivery(ctx, "worker-b", id, "delivered", "", 0); err != nil || got.Status != "delivered" || got.Attempts != 2 {
 		t.Fatalf("a send that outlived its lease, which no one took over, records its outcome: %+v %v", got, err)
 	}
@@ -102,10 +101,9 @@ func alertDispatchHoldsUntilItsLeaseRunsOut(t *testing.T, h alertHarness) {
 
 // alertRetryWaitsOnTheStoreClock checks that a retry becomes due when its
 // delay has passed on the store's clock, and not before.
-func alertRetryWaitsOnTheStoreClock(t *testing.T, h alertHarness) {
+func alertRetryWaitsOnTheStoreClock(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store := h.Store
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule(f.app.ID, "Retried", "true")
 	f.fire("high")
 	id := f.delivery(rule.ID).ID
@@ -114,11 +112,11 @@ func alertRetryWaitsOnTheStoreClock(t *testing.T, h alertHarness) {
 	if err != nil || got.Status != "queued" || got.Attempts != 1 || got.NextAttemptAt == nil {
 		t.Fatalf("the failure queues a retry: %#v %v", got, err)
 	}
-	h.Elapse(t, 4*time.Minute)
+	elapseLeases(t, store, 4*time.Minute)
 	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
 		t.Fatalf("a retry is not due before its delay: %s", brief(dispatched))
 	}
-	h.Elapse(t, 2*time.Minute)
+	elapseLeases(t, store, 2*time.Minute)
 	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 1 || dispatched[0].ID != id || dispatched[0].Attempts != 2 {
 		t.Fatalf("the retry is due once its delay passed, as the second attempt: %+v", dispatched)
 	}
@@ -129,14 +127,13 @@ func alertRetryWaitsOnTheStoreClock(t *testing.T, h alertHarness) {
 // retry or gives up, the send ends cancelled with its attempt and its real
 // error, and nothing is sent once the rule is enabled again, even when the
 // rule was enabled again before the send ended.
-func alertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h alertHarness) {
+func alertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	const reason = "the https target hooks.example.test did not answer in time"
-	store := h.Store
 	for _, outcome := range []string{"queued", "failed"} {
 		for _, enabledFirst := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, enabled again before it ended: %v", outcome, enabledFirst), func(t *testing.T) {
-				f := newAlertFixture(t, h)
+				f := newAlertFixture(t, store, admin)
 				rule := f.rule(f.app.ID, "Flaky", "true")
 				f.fire("high")
 				id := f.delivery(rule.ID).ID
@@ -152,7 +149,7 @@ func alertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h alertH
 				if !enabledFirst {
 					f.enable(rule.ID)
 				}
-				h.Elapse(t, time.Hour)
+				elapseLeases(t, store, time.Hour)
 				if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
 					t.Fatalf("nothing queued before the disable is sent after enabling: %s", brief(dispatched))
 				}
@@ -167,9 +164,9 @@ func alertSendThatFailsAfterItsActivationEndedIsCancelled(t *testing.T, h alertH
 // alertDispatchHandsOutTheOldestFirst checks that dispatches take deliveries
 // in the order they were created. Eight deliveries with random IDs leave one
 // chance in 40320 that another order passes.
-func alertDispatchHandsOutTheOldestFirst(t *testing.T, h alertHarness) {
+func alertDispatchHandsOutTheOldestFirst(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule(f.app.ID, "Ordered", "true")
 	const deliveries = 8
 	for range deliveries {
@@ -180,7 +177,7 @@ func alertDispatchHandsOutTheOldestFirst(t *testing.T, h alertHarness) {
 		want = append([]string{delivery.ID}, want...)
 	}
 	var got []string
-	for _, delivery := range dispatchAs(t, h.Store, "worker-a", time.Minute) {
+	for _, delivery := range dispatchAs(t, store, "worker-a", time.Minute) {
 		got = append(got, delivery.ID)
 	}
 	if len(want) != deliveries || !slices.Equal(got, want) {
@@ -191,10 +188,9 @@ func alertDispatchHandsOutTheOldestFirst(t *testing.T, h alertHarness) {
 // alertCompletionRecordsTheWorkersErrorAsSanitized checks that an error
 // recorded with a completion reads back as the worker's own wording, which
 // readers who may not see the target are shown, whatever the outcome.
-func alertCompletionRecordsTheWorkersErrorAsSanitized(t *testing.T, h alertHarness) {
+func alertCompletionRecordsTheWorkersErrorAsSanitized(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store := h.Store
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule(f.app.ID, "Worded", "true")
 	f.fire("high")
 	id := f.delivery(rule.ID).ID
@@ -215,12 +211,12 @@ func alertCompletionRecordsTheWorkersErrorAsSanitized(t *testing.T, h alertHarne
 // against a webhook that answers only after the rule was disabled. A failure
 // the worker gives up on at once (HTTP 400) and one on the last attempt it
 // allows (HTTP 503) both end cancelled, with the attempt and its error.
-func alertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h alertHarness) {
+func alertWorkerFailureAfterADisableEndsCancelled(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	for name, answer := range map[string]int{"a permanent failure": http.StatusBadRequest, "the last allowed attempt": http.StatusServiceUnavailable} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			f := newAlertFixture(t, h)
+			f := newAlertFixture(t, store, admin)
 			var once sync.Once
 			reached, release := make(chan struct{}), make(chan struct{})
 			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -229,14 +225,9 @@ func alertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h alertHarness) 
 				w.WriteHeader(answer)
 			}))
 			defer webhook.Close()
-			rule, err := h.Store.CreateAlertRule(h.Admin.In(ctx), control.AlertRule{
-				ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			rule := f.ruleTo(name, webhook.URL)
 			f.fire("high")
-			worker := newAlertWorker(t, h.Store, alerting.Options{AllowPrivateTargets: true, MaxAttempts: 1})
+			worker := newAlertWorker(t, store, alerting.Options{AllowPrivateTargets: true, MaxAttempts: 1})
 			done := make(chan error, 1)
 			go func() {
 				_, err := worker.ProcessOnce(ctx)
@@ -265,16 +256,15 @@ func alertWorkerFailureAfterADisableEndsCancelled(t *testing.T, h alertHarness) 
 // dies while sending, as its rule is disabled: once the lease runs out and the
 // rule is enabled again, the delivery is cancelled, not sent a second time.
 // The lost send keeps its attempt, since it may have reached the target.
-func alertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, h alertHarness) {
+func alertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store := h.Store
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule(f.app.ID, "Interrupted", "true")
 	f.fire("high")
 	id := f.delivery(rule.ID).ID
 	dispatchAs(t, store, "worker-a", time.Minute)
 	f.disable(rule.ID)
-	h.Elapse(t, time.Hour)
+	elapseLeases(t, store, time.Hour)
 	f.enable(rule.ID)
 	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
 		t.Fatalf("a delivery queued before the disable is not sent again: %s", brief(dispatched))
@@ -293,12 +283,12 @@ func alertSendLostDuringADisableIsNotRepeatedAfterReenabling(t *testing.T, h ale
 // delivery id, so a target can tell the two apart; when that send would be
 // past the attempt limit the delivery fails instead, and the target is not
 // called again.
-func alertWorkerDyingAfterTheTargetAnsweredSendsAgain(t *testing.T, h alertHarness) {
+func alertWorkerDyingAfterTheTargetAnsweredSendsAgain(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	for name, maxAttempts := range map[string]int{"attempts left": 2, "attempts spent": 1} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			f := newAlertFixture(t, h)
+			f := newAlertFixture(t, store, admin)
 			var mu sync.Mutex
 			var received []string
 			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -310,22 +300,17 @@ func alertWorkerDyingAfterTheTargetAnsweredSendsAgain(t *testing.T, h alertHarne
 				w.WriteHeader(http.StatusAccepted)
 			}))
 			defer webhook.Close()
-			rule, err := h.Store.CreateAlertRule(h.Admin.In(ctx), control.AlertRule{
-				ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			rule := f.ruleTo(name, webhook.URL)
 			f.fire("high")
 			id := f.delivery(rule.ID).ID
 			options := alerting.Options{AllowPrivateTargets: true, MaxAttempts: maxAttempts}
 
-			dying := newAlertWorker(t, diesBeforeRecording{h.Store}, options)
+			dying := newAlertWorker(t, diesBeforeRecording{store}, options)
 			if _, err := dying.ProcessOnce(ctx); !errors.Is(err, errWorkerDied) {
 				t.Fatalf("the worker dies before recording, got %v", err)
 			}
-			h.Elapse(t, time.Hour)
-			processed, err := newAlertWorker(t, h.Store, options).ProcessOnce(ctx)
+			elapseLeases(t, store, time.Hour)
+			processed, err := newAlertWorker(t, store, options).ProcessOnce(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -350,7 +335,7 @@ var errWorkerDied = errors.New("the worker died")
 
 // diesBeforeRecording is a store a worker dies against after its request
 // ended: no outcome is ever recorded.
-type diesBeforeRecording struct{ control.Store }
+type diesBeforeRecording struct{ *Store }
 
 func (diesBeforeRecording) CompleteAlertDelivery(context.Context, string, string, string, string, time.Duration) (control.AlertDelivery, error) {
 	return control.AlertDelivery{}, errWorkerDied
@@ -359,10 +344,9 @@ func (diesBeforeRecording) CompleteAlertDelivery(context.Context, string, string
 // alertDeliveryErasedInFlightRecordsNoOutcome checks a delivery that
 // maintenance cleanup erases while it is in flight: the send's outcome is
 // refused, as for a dispatch taken over, and nothing is left to send again.
-func alertDeliveryErasedInFlightRecordsNoOutcome(t *testing.T, h alertHarness) {
+func alertDeliveryErasedInFlightRecordsNoOutcome(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
-	store, admin := h.Store, h.Admin
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	rule := f.rule(f.app.ID, "Erased", "true")
 	f.fire("high")
 	id := f.delivery(rule.ID).ID
@@ -375,7 +359,7 @@ func alertDeliveryErasedInFlightRecordsNoOutcome(t *testing.T, h alertHarness) {
 	if _, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "delivered", "", 0); !errors.Is(err, control.ErrLeaseLost) {
 		t.Fatalf("the erased delivery's outcome is refused, got %v", err)
 	}
-	h.Elapse(t, time.Hour)
+	elapseLeases(t, store, time.Hour)
 	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
 		t.Fatalf("nothing erased is sent again: %s", brief(dispatched))
 	}
@@ -386,10 +370,10 @@ func alertDeliveryErasedInFlightRecordsNoOutcome(t *testing.T, h alertHarness) {
 // second is deleted, so the second, which no dispatch held, is cancelled and
 // its target receives nothing. The worker dispatched the first alone, under a
 // token of its own and a lease of one request and two margins.
-func alertCancelledDeliveryIsNeverSent(t *testing.T, h alertHarness) {
+func alertCancelledDeliveryIsNeverSent(t *testing.T, store *Store, admin storetest.Actor) {
 	t.Helper()
 	ctx := t.Context()
-	f := newAlertFixture(t, h)
+	f := newAlertFixture(t, store, admin)
 	var firstHits, secondHits atomic.Int32
 	reached, release := make(chan struct{}), make(chan struct{})
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -403,7 +387,7 @@ func alertCancelledDeliveryIsNeverSent(t *testing.T, h alertHarness) {
 	defer second.Close()
 	rules := map[string]control.AlertRule{}
 	for name, server := range map[string]*httptest.Server{"first": first, "second": second} {
-		rule, err := h.Store.CreateAlertRule(h.Admin.In(ctx), control.AlertRule{
+		rule, err := store.CreateAlertRule(admin.In(ctx), control.AlertRule{
 			ApplicationID: f.app.ID, Name: name, Enabled: true, EventType: "attack", Severity: "high", Condition: "hook == " + name, Target: server.URL,
 		})
 		if err != nil {
@@ -415,7 +399,7 @@ func alertCancelledDeliveryIsNeverSent(t *testing.T, h alertHarness) {
 	f.fireHook("second", "high")
 	firstID := f.delivery(rules["first"].ID).ID
 
-	recorder := &dispatchRecorder{Store: h.Store}
+	recorder := &dispatchRecorder{Store: store}
 	worker := newAlertWorker(t, recorder, alerting.Options{AllowPrivateTargets: true, RequestTimeout: 2 * time.Second})
 	type outcome struct {
 		processed int
@@ -433,7 +417,7 @@ func alertCancelledDeliveryIsNeverSent(t *testing.T, h alertHarness) {
 		<-done
 		t.Fatal("the worker never reached the first webhook")
 	}
-	deleted := h.Store.DeleteAlertRule(h.Admin.In(ctx), rules["second"].ID)
+	deleted := store.DeleteAlertRule(admin.In(ctx), rules["second"].ID)
 	close(release)
 	result := <-done
 	if deleted != nil {
@@ -475,7 +459,7 @@ func newAlertWorker(t *testing.T, store control.Store, opts alerting.Options) *a
 // dispatchRecorder is a store that records every dispatch that found a
 // delivery: what the worker asked for, and what it got.
 type dispatchRecorder struct {
-	control.Store
+	*Store
 	dispatches []recordedDispatch
 }
 
@@ -497,27 +481,27 @@ func (r *dispatchRecorder) DispatchAlertDelivery(ctx context.Context, dispatch c
 // database directly, so the refusal cannot depend on the writers that
 // normally cancel. The dispatch cancels the delivery instead of sending it. A
 // rule whose application is gone is
-// TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent.
-func TestPostgresDispatchCancelsAnUnsendableDeliveryLeftQueued(t *testing.T) {
-	for name, unsendable := range map[string]func(rule control.AlertRule, f postgresAlertFixture) (string, string){
-		"the rule's activation ended": func(rule control.AlertRule, _ postgresAlertFixture) (string, string) {
+// TestDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent.
+func TestDispatchCancelsAnUnsendableDeliveryLeftQueued(t *testing.T) {
+	for name, unsendable := range map[string]func(rule control.AlertRule, f alertFixture) (string, string){
+		"the rule's activation ended": func(rule control.AlertRule, _ alertFixture) (string, string) {
 			return `UPDATE alert_rules SET activation = activation + 1 WHERE id = $1`, rule.ID
 		},
-		"the delivery's application is gone": func(_ control.AlertRule, f postgresAlertFixture) (string, string) {
+		"the delivery's application is gone": func(_ control.AlertRule, f alertFixture) (string, string) {
 			return `UPDATE applications SET deleted_at = now() WHERE id = $1`, f.app.ID
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openStore(t)
 			ctx := t.Context()
-			f := newPostgresAlertFixture(t, store, admin)
+			f := newAlertFixture(t, store, admin)
 			// A rule of every application, so only the delivery's own
 			// application decides the second case.
 			rule, err := store.CreateAlertRule(admin.In(ctx), control.AlertRule{Name: "Everywhere", Enabled: true, EventType: "attack", Severity: "high", Target: "https://hooks.example.test/x"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.ingest()
+			f.fire("high")
 			statement, id := unsendable(rule, f)
 			if _, err := store.db.ExecContext(ctx, statement, id); err != nil {
 				t.Fatal(err)
