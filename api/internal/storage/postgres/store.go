@@ -305,7 +305,7 @@ const (
 var uniqueConflicts = map[string]control.ConflictError{
 	"idx_applications_name_active":         control.ErrApplicationNameTaken,
 	"environments_application_id_name_key": control.ErrEnvironmentNameTaken,
-	"policies_name_key":                    control.ErrPolicyNameTaken,
+	"idx_policies_name_active":             control.ErrPolicyNameTaken,
 	"idx_users_account_key":                control.ErrUserEmailTaken,
 }
 

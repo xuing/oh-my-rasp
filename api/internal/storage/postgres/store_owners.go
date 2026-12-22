@@ -25,8 +25,8 @@ var resourceOwnerQueries = map[control.ResourceKind]string{
 		WHERE e.id = ANY($1::text[])`,
 	control.ResourcePolicy: `
 		SELECT p.id, COALESCE(p.application_id, '')
-		FROM policies p LEFT JOIN applications a ON a.id = p.application_id
-		WHERE p.id = ANY($1::text[]) AND (p.application_id IS NULL OR a.deleted_at IS NULL)`,
+		FROM policies p
+		WHERE p.id = ANY($1::text[]) AND ` + livePolicies,
 	control.ResourceAlertRule: `
 		SELECT r.id, COALESCE(r.application_id, '')
 		FROM alert_rules r LEFT JOIN applications a ON a.id = r.application_id
