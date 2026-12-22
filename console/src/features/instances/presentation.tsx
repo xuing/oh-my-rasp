@@ -14,8 +14,10 @@ const policyTones: Record<AgentPolicyStatus, BadgeTone> = {
   unassigned: "outline",
 };
 
-export function AgentStatus({ agent }: { agent: Pick<Agent, "status" | "last_seen_at"> }) {
+/** Whether an instance is there, when it was last if it is not, and that it cannot block if its daemon says so. */
+export function AgentStatus({ agent }: { agent: Pick<Agent, "status" | "last_seen_at" | "runtime_state"> }) {
   const { t } = useI18n();
+  const mode = agent.runtime_state?.mode;
   return (
     <span className="grid gap-0.5">
       <span className="flex items-center gap-2">
@@ -23,6 +25,11 @@ export function AgentStatus({ agent }: { agent: Pick<Agent, "status" | "last_see
         {t.agents.status[agent.status]}
       </span>
       {agent.status === "offline" ? <RelativeTime value={agent.last_seen_at} className="text-xs text-fg-subtle" /> : null}
+      {mode !== undefined && mode !== "block" ? (
+        <span>
+          <AgentMode mode={mode} />
+        </span>
+      ) : null}
     </span>
   );
 }

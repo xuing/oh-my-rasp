@@ -26,7 +26,7 @@ test("an application is created, renamed, given an environment, rotated and dele
   await form.getByLabel(t.applications.name, { exact: true }).fill(name);
   await form.getByLabel(t.applications.descriptionLabel).fill("Created by the live suite");
   const created = page.waitForResponse(isRequest("POST", "/api/v1/applications"));
-  await form.getByRole("button", { name: t.common.create, exact: true }).click();
+  await form.getByRole("button", { name: t.applications.createAction }).click();
   const { secret } = (await (await created).json()) as { secret: string };
   const ready = page.getByRole("dialog", { name: t.applications.createdTitle(name) });
   await expect(ready.getByText(t.applications.secretOnce)).toBeVisible();
@@ -53,7 +53,7 @@ test("an application is created, renamed, given an environment, rotated and dele
   await environment.getByLabel(t.applications.envName, { exact: true }).fill("qa");
   await environment.getByRole("combobox", { name: t.applications.envKind }).click();
   await page.getByRole("option", { name: t.environmentKind.test, exact: true }).click();
-  await environment.getByRole("button", { name: t.common.create, exact: true }).click();
+  await environment.getByRole("button", { name: t.applications.addEnvironment }).click();
   await expect(page.getByText(t.appSettings.envCreated("qa"))).toBeVisible();
   const added = page.getByRole("table", { name: t.applications.environments }).getByRole("row").filter({ hasText: "qa" });
   await expect(added).toContainText(t.environmentKind.test);
@@ -236,7 +236,7 @@ test("nothing can be typed into the form while it creates, and the secret it sho
   const form = page.getByRole("dialog", { name: t.applications.create });
   const description = form.getByLabel(t.applications.descriptionLabel);
   await form.getByLabel(t.applications.name, { exact: true }).fill(name);
-  await form.getByRole("button", { name: t.common.create, exact: true }).click();
+  await form.getByRole("button", { name: t.applications.createAction }).click();
 
   // Held: an edit now would be one the created application never received.
   await expect.poll(() => release !== undefined).toBe(true);
@@ -264,7 +264,7 @@ test("an application opens straight from the dialog that created it while the li
   const form = page.getByRole("dialog", { name: t.applications.create });
   await form.getByLabel(t.applications.name, { exact: true }).fill(name);
   const created = page.waitForResponse(isRequest("POST", "/api/v1/applications"));
-  await form.getByRole("button", { name: t.common.create, exact: true }).click();
+  await form.getByRole("button", { name: t.applications.createAction }).click();
   const { application } = (await (await created).json()) as { application: { id: string } };
   await page
     .getByRole("dialog", { name: t.applications.createdTitle(name) })

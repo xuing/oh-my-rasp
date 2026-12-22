@@ -13,9 +13,10 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
   await expect(page).toHaveURL(/[?&]event=/);
   const sheet = page.getByRole("dialog");
   await expect(sheet).toContainText(seed.attack.message);
-  // The policy that judged it, at the version it ran: the link names both and opens that version.
+  // The policy that judged it, at the version it ran: the link names both and opens the rules of
+  // that version for what was detected.
   const policy = sheet.getByRole("link", { name: `${seed.policy.id} · v1` });
-  await expect(policy).toHaveAttribute("href", `/policies/${seed.policy.id}?version=1`);
+  await expect(policy).toHaveAttribute("href", `/policies/${seed.policy.id}?version=1&q=sql_userinput`);
 
   // A modal: announced as one, and Tab never leaves it for the rows behind.
   await expect(sheet).toHaveAttribute("aria-modal", "true");
@@ -137,6 +138,9 @@ test("a case export shows what the importer will refuse and which inputs were ke
   await page.getByRole("row").filter({ hasText: seed.attack.message }).getByRole("link").click();
   await page.getByRole("dialog").getByRole("button", { name: t.threats.exportCase }).click();
   const dialog = page.getByRole("dialog", { name: t.threats.exportTitle });
+  // Whether it was an attack is the reviewer's call: nothing is chosen for them, and nothing is built until they choose.
+  await expect(dialog.getByRole("button", { name: t.threats.exportRun })).toBeDisabled();
+  await dialog.getByRole("radio", { name: t.threats.kindAttack }).click();
   await dialog.getByRole("button", { name: t.threats.exportRun }).click();
 
   await expect(dialog.getByText(t.threats.findingsTitle)).toBeVisible();
@@ -156,6 +160,7 @@ test("a case name the importer cannot file is refused beside the field, before a
   await page.getByRole("dialog").getByRole("button", { name: t.threats.exportCase }).click();
   const dialog = page.getByRole("dialog", { name: t.threats.exportTitle });
   const name = dialog.getByRole("textbox", { name: t.threats.caseName });
+  await dialog.getByRole("radio", { name: t.threats.kindBenign }).click();
   await name.fill("-Not A Slug-");
   await dialog.getByRole("button", { name: t.threats.exportRun }).click();
   await expect(name).toHaveAttribute("aria-invalid", "true");
@@ -226,7 +231,7 @@ test.describe("on a phone", () => {
     // The accessibility tree leaves out what is not displayed and keeps the visually hidden headers.
     const headers = page.getByRole("columnheader");
     await expect(headers).toHaveCount(await row.getByRole("cell").count());
-    await expect(headers.filter({ hasText: t.threats.action })).toHaveCount(0);
+    await expect(headers.filter({ hasText: t.threats.confidence })).toHaveCount(0);
 
     // Every value shown, other than the message and the selection box, sits below the message.
     const message = await link.boundingBox();

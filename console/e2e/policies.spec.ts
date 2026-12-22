@@ -24,7 +24,7 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await create.getByLabel(t.policies.name, { exact: true }).fill(name);
   await create.getByRole("combobox", { name: t.policies.owner }).click();
   await page.getByRole("option", { name: seed.application.name, exact: true }).click();
-  await create.getByRole("button", { name: t.policies.create }).click();
+  await create.getByRole("button", { name: t.policies.createAction }).click();
 
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
   await expect(page.getByRole("heading", { name: t.policies.version(1) })).toBeVisible();
@@ -36,10 +36,10 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await sheet.getByLabel(t.policies.name, { exact: true }).fill(rule);
   await sheet.getByRole("combobox", { name: t.policies.hook }).click();
   await page.getByRole("option", { name: "sql", exact: true }).click();
-  await sheet.getByRole("combobox", { name: t.policies.algorithm }).click();
-  await page.getByRole("option", { name: "sql_userinput", exact: true }).click();
-  await sheet.getByLabel(t.policies.expression, { exact: true }).fill("' OR '1'='1");
-  await sheet.getByRole("button", { name: t.policies.applyEdit }).click();
+  await sheet.getByRole("combobox", { name: t.policies.detects }).click();
+  await page.getByRole("option").filter({ hasText: "sql_userinput" }).click();
+  await sheet.getByLabel(t.policies.expression).fill("' OR '1'='1");
+  await sheet.getByRole("button", { name: t.policies.addRule }).click();
   await expect(sheet).toBeHidden();
 
   await expect(page.getByRole("row").filter({ hasText: rule })).toBeVisible();
@@ -65,7 +65,7 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await expect(saveVersion).toBeEnabled();
   await saveVersion.click();
   const save = page.getByRole("dialog", { name: t.policies.saveTitle });
-  await save.getByLabel(t.policies.note, { exact: true }).fill("Added by the live suite");
+  await save.getByLabel(t.policies.note).fill("Added by the live suite");
   await save.getByRole("button", { name: t.policies.saveVersion }).click();
 
   await expect(page.getByText(t.policies.saved(name, 2))).toBeVisible();
@@ -359,8 +359,7 @@ test("an earlier default for all applications is listed and restoring it asks fi
         target,
         canary_percent: 100,
         affected_agents: 3,
-        target_agents: 3,
-        baseline_agents: 0,
+        changes: [{ to: target, agents: 3 }],
         overridden_scopes: [],
       }),
     }),
@@ -403,8 +402,8 @@ test("conditions left behind by switching a rule to built-in neither hold Apply 
   await sheet.getByRole("radio", { name: t.policies.ruleType.declarative }).click();
   await sheet.getByRole("button", { name: t.policies.addCondition }).click();
   await sheet.getByRole("radio", { name: t.policies.ruleType.builtin }).click();
-  await sheet.getByLabel(t.policies.expression, { exact: true }).fill("' OR '1'='1");
-  await sheet.getByRole("button", { name: t.policies.applyEdit }).click();
+  await sheet.getByLabel(t.policies.expression).fill("' OR '1'='1");
+  await sheet.getByRole("button", { name: t.policies.addRule }).click();
   await expect(sheet).toBeHidden();
 
   await page.getByRole("radio", { name: t.policies.viewJson }).click();

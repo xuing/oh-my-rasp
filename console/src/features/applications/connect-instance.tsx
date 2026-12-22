@@ -23,13 +23,15 @@ const javaCommand = [
 
 /**
  * Everything between an application and its first protected request: both files, both commands, and the instance
- * arriving. The secret is filled in when the caller has it. The same steps connect the first host and the tenth.
+ * arriving. The secret is filled in when the caller has it. The environment is the one the page shows, and asked for only
+ * when it shows them all. The same steps connect the first host and the tenth.
  */
-export function ConnectInstance({ app, secret }: { app: Application; secret?: string }) {
+export function ConnectInstance({ app, environmentId: shown, secret }: { app: Application; environmentId?: string | undefined; secret?: string }) {
   const { t } = useI18n();
   const { may } = useMe();
   const settings = useQuery(getSystemSettingsOptions());
-  const [environmentId, setEnvironmentId] = useState(app.environments[0]?.id ?? "");
+  const [chosen, setChosen] = useState(app.environments[0]?.id ?? "");
+  const environmentId = shown ?? chosen;
   const [mode, setMode] = useState<"monitor" | "block">("monitor");
   const publicUrl = settings.data?.public_url;
   const daemonCommand = [
@@ -52,13 +54,13 @@ export function ConnectInstance({ app, secret }: { app: Application; secret?: st
       </Step>
       <Step number={2} title={t.connect.start}>
         <div className="flex flex-wrap items-start gap-4">
-          {app.environments.length > 1 ? (
+          {shown === undefined && app.environments.length > 1 ? (
             <Field label={t.connect.environment} className="w-56">
               {(control) => (
                 <Select
                   {...control}
                   value={environmentId}
-                  onValueChange={setEnvironmentId}
+                  onValueChange={setChosen}
                   options={app.environments.map((environment) => ({ value: environment.id, label: environment.name }))}
                 />
               )}

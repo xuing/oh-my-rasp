@@ -20,8 +20,9 @@ test("choosing an environment narrows the view to it", async ({ page, seed }) =>
   await environment.click();
   await page.getByRole("option", { name: "production", exact: true }).click();
   await expect(page).toHaveURL(/[?&]env=/);
-  await expect(page.getByText(t.overview.ofAttacks("0"))).toBeVisible();
-  await expect(page.getByText(t.overview.noInstances)).toBeVisible();
+  // Nothing runs there, so the page says how to connect the first instance, to this environment.
+  await expect(page.getByRole("heading", { name: t.connect.title })).toBeVisible();
+  await expect(page.getByText(`OHMYRASP_ENVIRONMENT_ID=${new URL(page.url()).searchParams.get("env")}`)).toBeVisible();
 
   await environment.click();
   await page.getByRole("option", { name: seed.environment.name, exact: true }).click();
@@ -56,6 +57,8 @@ test("a hook in the rankings opens its attacks over the same period", async ({ p
   const url = new URL(page.url());
   expect(url.searchParams.get("range")).toBe("7d");
   expect(url.searchParams.get("hook")).toBe("sql");
-  expect(url.searchParams.get("type")).toContain("attack");
+  // Threats opens on attacks, so the link has no type to say, and the list shows the seeded one.
+  expect(url.searchParams.get("type")).toBeNull();
+  await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
   await expect(page.getByRole("combobox", { name: t.time.range })).toHaveText(t.time.last7d);
 });

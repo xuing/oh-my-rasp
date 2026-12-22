@@ -136,7 +136,7 @@ export function ThreatsPage() {
           id: "moved-by",
           header: t.threats.movedBy,
           width: 10,
-          rank: 3,
+          rank: 1,
           cell: (event) => <span className="block truncate text-fg-muted">{actorName(event.deleted_by, t.common.unknown)}</span>,
         },
       ]
@@ -157,7 +157,13 @@ export function ThreatsPage() {
         </span>
       ),
     },
-    { id: "action", header: t.threats.action, width: 6.5, rank: 1, cell: (event) => (event.type === "attack" ? <ActionBadge action={event.action} /> : null) },
+    {
+      id: "action",
+      header: t.threats.action,
+      width: 6.5,
+      rank: search.bin ? 3 : 1,
+      cell: (event) => (event.type === "attack" ? <ActionBadge action={event.action} /> : null),
+    },
     {
       id: "confidence",
       header: t.threats.confidence,

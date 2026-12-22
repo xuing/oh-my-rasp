@@ -16,6 +16,8 @@ export default defineConfig({
   globalTeardown: "./e2e/global-teardown.ts",
   use: {
     baseURL,
+    // A control that is not there fails its test in seconds, not after the whole minute.
+    actionTimeout: 10_000,
     storageState: statePath("admin.json"),
     trace: "retain-on-failure",
     screenshot: "only-on-failure",

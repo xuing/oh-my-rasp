@@ -25,7 +25,7 @@ test.describe("as a person of its own", () => {
       await dialog.getByLabel(t.shell.currentPassword).fill(current);
       await dialog.getByLabel(t.shell.newPassword, { exact: true }).fill(next);
       await dialog.getByLabel(t.shell.confirmPassword).fill(next);
-      await dialog.getByRole("button", { name: t.common.saveChanges }).click();
+      await dialog.getByRole("button", { name: t.shell.changePassword }).click();
       await expect(dialog).toBeHidden();
     };
     await change(person.password, `${seed.tag}-second-password`);
@@ -105,7 +105,7 @@ test("leaving while a copied policy is still being read creates nothing", async 
   await dialog.getByRole("radio", { name: t.policies.startCopy }).click();
   await dialog.getByRole("combobox", { name: t.policies.copyOf }).click();
   await page.getByRole("option", { name: new RegExp(source.name) }).click();
-  await dialog.getByRole("button", { name: t.policies.create }).click();
+  await dialog.getByRole("button", { name: t.policies.createAction }).click();
   await expect.poll(() => held !== undefined).toBe(true);
 
   // The copy is one action: Cancel waits for it, and leaving asks, then abandons it.
@@ -263,6 +263,6 @@ test.describe("an open form follows the server as it is now", () => {
     await deleteEnvironment({ client, throwOnError: true, path: { appID, envID: qa.id } });
     await refetchInBackground(page);
     await expect(dialog.getByText(t.errors.notFound)).toBeVisible();
-    await expect(dialog.getByRole("button", { name: t.common.save, exact: true })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: t.common.saveChanges })).toBeDisabled();
   });
 });

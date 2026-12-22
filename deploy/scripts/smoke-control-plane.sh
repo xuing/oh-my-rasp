@@ -168,7 +168,7 @@ policy_id="$(json_get "$tmp_dir/policy.json" id)"
 require_non_empty "policy id" "$policy_id"
 
 # Versions are immutable: an edit is a new version, assigned to take effect.
-request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}],"note":"Smoke edit"}' "${auth[@]}"
+request_json POST "/api/v1/policies/$policy_id/versions" "$tmp_dir/policy-version.json" '{"rules":[{"name":"Block SQL smoke edited","hook":"sql","algorithm":"sql_userinput","action":"block","severity":"high","expression":"'\'' OR '\''1'\''='\''1","tags":["smoke","edited"],"description":"Smoke test edited rule"}],"note":"Smoke edit","based_on_latest":1}' "${auth[@]}"
 policy_version="$(json_get "$tmp_dir/policy-version.json" version)"
 if [[ "$policy_version" != "2" ]]; then
   echo "editing the policy's rules did not create version 2 (got $policy_version)" >&2

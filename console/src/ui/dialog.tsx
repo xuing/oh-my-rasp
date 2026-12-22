@@ -135,9 +135,12 @@ export function DialogContent({ title, description, children, footer, className,
           ) : null}
         </div>
         {children ? (
-          <fieldset disabled={busy} className="min-h-0 min-w-0 overflow-y-auto px-5 pt-4 pb-1">
-            {children}
-          </fieldset>
+          // The scroll belongs to the box around the fieldset: Chrome neither clips nor scrolls a fieldset that flex has shrunk.
+          <div className="min-h-0 overflow-y-auto">
+            <fieldset disabled={busy} className="min-w-0 px-5 pt-4 pb-1">
+              {children}
+            </fieldset>
+          </div>
         ) : null}
         {footer ? <div className="flex flex-wrap items-center gap-2 px-5 pt-4 pb-5">{footer}</div> : <div className="h-5" />}
       </D.Content>

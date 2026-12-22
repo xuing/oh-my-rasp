@@ -66,7 +66,7 @@ export function OverviewPage() {
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : query.data && query.data.fleet.total === 0 && query.data.attacks.total === 0 ? (
         <Panel title={t.connect.title} description={t.overview.connectBody}>
-          <ConnectInstance app={app} />
+          <ConnectInstance app={app} environmentId={environmentId} />
         </Panel>
       ) : query.data ? (
         <div className={cn("grid gap-4 transition-opacity", query.isPlaceholderData && "opacity-60")}>

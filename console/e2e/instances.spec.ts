@@ -28,7 +28,7 @@ test("an instance opens from the keyboard, and its alias shows in the list", asy
     await page.getByRole("button", { name: t.instances.rename }).click();
     const dialog = page.getByRole("dialog", { name: t.instances.rename });
     await dialog.getByLabel(t.instances.alias).fill(value);
-    await dialog.getByRole("button", { name: t.common.save, exact: true }).click();
+    await dialog.getByRole("button", { name: t.instances.rename }).click();
     await expect(dialog).toBeHidden();
   };
 

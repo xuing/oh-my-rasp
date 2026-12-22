@@ -24,7 +24,7 @@ import { useAction } from "@/api/use-action";
 import { idListMax } from "@/api/limits";
 import { ConnectInstance } from "../applications/connect-instance";
 import { AgentSheet } from "./agent-sheet";
-import { AgentMode, AgentStatus, EffectivePolicyCell, VersionStatusBadge } from "./presentation";
+import { AgentStatus, EffectivePolicyCell, VersionStatusBadge } from "./presentation";
 import { clearedFilters, hasFilters, type InstancesSearch } from "./search";
 import { FilterBar } from "@/ui/filter-bar";
 import { HostName } from "@/ui/text";
@@ -100,7 +100,6 @@ export function InstancesPage() {
           },
         ]),
     { id: "status", header: t.instances.status, width: 9, rank: 1, cell: (agent) => <AgentStatus agent={agent} /> },
-    { id: "mode", header: t.instances.modeLabel, width: 9.5, rank: 1, cell: (agent) => <AgentMode mode={agent.runtime_state?.mode} /> },
     {
       id: "version",
       header: t.instances.version,
@@ -113,7 +112,7 @@ export function InstancesPage() {
         </span>
       ),
     },
-    { id: "policy", header: t.instances.policy, width: 18, rank: 1, cell: (agent) => <EffectivePolicyCell agent={agent} /> },
+    { id: "policy", header: t.instances.policy, width: 16, rank: 1, cell: (agent) => <EffectivePolicyCell agent={agent} /> },
   ];
 
   const [connecting, setConnecting] = useState(false);
@@ -145,7 +144,7 @@ export function InstancesPage() {
       />
       {firstRun ? (
         <Panel title={t.connect.title}>
-          <ConnectInstance app={app} />
+          <ConnectInstance app={app} environmentId={environmentId} />
         </Panel>
       ) : (
         <>
@@ -223,7 +222,7 @@ export function InstancesPage() {
       )}
       <Dialog open={connecting} onOpenChange={setConnecting}>
         <DialogContent className="max-w-2xl" title={t.connect.title}>
-          <ConnectInstance app={app} />
+          <ConnectInstance app={app} environmentId={environmentId} />
         </DialogContent>
       </Dialog>
       <AgentSheet

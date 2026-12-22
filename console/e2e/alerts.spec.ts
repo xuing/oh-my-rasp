@@ -26,7 +26,7 @@ test("a rule for one application is created, tested, paused and deleted", async 
   await sheet.getByLabel(t.alerts.target, { exact: true }).fill("https://example.invalid/hook");
   await expect(sheet.getByText(t.alerts.testFailed("").trim())).toBeVisible();
 
-  await sheet.getByRole("button", { name: t.alerts.newRule }).click();
+  await sheet.getByRole("button", { name: t.alerts.createAction }).click();
   await expect(page.getByText(t.alerts.created(name))).toBeVisible();
   await expect(sheet).toBeHidden();
 

@@ -75,7 +75,7 @@ test("a caller who may create applications but not read instances opens a new on
   await page.getByRole("button", { name: t.applications.create }).click();
   const form = page.getByRole("dialog", { name: t.applications.create });
   await form.getByLabel(t.applications.name, { exact: true }).fill(name);
-  await form.getByRole("button", { name: t.common.create, exact: true }).click();
+  await form.getByRole("button", { name: t.applications.createAction }).click();
   await page
     .getByRole("dialog", { name: t.applications.createdTitle(name) })
     .getByRole("button", { name: t.applications.openApplication })
