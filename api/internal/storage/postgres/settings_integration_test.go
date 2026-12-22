@@ -83,6 +83,9 @@ func TestPostgresStoreLayersScopeSettings(t *testing.T) {
 	if appView.Revision != "1" || appView.Sources.Mode != control.SourceApplication || appView.UpdatedBy == nil || appView.UpdatedBy.ID != admin.User.ID || appView.UpdatedBy.Email == "" {
 		t.Fatalf("expected the application's own mode at revision 1, edited by %s, got %+v", admin.User.ID, appView)
 	}
+	if appView.Inherited.Hardening != control.DefaultHardening() || appView.EnvironmentsWithOwn == nil || len(appView.EnvironmentsWithOwn) != 0 {
+		t.Fatalf("an application inherits the defaults, and none of its environments differs yet: %+v", appView)
+	}
 	if inherited := get(envScope); inherited.Revision != "1.0" || inherited.Sources.Mode != control.SourceApplication || inherited.Effective.Hardening.Mode != "enforce" {
 		t.Fatalf("expected the environment to inherit the application's mode, got %+v", inherited)
 	}
@@ -95,6 +98,12 @@ func TestPostgresStoreLayersScopeSettings(t *testing.T) {
 	if envView.Revision != "1.1" || envView.Sources.OutsideRequest != control.SourceEnvironment || envView.Sources.Mode != control.SourceApplication ||
 		!slices.Equal(envView.Own.Names(), []string{"hardening.block_reflection_abuse", "hardening.outside_request", "allowlist.enabled", "allowlist.entries"}) {
 		t.Fatalf("expected the environment's own fields at revision 1.1, got %+v", envView)
+	}
+	if envView.Inherited.Hardening.OutsideRequest != "log" || envView.Inherited.Allowlist.Enabled || envView.EnvironmentsWithOwn != nil {
+		t.Fatalf("the environment inherits the application's values, whatever it sets itself, got %+v", envView)
+	}
+	if got := get(appScope).EnvironmentsWithOwn; len(got) != 1 || got[0].EnvironmentID != env.ID || !slices.Equal(got[0].Fields, envView.Own.Names()) {
+		t.Fatalf("the application names the environment that differs and its fields, got %+v", got)
 	}
 	wantEnv := control.ApplicationConfig{
 		Hardening: control.Hardening{Mode: "enforce", BlockReflectionAbuse: false, BlockProcessExecution: true, OutsideRequest: "block"},
@@ -144,6 +153,17 @@ func TestPostgresStoreLayersScopeSettings(t *testing.T) {
 	withdrawn := update(appScope, control.SettingsPatch{ExpectedRevision: "4", Clear: []string{"decision_model"}})
 	if withdrawn.Revision != "5" || withdrawn.Sources.DecisionModel != control.SourceDefault || config(envScope).DecisionModel != nil {
 		t.Fatalf("expected the decision model withdrawn from the agents, got %+v", withdrawn)
+	}
+
+	bare, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "bare", Kind: "staging"})
+	if err != nil {
+		t.Fatalf("create environment: %v", err)
+	}
+	bareScope := control.SettingsScope{ApplicationID: app.ID, EnvironmentID: bare.ID}
+	update(bareScope, control.SettingsPatch{ExpectedRevision: "5.0", Hardening: &control.HardeningFields{Mode: text("monitor")}})
+	update(bareScope, control.SettingsPatch{ExpectedRevision: "5.1", Clear: []string{"hardening.mode"}})
+	if got := get(appScope).EnvironmentsWithOwn; len(got) != 1 || got[0].EnvironmentID != env.ID {
+		t.Fatalf("an environment that cleared all it set does not differ, got %+v", got)
 	}
 
 	view := get(envScope)

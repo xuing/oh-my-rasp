@@ -94,12 +94,7 @@ func openAPIScopeSettings(settings control.ScopeSettings) generated.ScopeSetting
 		out.EnvironmentId = &id
 	}
 	effective, own, sources := settings.Effective, settings.Own, settings.Sources
-	out.Hardening.Effective = generated.Hardening{
-		Mode:                  generated.HardeningMode(effective.Hardening.Mode),
-		BlockReflectionAbuse:  effective.Hardening.BlockReflectionAbuse,
-		BlockProcessExecution: effective.Hardening.BlockProcessExecution,
-		OutsideRequest:        generated.OutsideRequestAction(effective.Hardening.OutsideRequest),
-	}
+	out.Hardening.Effective, out.Hardening.Inherited = openAPIHardening(effective.Hardening), openAPIHardening(settings.Inherited.Hardening)
 	out.Hardening.Own = generated.HardeningFields{
 		Mode:                  (*generated.HardeningMode)(own.Hardening.Mode),
 		BlockReflectionAbuse:  own.Hardening.BlockReflectionAbuse,
@@ -112,7 +107,7 @@ func openAPIScopeSettings(settings control.ScopeSettings) generated.ScopeSetting
 		BlockProcessExecution: generated.SettingSource(sources.BlockProcessExecution),
 		OutsideRequest:        generated.SettingSource(sources.OutsideRequest),
 	}
-	out.Allowlist.Effective = generated.Allowlist{Enabled: effective.Allowlist.Enabled, Entries: effective.Allowlist.Entries}
+	out.Allowlist.Effective, out.Allowlist.Inherited = generated.Allowlist(effective.Allowlist), generated.Allowlist(settings.Inherited.Allowlist)
 	out.Allowlist.Own = generated.AllowlistOwn{Enabled: own.Allowlist.Enabled, Entries: own.Allowlist.Entries}
 	out.Allowlist.Sources = generated.AllowlistSources{
 		Enabled: generated.SettingSource(sources.AllowlistEnabled),
@@ -145,7 +140,27 @@ func openAPIScopeSettings(settings control.ScopeSettings) generated.ScopeSetting
 		out.UpdatedAt = &updatedAt
 	}
 	out.UpdatedBy = openAPIActorRef(settings.UpdatedBy)
+	if settings.EnvironmentsWithOwn != nil {
+		environments := make([]generated.EnvironmentOwnSettings, len(settings.EnvironmentsWithOwn))
+		for i, environment := range settings.EnvironmentsWithOwn {
+			fields := make([]generated.SettingField, len(environment.Fields))
+			for j, field := range environment.Fields {
+				fields[j] = generated.SettingField(field)
+			}
+			environments[i] = generated.EnvironmentOwnSettings{EnvironmentId: environment.EnvironmentID, Fields: fields}
+		}
+		out.EnvironmentsWithOwn = &environments
+	}
 	return out
+}
+
+func openAPIHardening(hardening control.Hardening) generated.Hardening {
+	return generated.Hardening{
+		Mode:                  generated.HardeningMode(hardening.Mode),
+		BlockReflectionAbuse:  hardening.BlockReflectionAbuse,
+		BlockProcessExecution: hardening.BlockProcessExecution,
+		OutsideRequest:        generated.OutsideRequestAction(hardening.OutsideRequest),
+	}
 }
 
 // openAPIApplicationConfig is the config agents receive with their policy,

@@ -106,7 +106,7 @@ func MatchAttributes(field, operator, value string, regex *regexp.Regexp, messag
 		}
 		regex = compiled
 	}
-	candidates := extractValues(f, message, attrs)
+	candidates := AttributeValues(field, operator, message, attrs)
 	if len(candidates) == 0 {
 		if f == "request.correlated" && strings.EqualFold(value, "false") && op != "!=" {
 			return true
@@ -133,6 +133,12 @@ func MatchAttributes(field, operator, value string, regex *regexp.Regexp, messag
 		needle := strings.ToLower(value)
 		return anyMatch(candidates, func(c string) bool { return strings.Contains(strings.ToLower(c), needle) })
 	}
+}
+
+// AttributeValues are the values of the event a predicate on field reads.
+func AttributeValues(field, operator, message string, attrs map[string]any) []string {
+	name, _ := NormalizeFieldOp(field, operator)
+	return extractValues(name, message, attrs)
 }
 
 // inputAttributes is the field catalog rules evaluate: each field with a fixed

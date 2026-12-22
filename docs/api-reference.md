@@ -81,9 +81,9 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/applications/{appID}/environments` | Bearer (`admin`, `security_engineer`) | Create environment under an application (`201`) |
 | `PATCH` | `/api/v1/applications/{appID}/environments/{envID}` | Bearer (`admin`, `security_engineer`) | Rename an environment or change its kind at `expected_revision` |
 | `DELETE` | `/api/v1/applications/{appID}/environments/{envID}` | Bearer (`admin`, `security_engineer`) | Remove an environment (`204`; `409` while agents are registered in it) |
-| `GET` | `/api/v1/applications/{appID}/settings` | Bearer | Read effective application settings |
+| `GET` | `/api/v1/applications/{appID}/settings` | Bearer | Read an application's settings: the values in effect, the ones set here, what each would be if cleared (`inherited`), and the environments that set something themselves (`environments_with_own`) |
 | `PATCH` | `/api/v1/applications/{appID}/settings` | Bearer (`admin`, `security_engineer`) | Set or `clear` application settings at `expected_revision` |
-| `GET` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer | Read effective environment override settings; `inherited` names the members a setting takes from the application's (today `protection.hardening`'s `outside_request`) |
+| `GET` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer | Read an environment's settings: the values in effect, the ones set here, and what each would be if cleared (`inherited`) |
 | `PATCH` | `/api/v1/applications/{appID}/environments/{envID}/settings` | Bearer (`admin`, `security_engineer`) | Set or `clear` environment settings at `expected_revision` |
 | `POST` | `/api/v1/applications/{appID}/secret/rotate` | Bearer (`admin`, `security_engineer`) | Rotate application secret |
 
@@ -91,7 +91,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/agents` | Bearer | List agent views, one page at a time (`application_id`, `environment_id`, `connectivity`, `version_status`, `policy_status`, `q`, `ignored` filters); each view carries the effective policy and its derived states |
+| `GET` | `/api/v1/agents` | Bearer | List agent views, one page at a time (`application_id`, `environment_id`, `status`, `version_status`, `policy_status`, `q`, `ignored` filters); each view carries the effective policy, the installed policy its daemon reported (`installed_policy`), and its derived states. An agent whose daemon has reported no installed policy is `not_reported`, not `drift` |
 | `GET` | `/api/v1/agents/{agentID}` | Bearer | Get one agent view |
 | `PATCH` | `/api/v1/agents/{agentID}` | Bearer (`admin`, `security_engineer`) | Update the operator alias and the ignored state at `expected_revision` |
 | `POST` | `/api/v1/agents/batch-delete` | Bearer (`admin`, `security_engineer`) | Batch-delete agents from active inventory |
@@ -105,18 +105,19 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | `GET` | `/api/v1/policies` | Bearer | List policies visible to the caller, with their latest version and assignment count |
-| `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create a policy and its first version (`201`) |
-| `GET` | `/api/v1/policies/algorithms` | Bearer | List supported hook and detection algorithm catalog |
+| `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create a policy and its first version (`201`). Without `rules` it starts with the default rules, all with `action` (`block`, or `log` for a first rollout that only reports) |
+| `GET` | `/api/v1/policies/algorithms` | Bearer | List the detection algorithms a rule can name, by hook, each with its `id`, `title` and `description` |
 | `GET` | `/api/v1/policies/{policyID}` | Bearer | Get a policy with its versions and the assignments that use it |
 | `PATCH` | `/api/v1/policies/{policyID}` | Bearer (`admin`, `security_engineer`) | Rename, describe or archive a policy at `expected_revision` (archiving is `409` while an assignment uses it) |
 | `POST` | `/api/v1/policies/{policyID}/versions` | Bearer (`admin`, `security_engineer`) | Create an immutable version drafted at `based_on_latest`; rules whose stored form matches an existing version return that version (`200`) |
 | `GET` | `/api/v1/policies/{policyID}/versions/{version}` | Bearer | Get one version with its rules |
-| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules at `based_on_latest`, or return the existing one that holds them (`200`) |
-| `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rule syntax (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates) |
-| `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event |
+| `POST` | `/api/v1/policies/{policyID}/restore-default` | Bearer (`admin`, `security_engineer`) | Create a version of the default rules, all with `action` (`block` or `log`), at `based_on_latest`, or return the existing one that holds them (`200`) |
+| `POST` | `/api/v1/policies/validate` | Bearer (`admin`, `security_engineer`) | Validate rules (built-in and declarative `arg.*` / `stack.*` / `request.*` predicates). A built-in rule that names an algorithm needs no `expression`; one whose expression excludes the rule's own hook or algorithm can never match and is refused at `/expression` |
+| `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event. `checks` lists everything the rule asks of the event, in order, with what the event holds and whether it matched |
 | `GET` | `/api/v1/policy-assignments` | Bearer | List the current assignments and the installation's assignment revision |
+| `GET` | `/api/v1/policy-coverage` | Bearer | What runs in each environment (`application_id` filter): the assignment in force, the number of agents on each version, and how many only report (`503` while stored assignments are inconsistent) |
 | `GET` | `/api/v1/policy-assignments/history` | Bearer | Page one scope's assignment history |
-| `POST` | `/api/v1/policy-assignments/preview` | Bearer | Count the agents a change would affect, at the current revision |
+| `POST` | `/api/v1/policy-assignments/preview` | Bearer | Say what a change would do at the current revision: how many agents go from which version to which (`changes`), and the smallest canary percentage that reaches one of them |
 | `POST` | `/api/v1/policy-assignments` | Bearer (`admin`, `security_engineer`) | Assign, unassign or restore at `expected_revision` for a scope of kind `installation`, `application` or `environment`; a stale revision is `409` |
 
 ### Events and Recycle Bin

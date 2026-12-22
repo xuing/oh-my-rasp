@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On its first start the API gives every account a sign-in key, its email lowercased. If two accounts' emails are equal once lowercased, the API refuses to start, keys no account, and names the accounts in the error. Give all but one of each group another email (`UPDATE users SET email = ... WHERE id = ...`) or delete them, then start again.
 - ClickHouse's `security_events` and `performance_events` tables are recreated empty and rebuilt from PostgreSQL, newest month first. Until `ohmyrasp_event_projection_unprojected_months` reaches zero, the event overview and observability views show fewer events than PostgreSQL holds.
 - API clients must send `expected_revision` with every update (see Changed below): updates without it are refused with `400`.
+- API clients that read a policy-assignment preview, an agent's policy status or the algorithm catalogue must read the new members (see Changed below).
 
 ### Changed
 
@@ -28,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each operation in `api/api/openapi.yaml` declares who may call it as `x-capability`: a capability, `session`, `agent` or `public`.
 - Request bodies are limited per operation by the limits each declares as `x-body-limits` in `api/api/openapi.yaml` (bytes, JSON values, nesting depth). A body over any of them is answered `400 batch_too_large` before the rest is read.
 
+- **The API answers what an assignment change will do.** A preview lists `changes`: how many agents go from which version to which, unchanged ones included. It also gives `smallest_canary_percent`, the smallest canary that reaches one of them. `target_agents`, `baseline_agents` and `unprotected_agents` are gone.
+- **An agent that reported no installed policy is `not_reported`.** The policy status `unknown` is gone, and an agent whose report names no installed policy no longer counts as `drift`. An agent carries `installed_policy`, with the policy's name, in place of the `installed_policy_id` and `installed_policy_version` of its `runtime_state`. The agent contract still answers both.
+- **Every detection algorithm has a title and a description.** `GET /api/v1/policies/algorithms` lists each algorithm as `id`, `title` and `description` (was the bare id). The default rules take their names and descriptions from it. Policy versions made before keep their rules as they are.
+- **A rule that can never match is refused.** An expression that excludes the hook or the algorithm its rule names is answered at `/expression`. A built-in rule that names an algorithm needs no expression. The algorithm `<hook>_match`, which no agent ever reported, is no longer accepted.
+
 ### Fixed
 
 - Clearing old data works: `POST /api/v1/maintenance/cleanup` answered `501` for every request. It now deletes the selected rows and records the cleanup in one transaction, and analytics follows from it.
@@ -35,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `GET /api/v1/users/{userID}` returns one user (`admin`).
+- `GET /api/v1/policy-coverage` says what runs in each environment: the assignment in force, the number of agents on each policy version, and how many agents only report.
+- Settings carry `inherited`, the value each field takes when it is cleared, and an application's settings name the environments that set something themselves (`environments_with_own`).
+- `POST /api/v1/policies/test` answers with `checks`: everything the rule asks of the event, what the event holds, and whether it matched.
+- Creating a policy from the default rules and restoring them take an `action`: `block` (the default) or `log`, for a first rollout that only reports.
 
 ## [0.4.0] - 2026-12-02
 

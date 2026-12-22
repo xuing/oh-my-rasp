@@ -22,7 +22,6 @@ func TestValidateRulesAcceptsGeneratedCatalogueAlgorithms(t *testing.T) {
 		{hook: "request", algorithm: "java11_request_default_jwt_secret"},
 		{hook: "writefile", algorithm: "writefile_ntfs"},
 		{hook: "writefile", algorithm: "java8_file_script_write"},
-		{hook: "command", algorithm: "command_match"},
 	}
 
 	rules := make([]Rule, 0, len(cases))
@@ -245,7 +244,7 @@ func TestDerbyJdbcAndDerbySqlNeverAliasEachOther(t *testing.T) {
 }
 
 func TestDefaultPolicyRulesScopedStrictlyToDefaultPolicyEntries(t *testing.T) {
-	rules := DefaultPolicyRules()
+	rules := DefaultPolicyRules("block")
 	if len(rules) == 0 {
 		t.Fatal("expected non-empty DefaultPolicyRules")
 	}
@@ -275,24 +274,6 @@ func TestDefaultPolicyRulesScopedStrictlyToDefaultPolicyEntries(t *testing.T) {
 		if _, ok := byAlg[forbidden]; ok {
 			t.Fatalf("non-default rule %q must NOT be in DefaultPolicyRules", forbidden)
 		}
-	}
-
-	// Exact parity with DefaultPolicyAlgorithms map.
-	expectedCount := 0
-	for hook, algs := range DefaultPolicyAlgorithms {
-		for _, alg := range algs {
-			expectedCount++
-			r, ok := byAlg[alg]
-			if !ok {
-				t.Fatalf("DefaultPolicyAlgorithms[%s] contains %q missing from DefaultPolicyRules", hook, alg)
-			}
-			if r.Hook != hook {
-				t.Fatalf("DefaultPolicyRules[%q] hook=%q want %q", alg, r.Hook, hook)
-			}
-		}
-	}
-	if len(rules) != expectedCount {
-		t.Fatalf("expected %d DefaultPolicyRules matching DefaultPolicyAlgorithms, got %d", expectedCount, len(rules))
 	}
 }
 
@@ -333,8 +314,7 @@ func TestRetiredSelectorsExcludedAndNewlyWiredRulesAuthorable(t *testing.T) {
 		}
 	}
 
-	// All 18 primary rules wired to real JVM hooks are authorable in policies,
-	// while keeping DefaultPolicyAlgorithms strictly scoped to the curated 37 defaults.
+	// All 18 primary rules wired to real JVM hooks are authorable in policies.
 	newlyWired := []struct {
 		hook      string
 		algorithm string
@@ -362,14 +342,6 @@ func TestRetiredSelectorsExcludedAndNewlyWiredRulesAuthorable(t *testing.T) {
 		if !isSupportedPolicyAlgorithm(tc.hook, tc.algorithm) {
 			t.Fatalf("wired primary rule (%s, %s) should be authorable", tc.hook, tc.algorithm)
 		}
-	}
-
-	defaultCount := 0
-	for _, algs := range DefaultPolicyAlgorithms {
-		defaultCount += len(algs)
-	}
-	if defaultCount != 37 {
-		t.Fatalf("expected 37 curated DefaultPolicyAlgorithms, got %d", defaultCount)
 	}
 }
 

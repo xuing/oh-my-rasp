@@ -150,17 +150,37 @@ func openAPIAssignments(rows []control.PolicyAssignment) []generated.PolicyAssig
 
 func openAPIAssignmentPreview(preview control.AssignmentPreview) generated.PolicyAssignmentPreview {
 	result := generated.PolicyAssignmentPreview{
-		Revision:          int(preview.Revision),
-		Target:            openAPIPolicyRef(preview.Target),
-		Baseline:          openAPIPolicyRef(preview.Baseline),
-		AffectedAgents:    preview.AffectedAgents,
-		TargetAgents:      preview.TargetAgents,
-		BaselineAgents:    preview.BaselineAgents,
-		UnprotectedAgents: &preview.UnprotectedAgents,
-		OverriddenScopes:  openAPIScopeViews(preview.OverriddenScopes),
+		Revision:              int(preview.Revision),
+		Target:                openAPIPolicyRef(preview.Target),
+		Baseline:              openAPIPolicyRef(preview.Baseline),
+		AffectedAgents:        preview.AffectedAgents,
+		Changes:               make([]generated.PolicyChange, len(preview.Changes)),
+		SmallestCanaryPercent: nonZero(preview.SmallestCanaryPercent),
+		OverriddenScopes:      openAPIScopeViews(preview.OverriddenScopes),
+	}
+	for i, change := range preview.Changes {
+		result.Changes[i] = generated.PolicyChange{From: openAPIPolicyRef(change.From), To: openAPIPolicyRef(change.To), Agents: change.Agents}
 	}
 	if preview.Target != nil {
 		result.CanaryPercent = &preview.CanaryPercent
+	}
+	return result
+}
+
+func openAPIPolicyCoverage(coverage control.PolicyCoverage) generated.PolicyCoverage {
+	result := generated.PolicyCoverage{
+		ApplicationId: coverage.ApplicationID,
+		EnvironmentId: coverage.EnvironmentID,
+		Agents:        coverage.Agents,
+		Running:       make([]generated.PolicyShare, len(coverage.Running)),
+		ReportingOnly: coverage.ReportingOnly,
+	}
+	if coverage.Assignment != nil {
+		assignment := openAPIAssignment(*coverage.Assignment)
+		result.Assignment = &assignment
+	}
+	for i, share := range coverage.Running {
+		result.Running[i] = generated.PolicyShare{Policy: openAPIPolicyRef(share.Policy), Agents: share.Agents}
 	}
 	return result
 }
@@ -195,7 +215,7 @@ func controlRule(input generated.RuleInput) control.Rule {
 		Hook:           input.Hook,
 		Algorithm:      stringFromPointer(input.Algorithm),
 		Severity:       stringFromPointer(input.Severity),
-		Expression:     input.Expression,
+		Expression:     stringFromPointer(input.Expression),
 		Description:    stringFromPointer(input.Description),
 		OutsideRequest: input.OutsideRequest,
 	}
@@ -237,6 +257,7 @@ func openAPIAgent(view control.AgentView) generated.Agent {
 		IgnoredAt:      nonZero(view.IgnoredAt),
 		RuntimeState:   openAPIAgentRuntimeState(view.RuntimeState),
 	}
+	agent.InstalledPolicy = openAPIPolicyRef(view.Installed)
 	if effective := view.Effective; effective != nil {
 		agent.EffectivePolicy = &generated.EffectivePolicy{
 			PolicyId:     effective.PolicyID,

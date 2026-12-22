@@ -43,9 +43,10 @@ type Store interface {
 	// CreatePolicyVersion and RestorePolicyDefaults make a version drafted
 	// when basedOnLatest was the policy's latest version number.
 	CreatePolicyVersion(ctx context.Context, policyID string, rules []Rule, note string, basedOnLatest int) (PolicyVersion, bool, error)
-	RestorePolicyDefaults(ctx context.Context, policyID string, basedOnLatest int) (PolicyVersion, bool, error)
+	RestorePolicyDefaults(ctx context.Context, policyID string, action string, basedOnLatest int) (PolicyVersion, bool, error)
 	GetPolicyVersion(ctx context.Context, policyID string, version int) (PolicyVersion, error)
 	ListPolicyAssignments(ctx context.Context, query AssignmentQuery) (AssignmentList, error)
+	PolicyCoverage(ctx context.Context, query AssignmentQuery) ([]PolicyCoverage, error)
 	ListPolicyAssignmentHistory(ctx context.Context, query AssignmentHistoryQuery) (AssignmentPage, error)
 	PreviewPolicyAssignment(ctx context.Context, draft AssignmentDraft) (AssignmentPreview, error)
 	ChangePolicyAssignment(ctx context.Context, draft AssignmentDraft, expectedRevision int64) (PolicyAssignment, error)
