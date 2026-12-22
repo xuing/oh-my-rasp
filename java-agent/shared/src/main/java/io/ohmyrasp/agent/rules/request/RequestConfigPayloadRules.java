@@ -674,9 +674,9 @@ public final class RequestConfigPayloadRules {
               "Request configures repository persistence into a web-executable location",
               "repository",
               abbreviate(
-                  "uri=" + request.uri() + " targetParameter=" + entry.getKey() + " targetType=" + scriptType,
+                  "uri=" + request.uri() + " parameter=" + entry.getKey() + " targetType=" + scriptType,
                   1200),
-            "targetParameter", entry.getKey(), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(values.get(i).length()));
+            "parameter", entry.getKey(), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(values.get(i).length()));
         }
       }
     }
@@ -691,9 +691,9 @@ public final class RequestConfigPayloadRules {
               "Request configures repository persistence into a web-executable location",
               "repository",
               abbreviate(
-                  "uri=" + request.uri() + " targetParameter=body." + f.name + " targetType=" + scriptType,
+                  "uri=" + request.uri() + " parameter=body." + f.name + " targetType=" + scriptType,
                   1200),
-            "targetParameter", RequestTextUtil.bodyField(f.name), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(f.value.length()));
+            "parameter", RequestTextUtil.bodyField(f.name), "targetType", scriptType, "locationType", "webroot", "valueLength", String.valueOf(f.value.length()));
         }
       }
     }

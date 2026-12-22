@@ -489,7 +489,7 @@ final class BackportFileHooks {
         90,
         "Java archive upload conflicts with the application's deployment policy",
         "filename",
-        normalizePath(filename), basis, evaluation.policyDigest);
+        normalizePath(filename), basis, evaluation.policyDigest, null, null);
   }
 
   static Finding classifyArchiveWrite(String entry, String path, String basis) {

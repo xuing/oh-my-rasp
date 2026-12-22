@@ -431,6 +431,8 @@ public final class BackportHooks {
     final String decisionBasis;
     final String policyDigest;
     final String[] extra;
+    /** The one request field the rule decided on, or null. */
+    final String parameter;
 
     Finding(String algorithm, int confidence, String message, String detailKey, String detailValue) {
       this(algorithm, confidence, message, detailKey, detailValue, null);
@@ -438,17 +440,13 @@ public final class BackportHooks {
 
     Finding(String algorithm, int confidence, String message, String detailKey, String detailValue,
         String decisionBasis) {
-      this(algorithm, confidence, message, detailKey, detailValue, decisionBasis, null);
-    }
-
-    Finding(String algorithm, int confidence, String message, String detailKey, String detailValue,
-        String decisionBasis, String policyDigest) {
-      this(algorithm, confidence, message, detailKey, detailValue, decisionBasis, policyDigest, null);
+      this(algorithm, confidence, message, detailKey, detailValue, decisionBasis, null, null, null);
     }
 
     /** {@code extra}: more detail pairs, name then value, set only on a public finding (see publicFinding). */
     Finding(String algorithm, int confidence, String message, String detailKey, String detailValue,
-        String decisionBasis, String policyDigest, String[] extra) {
+        String decisionBasis, String policyDigest, String[] extra, String parameter) {
+      this.parameter = parameter;
       this.extra = extra;
       this.policyDigest = policyDigest;
       this.decisionBasis = decisionBasis;
@@ -457,6 +455,12 @@ public final class BackportHooks {
       this.message = message;
       this.detailKey = detailKey;
       this.detailValue = detailValue;
+    }
+
+    /** This finding of a rule that decided on the request field {@code name}. */
+    Finding on(String name) {
+      return new Finding(
+          algorithm, confidence, message, detailKey, detailValue, decisionBasis, policyDigest, extra, name);
     }
   }
 }
