@@ -66,17 +66,24 @@ export function useLastShown<T>(value: T | null | undefined): T | undefined {
   return last.current;
 }
 
+const firstField = ":is(input, textarea, select, [role=combobox]):not(:disabled, [readonly], [hidden], [type=hidden])";
+
 /**
- * Props for the content element. Focus goes back to the element that had it when the dialog or sheet opened (if it is
+ * Props for the content element. Focus goes to the first field of what opened, and back to the element that had it when the dialog or sheet opened (if it is
  * still there). A form inside submits only itself: React carries submit events through portals, so without this a
  * dialog's form would also submit the page form it was opened from.
  */
 export function overlayContent(opener: RefObject<HTMLElement | null>) {
   return {
     onSubmit: (event: FormEvent) => event.stopPropagation(),
-    onOpenAutoFocus: () => {
+    onOpenAutoFocus: (event: Event) => {
       const active = document.activeElement;
       opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      // Where typing starts. With nothing to fill in, the surface itself, so a reader hears its title and no button
+      // looks chosen; the close button, first in the order of the page, is never what someone opened it for.
+      event.preventDefault();
+      const surface = event.currentTarget;
+      if (surface instanceof HTMLElement) (surface.querySelector<HTMLElement>(firstField) ?? surface).focus();
     },
     onCloseAutoFocus: (event: Event) => {
       event.preventDefault();

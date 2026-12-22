@@ -48,15 +48,38 @@ export function formatBytes(locale: Locale, bytes: number): string {
   }).format(value);
 }
 
+// One clock everywhere: a time in the console is compared with one in a log.
+const hourCycle = "h23";
+
 export function formatDateTime(locale: Locale, date: Date): string {
-  return new Intl.DateTimeFormat(tags[locale], { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return new Intl.DateTimeFormat(tags[locale], { dateStyle: "medium", timeStyle: "short", hourCycle }).format(date);
 }
 
 export function formatDateTimeFull(locale: Locale, date: Date): string {
   return new Intl.DateTimeFormat(tags[locale], {
     dateStyle: "full",
     timeStyle: "long",
+    hourCycle,
   }).format(date);
+}
+
+/** A moment in a list of events: the clock to the second, with the day in front when it is not today. */
+export function formatMoment(locale: Locale, date: Date, now: Date): string {
+  const today = date.toDateString() === now.toDateString();
+  const day: Intl.DateTimeFormatOptions = today
+    ? {}
+    : { month: "short", day: "numeric", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) };
+  return new Intl.DateTimeFormat(tags[locale], { ...day, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle }).format(date);
+}
+
+/** A moment on its own: day, clock to the second and time zone. */
+export function formatDateTimeExact(locale: Locale, date: Date): string {
+  return new Intl.DateTimeFormat(tags[locale], { dateStyle: "medium", timeStyle: "long", hourCycle }).format(date);
+}
+
+/** A day on an axis: "Dec 21". */
+export function formatDay(locale: Locale, date: Date): string {
+  return new Intl.DateTimeFormat(tags[locale], { month: "short", day: "numeric" }).format(date);
 }
 
 export function formatDate(locale: Locale, date: Date): string {
@@ -64,7 +87,7 @@ export function formatDate(locale: Locale, date: Date): string {
 }
 
 export function formatTime(locale: Locale, date: Date): string {
-  return new Intl.DateTimeFormat(tags[locale], { timeStyle: "short" }).format(date);
+  return new Intl.DateTimeFormat(tags[locale], { timeStyle: "short", hourCycle }).format(date);
 }
 
 const relativeSteps: [Intl.RelativeTimeFormatUnit, number][] = [

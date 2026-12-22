@@ -2,7 +2,7 @@ import type { PolicyAssignment, PolicyScopeView, PolicySummary } from "@/api/gen
 import type { Catalog } from "@/i18n/catalog";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
-import { eventSeverities, SeverityBadge } from "../events/presentation";
+import { eventSeverities, outcomeTones, SeverityBadge } from "../events/presentation";
 import { type RuleDiff, ruleActions } from "./rules";
 
 /** What saving a draft changes, in one line ("2 added · 1 changed"); empty when it changes nothing. */
@@ -17,13 +17,11 @@ export function describeChanges(t: Catalog, diff: RuleDiff): string {
     .join(" · ");
 }
 
-const actionTones = { block: "danger", log: "neutral", ignore: "outline" } as const;
-
 export function RuleActionBadge({ action }: { action: string | undefined }) {
   const { t } = useI18n();
   const known = ruleActions.find((candidate) => candidate === action);
   if (!known) return <span className="text-fg-subtle">—</span>;
-  return <Badge tone={actionTones[known]}>{t.policies.ruleAction[known]}</Badge>;
+  return <Badge tone={outcomeTones[known]}>{t.policies.ruleAction[known]}</Badge>;
 }
 
 export function RuleSeverity({ severity }: { severity: string | undefined }) {

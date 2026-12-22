@@ -28,7 +28,7 @@ export function SecretReveal({ app, secret }: { app: Application; secret: string
         )}
       </Field>
       <section className="grid gap-2">
-        <h3 className="text-sm font-medium">{t.connect.title}</h3>
+        <h3 className="text-sm font-semibold">{t.connect.title}</h3>
         <ConnectInstance app={app} secret={secret} />
       </section>
     </div>

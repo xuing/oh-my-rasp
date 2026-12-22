@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
-import { KeyRound, SearchX, Trash2, UserCheck, UserX } from "lucide-react";
+import { KeyRound, Trash2, UserCheck, UserX } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { type Control, Controller, useWatch } from "react-hook-form";
 import { z } from "zod";
@@ -22,14 +22,15 @@ import { useDiscardGuard } from "@/ui/discard-guard";
 import { Field, FieldProblem } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Segmented } from "@/ui/segmented";
-import { Sheet } from "@/ui/sheet";
-import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
+import { Sheet, SheetFooter, SheetPlaceholder, SheetBody } from "@/ui/sheet";
+import { Notice } from "@/ui/states";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 import { ResetPasswordDialog } from "./reset-password-dialog";
 import { primaryRole, roles } from "./roles";
 import { useLastShown } from "@/ui/overlay";
 import { PasswordInput } from "@/ui/password-input";
+import { FormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 /**
@@ -89,17 +90,10 @@ export function UserSheet({ subject, onClose }: { subject: UserSheetSubject | nu
     >
       {shown?.kind === "new" ? (
         <UserForm key="new" user={undefined} fetchedAt={0} onClose={onClose} />
-      ) : gone ? (
-        <EmptyState icon={SearchX} title={t.errors.notFound} className="m-5" />
-      ) : query.isLoadingError ? (
-        <ErrorState error={query.error} onRetry={() => void query.refetch()} className="m-5" />
-      ) : user ? (
+      ) : user && !gone ? (
         <UserForm key={user.id} user={user} fetchedAt={query.dataUpdatedAt} onClose={onClose} />
       ) : (
-        <div className="grid gap-3 p-5">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="h-40" />
-        </div>
+        <SheetPlaceholder query={query} gone={gone} />
       )}
     </Sheet>
   );
@@ -184,80 +178,87 @@ function UserForm({ user, fetchedAt, onClose }: { user: User | undefined; fetche
   });
 
   return (
-    <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex min-h-full flex-col">
-      <fieldset disabled={!editable || busy} className="grid min-w-0 gap-5 p-5">
-        {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
-        {self ? <Notice>{t.users.selfLocked}</Notice> : null}
-        <Field label={t.users.nameLabel} error={errors.name?.message}>
-          {(props) => <Input {...props} {...form.register("name")} autoComplete="off" />}
-        </Field>
-        {user ? null : (
-          <>
-            <Field label={t.users.emailLabel} error={errors.email?.message}>
-              {(props) => <Input {...props} {...form.register("email")} type="email" autoComplete="off" spellCheck={false} />}
-            </Field>
-            <Field label={t.users.initialPassword} hint={passwordHint(t)} error={errors.password?.message}>
-              {(props) => <PasswordInput {...props} {...form.register("password")} autoComplete="new-password" />}
-            </Field>
-          </>
-        )}
-        <fieldset disabled={self} className="grid gap-5">
-          <RolePicker control={form.control} />
-          {role === "admin" ? (
-            <div className="grid gap-1.5">
-              <p className="text-sm font-medium">{t.users.access}</p>
-              <p className="text-sm text-fg-muted">{t.users.adminsSeeAll}</p>
-            </div>
-          ) : (
-            <AccessPicker control={form.control} />
+    <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex flex-1 flex-col">
+      <fieldset disabled={!editable || busy} className="contents">
+        <SheetBody className="gap-5">
+          {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
+          {self ? <Notice>{t.users.selfLocked}</Notice> : null}
+          <Field label={t.users.nameLabel} error={errors.name?.message}>
+            {(props) => <Input {...props} {...form.register("name")} autoComplete="off" />}
+          </Field>
+          {user ? null : (
+            <>
+              <Field label={t.users.emailLabel} error={errors.email?.message}>
+                {(props) => <Input {...props} {...form.register("email")} type="email" autoComplete="off" spellCheck={false} />}
+              </Field>
+              <Field label={t.users.initialPassword} hint={passwordHint(t)} error={errors.password?.message}>
+                {(props) => <PasswordInput {...props} {...form.register("password")} autoComplete="new-password" />}
+              </Field>
+            </>
           )}
-        </fieldset>
+          <fieldset disabled={self} className="grid gap-5">
+            <RolePicker control={form.control} />
+            {role === "admin" ? (
+              <div className="grid gap-1.5">
+                <p className="text-sm font-medium">{t.users.access}</p>
+                <p className="text-sm text-fg-muted">{t.users.adminsSeeAll}</p>
+              </div>
+            ) : (
+              <AccessPicker control={form.control} />
+            )}
+          </fieldset>
+        </SheetBody>
       </fieldset>
       {editable ? (
-        <div className="sticky bottom-0 mt-auto flex flex-wrap items-center gap-2 border-t bg-surface px-5 py-3">
-          {user && !self ? (
-            <span className="flex flex-wrap gap-1">
-              {may("resetUserPassword") ? (
-                <Button variant="ghost" disabled={busy} onClick={() => setDialog("reset")}>
-                  <KeyRound />
-                  {t.users.resetPassword}
-                </Button>
-              ) : null}
-              {user.disabled_at ? (
-                <Button
-                  variant="ghost"
-                  pending={status.isPending}
-                  disabled={busy}
-                  onClick={() => status.run({ path: { userID: user.id }, body: { disabled: false, expected_revision: user.revision } })}
-                >
-                  <UserCheck />
-                  {t.users.enable}
-                </Button>
-              ) : (
-                <Button variant="ghost" disabled={busy} onClick={() => setDialog("disable")}>
-                  <UserX />
-                  {t.users.disable}
-                </Button>
-              )}
-              {may("deleteUser") ? (
-                <Button variant="ghost" className="text-danger-text" disabled={busy} onClick={() => setDialog("delete")}>
-                  <Trash2 />
-                  {t.users.deleteUser}
-                </Button>
-              ) : null}
-            </span>
-          ) : null}
-          <FormError form={form} inline />
-          {status.isError ? <span className="text-sm text-danger-text">{errorMessage(status.error, t, lastAdmin(t))}</span> : null}
-          <span className="ml-auto flex gap-2">
-            <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={busy}>
-              {t.common.cancel}
-            </Button>
-            <Button type="submit" variant="primary" pending={saving} disabled={busy || (Boolean(user) && changed.size === 0)}>
-              {user ? t.common.saveChanges : t.users.addUser}
-            </Button>
-          </span>
-        </div>
+        <SheetFooter>
+          <FormFooter
+            submit={user ? t.common.saveChanges : t.users.addUser}
+            onCancel={() => guard.confirm(onClose)}
+            pending={saving}
+            busy={busy}
+            disabled={Boolean(user) && changed.size === 0}
+            others={
+              user && !self ? (
+                <>
+                  {may("resetUserPassword") ? (
+                    <Button variant="ghost" disabled={busy} onClick={() => setDialog("reset")}>
+                      <KeyRound />
+                      {t.users.resetPassword}
+                    </Button>
+                  ) : null}
+                  {user.disabled_at ? (
+                    <Button
+                      variant="ghost"
+                      pending={status.isPending}
+                      disabled={busy}
+                      onClick={() => status.run({ path: { userID: user.id }, body: { disabled: false, expected_revision: user.revision } })}
+                    >
+                      <UserCheck />
+                      {t.users.enable}
+                    </Button>
+                  ) : (
+                    <Button variant="ghost" disabled={busy} onClick={() => setDialog("disable")}>
+                      <UserX />
+                      {t.users.disable}
+                    </Button>
+                  )}
+                  {may("deleteUser") ? (
+                    <Button variant="danger-ghost" disabled={busy} onClick={() => setDialog("delete")}>
+                      <Trash2 />
+                      {t.users.deleteUser}
+                    </Button>
+                  ) : null}
+                </>
+              ) : null
+            }
+            message={
+              <>
+                <FormError form={form} inline />
+                {status.isError ? <span className="text-sm text-danger-text">{errorMessage(status.error, t, lastAdmin(t))}</span> : null}
+              </>
+            }
+          />
+        </SheetFooter>
       ) : null}
       {guard.dialog}
       {user ? (

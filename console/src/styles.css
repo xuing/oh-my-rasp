@@ -56,6 +56,13 @@
 
   --shadow-color: oklch(0.2 0.02 265 / 0.08);
   color-scheme: light;
+
+  /* One character has different shapes in Chinese and Japanese, so each language names its own fonts first. */
+  --font-cjk: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Hiragino Sans", "Noto Sans CJK JP";
+}
+
+:root:lang(ja) {
+  --font-cjk: "Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP", "PingFang SC", "Noto Sans CJK SC";
 }
 
 .dark {
@@ -125,8 +132,10 @@
   --color-warn: var(--warn);
   --color-warn-text: var(--warn-text);
 
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, "PingFang SC", "Hiragino Sans", "Noto Sans CJK SC", "Noto Sans CJK JP", sans-serif;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, var(--font-cjk), sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  /* Code is read character by character: "==" is two signs. */
+  --font-mono--font-feature-settings: "calt" 0;
 
   --shadow-pop: 0 8px 24px -6px var(--shadow-color), 0 2px 6px -2px var(--shadow-color);
   --shadow-raise: 0 1px 2px var(--shadow-color);

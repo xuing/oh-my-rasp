@@ -20,6 +20,7 @@ import { applicationDescriptionSchema, applicationNameSchema, environmentKinds, 
 import { SecretReveal } from "./secret-reveal";
 import { useMe } from "@/api/me";
 import { firstAppPage } from "@/shell/nav";
+import { FormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -63,20 +64,17 @@ function CreatedApplication({ created, close }: { created: ApplicationCreated; c
         className="max-w-2xl"
         title={t.applications.createdTitle(created.application.name)}
         footer={
-          <>
-            <Button onClick={() => void revealed.leave(close)}>{t.common.close}</Button>
-            <Button
-              variant="primary"
-              onClick={() =>
-                void revealed.leave(async () => {
-                  await close();
-                  await navigate({ to: entry, params: { appId: created.application.id } });
-                })
-              }
-            >
-              {t.applications.openApplication}
-            </Button>
-          </>
+          <FormFooter
+            submit={t.applications.openApplication}
+            onSubmit={() =>
+              revealed.leave(async () => {
+                await close();
+                await navigate({ to: entry, params: { appId: created.application.id } });
+              })
+            }
+            cancel={t.common.close}
+            onCancel={() => revealed.leave(close)}
+          />
         }
       >
         <SecretReveal app={created.application} secret={created.secret} />
@@ -137,40 +135,23 @@ function CreateApplicationForm({ onCreated, close }: { onCreated: (created: Appl
         title={t.applications.create}
         description={t.applications.createBody}
         busy={create.isPending}
-        footer={
-          <>
-            <Button onClick={() => guard.confirm(close)} disabled={create.isPending}>
-              {t.common.cancel}
-            </Button>
-            <Button type="submit" form="create-application" variant="primary" pending={create.isPending}>
-              {t.common.create}
-            </Button>
-          </>
-        }
+        footer={<FormFooter form="create-application" submit={t.applications.createAction} onCancel={() => guard.confirm(close)} pending={create.isPending} />}
       >
         <form id="create-application" onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-4">
           <Field label={t.applications.name} hint={t.applications.nameHint} error={errors.name?.message}>
             {(control) => <Input {...control} {...form.register("name")} maxLength={80} />}
           </Field>
-          <Field label={t.applications.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
+          <Field label={t.applications.descriptionLabel} optional error={errors.description?.message}>
             {(control) => <Textarea {...control} {...form.register("description")} rows={2} maxLength={500} />}
           </Field>
           <fieldset className="grid gap-2" aria-describedby={listError(errors.environments) ? environmentsId : undefined}>
             <legend className="mb-1.5 text-sm font-medium">{t.applications.environments}</legend>
             {environments.fields.map((field, index) => (
               <div key={field.id} className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-start gap-2">
-                <Field
-                  label={t.applications.environmentControl.name(index + 1)}
-                  className="[&>label]:sr-only"
-                  error={errors.environments?.[index]?.name?.message}
-                >
+                <Field label={t.applications.environmentControl.name(index + 1)} hideLabel error={errors.environments?.[index]?.name?.message}>
                   {(control) => <Input {...control} {...form.register(`environments.${index}.name`)} spellCheck={false} autoCapitalize="none" />}
                 </Field>
-                <Field
-                  label={t.applications.environmentControl.kind(index + 1)}
-                  className="[&>label]:sr-only"
-                  error={errors.environments?.[index]?.kind?.message}
-                >
+                <Field label={t.applications.environmentControl.kind(index + 1)} hideLabel error={errors.environments?.[index]?.kind?.message}>
                   {(control) => (
                     <Select
                       {...control}

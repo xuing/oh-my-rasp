@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { History, Plus, ShieldCheck } from "lucide-react";
+import { Archive, History, Plus, Search, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { listPoliciesOptions, listPolicyAssignmentsOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { PolicyScope, PolicySummary } from "@/api/gen/types.gen";
@@ -8,7 +8,7 @@ import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
-import { type Column, DataTable } from "@/ui/data-table";
+import { type Column, DataTable, timeWidth } from "@/ui/data-table";
 import { Page, PageHeader, Panel } from "@/ui/page";
 import { SearchBox } from "@/ui/search-box";
 import { Segmented } from "@/ui/segmented";
@@ -18,6 +18,9 @@ import { AssignDialog } from "./assign-dialog";
 import { AssignmentHistory } from "./assignment-history";
 import { CreatePolicyDialog } from "./create-policy-dialog";
 import { OwnerLabel, rolloutText } from "./presentation";
+import { FilterBar } from "@/ui/filter-bar";
+import { cn } from "@/lib/cn";
+import { linkClass } from "@/ui/text";
 
 const route = getRouteApi("/_app/policies/");
 
@@ -29,7 +32,7 @@ export function PoliciesPage() {
   const { may } = useMe();
   const search = route.useSearch();
   const navigate = route.useNavigate();
-  const setSearch = (patch: Partial<typeof search>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: Partial<typeof search>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true, resetScroll: false });
   const archived = search.archived ?? false;
   const policies = useQuery(listPoliciesOptions({ query: { archived } }));
   const query = search.q?.trim().toLowerCase() ?? "";
@@ -39,6 +42,7 @@ export function PoliciesPage() {
     {
       id: "name",
       header: t.policies.name,
+      primary: true,
       cell: (policy) => (
         <span className="grid min-w-0">
           <span className="flex min-w-0 items-center gap-2">
@@ -49,11 +53,12 @@ export function PoliciesPage() {
         </span>
       ),
     },
-    { id: "owner", header: t.policies.owner, className: "w-48", hideBelow: "md", cell: (policy) => <OwnerLabel policy={policy} /> },
+    { id: "owner", header: t.policies.owner, width: 12, rank: 3, cell: (policy) => <OwnerLabel policy={policy} /> },
     {
       id: "latest",
       header: t.policies.latest,
-      className: "w-24",
+      width: 6,
+      rank: 1,
       cell: (policy) =>
         policy.latest_version === undefined ? <span className="text-fg-subtle">—</span> : <span className="tnum">v{policy.latest_version}</span>,
     },
@@ -61,16 +66,16 @@ export function PoliciesPage() {
       id: "assignments",
       header: t.policies.assignments,
       align: "right",
-      className: "w-28",
-      hideBelow: "sm",
+      width: 9,
+      rank: 2,
       cell: (policy) => <span className={policy.assignment_count ? "tnum" : "text-fg-subtle tnum"}>{fmt.number(policy.assignment_count)}</span>,
     },
     {
       id: "updated",
       header: t.policies.updated,
       align: "right",
-      className: "w-32",
-      hideBelow: "lg",
+      width: timeWidth,
+      rank: 3,
       cell: (policy) => <RelativeTime value={policy.updated_at} />,
     },
   ];
@@ -90,18 +95,20 @@ export function PoliciesPage() {
         }
       />
       <InstallationDefault />
-      <div className="flex flex-wrap items-center gap-2">
-        <Segmented
-          label={t.common.filter}
-          value={archived ? "archived" : "active"}
-          onValueChange={(value) => setSearch({ archived: value === "archived" || undefined })}
-          options={[
-            { value: "active", label: t.policies.active },
-            { value: "archived", label: t.policies.archived },
-          ]}
-        />
-        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.policies.search} className="w-64 max-sm:w-full" />
-      </div>
+      <FilterBar
+        search={<SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.policies.search} />}
+        status={
+          <Segmented
+            label={t.common.filter}
+            value={archived ? "archived" : "active"}
+            onValueChange={(value) => setSearch({ archived: value === "archived" || undefined })}
+            options={[
+              { value: "active", label: t.policies.active },
+              { value: "archived", label: t.policies.archived },
+            ]}
+          />
+        }
+      />
       {policies.isLoadingError ? (
         <ErrorState error={policies.error} onRetry={() => void policies.refetch()} />
       ) : policies.isSuccess && policies.data.items.length === 0 && !archived ? (
@@ -119,17 +126,15 @@ export function PoliciesPage() {
           }
         />
       ) : (
-        <Panel flush>
-          <DataTable
-            label={t.nav.policies}
-            columns={columns}
-            rows={rows}
-            loading={policies.isPending}
-            getRowId={(policy) => policy.id}
-            rowLink={(policy) => ({ to: "/policies/$policyId", params: { policyId: policy.id } })}
-            empty={archived && !query ? t.policies.noArchived : t.policies.noMatch}
-          />
-        </Panel>
+        <DataTable
+          label={t.nav.policies}
+          columns={columns}
+          rows={rows}
+          loading={policies.isPending}
+          getRowId={(policy) => policy.id}
+          rowLink={(policy) => ({ to: "/policies/$policyId", params: { policyId: policy.id } })}
+          empty={{ icon: archived && !query ? Archive : Search, title: archived && !query ? t.policies.noArchived : t.policies.noMatch }}
+        />
       )}
       <CreatePolicyDialog open={search.create === true && may("createPolicy")} onOpenChange={(open) => setSearch({ create: open || undefined })} />
     </Page>
@@ -170,12 +175,7 @@ function InstallationDefault() {
         <ErrorState error={assignments.error} onRetry={() => void assignments.refetch()} className="py-2" />
       ) : target && current ? (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <Link
-            to="/policies/$policyId"
-            params={{ policyId: target.policy_id }}
-            search={{ version: target.version }}
-            className="font-medium hover:text-accent-text hover:underline"
-          >
+          <Link to="/policies/$policyId" params={{ policyId: target.policy_id }} search={{ version: target.version }} className={cn("font-medium", linkClass)}>
             {target.policy_name} <span className="font-normal text-fg-muted">v{target.version}</span>
           </Link>
           <span className="text-fg-muted">{rolloutText(t, current)}</span>

@@ -17,14 +17,15 @@ import { Page, PageHeader, Panel } from "@/ui/page";
 import { Pager } from "@/ui/pager";
 import { SearchBox } from "@/ui/search-box";
 import { Segmented } from "@/ui/segmented";
-import { EmptyState, ErrorState } from "@/ui/states";
+import { ErrorState } from "@/ui/states";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
 import { idListMax } from "@/api/limits";
 import { ConnectInstance } from "../applications/connect-instance";
 import { AgentSheet } from "./agent-sheet";
 import { AgentStatus, EffectivePolicyCell, VersionStatusBadge } from "./presentation";
-import { hasFilters, type InstancesSearch } from "./search";
+import { clearedFilters, hasFilters, type InstancesSearch } from "./search";
+import { FilterBar } from "@/ui/filter-bar";
 
 const route = getRouteApi("/_app/apps/$appId/instances");
 const limit = 50;
@@ -36,7 +37,8 @@ export function InstancesPage() {
   const { app, environmentId } = useAppScope();
   const deletes = useMe().may("deleteAgents");
   const offset = search.offset ?? 0;
-  const setSearch = (patch: Partial<InstancesSearch>) => navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true });
+  const setSearch = (patch: Partial<InstancesSearch>) =>
+    navigate({ search: (previous) => ({ ...previous, offset: undefined, ...patch }), replace: true, resetScroll: "offset" in patch });
 
   const filters = {
     application_id: app.id,
@@ -73,6 +75,7 @@ export function InstancesPage() {
     {
       id: "instance",
       header: t.instances.instance,
+      primary: true,
       cell: (agent) => (
         <span className="grid min-w-0 gap-0.5">
           <span className="flex items-center gap-2 truncate font-medium text-fg">
@@ -89,17 +92,17 @@ export function InstancesPage() {
           {
             id: "environment",
             header: t.instances.environment,
-            className: "w-36",
-            hideBelow: "md" as const,
+            width: 9,
+            rank: 2 as const,
             cell: (agent: Agent) => <span className="block truncate text-fg-muted">{environmentName(agent.environment_id)}</span>,
           },
         ]),
-    { id: "status", header: t.instances.status, className: "w-36", cell: (agent) => <AgentStatus agent={agent} /> },
+    { id: "status", header: t.instances.status, width: 9, rank: 1, cell: (agent) => <AgentStatus agent={agent} /> },
     {
       id: "version",
       header: t.instances.version,
-      className: "w-40",
-      hideBelow: "md",
+      width: 10,
+      rank: 3,
       cell: (agent) => (
         <span className="flex items-center gap-2">
           <span className="truncate font-mono text-[13px]">{agent.version}</span>
@@ -107,7 +110,7 @@ export function InstancesPage() {
         </span>
       ),
     },
-    { id: "policy", header: t.instances.policy, className: "w-72", hideBelow: "lg", cell: (agent) => <EffectivePolicyCell agent={agent} /> },
+    { id: "policy", header: t.instances.policy, width: 18, rank: 1, cell: (agent) => <EffectivePolicyCell agent={agent} /> },
   ];
 
   const total = query.data?.total ?? 0;
@@ -124,29 +127,40 @@ export function InstancesPage() {
 
   return (
     <Page>
-      <PageHeader
-        title={t.nav.instances}
-        description={t.instances.description}
-        meta={query.data ? t.shell.fleetOnline(fmt.number(app.fleet.online), fmt.number(app.fleet.total)) : undefined}
-      />
+      <PageHeader title={t.nav.instances} description={t.instances.description} />
       {firstRun ? (
         <Panel title={t.connect.title} description={t.instances.emptyBody}>
           <ConnectInstance app={app} />
         </Panel>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.instances.searchPlaceholder} />
-            <Segmented
-              label={t.instances.status}
-              value={search.status ?? "all"}
-              onValueChange={(value) => setSearch({ status: value === "all" ? undefined : value })}
-              options={[
-                { value: "all", label: t.common.all },
-                { value: "online", label: t.agents.status.online },
-                { value: "offline", label: t.agents.status.offline },
-              ]}
-            />
+          <FilterBar
+            search={<SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.instances.searchPlaceholder} />}
+            status={
+              <Segmented
+                label={t.instances.status}
+                value={search.status ?? "all"}
+                onValueChange={(value) => setSearch({ status: value === "all" ? undefined : value })}
+                options={[
+                  { value: "all", label: t.common.all },
+                  { value: "online", label: t.agents.status.online },
+                  { value: "offline", label: t.agents.status.offline },
+                ]}
+              />
+            }
+            onClear={filtered ? () => setSearch(clearedFilters) : undefined}
+            selection={
+              deletes && ids.length > 0 ? (
+                <>
+                  <span className="text-sm text-fg-muted">{overflowed ? t.common.selectedAtMost(ids.length) : t.common.selected(ids.length)}</span>
+                  <Button size="sm" variant="danger" onClick={removing.open}>
+                    <Trash2 />
+                    {t.instances.delete}
+                  </Button>
+                </>
+              ) : null
+            }
+          >
             <FacetFilter
               label={t.instances.version}
               options={zAgentVersionStatus.options.map((value) => ({ value, label: t.agents.versionStatus[value] }))}
@@ -163,16 +177,7 @@ export function InstancesPage() {
               <Switch checked={search.ignored ?? false} onCheckedChange={(ignored) => setSearch({ ignored: ignored || undefined })} />
               {t.instances.showIgnored}
             </label>
-            {deletes && ids.length > 0 ? (
-              <div className="ml-auto flex items-center gap-2">
-                <span className="text-sm text-fg-muted">{overflowed ? t.common.selectedAtMost(ids.length) : t.common.selected(ids.length)}</span>
-                <Button size="sm" variant="danger" onClick={removing.open}>
-                  <Trash2 />
-                  {t.instances.delete}
-                </Button>
-              </div>
-            ) : null}
-          </div>
+          </FilterBar>
           {query.isLoadingError ? (
             <ErrorState error={query.error} onRetry={() => void query.refetch()} />
           ) : (
@@ -187,27 +192,24 @@ export function InstancesPage() {
               isRowActive={(agent) => agent.id === search.agent}
               selection={deletes ? selection : undefined}
               rowName={(agent) => t.instances.rowName(agent.display_name, fmt.dateTime(agent.registered_at))}
-              empty={
-                <EmptyState
-                  icon={filtered ? Search : Server}
-                  title={filtered ? t.instances.filteredTitle : allIgnored ? t.instances.allIgnoredTitle : t.instances.emptyTitle}
-                  action={
-                    filtered ? (
-                      <Button onClick={() => setSearch({ q: undefined, status: undefined, version: undefined, policy: undefined })}>
-                        {t.common.clearFilters}
-                      </Button>
-                    ) : allIgnored ? (
-                      <Button onClick={() => setSearch({ ignored: true })}>{t.instances.showIgnored}</Button>
-                    ) : undefined
-                  }
-                />
-              }
+              empty={{
+                icon: filtered ? Search : Server,
+                title: filtered ? t.instances.filteredTitle : allIgnored ? t.instances.allIgnoredTitle : t.instances.emptyTitle,
+                action: filtered ? (
+                  <Button onClick={() => setSearch(clearedFilters)}>{t.common.clearFilters}</Button>
+                ) : allIgnored ? (
+                  <Button onClick={() => setSearch({ ignored: true })}>{t.instances.showIgnored}</Button>
+                ) : undefined,
+              }}
             />
           )}
           <Pager offset={offset} limit={limit} total={query.data?.total} onOffsetChange={(next) => setSearch({ offset: next || undefined })} />
         </>
       )}
-      <AgentSheet agentId={search.agent} onClose={() => navigate({ search: (previous) => ({ ...previous, agent: undefined }), replace: true })} />
+      <AgentSheet
+        agentId={search.agent}
+        onClose={() => navigate({ search: (previous) => ({ ...previous, agent: undefined }), replace: true, resetScroll: false })}
+      />
       <ConfirmDialog
         open={removing.ids !== null}
         onOpenChange={(open) => !open && removing.close()}

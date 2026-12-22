@@ -22,22 +22,24 @@ import { LoadMore } from "@/ui/load-more";
 import { fromLocalInput, timeRangeLabel, timeRanges, toLocalInput, useAnchoredRange } from "@/lib/time-range";
 import { useAppScope } from "@/shell/app-scope";
 import { Button } from "@/ui/button";
-import { type Column, DataTable, useSelection, useSelectionConfirm } from "@/ui/data-table";
+import { type Column, DataTable, useSelection, useSelectionConfirm, timeWidth } from "@/ui/data-table";
 import { ConfirmDialog } from "@/ui/dialog";
 import { FacetFilter, FilterChip, PickFilter } from "@/ui/facet-filter";
 import { Input } from "@/ui/input";
 import { Page, PageHeader } from "@/ui/page";
 import { SearchBox } from "@/ui/search-box";
 import { Select } from "@/ui/select";
-import { EmptyState, ErrorState } from "@/ui/states";
-import { RelativeTime } from "@/ui/time";
+import { ErrorState } from "@/ui/states";
+import { RelativeTime, Moment } from "@/ui/time";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
 import { useBinActions } from "./bin-actions";
 import { idListMax } from "@/api/limits";
 import { ActionBadge, detectionSite, eventActions, eventSeverities, eventTypes, SeverityBadge } from "../events/presentation";
 import { EventSheet } from "./event-sheet";
-import { clearedFilters, eventFilters, hasFilters, type ThreatsSearch } from "./search";
+import { clearedFilters, eventFilters, hasFilters, shownTypes, type ThreatsSearch, typeParam } from "./search";
+import { FilterBar } from "@/ui/filter-bar";
+import { HostName } from "@/ui/text";
 
 const route = getRouteApi("/_app/apps/$appId/threats");
 
@@ -58,7 +60,7 @@ export function ThreatsPage() {
   const range = search.range ?? "24h";
   const { from, reanchor } = useAnchoredRange(range === "custom" ? "all" : range);
   const filters = eventFilters(search, { applicationId: app.id, environmentId }, from);
-  const setSearch = (patch: Partial<ThreatsSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: Partial<ThreatsSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true, resetScroll: false });
 
   const list = useInfiniteQuery({
     ...listEventsInfiniteOptions({ query: filters }),
@@ -125,21 +127,23 @@ export function ThreatsPage() {
         {
           id: "moved",
           header: t.threats.movedAt,
-          className: "w-28 whitespace-nowrap text-fg-muted",
+          className: "text-fg-muted",
+          width: timeWidth,
+          rank: 1,
           cell: (event) => (event.deleted_at ? <RelativeTime value={event.deleted_at} /> : null),
         },
         {
           id: "moved-by",
           header: t.threats.movedBy,
-          className: "w-36",
-          hideBelow: "md",
+          width: 10,
+          rank: 3,
           cell: (event) => <span className="block truncate text-fg-muted">{actorName(event.deleted_by, t.common.unknown)}</span>,
         },
       ]
-    : [{ id: "time", header: t.threats.time, className: "w-28 whitespace-nowrap text-fg-muted", cell: (event) => <RelativeTime value={event.occurred_at} /> }];
+    : [{ id: "time", header: t.threats.time, className: "text-fg-muted", width: 10, rank: 1, cell: (event) => <Moment value={event.occurred_at} /> }];
   const columns: Column<SecurityEvent>[] = [
     ...when,
-    { id: "severity", header: t.threats.severity, className: "w-24", cell: (event) => <SeverityBadge severity={event.severity} /> },
+    { id: "severity", header: t.threats.severity, width: 6.5, rank: 1, cell: (event) => <SeverityBadge severity={event.severity} /> },
     {
       id: "event",
       header: t.threats.event,
@@ -153,26 +157,26 @@ export function ThreatsPage() {
         </span>
       ),
     },
-    { id: "action", header: t.threats.action, className: "w-28", hideBelow: "sm", cell: (event) => <ActionBadge action={event.action} /> },
+    { id: "action", header: t.threats.action, width: 6.5, rank: 1, cell: (event) => (event.type === "attack" ? <ActionBadge action={event.action} /> : null) },
     {
       id: "confidence",
       header: t.threats.confidence,
-      className: "w-24",
       align: "right",
-      hideBelow: "md",
+      width: 6.5,
+      rank: 3,
       cell: (event) => (event.confidence === undefined ? <span className="text-fg-subtle">—</span> : fmt.percent(event.confidence / 100, 0)),
     },
     {
       id: "instance",
       header: t.threats.instance,
-      className: "w-44",
-      hideBelow: "lg",
-      cell: (event) => <span className="block truncate text-fg-muted">{event.agent?.display_name ?? event.agent_id}</span>,
+      width: 14,
+      rank: 2,
+      cell: (event) => <HostName className="text-fg-muted">{event.agent?.display_name ?? event.agent_id}</HostName>,
     },
   ];
 
   const bulk = selects && ids.length > 0 && (
-    <div className="flex items-center gap-2">
+    <>
       <span className="text-sm text-fg-muted">{overflowed ? t.common.selectedAtMost(ids.length) : t.common.selected(ids.length)}</span>
       {search.bin ? (
         <>
@@ -193,7 +197,7 @@ export function ThreatsPage() {
           {t.threats.moveToBin}
         </Button>
       )}
-    </div>
+    </>
   );
 
   return (
@@ -203,12 +207,12 @@ export function ThreatsPage() {
         description={search.bin ? t.threats.binEmptyBody : t.threats.description}
         actions={
           search.bin ? (
-            <Button onClick={() => setSearch({ bin: undefined })}>
+            <Button onClick={() => setSearch({ bin: undefined, type: undefined })}>
               <ArrowLeft />
               {t.threats.backToEvents}
             </Button>
           ) : (
-            <Button variant="ghost" onClick={() => setSearch({ bin: true })}>
+            <Button variant="ghost" onClick={() => setSearch({ bin: true, type: undefined })}>
               <Trash2 />
               {t.threats.recycleBin}
             </Button>
@@ -216,13 +220,51 @@ export function ThreatsPage() {
         }
       />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.threats.searchPlaceholder} />
+      <FilterBar
+        search={<SearchBox value={search.q ?? ""} onCommit={(q) => setSearch({ q: q || undefined })} label={t.threats.searchPlaceholder} />}
+        range={
+          <>
+            <Select
+              aria-label={t.time.range}
+              className="h-8 w-auto"
+              value={range}
+              options={[...timeRanges.map((value) => ({ value, label: timeRangeLabel(t, value) })), { value: "custom" as const, label: t.time.custom }]}
+              onValueChange={(value) =>
+                setSearch(
+                  value === "custom"
+                    ? { range: value, from: from ?? undefined, to: undefined }
+                    : { range: value === "24h" ? undefined : value, from: undefined, to: undefined },
+                )
+              }
+            />
+            {range === "custom" ? (
+              <>
+                <Input
+                  type="datetime-local"
+                  aria-label={t.time.from}
+                  className="h-8 w-auto"
+                  value={toLocalInput(search.from)}
+                  onChange={(event) => setSearch({ from: fromLocalInput(event.target.value) })}
+                />
+                <Input
+                  type="datetime-local"
+                  aria-label={t.time.to}
+                  className="h-8 w-auto"
+                  value={toLocalInput(search.to)}
+                  onChange={(event) => setSearch({ to: fromLocalInput(event.target.value) })}
+                />
+              </>
+            ) : null}
+          </>
+        }
+        onClear={hasFilters(search) ? () => setSearch(clearedFilters) : undefined}
+        selection={bulk}
+      >
         <FacetFilter
           label={t.threats.type}
           options={eventTypes.map((value) => ({ value, label: t.events.type[value], count: type.get(value) ?? 0 }))}
-          selected={search.type ?? []}
-          onChange={(next) => setSearch({ type: next.length ? next : undefined })}
+          selected={shownTypes(search)}
+          onChange={(next) => setSearch({ type: typeParam(next, search.bin) })}
         />
         <FacetFilter
           label={t.threats.severity}
@@ -262,45 +304,8 @@ export function ThreatsPage() {
             onChange={(hook) => setSearch({ hook })}
           />
         ) : null}
-        <Select
-          aria-label={t.time.range}
-          className="h-8 w-auto"
-          value={range}
-          options={[...timeRanges.map((value) => ({ value, label: timeRangeLabel(t, value) })), { value: "custom" as const, label: t.time.custom }]}
-          onValueChange={(value) =>
-            setSearch(
-              value === "custom"
-                ? { range: value, from: from ?? undefined, to: undefined }
-                : { range: value === "24h" ? undefined : value, from: undefined, to: undefined },
-            )
-          }
-        />
-        {range === "custom" ? (
-          <>
-            <Input
-              type="datetime-local"
-              aria-label={t.time.from}
-              className="h-8 w-auto"
-              value={toLocalInput(search.from)}
-              onChange={(event) => setSearch({ from: fromLocalInput(event.target.value) })}
-            />
-            <Input
-              type="datetime-local"
-              aria-label={t.time.to}
-              className="h-8 w-auto"
-              value={toLocalInput(search.to)}
-              onChange={(event) => setSearch({ to: fromLocalInput(event.target.value) })}
-            />
-          </>
-        ) : null}
         {search.algorithm ? <FilterChip label={t.threats.algorithm} value={search.algorithm} onRemove={() => setSearch({ algorithm: undefined })} /> : null}
-        {hasFilters(search) ? (
-          <Button variant="ghost" onClick={() => setSearch(clearedFilters)}>
-            {t.common.clearFilters}
-          </Button>
-        ) : null}
-        <div className="ml-auto">{bulk}</div>
-      </div>
+      </FilterBar>
 
       {hasNew ? (
         <button
@@ -329,17 +334,16 @@ export function ThreatsPage() {
           selection={selects ? selection : undefined}
           rowName={(event) => t.threats.rowName(event.message || t.events.type[event.type], fmt.dateTime(event.occurred_at))}
           empty={
-            search.bin ? (
-              <EmptyState icon={Trash2} title={t.threats.binEmptyTitle} description={t.threats.binEmptyBody} />
-            ) : hasFilters(search) ? (
-              <EmptyState
-                icon={Search}
-                title={t.threats.filteredTitle}
-                action={<Button onClick={() => setSearch(clearedFilters)}>{t.common.clearFilters}</Button>}
-              />
-            ) : (
-              <EmptyState icon={ShieldCheck} title={t.threats.emptyTitle} description={t.threats.emptyBody} />
-            )
+            search.bin
+              ? { icon: Trash2, title: t.threats.binEmptyTitle, description: t.threats.binEmptyBody }
+              : hasFilters(search)
+                ? { icon: Search, title: t.threats.filteredTitle, action: <Button onClick={() => setSearch(clearedFilters)}>{t.common.clearFilters}</Button> }
+                : {
+                    icon: ShieldCheck,
+                    title: t.threats.noAttacksTitle,
+                    description: t.threats.emptyBody,
+                    action: <Button onClick={() => setSearch({ type: [] })}>{t.threats.showEveryType}</Button>,
+                  }
           }
         />
       )}
@@ -359,7 +363,12 @@ export function ThreatsPage() {
       </div>
       <LoadMore list={list} />
 
-      <EventSheet eventId={search.event} onClose={() => void navigate({ search: (previous) => ({ ...previous, event: undefined }), replace: true })} />
+      <EventSheet
+        eventId={search.event}
+        loaded={rows}
+        onOpen={(event) => void navigate({ search: (previous) => ({ ...previous, event }), replace: true, resetScroll: false })}
+        more={list.hasNextPage ? async () => (await list.fetchNextPage()).data?.pages.at(-1)?.items[0]?.id : undefined}
+      />
       <ConfirmDialog
         open={purging.ids !== null}
         onOpenChange={(open) => !open && purging.close()}

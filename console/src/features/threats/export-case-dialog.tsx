@@ -1,11 +1,9 @@
-import { Download } from "lucide-react";
 import { useState } from "react";
 import { ApiError, errorMessage, fieldMessage } from "@/api/errors";
 import { exportEventCaseMutation } from "@/api/gen/@tanstack/react-query.gen";
 import type { EventCaseExportRequest, EventCaseExportResponse, SecurityEvent } from "@/api/gen/types.gen";
 import { useI18n } from "@/i18n";
 import { downloadText } from "@/lib/download";
-import { Button } from "@/ui/button";
 import { Switch } from "@/ui/controls";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
@@ -14,6 +12,7 @@ import { Segmented } from "@/ui/segmented";
 import { Notice } from "@/ui/states";
 import { CodeBlock } from "@/ui/text";
 import { useAction } from "@/api/use-action";
+import { FormFooter } from "@/ui/form-footer";
 
 type Kind = EventCaseExportRequest["kind"];
 
@@ -31,14 +30,15 @@ export function ExportCaseDialog({ event, open, onOpenChange }: { event: Securit
 
 function ExportCase({ event, close }: { event: SecurityEvent; close: () => void }) {
   const { t } = useI18n();
-  const [kind, setKind] = useState<Kind>(event.action === "blocked" ? "attack" : "benign");
+  // Whether this was an attack is what the reader knows and the detector may have got wrong, so nothing is preselected.
+  const [kind, setKind] = useState<Kind>();
   const [caseName, setCaseName] = useState("");
   const [includeToml, setIncludeToml] = useState(false);
   const build = useAction({ ...exportEventCaseMutation(), meta: { invalidates: false } }, "inline");
   const result = build.data;
   const refusal = build.error instanceof ApiError ? build.error.fields.find((field) => field.path === "/case_name") : undefined;
 
-  const run = () => build.run({ path: { eventID: event.id }, body: { kind, case_name: caseName.trim() || undefined, include_toml: includeToml } });
+  const run = () => kind && build.run({ path: { eventID: event.id }, body: { kind, case_name: caseName.trim() || undefined, include_toml: includeToml } });
 
   return (
     <DialogContent
@@ -47,20 +47,14 @@ function ExportCase({ event, close }: { event: SecurityEvent; close: () => void 
       description={t.threats.exportBody}
       footer={
         result ? (
-          <>
-            <Button onClick={() => build.reset()}>{t.common.back}</Button>
-            <Button variant="primary" onClick={() => downloadText(`${result.case_name}.json`, JSON.stringify(result.sanitized_case, null, 2))}>
-              <Download />
-              {t.threats.download}
-            </Button>
-          </>
+          <FormFooter
+            submit={t.threats.download}
+            onSubmit={() => downloadText(`${result.case_name}.json`, JSON.stringify(result.sanitized_case, null, 2))}
+            cancel={t.common.back}
+            onCancel={() => build.reset()}
+          />
         ) : (
-          <>
-            <Button onClick={close}>{t.common.cancel}</Button>
-            <Button variant="primary" onClick={run} pending={build.isPending}>
-              {t.threats.exportRun}
-            </Button>
-          </>
+          <FormFooter submit={t.threats.exportRun} onSubmit={run} onCancel={close} pending={build.isPending} disabled={!kind} />
         )
       }
     >
@@ -85,7 +79,7 @@ function ExportCase({ event, close }: { event: SecurityEvent; close: () => void 
               />
             )}
           </Field>
-          <Field label={t.threats.caseName} hint={t.threats.caseNameHint} error={refusal ? fieldMessage(t, refusal) : undefined}>
+          <Field label={t.threats.caseName} optional hint={t.threats.caseNameHint} error={refusal ? fieldMessage(t, refusal) : undefined}>
             {(control) => (
               <Input
                 {...control}

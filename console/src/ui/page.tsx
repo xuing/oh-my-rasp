@@ -51,7 +51,7 @@ export function Panel({ title, description, actions, flush = false, className, c
       {...props}
     >
       {title || actions ? (
-        <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-3">
+        <header className={cn("flex flex-wrap justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-3", description ? "items-start" : "items-center")}>
           <div className="grid min-w-0 gap-0.5">
             {title ? (
               <h2 id={titleId} className="text-sm font-semibold text-fg">

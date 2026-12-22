@@ -13,7 +13,6 @@ import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
-import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
@@ -22,6 +21,7 @@ import { Select } from "@/ui/select";
 import { FormError } from "@/ui/form-error";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { normalizeRule } from "./rules";
+import { FormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -140,22 +140,13 @@ function CreatePolicyForm({ close }: { close: () => void }) {
       <DialogContent
         title={t.policies.create}
         busy={create.isPending}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => guard.confirm(close)} disabled={create.isPending}>
-              {t.common.cancel}
-            </Button>
-            <Button type="submit" form="create-policy" variant="primary" pending={create.isPending}>
-              {t.policies.create}
-            </Button>
-          </>
-        }
+        footer={<FormFooter form="create-policy" submit={t.policies.createAction} onCancel={() => guard.confirm(close)} pending={create.isPending} />}
       >
         <form id="create-policy" onSubmit={(event) => void onSubmit(event)} className="grid gap-4" noValidate>
           <Field label={t.policies.name} error={errors.name?.message}>
             {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
           </Field>
-          <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
+          <Field label={t.policies.descriptionLabel} optional error={errors.description?.message}>
             {(control) => <Textarea {...control} {...form.register("description")} rows={2} />}
           </Field>
           <Field label={t.policies.owner} hint={t.policies.ownerHint} error={errors.owner?.message}>

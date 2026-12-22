@@ -19,12 +19,14 @@ export function AppSettingsPage() {
   const { app } = useAppScope();
   const { may } = useMe();
   return (
-    <Page className="max-w-4xl">
+    <Page>
       <PageHeader title={t.nav.appSettings} description={t.appSettings.description} />
-      <GeneralPanel app={app} />
-      <EnvironmentsPanel app={app} />
-      <SecretPanel app={app} />
-      {may("deleteApplication") ? <DangerPanel /> : null}
+      <div className="grid max-w-4xl gap-6">
+        <GeneralPanel app={app} />
+        <EnvironmentsPanel app={app} />
+        <SecretPanel app={app} />
+        {may("deleteApplication") ? <DangerPanel /> : null}
+      </div>
     </Page>
   );
 }

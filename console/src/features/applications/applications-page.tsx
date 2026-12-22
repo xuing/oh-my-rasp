@@ -6,10 +6,9 @@ import { useI18n } from "@/i18n";
 import { AppMonogram } from "@/shell/app-switcher";
 import { Badge, StatusDot } from "@/ui/badge";
 import { Button } from "@/ui/button";
-import { type Column, DataTable } from "@/ui/data-table";
+import { type Column, DataTable, timeWidth } from "@/ui/data-table";
 import { firstAppPage } from "@/shell/nav";
 import { Page, PageHeader } from "@/ui/page";
-import { EmptyState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { CreateApplicationDialog } from "./create-application-dialog";
 
@@ -29,6 +28,7 @@ export function ApplicationsPage() {
     {
       id: "name",
       header: t.applications.name,
+      primary: true,
       cell: (app) => (
         <span className="flex min-w-0 items-center gap-3">
           <AppMonogram name={app.name} className="size-8 text-sm" />
@@ -42,7 +42,8 @@ export function ApplicationsPage() {
     {
       id: "environments",
       header: t.applications.environments,
-      hideBelow: "md",
+      width: 18,
+      rank: 2,
       cell: (app) => (
         <span className="flex flex-wrap gap-1">
           {app.environments.map((environment) => (
@@ -56,7 +57,8 @@ export function ApplicationsPage() {
     {
       id: "instances",
       header: t.applications.instances,
-      className: "w-40",
+      width: 8,
+      rank: 1,
       cell: (app) => (
         <span className="flex items-center gap-2 whitespace-nowrap text-fg-muted tnum">
           <StatusDot tone={app.fleet.online > 0 ? "ok" : "off"} />
@@ -64,7 +66,14 @@ export function ApplicationsPage() {
         </span>
       ),
     },
-    { id: "created", header: t.applications.created, className: "w-32 text-fg-muted", hideBelow: "lg", cell: (app) => <RelativeTime value={app.created_at} /> },
+    {
+      id: "created",
+      header: t.applications.created,
+      className: "text-fg-muted",
+      width: timeWidth,
+      rank: 3,
+      cell: (app) => <RelativeTime value={app.created_at} />,
+    },
   ];
 
   return (
@@ -87,21 +96,17 @@ export function ApplicationsPage() {
         rows={apps}
         getRowId={(app) => app.id}
         rowLink={(app) => ({ to: entry, params: { appId: app.id } })}
-        empty={
-          <EmptyState
-            icon={Boxes}
-            title={t.applications.emptyTitle}
-            description={creates ? t.applications.emptyBody : t.applications.emptyReadOnly}
-            action={
-              creates ? (
-                <Button variant="primary" onClick={() => setCreating(true)}>
-                  <Plus />
-                  {t.applications.create}
-                </Button>
-              ) : undefined
-            }
-          />
-        }
+        empty={{
+          icon: Boxes,
+          title: t.applications.emptyTitle,
+          description: creates ? t.applications.emptyBody : t.applications.emptyReadOnly,
+          action: creates ? (
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              <Plus />
+              {t.applications.create}
+            </Button>
+          ) : undefined,
+        }}
       />
       {creates ? <CreateApplicationDialog open={create === true} onOpenChange={setCreating} /> : null}
     </Page>

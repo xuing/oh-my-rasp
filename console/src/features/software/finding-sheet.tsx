@@ -2,8 +2,8 @@ import { Link } from "@tanstack/react-router";
 import type { Application, BaselineFinding } from "@/api/gen/types.gen";
 import { useI18n } from "@/i18n";
 import { DescriptionList } from "@/ui/page";
-import { Sheet } from "@/ui/sheet";
-import { CodeBlock } from "@/ui/text";
+import { Sheet, SheetSection, SheetBody } from "@/ui/sheet";
+import { CodeBlock, linkClass } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { SeverityBadge } from "../events/presentation";
 import { FindingStatus } from "./presentation";
@@ -23,7 +23,7 @@ function FindingDetail({ app, finding }: { app: Application; finding: BaselineFi
   const environment = app.environments.find((candidate) => candidate.id === finding.environment_id);
   const attributes = finding.attributes && Object.keys(finding.attributes).length > 0 ? JSON.stringify(finding.attributes, null, 2) : undefined;
   return (
-    <div className="grid gap-6">
+    <SheetBody>
       <DescriptionList
         items={[
           { label: t.software.status, value: <FindingStatus status={finding.status} /> },
@@ -33,12 +33,7 @@ function FindingDetail({ app, finding }: { app: Application; finding: BaselineFi
           {
             label: t.software.instance,
             value: (
-              <Link
-                to="/apps/$appId/instances"
-                params={{ appId: app.id }}
-                search={{ agent: finding.agent_id }}
-                className="hover:text-accent-text hover:underline"
-              >
+              <Link to="/apps/$appId/instances" params={{ appId: app.id }} search={{ agent: finding.agent_id }} className={linkClass}>
                 {finding.agent?.display_name ?? finding.agent_id}
               </Link>
             ),
@@ -48,17 +43,15 @@ function FindingDetail({ app, finding }: { app: Application; finding: BaselineFi
         ]}
       />
       {finding.remediation ? (
-        <section className="grid gap-2">
-          <h3 className="text-sm font-semibold">{t.software.remediation}</h3>
+        <SheetSection title={t.software.remediation}>
           <p className="text-sm whitespace-pre-line text-fg-muted">{finding.remediation}</p>
-        </section>
+        </SheetSection>
       ) : null}
       {attributes ? (
-        <section className="grid gap-2">
-          <h3 className="text-sm font-semibold">{t.software.attributes}</h3>
+        <SheetSection title={t.software.attributes}>
           <CodeBlock value={attributes} name={t.software.attributes} />
-        </section>
+        </SheetSection>
       ) : null}
-    </div>
+    </SheetBody>
   );
 }

@@ -5,30 +5,38 @@ import { Link, type LinkOptions } from "@tanstack/react-router";
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
+import { useElementWidth } from "@/lib/use-element-width";
 import { Checkbox } from "./controls";
 import { useLastShown } from "./overlay";
-import { Skeleton } from "./states";
 import { distinctNames } from "./distinct-names";
+import { cardsBelow, type ColumnRank, fitColumns } from "./fit-columns";
+import { EmptyState, type EmptyStateProps, Skeleton } from "./states";
 
 export type Column<T> = {
   id: string;
   header: ReactNode;
   cell: (row: T) => ReactNode;
-  /** Width and alignment classes shared by header and cells. */
   className?: string;
   align?: "left" | "right";
 } & (
   | {
-      /** The cell that names the row and becomes its link or button, so it shows at every width. */
+      /** The cell that names the row and becomes its link or button. It takes the room the others leave, never less than `primaryWidth`. */
       primary: true;
-      hideBelow?: never;
     }
   | {
-      primary?: false;
-      /** Columns that matter less disappear on narrow screens, header and cells alike, instead of overflowing the page. */
-      hideBelow?: "sm" | "md" | "lg" | "xl";
+      /** In rem, padding included: wide enough for the longest value in every language, since a cell never draws outside itself. */
+      width: number;
+      rank: ColumnRank;
+    }
+  | {
+      /** Buttons for the row, in rem: always there, in the corner of a card. */
+      action: true;
+      width: number;
     }
 );
+
+/** The width of a column of relative times ("59 minutes ago" and its translations), in rem. */
+export const timeWidth = 9;
 
 type Selection = { selected: ReadonlySet<string>; onChange: (next: Set<string>) => void };
 
@@ -85,31 +93,36 @@ type DataTableProps<T> = RowOpen<T> &
     getRowId: (row: T) => string;
     isRowActive?: (row: T) => boolean;
     loading?: boolean;
-    empty?: ReactNode;
+    /** What to say when there are no rows; left out where there always are some. */
+    empty?: EmptyStateProps;
     /** Text read by screen readers to describe the table. */
     label: string;
     className?: string;
   };
-
-const hide = { sm: "max-sm:hidden", md: "max-md:hidden", lg: "max-lg:hidden", xl: "max-xl:hidden" } as const;
-
-/**
- * A column's one visibility rule, which its header and its cells both follow: hidden below its breakpoint, or else shown
- * at every width, stacked on a phone, where its header stays for screen readers to name each cell by.
- */
-const placement = <T,>(column: Column<T>, stacked: string) => (column.hideBelow ? hide[column.hideBelow] : stacked);
 
 function interactiveTarget(event: MouseEvent) {
   const target = event.target as HTMLElement;
   return target.closest("a,button,input,label,[role=checkbox],[role=menuitem]") !== null;
 }
 
+/** The columns this table has room for, in their order, and whether its rows are cards. */
+function useLayout<T>(columns: readonly Column<T>[], selectable: boolean) {
+  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const available = width / parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const cards = available < cardsBelow;
+  const fixed = columns.reduce((sum, column) => sum + ("action" in column ? column.width : 0), selectable ? selectWidth : 0);
+  const ranked = columns.filter((column) => "rank" in column);
+  const fits = cards ? new Set(ranked.filter((column) => column.rank === 1).map((column) => column.id)) : fitColumns(ranked, available - fixed);
+  return { ref, cards, shown: columns.filter((column) => !("rank" in column) || fits.has(column.id)) };
+}
+
+const selectWidth = 2.5;
+
 /**
- * The one table. Rows come from the server already filtered and paged; the table only renders them, keeps long values
- * inside their cell, and drops low-priority columns on small screens so the page never scrolls sideways. Below `sm`
- * each row stacks: its primary cell on top, every other column as a labelled line under it. The roles are explicit
- * because a table restyled with `display: block` loses its table semantics in some browsers; with them, a screen
- * reader still announces each value with its column header.
+ * The one table. Rows come from the server already filtered and paged; the table only renders them. It measures its own
+ * room, not the window's: columns give way by rank until the name of the row has its width, nothing is drawn outside
+ * its cell, and in a narrow place each row is a card with its name on top and what matters most under it. The roles are
+ * explicit because a table restyled with `display: block` loses its table semantics in some browsers.
  */
 export function DataTable<T>({
   columns,
@@ -127,8 +140,8 @@ export function DataTable<T>({
   className,
 }: DataTableProps<T>) {
   const { t } = useI18n();
+  const { ref, cards, shown } = useLayout(columns, selection !== undefined);
   const names = rowName && rows ? distinctNames(rows, rowName) : [];
-  const primaryId = (columns.find((column) => column.primary) ?? columns.find((column) => !column.hideBelow))?.id;
   const opens = rowLink !== undefined || onRowClick !== undefined;
   // A click anywhere on the row goes through its opener, so focus sits on a control the sheet can give it back to.
   const openFrom = (tr: HTMLElement) => {
@@ -138,13 +151,16 @@ export function DataTable<T>({
   };
   const opener = "block w-full min-w-0 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
   const renderCell = (column: Column<T>, row: T) => {
-    if (column.id !== primaryId) return column.cell(row);
-    if (rowLink)
+    if (!("primary" in column)) return column.cell(row);
+    if (rowLink) {
+      const link = rowLink(row);
+      // A sheet opens over the list, which stays where it is; a page starts at its top.
       return (
-        <Link {...rowLink(row)} className={opener} data-row-opener>
+        <Link {...link} resetScroll={link.to !== "."} className={opener} data-row-opener>
           {column.cell(row)}
         </Link>
       );
+    }
     if (onRowClick)
       return (
         <button type="button" onClick={() => onRowClick(row)} className={opener} data-row-opener>
@@ -167,31 +183,33 @@ export function DataTable<T>({
     selection.onChange(next);
   };
 
-  const cellBase = "px-3 first:pl-4 last:pr-4";
-  const stackedRow = cn("max-sm:relative max-sm:flex max-sm:flex-col max-sm:gap-1 max-sm:px-4 max-sm:py-3", selection && "max-sm:pl-12");
-  const stackedCell = (column: Column<T>) =>
-    column.id === primaryId
-      ? "max-sm:order-first max-sm:h-auto max-sm:w-full max-sm:p-0 max-sm:font-medium"
-      : "max-sm:flex max-sm:h-auto max-sm:w-full max-sm:items-baseline max-sm:justify-between max-sm:gap-3 max-sm:p-0 max-sm:text-right";
-  const stackedLabel = (column: Column<T>) =>
-    column.id === primaryId ? null : (
-      <span aria-hidden className="shrink-0 text-xs text-fg-muted sm:hidden">
+  const rowClass = cards && cn("relative flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3", selection && "pl-12");
+  const cellClass = (column: Column<T>) =>
+    cards
+      ? cn(
+          "min-w-0 overflow-hidden",
+          "primary" in column && "order-first basis-full font-medium",
+          "action" in column && "absolute top-2 right-3",
+          column.align === "right" && "tnum",
+        )
+      : cn("h-11 overflow-hidden px-3 py-2 align-middle first:pl-4 last:pr-4", column.align === "right" && "text-right tnum", column.className);
+  const checkboxClass = cards ? "absolute top-3 left-4" : "py-2 pl-4";
+  // A number says nothing without its name; the other values on a card name themselves.
+  const cardLabel = (column: Column<T>) =>
+    cards && "rank" in column && column.align === "right" ? (
+      <span aria-hidden className="mr-1.5 text-xs text-fg-muted">
         {column.header}
       </span>
-    );
-  const stackedCheckbox = "max-sm:absolute max-sm:top-3 max-sm:left-4 max-sm:p-0";
+    ) : null;
   const showEmpty = !loading && rows !== undefined && rows.length === 0;
 
   return (
-    <div className={cn("min-w-0 overflow-x-auto", className)}>
-      <table role="table" className="w-full table-fixed border-collapse text-sm max-sm:block" aria-label={label} aria-busy={loading || undefined}>
-        <thead role="rowgroup" className="max-sm:block">
-          <tr
-            role="row"
-            className="border-b border-border text-left text-xs font-medium text-fg-muted max-sm:flex max-sm:min-h-9 max-sm:items-center max-sm:px-4"
-          >
+    <div ref={ref} className={cn("min-w-0", className)}>
+      <table role="table" className={cn("w-full border-collapse text-sm", cards ? "block" : "table-fixed")} aria-label={label} aria-busy={loading || undefined}>
+        <thead role="rowgroup" className={cn(cards && "block", cards && !selection && "sr-only")}>
+          <tr role="row" className={cn("border-b border-border text-left text-xs font-medium text-fg-muted", cards && "flex min-h-9 items-center px-4")}>
             {selection ? (
-              <th role="columnheader" scope="col" className="w-10 py-2 pl-4 max-sm:p-0">
+              <th role="columnheader" scope="col" style={{ width: `${selectWidth}rem` }} className={cards ? undefined : "py-2 pl-4"}>
                 <Checkbox
                   checked={allState}
                   onCheckedChange={toggleAll}
@@ -200,32 +218,29 @@ export function DataTable<T>({
                 />
               </th>
             ) : null}
-            {columns.map((column) => (
+            {shown.map((column) => (
               <th
                 key={column.id}
                 role="columnheader"
                 scope="col"
-                className={cn(
-                  cellBase,
-                  "h-9 font-medium whitespace-nowrap",
-                  column.align === "right" && "text-right",
-                  column.className,
-                  placement(column, "max-sm:sr-only"),
-                )}
+                style={"width" in column ? { width: `${column.width}rem` } : undefined}
+                className={
+                  cards ? "sr-only" : cn("h-9 truncate px-3 font-medium first:pl-4 last:pr-4", column.align === "right" && "text-right", column.className)
+                }
               >
                 {column.header}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody role="rowgroup" inert={stale} className={cn("max-sm:block", stale && "opacity-60")}>
+        <tbody role="rowgroup" inert={stale} className={cn(cards && "block", stale && "opacity-60")}>
           {loading && rows === undefined
             ? Array.from({ length: 6 }, (_, index) => (
-                <tr key={index} role="row" className={cn("border-b border-border last:border-0", stackedRow)}>
-                  {selection ? <td role="cell" className={cn("py-3 pl-4", stackedCheckbox)} /> : null}
-                  {columns.map((column) => (
-                    <td key={column.id} role="cell" className={cn(cellBase, "py-3", column.className, placement(column, stackedCell(column)))}>
-                      <Skeleton className="h-4 w-3/4" />
+                <tr key={index} role="row" className={cn("border-b border-border last:border-0", rowClass)}>
+                  {selection ? <td role="cell" className={checkboxClass} /> : null}
+                  {shown.map((column) => (
+                    <td key={column.id} role="cell" className={cellClass(column)}>
+                      <Skeleton className={cn("h-4", cards && !("primary" in column) ? "w-16" : "w-3/4")} />
                     </td>
                   ))}
                 </tr>
@@ -245,28 +260,18 @@ export function DataTable<T>({
                       "border-b border-border transition-colors last:border-0",
                       opens && "cursor-pointer hover:bg-surface-2",
                       "data-[selected]:bg-accent-soft/60 data-[active]:bg-surface-2",
-                      stackedRow,
+                      rowClass,
                     )}
                   >
                     {selection ? (
-                      <td role="cell" className={cn("py-2 pl-4", stackedCheckbox)}>
+                      <td role="cell" className={checkboxClass}>
                         <Checkbox checked={selected} onCheckedChange={() => toggle(id)} aria-label={t.common.selectRow(names[index] ?? "")} />
                       </td>
                     ) : null}
-                    {columns.map((column) => (
-                      <td
-                        key={column.id}
-                        role="cell"
-                        className={cn(
-                          cellBase,
-                          "h-11 min-w-0 py-2 align-middle",
-                          column.align === "right" && "text-right tnum",
-                          column.className,
-                          placement(column, stackedCell(column)),
-                        )}
-                      >
-                        {stackedLabel(column)}
-                        {column.id === primaryId ? renderCell(column, row) : <span className="min-w-0 max-sm:truncate">{renderCell(column, row)}</span>}
+                    {shown.map((column) => (
+                      <td key={column.id} role="cell" className={cellClass(column)}>
+                        {cardLabel(column)}
+                        {renderCell(column, row)}
                       </td>
                     ))}
                   </tr>
@@ -274,7 +279,7 @@ export function DataTable<T>({
               })}
         </tbody>
       </table>
-      {showEmpty ? empty : null}
+      {showEmpty && empty ? <EmptyState {...empty} /> : null}
     </div>
   );
 }

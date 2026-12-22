@@ -7,15 +7,14 @@ import { useApplicationsFetchedAt, useMe } from "@/api/me";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
-import { Button } from "@/ui/button";
 import { Field } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { Panel } from "@/ui/page";
 import { toast } from "@/ui/toaster";
-import { FormError } from "@/ui/form-error";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { Notice } from "@/ui/states";
 import { applicationDescriptionSchema, applicationNameSchema } from "../applications/schemas";
+import { PanelFormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -53,23 +52,15 @@ export function GeneralPanel({ app }: { app: Application }) {
 
   return (
     <Panel title={t.appSettings.general}>
-      <form onSubmit={(event) => void onSubmit(event)} noValidate className="grid max-w-xl gap-4">
+      <form onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-4">
         {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
         <Field label={t.applications.name} error={errors.name?.message}>
           {(control) => <Input {...control} {...form.register("name")} maxLength={80} readOnly={!editable} />}
         </Field>
-        <Field label={t.applications.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
+        <Field label={t.applications.descriptionLabel} optional error={errors.description?.message}>
           {(control) => <Textarea {...control} {...form.register("description")} rows={2} maxLength={500} readOnly={!editable} />}
         </Field>
-        <FormError form={form} />
-        {editable ? (
-          <div className="flex gap-2">
-            <Button type="submit" variant="primary" disabled={!dirty} pending={save.isPending}>
-              {t.common.saveChanges}
-            </Button>
-            {dirty ? <Button onClick={() => guard.confirm(discard)}>{t.common.discard}</Button> : null}
-          </div>
-        ) : null}
+        {editable ? <PanelFormFooter form={form} dirty={dirty} pending={save.isPending} onDiscard={() => guard.confirm(discard)} /> : null}
       </form>
       {guard.dialog}
     </Panel>

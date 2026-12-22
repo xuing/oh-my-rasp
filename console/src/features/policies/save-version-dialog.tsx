@@ -5,13 +5,13 @@ import { createPolicyVersionMutation } from "@/api/gen/@tanstack/react-query.gen
 import type { Policy, RuleInput } from "@/api/gen/types.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Notice } from "@/ui/states";
 import { describeChanges } from "./presentation";
 import type { RuleDiff } from "./rules";
+import { FormFooter } from "@/ui/form-footer";
 
 const noteLimit = 200;
 
@@ -57,23 +57,17 @@ function SaveVersion({ policy, basedOnLatest, rules, diff, eligible, onSaved, cl
       description={summary}
       busy={save.isPending}
       footer={
-        <>
-          <Button variant="ghost" onClick={close} disabled={save.isPending}>
-            {t.common.cancel}
-          </Button>
-          <Button
-            variant="primary"
-            disabled={tooLong || !eligible}
-            pending={save.isPending}
-            onClick={() => eligible && save.run({ path: { policyID: policy.id }, body: { rules, note: note.trim() || undefined, based_on_latest: against } })}
-          >
-            {t.policies.saveVersion}
-          </Button>
-        </>
+        <FormFooter
+          submit={t.policies.saveVersion}
+          onSubmit={() => eligible && save.run({ path: { policyID: policy.id }, body: { rules, note: note.trim() || undefined, based_on_latest: against } })}
+          onCancel={close}
+          pending={save.isPending}
+          disabled={tooLong || !eligible}
+        />
       }
     >
       <div className="grid gap-4">
-        <Field label={t.policies.note} error={tooLong ? t.validation.atMost(noteLimit) : undefined}>
+        <Field label={t.policies.note} optional error={tooLong ? t.validation.atMost(noteLimit) : undefined}>
           {(control) => (
             <Input {...control} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t.policies.notePlaceholder} autoComplete="off" />
           )}

@@ -16,7 +16,15 @@ const severityTones: Record<EventSeverity, BadgeTone> = {
   unknown: "outline",
 };
 
-const actionTones: Record<EventAction, BadgeTone> = { blocked: "accent", logged: "neutral", unknown: "outline" };
+/** What happened to an attack, and what a rule makes happen: stopping one is the product doing its job, so it is green. */
+export const outcomeTones = {
+  blocked: "accent",
+  block: "accent",
+  logged: "neutral",
+  log: "neutral",
+  ignore: "outline",
+  unknown: "outline",
+} as const satisfies Record<EventAction | "block" | "log" | "ignore", BadgeTone>;
 
 export function SeverityBadge({ severity }: { severity: EventSeverity }) {
   const { t } = useI18n();
@@ -26,7 +34,7 @@ export function SeverityBadge({ severity }: { severity: EventSeverity }) {
 export function ActionBadge({ action }: { action: EventAction | undefined }) {
   const { t } = useI18n();
   const value = action ?? "unknown";
-  return <Badge tone={actionTones[value]}>{t.events.action[value]}</Badge>;
+  return <Badge tone={outcomeTones[value]}>{t.events.action[value]}</Badge>;
 }
 
 /** Hook and algorithm, the two coordinates that say where in the application a detection fired. */

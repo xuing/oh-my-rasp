@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { AlertTriangle, Archive, ArchiveRestore, Copy, MoreHorizontal, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, Copy, ListChecks, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "@/ui/toaster";
 import { getPolicyOptions, getPolicyVersionOptions, restorePolicyDefaultsMutation, updatePolicyMutation } from "@/api/gen/@tanstack/react-query.gen";
@@ -45,6 +45,7 @@ import {
   toDraft,
 } from "./rules";
 import { SaveVersionDialog } from "./save-version-dialog";
+import { linkClass } from "@/ui/text";
 
 const route = getRouteApi("/_app/policies/$policyId");
 
@@ -262,6 +263,7 @@ function ruleColumns(t: ReturnType<typeof useI18n>["t"]): Column<RuleInput>[] {
     {
       id: "rule",
       header: t.policies.rule,
+      primary: true,
       cell: (rule) => (
         <span className="grid min-w-0">
           <span className="truncate font-medium">{rule.name}</span>
@@ -272,15 +274,15 @@ function ruleColumns(t: ReturnType<typeof useI18n>["t"]): Column<RuleInput>[] {
     {
       id: "hook",
       header: t.policies.hook,
-      className: "w-28",
-      hideBelow: "sm",
+      width: 9.5,
+      rank: 2,
       cell: (rule) => <code className="truncate font-mono text-[13px]">{rule.hook}</code>,
     },
     {
       id: "algorithm",
       header: t.policies.algorithm,
-      className: "w-44",
-      hideBelow: "lg",
+      width: 13,
+      rank: 3,
       cell: (rule) =>
         rule.algorithm ? (
           <code className="block truncate font-mono text-[13px]">{rule.algorithm}</code>
@@ -288,13 +290,13 @@ function ruleColumns(t: ReturnType<typeof useI18n>["t"]): Column<RuleInput>[] {
           <span className="text-fg-subtle">{t.policies.anyAlgorithm}</span>
         ),
     },
-    { id: "action", header: t.policies.action, className: "w-24", cell: (rule) => <RuleActionBadge action={rule.action} /> },
-    { id: "severity", header: t.policies.severity, className: "w-28", hideBelow: "md", cell: (rule) => <RuleSeverity severity={rule.severity} /> },
+    { id: "action", header: t.policies.action, width: 6, rank: 1, cell: (rule) => <RuleActionBadge action={rule.action} /> },
+    { id: "severity", header: t.policies.severity, width: 7.5, rank: 1, cell: (rule) => <RuleSeverity severity={rule.severity} /> },
     {
       id: "type",
       header: t.policies.type,
-      className: "w-28",
-      hideBelow: "xl",
+      width: 8,
+      rank: 3,
       cell: (rule) => <span className="text-fg-muted">{t.policies.ruleType[rule.type ?? "builtin"]}</span>,
     },
   ];
@@ -307,7 +309,8 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
   const { t } = useI18n();
   const navigate = route.useNavigate();
   const { q = "", rule: open } = route.useSearch();
-  const setSearch = (patch: { q?: string; rule?: string }) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: { q?: string; rule?: string }) =>
+    navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true, resetScroll: false });
   const needle = q.trim().toLowerCase();
   const rules = useMemo(() => version?.rules.map(normalizeRule), [version]);
   const rows = rules?.filter((rule) => !needle || matchesRule(rule, needle));
@@ -336,7 +339,7 @@ function RulesView({ version, loading, onEdit }: { version: PolicyVersion | unde
         loading={loading}
         getRowId={(rule) => rule.id ?? rule.name}
         rowLink={(rule) => ({ to: ".", search: (previous) => ({ ...previous, rule: rule.id }) })}
-        empty={needle ? t.policies.noMatch : t.policies.noRules}
+        empty={{ icon: needle ? Search : ListChecks, title: needle ? t.policies.noMatch : t.policies.noRules }}
       />
       <RuleSheet
         mode={viewing ? { kind: "view", rule: viewing } : null}
@@ -475,7 +478,8 @@ function DraftEditor({
     {
       id: "menu",
       header: <span className="sr-only">{t.common.more}</span>,
-      className: "w-12",
+      action: true,
+      width: 3.5,
       cell: (entry) => {
         const index = indexOf.get(entry.key) ?? -1;
         return (
@@ -568,7 +572,7 @@ function DraftEditor({
               const index = indexOf.get(entry.key) ?? -1;
               setSheet({ mode: { kind: "edit", rule: entry.rule, problems: problemsFor(index) }, index });
             }}
-            empty={t.policies.noRules}
+            empty={{ icon: ListChecks, title: t.policies.noRules }}
           />
         </>
       ) : (
@@ -648,7 +652,7 @@ function WhereItRuns({ policy }: { policy: Policy }) {
                   to="/apps/$appId/protection"
                   params={{ appId: assignment.scope.application_id }}
                   search={{ env: assignment.scope.environment_id }}
-                  className="ml-auto text-xs text-fg-muted hover:text-accent-text hover:underline"
+                  className={cn("ml-auto text-xs", linkClass)}
                 >
                   {t.policies.openProtection}
                 </Link>

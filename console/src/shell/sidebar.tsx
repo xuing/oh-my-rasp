@@ -1,8 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useApplications, useMe } from "@/api/me";
+import { useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
-import { StatusDot } from "@/ui/badge";
 import { AppSwitcher } from "./app-switcher";
 import { Brand } from "./brand";
 import { useCurrentApp } from "./app-scope";
@@ -20,36 +19,6 @@ function NavSection({ label, children }: { label: string; children: ReactNode })
       <p className="px-2 pb-1 text-[11px] font-medium tracking-wide text-fg-subtle uppercase">{label}</p>
       {children}
     </div>
-  );
-}
-
-function FleetStatus() {
-  const { t, fmt } = useI18n();
-  const apps = useApplications();
-  const { app } = useCurrentApp();
-  const { may } = useMe();
-  const fleet =
-    app?.fleet ?? apps.reduce((sum, each) => ({ online: sum.online + each.fleet.online, total: sum.total + each.fleet.total }), { online: 0, total: 0 });
-  const label = fleet.total > 0 ? t.shell.fleetOnline(fmt.number(fleet.online), fmt.number(fleet.total)) : t.shell.fleetNone;
-  const dot = <StatusDot tone={fleet.online > 0 ? "ok" : "off"} />;
-  if (!app || !may("listAgents")) {
-    return (
-      <p className="flex items-center gap-2 px-2 text-xs text-fg-muted">
-        {dot}
-        {label}
-      </p>
-    );
-  }
-  return (
-    <Link
-      to="/apps/$appId/instances"
-      params={{ appId: app.id }}
-      aria-label={`${label}. ${t.shell.instancesLink}`}
-      className="flex items-center gap-2 rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg"
-    >
-      {dot}
-      {label}
-    </Link>
   );
 }
 
@@ -107,8 +76,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </NavSection>
         ) : null}
       </nav>
-      <div className="grid gap-2 border-t p-3">
-        <FleetStatus />
+      <div className="border-t p-3">
         <UserMenu />
       </div>
     </div>

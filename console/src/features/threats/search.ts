@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ListEventsData } from "@/api/gen/types.gen";
+import type { EventType, ListEventsData } from "@/api/gen/types.gen";
 import { zListEventsQuery } from "@/api/gen/zod.gen";
 import { listFilter } from "@/lib/search";
 import { timeRangeSchema } from "@/lib/time-range";
@@ -32,6 +32,17 @@ export type EventFilters = NonNullable<ListEventsData["query"]>;
 
 const some = <T>(values: readonly T[] | undefined) => (values && values.length > 0 ? [...values] : undefined);
 
+/**
+ * The types of event the page lists. It opens on attacks, what someone comes for; performance samples and errors are a
+ * choice, and an empty `type` in the URL is every type. The recycle bin lists whatever was put there.
+ */
+export const shownTypes = (search: Pick<ThreatsSearch, "type" | "bin">): readonly EventType[] => search.type ?? (search.bin ? [] : defaultTypes);
+const defaultTypes: readonly EventType[] = ["attack"];
+
+/** The URL member for a choice of types: none for what the page opens on. */
+export const typeParam = (types: readonly EventType[], bin: boolean | undefined) =>
+  types.length === (bin ? 0 : 1) && (bin || types[0] === "attack") ? undefined : [...types];
+
 /** The query for what the page shows. `from` is the start of a preset window, fixed when it was chosen. */
 export function eventFilters(
   search: ThreatsSearch,
@@ -42,7 +53,7 @@ export function eventFilters(
   return {
     application_id: scope.applicationId,
     environment_id: scope.environmentId,
-    type: some(search.type),
+    type: some(shownTypes(search)),
     severity: some(search.severity),
     action: some(search.action),
     hook: search.hook || undefined,
@@ -58,14 +69,7 @@ export function eventFilters(
 
 export const hasFilters = (search: ThreatsSearch) =>
   Boolean(
-    search.q?.trim() ||
-    search.type?.length ||
-    search.severity?.length ||
-    search.action?.length ||
-    search.hook ||
-    search.algorithm ||
-    search.agent ||
-    search.policy,
+    search.q?.trim() || search.type || search.severity?.length || search.action?.length || search.hook || search.algorithm || search.agent || search.policy,
   );
 
 export const clearedFilters = {

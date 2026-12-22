@@ -91,7 +91,7 @@ function LoginPage() {
             {(control) => <Input {...control} {...form.register("password")} type="password" autoComplete="current-password" />}
           </Field>
           {signIn.formError ? <Notice tone="danger">{signIn.formError}</Notice> : null}
-          <Button type="submit" pending={signIn.isPending} className="w-full">
+          <Button type="submit" variant="primary" pending={signIn.isPending} className="w-full">
             {t.auth.signIn}
           </Button>
         </form>

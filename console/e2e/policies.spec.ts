@@ -39,7 +39,7 @@ test("a policy is created, gets a rule in the draft editor, and is saved as a ne
   await sheet.getByRole("combobox", { name: t.policies.algorithm }).click();
   await page.getByRole("option", { name: "sql_userinput", exact: true }).click();
   await sheet.getByLabel(t.policies.expression, { exact: true }).fill("' OR '1'='1");
-  await sheet.getByRole("button", { name: t.policies.apply }).click();
+  await sheet.getByRole("button", { name: t.policies.applyEdit }).click();
   await expect(sheet).toBeHidden();
 
   await expect(page.getByRole("row").filter({ hasText: rule })).toBeVisible();
@@ -404,7 +404,7 @@ test("conditions left behind by switching a rule to built-in neither hold Apply 
   await sheet.getByRole("button", { name: t.policies.addCondition }).click();
   await sheet.getByRole("radio", { name: t.policies.ruleType.builtin }).click();
   await sheet.getByLabel(t.policies.expression, { exact: true }).fill("' OR '1'='1");
-  await sheet.getByRole("button", { name: t.policies.apply }).click();
+  await sheet.getByRole("button", { name: t.policies.applyEdit }).click();
   await expect(sheet).toBeHidden();
 
   await page.getByRole("radio", { name: t.policies.viewJson }).click();

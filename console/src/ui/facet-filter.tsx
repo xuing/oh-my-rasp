@@ -78,11 +78,11 @@ export function FacetFilter<V extends string>({
 }
 
 /**
- * A one-value filter picked from a searchable list. With `onSearch` the server searches (a list too long to load, such as
- * a fleet's instances); without it the loaded options are filtered here. `chosenLabel` names the value while it is not
+ * A one-value filter. A long list can be searched: with `onSearch` by the server (one too long to load, such as a
+ * fleet's instances), without it among the loaded options. `chosenLabel` names the value while it is not
  * among the options, so a filter from a link still reads as a name.
  */
-export function PickFilter({
+export function PickFilter<V extends string>({
   label,
   options,
   value,
@@ -91,10 +91,10 @@ export function PickFilter({
   onSearch,
 }: {
   label: string;
-  options: readonly FacetOption<string>[];
-  value: string | undefined;
+  options: readonly FacetOption<V>[];
+  value: V | undefined;
   chosenLabel?: string;
-  onChange: (next: string | undefined) => void;
+  onChange: (next: V | undefined) => void;
   onSearch?: (term: string) => void;
 }) {
   const { t, fmt } = useI18n();
@@ -104,7 +104,7 @@ export function PickFilter({
     setOpen(next);
     if (!next) onSearch?.("");
   };
-  const pick = (next: string | undefined) => {
+  const pick = (next: V | undefined) => {
     toggle(false);
     onChange(next);
   };
@@ -121,7 +121,7 @@ export function PickFilter({
       </PopoverTrigger>
       <PopoverContent className="w-72 p-0">
         <Command shouldFilter={onSearch === undefined}>
-          <CommandInput placeholder={label} onValueChange={onSearch} />
+          {onSearch || options.length > 8 ? <CommandInput placeholder={label} onValueChange={onSearch} /> : null}
           <CommandList>
             <CommandEmpty>{t.shell.noResults}</CommandEmpty>
             <CommandGroup>

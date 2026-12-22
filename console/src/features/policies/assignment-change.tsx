@@ -9,11 +9,11 @@ import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { useDebounced } from "@/lib/use-debounced";
-import { Button } from "@/ui/button";
 import { SubjectDialog, DialogContent } from "@/ui/dialog";
 import { Spinner } from "@/ui/spinner";
 import { Notice } from "@/ui/states";
 import { scopeName } from "./presentation";
+import { FormFooter } from "@/ui/form-footer";
 
 /**
  * One assignment change, previewed before it is made: the preview runs on the settled draft, and the change is
@@ -133,7 +133,6 @@ function ChangeConfirm({
   close,
   onDone,
 }: ChangeRequest & { close: () => void; onDone: (assignment: PolicyAssignment) => void }) {
-  const { t } = useI18n();
   const state = useAssignmentChange(draft, (assignment) => {
     onDone(assignment);
     close();
@@ -144,14 +143,7 @@ function ChangeConfirm({
       description={description}
       busy={state.change.isPending}
       footer={
-        <>
-          <Button variant="ghost" onClick={close} disabled={state.change.isPending}>
-            {t.common.cancel}
-          </Button>
-          <Button variant="danger" onClick={state.submit} disabled={!state.ready} pending={state.change.isPending}>
-            {confirmLabel}
-          </Button>
-        </>
+        <FormFooter submit={confirmLabel} onSubmit={state.submit} tone="danger" onCancel={close} pending={state.change.isPending} disabled={!state.ready} />
       }
     >
       <div className="grid gap-3">

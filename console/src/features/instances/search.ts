@@ -17,3 +17,5 @@ export const instancesSearch = z.object({
 export type InstancesSearch = z.infer<typeof instancesSearch>;
 
 export const hasFilters = (search: InstancesSearch) => Boolean(search.q?.trim() || search.status || search.version?.length || search.policy?.length);
+
+export const clearedFilters = { q: undefined, status: undefined, version: undefined, policy: undefined } as const;

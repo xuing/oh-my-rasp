@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Eye, EyeOff, Pencil, SearchX, Trash2 } from "lucide-react";
+import { Eye, EyeOff, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { errorMessage } from "@/api/errors";
 import { deleteAgentMutation, getAgentOptions, updateAgentMutation } from "@/api/gen/@tanstack/react-query.gen";
@@ -14,14 +14,15 @@ import { ConfirmDialog, Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { DescriptionList } from "@/ui/page";
-import { Sheet } from "@/ui/sheet";
-import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
+import { Sheet, SheetSection, SheetPlaceholder, SheetBody } from "@/ui/sheet";
+import { Notice } from "@/ui/states";
 import { CopyButton, Identifier } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { toast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
 import { AgentStatus, PolicyStatusBadge, reportedStatusLabel, VersionStatusBadge } from "./presentation";
 import { useLastShown } from "@/ui/overlay";
+import { FormFooter } from "@/ui/form-footer";
 
 export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; onClose: () => Promise<void> }) {
   const { t } = useI18n();
@@ -37,18 +38,7 @@ export function AgentSheet({ agentId, onClose }: { agentId: string | undefined; 
       description={agent?.alias ? agent.hostname : undefined}
       actions={agent ? <AgentActions agent={agent} onRemoved={onClose} /> : null}
     >
-      {query.isLoadingError ? (
-        <ErrorState error={query.error} onRetry={() => void query.refetch()} className="m-5" />
-      ) : agent === null ? (
-        <EmptyState icon={SearchX} title={t.errors.notFound} className="m-5" />
-      ) : agent ? (
-        <AgentDetail agent={agent} />
-      ) : (
-        <div className="grid gap-3 p-5">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="h-40" />
-        </div>
-      )}
+      {agent ? <AgentDetail agent={agent} /> : <SheetPlaceholder query={query} gone={agent === null} />}
     </Sheet>
   );
 }
@@ -66,7 +56,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
   const reported = agent.reported_status && agent.reported_status !== agent.status ? agent.reported_status : undefined;
 
   return (
-    <div className="grid gap-6 p-5">
+    <SheetBody>
       {agent.ignored_at ? <Notice>{t.instances.ignoredNote}</Notice> : null}
       <DescriptionList
         items={[
@@ -106,8 +96,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
         ]}
       />
 
-      <section className="grid gap-3">
-        <h3 className="text-sm font-medium">{t.instances.policy}</h3>
+      <SheetSection title={t.instances.policy}>
         {policyNote ? <Notice tone={agent.policy_status === "unassigned" ? "neutral" : "warn"}>{policyNote}</Notice> : null}
         <DescriptionList
           items={[
@@ -141,8 +130,8 @@ function AgentDetail({ agent }: { agent: Agent }) {
             ...(misses ? [{ label: t.instances.hookMisses, value: misses }] : []),
           ]}
         />
-      </section>
-    </div>
+      </SheetSection>
+    </SheetBody>
   );
 }
 
@@ -242,16 +231,7 @@ function Rename({ agent, close }: { agent: Agent; close: () => void }) {
     <DialogContent
       title={t.instances.rename}
       busy={save.isPending}
-      footer={
-        <>
-          <Button onClick={close} disabled={save.isPending}>
-            {t.common.cancel}
-          </Button>
-          <Button type="submit" form="rename-agent" variant="primary" pending={save.isPending}>
-            {t.common.save}
-          </Button>
-        </>
-      }
+      footer={<FormFooter form="rename-agent" submit={t.instances.rename} onCancel={close} pending={save.isPending} />}
     >
       <form id="rename-agent" onSubmit={submit} className="grid gap-4">
         <Field label={t.instances.alias} hint={t.instances.aliasHint} error={save.isError ? errorMessage(save.error, t) : undefined}>

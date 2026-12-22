@@ -8,12 +8,12 @@ import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors, type ErrorPlaces } from "@/lib/form";
 import { passwordHint, passwordSchema } from "@/lib/password";
-import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 import { PasswordInput } from "@/ui/password-input";
+import { FormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -52,16 +52,7 @@ function ResetPasswordForm({ user, close }: { user: User; close: () => void }) {
       title={t.users.resetTitle(user.name)}
       description={t.users.resetBody}
       busy={reset.isPending}
-      footer={
-        <>
-          <Button onClick={close} disabled={reset.isPending}>
-            {t.common.cancel}
-          </Button>
-          <Button type="submit" form={id} variant="primary" pending={reset.isPending}>
-            {t.users.resetPassword}
-          </Button>
-        </>
-      }
+      footer={<FormFooter form={id} submit={t.users.resetPassword} onCancel={close} pending={reset.isPending} />}
     >
       <form id={id} onSubmit={(event) => void submit(event)} noValidate className="grid gap-4">
         <Field label={t.users.newPassword} hint={passwordHint(t)} error={errors.password?.message}>

@@ -1,10 +1,10 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { getRouteApi, Link } from "@tanstack/react-router";
+import { getRouteApi, Link, linkOptions } from "@tanstack/react-router";
 import { ArrowRight, CircleCheck } from "lucide-react";
 import { z } from "zod";
 import { getOverviewAnalyticsQueryKey } from "@/api/gen/@tanstack/react-query.gen";
 import { getOverviewAnalytics } from "@/api/gen/sdk.gen";
-import type { AttackCounts, AttackTrendPoint, Overview, TimeBucket } from "@/api/gen/types.gen";
+import type { AttackCounts, AttackTrendPoint, Overview } from "@/api/gen/types.gen";
 import type { AgentPolicyStatus, AgentVersionStatus } from "@/api/gen/types.gen";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
@@ -18,11 +18,12 @@ import { type Delta, StatTile } from "@/ui/charts/stat-tile";
 import { Page, PageHeader, Panel } from "@/ui/page";
 import { Select } from "@/ui/select";
 import { ErrorState, Skeleton } from "@/ui/states";
+import { byDay } from "./days";
 import { eventSeverities, SeverityBadge } from "../events/presentation";
+import type { ThreatsSearch } from "../threats/search";
 
 export const overviewRanges = ["24h", "7d", "30d"] as const;
 export const overviewSearch = z.object({ range: z.enum(overviewRanges).optional().catch(undefined) });
-const buckets: Record<(typeof overviewRanges)[number], TimeBucket> = { "24h": "hour", "7d": "hour", "30d": "day" };
 
 const route = getRouteApi("/_app/apps/$appId/overview");
 
@@ -32,7 +33,8 @@ export function OverviewPage() {
   const navigate = route.useNavigate();
   const { app, environmentId } = useAppScope();
   const range = chosen ?? "24h";
-  const scope = { query: { application_id: app.id, environment_id: environmentId, bucket: buckets[range] } };
+  const threats = useThreatsLink();
+  const scope = { query: { application_id: app.id, environment_id: environmentId, bucket: "hour" as const } };
   // The key names the range, not an instant: the window starts when each fetch runs, so the minute refresh keeps
   // covering the latest period instead of growing from when the page was opened.
   const query = useQuery({
@@ -62,7 +64,7 @@ export function OverviewPage() {
       ) : query.data ? (
         <div className={cn("grid gap-4 transition-opacity", query.isPlaceholderData && "opacity-60")}>
           <Headline overview={query.data} />
-          <Activity overview={query.data} />
+          <Activity overview={query.data} hourly={range === "24h"} />
           <div className="grid gap-4 lg:grid-cols-3">
             <Panel title={t.overview.bySeverity}>
               <BarList
@@ -72,6 +74,7 @@ export function OverviewPage() {
                   key: severity,
                   label: <SeverityBadge severity={severity} />,
                   value: query.data.attacks_by_severity[severity],
+                  link: threats({ severity: [severity] }),
                 }))}
               />
             </Panel>
@@ -82,7 +85,8 @@ export function OverviewPage() {
                 rows={query.data.attacks_by_hook.map(({ key, count }) => ({
                   key,
                   value: count,
-                  label: <ThreatsLink filter={{ hook: key }}>{key}</ThreatsLink>,
+                  label: <code className="font-mono text-[13px]">{key}</code>,
+                  link: threats({ hook: key }),
                 }))}
               />
             </Panel>
@@ -93,7 +97,8 @@ export function OverviewPage() {
                 rows={query.data.attacks_by_algorithm.map(({ key, count }) => ({
                   key,
                   value: count,
-                  label: <ThreatsLink filter={{ algorithm: key }}>{key}</ThreatsLink>,
+                  label: <code className="font-mono text-[13px]">{key}</code>,
+                  link: threats({ algorithm: key }),
                 }))}
               />
             </Panel>
@@ -114,19 +119,12 @@ export function OverviewPage() {
   );
 }
 
-/** The rankings count attacks over the chosen period, so the list they open keeps both. */
-function ThreatsLink({ filter, children }: { filter: { hook?: string; algorithm?: string }; children: string }) {
+/** The list behind a number on this page: the same application, environment and period, narrowed to what it counts. */
+function useThreatsLink() {
   const { app } = useAppScope();
-  return (
-    <Link
-      to="/apps/$appId/threats"
-      params={{ appId: app.id }}
-      search={(previous) => ({ env: previous.env, range: previous.range, type: ["attack"], ...filter })}
-      className="font-mono text-[13px] text-fg underline-offset-2 hover:text-accent-text hover:underline"
-    >
-      {children}
-    </Link>
-  );
+  const { env, range } = route.useSearch();
+  return (filter: Omit<ThreatsSearch, "event" | "bin"> = {}) =>
+    linkOptions({ to: "/apps/$appId/threats", params: { appId: app.id }, search: { env, range, ...filter } });
 }
 
 function change(current: number, previous: number, t: ReturnType<typeof useI18n>["t"], fmt: ReturnType<typeof useI18n>["fmt"]): Delta {
@@ -139,35 +137,49 @@ function change(current: number, previous: number, t: ReturnType<typeof useI18n>
 
 function Headline({ overview }: { overview: Overview }) {
   const { t, fmt } = useI18n();
+  const { app } = useAppScope();
+  const { env } = route.useSearch();
+  const threats = useThreatsLink();
   const { attacks, previous_attacks: previous, fleet } = overview;
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <StatTile label={t.overview.attacks} value={fmt.number(attacks.total)} delta={change(attacks.total, previous.total, t, fmt)} />
+      <StatTile label={t.overview.attacks} value={fmt.number(attacks.total)} link={threats()} delta={change(attacks.total, previous.total, t, fmt)} />
       <StatTile
         label={t.overview.blockedShare}
         value={attacks.total > 0 ? fmt.percent(attacks.blocked / attacks.total, 0) : "—"}
         detail={t.overview.ofAttacks(fmt.number(attacks.total))}
+        link={threats({ action: ["blocked"] })}
       />
-      <StatTile label={t.overview.instancesOnline} value={`${fmt.number(fleet.online)} / ${fmt.number(fleet.total)}`} />
-      <StatTile label={t.overview.errors} value={fmt.number(overview.errors)} detail={t.overview.errorsHint} />
+      <StatTile
+        label={t.overview.instancesOnline}
+        value={`${fmt.number(fleet.online)} / ${fmt.number(fleet.total)}`}
+        link={linkOptions({ to: "/apps/$appId/instances", params: { appId: app.id }, search: { env } })}
+      />
+      <StatTile label={t.overview.errors} value={fmt.number(overview.errors)} detail={t.overview.errorsHint} link={threats({ type: ["error"] })} />
     </div>
   );
 }
 
 const notBlocked = (counts: AttackCounts | AttackTrendPoint) => counts.total - counts.blocked;
 
-function Activity({ overview }: { overview: Overview }) {
+function Activity({ overview, hourly }: { overview: Overview; hourly: boolean }) {
   const { t, fmt } = useI18n();
-  const { app } = useAppScope();
+  const navigate = route.useNavigate();
+  const threats = useThreatsLink();
   const { table, toggle } = useChartView();
-  const hourly = overview.window.bucket !== "day";
+  const points = hourly ? overview.attack_trend : byDay(overview.attack_trend);
   const title = hourly ? t.overview.activityHour : t.overview.activityDay;
   const series: ColumnSeries<AttackTrendPoint>[] = [
     { key: "blocked", label: t.overview.blocked, value: (point) => point.blocked, fill: "fill-chart-emphasis", swatch: "bg-chart-emphasis" },
     { key: "other", label: t.overview.notBlocked, value: notBlocked, fill: "fill-chart-context", swatch: "bg-chart-context" },
   ];
-  const xLabel = (point: AttackTrendPoint) => (hourly ? fmt.time(point.bucket_start) : fmt.date(point.bucket_start));
+  const xLabel = (point: AttackTrendPoint) => (hourly ? fmt.time(point.bucket_start) : fmt.day(point.bucket_start));
   const xTitle = (point: AttackTrendPoint) => (hourly ? fmt.dateTime(point.bucket_start) : fmt.date(point.bucket_start));
+  // A period ends where the next one starts, and the last one ends with the window.
+  const open = (point: AttackTrendPoint) => {
+    const next = points[points.indexOf(point) + 1];
+    void navigate(threats({ range: "custom", from: point.bucket_start, to: next?.bucket_start ?? overview.window.to }));
+  };
   return (
     <Panel
       title={title}
@@ -175,7 +187,7 @@ function Activity({ overview }: { overview: Overview }) {
         <div className="flex items-center gap-1">
           {toggle}
           <Button size="sm" variant="ghost" asChild>
-            <Link to="/apps/$appId/threats" params={{ appId: app.id }} search={(previous) => ({ env: previous.env, range: previous.range, type: ["attack"] })}>
+            <Link {...threats()}>
               {t.overview.viewThreats}
               <ArrowRight />
             </Link>
@@ -184,9 +196,9 @@ function Activity({ overview }: { overview: Overview }) {
       }
     >
       {table ? (
-        <ColumnTable rows={overview.attack_trend} series={series} xTitle={xTitle} label={title} />
+        <ColumnTable rows={points} series={series} xTitle={xTitle} label={title} />
       ) : (
-        <ColumnChart rows={overview.attack_trend} series={series} xLabel={xLabel} xTitle={xTitle} label={title} />
+        <ColumnChart rows={points} series={series} xLabel={xLabel} xTitle={xTitle} label={title} onOpen={open} />
       )}
     </Panel>
   );

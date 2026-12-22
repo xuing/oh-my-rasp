@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import type { Catalog } from "@/i18n/catalog";
 
@@ -22,13 +22,20 @@ export function windowStart(range: TimeRange, now = Date.now()): string | undefi
  * the query on every render and shift cursor pages under the reader; `reanchor` moves it on purpose.
  */
 export function useAnchoredRange(range: TimeRange): { from: string | undefined; reanchor: () => void } {
-  const [anchor, setAnchor] = useState(() => ({ range, at: Date.now() }));
+  const [anchor, setAnchor] = useState(() => (last.range === range && Date.now() - last.at < keptFor ? last : { range, at: Date.now() }));
   if (anchor.range !== range) setAnchor({ range, at: Date.now() });
+  useEffect(() => {
+    last = anchor;
+  }, [anchor]);
   return {
     from: windowStart(range, anchor.at),
     reanchor: () => setAnchor({ range, at: Date.now() }),
   };
 }
+
+// Coming back to a list within the time its pages stay cached finds the same window, so the same pages and place.
+const keptFor = 5 * 60_000;
+let last: { range: TimeRange | undefined; at: number } = { range: undefined, at: 0 };
 
 /** An instant as a `datetime-local` input shows it: the reader's wall time, to the minute. Empty for none or nonsense. */
 export function toLocalInput(instant: string | undefined): string {

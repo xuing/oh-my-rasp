@@ -152,7 +152,7 @@ function CleanupResult({ report }: { report: CleanupReport }) {
   ].filter((row) => row.value > 0);
   return (
     <section className="grid gap-2 rounded-md border bg-surface-2 p-3">
-      <h3 className="text-sm font-medium">{report.dry_run ? t.system.wouldDelete : t.system.deleted}</h3>
+      <h3 className="text-sm font-semibold">{report.dry_run ? t.system.wouldDelete : t.system.deleted}</h3>
       <DescriptionList items={rows.map((row) => ({ label: row.label, value: <span className="tnum">{fmt.number(row.value)}</span> }))} />
       <p className="text-xs text-fg-muted">{t.system.analytics[report.outcomes.analytics]}</p>
     </section>

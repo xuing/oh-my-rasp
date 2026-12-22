@@ -126,28 +126,30 @@ function LatencyTable({ items }: { items: HookLatency[] | undefined }) {
     {
       id: "hook",
       header: t.observability.hook,
+      primary: true,
       cell: (row) => (row.hook ? <span className={mono}>{row.hook}</span> : <span className="text-fg-muted">{t.observability.noHook}</span>),
     },
     {
       id: "samples",
       header: t.observability.samples,
       align: "right",
-      className: "w-28",
-      hideBelow: "md",
+      width: 7.5,
+      rank: 2,
       cell: (row) => <span className="tnum">{fmt.number(row.samples)}</span>,
     },
     {
       id: "p50",
       header: t.observability.p50,
       align: "right",
-      className: "w-24",
-      hideBelow: "sm",
+      width: 6.5,
+      rank: 1,
       cell: (row) => <span className="tnum">{measured(row.samples, fmt.duration(row.p50_latency_us))}</span>,
     },
     {
       id: "p95",
       header: t.observability.p95,
-      className: "w-[40%]",
+      width: 18,
+      rank: 1,
       cell: (row) => (
         <MeterCell value={row.p95_latency_us} max={max}>
           {measured(row.samples, fmt.duration(row.p95_latency_us))}
@@ -158,8 +160,8 @@ function LatencyTable({ items }: { items: HookLatency[] | undefined }) {
       id: "max",
       header: t.observability.max,
       align: "right",
-      className: "w-24",
-      hideBelow: "lg",
+      width: 6.5,
+      rank: 3,
       cell: (row) => <span className="tnum">{measured(row.samples, fmt.duration(row.max_latency_us))}</span>,
     },
   ];
@@ -179,6 +181,7 @@ function RuleCostTable({ items }: { items: RuleOverhead[] | undefined }) {
     {
       id: "algorithm",
       header: t.observability.algorithm,
+      primary: true,
       cell: (row) => (
         <span className="grid min-w-0">
           <span className={cn(mono, "truncate")}>{row.algorithm}</span>
@@ -192,30 +195,31 @@ function RuleCostTable({ items }: { items: RuleOverhead[] | undefined }) {
       id: "executions",
       header: t.observability.executions,
       align: "right",
-      className: "w-28",
-      hideBelow: "md",
+      width: 7.5,
+      rank: 2,
       cell: (row) => <span className="tnum">{fmt.number(row.executions)}</span>,
     },
     {
       id: "blocked",
       header: t.observability.blocked,
       align: "right",
-      className: "w-24",
-      hideBelow: "lg",
+      width: 6.5,
+      rank: 3,
       cell: (row) => <span className="tnum">{fmt.number(row.blocked)}</span>,
     },
     {
       id: "average",
       header: t.observability.average,
       align: "right",
-      className: "w-24",
-      hideBelow: "sm",
+      width: 6.5,
+      rank: 1,
       cell: (row) => <span className="tnum">{measured(row.executions, fmt.duration(row.average_latency_us))}</span>,
     },
     {
       id: "total",
       header: t.observability.totalTime,
-      className: "w-[34%]",
+      width: 18,
+      rank: 1,
       cell: (row) => (
         <MeterCell value={totalTime(row)} max={max}>
           {measured(row.executions, fmt.duration(totalTime(row)))}
@@ -247,12 +251,13 @@ function AgentOverheadTable({ items }: { items: AgentOverhead[] | undefined }) {
     {
       id: "instance",
       header: t.observability.instance,
+      primary: true,
       cell: (row) => (
         <Link
           to="/apps/$appId/instances"
           params={{ appId: app.id }}
           search={(previous) => ({ env: previous.env, agent: row.agent_id })}
-          className="block truncate font-medium hover:text-accent-text hover:underline"
+          className="block truncate font-medium text-accent-text underline-offset-2 hover:underline"
         >
           {names.get(row.agent_id) ?? <span className={mono}>{row.agent_id.slice(0, 12)}</span>}
         </Link>
@@ -262,14 +267,15 @@ function AgentOverheadTable({ items }: { items: AgentOverhead[] | undefined }) {
       id: "samples",
       header: t.observability.samples,
       align: "right",
-      className: "w-24",
-      hideBelow: "lg",
+      width: 6.5,
+      rank: 3,
       cell: (row) => <span className="tnum">{fmt.number(row.samples)}</span>,
     },
     {
       id: "cpu",
       header: t.observability.cpu,
-      className: "w-[30%]",
+      width: 18,
+      rank: 1,
       cell: (row) => (
         <MeterCell value={row.cpu_overhead_pct} max={max}>
           {measured(row.samples, cpu(fmt, row.cpu_overhead_pct))}
@@ -280,24 +286,24 @@ function AgentOverheadTable({ items }: { items: AgentOverhead[] | undefined }) {
       id: "memory",
       header: t.observability.memory,
       align: "right",
-      className: "w-24",
-      hideBelow: "sm",
+      width: 6.5,
+      rank: 1,
       cell: (row) => <span className="tnum">{measured(row.samples, fmt.bytes(row.memory_overhead_bytes))}</span>,
     },
     {
       id: "hook",
       header: t.observability.hookP95,
       align: "right",
-      className: "w-24",
-      hideBelow: "md",
+      width: 6.5,
+      rank: 2,
       cell: (row) => <span className="tnum">{measured(row.samples, fmt.duration(row.hook_latency_p95_us))}</span>,
     },
     {
       id: "rule",
       header: t.observability.ruleP95,
       align: "right",
-      className: "w-24",
-      hideBelow: "md",
+      width: 6.5,
+      rank: 2,
       cell: (row) => <span className="tnum">{measured(row.samples, fmt.duration(row.rule_eval_p95_us))}</span>,
     },
   ];
@@ -314,8 +320,13 @@ function PolicyPerformanceTable({ items }: { items: PolicyPerformance[] | undefi
     {
       id: "policy",
       header: t.observability.policy,
+      primary: true,
       cell: (row) => (
-        <Link to="/policies/$policyId" params={{ policyId: row.policy_id }} className="block truncate font-medium hover:text-accent-text hover:underline">
+        <Link
+          to="/policies/$policyId"
+          params={{ policyId: row.policy_id }}
+          className="block truncate font-medium text-accent-text underline-offset-2 hover:underline"
+        >
           {names.get(row.policy_id) ?? <span className={mono}>{row.policy_id.slice(0, 12)}</span>}
           <span className="ml-1.5 font-normal text-fg-subtle">v{row.policy_version}</span>
         </Link>
@@ -325,14 +336,15 @@ function PolicyPerformanceTable({ items }: { items: PolicyPerformance[] | undefi
       id: "samples",
       header: t.observability.samples,
       align: "right",
-      className: "w-24",
-      hideBelow: "lg",
+      width: 6.5,
+      rank: 3,
       cell: (row) => <span className="tnum">{fmt.number(row.samples)}</span>,
     },
     {
       id: "cpu",
       header: t.observability.cpu,
-      className: "w-[30%]",
+      width: 18,
+      rank: 1,
       cell: (row) => (
         <MeterCell value={row.cpu_overhead_pct} max={max}>
           {measured(row.samples, cpu(fmt, row.cpu_overhead_pct))}
@@ -343,16 +355,16 @@ function PolicyPerformanceTable({ items }: { items: PolicyPerformance[] | undefi
       id: "hook",
       header: t.observability.hookP95,
       align: "right",
-      className: "w-24",
-      hideBelow: "sm",
+      width: 6.5,
+      rank: 1,
       cell: (row) => <span className="tnum">{measured(row.samples, fmt.duration(row.hook_latency_p95_us))}</span>,
     },
     {
       id: "rule",
       header: t.observability.ruleP95,
       align: "right",
-      className: "w-24",
-      hideBelow: "md",
+      width: 6.5,
+      rank: 2,
       cell: (row) => <span className="tnum">{measured(row.samples, fmt.duration(row.rule_eval_p95_us))}</span>,
     },
   ];

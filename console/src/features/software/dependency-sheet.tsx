@@ -4,12 +4,13 @@ import type { Application, Dependency } from "@/api/gen/types.gen";
 import { useI18n } from "@/i18n";
 import { Badge } from "@/ui/badge";
 import { DescriptionList } from "@/ui/page";
-import { Sheet } from "@/ui/sheet";
-import { CopyButton } from "@/ui/text";
+import { Sheet, SheetSection, SheetBody } from "@/ui/sheet";
+import { CopyButton, linkClass } from "@/ui/text";
 import { DateTime } from "@/ui/time";
 import { SeverityBadge } from "../events/presentation";
 import { KevBadge } from "./presentation";
 import { useLastShown } from "@/ui/overlay";
+import { cn } from "@/lib/cn";
 
 export function DependencySheet({ app, dependency, onClose }: { app: Application; dependency: Dependency | undefined; onClose: () => void }) {
   const shown = useLastShown(dependency);
@@ -29,7 +30,7 @@ function DependencyDetail({ app, dependency }: { app: Application; dependency: D
   const { t, fmt } = useI18n();
   const environment = app.environments.find((candidate) => candidate.id === dependency.environment_id);
   return (
-    <div className="grid gap-6">
+    <SheetBody>
       <DescriptionList
         items={[
           {
@@ -65,7 +66,7 @@ function DependencyDetail({ app, dependency }: { app: Application; dependency: D
                 to="/apps/$appId/instances"
                 params={{ appId: app.id }}
                 search={{ agent: dependency.agent_id }}
-                className="font-mono text-[13px] hover:text-accent-text hover:underline"
+                className={cn("font-mono text-[13px]", linkClass)}
               >
                 {dependency.agent_id}
               </Link>
@@ -76,8 +77,7 @@ function DependencyDetail({ app, dependency }: { app: Application; dependency: D
           { label: t.software.lastSeen, value: <DateTime value={dependency.observed_at} /> },
         ]}
       />
-      <section className="grid gap-2">
-        <h3 className="text-sm font-semibold">{t.software.vulnerabilities}</h3>
+      <SheetSection title={t.software.vulnerabilities}>
         {dependency.vulnerabilities.length === 0 ? (
           <p className="text-sm text-fg-subtle">{t.software.noneKnown}</p>
         ) : (
@@ -99,7 +99,7 @@ function DependencyDetail({ app, dependency }: { app: Application; dependency: D
                       target="_blank"
                       rel="noreferrer"
                       aria-label={t.software.openAdvisory(vulnerability.id)}
-                      className="inline-flex items-center gap-1 font-mono text-[13px] hover:text-accent-text hover:underline"
+                      className={cn("inline-flex items-center gap-1 font-mono text-[13px]", linkClass)}
                     >
                       {vulnerability.id}
                       <ExternalLink className="size-3 text-fg-subtle" />
@@ -126,7 +126,7 @@ function DependencyDetail({ app, dependency }: { app: Application; dependency: D
             </tbody>
           </table>
         )}
-      </section>
-    </div>
+      </SheetSection>
+    </SheetBody>
   );
 }

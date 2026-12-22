@@ -7,12 +7,12 @@ import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { applyFieldErrors, type ErrorPlaces } from "@/lib/form";
 import { passwordHint, passwordSchema } from "@/lib/password";
-import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
+import { FormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -58,16 +58,7 @@ function ChangePasswordForm({ close }: { close: () => void }) {
     <DialogContent
       title={t.shell.changePassword}
       busy={change.isPending}
-      footer={
-        <>
-          <Button onClick={close} disabled={change.isPending}>
-            {t.common.cancel}
-          </Button>
-          <Button type="submit" form="change-password" variant="primary" pending={change.isPending}>
-            {t.common.saveChanges}
-          </Button>
-        </>
-      }
+      footer={<FormFooter form="change-password" submit={t.shell.changePassword} onCancel={close} pending={change.isPending} />}
     >
       <form id="change-password" onSubmit={submit} noValidate className="grid gap-4">
         <Field label={t.shell.currentPassword} error={errors.current_password?.message}>

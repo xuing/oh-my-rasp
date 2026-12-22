@@ -21,7 +21,7 @@ import { useDiscardGuard } from "@/ui/discard-guard";
 import { Field, FieldProblem, RowProblems, rowProblems } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { Select } from "@/ui/select";
-import { Sheet } from "@/ui/sheet";
+import { Sheet, SheetFooter, SheetBody } from "@/ui/sheet";
 import { Notice } from "@/ui/states";
 import { CodeBlock } from "@/ui/text";
 import { FormError } from "@/ui/form-error";
@@ -29,6 +29,7 @@ import { blankCondition, eventTypes, operatorOptions, valuesFor, withField } fro
 import { conditionValueLabel, eventTypeLabel, scopeLabel } from "./presentation";
 import { isTarget } from "./target";
 import { useLastShown } from "@/ui/overlay";
+import { FormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -180,161 +181,164 @@ function RuleForm({ rule, fetchedAt, onClose }: { rule: AlertRule | undefined; f
   ];
 
   return (
-    <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex min-h-full flex-col">
-      <fieldset disabled={!editable || busy} className="grid min-w-0 gap-5 p-5">
-        {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
-        {unreadable ? (
-          <Notice tone="warn" title={t.alerts.conditionError}>
-            {rule?.raw_condition ? <CodeBlock value={rule.raw_condition} name={t.alerts.storedCondition} className="mt-2" /> : null}
-            <Button
-              size="sm"
-              className="mt-3"
-              onClick={() => {
-                // One condition with no value: Save asks for one, so the rule gets a condition the operator chose or,
-                // by removing the row, none, never one guessed for them.
-                conditions.replace([{ ...blankCondition("severity"), value: "" }]);
-                setReplacing(true);
-              }}
-            >
-              {t.alerts.replaceConditions}
-            </Button>
-          </Notice>
-        ) : null}
-        {rule?.target_error ? <Notice tone="warn">{t.alerts.targetError}</Notice> : null}
-        <Field label={t.alerts.nameLabel} error={errors.name?.message}>
-          {(props) => <Input {...props} {...form.register("name")} autoComplete="off" />}
-        </Field>
-        <Field label={t.alerts.descriptionLabel} aside={t.common.optional} error={errors.description?.message}>
-          {(props) => <Textarea {...props} {...form.register("description")} rows={2} />}
-        </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t.alerts.scope} error={errors.scope?.message}>
-            {(props) =>
-              rule ? (
-                <p id={props.id} className="py-2 text-sm">
-                  {scopeLabel(t, applications, rule)}
-                </p>
-              ) : (
+    <form onSubmit={(event) => void onSubmit(event)} noValidate className="flex flex-1 flex-col">
+      <fieldset disabled={!editable || busy} className="contents">
+        <SheetBody className="gap-5">
+          {incoming ? <Notice tone="warn">{t.common.changedElsewhere}</Notice> : null}
+          {unreadable ? (
+            <Notice tone="warn" title={t.alerts.conditionError}>
+              {rule?.raw_condition ? <CodeBlock value={rule.raw_condition} name={t.alerts.storedCondition} className="mt-2" /> : null}
+              <Button
+                size="sm"
+                className="mt-3"
+                onClick={() => {
+                  // One condition with no value: Save asks for one, so the rule gets a condition the operator chose or,
+                  // by removing the row, none, never one guessed for them.
+                  conditions.replace([{ ...blankCondition("severity"), value: "" }]);
+                  setReplacing(true);
+                }}
+              >
+                {t.alerts.replaceConditions}
+              </Button>
+            </Notice>
+          ) : null}
+          {rule?.target_error ? <Notice tone="warn">{t.alerts.targetError}</Notice> : null}
+          <Field label={t.alerts.nameLabel} error={errors.name?.message}>
+            {(props) => <Input {...props} {...form.register("name")} autoComplete="off" />}
+          </Field>
+          <Field label={t.alerts.descriptionLabel} optional error={errors.description?.message}>
+            {(props) => <Textarea {...props} {...form.register("description")} rows={2} />}
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={t.alerts.scope} error={errors.scope?.message}>
+              {(props) =>
+                rule ? (
+                  <p id={props.id} className="py-2 text-sm">
+                    {scopeLabel(t, applications, rule)}
+                  </p>
+                ) : (
+                  <Controller
+                    control={form.control}
+                    name="scope"
+                    render={({ field }) => <Select {...props} value={field.value} onValueChange={field.onChange} options={scopeOptions} />}
+                  />
+                )
+              }
+            </Field>
+            <Field label={t.alerts.eventType} error={errors.event_type?.message}>
+              {(props) => (
                 <Controller
                   control={form.control}
-                  name="scope"
-                  render={({ field }) => <Select {...props} value={field.value} onValueChange={field.onChange} options={scopeOptions} />}
+                  name="event_type"
+                  render={({ field }) => (
+                    <Select
+                      {...props}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={eventTypes.map((type) => ({ value: type, label: eventTypeLabel(t, type) }))}
+                    />
+                  )}
                 />
-              )
-            }
-          </Field>
-          <Field label={t.alerts.eventType} error={errors.event_type?.message}>
+              )}
+            </Field>
+          </div>
+          <fieldset className="grid gap-2" hidden={unreadable} aria-describedby={listError(errors.conditions) ? conditionsId : undefined}>
+            <legend className="text-sm font-medium">{t.alerts.conditions}</legend>
+            <p className="text-xs text-fg-subtle">{conditions.fields.length ? t.alerts.conditionsHint : t.alerts.everyEvent}</p>
+            <ul className="grid gap-2">
+              {conditions.fields.map((item, index) => (
+                <ConditionRow
+                  key={item.id}
+                  index={index}
+                  control={form.control}
+                  errors={errors.conditions?.[index]}
+                  onRemove={() => conditions.remove(index)}
+                  onField={(field) => conditions.update(index, withField(form.getValues(`conditions.${index}`), field))}
+                />
+              ))}
+            </ul>
+            <FieldProblem id={conditionsId} error={{ message: listError(errors.conditions) }} />
+            <Button
+              size="sm"
+              variant="ghost"
+              className="justify-self-start"
+              onClick={() => conditions.append(blankCondition("hook"))}
+              disabled={conditions.fields.length >= 16}
+            >
+              <Plus />
+              {t.alerts.addCondition}
+            </Button>
+          </fieldset>
+          <Field label={t.alerts.label} hint={t.alerts.labelHint} error={errors.severity?.message}>
             {(props) => (
               <Controller
                 control={form.control}
-                name="event_type"
+                name="severity"
                 render={({ field }) => (
                   <Select
                     {...props}
                     value={field.value}
                     onValueChange={field.onChange}
-                    options={eventTypes.map((type) => ({ value: type, label: eventTypeLabel(t, type) }))}
+                    options={zVulnerabilitySeverity.options.map((severity) => ({ value: severity, label: t.events.severity[severity] }))}
+                    className="sm:w-48"
                   />
                 )}
               />
             )}
           </Field>
-        </div>
-        <fieldset className="grid gap-2" hidden={unreadable} aria-describedby={listError(errors.conditions) ? conditionsId : undefined}>
-          <legend className="text-sm font-medium">{t.alerts.conditions}</legend>
-          <p className="text-xs text-fg-subtle">{conditions.fields.length ? t.alerts.conditionsHint : t.alerts.everyEvent}</p>
-          <ul className="grid gap-2">
-            {conditions.fields.map((item, index) => (
-              <ConditionRow
-                key={item.id}
-                index={index}
-                control={form.control}
-                errors={errors.conditions?.[index]}
-                onRemove={() => conditions.remove(index)}
-                onField={(field) => conditions.update(index, withField(form.getValues(`conditions.${index}`), field))}
-              />
-            ))}
-          </ul>
-          <FieldProblem id={conditionsId} error={{ message: listError(errors.conditions) }} />
-          <Button
-            size="sm"
-            variant="ghost"
-            className="justify-self-start"
-            onClick={() => conditions.append(blankCondition("hook"))}
-            disabled={conditions.fields.length >= 16}
-          >
-            <Plus />
-            {t.alerts.addCondition}
-          </Button>
-        </fieldset>
-        <Field label={t.alerts.label} hint={t.alerts.labelHint} error={errors.severity?.message}>
-          {(props) => (
-            <Controller
-              control={form.control}
-              name="severity"
-              render={({ field }) => (
-                <Select
-                  {...props}
-                  value={field.value}
-                  onValueChange={field.onChange}
-                  options={zVulnerabilitySeverity.options.map((severity) => ({ value: severity, label: t.events.severity[severity] }))}
-                  className="sm:w-48"
-                />
-              )}
-            />
-          )}
-        </Field>
-        <Field label={t.alerts.target} hint={t.alerts.targetHint} error={errors.target?.message}>
-          {(props) => (
-            <div className="flex gap-2">
-              <Input {...props} {...form.register("target")} type="url" inputMode="url" spellCheck={false} className="min-w-0 flex-1 font-mono text-[13px]" />
-              <Button onClick={() => test.run({ body: tested })} disabled={!isTarget(target.trim())} pending={test.isPending}>
-                <Send />
-                {t.alerts.sendTest}
-              </Button>
-            </div>
-          )}
-        </Field>
-        {test.data && testedNow ? (
-          <Notice tone={test.data.delivered ? "accent" : "danger"}>
-            {test.data.delivered
-              ? t.alerts.testDelivered(String(test.data.status_code ?? "—"), `${fmt.number(test.data.duration_ms)} ms`)
-              : t.alerts.testFailed(test.data.error ?? (test.data.status_code ? `HTTP ${test.data.status_code}` : "—"))}
-          </Notice>
-        ) : test.isError && testedNow ? (
-          <Notice tone="danger">{errorMessage(test.error, t)}</Notice>
-        ) : null}
-        <Controller
-          control={form.control}
-          name="enabled"
-          render={({ field }) => (
-            <div className="flex items-center gap-3">
-              <Switch id={enabledId} checked={field.value} onCheckedChange={field.onChange} />
-              <label htmlFor={enabledId} className="text-sm font-medium">
-                {field.value ? t.alerts.enabled : t.alerts.paused}
-              </label>
-            </div>
-          )}
-        />
+          <Field label={t.alerts.target} hint={t.alerts.targetHint} error={errors.target?.message}>
+            {(props) => (
+              <div className="flex gap-2">
+                <Input {...props} {...form.register("target")} type="url" inputMode="url" spellCheck={false} className="min-w-0 flex-1 font-mono text-[13px]" />
+                <Button onClick={() => test.run({ body: tested })} disabled={!isTarget(target.trim())} pending={test.isPending}>
+                  <Send />
+                  {t.alerts.sendTest}
+                </Button>
+              </div>
+            )}
+          </Field>
+          {test.data && testedNow ? (
+            <Notice tone={test.data.delivered ? "accent" : "danger"}>
+              {test.data.delivered
+                ? t.alerts.testDelivered(String(test.data.status_code ?? "—"), `${fmt.number(test.data.duration_ms)} ms`)
+                : t.alerts.testFailed(test.data.error ?? (test.data.status_code ? `HTTP ${test.data.status_code}` : "—"))}
+            </Notice>
+          ) : test.isError && testedNow ? (
+            <Notice tone="danger">{errorMessage(test.error, t)}</Notice>
+          ) : null}
+          <Controller
+            control={form.control}
+            name="enabled"
+            render={({ field }) => (
+              <div className="flex items-center gap-3">
+                <Switch id={enabledId} checked={field.value} onCheckedChange={field.onChange} />
+                <label htmlFor={enabledId} className="text-sm font-medium">
+                  {field.value ? t.alerts.enabled : t.alerts.paused}
+                </label>
+              </div>
+            )}
+          />
+        </SheetBody>
       </fieldset>
       {editable ? (
-        <div className="sticky bottom-0 mt-auto flex flex-wrap items-center gap-2 border-t bg-surface px-5 py-3">
-          {rule && may("deleteAlertRule") ? (
-            <Button variant="ghost" className="text-danger-text" disabled={busy} onClick={() => setDeleting(true)}>
-              <Trash2 />
-              {t.alerts.deleteRule}
-            </Button>
-          ) : null}
-          <FormError form={form} inline />
-          <span className="ml-auto flex gap-2">
-            <Button variant="ghost" onClick={() => guard.confirm(onClose)} disabled={busy}>
-              {t.common.cancel}
-            </Button>
-            <Button type="submit" variant="primary" pending={saving} disabled={busy || (Boolean(rule) && changed.size === 0 && !replacing)}>
-              {rule ? t.common.saveChanges : t.alerts.newRule}
-            </Button>
-          </span>
-        </div>
+        <SheetFooter>
+          <FormFooter
+            submit={rule ? t.common.saveChanges : t.alerts.createAction}
+            onCancel={() => guard.confirm(onClose)}
+            pending={saving}
+            busy={busy}
+            disabled={Boolean(rule) && changed.size === 0 && !replacing}
+            others={
+              rule && may("deleteAlertRule") ? (
+                <Button variant="danger-ghost" disabled={busy} onClick={() => setDeleting(true)}>
+                  <Trash2 />
+                  {t.alerts.deleteRule}
+                </Button>
+              ) : null
+            }
+            message={<FormError form={form} inline />}
+          />
+        </SheetFooter>
       ) : null}
       {guard.dialog}
       {rule ? (
@@ -370,7 +374,7 @@ function ConditionRow({
   const values = valuesFor[condition.field];
   return (
     <li className="grid gap-1">
-      <div className="grid grid-cols-[minmax(0,9rem)_minmax(0,10rem)_minmax(0,1fr)_auto] items-start gap-2">
+      <div className="grid grid-cols-[1fr_1fr_auto] items-start gap-2 max-sm:[&>:nth-child(3)]:col-span-2 sm:grid-cols-[9rem_10rem_minmax(0,1fr)_auto]">
         <Select
           aria-label={t.alerts.conditionControl.field(index + 1)}
           {...describe("field")}

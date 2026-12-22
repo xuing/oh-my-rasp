@@ -4,7 +4,6 @@ import { toast } from "@/ui/toaster";
 import { getPolicyOptions, listPoliciesOptions } from "@/api/gen/@tanstack/react-query.gen";
 import type { PolicyAssignment, PolicyAssignmentDraft, PolicyScope, PolicyScopeView, PolicySummary } from "@/api/gen/types.gen";
 import { useI18n } from "@/i18n";
-import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
@@ -13,6 +12,7 @@ import { Select } from "@/ui/select";
 import { Notice } from "@/ui/states";
 import { ChangePreview, useAssignmentChange } from "./assignment-change";
 import { scopeName } from "./presentation";
+import { FormFooter } from "@/ui/form-footer";
 
 /** Policies a scope may run: ones for all applications everywhere, and an application's own inside that application. */
 export const assignableTo = (scope: PolicyScope) => (policy: PolicySummary) =>
@@ -83,16 +83,7 @@ function AssignForm({ scope, current, close }: { scope: PolicyScopeView; current
       className="max-w-xl"
       title={t.policies.assignTitle(label)}
       busy={state.change.isPending}
-      footer={
-        <>
-          <Button variant="ghost" onClick={close} disabled={state.change.isPending}>
-            {t.common.cancel}
-          </Button>
-          <Button variant="primary" onClick={state.submit} disabled={!state.ready} pending={state.change.isPending}>
-            {t.policies.assignAction}
-          </Button>
-        </>
-      }
+      footer={<FormFooter submit={t.policies.assignAction} onSubmit={state.submit} onCancel={close} pending={state.change.isPending} disabled={!state.ready} />}
     >
       {policies.isSuccess && assignable.length === 0 ? (
         <Notice>{t.policies.noAssignable}</Notice>

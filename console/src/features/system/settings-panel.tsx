@@ -9,14 +9,13 @@ import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import type { Catalog } from "@/i18n/catalog";
 import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
-import { Button } from "@/ui/button";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Panel } from "@/ui/page";
 import { toast } from "@/ui/toaster";
-import { FormError } from "@/ui/form-error";
 import { Notice } from "@/ui/states";
+import { PanelFormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -116,15 +115,7 @@ export function SettingsPanel({ settings, fetchedAt }: { settings: SystemSetting
             />
           )}
         </Field>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <FormError form={form} inline className="mr-auto" />
-          <Button onClick={() => guard.confirm(discard)} disabled={!dirty || save.isPending} variant="ghost">
-            {t.common.discard}
-          </Button>
-          <Button type="submit" variant="primary" disabled={!dirty} pending={save.isPending}>
-            {t.common.saveChanges}
-          </Button>
-        </div>
+        <PanelFormFooter form={form} dirty={dirty} pending={save.isPending} onDiscard={() => guard.confirm(discard)} />
       </form>
       {guard.dialog}
     </Panel>

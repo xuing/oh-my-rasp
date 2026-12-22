@@ -28,12 +28,15 @@ export function ColumnChart<T>({
   xLabel,
   xTitle,
   label,
+  onOpen,
 }: {
   rows: readonly T[];
   series: readonly ColumnSeries<T>[];
   xLabel: (row: T) => string;
   xTitle: (row: T) => string;
   label: string;
+  /** Opens what a period counts, by click or Enter. */
+  onOpen: (row: T) => void;
 }) {
   const { t, fmt } = useI18n();
   const hintId = useId();
@@ -55,7 +58,12 @@ export function ColumnChart<T>({
     const index = Math.floor(x / band);
     setActive(index >= 0 && index < rows.length ? index : null);
   };
+  const open = () => {
+    const row = active === null ? undefined : rows[active];
+    if (row !== undefined && (totals[active ?? 0] ?? 0) > 0) onOpen(row);
+  };
   const step = (event: KeyboardEvent) => {
+    if (event.key === "Enter") open();
     const last = rows.length - 1;
     const next = { ArrowLeft: (active ?? last + 1) - 1, ArrowRight: (active ?? -1) + 1, Home: 0, End: last }[event.key];
     if (next === undefined || last < 0) return;
@@ -87,7 +95,15 @@ export function ColumnChart<T>({
         onBlur={() => setActive(null)}
         className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
-        <svg width={width} height={height} onPointerMove={pick} onPointerLeave={() => setActive(null)} aria-hidden className="block touch-pan-y">
+        <svg
+          width={width}
+          height={height}
+          onPointerMove={pick}
+          onPointerLeave={() => setActive(null)}
+          onClick={open}
+          aria-hidden
+          className={cn("block touch-pan-y", active !== null && (totals[active] ?? 0) > 0 && "cursor-pointer")}
+        >
           {ticks.map((tick) => (
             <g key={tick}>
               <line x1={pad.left} x2={width - pad.right} y1={y(tick)} y2={y(tick)} className="stroke-border" strokeWidth={1} shapeRendering="crispEdges" />

@@ -15,6 +15,8 @@ import { AssignDialog } from "../policies/assign-dialog";
 import { type ChangeRequest, ChangeConfirmDialog } from "../policies/assignment-change";
 import { AssignmentHistory } from "../policies/assignment-history";
 import { rolloutText, scopeName } from "../policies/presentation";
+import { cn } from "@/lib/cn";
+import { linkClass } from "@/ui/text";
 
 const sameScope = (a: PolicyScope, b: PolicyScope) =>
   a.kind === b.kind && (a.application_id ?? "") === (b.application_id ?? "") && (a.environment_id ?? "") === (b.environment_id ?? "");
@@ -92,7 +94,7 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
               to="/policies/$policyId"
               params={{ policyId: target.policy_id }}
               search={{ version: target.version }}
-              className="text-base font-medium hover:text-accent-text hover:underline"
+              className={cn("text-base font-medium", linkClass)}
             >
               {target.policy_name} <span className="font-normal text-fg-muted">v{target.version}</span>
             </Link>

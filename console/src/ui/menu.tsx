@@ -22,7 +22,7 @@ export function MenuContent({ className, align = "end", sideOffset = 6, ...props
 }
 
 const item =
-  "relative flex h-8 cursor-default items-center gap-2 rounded-md px-2 text-fg outline-none select-none " +
+  "relative flex min-h-8 cursor-default items-center gap-2 rounded-md px-2 py-1 text-fg outline-none select-none " +
   "data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-surface-2 [&_svg]:size-4 [&_svg]:text-fg-muted";
 
 export function MenuItem({ className, tone, ...props }: ComponentProps<typeof M.Item> & { tone?: "danger" }) {

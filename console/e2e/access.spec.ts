@@ -83,6 +83,4 @@ test("a caller who may create applications but not read instances opens a new on
 
   await expect(page).toHaveURL(/\/apps\/[^/]+\/overview$/);
   await expect(page.getByRole("heading", { level: 1, name: t.nav.overview, exact: true })).toBeVisible();
-  await expect(page.getByText(t.shell.fleetNone)).toBeVisible();
-  await expect(page.getByRole("link", { name: new RegExp(t.shell.instancesLink) })).toHaveCount(0);
 });

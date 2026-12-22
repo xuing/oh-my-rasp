@@ -5,6 +5,7 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { type ErrorOverrides, errorMessage } from "@/api/errors";
 import { Button } from "./button";
+import { FormFooter } from "./form-footer";
 import { DismissSlot, ExitSlot, useConfirmDismiss, useDismissal, useExitSignal, useLastShown, useOpening } from "./overlay";
 import { Input } from "./input";
 
@@ -109,7 +110,7 @@ export function DialogContent({ title, description, children, footer, className,
         onInteractOutside={dismissible ? undefined : keepOpen}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col",
-          "rounded-xl border border-border bg-surface shadow-pop",
+          "rounded-xl border border-border bg-surface shadow-pop outline-none",
           "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98",
           "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98",
           className,
@@ -138,7 +139,7 @@ export function DialogContent({ title, description, children, footer, className,
             {children}
           </fieldset>
         ) : null}
-        {footer ? <div className="flex flex-wrap justify-end gap-2 px-5 pt-4 pb-5">{footer}</div> : <div className="h-5" />}
+        {footer ? <div className="flex flex-wrap items-center gap-2 px-5 pt-4 pb-5">{footer}</div> : <div className="h-5" />}
       </D.Content>
     </D.Portal>
   );
@@ -211,16 +212,7 @@ function Confirmation({
       title={title}
       description={description}
       busy={pending}
-      footer={
-        <>
-          <Button onClick={close} disabled={pending}>
-            {t.common.cancel}
-          </Button>
-          <Button variant={tone} pending={pending} disabled={blocked} onClick={confirm}>
-            {confirmLabel}
-          </Button>
-        </>
-      }
+      footer={<FormFooter submit={confirmLabel} onSubmit={confirm} tone={tone} onCancel={close} pending={pending} disabled={blocked} />}
     >
       <div className="grid gap-3">
         {children}

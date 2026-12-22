@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArchiveRestore, FlaskConical, SearchX, Trash2 } from "lucide-react";
+import { ArchiveRestore, FlaskConical, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { getEventOptions } from "@/api/gen/@tanstack/react-query.gen";
 import { actorName } from "@/api/actor";
@@ -11,42 +11,66 @@ import { scoped, useAppScope } from "@/shell/app-scope";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { DescriptionList } from "@/ui/page";
-import { Sheet } from "@/ui/sheet";
-import { EmptyState, ErrorState, Notice, Skeleton } from "@/ui/states";
-import { CodeBlock, Identifier } from "@/ui/text";
-import { DateTime } from "@/ui/time";
-import { ActionBadge, detectionSite, SeverityBadge } from "../events/presentation";
+import { Sheet, SheetSteps, SheetBody, SheetSection, SheetFooter, SheetPlaceholder } from "@/ui/sheet";
+import { Notice } from "@/ui/states";
+import { CodeBlock, Identifier, linkClass } from "@/ui/text";
+import { DateTime, ExactTime } from "@/ui/time";
+import { ActionBadge, SeverityBadge } from "../events/presentation";
 import { ExportCaseDialog } from "./export-case-dialog";
 import { useLastShown } from "@/ui/overlay";
 import { useBinActions } from "./bin-actions";
+import { cn } from "@/lib/cn";
 
-/** The event named in the URL. It keeps showing the last event while the sheet animates closed. */
-export function EventSheet({ eventId, onClose }: { eventId: string | undefined; onClose: () => void }) {
+/**
+ * The event named in the URL, as one case among those the list shows: J and K move through them without closing it,
+ * and past the last loaded one the list loads `more`. It keeps showing the last event while it animates closed.
+ */
+export function EventSheet({
+  eventId,
+  loaded,
+  onOpen,
+  more,
+}: {
+  eventId: string | undefined;
+  loaded: readonly SecurityEvent[] | undefined;
+  onOpen: (event: string | undefined) => void;
+  /** Loads the next page and gives its first event; absent when everything is loaded. */
+  more: (() => Promise<string | undefined>) | undefined;
+}) {
   const { t } = useI18n();
   const shown = useLastShown(eventId);
-  const query = useQuery({ ...getEventOptions({ path: { eventID: shown ?? "" } }), enabled: eventId !== undefined });
+  const at = loaded?.findIndex((event) => event.id === shown) ?? -1;
+  const query = useQuery({ ...getEventOptions({ path: { eventID: shown ?? "" } }), enabled: eventId !== undefined, placeholderData: loaded?.[at] });
   const event = scoped(query.data, useAppScope());
+  const before = at > 0 ? loaded?.[at - 1]?.id : undefined;
+  const after = at >= 0 ? loaded?.[at + 1]?.id : undefined;
+  const onward = async () => {
+    const id = await more?.();
+    if (id) onOpen(id);
+  };
 
   return (
     <Sheet
       open={eventId !== undefined}
-      onOpenChange={(open) => !open && onClose()}
-      title={event ? t.events.type[event.type] + (detectionSite(event) ? ` · ${detectionSite(event)}` : "") : t.threats.event}
-      description={event?.message}
-      actions={event ? <EventActions event={event} /> : null}
+      onOpenChange={(open) => !open && onOpen(undefined)}
+      subject={shown}
+      title={event ? event.message || t.events.type[event.type] : t.threats.event}
+      actions={
+        at >= 0 ? (
+          <SheetSteps
+            previous={{ label: t.threats.previous, go: before ? () => onOpen(before) : undefined }}
+            next={{ label: t.threats.next, go: after ? () => onOpen(after) : more ? () => void onward() : undefined }}
+          />
+        ) : null
+      }
     >
-      {query.isLoadingError ? (
-        <ErrorState error={query.error} onRetry={() => void query.refetch()} className="m-5" />
-      ) : event === null ? (
-        <EmptyState icon={SearchX} title={t.errors.notFound} className="m-5" />
-      ) : event ? (
-        <EventDetail event={event} />
+      {event ? (
+        <>
+          <EventDetail event={event} />
+          <EventActions key={event.id} event={event} />
+        </>
       ) : (
-        <div className="grid gap-3 p-5">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="h-32" />
-          <Skeleton className="h-24" />
-        </div>
+        <SheetPlaceholder query={query} gone={event === null} />
       )}
     </Sheet>
   );
@@ -59,18 +83,13 @@ function EventDetail({ event }: { event: SecurityEvent }) {
   const request = [event.request?.method, [event.request?.uri, event.request?.query].filter(Boolean).join("?")].filter(Boolean).join(" ");
   const attributes = event.attributes && Object.keys(event.attributes).length > 0 ? JSON.stringify(event.attributes, null, 2) : undefined;
   const items = [
-    { label: t.threats.occurredAt, value: <DateTime value={event.occurred_at} /> },
+    { label: t.threats.occurredAt, value: <ExactTime value={event.occurred_at} /> },
     { label: t.threats.environment, value: environment?.name ?? <Identifier value={event.environment_id} name={t.threats.environment} /> },
     {
       label: t.threats.instance,
       value: (
         <span className="grid">
-          <Link
-            to="/apps/$appId/instances"
-            params={{ appId: app.id }}
-            search={{ agent: event.agent_id }}
-            className="w-fit text-accent-text underline-offset-2 hover:underline"
-          >
+          <Link to="/apps/$appId/instances" params={{ appId: app.id }} search={{ agent: event.agent_id }} className={cn("w-fit", linkClass)}>
             {event.agent?.display_name ?? event.agent_id}
           </Link>
           {event.agent?.hostname && event.agent.hostname !== event.agent.display_name ? (
@@ -81,33 +100,31 @@ function EventDetail({ event }: { event: SecurityEvent }) {
     },
     ...(event.hook ? [{ label: t.threats.hook, value: <code className="font-mono text-[13px]">{event.hook}</code> }] : []),
     ...(event.algorithm ? [{ label: t.threats.algorithm, value: <code className="font-mono text-[13px]">{event.algorithm}</code> }] : []),
-    ...(event.policy_id
-      ? [
-          {
-            label: t.threats.policy,
-            value: (
-              <Link
-                to="/policies/$policyId"
-                params={{ policyId: event.policy_id }}
-                search={{ version: event.policy_version }}
-                className="font-mono text-[13px] text-accent-text hover:underline"
-              >
-                {event.policy_id}
-                {event.policy_version ? ` · v${event.policy_version}` : ""}
-              </Link>
-            ),
-          },
-        ]
-      : []),
+    {
+      label: t.threats.policyInForce,
+      value: event.policy_id ? (
+        <Link
+          to="/policies/$policyId"
+          params={{ policyId: event.policy_id }}
+          search={{ version: event.policy_version, q: event.algorithm }}
+          className={cn("font-mono text-[13px]", linkClass)}
+        >
+          {event.policy_id}
+          {event.policy_version ? ` · v${event.policy_version}` : ""}
+        </Link>
+      ) : (
+        <span className="text-fg-subtle">{t.threats.notReported}</span>
+      ),
+    },
     ...(event.confidence !== undefined ? [{ label: t.threats.confidence, value: fmt.percent(event.confidence / 100, 0) }] : []),
     ...(event.latency_us !== undefined ? [{ label: t.threats.latency, value: fmt.duration(event.latency_us) }] : []),
   ];
 
   return (
-    <div className="grid gap-6 p-5">
+    <SheetBody>
       <div className="flex flex-wrap items-center gap-2">
         <SeverityBadge severity={event.severity} />
-        <ActionBadge action={event.action} />
+        {event.type === "attack" ? <ActionBadge action={event.action} /> : <Badge>{t.events.type[event.type]}</Badge>}
         {event.deleted_at ? <Badge tone="warn">{t.threats.binBadge}</Badge> : null}
       </div>
       {event.deleted_at ? (
@@ -117,18 +134,16 @@ function EventDetail({ event }: { event: SecurityEvent }) {
       ) : null}
       <DescriptionList items={items} />
       {request ? (
-        <section className="grid gap-2">
-          <h3 className="text-sm font-medium">{t.threats.request}</h3>
+        <SheetSection title={t.threats.request}>
           <CodeBlock value={request} name={t.threats.request} />
-        </section>
+        </SheetSection>
       ) : null}
       {attributes ? (
-        <section className="grid gap-2">
-          <h3 className="text-sm font-medium">{t.threats.attributes}</h3>
+        <SheetSection title={t.threats.attributes}>
           <CodeBlock value={attributes} name={t.threats.attributes} />
-        </section>
+        </SheetSection>
       ) : null}
-    </div>
+    </SheetBody>
   );
 }
 
@@ -140,25 +155,25 @@ function EventActions({ event }: { event: SecurityEvent }) {
   const body = { ids: [event.id] };
 
   return (
-    <div className="flex items-center gap-1">
-      <Button size="sm" variant="ghost" onClick={() => setExporting(true)}>
+    <SheetFooter>
+      <Button variant="ghost" onClick={() => setExporting(true)}>
         <FlaskConical />
-        <span className="max-sm:sr-only">{t.threats.exportCase}</span>
+        {t.threats.exportCase}
       </Button>
       {may(event.deleted_at ? "restoreEvents" : "deleteEvents") ? (
         event.deleted_at ? (
-          <Button size="sm" variant="ghost" onClick={() => restore.run({ body })} pending={restore.isPending}>
+          <Button variant="ghost" onClick={() => restore.run({ body })} pending={restore.isPending}>
             <ArchiveRestore />
-            <span className="max-sm:sr-only">{t.threats.restore}</span>
+            {t.threats.restore}
           </Button>
         ) : (
-          <Button size="sm" variant="ghost" onClick={() => remove.run({ body })} pending={remove.isPending}>
+          <Button variant="ghost" onClick={() => remove.run({ body })} pending={remove.isPending}>
             <Trash2 />
-            <span className="max-sm:sr-only">{t.threats.moveToBin}</span>
+            {t.threats.moveToBin}
           </Button>
         )
       ) : null}
       <ExportCaseDialog event={event} open={exporting} onOpenChange={setExporting} />
-    </div>
+    </SheetFooter>
   );
 }

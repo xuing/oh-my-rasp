@@ -3,6 +3,7 @@ import { useI18n } from "@/i18n";
 import { Badge, type BadgeTone } from "@/ui/badge";
 import { Tooltip } from "@/ui/controls";
 import { SeverityBadge } from "../events/presentation";
+import { highestFix } from "./fixes";
 
 const statusTones: Record<BaselineStatus, BadgeTone> = { failed: "danger", warning: "warn", passed: "accent", suppressed: "outline" };
 
@@ -32,6 +33,20 @@ export function VulnerabilitySummary({ dependency }: { dependency: Dependency })
       <SeverityBadge severity={dependency.max_severity ?? "unknown"} />
       {dependency.known_exploited ? <KevBadge /> : null}
       <span className="text-xs text-fg-muted tnum">{t.software.vulnerabilityCount(count, fmt.number(count))}</span>
+    </span>
+  );
+}
+
+/** The version that fixes every vulnerability of a dependency: the highest of their fixes. Says so when some have none yet. */
+export function FixedIn({ dependency }: { dependency: Dependency }) {
+  const { t } = useI18n();
+  if (dependency.vulnerabilities.length === 0) return null;
+  const fixed = highestFix(dependency.vulnerabilities);
+  if (!fixed) return <span className="text-fg-subtle">{t.software.noFix}</span>;
+  return (
+    <span className="grid min-w-0">
+      <span className="truncate font-mono text-[13px]">{fixed.version}</span>
+      {fixed.unfixed > 0 ? <span className="truncate text-xs text-fg-subtle">{t.software.withoutFix(fixed.unfixed)}</span> : null}
     </span>
   );
 }

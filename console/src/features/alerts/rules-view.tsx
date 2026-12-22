@@ -9,17 +9,17 @@ import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
 import { Switch, Tooltip } from "@/ui/controls";
 import { type Column, DataTable } from "@/ui/data-table";
-import { Select } from "@/ui/select";
-import { EmptyState, ErrorState } from "@/ui/states";
+import { ErrorState } from "@/ui/states";
 import { RelativeTime } from "@/ui/time";
 import { SeverityBadge } from "../events/presentation";
 import { ConditionSummary, DeliveryStatus, eventTypeLabel, scopeLabel } from "./presentation";
 import { targetHost } from "./target";
 import { RuleSheet } from "./rule-sheet";
 import { type AlertsSearch, installationScope } from "./search";
+import { PickFilter } from "@/ui/facet-filter";
+import { FilterBar } from "@/ui/filter-bar";
 
 const route = getRouteApi("/_app/alerts/");
-const allScopes = "*";
 
 export function RulesView() {
   const { t } = useI18n();
@@ -28,7 +28,7 @@ export function RulesView() {
   const applications = useApplications();
   const { may } = useMe();
   const creating = search.create === true && may("createAlertRule");
-  const setSearch = (patch: Partial<AlertsSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true });
+  const setSearch = (patch: Partial<AlertsSearch>) => navigate({ search: (previous) => ({ ...previous, ...patch }), replace: true, resetScroll: false });
   const rules = useQuery(listAlertRulesOptions());
   const toggle = useAction(
     {
@@ -48,6 +48,7 @@ export function RulesView() {
     {
       id: "rule",
       header: t.alerts.rule,
+      primary: true,
       cell: (rule) => (
         <span className="grid min-w-0 gap-0.5">
           <span className="flex items-center gap-1.5 truncate font-medium text-fg">
@@ -70,26 +71,26 @@ export function RulesView() {
     {
       id: "scope",
       header: t.alerts.scope,
-      className: "w-40",
-      hideBelow: "md",
+      width: 12,
+      rank: 2,
       cell: (rule) => <span className="truncate">{scopeLabel(t, applications, rule)}</span>,
     },
-    { id: "label", header: t.alerts.label, className: "w-28", hideBelow: "lg", cell: (rule) => <SeverityBadge severity={rule.severity} /> },
+    { id: "label", header: t.alerts.label, width: 8, rank: 3, cell: (rule) => <SeverityBadge severity={rule.severity} /> },
     {
       id: "target",
       header: t.alerts.target,
-      className: "w-56",
-      hideBelow: "lg",
+      width: 13,
+      rank: 3,
       cell: (rule) => <span className="block truncate font-mono text-[13px] text-fg-muted">{targetHost(t, rule.target)}</span>,
     },
     {
       id: "last",
       header: t.alerts.lastDelivery,
-      className: "w-40",
-      hideBelow: "md",
+      width: 9,
+      rank: 2,
       cell: (rule) =>
         rule.last_delivery ? (
-          <span className="flex items-center gap-2">
+          <span className="grid justify-items-start gap-0.5">
             <DeliveryStatus status={rule.last_delivery.status} />
             <RelativeTime value={rule.last_delivery.at} className="text-xs text-fg-muted" />
           </span>
@@ -100,8 +101,9 @@ export function RulesView() {
     {
       id: "enabled",
       header: t.alerts.enabled,
-      className: "w-24",
       align: "right",
+      width: 6,
+      rank: 1,
       cell: (rule) => (
         <Switch
           aria-label={`${t.alerts.enabled}: ${rule.name}`}
@@ -116,19 +118,14 @@ export function RulesView() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <Select
-          aria-label={t.alerts.scope}
-          value={search.scope ?? allScopes}
-          onValueChange={(scope) => setSearch({ scope: scope === allScopes ? undefined : scope })}
-          options={[
-            { value: allScopes, label: t.alerts.allScopes },
-            { value: installationScope, label: t.alerts.allApplications },
-            ...applications.map((app) => ({ value: app.id, label: app.name })),
-          ]}
-          className="w-56"
+      <FilterBar onClear={search.scope ? () => setSearch({ scope: undefined }) : undefined}>
+        <PickFilter
+          label={t.alerts.scope}
+          value={search.scope}
+          onChange={(scope) => setSearch({ scope })}
+          options={[{ value: installationScope, label: t.alerts.allApplications }, ...applications.map((app) => ({ value: app.id, label: app.name }))]}
         />
-      </div>
+      </FilterBar>
       {rules.isLoadingError ? (
         <ErrorState error={rules.error} onRetry={() => void rules.refetch()} />
       ) : (
@@ -140,7 +137,7 @@ export function RulesView() {
           loading={rules.isPending}
           rowLink={(rule) => ({ to: ".", search: (previous) => ({ ...previous, rule: rule.id }) })}
           isRowActive={(rule) => rule.id === search.rule}
-          empty={<EmptyState icon={BellRing} title={t.alerts.emptyTitle} description={t.alerts.emptyBody} />}
+          empty={{ icon: BellRing, title: t.alerts.emptyTitle, description: t.alerts.emptyBody }}
         />
       )}
       <RuleSheet

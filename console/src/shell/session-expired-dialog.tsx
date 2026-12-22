@@ -7,11 +7,11 @@ import { useI18n } from "@/i18n";
 import { useSession } from "@/lib/session";
 import { passwordError, useSignIn } from "@/routes/login";
 import { useSignOut } from "./user-menu";
-import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Notice } from "@/ui/states";
+import { FormFooter } from "@/ui/form-footer";
 
 const schema = z.object({ password: z.string().min(1) });
 
@@ -38,16 +38,7 @@ function SignInAgain() {
       busy={signIn.isPending}
       title={t.auth.expiredTitle}
       description={t.auth.expiredBody(email)}
-      footer={
-        <>
-          <Button variant="ghost" onClick={signOut}>
-            {t.auth.otherAccount}
-          </Button>
-          <Button type="submit" form="session-expired" variant="primary" pending={signIn.isPending}>
-            {t.auth.signIn}
-          </Button>
-        </>
-      }
+      footer={<FormFooter form="session-expired" submit={t.auth.signIn} cancel={t.auth.otherAccount} onCancel={signOut} pending={signIn.isPending} />}
     >
       <form id="session-expired" onSubmit={submit} noValidate className="grid gap-4">
         <input type="email" value={email} readOnly hidden autoComplete="username" />

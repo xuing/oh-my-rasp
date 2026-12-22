@@ -39,6 +39,28 @@ export function Truncate({ children, title, className }: { children: ReactNode; 
   );
 }
 
+/** A link inside running content: one look, so what can be followed is seen without hovering. */
+export const linkClass = "text-accent-text underline-offset-2 hover:underline";
+
+/**
+ * A host name that keeps what tells it from its neighbours. Hosts of one service share their start and their domain and
+ * differ at the end of the first label, so the domain gives way first, then the middle: "payments-api-…od-01".
+ */
+export function HostName({ children: name, className }: { children: string; className?: string }) {
+  const dot = name.search(/\.(?=[^.]*[a-z])/i);
+  const label = dot < 0 ? name : name.slice(0, dot);
+  const cut = Math.max(0, label.length - 6);
+  return (
+    <Tooltip content={name}>
+      <span className={cn("flex max-w-full min-w-0", className)}>
+        <span className="truncate">{label.slice(0, cut)}</span>
+        <span className="shrink-0">{label.slice(cut)}</span>
+        {dot < 0 ? null : <span className="min-w-0 shrink-[9999] truncate opacity-70">{name.slice(dot)}</span>}
+      </span>
+    </Tooltip>
+  );
+}
+
 /** An identifier in mono, truncated at the end, with a copy button when given a `name` for the button to announce. */
 export function Identifier({ value, name, className }: { value: string; name?: string; className?: string }) {
   return (
@@ -60,8 +82,8 @@ export function Kbd({ children }: { children: ReactNode }) {
 /** A code or payload block with a copy button; wraps long lines instead of widening the page. */
 export function CodeBlock({ value, name, className }: { value: string; name: string; className?: string }) {
   return (
-    <div className={cn("group relative rounded-lg border border-border bg-surface-2", className)}>
-      <pre className="max-h-96 overflow-auto p-3 pr-10 font-mono text-xs leading-5 break-all whitespace-pre-wrap text-fg">{value}</pre>
+    <div className={cn("relative flex max-h-96 min-w-0 flex-col rounded-lg border border-border bg-surface-2", className)}>
+      <pre className="min-h-0 overflow-auto p-3 pr-10 font-mono text-xs leading-5 break-all whitespace-pre-wrap text-fg">{value}</pre>
       <CopyButton value={value} name={name} className="absolute top-1.5 right-1.5" />
     </div>
   );

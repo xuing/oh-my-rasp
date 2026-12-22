@@ -9,11 +9,11 @@ import { useI18n } from "@/i18n";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { nameSchema, textSchema } from "@/lib/text-schemas";
-import { Button } from "@/ui/button";
 import { Dialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input, Textarea } from "@/ui/input";
 import { FormError } from "@/ui/form-error";
+import { FormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -72,22 +72,13 @@ function PolicyDetails({ policy, fetchedAt, close }: { policy: Policy; fetchedAt
       <DialogContent
         title={t.policies.detailsTitle}
         busy={save.isPending}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => guard.confirm(close)} disabled={save.isPending}>
-              {t.common.cancel}
-            </Button>
-            <Button type="submit" form="policy-details" variant="primary" pending={save.isPending}>
-              {t.common.saveChanges}
-            </Button>
-          </>
-        }
+        footer={<FormFooter form="policy-details" submit={t.common.saveChanges} onCancel={() => guard.confirm(close)} pending={save.isPending} />}
       >
         <form id="policy-details" onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-4">
           <Field label={t.policies.name} error={errors.name?.message}>
             {(control) => <Input {...control} {...form.register("name")} autoComplete="off" />}
           </Field>
-          <Field label={t.policies.descriptionLabel} error={errors.description?.message}>
+          <Field label={t.policies.descriptionLabel} optional error={errors.description?.message}>
             {(control) => <Textarea {...control} {...form.register("description")} rows={3} />}
           </Field>
           <FormError form={form} />

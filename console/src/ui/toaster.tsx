@@ -8,7 +8,10 @@ export function Toaster() {
   return (
     <Sonner
       theme={resolved}
-      position="bottom-right"
+      position="top-center"
+      // Below the top bar, and away from the buttons that end a form.
+      offset={60}
+      mobileOffset={60}
       // A modal surface turns off pointer events outside itself; notifications sit above every surface and stay usable.
       style={{ pointerEvents: "auto" }}
       closeButton

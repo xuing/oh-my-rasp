@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 
 export type ControlProps = {
@@ -11,6 +12,10 @@ type FieldProps = {
   label: ReactNode;
   hint?: ReactNode;
   error?: string | undefined;
+  /** Said beside the label of every field that may be left empty. */
+  optional?: boolean;
+  /** The label is for screen readers: a heading or the row it sits in already says it. */
+  hideLabel?: boolean;
   /** Shown after the label, e.g. "Inherited from application". */
   aside?: ReactNode;
   className?: string;
@@ -23,16 +28,18 @@ type FieldProps = {
  * is an error. An error does not hide the hint: the error says what is wrong,
  * the hint what would be right.
  */
-export function Field({ label, hint, error, aside, className, children }: FieldProps) {
+export function Field({ label, hint, error, optional = false, hideLabel = false, aside, className, children }: FieldProps) {
+  const { t } = useI18n();
   const id = useId();
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [errorId, hintId].filter(Boolean).join(" ") || undefined;
   return (
     <div className={cn("grid gap-1.5", className)}>
-      <div className="flex min-h-5 items-baseline justify-between gap-3">
+      <div className={hideLabel ? "sr-only" : "flex min-h-5 items-baseline justify-between gap-3"}>
         <label htmlFor={id} className="text-sm font-medium text-fg">
           {label}
+          {optional ? <span className="ml-1.5 text-xs font-normal text-fg-subtle">{t.common.optional}</span> : null}
         </label>
         {aside ? <div className="text-xs text-fg-subtle">{aside}</div> : null}
       </div>

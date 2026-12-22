@@ -10,7 +10,7 @@ import { useDiscardGuard } from "@/ui/discard-guard";
 import { applyFieldErrors, type ErrorPlaces, useEditForm } from "@/lib/form";
 import { Badge } from "@/ui/badge";
 import { Button, IconButton } from "@/ui/button";
-import { type Column, DataTable } from "@/ui/data-table";
+import { type Column, DataTable, timeWidth } from "@/ui/data-table";
 import { ConfirmDialog, SubjectDialog, DialogContent } from "@/ui/dialog";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
@@ -23,6 +23,7 @@ import { toast } from "@/ui/toaster";
 import { FormError } from "@/ui/form-error";
 import { environmentKinds, environmentSchema } from "../applications/schemas";
 import { useLastShown } from "@/ui/overlay";
+import { FormFooter } from "@/ui/form-footer";
 
 /** Where this form shows each server field error; any other is said at the form level. */
 const errorPlaces: ErrorPlaces = {
@@ -49,18 +50,20 @@ export function EnvironmentsPanel({ app }: { app: Application }) {
   );
 
   const columns: Column<Environment>[] = [
-    { id: "name", header: t.applications.envName, cell: (environment) => <span className="font-medium">{environment.name}</span> },
+    { id: "name", header: t.applications.envName, primary: true, cell: (environment) => <span className="font-medium">{environment.name}</span> },
     {
       id: "kind",
       header: t.applications.envKind,
-      className: "w-40",
+      width: 10,
+      rank: 1,
       cell: (environment) => <Badge tone="outline">{t.environmentKind[environment.kind]}</Badge>,
     },
     {
       id: "created",
       header: t.applications.created,
-      className: "w-36 text-fg-muted",
-      hideBelow: "sm",
+      className: "text-fg-muted",
+      width: timeWidth,
+      rank: 2,
       cell: (environment) => <RelativeTime value={environment.created_at} />,
     },
     ...(may("updateEnvironment") || may("deleteEnvironment")
@@ -68,8 +71,9 @@ export function EnvironmentsPanel({ app }: { app: Application }) {
           {
             id: "actions",
             header: <span className="sr-only">{t.common.edit}</span>,
-            className: "w-12",
             align: "right" as const,
+            action: true as const,
+            width: 3.5,
             cell: (environment: Environment) => (
               <Menu>
                 <MenuTrigger asChild>
@@ -194,14 +198,13 @@ function EnvironmentForm({ app, environment, close }: { app: Application; enviro
         title={existing ? t.appSettings.editEnvironment : t.applications.addEnvironment}
         busy={action.isPending}
         footer={
-          <>
-            <Button onClick={() => guard.confirm(close)} disabled={action.isPending}>
-              {t.common.cancel}
-            </Button>
-            <Button type="submit" form="environment" variant="primary" pending={action.isPending} disabled={gone}>
-              {existing ? t.common.save : t.common.create}
-            </Button>
-          </>
+          <FormFooter
+            form="environment"
+            submit={existing ? t.common.saveChanges : t.applications.addEnvironment}
+            onCancel={() => guard.confirm(close)}
+            pending={action.isPending}
+            disabled={gone}
+          />
         }
       >
         <form id="environment" onSubmit={(event) => void onSubmit(event)} noValidate className="grid gap-4">

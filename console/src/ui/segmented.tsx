@@ -13,7 +13,8 @@ export function Segmented<V extends string>({
   className,
   ...aria
 }: {
-  value: V;
+  /** Undefined while nothing is chosen. */
+  value: V | undefined;
   onValueChange: (value: V) => void;
   options: readonly Option<V>[];
   label: string;
@@ -24,7 +25,7 @@ export function Segmented<V extends string>({
   return (
     <ToggleGroup.Root
       type="single"
-      value={value}
+      value={value ?? ""}
       aria-label={label}
       {...aria}
       onValueChange={(next) => {

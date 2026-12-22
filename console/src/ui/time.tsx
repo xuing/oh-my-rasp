@@ -43,6 +43,33 @@ export function RelativeTime({ value, className }: { value: string; className?: 
   );
 }
 
+/** When an event happened, in a list: "03:40:12" today, "Dec 21, 03:40:12" before; how long ago on hover. */
+export function Moment({ value, className }: { value: string; className?: string }) {
+  const { fmt } = useI18n();
+  const current = useNow();
+  return (
+    <Tooltip content={`${fmt.dateTimeFull(value)} · ${fmt.relative(value, current)}`}>
+      <time dateTime={value} className={cn("whitespace-nowrap tnum", className)}>
+        {fmt.moment(value, current)}
+      </time>
+    </Tooltip>
+  );
+}
+
+/** When an event happened, on its own: exact to the second, with its zone and how long ago that is. */
+export function ExactTime({ value }: { value: string }) {
+  const { fmt } = useI18n();
+  const current = useNow();
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-2">
+      <time dateTime={value} className="tnum">
+        {fmt.dateTimeExact(value)}
+      </time>
+      <span className="text-xs text-fg-subtle">{fmt.relative(value, current)}</span>
+    </span>
+  );
+}
+
 export function DateTime({ value, className }: { value: string; className?: string }) {
   const { fmt } = useI18n();
   return (
