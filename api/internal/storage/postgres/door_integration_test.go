@@ -78,7 +78,7 @@ func TestAConsoleWriteIsDecidedOnTheAccountAsItIsUnderTheLock(t *testing.T) {
 		{"the application was taken away", `DELETE FROM user_application_scopes WHERE user_id = $1`, http.StatusForbidden, "forbidden", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store, _ := openScratchStore(t)
+			store, _ := openStore(t)
 			f := newEdgeFixture(t, store)
 			w := newWorker(t, store)
 			environments := count(t, store, `SELECT count(*) FROM environments WHERE application_id = $1`, f.app.ID)
@@ -103,7 +103,7 @@ func TestAConsoleWriteIsDecidedOnTheAccountAsItIsUnderTheLock(t *testing.T) {
 // An agent's write that authenticated with a secret rotated while it waited
 // is refused: nothing admitted before a rotation writes after it.
 func TestAnAgentWriteAdmittedBeforeARotationDoesNotLandAfterIt(t *testing.T) {
-	store, _ := openScratchStore(t)
+	store, _ := openStore(t)
 	f := newEdgeFixture(t, store)
 	w := newWorker(t, store)
 
@@ -122,7 +122,7 @@ func TestAnAgentWriteAdmittedBeforeARotationDoesNotLandAfterIt(t *testing.T) {
 // Agents and workers hold the installation lock shared: they run beside each
 // other, and a console change waits for them.
 func TestAgentsAndWorkersRunBesideEachOtherAndAConsoleChangeWaitsForThem(t *testing.T) {
-	store, _ := openScratchStore(t)
+	store, _ := openStore(t)
 	f := newEdgeFixture(t, store)
 	w := newWorker(t, store)
 
@@ -141,7 +141,7 @@ func TestAgentsAndWorkersRunBesideEachOtherAndAConsoleChangeWaitsForThem(t *test
 // its turn and answers "unavailable", which a client retries. The stopped
 // writer is enforced, whatever the operator's procedure forgot.
 func TestAnUpgradeAndAWriterExcludeEachOther(t *testing.T) {
-	store, _ := openScratchStore(t)
+	store, _ := openStore(t)
 	f := newEdgeFixture(t, store)
 	w := newWorker(t, store)
 
@@ -195,7 +195,7 @@ func (f edgeFixture) telemetry(secret string) *httptest.ResponseRecorder {
 // The write itself holds no lock, so ClickHouse, however slow, delays no
 // console change.
 func TestTelemetryIsAdmittedAsAnAgentWriteAndHoldsNoLock(t *testing.T) {
-	store, _ := openScratchStore(t)
+	store, _ := openStore(t)
 	analytics := &slowAnalytics{arrived: make(chan []control.RuleOverheadSample, 1), proceed: make(chan struct{})}
 	store.WithEventAnalytics(analytics)
 	answer := sync.OnceFunc(func() { close(analytics.proceed) })
@@ -245,7 +245,7 @@ func TestTelemetryIsAdmittedAsAnAgentWriteAndHoldsNoLock(t *testing.T) {
 // A write that cannot get its turn within the lock wait answers
 // "unavailable", which a client retries, and holds nothing.
 func TestAWriteThatCannotGetItsTurnAnswersUnavailable(t *testing.T) {
-	store, _ := openScratchStore(t)
+	store, _ := openStore(t)
 	f := newEdgeFixture(t, store)
 	impatient := *store
 	impatient.lockWait = 50 * time.Millisecond

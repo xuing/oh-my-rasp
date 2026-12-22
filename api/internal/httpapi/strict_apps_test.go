@@ -11,8 +11,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
-	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
-	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -309,11 +308,7 @@ func TestBootstrapSecretPreviewCountsCharactersForAViewer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }
-			db, _ := pgtest.Schema(t)
-			if err := migrations.Upgrade(t.Context(), migrations.Stores{Postgres: db}); err != nil {
-				t.Fatal(err)
-			}
-			store, err := postgres.NewStore(db, now).WithBootstrapAdmin(postgrestest.AdminEmail, postgrestest.AdminPassword, "")
+			store, err := postgres.NewStore(migrationstest.Open(t), now).WithBootstrapAdmin(postgrestest.AdminEmail, postgrestest.AdminPassword, "")
 			if err != nil {
 				t.Fatal(err)
 			}

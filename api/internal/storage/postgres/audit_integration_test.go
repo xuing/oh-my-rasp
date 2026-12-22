@@ -24,7 +24,7 @@ func deleteUserRow(store *Store) func(*testing.T, string) {
 // rows, and both must be of the same log: an entry recorded while the export
 // is being read is in neither.
 func TestPostgresStoreAuditExportCountsAndReadsOneSnapshot(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	record := func(resource string) {
 		t.Helper()
@@ -123,7 +123,7 @@ func signedInViewer(t *testing.T, store control.Store, admin storetest.Actor, na
 // and that they combine: the actor by id, the action by its exact name, the
 // resource by its start, and the time window as [from, to), newest first.
 func TestPostgresStoreAuditListFilters(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
 	ada, grace := signedInViewer(t, store, admin, "Ada"), signedInViewer(t, store, admin, "Grace")
@@ -195,7 +195,7 @@ func TestPostgresStoreAuditListFilters(t *testing.T) {
 // continues the list it came from: entries recorded between two pages are not
 // in the later pages, and no entry that was there is repeated or skipped.
 func TestPostgresStoreAuditPagesAreStableUnderInserts(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
 	var recorded []control.AuditLog
@@ -244,7 +244,7 @@ func TestPostgresStoreAuditPagesAreStableUnderInserts(t *testing.T) {
 func TestPostgresStoreAuditPagesBreakTiesById(t *testing.T) {
 	// A remainder below a microsecond is what the store drops on writing.
 	instant := time.Date(2026, 12, 19, 12, 0, 0, 123_456_789, time.UTC)
-	store, admin := openScratchStoreWith(t, func() time.Time { return instant }, integrationAdminPassword)
+	store, admin := openStoreAt(t, func() time.Time { return instant })
 	ctx := t.Context()
 	source := newAuditSource(store)
 	var recorded []control.AuditLog
@@ -301,7 +301,7 @@ func TestPostgresStoreAuditPagesBreakTiesById(t *testing.T) {
 // it left any out, and that it is a snapshot: entries recorded after it opened
 // are not in it.
 func TestPostgresStoreAuditExportHoldsTheNewestUpToItsLimit(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
 	var recorded []control.AuditLog
@@ -362,7 +362,7 @@ func TestPostgresStoreAuditExportHoldsTheNewestUpToItsLimit(t *testing.T) {
 // TestPostgresStoreAuditEntriesResolveById checks that an entry is read by its
 // id exactly as the list shows it, and that an id no entry has is not found.
 func TestPostgresStoreAuditEntriesResolveById(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
 	entry := source.record(t, admin, "one")
@@ -383,7 +383,7 @@ func TestPostgresStoreAuditEntriesResolveById(t *testing.T) {
 // neither a rename nor the user's deletion changes, and that the entry stays
 // listed under the actor's id. deleteUser removes the user from the store.
 func TestPostgresStoreAuditActorsAreRecordedAsTheyWere(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	deleteUser := deleteUserRow(store)
 	ctx := t.Context()
 	source := newAuditSource(store)
@@ -424,7 +424,7 @@ func TestPostgresStoreAuditActorsAreRecordedAsTheyWere(t *testing.T) {
 // details are stored as written and that changing a returned entry does not
 // change the log.
 func TestPostgresStoreAuditEntriesCarryNothingTheCallerCanChange(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	source := newAuditSource(store)
 	details := map[string]any{"ids": []string{"a", "b"}, "count": 2, "nested": map[string]any{"ok": true}}
@@ -454,7 +454,7 @@ func TestPostgresStoreAuditEntriesCarryNothingTheCallerCanChange(t *testing.T) {
 // sign-in is audited under their account and that an agent's registration,
 // which is how it authenticates, and what it ingests, are not.
 func TestPostgresStoreAuditRecordsSignInsAndNotAgents(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	password := "sign-in-password"
 	user, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Signer", Email: control.NewID("signer") + "@example.test", Password: password, Roles: []control.Role{control.RoleViewer}, Access: allApplications})

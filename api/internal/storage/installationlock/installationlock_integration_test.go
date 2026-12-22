@@ -32,7 +32,7 @@ func exec(t *testing.T, ctx context.Context, conn *sql.Conn, statement string) {
 func TestHoldBoundsTheWaitForTheLockAndNothingAfterIt(t *testing.T) {
 	const wait = 100 * time.Millisecond
 	ctx := t.Context()
-	db, _ := pgtest.Schema(t)
+	db := pgtest.Empty(t)
 	first, second, other := session(t, db), session(t, db), session(t, db)
 
 	release, err := Hold(ctx, first, wait)
@@ -62,7 +62,7 @@ func TestHoldBoundsTheWaitForTheLockAndNothingAfterIt(t *testing.T) {
 func TestHoldSharedExcludesOnlyAnExclusiveHolder(t *testing.T) {
 	const wait = 100 * time.Millisecond
 	ctx := t.Context()
-	db, _ := pgtest.Schema(t)
+	db := pgtest.Empty(t)
 	first, second := session(t, db), session(t, db)
 
 	releaseFirst, err := HoldShared(ctx, first, wait)

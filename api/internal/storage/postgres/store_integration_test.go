@@ -10,16 +10,14 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-// The workflow runs on a schema of its own: it stamps its records with a
-// fixed past clock, and ListAuditLogs returns the newest 500, which other
-// tests' records on a shared database would push its own out of.
 func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	db := openScratchDB(t)
+	db := migrationstest.Open(t)
 	var err error
 
 	now := func() time.Time { return time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC) }

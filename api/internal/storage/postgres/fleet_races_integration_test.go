@@ -26,7 +26,7 @@ type fleetFixture struct {
 
 func newFleetFixture(t *testing.T) fleetFixture {
 	t.Helper()
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	f := fleetFixture{t: t, store: store, actor: admin}
 	var err error
 	if f.app, err = store.CreateApplication(f.actor.In(t.Context()), control.Application{Name: "Races"}); err != nil {

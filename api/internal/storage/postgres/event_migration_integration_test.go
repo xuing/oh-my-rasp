@@ -11,6 +11,7 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -27,7 +28,7 @@ type installationBeforeEvents struct {
 
 func openInstallationBeforeEvents(t *testing.T) *installationBeforeEvents {
 	t.Helper()
-	db, _ := openScratchSchema(t, false)
+	db := pgtest.Empty(t)
 	all, err := migrations.List(migrations.Postgres)
 	if err != nil {
 		t.Fatal(err)

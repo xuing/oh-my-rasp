@@ -13,7 +13,7 @@ import (
 // installation-owned policy or alert rule, and leaves out ids that do not exist
 // or are of another kind.
 func TestPostgresStoreResourceOwnersByPrimaryKey(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Owners " + control.NewID("app")})
 	if err != nil {

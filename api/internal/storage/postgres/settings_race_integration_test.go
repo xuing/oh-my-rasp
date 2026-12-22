@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,18 +65,6 @@ func (w raceWrite) run(ctx context.Context, store control.Store, actor storetest
 	return err
 }
 
-// openStoreOn is a Store on a handle of its own on the scratch schema dsn
-// reaches.
-func openStoreOn(t *testing.T, dsn string) *Store {
-	t.Helper()
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return NewStore(db, time.Now)
-}
-
 // outcome renders everything the two writes left behind: how each ended, the
 // revision and settings of each scope, and the audit rows of the application.
 func raceOutcome(t *testing.T, store control.Store, scopes raceScopes, errs [2]error) string {
@@ -122,7 +109,7 @@ func serialOutcomes(t *testing.T, writes [2]raceWrite) map[string]string {
 	t.Helper()
 	outcomes := map[string]string{}
 	for _, order := range [][2]int{{0, 1}, {1, 0}} {
-		store, admin := openScratchStore(t)
+		store, admin := openStore(t)
 		scopes := newRaceScopes(t, store, admin)
 		var errs [2]error
 		for _, i := range order {
@@ -172,8 +159,7 @@ var settingsRaces = []struct {
 // run may end any other way.
 func TestPostgresSettingsWritesOfOneApplicationEndAsOneOfTheirSerialOrders(t *testing.T) {
 	writes := settingsRaceWrites()
-	dsn, admin := seededScratchSchema(t)
-	setup := openStoreOn(t, dsn)
+	setup, admin := openStore(t)
 	for _, race := range settingsRaces {
 		t.Run(race.name, func(t *testing.T) {
 			pair := [2]raceWrite{writes[race.first], writes[race.next]}

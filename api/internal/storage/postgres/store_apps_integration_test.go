@@ -30,7 +30,7 @@ func newApplicationWithEnvironment(t *testing.T, store *Store, admin storetest.A
 // A registration that arrives while an environment deletion is in flight
 // finds the environment gone once the deletion commits.
 func TestPostgresRegistrationWaitsForAnEnvironmentDeletionInFlight(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	registrar := newWorker(t, store)
 	holder := holdInstallation(t, store)
@@ -53,7 +53,7 @@ func TestPostgresRegistrationWaitsForAnEnvironmentDeletionInFlight(t *testing.T)
 // An environment deletion that arrives while a registration is in flight
 // finds the registered agent once the registration commits, and refuses.
 func TestPostgresEnvironmentDeletionWaitsForARegistrationInFlight(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	deleter := newWorker(t, store)
 	registration := holdInstallation(t, store)
@@ -80,7 +80,7 @@ func TestPostgresEnvironmentDeletionWaitsForARegistrationInFlight(t *testing.T) 
 // An application deletion that waits for a registration in flight still
 // lands, and the application's secret stops working.
 func TestPostgresApplicationDeletionWaitsForARegistrationInFlight(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	deleter := newWorker(t, store)
 	registration := holdInstallation(t, store)
@@ -101,7 +101,7 @@ func TestPostgresApplicationDeletionWaitsForARegistrationInFlight(t *testing.T) 
 // are decided when it commits: one wins, every other
 // answers the stale-version conflict, and the winner's secret is the stored one.
 func TestPostgresConcurrentRotationsHaveOneWinner(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	const racers = 4
 	workers := make([]worker, racers)
@@ -151,7 +151,7 @@ func TestPostgresConcurrentRotationsHaveOneWinner(t *testing.T) {
 }
 
 func TestPostgresStoredEnvironmentKindsOutsideTheEnumReadAsOther(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	ctx := t.Context()
 	for _, stored := range []string{"custom", "Production", "qa", ""} {
@@ -177,7 +177,7 @@ func TestPostgresStoredEnvironmentKindsOutsideTheEnumReadAsOther(t *testing.T) {
 // A write that violates an integrity constraint answers a domain error, never
 // the driver's.
 func TestPostgresApplicationWritesMapConstraintViolations(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	name := "Named " + control.NewID("app")
 	if _, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name}); err != nil {
@@ -197,7 +197,7 @@ func TestPostgresApplicationWritesMapConstraintViolations(t *testing.T) {
 // environments come from the same snapshot even when the agent and the
 // environment are deleted while the read is between its statements.
 func TestPostgresApplicationReadsShowOneSnapshot(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	if _, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "snap-1", Version: "1.0.0"}); err != nil {
@@ -275,7 +275,7 @@ func listedApplication(t *testing.T, store control.Store, scope tenancy.Scope, i
 // agents that are not ignored (online only while the agent reports online), the
 // secret never, and only the applications in the caller's scope.
 func TestPostgresStoreReadsApplications(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	created, err := store.CreateApplication(admin.In(ctx), control.Application{
 		Name:        "Reads " + control.NewID("app"),
@@ -387,7 +387,7 @@ func TestPostgresStoreReadsApplications(t *testing.T) {
 // environments of one name are a conflict on the environment's name, and
 // nothing is left behind, not even the application's own name.
 func TestPostgresStoreCreatesApplicationsAtomically(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	name := "Atomic " + control.NewID("app")
 	_, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name, Environments: []control.Environment{
@@ -415,7 +415,7 @@ func TestPostgresStoreCreatesApplicationsAtomically(t *testing.T) {
 // applications and, per application, among its environments; an environment
 // with agents is not deleted.
 func TestPostgresStoreUpdatesApplicationsAndEnvironments(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	suffix := control.NewID("upd")
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Update " + suffix, Environments: []control.Environment{
@@ -509,7 +509,7 @@ func TestPostgresStoreUpdatesApplicationsAndEnvironments(t *testing.T) {
 // once, a stale version is the conflict on /expected_secret_version, and of
 // several rotations racing on one version exactly one wins.
 func TestPostgresStoreRotatesSecretsByVersion(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{
 		Name:         "Rotate " + control.NewID("app"),
@@ -600,7 +600,7 @@ func TestPostgresStoreRotatesSecretsByVersion(t *testing.T) {
 // aimed at them is not found, while its name is free for a new application that
 // starts empty.
 func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	name := "Gone " + control.NewID("app")
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name, Environments: []control.Environment{{Name: "production", Kind: "production"}}})
@@ -721,7 +721,7 @@ func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 // agent. The two serial orders run with explicit sequencing, then the same
 // checks hold while all of them race.
 func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Race " + control.NewID("app")})
 	if err != nil {
@@ -871,7 +871,7 @@ func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T
 // unrestricted one, but stay until a cleanup removes them, which counts them.
 // It cleans up unrestricted, so the store must belong to this test alone.
 func TestPostgresStoreKeepsADeletedApplicationsInventoryUntilCleanup(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Inventory " + control.NewID("app"), Environments: []control.Environment{{Name: "production", Kind: "production"}}})
 	if err != nil {

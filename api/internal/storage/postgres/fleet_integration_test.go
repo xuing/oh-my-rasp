@@ -1015,14 +1015,14 @@ type corruption func(policyID string, version int)
 // make it decide more agents is refused alike in preview and apply. A valid
 // full replacement, or unassigning the broken row, repairs it.
 func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	exec := func(statement string, args ...any) {
 		if _, err := store.db.ExecContext(t.Context(), statement, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// A version can only go missing once the foreign keys that protect it are
-	// gone, which only this scratch schema allows.
+	// gone, which only a database of its own allows.
 	exec(`DO $$
 	DECLARE fk record;
 	BEGIN
@@ -1471,7 +1471,7 @@ func TestPostgresStoreFleet(t *testing.T) {
 		"RegistrationStoresOnlyWhatItRegisters":          registrationStoresOnlyWhatItRegisters,
 	} {
 		t.Run(name, func(t *testing.T) {
-			store, admin := openScratchStore(t)
+			store, admin := openStore(t)
 			check(t, store, admin)
 		})
 	}
@@ -1492,7 +1492,7 @@ func setMinimumAgentVersion(t *testing.T, store control.Store, admin storetest.A
 // without an environment is invalid input naming /environment_id, while one
 // naming an environment that does not exist is not found.
 func TestPostgresStoreAgentRegistrationNeedsEnvironment(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Registry " + control.NewID("app")})
 	if err != nil {
@@ -1560,7 +1560,7 @@ func viewAgent(t *testing.T, store control.Store, agentID string) control.Agent 
 // reads as a withdrawn policy; and that every fleet count agrees with the list
 // and leaves out the agents of a deleted application.
 func TestPostgresStoreAgentsResolveTheInstallationPolicy(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	f := newFleet(t, store, admin)
 	policy := f.policy("Installation", "")
 	f.assign(full(control.PolicyScope{Kind: control.ScopeInstallation}, policy.ID, 1))
@@ -1673,7 +1673,7 @@ func effectiveID(effective *control.EffectivePolicy) string {
 // it. misplace stores the agent under the environment, bypassing the store as
 // only a database can.
 func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	// Both foreign keys hold: the agents table was created with one to the
 	// application and one to the environment, and none that ties them together.
 	misplace := func(agentID string, environmentID string) {
@@ -1740,7 +1740,7 @@ func TestPostgresStoreMisplacedAgentsAreUnavailable(t *testing.T) {
 // replaces the status and runtime state whole; only the time is held. setNow
 // sets the store's clock.
 func TestPostgresStoreLastSeenNeverGoesBack(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	setNow := func(at time.Time) { store.now = func() time.Time { return at } }
 	f := newFleet(t, store, admin)
 	ctx := t.Context()
@@ -1788,7 +1788,7 @@ func TestPostgresStoreLastSeenNeverGoesBack(t *testing.T) {
 // changes an email, which names the account, but what history records must not
 // depend on that.
 func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	exec := func(statement string, args ...any) {
 		if _, err := store.db.ExecContext(t.Context(), statement, args...); err != nil {
 			t.Fatal(err)
@@ -1851,7 +1851,7 @@ func TestPostgresStoreAuthorsAreRecordedAtWriteTime(t *testing.T) {
 // constraint against rows written behind the store's back: it holds what
 // control.NormalizedStatus accepts and refuses what it refuses.
 func TestPostgresStatusConstraintMeansWhatGoMeans(t *testing.T) {
-	store, _ := openScratchStore(t)
+	store, _ := openStore(t)
 	ctx := t.Context()
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO agents (id, application_id, environment_id, hostname, runtime, version, status, last_seen_at)
 		VALUES ('agt_status', $1, $2, 'status', 'java', '1.0.0', 'online', now())`, defaultAppID, defaultEnvironmentID); err != nil {

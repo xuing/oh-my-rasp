@@ -3,9 +3,6 @@ package postgres
 import (
 	"database/sql"
 	"testing"
-	"time"
-
-	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 )
 
 // blockers lists the backends the backend pid waits for.
@@ -28,17 +25,4 @@ func blockers(t *testing.T, db *sql.DB, pid int) []int {
 		t.Fatal(err)
 	}
 	return ids
-}
-
-// seededScratchSchema migrates and seeds a fresh schema and returns its DSN
-// with the bootstrap admin's user id, for tests that lock whole tables and so
-// cannot share the integration database's own schema.
-func seededScratchSchema(t *testing.T) (dsn string, admin storetest.Actor) {
-	t.Helper()
-	db, dsn := openScratchSchema(t, true)
-	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
-	if err := store.EnsureSeedData(t.Context()); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	return dsn, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 }

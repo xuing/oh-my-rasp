@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // scannedRows counts what the store hands Go, at the one place every query
@@ -31,11 +32,7 @@ type scannedStatement struct {
 // query is counted, and returns the store on it with the count.
 func countingRows(t *testing.T, store *Store) (*Store, *scannedRows) {
 	t.Helper()
-	dsn, ok := connectionStrings.Load(store.db)
-	if !ok {
-		t.Fatal("the store was not opened by an integration helper")
-	}
-	config, err := pgx.ParseConfig(dsn.(string))
+	config, err := pgx.ParseConfig(pgtest.DSN(t, store.db))
 	if err != nil {
 		t.Fatal(err)
 	}

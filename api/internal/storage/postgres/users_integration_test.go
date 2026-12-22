@@ -12,33 +12,9 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
-
-// openSeededActor is openSeededStore with the bootstrap administrator signed in.
-func openSeededActor(t *testing.T) (*Store, storetest.Actor) {
-	t.Helper()
-	store, _ := openSeededStore(t)
-	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
-}
-
-// openScratchStore is a store on a database of its own, whose only user is the
-// bootstrap administrator, signed in.
-func openScratchStore(t *testing.T) (*Store, storetest.Actor) {
-	t.Helper()
-	return openScratchStoreWith(t, time.Now, integrationAdminPassword)
-}
-
-// openScratchStoreWith is openScratchStore with a clock and the bootstrap
-// administrator's password of the caller's choosing.
-func openScratchStoreWith(t *testing.T, now func() time.Time, adminPassword string) (*Store, storetest.Actor) {
-	t.Helper()
-	store := must(NewStore(openScratchDB(t), now).WithBootstrapAdmin("admin@ohmyrasp.local", adminPassword, "Default Admin"))
-	if err := store.EnsureSeedData(t.Context()); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", adminPassword)
-}
 
 func TestPostgresUsers(t *testing.T) {
 	for name, check := range map[string]func(*testing.T, control.Store, storetest.Actor){
@@ -66,7 +42,7 @@ func TestPostgresUsers(t *testing.T) {
 		"results cannot change the store": userResultsCannotChangeTheStore,
 	} {
 		t.Run(name, func(t *testing.T) {
-			store, admin := openScratchStore(t)
+			store, admin := openStore(t)
 			check(t, store, admin)
 		})
 	}
@@ -84,7 +60,7 @@ func newApplication(t *testing.T, store control.Store, actor storetest.Actor) st
 // An account stored as restricted with no applications, which older releases
 // wrote, keeps meaning "none": reading, listing and editing it never widen it.
 func TestPostgresRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Legacy"})
 	if err != nil {
@@ -130,7 +106,7 @@ func TestPostgresRestrictedAccountWithoutApplicationsStaysRestricted(t *testing.
 // there on a backend of its own, before it is released, so they really
 // overlap.
 func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
-	store, bootstrap := openScratchStore(t)
+	store, bootstrap := openStore(t)
 	ctx := t.Context()
 	viewer := []control.Role{control.RoleViewer}
 	yes := true
@@ -195,7 +171,7 @@ func TestPostgresAdministratorsRemovingEachOtherKeepOne(t *testing.T) {
 // and a partial one must cover the lookup. Records that name a user who acted
 // (recycled events) keep the identity they recorded and hold no foreign key.
 func TestPostgresUserReferencesAreIndexed(t *testing.T) {
-	store, _ := openScratchStore(t)
+	store, _ := openStore(t)
 	for _, want := range []struct{ table, column, predicate string }{
 		{"sessions", "user_id", ""},
 	} {
@@ -817,7 +793,7 @@ func userPasswordsAreComparedWhole(t *testing.T, store control.Store, admin stor
 // password predates the length rules, here the one the actor is signed in
 // with, can still present it.
 func TestPostgresLegacyShortCurrentPasswordStillWorks(t *testing.T) {
-	store, actor := openScratchStoreWith(t, time.Now, "short")
+	store, actor := seedStore(t, migrationstest.Open(t), time.Now, "short")
 	current := "short"
 	if len(current) >= control.MinPasswordLength {
 		t.Fatalf("the legacy password %q is not short", current)
@@ -915,7 +891,7 @@ func userSearchMatchesNameOrEmail(t *testing.T, store control.Store, admin store
 // that re-validates it. clock is the store's clock.
 func TestPostgresSessionsExpireAtTheirExpiryTime(t *testing.T) {
 	clock := newClock(time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC))
-	store, admin := openScratchStoreWith(t, clock.Now, integrationAdminPassword)
+	store, admin := openStoreAt(t, clock.Now)
 	ctx := t.Context()
 	person := newUser(t, store, admin, viewerRoles(), allApplications)
 	second := newUser(t, store, admin, []control.Role{control.RoleAdmin}, allApplications)
@@ -956,7 +932,7 @@ func TestPostgresSessionsExpireAtTheirExpiryTime(t *testing.T) {
 // clock.
 func TestPostgresRecordsTheLastSignIn(t *testing.T) {
 	clock := newClock(time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC))
-	store, admin := openScratchStoreWith(t, clock.Now, integrationAdminPassword)
+	store, admin := openStoreAt(t, clock.Now)
 	ctx := t.Context()
 	person := newUser(t, store, admin, viewerRoles(), allApplications)
 	if listed, _ := listedUser(t, store, person.ID); listed.LastLoginAt != nil {
