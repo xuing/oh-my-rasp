@@ -50,7 +50,6 @@ api:
     alertDeliveryEnabled: "true"
     alertDeliveryInterval: 10s
     alertDeliveryTimeout: 5s
-    alertDeliveryBatchSize: "50"
     eventProjectionEnabled: "true"
     eventProjectionInterval: 15s
 

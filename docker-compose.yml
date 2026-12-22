@@ -24,6 +24,8 @@ services:
 
   api:
     logging: *default-logging
+    # A stopping API finishes the requests and the alert it is sending first.
+    stop_grace_period: 30s
     build:
       context: ./api
     environment:
