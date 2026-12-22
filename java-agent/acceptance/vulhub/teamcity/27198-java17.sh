@@ -215,7 +215,9 @@ run_protected() {
 }
 
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"
-rm -f "${protected_log}" "${baseline_dir}"/*.response "${protected_dir}"/*.response
+rm -f "${baseline_dir}"/*.response "${protected_dir}"/*.response
+: > "$protected_log"
+chmod 666 "$protected_log"  # TeamCity does not run as root
 docker rm -f -v "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
 write_user_payload "$baseline_user" "${payload_dir}/baseline-user.json"
 write_user_payload "$protected_user" "${payload_dir}/protected-user.json"
