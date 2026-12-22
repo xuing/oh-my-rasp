@@ -405,7 +405,9 @@ function ChangeSummary({ diff }: { diff: RuleDiff }) {
   return hasChanges(diff) ? <span>{describeChanges(t, diff)}</span> : <span className="text-fg-subtle">{t.policies.noChanges}</span>;
 }
 
-const newKey = () => crypto.randomUUID();
+let newKeys = 0;
+/** The table row of a rule the server has not given an id yet. */
+const newKey = () => `new-${++newKeys}`;
 
 /**
  * Where the draft stands with the server's rule check. Save is offered from valid, or from unchecked when the reader
