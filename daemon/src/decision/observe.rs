@@ -101,20 +101,15 @@ pub fn observe_client_event_id(hostname: &str, observation_id: &str) -> String {
 }
 
 /// The rule an observation is recorded under; `hook` is trimmed and in lower case.
-fn semantic_rule_id(hook: &str) -> &'static str {
-    match hook {
-        "command" => "command_semantic_decision",
-        "deserialization" => "deserialization_semantic_decision",
-        "expression" => "expression_semantic_decision",
-        "fileupload" => "fileUpload_semantic_decision",
-        "jndi" => "jndi_semantic_decision",
-        "readfile" => "readFile_semantic_decision",
-        "sql" => "sql_semantic_decision",
-        "ssrf" => "ssrf_semantic_decision",
-        "writefile" => "writeFile_semantic_decision",
-        "xxe" => "xxe_semantic_decision",
-        _ => "request_semantic_decision",
-    }
+fn semantic_rule_id(hook: &str) -> String {
+    let family = match hook {
+        "fileupload" => "fileUpload",
+        "readfile" => "readFile",
+        "writefile" => "writeFile",
+        "command" | "deserialization" | "expression" | "jndi" | "sql" | "ssrf" | "xxe" => hook,
+        _ => "request",
+    };
+    format!("{family}_semantic_decision")
 }
 
 fn build_async_observe_event(
@@ -126,14 +121,10 @@ fn build_async_observe_event(
     let algorithm = semantic_rule_id(&hook_norm);
     let confidence = ((resp.probability * 100.0).round() as i64).clamp(50, 100);
     let prob_str = format!("{:.3}", resp.probability);
-    let message = if resp.provider.is_empty() {
-        format!("Semantic decision model observed {hook_norm} at p={prob_str}")
-    } else {
-        format!(
-            "Semantic decision model observed {hook_norm} at p={prob_str} via {}",
-            resp.provider
-        )
-    };
+    let mut message = format!("Semantic decision model observed {hook_norm} at p={prob_str}");
+    if !resp.provider.is_empty() {
+        message += &format!(" via {}", resp.provider);
+    }
     let mut details = serde_json::Map::new();
     details.insert("decision_basis".into(), json!("semantic_decision_model"));
     details.insert("evaluation_mode".into(), json!("async_observe"));
