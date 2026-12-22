@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ohmyrasp/control-plane/internal/storage/installationlock"
 )
 
 // pending starts work that is expected to wait on a lock and reports its
@@ -95,7 +97,22 @@ func beginLocked(t *testing.T, store *Store, lock string, args ...any) heldLock 
 // same transaction for them to find once it commits.
 func holdInstallation(t *testing.T, store *Store) heldLock {
 	t.Helper()
-	return beginLocked(t, store, `SELECT pg_advisory_xact_lock($1, hashtext(current_schema()))`, installationLockClass)
+	held := beginLocked(t, store, `SELECT 1`)
+	if err := installationlock.Exclusive(t.Context(), held.tx); err != nil {
+		t.Fatalf("hold the installation lock: %v", err)
+	}
+	return held
+}
+
+// shareInstallation takes the installation lock the way agents and workers
+// do, beside other shared holders.
+func shareInstallation(t *testing.T, store *Store) heldLock {
+	t.Helper()
+	held := beginLocked(t, store, `SELECT 1`)
+	if err := installationlock.Shared(t.Context(), held.tx); err != nil {
+		t.Fatalf("share the installation lock: %v", err)
+	}
+	return held
 }
 
 // exec runs a statement inside the holder's transaction, so its locks and

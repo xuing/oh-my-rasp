@@ -122,7 +122,7 @@ func TestAgentsAndWorkersRunBesideEachOtherAndAConsoleChangeWaitsForThem(t *test
 	f := newEdgeFixture(t, store)
 	w := newWorker(t, store)
 
-	job := beginLocked(t, store, `SELECT pg_advisory_xact_lock_shared($1, hashtext(current_schema()))`, installationLockClass)
+	job := shareInstallation(t, store)
 	requireAnswer(t, "a heartbeat beside a job", f.heartbeat("degraded"), http.StatusOK, "")
 	change := served(func() *httptest.ResponseRecorder {
 		return f.on(w.Store).createEnvironment(session(f.admin), "after-the-job")
