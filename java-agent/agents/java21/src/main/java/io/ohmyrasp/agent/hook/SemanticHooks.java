@@ -220,10 +220,11 @@ final class SemanticHooks {
     Detection projected = HookEmission.publicView(finding);
     SemanticContext.FindingInfo info =
         new SemanticContext.FindingInfo(
+            hookIdx,
             projected.algorithm(),
             projected.message(),
-            projected.confidence() >= 90 ? "high" : "medium");
-    String sinkPayload = SemanticHookSupport.findingText(projected.details());
+            projected.confidence() >= 90 ? "high" : "medium",
+            projected.details());
     // When willBlock is false (monitor mode or advisory rule), adjudication cannot alter the
     // immediate action: route to non-blocking async observe (202) off the remote model RTT.
     SemanticDecisionEngine.Outcome outcome =
@@ -231,7 +232,6 @@ final class SemanticHooks {
             cfg,
             hookIdx,
             projected.algorithm(),
-            sinkPayload,
             toRequestInfo(projected.request()),
             projected.request() == null ? "" : projected.request().remoteAddr(),
             info,

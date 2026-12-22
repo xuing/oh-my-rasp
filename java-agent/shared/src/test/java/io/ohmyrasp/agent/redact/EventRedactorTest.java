@@ -92,6 +92,8 @@ final class EventRedactorTest {
     assertTrue(scrubbed.contains("https://[redacted]@db.internal/dump"), scrubbed);
     assertTrue(scrubbed.contains("-u root"), scrubbed);
 
+    assertEquals("mysql -password [redacted] db", EventRedactor.redactDetail("command", "mysql -password s3cr3t db"));
+
     // Curl basic auth and Bearer header.
     String curl = "curl -u bob:mysecret -H \"Authorization: Bearer tok_12345\" https://api.example/v1";
     String scrubbedCurl = EventRedactor.redactCommandCredentials(curl);

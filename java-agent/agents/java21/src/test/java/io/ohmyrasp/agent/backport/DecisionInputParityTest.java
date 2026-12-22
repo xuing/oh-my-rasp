@@ -172,15 +172,14 @@ final class DecisionInputParityTest {
     String several = assertSameRequest("command", get("/app/ping").with("host", "10.0.0.1", "127.0.0.1; id"), PING);
     assertTrue(several.contains("\"parameters\":{\"page\":\"2\",\"host\":\"10.0.0.1,127.0.0.1; id\"}"), several);
 
-    for (String field : List.of("host", "password")) {
+    for (String field : List.of("host", "cmd", "password")) {
       Request form = form("/app/ping").with("note", "hunter2-Secret").with(field, "127.0.0.1; id");
       String told = assertSameRequest("command", form, PING);
       assertTrue(told.contains("\"parameters\":{}"), told);
       String primary = input(onPrimary(form, PING));
       assertEquals(primary, input(onBackport(form, PING)));
-      assertEquals("host".equals(field)
-          ? "input_field=host, input_value=127.0.0.1; id, operand=[redacted] 24 chars"
-          : "input_field=[redacted] input_value=[redacted], operand=[redacted] 24 chars", primary);
+      assertEquals("input_field=" + field + ", input_value=" + ("password".equals(field) ? "[redacted]" : "127.0.0.1; id")
+          + ", operand=command, 24 chars", primary);
     }
   }
 

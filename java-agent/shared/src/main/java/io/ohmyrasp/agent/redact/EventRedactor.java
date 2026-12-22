@@ -590,7 +590,8 @@ public final class EventRedactor {
             }
           } else if (tok.charAt(1) == 'p' && tok.length() > 2
               && (allowBareShortP || hasPasswordTool)
-              && !contains(SAFE_SINGLE_DASH_P_FLAGS, lowerTok)) {
+              && !contains(SAFE_SINGLE_DASH_P_FLAGS, lowerTok)
+              && !contains(SECRET_CLI_FLAGS, lowerTok.substring(1))) {
             String val = tok.substring(2);
             if (!isAlreadyRedactedToken(val)) {
               replacement = "-p" + redactedPreservingQuotes(val);

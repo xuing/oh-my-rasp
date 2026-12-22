@@ -76,6 +76,52 @@ public final class Redaction {
   }
 
   /**
+   * Whether {@code word}, or what it decodes to, gives a credential's value beside its name: {@code password:x},
+   * {@code {"password":"x"}}, {@code ("password","x")}, {@code <password>x} and {@code password%3Dx} do,
+   * {@code /etc/passwd} and {@code user[password]} do not. Nor does what another rule reads and leaves the rest of: a
+   * word with a {@code ?} or {@code =} ({@link #redactedQuery}), or {@code Authorization:Bearer}, whose value is the
+   * next word.
+   */
+  public static boolean givesCredential(String word) {
+    if (word.indexOf('?') >= 0 || word.indexOf('=') >= 0) {
+      return false;
+    }
+    String current = word;
+    for (int round = 0; ; round++) {
+      for (int i = 1; i + 1 < current.length(); i++) {
+        char ch = current.charAt(i);
+        char before = current.charAt(i - 1);
+        if (ch != ':' && ch != '=' && ch != '>' && (ch != ',' || (before != '"' && before != '\''))) {
+          continue;
+        }
+        String value = current.substring(i + 1);
+        if (value.equalsIgnoreCase("Bearer") || value.equalsIgnoreCase("Basic")) {
+          continue;
+        }
+        int end = i;
+        while (end > 0 && "\"'\\])} ".indexOf(current.charAt(end - 1)) >= 0) {
+          end--;
+        }
+        int start = end;
+        while (start > 0 && isTokenChar(current.charAt(start - 1), true)) {
+          start--;
+        }
+        if (namesCredential(current.substring(start, end))) {
+          return true;
+        }
+      }
+      String next = percentDecode(current);
+      if (next.equals(current)) {
+        return false;
+      }
+      if (round == MAX_DECODE_ROUNDS) {
+        return true;
+      }
+      current = next;
+    }
+  }
+
+  /**
    * The query string with every piece that names a sensitive parameter carrying the marker in place of its value.
    * The query is split once, left to right, on {@code &} only, and the separators stay: a {@code ;} is part of its
    * piece, as Tomcat reads it, so {@code password=alpha;omega} is one value. A piece is sensitive when it, or what it

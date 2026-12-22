@@ -377,16 +377,17 @@ final class BackportSemanticHooks {
     Finding shown = BackportEventWriter.publicFinding(finding);
     SemanticContext.FindingInfo info =
         new SemanticContext.FindingInfo(
+            hookIdx,
             finding.algorithm,
             shown.message,
-            finding.confidence >= 90 ? "high" : "medium");
+            finding.confidence >= 90 ? "high" : "medium",
+            BackportEventWriter.details(shown));
     boolean canBlock = base.blocks();
     SemanticDecisionEngine.Outcome outcome =
         SemanticDecisionEngine.adjudicateFinding(
             cfg,
             hookIdx,
             finding.algorithm,
-            SemanticHookSupport.findingText(BackportEventWriter.details(shown)),
             reqInfo,
             remoteAddr(),
             info,
