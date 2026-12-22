@@ -353,8 +353,6 @@ public final class HostFileMutationDetector {
 
   static boolean isScriptTarget(String normalized) { return SCRIPT_FILE.matcher(normalized).matches(); }
 
-  static boolean containsGeneratedOperation(String value) { return GENERATED_SCRIPT_EXEC_PRIMITIVE.matcher(value).find(); }
-
   public static Optional<Detection> detectRename(String source, String destination, RequestContext request) {
     if (request == null || (!request.active() && !ScriptFileWrite.protectedWrite(destination))) {
       return Optional.empty();

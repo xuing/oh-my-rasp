@@ -99,14 +99,7 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
 
   /** This request with its query, parameters and headers as a rule redacted them, and without the body's text. */
   public RequestContext rewritten(String query, Map<String, List<String>> parameters, Map<String, String> headers) {
-    return rewritten(query, parameters, headers, "");
-  }
-
-  /** This request with its query, parameters, headers and body as a rule redacted them. */
-  public RequestContext rewritten(
-      String query, Map<String, List<String>> parameters, Map<String, String> headers, String body) {
-    return copy(uri, query == null ? "" : query, immutableCopy(parameters),
-        inOrder(headers), boundedBody(body));
+    return copy(uri, query == null ? "" : query, immutableCopy(parameters), inOrder(headers), "");
   }
 
   public static RequestContext empty() {

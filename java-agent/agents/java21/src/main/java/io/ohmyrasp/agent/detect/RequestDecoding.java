@@ -1,26 +1,16 @@
 package io.ohmyrasp.agent.detect;
 
-import static io.ohmyrasp.agent.detect.DetectorStrings.lower;
 import static io.ohmyrasp.agent.detect.DetectorStrings.percentDecode;
-
+import static io.ohmyrasp.agent.rules.request.RequestPaths.PROTECTED_WEBAPP_RESOURCE;
 import io.ohmyrasp.agent.rules.request.RequestPaths;
-import io.ohmyrasp.agent.rules.request.RequestTextUtil;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 /** Decoding and resource-path recognition shared by request rules. */
 final class RequestDecoding {
-  static final Pattern PROTECTED_WEBAPP_RESOURCE =
-      Pattern.compile("(?i)(?:^|[/?&=])((?:web-inf|meta-inf))(?:[/\\\\?&#=]|$)");
-
   private RequestDecoding() {}
-
-  static String decodeJavaUnicodeEscapes(String value) {
-    return RequestTextUtil.decodeJavaUnicodeEscapes(value);
-  }
 
   /**
    * The value, its percent-decoding and that decoding's, each once: a decoding that changes nothing is not
@@ -36,21 +26,6 @@ final class RequestDecoding {
     }
     String twice = percentDecode(decoded);
     return twice.equals(decoded) ? List.of(value, decoded) : List.of(value, decoded, twice);
-  }
-
-  static String stripWrappingQuotes(String value) {
-    if (value.length() >= 2) {
-      char first = value.charAt(0);
-      char last = value.charAt(value.length() - 1);
-      if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
-        return value.substring(1, value.length() - 1).trim();
-      }
-    }
-    return value;
-  }
-
-  static String decodeXmlCharacterReferences(String value) {
-    return RequestTextUtil.decodeXmlCharacterReferences(RequestTextUtil.decodeXmlCharacterReferences(value));
   }
 
   static Optional<String> protectedWebappResource(String value) {

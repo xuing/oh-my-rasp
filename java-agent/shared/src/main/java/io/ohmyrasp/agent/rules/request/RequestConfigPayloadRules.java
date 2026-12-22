@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.rules.request;
 import static io.ohmyrasp.agent.rules.general.ExpressionSyntax.containsRuntimeExpressionPrimitive;
 import static io.ohmyrasp.agent.rules.general.ExpressionSyntax.looksLikeScriptCommandExecution;
 import static io.ohmyrasp.agent.rules.request.RequestTextUtil.abbreviate;
+import static io.ohmyrasp.agent.rules.request.RequestTextUtil.containsParentSegment;
 import static io.ohmyrasp.agent.rules.request.RequestTextUtil.dangerousPolymorphicType;
 import static io.ohmyrasp.agent.rules.request.RequestTextUtil.decodeJavaUnicodeEscapes;
 import static io.ohmyrasp.agent.rules.request.RequestTextUtil.decodedVariants;
@@ -207,13 +208,64 @@ public final class RequestConfigPayloadRules {
   private static final Set<String> REMOTE_IMPORT_URL_FLAG_PARAMETERS =
       setOf("datafileisurl", "definitionisurl", "isurl", "remote", "fromurl", "urlinput");
 
+  /** The names, as an engine normalizes them, of what a debug endpoint launches. */
+  public static final Set<String> DEBUG_PROCESS_LAUNCH_PARAMETERS =
+      setOf("exepath", "executable", "executablepath", "command", "commandline", "cmd");
+
+  private static final Pattern TEMPLATE_SOURCE_SENSITIVE_PATH =
+      Pattern.compile(
+          "(?i)(?:^|/)(?:web\\.xml|server\\.xml|context\\.xml|confluence\\.cfg\\.xml|database\\.properties|application\\.properties|password\\.properties|proc/self/environ|passwd|shadow|[^/]*(?:access|application|coldfusion-out|error|server)\\.log)(?:$|[?#])");
+
+  private static final Set<String> TEMPLATE_SOURCE_PARAMETER_NAMES =
+      setOf(
+          "class",
+          "classname",
+          "bundle",
+          "bundlefile",
+          "bundlepath",
+          "javaclass",
+          "locale",
+          "localefile",
+          "localepath",
+          "messagebundle",
+          "messagebundlepath",
+          "resource",
+          "resourcefile",
+          "resourcepath",
+          "resourceurl",
+          "template",
+          "templatepath",
+          "templatefile",
+          "templateurl",
+          "templatesource",
+          "templatesourceurl",
+          "templatesourcepath");
+
+  private static final Pattern TYPED_PAYLOAD_CLASS_ATTRIBUTE =
+      Pattern.compile(
+          "(?is)\\b(?:type|class|classname|className|javaClass|@type)\\s*=\\s*['\"]([^'\"]{1,512})['\"]");
+
+  private static final Pattern TYPED_PAYLOAD_JSON_TYPE =
+      Pattern.compile(
+          "(?is)[\"'](?:@type|class|classname|className|javaClass)[\"']\\s*:\\s*[\"']([^\"']{1,512})[\"']");
+
+  private static final Pattern TYPED_PAYLOAD_YAML_TAG =
+      Pattern.compile("(?m)!{1,2}\\s*([A-Za-z_$][\\w$]*(?:[./$][A-Za-z_$][\\w$]*){1,80})");
+
+  private static final Pattern TYPED_PAYLOAD_REMOTE_NAMING_URL =
+      Pattern.compile("(?is)\\b(ldap|ldaps|rmi|iiop|corba|corbaname|corbaloc)://[^\\s\"'<>]+");
+
+  private static final Pattern H2_INIT = Pattern.compile("(?i)\\binit\\s*=");
+
   private RequestConfigPayloadRules() {}
 
-  /** See {@link SharedRequestEvaluator#withholds}. */
+  /** Whether the rule {@code family} withholds this value: see {@link SharedRequestEvaluator#reported}. */
   static boolean withholds(String family, HttpRequestView request, String name, String value) {
     switch (family) {
       case "request_scheduler_shell_job":
         return SCHEDULER_JOB_SOURCE_PARAMETERS.contains(normalizeParameterName(name));
+      case "request_debug_process_launch":
+        return DEBUG_PROCESS_LAUNCH_PARAMETERS.contains(normalizeParameterName(name).replace(".", ""));
       case "request_dynamic_script_config":
         return dangerousDynamicScriptConfigValue(request.uri(), name, value,
             DYNAMIC_SCRIPT_CONFIG_CONTROL_PATH.matcher(request.uri()).find()) != null;
@@ -224,8 +276,12 @@ public final class RequestConfigPayloadRules {
         boolean strongName = isTemplateParameterName(name);
         return (strongName || templateMessageParameter(request, name))
             && isDangerousTemplateParameterValue(templateParameterEngine(request, name, value), value, !strongName);
+      case "request_template_source":
+        return isTemplateSourceName(normalizeParameterName(name).replace(".", "")) || holdsTemplateSource(value);
       case "request_typed_parameter_deserialization":
-        return typedParameterName(name) != null;
+        return typedParameterName(name) != null && !isBlank(value);
+      case "request_typed_payload_deserialization":
+        return bindsTypedPayload(value);
       case "request_remote_content_stream":
         return REMOTE_CONTENT_STREAM_URL_PARAMETERS.contains(normalizeParameterName(name));
       case "request_remote_import_script_write":
@@ -1097,7 +1153,7 @@ public final class RequestConfigPayloadRules {
         || compact.indexOf("?new()") >= 0;
   }
 
-  public static boolean looksLikeVelocityTemplateSyntax(String value) {
+  private static boolean looksLikeVelocityTemplateSyntax(String value) {
     String compact = lower(value).replaceAll("\\s+", "");
     return compact.indexOf("#set(") >= 0
         || compact.indexOf("#if(") >= 0
@@ -1107,7 +1163,7 @@ public final class RequestConfigPayloadRules {
         || (compact.indexOf('$') >= 0 && compact.indexOf(".getclass().forname(") >= 0);
   }
 
-  public static boolean isTemplateParameterName(String name) {
+  private static boolean isTemplateParameterName(String name) {
     String normalized = normalizeParameterName(name);
     return TEMPLATE_PARAMETER_NAMES.contains(normalized)
         || normalized.startsWith("v.template.")
@@ -1192,6 +1248,102 @@ public final class RequestConfigPayloadRules {
     return new String[] {parameter, normalized};
   }
 
+  /** Whether {@code normalized}, a name as an engine normalizes it, names a template's source. */
+  public static boolean isTemplateSourceName(String normalized) {
+    return TEMPLATE_SOURCE_PARAMETER_NAMES.contains(normalized)
+        || (normalized.contains("decorator") && normalized.contains("location"))
+        || (normalized.contains("screen") && normalized.contains("location"))
+        || (normalized.contains("template")
+            && (normalized.contains("source")
+                || normalized.contains("path")
+                || normalized.contains("file")
+                || normalized.contains("url")));
+  }
+
+  /** What makes {@code source}, a template's source once decoded, unsafe, or "". */
+  public static String templateSourceTarget(String source) {
+    String scheme;
+    try {
+      scheme = lower(URI.create(source).getScheme());
+    } catch (IllegalArgumentException e) {
+      scheme = "";
+    }
+    if (REMOTE_CONFIG_PROTOCOLS.contains(scheme)) {
+      return "remote-url";
+    }
+    if ("file".equals(scheme) || "jar".equals(scheme) || "netdoc".equals(scheme)) {
+      return "local-url";
+    }
+    for (String variant : RequestPaths.pathVariants(source)) {
+      String path = lower(variant.trim().replace('\\', '/'));
+      while (path.startsWith(". ")) {
+        path = path.substring(1).trim();
+      }
+      if (containsParentSegment(path)) {
+        return "path-traversal";
+      }
+      if (RequestPaths.PROTECTED_WEBAPP_RESOURCE.matcher(path).find()) {
+        return "protected-resource";
+      }
+      if (TEMPLATE_SOURCE_SENSITIVE_PATH.matcher(path).find()) {
+        return "sensitive-file";
+      }
+    }
+    return "";
+  }
+
+  /** Whether {@code value} is JSON with an unsafe template source in it. */
+  private static boolean holdsTemplateSource(String value) {
+    for (JsonStringField field : jsonStringFields(value)) {
+      if (isTemplateSourceName(normalizeParameterName(field.name).replace(".", ""))
+          && templateSourceTarget(percentDecode(field.value.trim())).length() > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean bindsTypedPayload(String value) {
+    if (isBlank(value)) {
+      return false;
+    }
+    for (String variant : decodedVariants(value.length() > 8192 ? value.substring(0, 8192) : value)) {
+      if (typedPayload(variant) != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The dangerous type {@code text} binds and what it triggers, as {class, trigger}, or null. The trigger
+   * {@code jdbc-h2-init} is an INIT setting of any SQL: JDK 21 and 25 decide only on dangerous SQL, JDK 8, 11 and 17
+   * on any.
+   */
+  public static String[] typedPayload(String text) {
+    String className = null;
+    for (Pattern binding : new Pattern[] {
+        TYPED_PAYLOAD_CLASS_ATTRIBUTE, TYPED_PAYLOAD_JSON_TYPE, TYPED_PAYLOAD_YAML_TAG}) {
+      Matcher matcher = binding.matcher(text);
+      while (className == null && matcher.find()) {
+        className = dangerousTypedPayloadClassCandidate(matcher.group(1));
+      }
+    }
+    if (className == null) {
+      return null;
+    }
+    Matcher naming = TYPED_PAYLOAD_REMOTE_NAMING_URL.matcher(text);
+    if (naming.find()) {
+      return new String[] {className, "jndi:" + lower(naming.group(1))};
+    }
+    String normalized = lower(text);
+    if (normalized.contains("hexasciiserializedmap") || normalized.contains("aced0005")) {
+      return new String[] {className, "serialized"};
+    }
+    return normalized.contains("jdbc:h2:") && H2_INIT.matcher(text).find()
+        ? new String[] {className, "jdbc-h2-init"} : null;
+  }
+
   private static boolean looksLikeXmlPayload(String value, String contentType) {
     if (isBlank(value)) {
       return false;
@@ -1269,7 +1421,7 @@ public final class RequestConfigPayloadRules {
     return "";
   }
 
-  public static boolean isRemoteImportSourceName(String name) {
+  private static boolean isRemoteImportSourceName(String name) {
     String norm = normalizeParameterName(name);
     if (REMOTE_IMPORT_URL_FLAG_PARAMETERS.contains(norm) || norm.endsWith("isurl")) {
       return false;
@@ -1280,7 +1432,7 @@ public final class RequestConfigPayloadRules {
         || norm.endsWith("uri");
   }
 
-  public static boolean isRemoteImportTargetName(String name) {
+  private static boolean isRemoteImportTargetName(String name) {
     String norm = normalizeParameterName(name);
     return REMOTE_IMPORT_TARGET_PARAMETERS.contains(norm)
         || norm.indexOf("save") >= 0
