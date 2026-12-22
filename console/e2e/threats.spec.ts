@@ -2,7 +2,7 @@ import { deleteEvents, getMe, listEvents } from "../src/api/gen/sdk.gen";
 import type { AgentList } from "../src/api/gen/types.gen";
 import { zExportEventCaseResponse, zListAgentsResponse } from "../src/api/gen/zod.gen";
 import { contract, expect, expectServerError, t, test } from "./fixtures";
-import { reportAttack } from "./seed";
+import { reportAttack, startInstance } from "./seed";
 
 test("an attack opens from the keyboard, shows what the agent reported, and closes back to its row", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/threats`);
@@ -134,6 +134,20 @@ test("an instance filter is picked by name, kept in the URL, and the list says h
   await page.reload();
   await expect(page.getByRole("button", { name: new RegExp(`^${t.threats.instance}`) })).toContainText(seed.agent.hostname);
   await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toBeVisible();
+});
+
+test("filtered by instance, the list and its count hold what that instance reported and nothing else", async ({ page, seed, own, attack }) => {
+  const neighbour = await startInstance(own, `${own.agent.hostname}-neighbour`);
+  const other = await reportAttack(neighbour, `${seed.tag} from the neighbour`);
+  const row = (message: string) => page.getByRole("row").filter({ hasText: message });
+  await page.goto(`/apps/${own.application.id}/threats`);
+  await expect(row(attack.message)).toBeVisible();
+  await expect(row(other.message)).toBeVisible();
+
+  await page.goto(`/apps/${own.application.id}/threats?agent=${neighbour.agent.id}`);
+  await expect(row(other.message)).toBeVisible();
+  await expect(row(attack.message)).toHaveCount(0);
+  await expect(page.getByText(t.threats.loadedOf("1", "1"))).toBeVisible();
 });
 
 test("a case export shows what the importer will refuse and which inputs were kept as observed, before download", async ({ page, seed }) => {

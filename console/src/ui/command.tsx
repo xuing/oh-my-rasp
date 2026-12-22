@@ -1,6 +1,7 @@
-import { Command as C } from "cmdk";
+import { Command as C, useCommandState } from "cmdk";
 import { Search } from "lucide-react";
 import type { ComponentProps } from "react";
+import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 
 /** A filterable list (cmdk) styled like the menus: used by the application switcher and the command menu. */
@@ -18,7 +19,8 @@ export function CommandInput({ className, ...props }: ComponentProps<typeof C.In
 }
 
 export function CommandList({ className, ...props }: ComponentProps<typeof C.List>) {
-  return <C.List className={cn("max-h-80 scroll-py-1 overflow-y-auto overscroll-contain p-1", className)} {...props} />;
+  const { t } = useI18n();
+  return <C.List label={t.shell.results} className={cn("max-h-80 scroll-py-1 overflow-y-auto overscroll-contain p-1", className)} {...props} />;
 }
 
 export function CommandEmpty(props: ComponentProps<typeof C.Empty>) {
@@ -51,6 +53,8 @@ export function CommandItem({ className, ...props }: ComponentProps<typeof C.Ite
   );
 }
 
+/** A line between groups while nothing is searched. Only drawn: a list box may hold options and groups, not a separator. */
 export function CommandSeparator() {
-  return <C.Separator className="-mx-1 my-1 h-px bg-border" />;
+  const searching = useCommandState((state) => state.search !== "");
+  return searching ? null : <div aria-hidden className="-mx-1 my-1 h-px bg-border" />;
 }

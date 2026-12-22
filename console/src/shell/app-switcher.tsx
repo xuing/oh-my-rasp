@@ -5,8 +5,8 @@ import type { Application } from "@/api/gen/types.gen";
 import { useApplications, useMe } from "@/api/me";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/ui/command";
-import { Popover, PopoverContent, PopoverTrigger } from "@/ui/popover";
+import { CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/ui/command";
+import { Popover, PopoverCommand, PopoverTrigger } from "@/ui/popover";
 import { useCurrentApp, useCurrentAppPage } from "./app-scope";
 import { firstAppPage } from "./nav";
 
@@ -60,39 +60,37 @@ export function AppSwitcher({ onNavigate }: { onNavigate?: (() => void) | undefi
           <ChevronsUpDown className="size-4 shrink-0 text-fg-subtle" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-(--radix-popover-trigger-width) min-w-64">
-        <Command loop>
-          <CommandInput placeholder={t.shell.switchApplication} />
-          <CommandList>
-            <CommandEmpty>{t.shell.noResults}</CommandEmpty>
-            <CommandGroup heading={t.shell.groupApplications}>
-              {apps.map((app) => (
-                <CommandItem key={app.id} value={`${app.name} ${app.id}`} onSelect={close(() => switchApp(app))}>
-                  <AppMonogram name={app.name} className="size-5" />
-                  <span className="min-w-0 flex-1 truncate">{app.name}</span>
-                  <span className="text-xs text-fg-subtle tnum">
-                    {fmt.number(app.fleet.online)}/{fmt.number(app.fleet.total)}
-                  </span>
-                  <Check className={cn("text-accent-text!", app.id === current?.id ? "visible" : "invisible")} />
-                </CommandItem>
-              ))}
-            </CommandGroup>
-            <CommandSeparator />
-            <CommandGroup>
-              <CommandItem value="all-applications" onSelect={close(() => void navigate({ to: "/applications" }))}>
-                <Boxes />
-                {t.shell.allApplications}
+      <PopoverCommand label={t.shell.switchApplication} className="w-(--radix-popover-trigger-width) min-w-64" loop>
+        <CommandInput placeholder={t.shell.switchApplication} />
+        <CommandList>
+          <CommandEmpty>{t.shell.noResults}</CommandEmpty>
+          <CommandGroup heading={t.shell.groupApplications}>
+            {apps.map((app) => (
+              <CommandItem key={app.id} value={`${app.name} ${app.id}`} onSelect={close(() => switchApp(app))}>
+                <AppMonogram name={app.name} className="size-5" />
+                <span className="min-w-0 flex-1 truncate">{app.name}</span>
+                <span className="text-xs text-fg-subtle tnum">
+                  {fmt.number(app.fleet.online)}/{fmt.number(app.fleet.total)}
+                </span>
+                <Check className={cn("text-accent-text!", app.id === current?.id ? "visible" : "invisible")} />
               </CommandItem>
-              {may("createApplication") ? (
-                <CommandItem value="new-application" onSelect={close(() => void navigate({ to: "/applications", search: { create: true } }))}>
-                  <Plus />
-                  {t.shell.newApplication}
-                </CommandItem>
-              ) : null}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-      </PopoverContent>
+            ))}
+          </CommandGroup>
+          <CommandSeparator />
+          <CommandGroup>
+            <CommandItem value="all-applications" onSelect={close(() => void navigate({ to: "/applications" }))}>
+              <Boxes />
+              {t.shell.allApplications}
+            </CommandItem>
+            {may("createApplication") ? (
+              <CommandItem value="new-application" onSelect={close(() => void navigate({ to: "/applications", search: { create: true } }))}>
+                <Plus />
+                {t.shell.newApplication}
+              </CommandItem>
+            ) : null}
+          </CommandGroup>
+        </CommandList>
+      </PopoverCommand>
     </Popover>
   );
 }

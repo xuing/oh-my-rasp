@@ -119,13 +119,13 @@ export async function startReporter(client: Client, name: string, hostname: stri
   const { data: created } = await createApplication({ ...options, body: { name, description: "Created by the live suite" } });
   const { id } = created.application;
   const { data: environment } = await createEnvironment({ ...options, path: { appID: id }, body: { name: "staging", kind: "staging" } });
-  const agent = await agentClient(id, created.secret).register({ environment_id: environment.id, hostname, runtime: "java", version: "1.0.0" });
-  const reporter = {
-    application: { id, name },
-    environment: { id: environment.id, name: environment.name },
-    agent: { id: agent.id, hostname },
-    secret: created.secret,
-  };
+  return startInstance({ application: { id, name }, environment: { id: environment.id, name: environment.name }, secret: created.secret }, hostname);
+}
+
+/** Registers an instance beside whatever else the application runs in that environment, and has it report in. */
+export async function startInstance({ application, environment, secret }: Omit<Reporter, "agent">, hostname: string): Promise<Reporter> {
+  const agent = await agentClient(application.id, secret).register({ environment_id: environment.id, hostname, runtime: "java", version: "1.0.0" });
+  const reporter = { application, environment, agent: { id: agent.id, hostname }, secret };
   await reportIn(reporter);
   return reporter;
 }

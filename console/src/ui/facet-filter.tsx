@@ -3,8 +3,8 @@ import { useState } from "react";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { Button, IconButton } from "./button";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "./command";
-import { Popover, PopoverContent, PopoverTrigger } from "./popover";
+import { CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "./command";
+import { Popover, PopoverCommand, PopoverTrigger } from "./popover";
 
 export type FacetOption<V extends string> = { value: V; label: string; count?: number };
 
@@ -38,41 +38,39 @@ export function FacetFilter<V extends string>({
           <ChevronDown className="text-fg-subtle" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-60 p-0">
-        <Command>
-          {searchable ? <CommandInput placeholder={label} /> : null}
-          <CommandList>
-            <CommandEmpty>{t.shell.noResults}</CommandEmpty>
-            <CommandGroup>
-              {options.map((option) => (
-                <CommandItem key={option.value} value={`${option.label} ${option.value}`} onSelect={() => toggle(option.value)}>
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "grid size-4 shrink-0 place-items-center rounded-[4px] border border-border-strong",
-                      chosen.has(option.value) && "border-accent bg-accent text-accent-fg",
-                    )}
-                  >
-                    {chosen.has(option.value) ? <Check className="size-3!" /> : null}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                  {option.count !== undefined ? <span className="text-xs text-fg-subtle tnum">{fmt.compact(option.count)}</span> : null}
+      <PopoverCommand label={label} className="w-60">
+        {searchable ? <CommandInput placeholder={label} /> : null}
+        <CommandList>
+          <CommandEmpty>{t.shell.noResults}</CommandEmpty>
+          <CommandGroup>
+            {options.map((option) => (
+              <CommandItem key={option.value} value={`${option.label} ${option.value}`} onSelect={() => toggle(option.value)}>
+                <span
+                  aria-hidden
+                  className={cn(
+                    "grid size-4 shrink-0 place-items-center rounded-[4px] border border-border-strong",
+                    chosen.has(option.value) && "border-accent bg-accent text-accent-fg",
+                  )}
+                >
+                  {chosen.has(option.value) ? <Check className="size-3!" /> : null}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                {option.count !== undefined ? <span className="text-xs text-fg-subtle tnum">{fmt.compact(option.count)}</span> : null}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+          {selected.length > 0 ? (
+            <>
+              <CommandSeparator />
+              <CommandGroup>
+                <CommandItem value="clear-filter" onSelect={() => onChange([])} className="justify-center text-fg-muted">
+                  {t.common.clearFilters}
                 </CommandItem>
-              ))}
-            </CommandGroup>
-            {selected.length > 0 ? (
-              <>
-                <CommandSeparator />
-                <CommandGroup>
-                  <CommandItem value="clear-filter" onSelect={() => onChange([])} className="justify-center text-fg-muted">
-                    {t.common.clearFilters}
-                  </CommandItem>
-                </CommandGroup>
-              </>
-            ) : null}
-          </CommandList>
-        </Command>
-      </PopoverContent>
+              </CommandGroup>
+            </>
+          ) : null}
+        </CommandList>
+      </PopoverCommand>
     </Popover>
   );
 }
@@ -119,33 +117,31 @@ export function PickFilter<V extends string>({
           <ChevronDown className="text-fg-subtle" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-72 p-0">
-        <Command shouldFilter={onSearch === undefined}>
-          {onSearch || options.length > 8 ? <CommandInput placeholder={label} onValueChange={onSearch} /> : null}
-          <CommandList>
-            <CommandEmpty>{t.shell.noResults}</CommandEmpty>
-            <CommandGroup>
-              {options.map((option) => (
-                <CommandItem key={option.value} value={`${option.label} ${option.value}`} onSelect={() => pick(option.value)}>
-                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                  {option.count !== undefined ? <span className="text-xs text-fg-subtle tnum">{fmt.compact(option.count)}</span> : null}
-                  <Check className={cn("text-accent-text!", option.value === value ? "visible" : "invisible")} />
+      <PopoverCommand label={label} className="w-72" shouldFilter={onSearch === undefined}>
+        {onSearch || options.length > 8 ? <CommandInput placeholder={label} onValueChange={onSearch} /> : null}
+        <CommandList>
+          <CommandEmpty>{t.shell.noResults}</CommandEmpty>
+          <CommandGroup>
+            {options.map((option) => (
+              <CommandItem key={option.value} value={`${option.label} ${option.value}`} onSelect={() => pick(option.value)}>
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                {option.count !== undefined ? <span className="text-xs text-fg-subtle tnum">{fmt.compact(option.count)}</span> : null}
+                <Check className={cn("text-accent-text!", option.value === value ? "visible" : "invisible")} />
+              </CommandItem>
+            ))}
+          </CommandGroup>
+          {value !== undefined ? (
+            <>
+              <CommandSeparator />
+              <CommandGroup>
+                <CommandItem value="clear-filter" onSelect={() => pick(undefined)} className="justify-center text-fg-muted">
+                  {t.common.removeFilter(label)}
                 </CommandItem>
-              ))}
-            </CommandGroup>
-            {value !== undefined ? (
-              <>
-                <CommandSeparator />
-                <CommandGroup>
-                  <CommandItem value="clear-filter" onSelect={() => pick(undefined)} className="justify-center text-fg-muted">
-                    {t.common.removeFilter(label)}
-                  </CommandItem>
-                </CommandGroup>
-              </>
-            ) : null}
-          </CommandList>
-        </Command>
-      </PopoverContent>
+              </CommandGroup>
+            </>
+          ) : null}
+        </CommandList>
+      </PopoverCommand>
     </Popover>
   );
 }

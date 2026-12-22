@@ -142,6 +142,7 @@ export const ja: Catalog = {
     passwordsDiffer: "パスワードが一致しません。",
     passwordChanged: "パスワードを変更しました。他のセッションはサインアウトされました。",
     groupPolicies: "ポリシー",
+    results: "結果",
   },
   time: {
     custom: "期間を指定",

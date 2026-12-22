@@ -142,6 +142,7 @@ export const zh: Catalog = {
     passwordsDiffer: "两次输入的密码不一致。",
     passwordChanged: "密码已修改，其他会话已退出登录。",
     groupPolicies: "策略",
+    results: "结果",
   },
   time: {
     custom: "自定义范围",

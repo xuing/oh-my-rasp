@@ -140,6 +140,7 @@ export const en = {
     passwordsDiffer: "The passwords do not match.",
     passwordChanged: "Password changed. Your other sessions were signed out.",
     groupPolicies: "Policies",
+    results: "Results",
   },
   time: {
     custom: "Custom range",
