@@ -29,7 +29,7 @@ func StaleRevision(resource string, current any) ConflictError {
 	return ConflictError{
 		Resource:     resource,
 		Field:        "/expected_revision",
-		Message:      fmt.Sprintf("This %s changed after you loaded it. Review the latest version and try again.", resource),
+		Message:      fmt.Sprintf("The %s changed after you loaded this page. Review the latest version and try again.", resource),
 		FieldMessage: "is not the current revision",
 		Current:      current,
 	}

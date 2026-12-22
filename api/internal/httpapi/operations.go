@@ -291,7 +291,7 @@ var (
 	// application-specific at all.
 	unscoped = scopeRule{name: "unscoped", check: func(context.Context, *access, any) error { return nil }}
 
-	// wholeInstallation operations act on the organization itself and need
+	// wholeInstallation operations act on the installation itself and need
 	// access to every application.
 	wholeInstallation = scopeRule{name: "installation", check: func(_ context.Context, a *access, _ any) error {
 		if !a.scope.IsAll() {
@@ -310,7 +310,7 @@ var (
 )
 
 // application authorizes the application an operation acts on, named by its
-// path or by the body. An empty id names the organization, which needs
+// path or by the body. An empty id names the installation, which needs
 // access to every application.
 func application[R any](id func(R) string) scopeRule {
 	return typedRule("application", func(_ context.Context, a *access, request R) error {
@@ -395,7 +395,7 @@ func environment[R any](ids func(R) (string, string)) scopeRule {
 	})
 }
 
-// assignment authorizes a policy assignment: its scope (the organization,
+// assignment authorizes a policy assignment: its scope (the installation,
 // one application, or one environment of an application) and the policy it
 // names, which must be visible to the caller.
 func assignment[R any](reference func(R) (generated.PolicyScope, *string)) scopeRule {
@@ -438,7 +438,7 @@ func (a *access) assignmentScope(ctx context.Context, target generated.PolicySco
 // owned authorizes resources by id through the application that owns each.
 // The set is authorized as a whole: one id that is missing or outside the
 // caller's applications refuses the request before anything changes. An
-// organization-owned resource (an alert rule without an application) needs
+// installation-wide resource (an alert rule without an application) needs
 // access to every application.
 func owned[R any](kind control.ResourceKind, ids func(R) []string) scopeRule {
 	return typedRule(string(kind), func(ctx context.Context, a *access, request R) error {
@@ -468,9 +468,9 @@ func policy[R any](id func(R) string) scopeRule {
 }
 
 // visiblePolicy authorizes an app-scoped caller's reference to a policy: one
-// the organization owns is visible to every user, one an application owns to
+// the installation owns is visible to every user, one an application owns to
 // users of that application. It returns the owning application, "" for the
-// organization.
+// installation.
 func (a *access) visiblePolicy(ctx context.Context, policyID string) (string, error) {
 	owners, err := a.owners(ctx, control.ResourcePolicy, []string{policyID})
 	if err != nil {

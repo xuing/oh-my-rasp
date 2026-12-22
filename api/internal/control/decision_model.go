@@ -203,7 +203,7 @@ func validateDecisionModel(m DecisionModel) fieldProblems {
 	var problems fieldProblems
 	at := func(member string) string { return "/decision_model/" + member }
 	if !slices.Contains(decisionModelProviders, m.Provider) {
-		problems.add(at("provider"), FieldInvalidFormat, "must be one of "+strings.Join(decisionModelProviders, ", "))
+		problems.add(at("provider"), FieldInvalid, "must be one of "+strings.Join(decisionModelProviders, ", "))
 	}
 	switch trimmed := strings.TrimSpace(m.Endpoint); {
 	case utf8.RuneCountInString(m.Endpoint) > MaxDecisionEndpointLength:

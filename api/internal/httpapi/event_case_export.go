@@ -37,9 +37,6 @@ import (
 // rewritten input no longer reproduces its decision.
 
 var (
-	// caseNamePattern is the importer's slug alphabet in the form its
-	// normalization leaves as it is.
-	caseNamePattern  = regexp.MustCompile(`^[a-z0-9_](?:[a-z0-9_-]{0,78}[a-z0-9_])?$`)
 	slugBreakPattern = regexp.MustCompile(`[^a-z0-9_-]+`)
 	// caseIdentifierPattern is the importer's shape of a custom rule id, which
 	// a hook, an algorithm or a detail's name must have to be kept.
@@ -61,15 +58,8 @@ type eventCase struct {
 
 func newEventCase(event control.SecurityEvent, req generated.EventCaseExportRequest) (eventCase, error) {
 	c := eventCase{kind: string(req.Kind), eventID: event.ID, severity: control.NormalizeEventSeverity(event.Severity)}
-	if c.kind != "benign" && c.kind != "attack" {
-		return eventCase{}, control.InvalidField("/kind", control.FieldInvalidFormat, "must be benign or attack")
-	}
 	c.name = importerSlug("feedback-" + c.kind + "-" + event.ID)
 	if req.CaseName != nil {
-		if !caseNamePattern.MatchString(*req.CaseName) {
-			return eventCase{}, control.InvalidField("/case_name", control.FieldInvalidFormat,
-				"must be 1 to 80 lowercase letters, digits, hyphens and underscores, neither starting nor ending with a hyphen")
-		}
 		c.name = *req.CaseName
 	}
 	var keptHook, keptAlgorithm bool
