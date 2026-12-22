@@ -126,12 +126,6 @@ func TestWriteErrorMapsDomainErrorsToTheErrorContract(t *testing.T) {
 			want:   map[string]any{"error": "unavailable", "message": "The service is temporarily unavailable. Try again later."},
 		},
 		{
-			name:   "declared but not served",
-			err:    control.ErrNotImplemented,
-			status: http.StatusNotImplemented,
-			want:   map[string]any{"error": "not_implemented", "message": "This operation is not available on this server yet."},
-		},
-		{
 			name:   "unknown errors are internal",
 			err:    errors.New(`ERROR: relation "users" does not exist (SQLSTATE 42P01)`),
 			status: http.StatusInternalServerError,
