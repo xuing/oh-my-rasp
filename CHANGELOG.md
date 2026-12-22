@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrade notes
 
 - Back up PostgreSQL and ClickHouse first: the migrations below are forward-only, so a downgrade means restoring that backup ([upgrade runbook](docs/runbooks/upgrade-downgrade.md)).
-- PostgreSQL migration `051_make_the_installation_the_tenant.sql` refuses a database that holds an organization other than `org_default`, before it writes anything, because that organization's data would silently merge into the installation's. No release of the API creates a second organization, so this only affects a database edited by hand. Check with `SELECT id FROM organizations WHERE id <> 'org_default'`. If it returns rows, move that organization's data to an installation of its own, delete it from this database, and migrate again.
-- Writes from API replicas still on the previous version fail once migration 051 has run, because the column they write is gone. Stop the old replicas or finish the rollout quickly.
-- On its first start the API gives every account a sign-in key, its email lowercased. If two accounts' emails are equal once lowercased, the API refuses to start, keys no account, and names the accounts in the error. Give all but one of each group another email (`UPDATE users SET email = ... WHERE id = ...`) or delete them, then start again.
+- Upgrade from v0.4.0. An older installation upgrades to v0.4.0 first.
+- Stop every v0.4.0 API before upgrading. The upgrade keeps the writes of this version out while it runs, but v0.4.0 does not take that lock. The Helm chart now stops the old replicas first (see Changed).
+- An upgrade that would change what an Agent enforces is refused before anything is written, with a report of each item and what to do. Run `ohmyrasp-migrate -preflight` from the new version while v0.4.0 still serves, and settle what it lists there: a canary below 100%, a rolled-back version that is still assigned, Agents on another version than their scope names, a protection setting that cannot be read back unchanged, accounts whose emails differ only in letter case, or an organization other than `org_default`. The [upgrade runbook](docs/runbooks/upgrade-downgrade.md#what-an-upgrade-refuses) has the full list. An installation with none of these upgrades with no extra step.
+- A development database that ran unreleased migrations is refused. Drop it, create it empty, and migrate again.
 - ClickHouse's `security_events` and `performance_events` tables are recreated empty and rebuilt from PostgreSQL, newest month first. Until `ohmyrasp_event_projection_unprojected_months` reaches zero, the event overview and observability views show fewer events than PostgreSQL holds.
 - API clients must send `expected_revision` with every update (see Changed below): updates without it are refused with `400`.
 
@@ -23,12 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PUT /api/v1/users/{userID}/password` answers `200` with the user and its new revision (was `204` with no body).
 - Sign-in finds the account whose email, lowercased, equals the email given, lowercased. The database's collation no longer decides which account an email names. An account keeps the email as it was stored.
 - **ClickHouse holds no event content.** Events are stored only in PostgreSQL. ClickHouse holds a projection of security and performance events without their content, which the API rebuilds from PostgreSQL a month at a time. A purge is complete when PostgreSQL commits it; its counts leave analytics with the next rebuild of the month. The unused ClickHouse tables `hook_events` and `crash_events` are dropped.
+- The API starts only on databases that are exactly at its schema, and exits with the reason otherwise. With `OHMYRASP_AUTO_MIGRATE=true` it still upgrades them itself.
+- `ohmyrasp-migrate` records the checksum of each migration it applies. It no longer takes `-skip-postgres`: PostgreSQL holds the lock that keeps the API's writes out of an upgrade.
+- When the Helm chart runs migrations (`migrations.enabled=true`, the default), the API Deployment uses the `Recreate` strategy: old replicas stop before the new ones migrate, so an upgrade has a short API outage. Set `migrations.enabled=false` to roll out a version without migrations one replica at a time.
 - The metric `ohmyrasp_event_outbox_undelivered` is replaced by `ohmyrasp_event_projection_unprojected_months`: months whose events changed since ClickHouse was last rebuilt from them. The `ohmyrasp_metrics_scrape_error` source `event_outbox` is now `event_projection`. Update alerts and dashboards that use the old names.
 - Request bodies are limited per operation by the limits each declares as `x-body-limits` in `api/api/openapi.yaml` (bytes, JSON values, nesting depth). A body over any of them is answered `400 batch_too_large` before the rest is read.
 
 ### Added
 
 - `GET /api/v1/users/{userID}` returns one user (`admin`).
+- `ohmyrasp-migrate -preflight` prints, as JSON, the migrations an upgrade would apply and what it would refuse. It writes nothing and exits 1 when the upgrade would be refused.
 
 ## [0.4.0] - 2026-12-02
 

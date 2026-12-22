@@ -212,7 +212,13 @@ OHMYRASP_CLICKHOUSE_DSN='clickhouse://ohmyrasp:ohmyrasp@localhost:19000?database
 go run ./cmd/ohmyrasp-migrate
 ```
 
-Flags: `-postgres-dsn`, `-clickhouse-dsn`, `-skip-postgres`, `-skip-clickhouse`, `-timeout` (default `30s`). Without a host Go toolchain (the builder image is resolved from `api/Dockerfile`, as CI does):
+Flags: `-postgres-dsn`, `-clickhouse-dsn`, `-skip-clickhouse` (the installation has no ClickHouse), `-preflight` (print what an upgrade would apply and refuse, and write nothing), `-timeout` (default `30s`). PostgreSQL is always part of the run: it holds the lock that keeps the API's writes out of the upgrade. An upgrade that would change what an Agent enforces is refused before it writes; see the [upgrade runbook](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses).
+
+Without `OHMYRASP_AUTO_MIGRATE=true` the API only checks the databases when it starts, and exits unless they are exactly at its schema.
+
+The migrator records the checksum of each migration it applies in `schema_migrations`. A migration a release shipped never changes ([released_test.go](../api/internal/storage/migrations/released_test.go) fails if one does). A migration no release has shipped yet may be edited in place, and a development database that applied its earlier text is then refused by the migrator and the API, which name the migration. So is a development database that applied unreleased migrations before checksums were recorded. Drop that database, create it empty, and migrate again.
+
+Without a host Go toolchain (the builder image is resolved from `api/Dockerfile`, as CI does):
 
 ```bash
 GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)"   # run from api/
