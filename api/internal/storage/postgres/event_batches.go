@@ -35,12 +35,12 @@ func (s *Store) PurgeEvents(ctx context.Context, eventIDs []string) ([]string, e
 }
 
 // purgeEvents purges the events among eventIDs that are in the recycle bin
-// and in the caller's scope, in one statement: it marks them, clears what they reported (the rows stay
-// so their ids keep deduplicating replayed batches) and removes the alert
-// deliveries they fired; then it bumps their months. It returns the purged
-// ids in request order. It runs inside a console change, which holds the
-// installation lock exclusively, so nothing else writes these events or
-// their deliveries meanwhile.
+// and in the caller's scope, in one statement: it marks them, clears what they
+// reported (the rows stay so their ids keep deduplicating replayed batches)
+// and removes the alert deliveries they fired; then it bumps their months. It
+// returns the purged ids in request order. It runs inside a console change,
+// which holds the installation lock exclusively, so nothing else writes these
+// events or their deliveries meanwhile.
 func purgeEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, now time.Time) ([]string, error) {
 	where, args := tenancy.FromContext(ctx).PostgreSQL("e.application_id",
 		[]string{"e.id = ANY($1::text[])", "e.purged_at IS NULL", "e.deleted_at IS NOT NULL"}, []any{eventIDs, now})
@@ -77,13 +77,20 @@ func purgeEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, now time.Ti
 	if err := touchEventMonths(ctx, tx, times); err != nil {
 		return nil, err
 	}
-	purged := []string{}
-	for _, id := range eventIDs {
-		if marked[id] {
-			purged = append(purged, id)
+	return inRequestOrder(eventIDs, marked), nil
+}
+
+// inRequestOrder lists the ids a statement changed as the request named them,
+// each once.
+func inRequestOrder(requested []string, changed map[string]bool) []string {
+	ids := []string{}
+	for _, id := range requested {
+		if changed[id] {
+			ids = append(ids, id)
+			delete(changed, id)
 		}
 	}
-	return purged, nil
+	return ids
 }
 
 // changeEvents runs change and audits the ids it changed, in one console
@@ -110,8 +117,7 @@ func (s *Store) changeEvents(ctx context.Context, action control.AuditAction, ev
 
 // updateEvents sets columns on the events among eventIDs that meet condition
 // and are in the caller's scope, and returns the ids it changed, in request
-// order. $1 is eventIDs; values
-// follow from $2.
+// order. $1 is eventIDs; values follow from $2.
 func updateEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, set string, condition string, values ...any) ([]string, error) {
 	where, args := tenancy.FromContext(ctx).PostgreSQL("e.application_id",
 		[]string{"e.id = ANY($1::text[])", condition}, append([]any{eventIDs}, values...))
@@ -135,12 +141,5 @@ func updateEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, set string
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	changed := []string{}
-	for _, id := range eventIDs {
-		if updated[id] {
-			changed = append(changed, id)
-			delete(updated, id)
-		}
-	}
-	return changed, nil
+	return inRequestOrder(eventIDs, updated), nil
 }
