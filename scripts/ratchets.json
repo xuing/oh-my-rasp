@@ -1,19 +1,19 @@
 {
   "code_bytes": {
-    "api/internal/control/": 134999,
-    "api/internal/control/store.go": 12156,
-    "api/internal/httpapi/strict.go": 2344,
-    "api/internal/storage/postgres/": 135141,
-    "api/internal/storage/postgres/store.go": 9805,
-    "daemon/src/control.rs": 42621,
+    "api/internal/control/": 32768,
+    "api/internal/control/store.go": 7340,
+    "api/internal/httpapi/strict.go": 1775,
+    "api/internal/storage/postgres/": 32768,
+    "api/internal/storage/postgres/store.go": 7385,
+    "daemon/src/control.rs": 17678,
     "daemon/src/decision.rs": 31648,
-    "daemon/src/decision/": 67590,
-    "daemon/src/uploader.rs": 4817,
-    "daemon/src/uploader/": 37404,
+    "daemon/src/decision/": 32768,
+    "daemon/src/uploader.rs": 4678,
+    "daemon/src/uploader/": 32768,
     "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": 28858,
-    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/": 193965,
+    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/": 36864,
     "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/VulnerableServlet.java": 16800,
-    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": 19621
+    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": 19606
   },
   "floors": {
     "fp_report_min_inputs": 416
