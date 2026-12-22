@@ -220,26 +220,26 @@ test("an unreadable stored condition survives an edit elsewhere, and is replaced
   await expect.poll(() => patches.at(-1)).toEqual({ conditions: [], expected_revision: expect.any(Number) });
 });
 
-test("a delivery says what the event said and where, and opens it", async ({ page, seed, api: client }) => {
+test("a delivery says what the event said and where, and opens it", async ({ page, seed, own, api: client }) => {
   const { data: rule } = await createAlertRule({
     client,
     throwOnError: true,
     body: {
       name: `${seed.tag} said in words`,
       enabled: true,
-      application_id: seed.application.id,
+      application_id: own.application.id,
       event_type: "attack",
       severity: "high",
       conditions: [],
       target: "https://hooks.invalid/rasp",
     },
   });
-  const { message } = await reportAttack(seed, `${seed.tag} worth a call`);
+  const { message } = await reportAttack(own, `${seed.tag} worth a call`);
   await page.goto(`/alerts?view=deliveries&rule=${rule.id}`);
   const row = page.getByRole("row").filter({ hasText: message });
-  await expect(row).toContainText(seed.application.name);
+  await expect(row).toContainText(own.application.name);
   await expect(row).toContainText(rule.name);
   await row.getByRole("link", { name: message }).click();
-  await expect(page).toHaveURL(new RegExp(`/apps/${seed.application.id}/threats`));
+  await expect(page).toHaveURL(new RegExp(`/apps/${own.application.id}/threats`));
   await expect(page.getByRole("dialog", { name: message })).toBeVisible();
 });

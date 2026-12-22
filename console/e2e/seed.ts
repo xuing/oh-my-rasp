@@ -18,16 +18,22 @@ import type { Client } from "./api";
 import { keepOwned, type Owned, type OwnedKind, owned } from "./owned";
 import { randomBytes } from "node:crypto";
 
-/** What the global setup creates and the tests read: one application with an instance, events, inventory and a policy. */
-export type Seed = {
-  tag: string;
+/** An application with one instance, and what that instance needs to report as an agent does. */
+export type Reporter = {
   application: { id: string; name: string };
   environment: { id: string; name: string };
   agent: { id: string; hostname: string };
+  secret: string;
+};
+
+/**
+ * What the global setup creates and the tests read: a reporter with events, inventory and a policy. No test reports
+ * from it or changes what it reported: one that does starts a reporter of its own (the `own` fixture).
+ */
+export type Seed = Reporter & {
+  tag: string;
   policy: { id: string; name: string };
   attack: { message: string; source: string };
-  /** What the seeded instance reports as: its application's credentials and where its events come from. */
-  reporter: { applicationId: string; secret: string; event: EventSource };
   dependency: { name: string; vulnerability: string; fixedVersion: string };
   finding: { title: string };
 };
@@ -36,13 +42,9 @@ export async function seed(client: Client): Promise<Seed> {
   // Random per run, so names the tests look for cannot collide with anything a person or an earlier run created.
   const tag = `e2e-${randomBytes(4).toString("hex")}`;
   const options = { client, throwOnError: true } as const;
-  const { data: created } = await createApplication({ ...options, body: { name: `${tag} shop`, description: "Created by the live suite" } });
-  const application = created.application;
-  const { data: environment } = await createEnvironment({ ...options, path: { appID: application.id }, body: { name: "staging", kind: "staging" } });
-  const asAgent = agentClient(application.id, created.secret);
-  const hostname = `${tag}-host-1`;
-  const agent = await asAgent.register({ environment_id: environment.id, hostname, runtime: "java", version: "1.0.0" });
-  await asAgent.heartbeat(agent.id, { status: "online" });
+  const reporter = await startReporter(client, `${tag} shop`, `${tag}-host-1`);
+  const { application, environment, agent } = reporter;
+  const asAgent = agentClient(application.id, reporter.secret);
 
   const { data: policy } = await createPolicy({
     ...options,
@@ -58,7 +60,7 @@ export async function seed(client: Client): Promise<Seed> {
   const { data: preview } = await previewPolicyAssignment({ ...options, body: draft });
   await createPolicyAssignment({ ...options, body: { ...draft, expected_revision: preview.revision } });
 
-  const event: EventSource = { application_id: application.id, environment_id: environment.id, agent_id: agent.id, policy_id: policy.id, policy_version: 1 };
+  const event = { ...origin(reporter), policy_id: policy.id, policy_version: 1 };
   const attack = { message: `${tag} SQL tautology blocked`, source: "203.0.113.7" };
   await asAgent.attack({
     ...event,
@@ -102,35 +104,53 @@ export async function seed(client: Client): Promise<Seed> {
   });
 
   return {
+    ...reporter,
     tag,
-    application: { id: application.id, name: application.name },
-    environment: { id: environment.id, name: environment.name },
-    agent: { id: agent.id, hostname },
     policy: { id: policy.id, name: policy.name },
     attack,
-    reporter: { applicationId: application.id, secret: created.secret, event },
     dependency,
     finding,
   };
 }
 
-type EventSource = { application_id: string; environment_id: string; agent_id: string; policy_id: string; policy_version: number };
-
-/** Has the seeded instance report in, as a running agent does; the API counts it offline 90 seconds after the last report. */
-export async function reportIn({ reporter, agent }: Seed) {
-  await agentClient(reporter.applicationId, reporter.secret).heartbeat(agent.id, { status: "online" });
+/** Creates an application with a staging environment and an instance in it that has reported in. */
+export async function startReporter(client: Client, name: string, hostname: string): Promise<Reporter> {
+  const options = { client, throwOnError: true } as const;
+  const { data: created } = await createApplication({ ...options, body: { name, description: "Created by the live suite" } });
+  const { id } = created.application;
+  const { data: environment } = await createEnvironment({ ...options, path: { appID: id }, body: { name: "staging", kind: "staging" } });
+  const agent = await agentClient(id, created.secret).register({ environment_id: environment.id, hostname, runtime: "java", version: "1.0.0" });
+  const reporter = {
+    application: { id, name },
+    environment: { id: environment.id, name: environment.name },
+    agent: { id: agent.id, hostname },
+    secret: created.secret,
+  };
+  await reportIn(reporter);
+  return reporter;
 }
 
-/** Reports an attack of its own from the seeded instance, for a test that changes it, so no other test sees the change. */
-export async function reportAttack({ reporter }: Seed, message: string) {
-  await agentClient(reporter.applicationId, reporter.secret).attack({
-    ...reporter.event,
+/** Has the instance report in, as a running agent does; the API counts it offline 90 seconds after the last report. */
+export async function reportIn({ application, agent, secret }: Reporter) {
+  await agentClient(application.id, secret).heartbeat(agent.id, { status: "online" });
+}
+
+const origin = ({ application, environment, agent }: Reporter) => ({
+  application_id: application.id,
+  environment_id: environment.id,
+  agent_id: agent.id,
+});
+
+export async function reportAttack(reporter: Reporter, message: string, source = "198.51.100.4") {
+  await agentClient(reporter.application.id, reporter.secret).attack({
+    ...origin(reporter),
     hook: "sql",
     algorithm: "sql_userinput",
     severity: "critical",
     message,
+    attributes: { "request.remote_addr": source },
   });
-  return { message };
+  return { message, source };
 }
 
 /**

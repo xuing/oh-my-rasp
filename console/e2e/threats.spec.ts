@@ -2,6 +2,7 @@ import { getMe } from "../src/api/gen/sdk.gen";
 import type { AgentList } from "../src/api/gen/types.gen";
 import { zExportEventCaseResponse, zListAgentsResponse } from "../src/api/gen/zod.gen";
 import { contract, expect, expectServerError, t, test } from "./fixtures";
+import { reportAttack } from "./seed";
 
 test("an attack opens from the keyboard, shows what the agent reported, and closes back to its row", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/threats`);
@@ -36,24 +37,25 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
   await expect(page).not.toHaveURL(/[?&]event=/);
 });
 
-test("the address an attack came from leads to everything else it sent, and to nothing from anyone else", async ({ page, seed, attack }) => {
-  await page.goto(`/apps/${seed.application.id}/threats`);
-  const other = page.getByRole("row").filter({ hasText: attack.message });
-  await expect(other).toBeVisible();
-  await page.getByRole("row").filter({ hasText: seed.attack.message }).getByRole("link").click();
+test("the address an attack came from leads to everything else it sent, and to nothing from anyone else", async ({ page, seed, own, attack }) => {
+  const other = await reportAttack(own, `${seed.tag} from someone else`, "203.0.113.90");
+  const row = (message: string) => page.getByRole("row").filter({ hasText: message });
+  await page.goto(`/apps/${own.application.id}/threats`);
+  await expect(row(other.message)).toBeVisible();
+  await row(attack.message).getByRole("link").click();
   const sheet = page.getByRole("dialog");
-  await expect(sheet.getByText(seed.attack.source, { exact: true })).toBeVisible();
+  await expect(sheet.getByText(attack.source, { exact: true })).toBeVisible();
   await sheet.getByRole("link", { name: t.threats.fromSource }).click();
 
   await expect(sheet).toBeHidden();
-  await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toContainText(seed.attack.source);
-  await expect(other).toHaveCount(0);
+  await expect(row(attack.message)).toContainText(attack.source);
+  await expect(row(other.message)).toHaveCount(0);
   await page.getByRole("button", { name: t.common.removeFilter(t.threats.source) }).click();
-  await expect(other).toBeVisible();
+  await expect(row(other.message)).toBeVisible();
 });
 
-test("an event moved to the recycle bin can be restored", async ({ page, seed, attack, api: client }) => {
-  await page.goto(`/apps/${seed.application.id}/threats`);
+test("an event moved to the recycle bin can be restored", async ({ page, own, attack, api: client }) => {
+  await page.goto(`/apps/${own.application.id}/threats`);
   const row = page.getByRole("row").filter({ hasText: attack.message });
   await row.getByRole("checkbox", { name: t.common.selectRow(attack.message) }).check();
   await page.getByRole("button", { name: t.threats.moveToBin }).click();
@@ -272,8 +274,8 @@ test("a list that could not load does not claim to be checking for new events", 
   await expect(page.getByText(t.threats.checking)).toHaveCount(0);
 });
 
-test("an event moved to the bin from its sheet offers the same Undo as from the list", async ({ page, seed, attack }) => {
-  await page.goto(`/apps/${seed.application.id}/threats`);
+test("an event moved to the bin from its sheet offers the same Undo as from the list", async ({ page, own, attack }) => {
+  await page.goto(`/apps/${own.application.id}/threats`);
   await page.getByRole("row").filter({ hasText: attack.message }).getByRole("link").click();
   const sheet = page.getByRole("dialog");
   await sheet.getByRole("button", { name: t.threats.moveToBin }).click();

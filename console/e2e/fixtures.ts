@@ -5,7 +5,7 @@ import { en } from "../src/i18n/en";
 import { adminClient, type Client, signOut } from "./api";
 import { statePath } from "./env";
 import { recordCreation } from "./owned";
-import { reportAttack, reportIn, type Seed } from "./seed";
+import { reportAttack, type Reporter, reportIn, type Seed, startReporter } from "./seed";
 
 /**
  * A routed answer, checked against the operation's generated response schema before it is served: a fixture the console
@@ -32,7 +32,7 @@ export function expectServerError(page: Page, matches: (response: Response) => b
  * catches server/client drift. What the browser creates goes into the run's ownership ledger, as what `api` creates
  * does, and a creation the ledger cannot record fails the test.
  */
-export const test = base.extend<{ seed: Seed; attack: { message: string }; guard: void }, { api: Client }>({
+export const test = base.extend<{ seed: Seed; own: Reporter; attack: { message: string; source: string }; guard: void }, { api: Client }>({
   /** The suite's own client for setting up a test, one signed-in session per worker, ended when the worker is. */
   api: [
     async ({}, use) => {
@@ -48,8 +48,10 @@ export const test = base.extend<{ seed: Seed; attack: { message: string }; guard
     await reportIn(seed);
     await use(seed);
   },
-  /** An attack only this test sees, for a test that moves, restores or otherwise changes one. */
-  attack: async ({ seed }, use, testInfo) => use(await reportAttack(seed, `${seed.tag} attack ${testInfo.testId}`)),
+  /** An application of the test's own, for a test that reports events or changes them: the seeded one's are counted by others. */
+  own: async ({ api, seed }, use, testInfo) => use(await startReporter(api, `${seed.tag} own ${testInfo.testId}`, `${seed.tag}-${testInfo.testId}`)),
+  /** An attack on the test's own application. */
+  attack: async ({ own, seed }, use) => use(await reportAttack(own, `${seed.tag} attack of its own`)),
   guard: [
     async ({ context }, use) => {
       const problems: string[] = [];
