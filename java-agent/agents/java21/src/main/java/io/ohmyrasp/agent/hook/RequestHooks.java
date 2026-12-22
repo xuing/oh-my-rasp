@@ -652,9 +652,7 @@ final class RequestHooks {
       if (!seen.admitted.containsKey(context)) {
         // What the servlet entry reported for this dispatch's request without its body: the chain's first finding,
         // when the policy and the runtime switches let it be reported.
-        RequestContext withoutBody = new RequestContext(
-            context.method(), context.uri(), context.query(), context.parameters(), context.headers());
-        Optional<Detection> first = DETECTORS.detectRequest(withoutBody);
+        Optional<Detection> first = DETECTORS.detectRequest(context.withoutBody());
         seen.admitted.put(context,
             first.isPresent() && reportable(first.orElseThrow()) ? key(first.orElseThrow()) : List.of());
       }

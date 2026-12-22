@@ -34,15 +34,23 @@ final class RequestContextBodyTest {
     assertEquals(Map.of("lang", List.of("en")), context.inputParameters(), "the context's inputs hold no body field");
   }
 
-  /** An event is built from a copy of the request; whichever copy it is, it names the peer the request came from. */
+  /**
+   * An event is built from a copy of the request. Whichever copy it is, it names the peer the request came from,
+   * and it says that the request had a body, parsed by the container or read by the application.
+   */
   @Test
-  void everyCopyOfARequestKeepsItsPeer() {
-    RequestContext context = context().withRemoteAddr("203.0.113.7");
-    context.observeBody(RequestBodySnapshot.of("{\"cmd\":\"id\"}", "application/json"));
-    for (RequestContext copy : List.of(context.withFormBody(), context.withoutBody(), context.publicEnvelope(),
-        context.withBodyParameters(), context.withOnlyBodyParameters(), context.withUri("/redacted"),
-        context.rewritten("", Map.of(), Map.of()), context.rewritten("", Map.of(), Map.of(), "{}"))) {
-      assertEquals("203.0.113.7", copy.remoteAddr());
+  void everyCopyOfARequestKeepsItsPeerAndThatItHadABody() {
+    RequestContext parsed = context().withFormBody().withRemoteAddr("203.0.113.7");
+    RequestContext read = context().withRemoteAddr("203.0.113.7");
+    read.observeBody(RequestBodySnapshot.of("{\"cmd\":\"id\"}", "application/json"));
+    read.forgetBody(); // the dispatch ended; another thread goes on with the request
+    for (RequestContext request : List.of(parsed, read)) {
+      for (RequestContext copy : List.of(request.withoutBody(), request.publicEnvelope(),
+          request.withBodyParameters(), request.withOnlyBodyParameters(), request.withUri("/redacted"),
+          request.rewritten("", Map.of(), Map.of()), request.rewritten("", Map.of(), Map.of(), "{}"))) {
+        assertEquals("203.0.113.7", copy.remoteAddr());
+        assertTrue(copy.bodyDerived());
+      }
     }
   }
 

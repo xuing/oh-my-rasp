@@ -18,21 +18,20 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
   private static final java.util.concurrent.atomic.AtomicReferenceFieldUpdater<RequestContext, Recorded> RECORDED =
       java.util.concurrent.atomic.AtomicReferenceFieldUpdater.newUpdater(RequestContext.class, Recorded.class, "recorded");
   private final String method;
+  // The peer the container names (getRemoteAddr), or "" when it is not known.
+  private final String remoteAddr;
   private final String uri;
   private final String query;
   private final Map<String, List<String>> parameters;
   private final Map<String, String> headers;
-  // The peer the container names (getRemoteAddr), or "" when it is not known.
-  private final String remoteAddr;
   private final String body;
-  // The container parsed some of the parameters from the request's body (a form or multipart body).
-  private final boolean formBody;
+  // Whether the request has a body that this context may tell of: it was built with one, the container parsed
+  // parameters from it, or the application read some of it. Never cleared, and every copy has it, so that an event
+  // made after forgetBody, or from a copy a rule redacted, still reports as on a request with a body (BodyEvidence).
+  private volatile boolean bodied;
   // What the application has read of the body so far, set by the request-body hooks, with the inputs derived from
   // it: one object, replaced whole, so that a cache made from a state that forgetBody dropped is never published.
   private volatile Recorded recorded;
-  // Whether a recorded body state was ever observed by this context: kept after forgetBody, so that an operation
-  // carried from the request to another thread still reports as a request with a body (see BodyEvidence).
-  private volatile boolean bodySeen;
   // The body this context was built with, as a snapshot with its inputs, made on first use.
   private volatile Recorded given;
   // The version of the recorded body state the request rules were last decided on for this context (one context
@@ -55,45 +54,50 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
       Map<String, List<String>> parameters,
       Map<String, String> headers,
       String body) {
-    this.method = method == null ? "" : method;
-    this.uri = uri == null ? "" : uri;
-    this.query = query == null ? "" : query;
-    this.parameters = immutableCopy(parameters);
-    this.headers = Map.copyOf(headers == null ? Map.of() : headers);
-    this.remoteAddr = "";
-    this.body = boundedBody(body);
-    this.formBody = false;
+    this(method == null ? "" : method, "", false, uri == null ? "" : uri, query == null ? "" : query,
+        immutableCopy(parameters), Map.copyOf(headers == null ? Map.of() : headers), boundedBody(body));
   }
 
-  /** A copy of {@code from}, which gives the method and the peer; the maps are immutable; no recorded body state. */
-  private RequestContext(RequestContext from, String uri, String query, Map<String, List<String>> parameters,
-      Map<String, String> headers, String remoteAddr, String body, boolean formBody) {
-    this.method = from.method;
+  /** Sets every field; nothing is null and the maps are immutable. */
+  private RequestContext(String method, String remoteAddr, boolean bodied, String uri, String query,
+      Map<String, List<String>> parameters, Map<String, String> headers, String body) {
+    this.method = method;
+    this.remoteAddr = remoteAddr;
+    this.bodied = bodied || !body.isEmpty();
     this.uri = uri;
     this.query = query;
     this.parameters = parameters;
     this.headers = headers;
-    this.remoteAddr = remoteAddr;
     this.body = body;
-    this.formBody = formBody;
-  }
-
-  /** This request, marked as one whose parameters the container parsed (in part) from its body. */
-  public RequestContext withFormBody() {
-    return new RequestContext(this, uri, query, parameters, headers, remoteAddr, "", true);
   }
 
   /** This request, received from {@code remoteAddr}. */
   public RequestContext withRemoteAddr(String remoteAddr) {
-    return new RequestContext(this, uri, query, parameters, headers, remoteAddr == null ? "" : remoteAddr, body, formBody);
+    return new RequestContext(
+        method, remoteAddr == null ? "" : remoteAddr, bodied, uri, query, parameters, headers, body);
   }
 
-  /** This request with its URI as a rule redacted it, and without a body. */
+  /** This request, marked as one whose parameters the container parsed (in part) from its body. */
+  public RequestContext withFormBody() {
+    return new RequestContext(method, remoteAddr, true, uri, query, parameters, headers, body);
+  }
+
+  /**
+   * This request showing other content, with no recorded body state: how every redacted or reduced copy is made.
+   * What is true of the request whatever a copy shows, its method, its peer and that it has a body, is not the
+   * caller's to give.
+   */
+  private RequestContext copy(
+      String uri, String query, Map<String, List<String>> parameters, Map<String, String> headers, String body) {
+    return new RequestContext(method, remoteAddr, bodied, uri, query, parameters, headers, body);
+  }
+
+  /** This request with its URI as a rule redacted it, and without the body's text. */
   public RequestContext withUri(String uri) {
-    return new RequestContext(this, uri == null ? "" : uri, query, parameters, headers, remoteAddr, "", false);
+    return copy(uri == null ? "" : uri, query, parameters, headers, "");
   }
 
-  /** This request with its query, parameters and headers as a rule redacted them, and without a body. */
+  /** This request with its query, parameters and headers as a rule redacted them, and without the body's text. */
   public RequestContext rewritten(String query, Map<String, List<String>> parameters, Map<String, String> headers) {
     return rewritten(query, parameters, headers, "");
   }
@@ -101,8 +105,8 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
   /** This request with its query, parameters, headers and body as a rule redacted them. */
   public RequestContext rewritten(
       String query, Map<String, List<String>> parameters, Map<String, String> headers, String body) {
-    return new RequestContext(this, uri, query == null ? "" : query, immutableCopy(parameters),
-        Map.copyOf(headers == null ? Map.of() : headers), remoteAddr, boundedBody(body), false);
+    return copy(uri, query == null ? "" : query, immutableCopy(parameters),
+        Map.copyOf(headers == null ? Map.of() : headers), boundedBody(body));
   }
 
   public static RequestContext empty() {
@@ -146,7 +150,7 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
   /** Records the state of the body the application has read; the request-body hooks call it. */
   public void observeBody(RequestBodySnapshot snapshot) {
     if (snapshot == null) return;
-    bodySeen = true;
+    bodied = true;
     Recorded seen = recorded;
     if (seen == null || seen.snapshot != snapshot) recorded = new Recorded(snapshot, null);
   }
@@ -158,12 +162,11 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
   }
 
   /**
-   * Whether an event on this request is built from structured evidence only (see BodyEvidence): the context
-   * carries a body, observed one at some time (an operation carried from the request keeps that), or holds
-   * parameters the container parsed from the request's body.
+   * Whether an event on this request is built from structured evidence only (see BodyEvidence), because the request
+   * has a body that this context, or the one it is a copy of, may tell of.
    */
   public boolean bodyDerived() {
-    return formBody || bodySeen || recorded != null || !body.isEmpty();
+    return bodied;
   }
 
   /** The body state version the request rules were last decided on for this context (0: none). */
@@ -181,7 +184,7 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
    * An event carries this, so that a queued event keeps neither body text nor the live context.
    */
   public RequestContext withoutBody() {
-    return new RequestContext(this, uri, query, parameters, headers, remoteAddr, "", formBody);
+    return copy(uri, query, parameters, headers, "");
   }
 
   /**
@@ -189,7 +192,7 @@ public final class RequestContext implements io.ohmyrasp.agent.rules.request.Htt
    * it, the headers, the peer, and no parameters (they may hold a parsed form body).
    */
   public RequestContext publicEnvelope() {
-    return new RequestContext(this, uri, query, Map.of(), headers, remoteAddr, "", formBody);
+    return copy(uri, query, Map.of(), headers, "");
   }
 
   /** The body state this context carries, or null when it has none. */
