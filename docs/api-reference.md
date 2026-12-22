@@ -106,7 +106,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 |---|---|---|---|
 | `GET` | `/api/v1/policies` | Bearer | List policies visible to the caller, with their latest version and assignment count |
 | `POST` | `/api/v1/policies` | Bearer (`admin`, `security_engineer`) | Create a policy and its first version (`201`) |
-| `GET` | `/api/v1/policies/algorithms` | Bearer | List supported hook and detection algorithm catalog |
+| `GET` | `/api/v1/policies/algorithms` | Bearer | List the detection algorithms a rule can name, by hook, each with its `id`, `title` and `description` |
 | `GET` | `/api/v1/policies/{policyID}` | Bearer | Get a policy with its versions and the assignments that use it |
 | `PATCH` | `/api/v1/policies/{policyID}` | Bearer (`admin`, `security_engineer`) | Rename, describe or archive a policy at `expected_revision` (archiving is `409` while an assignment uses it) |
 | `POST` | `/api/v1/policies/{policyID}/versions` | Bearer (`admin`, `security_engineer`) | Create an immutable version drafted at `based_on_latest`; rules whose stored form matches an existing version return that version (`200`) |

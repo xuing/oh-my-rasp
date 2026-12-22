@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/ohmyrasp/control-plane/internal/declarative"
@@ -429,55 +428,31 @@ func anyString(values []string, match func(string) bool) bool {
 }
 
 func isSupportedPolicyHook(hook string) bool {
-	_, ok := AuthorablePolicyAlgorithms[asciiLowerTrim(hook)]
-	return ok
+	normalized := asciiLowerTrim(hook)
+	return slices.ContainsFunc(Algorithms, func(a Algorithm) bool { return a.Hook == normalized })
 }
 
 func isSupportedPolicyAlgorithm(hook string, algorithm string) bool {
 	return asciiLowerTrim(algorithm) == "" || AlgorithmHook(algorithm) == asciiLowerTrim(hook)
 }
 
-func SupportedPolicyAlgorithmCatalog() PolicyAlgorithmCatalog {
-	hooks := make([]string, 0, len(AuthorablePolicyAlgorithms))
-	for hook := range AuthorablePolicyAlgorithms {
-		hooks = append(hooks, hook)
-	}
-	sort.Strings(hooks)
-	items := make([]PolicyAlgorithm, 0, len(hooks))
-	for _, hook := range hooks {
-		algorithms := append([]string(nil), AuthorablePolicyAlgorithms[hook]...)
-		sort.Strings(algorithms)
-		items = append(items, PolicyAlgorithm{Hook: hook, Algorithms: algorithms})
-	}
-	return PolicyAlgorithmCatalog{Items: items}
-}
-
-func DefaultPolicyRules() []Rule {
-	hooks := make([]string, 0, len(DefaultPolicyAlgorithms))
-	for hook := range DefaultPolicyAlgorithms {
-		hooks = append(hooks, hook)
-	}
-	sort.Strings(hooks)
-	rules := make([]Rule, 0)
-	for _, hook := range hooks {
-		algorithms := append([]string(nil), DefaultPolicyAlgorithms[hook]...)
-		sort.Strings(algorithms)
-		for _, algorithm := range algorithms {
-			rules = append(rules, Rule{
-				Name:        defaultPolicyRuleName(algorithm),
-				Hook:        hook,
-				Algorithm:   algorithm,
-				Action:      "block",
-				Severity:    declarative.DefaultHookSeverity(hook),
-				Expression:  fmt.Sprintf(`algorithm == "%s"`, algorithm),
-				Tags:        []string{"default", hook},
-				Description: "Built-in default detector rule restored from the algorithm catalog.",
-			})
+// DefaultPolicyRules are the rules a policy starts with, all with the action:
+// block, or log for a first rollout that only reports.
+func DefaultPolicyRules(action string) []Rule {
+	rules := []Rule{}
+	for _, algorithm := range Algorithms {
+		if !algorithm.Default {
+			continue
 		}
+		rules = append(rules, Rule{
+			Name:        algorithm.Title,
+			Hook:        algorithm.Hook,
+			Algorithm:   algorithm.ID,
+			Action:      action,
+			Severity:    declarative.DefaultHookSeverity(algorithm.Hook),
+			Tags:        []string{"default", algorithm.Hook},
+			Description: algorithm.Description,
+		})
 	}
 	return rules
-}
-
-func defaultPolicyRuleName(algorithm string) string {
-	return "Default " + strings.ReplaceAll(algorithm, "_", " ")
 }

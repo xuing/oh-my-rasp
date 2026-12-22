@@ -24,50 +24,24 @@ func TestValidateRulesParsesSupportedExpressions(t *testing.T) {
 	}
 }
 
-func TestDefaultPolicyRulesCoverDefaultPolicyAlgorithms(t *testing.T) {
-	catalog := SupportedPolicyAlgorithmCatalog()
-	rules := DefaultPolicyRules()
-	validation := ValidateRules(rules)
-	if !validation.Valid {
-		t.Fatalf("expected default rules to validate, got %#v", validation.Problems)
-	}
-	authorableCount := 0
-	for _, item := range catalog.Items {
-		if len(item.Algorithms) == 0 {
-			t.Fatalf("expected algorithms for hook %s", item.Hook)
+func TestDefaultPolicyRulesAreTheDefaultAlgorithms(t *testing.T) {
+	for _, action := range []string{"block", "log"} {
+		rules := DefaultPolicyRules(action)
+		if validation := ValidateRules(rules); !validation.Valid {
+			t.Fatalf("the default rules must validate, got %#v", validation.Problems)
 		}
-		authorableCount += len(item.Algorithms)
-	}
-	if authorableCount < 125 {
-		t.Fatalf("expected catalog to expose all wired primary rules and backport families (>=125), got %d", authorableCount)
-	}
-	expected := 0
-	seen := map[string]bool{}
-	for hook, algorithms := range DefaultPolicyAlgorithms {
-		if len(algorithms) == 0 {
-			t.Fatalf("expected default algorithms for hook %s", hook)
+		for _, algorithm := range Algorithms {
+			i := slices.IndexFunc(rules, func(rule Rule) bool { return rule.Algorithm == algorithm.ID })
+			if (i >= 0) != algorithm.Default {
+				t.Fatalf("%s is a default algorithm: %v, but has a default rule: %v", algorithm.ID, algorithm.Default, i >= 0)
+			}
+			if i >= 0 && (rules[i].Hook != algorithm.Hook || rules[i].Action != action || rules[i].Name != algorithm.Title || rules[i].Description != algorithm.Description) {
+				t.Fatalf("the default rule of %s: %#v", algorithm.ID, rules[i])
+			}
 		}
-		expected += len(algorithms)
-		for _, algorithm := range algorithms {
-			seen[hook+"|"+algorithm] = false
-		}
-	}
-	if len(rules) != expected {
-		t.Fatalf("expected %d default rules, got %d", expected, len(rules))
-	}
-	if len(rules) >= authorableCount {
-		t.Fatalf("default policy rules (%d) must stay a curated subset of authorable catalog (%d)", len(rules), authorableCount)
-	}
-	for _, rule := range rules {
-		key := rule.Hook + "|" + rule.Algorithm
-		if _, ok := seen[key]; !ok {
-			t.Fatalf("unexpected default rule %#v", rule)
-		}
-		seen[key] = true
-	}
-	for key, ok := range seen {
-		if !ok {
-			t.Fatalf("missing default rule for %s", key)
+		// New detections must not silently widen default blocking.
+		if len(rules) != 37 {
+			t.Fatalf("expected the 37 curated default rules, got %d", len(rules))
 		}
 	}
 }

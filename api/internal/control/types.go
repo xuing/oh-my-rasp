@@ -183,13 +183,14 @@ type Rule struct {
 	Description    string                  `json:"description"`
 }
 
-type PolicyAlgorithm struct {
-	Hook       string   `json:"hook"`
-	Algorithms []string `json:"algorithms"`
-}
-
-type PolicyAlgorithmCatalog struct {
-	Items []PolicyAlgorithm `json:"items"`
+// Algorithm is a detection of the agents that a policy rule can name.
+type Algorithm struct {
+	Hook        string
+	ID          string
+	Title       string
+	Description string
+	// Default is whether the default policy rules include it.
+	Default bool
 }
 
 type SecurityEvent struct {

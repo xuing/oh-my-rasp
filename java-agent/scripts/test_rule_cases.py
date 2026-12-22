@@ -343,6 +343,15 @@ class RuleRegistryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gen.validate_registry(mutated)
 
+    def test_a_title_is_a_unique_phrase_in_words(self):
+        self.assertIsNone(self.gen.title_problem("SQL changed by request input"))
+        for title in (None, "", " Padded", "lower case", "Ends with a period.", "Names sql_userinput", "Long " * 20):
+            self.assertIsNotNone(self.gen.title_problem(title), title)
+        rules = self.gen.load_registry()
+        repeated = [dict(rules[0]), dict(rules[1], title=rules[0]["title"].upper()), *rules[2:]]
+        with self.assertRaisesRegex(ValueError, "is also the title of"):
+            self.gen.validate_registry(repeated)
+
     def test_catalogue_ids_still_retains_backport_prefixed_ids_for_docs(self):
         cat = rule_catalogue.catalogue_ids()
         for line in rule_catalogue.BACKPORT_LINES:

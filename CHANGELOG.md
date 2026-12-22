@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The API answers what an assignment change will do.** A preview lists `changes`: how many agents go from which version to which, unchanged ones included. It also gives `smallest_canary_percent`, the smallest canary that reaches one of them. `target_agents`, `baseline_agents` and `unprotected_agents` are gone.
 - **An agent that reported no installed policy is `not_reported`.** The policy status `unknown` is gone, and an agent whose report names no installed policy no longer counts as `drift`. An agent carries `installed_policy`, with the policy's name, in place of the `installed_policy_id` and `installed_policy_version` of its `runtime_state`. The agent contract still answers both.
+- **Every detection algorithm has a title and a description.** `GET /api/v1/policies/algorithms` lists each algorithm as `id`, `title` and `description` (was the bare id). The default rules take their names and descriptions from it. Policy versions made before keep their rules as they are.
 - **A rule that can never match is refused.** An expression that excludes the hook or the algorithm its rule names is answered at `/expression`. A built-in rule that names an algorithm needs no expression. The algorithm `<hook>_match`, which no agent ever reported, is no longer accepted.
 
 ### Fixed

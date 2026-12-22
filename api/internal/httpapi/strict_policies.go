@@ -25,7 +25,7 @@ func (s *strictServer) ListPolicies(ctx context.Context, request generated.ListP
 }
 
 func (s *strictServer) ListPolicyAlgorithms(context.Context, generated.ListPolicyAlgorithmsRequestObject) (generated.ListPolicyAlgorithmsResponseObject, error) {
-	return generated.ListPolicyAlgorithms200JSONResponse(openAPIPolicyAlgorithmCatalog(control.SupportedPolicyAlgorithmCatalog())), nil
+	return generated.ListPolicyAlgorithms200JSONResponse(openAPIPolicyAlgorithmCatalog(control.Algorithms)), nil
 }
 
 func (s *strictServer) CreatePolicy(ctx context.Context, request generated.CreatePolicyRequestObject) (generated.CreatePolicyResponseObject, error) {
@@ -300,13 +300,16 @@ func mapFromPointer(value *map[string]any) map[string]any {
 	return *value
 }
 
-func openAPIPolicyAlgorithmCatalog(catalog control.PolicyAlgorithmCatalog) generated.PolicyAlgorithmCatalog {
-	items := make([]generated.PolicyAlgorithm, 0, len(catalog.Items))
-	for _, item := range catalog.Items {
-		items = append(items, generated.PolicyAlgorithm{
-			Hook:       item.Hook,
-			Algorithms: append([]string{}, item.Algorithms...),
-		})
+// openAPIPolicyAlgorithmCatalog groups the algorithms, which come sorted by
+// hook, under their hooks.
+func openAPIPolicyAlgorithmCatalog(algorithms []control.Algorithm) generated.PolicyAlgorithmCatalog {
+	items := []generated.PolicyAlgorithm{}
+	for _, algorithm := range algorithms {
+		if len(items) == 0 || items[len(items)-1].Hook != algorithm.Hook {
+			items = append(items, generated.PolicyAlgorithm{Hook: algorithm.Hook})
+		}
+		item := &items[len(items)-1]
+		item.Algorithms = append(item.Algorithms, generated.Algorithm{Id: algorithm.ID, Title: algorithm.Title, Description: algorithm.Description})
 	}
 	return generated.PolicyAlgorithmCatalog{Items: items}
 }
