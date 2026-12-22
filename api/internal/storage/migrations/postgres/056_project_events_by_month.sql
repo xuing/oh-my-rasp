@@ -45,3 +45,16 @@ ALTER TABLE event_ingest_outbox
 	DROP COLUMN IF EXISTS claimed_by,
 	DROP COLUMN IF EXISTS lease_until,
 	DROP COLUMN IF EXISTS delivered_to_clickhouse_at;
+
+-- An analytics cleanup is what a maintenance cleanup takes out of analytics
+-- that has no record in event_ingest_outbox to be rebuilt from: the rule
+-- overhead rollups before a cutoff, of one application or of every one (a
+-- NULL application_id). The cleanup records it in the console transaction
+-- that deletes its events, bumps their months and audits it; the reconciler
+-- applies it to analytics and then deletes it. Applying one twice takes out
+-- nothing more.
+CREATE TABLE IF NOT EXISTS analytics_cleanups (
+	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	before TIMESTAMPTZ NOT NULL,
+	application_id TEXT
+);

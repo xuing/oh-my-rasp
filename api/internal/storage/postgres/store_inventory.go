@@ -52,7 +52,6 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 	if err != nil {
 		return control.Dependency{}, err
 	}
-	written := false
 	dep, err = within(ctx, s, agent, func(ctx context.Context, tx *sql.Tx) (control.Dependency, error) {
 		var agentID any
 		dep.EnvironmentID = ""
@@ -95,7 +94,6 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 		`, control.NewID("dep"), dep.ApplicationID, nullIfEmpty(dep.EnvironmentID), agentID, dep.Name, dep.Version, dep.Ecosystem, dep.PackagePath,
 			string(licensesJSON), string(vulnerabilitiesJSON), dep.SeverityRank(), dep.MaxCVSS(), dep.KnownExploited, dep.ObservedAt).Scan(&dep.ID)
 		if err == nil {
-			written = true
 			return dep, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -108,9 +106,6 @@ func (s *Store) IngestDependency(ctx context.Context, dep control.Dependency) (c
 	})
 	if err != nil {
 		return control.Dependency{}, err
-	}
-	if written && s.analytics != nil {
-		_ = s.analytics.IngestDependency(ctx, dep, dep.EnvironmentID)
 	}
 	return dep, nil
 }

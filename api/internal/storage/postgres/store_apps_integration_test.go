@@ -940,15 +940,15 @@ func TestPostgresStoreKeepsADeletedApplicationsInventoryUntilCleanup(t *testing.
 	if err != nil {
 		t.Fatalf("cleanup preview: %v", err)
 	}
-	if report.Counts["dependencies"] != 1 || report.Counts["baseline_findings"] != 1 {
+	if report.Counts.Dependencies != 1 || report.Counts.BaselineFindings != 1 {
 		t.Fatalf("the inventory must stay until a cleanup removes it, the preview counts %v", report.Counts)
 	}
-	cleanup.DryRun, cleanup.Confirmation = false, "CLEAR_OPERATIONAL_DATA"
+	cleanup.DryRun, cleanup.Confirmation = false, control.CleanupConfirmation
 	if _, err := store.MaintenanceCleanup(admin.In(ctx), cleanup); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
 	cleanup.DryRun = true
-	if report, err = store.MaintenanceCleanup(admin.In(ctx), cleanup); err != nil || report.Counts["dependencies"] != 0 || report.Counts["baseline_findings"] != 0 {
+	if report, err = store.MaintenanceCleanup(admin.In(ctx), cleanup); err != nil || report.Counts.Dependencies != 0 || report.Counts.BaselineFindings != 0 {
 		t.Fatalf("a cleanup must remove the inventory, the next preview counts %v (%v)", report.Counts, err)
 	}
 }

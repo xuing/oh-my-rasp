@@ -417,13 +417,13 @@ func TestPostgresStoreCleanupDeletesTheEventsItSelects(t *testing.T) {
 		t.Fatalf("purge: %v %v", purged, err)
 	}
 	request := control.MaintenanceCleanupRequest{Before: old.Time().AddDate(0, 1, 0), ApplicationID: source.app.ID, IncludeEvents: true, DryRun: true}
-	if report, err := store.MaintenanceCleanup(ctx, request); err != nil || report.Counts["events"] != 2 {
+	if report, err := store.MaintenanceCleanup(ctx, request); err != nil || report.Counts.Events != 2 {
 		t.Fatalf("expected a dry run to count both events it selects, got %v (%v)", report.Counts, err)
 	}
-	request.DryRun, request.Confirmation = false, "CLEAR_OPERATIONAL_DATA"
+	request.DryRun, request.Confirmation = false, control.CleanupConfirmation
 	for round, want := range []int{2, 0} {
 		report, err := store.MaintenanceCleanup(ctx, request)
-		if err != nil || report.Counts["events"] != want {
+		if err != nil || report.Counts.Events != want {
 			t.Fatalf("cleanup %d: expected %d events deleted, got %v (%v)", round+1, want, report.Counts, err)
 		}
 	}

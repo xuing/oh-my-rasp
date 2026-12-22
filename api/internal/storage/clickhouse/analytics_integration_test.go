@@ -7,7 +7,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -117,25 +116,6 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	if err := newProjectedMonths(analytics).add(ctx, events...); err != nil {
 		t.Fatalf("project events: %v", err)
 	}
-	if err := analytics.IngestDependency(ctx, control.Dependency{
-		ID:            fmt.Sprintf("dep_ch_%d", suffix),
-		ApplicationID: appID,
-		AgentID:       agentID,
-		Name:          "spring-web",
-		Version:       "6.2.0",
-		Ecosystem:     "maven",
-		PackagePath:   "org/springframework/spring-web/6.2.0/spring-web-6.2.0.jar",
-		Licenses:      []string{"Apache-2.0"},
-		Vulnerabilities: []control.DependencyVulnerability{{
-			ID:             "CVE-2026-0001",
-			Severity:       "critical",
-			KnownExploited: true,
-			FixedVersion:   "6.2.1",
-		}},
-		ObservedAt: now(),
-	}, envID); err != nil {
-		t.Fatalf("ingest dependency: %v", err)
-	}
 	if err := analytics.RecordRuleOverhead(ctx, RuleOverheadSample{
 		BucketStart:   now(),
 		ApplicationID: foreignApp,
@@ -163,9 +143,6 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("record overhead: %v", err)
 	}
-
-	assertTableHasID(t, ctx, db, "dependency_observations", fmt.Sprintf("dep_ch_%d", suffix))
-	assertDependencyObservationMetadata(t, ctx, db, fmt.Sprintf("dep_ch_%d", suffix))
 
 	window := control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: appID, EnvironmentID: envID, From: now().Add(-time.Hour), To: now().Add(time.Hour)}
 	report, err := analytics.Observability(ctx, window)
@@ -243,6 +220,19 @@ func TestAnalyticsIntegrationClickHouseWorkflow(t *testing.T) {
 		t.Fatalf("scoped to both applications: %#v %v", both, err)
 	}
 
+	// A cleanup of the application takes its rule overhead rollups from
+	// before the cutoff out, and leaves the other application's; applied
+	// again, it takes out nothing more.
+	for range 2 {
+		if err := analytics.CleanUp(ctx, control.AnalyticsCleanup{Before: now().Add(time.Second), ApplicationID: appID}); err != nil {
+			t.Fatalf("clean up: %v", err)
+		}
+		cleaned, err := analytics.Observability(ctx, wide)
+		if err != nil || len(cleaned.RuleOverhead.Items) != 1 || cleaned.RuleOverhead.Items[0].Executions != 1 {
+			t.Fatalf("expected the foreign rollup alone after the cleanup: %#v %v", cleaned.RuleOverhead, err)
+		}
+	}
+
 	// A failing source makes its dataset unavailable, not empty.
 	broken := NewAnalytics(brokenDB(t), now)
 	down, err := broken.Observability(ctx, window)
@@ -273,35 +263,6 @@ func brokenDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return db
-}
-
-func assertTableHasID(t *testing.T, ctx context.Context, db *sql.DB, table string, id string) {
-	t.Helper()
-	var count uint64
-	if err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT count() FROM %s WHERE id = ?", table), id).Scan(&count); err != nil {
-		t.Fatalf("count %s id %s: %v", table, id, err)
-	}
-	if count == 0 {
-		t.Fatalf("expected %s to contain id %s", table, id)
-	}
-}
-
-func assertDependencyObservationMetadata(t *testing.T, ctx context.Context, db *sql.DB, id string) {
-	t.Helper()
-	var packagePath string
-	var vulnerabilitiesJSON string
-	if err := db.QueryRowContext(ctx, `
-		SELECT package_path, vulnerabilities_json
-		FROM dependency_observations
-		WHERE id = ?
-		ORDER BY ingested_at DESC
-		LIMIT 1
-	`, id).Scan(&packagePath, &vulnerabilitiesJSON); err != nil {
-		t.Fatalf("dependency observation metadata %s: %v", id, err)
-	}
-	if packagePath == "" || !strings.Contains(vulnerabilitiesJSON, "critical") {
-		t.Fatalf("expected dependency metadata in ClickHouse, got package_path=%q vulnerabilities=%q", packagePath, vulnerabilitiesJSON)
-	}
 }
 
 // openScratchDatabase creates a database of its own, named at random, and opens

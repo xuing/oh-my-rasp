@@ -66,6 +66,54 @@ func (s *strictServer) GetSystemVersion(context.Context, generated.GetSystemVers
 	return generated.GetSystemVersion200JSONResponse(systemVersion()), nil
 }
 
-func (s *strictServer) CleanupOperationalData(context.Context, generated.CleanupOperationalDataRequestObject) (generated.CleanupOperationalDataResponseObject, error) {
-	return nil, control.ErrNotImplemented
+// CleanupOperationalData takes the chosen classes' data from before the
+// cutoff out of the store, or counts it for a dry run. Analytics follows
+// from the cleanup once it commits.
+func (s *strictServer) CleanupOperationalData(ctx context.Context, request generated.CleanupOperationalDataRequestObject) (generated.CleanupOperationalDataResponseObject, error) {
+	body := request.Body
+	cleanup := control.MaintenanceCleanupRequest{Before: body.Before, DryRun: body.DryRun, Confirmation: stringFromPointer(body.Confirmation)}
+	switch application := stringFromPointer(body.ApplicationId); {
+	case body.Scope == generated.CleanupRequestScopeApplication && application == "":
+		return nil, control.InvalidField("/application_id", control.FieldRequired, "is required with scope application")
+	case body.Scope == generated.CleanupRequestScopeInstallation && body.ApplicationId != nil:
+		return nil, control.InvalidField("/application_id", control.FieldNotAllowed, "is only taken with scope application")
+	default:
+		cleanup.ApplicationID = application
+	}
+	for _, class := range body.Classes {
+		switch class {
+		case generated.Events:
+			cleanup.IncludeEvents = true
+		case generated.Dependencies:
+			cleanup.IncludeDependencies = true
+		case generated.BaselineFindings:
+			cleanup.IncludeBaselineFindings = true
+		case generated.AlertDeliveries:
+			cleanup.IncludeAlertDeliveries = true
+		}
+	}
+	report, err := s.server.store.MaintenanceCleanup(ctx, cleanup)
+	if err != nil {
+		return nil, err
+	}
+	answer := generated.CleanupReport{
+		Before: report.Before,
+		DryRun: report.DryRun,
+		Counts: generated.CleanupCounts{
+			Events:                  report.Counts.Events,
+			Dependencies:            report.Counts.Dependencies,
+			BaselineFindings:        report.Counts.BaselineFindings,
+			AlertDeliveries:         report.Counts.AlertDeliveries,
+			CascadedAlertDeliveries: report.Counts.CascadedAlertDeliveries,
+		},
+	}
+	if report.ApplicationID != "" {
+		answer.ApplicationId = &report.ApplicationID
+	}
+	answer.Outcomes.Postgres = generated.CleanupReportOutcomesPostgresDone
+	if report.DryRun {
+		answer.Outcomes.Postgres = generated.CleanupReportOutcomesPostgresSkipped
+	}
+	answer.Outcomes.Analytics = generated.CleanupReportOutcomesAnalytics(report.Analytics)
+	return generated.CleanupOperationalData200JSONResponse(answer), nil
 }

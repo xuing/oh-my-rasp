@@ -1481,9 +1481,9 @@ func alertCleanupOfOneApplicationKeepsAnothersDeliveries(t *testing.T, h alertHa
 	a.rule("", "Everywhere", "true")
 	a.fire("high")
 	b.fire("high")
-	cleanup := func(request control.MaintenanceCleanupRequest) map[string]int {
+	cleanup := func(request control.MaintenanceCleanupRequest) control.MaintenanceCleanupCounts {
 		t.Helper()
-		request.ApplicationID, request.Before, request.Confirmation = a.app.ID, time.Now().Add(time.Hour), "CLEAR_OPERATIONAL_DATA"
+		request.ApplicationID, request.Before, request.Confirmation = a.app.ID, time.Now().Add(time.Hour), control.CleanupConfirmation
 		report, err := store.MaintenanceCleanup(admin.In(t.Context()), request)
 		if err != nil {
 			t.Fatalf("cleanup: %v", err)
@@ -1492,12 +1492,12 @@ func alertCleanupOfOneApplicationKeepsAnothersDeliveries(t *testing.T, h alertHa
 	}
 	stored := func() [2]int { return [2]int{h.StoredDeliveries(t, a.app.ID), h.StoredDeliveries(t, b.app.ID)} }
 
-	if counts := cleanup(control.MaintenanceCleanupRequest{IncludeAlertDeliveries: true}); counts["alert_deliveries"] != 1 || stored() != [2]int{0, 1} {
-		t.Fatalf("cleaning application a's deliveries removes its one and keeps b's: counted %d, stored a and b %v", counts["alert_deliveries"], stored())
+	if counts := cleanup(control.MaintenanceCleanupRequest{IncludeAlertDeliveries: true}); counts.AlertDeliveries != 1 || stored() != [2]int{0, 1} {
+		t.Fatalf("cleaning application a's deliveries removes its one and keeps b's: counted %d, stored a and b %v", counts.AlertDeliveries, stored())
 	}
 	a.fire("high")
-	if counts := cleanup(control.MaintenanceCleanupRequest{IncludeEvents: true}); counts["events"] != 2 || stored() != [2]int{0, 1} {
-		t.Fatalf("cleaning application a's events removes both and the delivery of the second, and keeps b's: counted %d, stored a and b %v", counts["events"], stored())
+	if counts := cleanup(control.MaintenanceCleanupRequest{IncludeEvents: true}); counts.Events != 2 || counts.CascadedAlertDeliveries != 1 || stored() != [2]int{0, 1} {
+		t.Fatalf("cleaning application a's events removes both and the delivery of the second, and keeps b's: counted %+v, stored a and b %v", counts, stored())
 	}
 }
 

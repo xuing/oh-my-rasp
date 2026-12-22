@@ -47,16 +47,13 @@ type EventAnalytics interface {
 	// are every unpurged event of the month in one snapshot (see
 	// event_projection.go).
 	ReplaceEventMonth(ctx context.Context, month control.EventMonth, events iter.Seq2[control.ProjectedEvent, error]) error
-	IngestDependency(ctx context.Context, dep control.Dependency, environmentID string) error
+	// CleanUp takes what the cleanup names out of analytics.
+	CleanUp(ctx context.Context, cleanup control.AnalyticsCleanup) error
 	Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error)
 }
 
 type RuleOverheadAnalytics interface {
 	RecordRuleOverheads(ctx context.Context, samples []control.RuleOverheadSample) error
-}
-
-type MaintenanceAnalytics interface {
-	CleanupOperationalData(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error)
 }
 
 type SessionCache interface {
