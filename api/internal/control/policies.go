@@ -721,7 +721,6 @@ type AssignmentList struct {
 }
 
 type AssignmentQuery struct {
-	tenancy.Scope
 	ApplicationID string
 }
 
@@ -847,7 +846,6 @@ type PolicyPatch struct {
 }
 
 type PolicyQuery struct {
-	tenancy.Scope
 	Archived bool
 }
 

@@ -45,7 +45,8 @@ const agentColumns = `revision, id, application_id, environment_id, hostname, al
 // agentFilter selects agents of live applications.
 type agentFilter struct {
 	control.AgentQuery
-	id string
+	scope tenancy.Scope
+	id    string
 }
 
 // escapeLike makes text match itself in a LIKE pattern with ESCAPE '\'.
@@ -67,7 +68,7 @@ func (s *Store) agentViewsSQL(filter agentFilter, fleet control.AgentFleet, args
 	versionStatus := `CASE WHEN g.version_key IS NULL OR ` + minimumKey + `::text IS NULL THEN 'unknown'
 		WHEN g.version_key COLLATE "C" < ` + minimumKey + `::text THEN 'outdated' ELSE 'current' END`
 	where := []string{"a.deleted_at IS NULL"}
-	where, *args = filter.Scope.PostgreSQL("g.application_id", where, *args)
+	where, *args = filter.scope.PostgreSQL("g.application_id", where, *args)
 	if filter.id != "" {
 		where = append(where, "g.id = "+args.add(filter.id))
 	}
@@ -153,7 +154,7 @@ func reportedPolicyJoin(alias string, id string, applicationID string) string {
 // database; only the page reaches Go.
 func (s *Store) ListAgents(ctx context.Context, query control.AgentQuery) (control.AgentPage, error) {
 	return within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) (control.AgentPage, error) {
-		views, total, err := s.agentViews(ctx, tx, agentFilter{AgentQuery: query}, true)
+		views, total, err := s.agentViews(ctx, tx, agentFilter{AgentQuery: query, scope: tenancy.FromContext(ctx)}, true)
 		return control.AgentPage{Items: views, Total: total}, err
 	})
 }
@@ -168,7 +169,7 @@ func (s *Store) FleetHealth(ctx context.Context, query control.AgentQuery) (cont
 			return control.FleetHealth{}, err
 		}
 		var args sqlArgs
-		statement, policy := s.agentViewsSQL(agentFilter{AgentQuery: query}, fleet, &args)
+		statement, policy := s.agentViewsSQL(agentFilter{AgentQuery: query, scope: tenancy.FromContext(ctx)}, fleet, &args)
 		var health control.FleetHealth
 		var inconsistent bool
 		if err := tx.QueryRowContext(ctx, statement+`
@@ -189,10 +190,10 @@ func (s *Store) FleetHealth(ctx context.Context, query control.AgentQuery) (cont
 
 // AgentStatusGroups counts agents by application, environment and status in
 // the database, one row per group, as control.AgentStatus groups them.
-func (s *Store) AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]control.AgentStatusGroup, error) {
+func (s *Store) AgentStatusGroups(ctx context.Context) ([]control.AgentStatusGroup, error) {
 	var args sqlArgs
 	cutoff := args.add(s.now().UTC().Add(-s.offlineTTL()))
-	where, args := scope.PostgreSQL("g.application_id", []string{"a.deleted_at IS NULL"}, args)
+	where, args := tenancy.FromContext(ctx).PostgreSQL("g.application_id", []string{"a.deleted_at IS NULL"}, args)
 	rows, err := s.one().QueryContext(ctx, `
 		SELECT g.application_id, g.environment_id, derived.grouped, count(*), max(g.last_seen_at)
 		FROM agents g
@@ -223,7 +224,7 @@ func (s *Store) GetAgent(ctx context.Context, agentID string) (control.AgentView
 }
 
 func (s *Store) agentView(ctx context.Context, tx *sql.Tx, agentID string) (control.AgentView, error) {
-	views, _, err := s.agentViews(ctx, tx, agentFilter{AgentQuery: control.AgentQuery{Scope: tenancy.All(), IncludeIgnored: true}, id: agentID}, false)
+	views, _, err := s.agentViews(ctx, tx, agentFilter{AgentQuery: control.AgentQuery{IncludeIgnored: true}, scope: tenancy.All(), id: agentID}, false)
 	if err != nil {
 		return control.AgentView{}, err
 	}

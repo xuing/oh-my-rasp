@@ -77,10 +77,7 @@ func TestAlertDeliveryWorkerDeliversWebhookTargets(t *testing.T) {
 	if received["alert_rule_id"] != rule.ID || received["event_id"] != event.ID || received["severity"] != "high" {
 		t.Fatalf("unexpected webhook payload: %#v", received)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-	if err != nil {
-		t.Fatalf("list alert deliveries: %v", err)
-	}
+	deliveries := listDeliveries(t, store)
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 	if delivery.Status != "delivered" || delivery.Attempts != 1 || delivery.DeliveredAt == nil || delivery.LastError != "" {
 		t.Fatalf("expected delivered webhook delivery, got %#v", delivery)
@@ -164,10 +161,7 @@ func TestAlertDeliveryWorkerBlocksSSRFTargetsByDefault(t *testing.T) {
 			if processed != 1 {
 				t.Fatalf("expected 1 processed delivery, got %d", processed)
 			}
-			deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-			if err != nil {
-				t.Fatalf("list deliveries: %v", err)
-			}
+			deliveries := listDeliveries(t, store)
 			delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 			if delivery.Status != "failed" || delivery.Attempts != 1 {
 				t.Fatalf("expected immediate permanent failure for %s, got %#v", tc.target, delivery)
@@ -218,10 +212,7 @@ func TestAlertDeliveryWorkerBlocksDNSResolutionToPrivateIP(t *testing.T) {
 	if err != nil || processed != 1 {
 		t.Fatalf("process once: processed=%d err=%v", processed, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-	if err != nil {
-		t.Fatalf("list deliveries: %v", err)
-	}
+	deliveries := listDeliveries(t, store)
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 	if delivery.Status != "failed" || delivery.Attempts != 1 || delivery.LastError != "the https target hooks.internal.example is at a blocked address" {
 		t.Fatalf("expected immediate permanent DNS SSRF failure, got %#v", delivery)
@@ -281,10 +272,7 @@ func TestAlertDeliveryWorkerBlocksRedirects(t *testing.T) {
 	if targetHits.Load() != 0 {
 		t.Fatalf("expected redirect target to receive 0 hits, got %d", targetHits.Load())
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-	if err != nil {
-		t.Fatalf("list deliveries: %v", err)
-	}
+	deliveries := listDeliveries(t, store)
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 	if delivery.Status != "failed" || delivery.Attempts != 1 || !strings.Contains(delivery.LastError, "redirect") {
 		t.Fatalf("expected immediate permanent redirect failure, got %#v", delivery)
@@ -360,10 +348,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	if err != nil || processed != 2 {
 		t.Fatalf("attempt 1: processed=%d err=%v", processed, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-	if err != nil {
-		t.Fatalf("list deliveries: %v", err)
-	}
+	deliveries := listDeliveries(t, store)
 	perm := alertDeliveryForRule(t, deliveries, permanentRule.ID)
 	if perm.Status != "failed" || perm.Attempts != 1 {
 		t.Fatalf("expected 400 to fail immediately on attempt 1, got %#v", perm)
@@ -371,10 +356,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 
 	expectedDelays := []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second}
 	for i, delay := range expectedDelays {
-		deliveries, err = store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-		if err != nil {
-			t.Fatalf("list deliveries: %v", err)
-		}
+		deliveries = listDeliveries(t, store)
 		tr := alertDeliveryForRule(t, deliveries, transientRule.ID)
 		if tr.Status != "queued" || tr.Attempts != i+1 {
 			t.Fatalf("attempt %d: expected queued for a retry, got %#v", i+1, tr)
@@ -393,10 +375,7 @@ func TestAlertDeliveryWorkerExponentialBackoffAndPermanentFailure(t *testing.T) 
 	}
 
 	// After 5 total attempts, transient delivery must transition to permanent failed.
-	deliveries, err = store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-	if err != nil {
-		t.Fatalf("list deliveries: %v", err)
-	}
+	deliveries = listDeliveries(t, store)
 	tr := alertDeliveryForRule(t, deliveries, transientRule.ID)
 	if tr.Status != "failed" || tr.Attempts != 5 {
 		t.Fatalf("expected failed after 5 attempts, got %#v", tr)
@@ -431,6 +410,17 @@ func elapser(t *testing.T, db *sql.DB) func(d time.Duration) {
 }
 
 // newTestWorker is a worker with options a test means to be valid.
+// listDeliveries lists every application's deliveries. It states that scope
+// itself: the worker's own context carries none, in these tests as in the API.
+func listDeliveries(t *testing.T, store control.Store) []control.AlertDelivery {
+	t.Helper()
+	deliveries, err := store.ListAlertDeliveries(tenancy.WithScope(t.Context(), tenancy.All()), control.AlertDeliveryQuery{})
+	if err != nil {
+		t.Fatalf("list alert deliveries: %v", err)
+	}
+	return deliveries
+}
+
 // agentContext is ctx as the edge hands it to the store for a request of an
 // agent of the default application.
 func agentContext(t *testing.T, store control.Store, ctx context.Context) context.Context {
@@ -524,10 +514,7 @@ func TestAlertDeliveryWorkerConcurrentTwoWorkersNoDuplicates(t *testing.T) {
 	if got := deliveredCount.Load(); got != 1 {
 		t.Fatalf("expected exactly one webhook POST across two workers, got %d", got)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-	if err != nil {
-		t.Fatalf("list alert deliveries: %v", err)
-	}
+	deliveries := listDeliveries(t, store)
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 	if delivery.Status != "delivered" || delivery.Attempts != 1 {
 		t.Fatalf("expected delivered once, got %#v", delivery)
@@ -610,10 +597,7 @@ func TestAlertDeliveryWorkerReclaimsExpiredLease(t *testing.T) {
 		t.Fatalf("expected stale worker A to report 0 completed deliveries, got %d", processedA)
 	}
 
-	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-	if err != nil {
-		t.Fatalf("list alert deliveries: %v", err)
-	}
+	deliveries := listDeliveries(t, store)
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 	if delivery.Status != "delivered" || delivery.Attempts != 2 || delivery.LastError != "" {
 		t.Fatalf("expected worker B's delivered status preserved, its takeover the second attempt, got %#v", delivery)
@@ -697,10 +681,7 @@ func TestAlertDeliveryWorkerSendsNothingItsHoldCannotCover(t *testing.T) {
 					t.Fatalf("once the lease runs out the delivery is sent: %d %v", n, err)
 				}
 			}
-			deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-			if err != nil {
-				t.Fatal(err)
-			}
+			deliveries := listDeliveries(t, store)
 			delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 			wantAttempts := 1
 			if !tc.sends {
@@ -769,10 +750,7 @@ func TestAlertDeliveryWorkerFinishesTheSendInFlightWhenStopped(t *testing.T) {
 	}
 	close(release)
 	<-stopped
-	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	deliveries := listDeliveries(t, store)
 	var got []string
 	for _, delivery := range deliveries {
 		got = append(got, fmt.Sprintf("%s after %d", delivery.Status, delivery.Attempts))
@@ -824,10 +802,7 @@ func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) 
 	if err != nil || processed != 1 {
 		t.Fatalf("process once: processed=%d err=%v", processed, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
-	if err != nil {
-		t.Fatalf("list deliveries: %v", err)
-	}
+	deliveries := listDeliveries(t, store)
 	delivery := alertDeliveryForRule(t, deliveries, rule.ID)
 	if delivery.Status != "failed" || delivery.Attempts != 1 || !strings.Contains(delivery.LastError, "redirect") {
 		t.Fatalf("expected malformed 3xx Location to fail permanently on attempt 1 without retry, got %#v", delivery)

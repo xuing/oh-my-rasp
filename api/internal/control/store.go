@@ -9,13 +9,14 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
+// Store keeps the installation. Its lists and totals hold only the applications
+// of the scope on ctx (tenancy.FromContext), and a context without one sees
+// nothing: a caller no user signed in for states its own (tenancy.WithScope).
 type Store interface {
 	OperatorStore
-	ListApplications(ctx context.Context, scope tenancy.Scope) ([]Application, error)
+	ListApplications(ctx context.Context) ([]Application, error)
 	GetApplication(ctx context.Context, appID string) (Application, error)
 	CreateApplication(ctx context.Context, input Application) (Application, error)
 	UpdateApplication(ctx context.Context, appID string, patch ApplicationPatch) (Application, error)
@@ -29,7 +30,7 @@ type Store interface {
 	// all its pages.
 	FleetHealth(ctx context.Context, query AgentQuery) (FleetHealth, error)
 	GetAgent(ctx context.Context, agentID string) (AgentView, error)
-	AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]AgentStatusGroup, error)
+	AgentStatusGroups(ctx context.Context) ([]AgentStatusGroup, error)
 	UpdateAgent(ctx context.Context, agentID string, patch AgentPatch) (AgentView, error)
 	DeleteAgents(ctx context.Context, agentIDs []string) (AgentBatchOperationReport, error)
 	RegisterAgent(ctx context.Context, input Agent) (Agent, error)
@@ -76,7 +77,7 @@ type Store interface {
 	// worst check first.
 	ListBaselineChecks(ctx context.Context, query BaselineFindingQuery) (BaselineCheckPage, error)
 	Overview(ctx context.Context, query OverviewQuery) (Overview, error)
-	EventTotals(ctx context.Context, scope tenancy.Scope) (EventTotals, error)
+	EventTotals(ctx context.Context) (EventTotals, error)
 	Observability(ctx context.Context, query ObservabilityQuery) (ObservabilityReport, error)
 	// GetSystemSettings is the one reader of the installation-wide settings:
 	// the fleet's version status and the connect snippet read them here.

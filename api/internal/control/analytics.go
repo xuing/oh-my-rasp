@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // TimeBucket is the width of one point of a trend.
@@ -226,7 +224,6 @@ type Overview struct {
 // OverviewQuery asks for the overview of Window in the caller's scope,
 // narrowed to an application and one of its environments.
 type OverviewQuery struct {
-	tenancy.Scope
 	ApplicationID string
 	EnvironmentID string
 	Window        AnalyticsWindow
@@ -343,7 +340,6 @@ type Dataset[T any] struct {
 // ObservabilityQuery asks for runtime cost in the caller's scope. A zero From
 // or To leaves that end of the range open.
 type ObservabilityQuery struct {
-	tenancy.Scope
 	ApplicationID string
 	EnvironmentID string
 	From          time.Time

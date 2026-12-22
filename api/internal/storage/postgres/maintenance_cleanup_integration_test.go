@@ -148,7 +148,7 @@ func TestPostgresAnalyticsNoLongerCountsWhatACleanupTook(t *testing.T) {
 // application.
 func (e *projectionEnv) executions(t *testing.T) int {
 	t.Helper()
-	report, err := e.store.Observability(t.Context(), control.ObservabilityQuery{Scope: tenancy.Only(e.fixture.app.ID), ApplicationID: e.fixture.app.ID})
+	report, err := e.store.Observability(tenancy.WithScope(t.Context(), tenancy.Only(e.fixture.app.ID)), control.ObservabilityQuery{ApplicationID: e.fixture.app.ID})
 	if err != nil || !report.RuleOverhead.Available {
 		t.Fatalf("observability: %+v (%v)", report.RuleOverhead, err)
 	}

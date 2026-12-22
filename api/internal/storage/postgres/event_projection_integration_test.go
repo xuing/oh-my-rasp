@@ -93,7 +93,7 @@ func (e *projectionEnv) reconcile(t *testing.T) int {
 // fixture's application.
 func (e *projectionEnv) samples(t *testing.T) int {
 	t.Helper()
-	report, err := e.store.Observability(t.Context(), control.ObservabilityQuery{Scope: tenancy.Only(e.fixture.app.ID), ApplicationID: e.fixture.app.ID})
+	report, err := e.store.Observability(tenancy.WithScope(t.Context(), tenancy.Only(e.fixture.app.ID)), control.ObservabilityQuery{ApplicationID: e.fixture.app.ID})
 	if err != nil || !report.DetectionLatency.Available {
 		t.Fatalf("observability: %+v (%v)", report.DetectionLatency, err)
 	}

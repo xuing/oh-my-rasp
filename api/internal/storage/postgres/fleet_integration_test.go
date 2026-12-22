@@ -185,17 +185,17 @@ func requireField(t *testing.T, label string, err error, path string, code strin
 // takes its agents out of every agent read.
 func agentsOfDeletedApplicationsAreGone(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	app, env := f.application("Doomed")
 	agent := f.agent(app, env, "doomed-1")
-	page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID})
+	page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID})
 	if err != nil || page.Total != 1 || page.Items[0].ID != agent.ID {
 		t.Fatalf("before deletion: %#v, %v", page, err)
 	}
-	if err := store.DeleteApplication(admin.In(ctx), app.ID); err != nil {
+	if err := store.DeleteApplication(ctx, app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
-	page, err = store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), IncludeIgnored: true})
+	page, err = store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true})
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -205,7 +205,7 @@ func agentsOfDeletedApplicationsAreGone(t *testing.T, store control.Store, admin
 	if _, err := store.GetAgent(ctx, agent.ID); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("get agent of a deleted application: expected ErrNotFound, got %v", err)
 	}
-	report, err := store.DeleteAgents(admin.In(ctx), []string{agent.ID})
+	report, err := store.DeleteAgents(ctx, []string{agent.ID})
 	if err != nil || len(report.IDs) != 0 {
 		t.Fatalf("deleting an agent of a deleted application reports %#v, %v", report, err)
 	}
@@ -317,7 +317,7 @@ func concurrentIdenticalVersionsAllocateOnce(t *testing.T, store control.Store, 
 // archived.
 func policiesAreVisibleByScope(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	appA, envA := f.application("Visible A")
 	appB, envB := f.application("Visible B")
 	shared, ownA, ownB := f.policy("Shared", ""), f.policy("Own A", appA.ID), f.policy("Own B", appB.ID)
@@ -327,7 +327,7 @@ func policiesAreVisibleByScope(t *testing.T, store control.Store, admin storetes
 	f.assign(full(environmentScope(envA), shared.ID, 1))
 	scopeA := tenancy.Only(appA.ID)
 
-	summaries, err := store.ListPolicies(ctx, control.PolicyQuery{Scope: scopeA})
+	summaries, err := store.ListPolicies(tenancy.WithScope(ctx, scopeA), control.PolicyQuery{})
 	if err != nil {
 		t.Fatalf("list policies: %v", err)
 	}
@@ -354,8 +354,8 @@ func policiesAreVisibleByScope(t *testing.T, store control.Store, admin storetes
 	if _, err := setArchived(t, store, admin, ownB.ID, true); err != nil {
 		t.Fatalf("archive an unassigned policy: %v", err)
 	}
-	live, _ := store.ListPolicies(ctx, control.PolicyQuery{Scope: tenancy.All()})
-	gone, _ := store.ListPolicies(ctx, control.PolicyQuery{Scope: tenancy.All(), Archived: true})
+	live, _ := store.ListPolicies(ctx, control.PolicyQuery{})
+	gone, _ := store.ListPolicies(ctx, control.PolicyQuery{Archived: true})
 	if slices.ContainsFunc(live, func(p control.PolicySummary) bool { return p.ID == ownB.ID }) || !slices.ContainsFunc(gone, func(p control.PolicySummary) bool { return p.ID == ownB.ID && p.ArchivedAt != nil }) {
 		t.Fatalf("archived filter: live %#v archived %#v", live, gone)
 	}
@@ -596,7 +596,7 @@ func requireChanges(t *testing.T, label string, preview control.AssignmentPrevie
 // what the agent list says of its agents, and which assignment is in force.
 func coverageCountsWhatAgentsRun(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	app, production := f.application("Covered")
 	staging, empty := f.environment(app, "staging"), f.environment(app, "vacant")
 	bare, bareEnv := f.application("Uncovered")
@@ -617,12 +617,12 @@ func coverageCountsWhatAgentsRun(t *testing.T, store control.Store, admin storet
 		t.Fatal(err)
 	}
 	ignored := f.agent(app, production, "covered-ignored")
-	if _, err := store.UpdateAgent(admin.In(ctx), ignored.ID, control.AgentPatch{ExpectedRevision: ignored.Revision, Ignored: new(true)}); err != nil {
+	if _, err := store.UpdateAgent(ctx, ignored.ID, control.AgentPatch{ExpectedRevision: ignored.Revision, Ignored: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	f.agent(bare, bareEnv, "uncovered")
 
-	coverage, err := store.PolicyCoverage(ctx, control.AssignmentQuery{Scope: tenancy.Only(app.ID, bare.ID)})
+	coverage, err := store.PolicyCoverage(tenancy.WithScope(ctx, tenancy.Only(app.ID, bare.ID)), control.AssignmentQuery{})
 	if err != nil {
 		t.Fatalf("coverage: %v", err)
 	}
@@ -630,7 +630,7 @@ func coverageCountsWhatAgentsRun(t *testing.T, store control.Store, admin storet
 		t.Fatalf("one item per environment, four here: %#v", coverage)
 	}
 	for _, item := range coverage {
-		page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: item.ApplicationID, EnvironmentID: item.EnvironmentID})
+		page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: item.ApplicationID, EnvironmentID: item.EnvironmentID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -667,7 +667,7 @@ func coverageCountsWhatAgentsRun(t *testing.T, store control.Store, admin storet
 		}
 	}
 
-	one, err := store.PolicyCoverage(ctx, control.AssignmentQuery{Scope: tenancy.All(), ApplicationID: bare.ID})
+	one, err := store.PolicyCoverage(ctx, control.AssignmentQuery{ApplicationID: bare.ID})
 	if err != nil || len(one) != 1 || one[0].EnvironmentID != bareEnv.ID {
 		t.Fatalf("coverage of one application: %#v, %v", one, err)
 	}
@@ -714,7 +714,7 @@ func assignmentHistoryListsEveryChange(t *testing.T, store control.Store, admin 
 // views carry the effective policy and derived states.
 func agentsResolveTheirAssignments(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	app, env := f.application("Resolve")
 	var agents []control.Agent
 	for _, hostname := range []string{"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"} {
@@ -724,7 +724,7 @@ func agentsResolveTheirAssignments(t *testing.T, store control.Store, admin stor
 	if err != nil || empty.PolicyID != "" || empty.Version != 0 || len(empty.Rules) != 0 || empty.Config.Hardening != control.DefaultHardening() {
 		t.Fatalf("nothing assigned: %#v, %v", empty, err)
 	}
-	page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID, PolicyStatuses: []string{control.PolicyUnassigned}})
+	page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID, PolicyStatuses: []string{control.PolicyUnassigned}})
 	if err != nil || page.Total != len(agents) {
 		t.Fatalf("unassigned filter: %d of %d, %v", page.Total, len(agents), err)
 	}
@@ -761,7 +761,7 @@ func agentsResolveTheirAssignments(t *testing.T, store control.Store, admin stor
 // narrow the list.
 func fleetHealthSummarizesTheList(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	setMinimumAgentVersion(t, store, admin, "1.0.0")
 	app, env := f.application("Health")
 	policy := f.policy("Health", "")
@@ -781,11 +781,11 @@ func fleetHealthSummarizesTheList(t *testing.T, store control.Store, admin store
 	register("drifted", "0.9.0", "degraded", &control.AgentRuntimeState{InstalledPolicyID: policy.ID, InstalledPolicyVersion: 7})
 	register("refused", "nightly", "offline", &control.AgentRuntimeState{ControlWriteRefused: &yes})
 	ignored := register("ignored", "0.9.0", "online", &control.AgentRuntimeState{ControlWriteRefused: &yes})
-	if _, err := store.UpdateAgent(admin.In(ctx), ignored.ID, control.AgentPatch{ExpectedRevision: ignored.Revision, Ignored: &yes}); err != nil {
+	if _, err := store.UpdateAgent(ctx, ignored.ID, control.AgentPatch{ExpectedRevision: ignored.Revision, Ignored: &yes}); err != nil {
 		t.Fatalf("ignore: %v", err)
 	}
 
-	health, err := store.FleetHealth(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID})
+	health, err := store.FleetHealth(ctx, control.AgentQuery{ApplicationID: app.ID})
 	if want := (control.FleetHealth{Total: 3, Online: 2, Offline: 1, Outdated: 1, Drift: 2}); err != nil || health != want {
 		t.Fatalf("fleet health %+v, want %+v (%v)", health, want, err)
 	}
@@ -799,19 +799,19 @@ func fleetHealthSummarizesTheList(t *testing.T, store control.Store, admin store
 		return page.Total
 	}
 	if counted := (control.FleetHealth{
-		Total:    listed(control.AgentQuery{Scope: tenancy.All()}),
-		Online:   listed(control.AgentQuery{Scope: tenancy.All(), Connectivity: control.AgentOnline}),
-		Offline:  listed(control.AgentQuery{Scope: tenancy.All(), Connectivity: control.AgentOffline}),
-		Outdated: listed(control.AgentQuery{Scope: tenancy.All(), VersionStatuses: []string{control.VersionOutdated}}),
-		Drift:    listed(control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyDrift, control.PolicyRefused}}),
+		Total:    listed(control.AgentQuery{}),
+		Online:   listed(control.AgentQuery{Connectivity: control.AgentOnline}),
+		Offline:  listed(control.AgentQuery{Connectivity: control.AgentOffline}),
+		Outdated: listed(control.AgentQuery{VersionStatuses: []string{control.VersionOutdated}}),
+		Drift:    listed(control.AgentQuery{PolicyStatuses: []string{control.PolicyDrift, control.PolicyRefused}}),
 	}); counted != health {
 		t.Fatalf("fleet health %+v, the list's filters count %+v", health, counted)
 	}
-	all, err := store.FleetHealth(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID, IncludeIgnored: true})
+	all, err := store.FleetHealth(ctx, control.AgentQuery{ApplicationID: app.ID, IncludeIgnored: true})
 	if want := (control.FleetHealth{Total: 4, Online: 3, Offline: 1, Outdated: 2, Drift: 3}); err != nil || all != want {
 		t.Fatalf("fleet health with the ignored agent %+v, want %+v (%v)", all, want, err)
 	}
-	drifting, err := store.FleetHealth(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID, PolicyStatuses: []string{control.PolicyDrift}})
+	drifting, err := store.FleetHealth(ctx, control.AgentQuery{ApplicationID: app.ID, PolicyStatuses: []string{control.PolicyDrift}})
 	if want := (control.FleetHealth{Total: 1, Online: 1, Outdated: 1, Drift: 1}); err != nil || drifting != want {
 		t.Fatalf("fleet health of drifting agents %+v, want %+v (%v)", drifting, want, err)
 	}
@@ -819,7 +819,7 @@ func fleetHealthSummarizesTheList(t *testing.T, store control.Store, admin store
 
 func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	setMinimumAgentVersion(t, store, admin, "1.0.0")
 	app, env := f.application("Views")
 	policy := f.policy("Views", "")
@@ -843,7 +843,7 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 	report(refused, "offline", &control.AgentRuntimeState{ControlWriteRefused: &yes})
 
 	views := map[string]control.AgentView{}
-	page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID})
+	page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -886,15 +886,15 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 		query control.AgentQuery
 		want  []string
 	}{
-		"policy statuses":    {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyDrift, control.PolicyRefused}}, []string{"drifted", "refused"}},
-		"in sync":            {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyInSync}}, []string{"synced"}},
-		"not reported":       {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyNotReported}}, []string{"Silent"}},
-		"in sync or neither": {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyInSync, control.PolicyNotReported}}, []string{"Silent", "synced"}},
-		"no agent has none":  {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyUnassigned}}, nil},
-		"version statuses":   {control.AgentQuery{Scope: tenancy.All(), VersionStatuses: []string{control.VersionUnknown}}, []string{"refused"}},
-		"connectivity":       {control.AgentQuery{Scope: tenancy.All(), Connectivity: control.AgentOffline}, []string{"refused"}},
-		"search":             {control.AgentQuery{Scope: tenancy.All(), Search: "SIL"}, []string{"Silent"}},
-		"page":               {control.AgentQuery{Scope: tenancy.All(), Limit: 2, Offset: 1}, []string{"Silent", "synced"}},
+		"policy statuses":    {control.AgentQuery{PolicyStatuses: []string{control.PolicyDrift, control.PolicyRefused}}, []string{"drifted", "refused"}},
+		"in sync":            {control.AgentQuery{PolicyStatuses: []string{control.PolicyInSync}}, []string{"synced"}},
+		"not reported":       {control.AgentQuery{PolicyStatuses: []string{control.PolicyNotReported}}, []string{"Silent"}},
+		"in sync or neither": {control.AgentQuery{PolicyStatuses: []string{control.PolicyInSync, control.PolicyNotReported}}, []string{"Silent", "synced"}},
+		"no agent has none":  {control.AgentQuery{PolicyStatuses: []string{control.PolicyUnassigned}}, nil},
+		"version statuses":   {control.AgentQuery{VersionStatuses: []string{control.VersionUnknown}}, []string{"refused"}},
+		"connectivity":       {control.AgentQuery{Connectivity: control.AgentOffline}, []string{"refused"}},
+		"search":             {control.AgentQuery{Search: "SIL"}, []string{"Silent"}},
+		"page":               {control.AgentQuery{Limit: 2, Offset: 1}, []string{"Silent", "synced"}},
 	} {
 		tc.query.ApplicationID = app.ID
 		page, err := store.ListAgents(ctx, tc.query)
@@ -916,9 +916,9 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 		query control.AgentQuery
 		want  []string
 	}{
-		"unassigned":                       {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyUnassigned}}, []string{"bare"}},
-		"unassigned is not in sync":        {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyInSync}}, []string{"synced"}},
-		"unassigned with drift or refused": {control.AgentQuery{Scope: tenancy.All(), PolicyStatuses: []string{control.PolicyUnassigned, control.PolicyDrift}}, []string{"bare", "drifted"}},
+		"unassigned":                       {control.AgentQuery{PolicyStatuses: []string{control.PolicyUnassigned}}, []string{"bare"}},
+		"unassigned is not in sync":        {control.AgentQuery{PolicyStatuses: []string{control.PolicyInSync}}, []string{"synced"}},
+		"unassigned with drift or refused": {control.AgentQuery{PolicyStatuses: []string{control.PolicyUnassigned, control.PolicyDrift}}, []string{"bare", "drifted"}},
 	} {
 		tc.query.ApplicationID = ""
 		page, err := store.ListAgents(ctx, tc.query)
@@ -937,15 +937,15 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 	}
 
 	alias, no := "Primary", false
-	view, err := store.UpdateAgent(admin.In(ctx), silent.ID, control.AgentPatch{ExpectedRevision: silent.Revision, Alias: &alias, Ignored: &yes})
+	view, err := store.UpdateAgent(ctx, silent.ID, control.AgentPatch{ExpectedRevision: silent.Revision, Alias: &alias, Ignored: &yes})
 	if err != nil || view.Alias != "Primary" || view.IgnoredAt.IsZero() {
 		t.Fatalf("update agent: %#v, %v", view, err)
 	}
-	page, _ = store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID})
+	page, _ = store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID})
 	if page.Total != 3 {
 		t.Fatalf("ignored agents are left out by default: %d", page.Total)
 	}
-	if view, err = store.UpdateAgent(admin.In(ctx), silent.ID, control.AgentPatch{ExpectedRevision: view.Revision, Ignored: &no}); err != nil || !view.IgnoredAt.IsZero() {
+	if view, err = store.UpdateAgent(ctx, silent.ID, control.AgentPatch{ExpectedRevision: view.Revision, Ignored: &no}); err != nil || !view.IgnoredAt.IsZero() {
 		t.Fatalf("stop ignoring: %#v, %v", view, err)
 	}
 
@@ -963,7 +963,7 @@ func agentViewsDeriveTheirStates(t *testing.T, store control.Store, admin storet
 // report is recorded as online.
 func reportedStatusesMeanOneThing(t *testing.T, store control.Store, admin storetest.Actor) {
 	f := newFleet(t, store, admin)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	app, env := f.application("Statuses")
 	want := map[string]struct{ recorded, connectivity string }{
 		"":             {"online", control.AgentOnline},
@@ -986,11 +986,11 @@ func reportedStatusesMeanOneThing(t *testing.T, store control.Store, admin store
 			online++
 		}
 	}
-	page, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID, Connectivity: control.AgentOnline})
+	page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID, Connectivity: control.AgentOnline})
 	if err != nil || page.Total != online {
 		t.Fatalf("connectivity filter: %d online, want %d (%v)", page.Total, online, err)
 	}
-	health, err := store.FleetHealth(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID})
+	health, err := store.FleetHealth(ctx, control.AgentQuery{ApplicationID: app.ID})
 	if err != nil || health.Online != online {
 		t.Fatalf("fleet health: %d online, want %d as the connectivity filter counts (%v)", health.Online, online, err)
 	}
@@ -1038,7 +1038,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 		},
 	}
 	f := newFleet(t, store, admin)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	seen, refused := 7, true
 	reported := &control.AgentRuntimeState{InstalledPolicyID: "pol_seen", InstalledPolicyVersion: seen, ControlWriteRefused: &refused}
 	kinds := slices.Sorted(maps.Keys(corruptions))
@@ -1069,7 +1069,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 			// fails a read whatever page it would be on.
 			ignored := f.agent(app, canaryEnv, "ignored-"+kind)
 			yes := true
-			if _, err := store.UpdateAgent(admin.In(ctx), ignored.ID, control.AgentPatch{ExpectedRevision: ignored.Revision, Ignored: &yes}); err != nil {
+			if _, err := store.UpdateAgent(ctx, ignored.ID, control.AgentPatch{ExpectedRevision: ignored.Revision, Ignored: &yes}); err != nil {
 				t.Fatalf("%s: ignore: %v", what, err)
 			}
 			if side == "target" {
@@ -1084,7 +1084,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 				"connectivity matching none": {Connectivity: control.AgentOffline},
 				"a version status of none":   {VersionStatuses: []string{control.VersionOutdated}},
 			} {
-				query.Scope, query.ApplicationID = tenancy.All(), app.ID
+				query.ApplicationID = app.ID
 				if _, err := store.ListAgents(ctx, query); err != nil {
 					t.Fatalf("%s: %s narrows the inconsistent agents away: %v", what, label, err)
 				}
@@ -1094,7 +1094,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 				"a policy status":         {PolicyStatuses: []string{control.PolicyInSync}},
 				"the first page":          {Limit: 1},
 			} {
-				query.Scope, query.ApplicationID = tenancy.All(), app.ID
+				query.ApplicationID = app.ID
 				if _, err := store.ListAgents(ctx, query); !errors.Is(err, control.ErrInconsistentAssignment) {
 					t.Fatalf("%s: %s: expected the inconsistency, got %v", what, label, err)
 				}
@@ -1104,7 +1104,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 				return len(logs)
 			}
 			before, alias := audits(), "renamed"
-			if _, err := store.UpdateAgent(admin.In(ctx), inTarget.ID, control.AgentPatch{ExpectedRevision: inTarget.Revision, Alias: &alias}); !errors.Is(err, control.ErrInconsistentAssignment) || audits() != before {
+			if _, err := store.UpdateAgent(ctx, inTarget.ID, control.AgentPatch{ExpectedRevision: inTarget.Revision, Alias: &alias}); !errors.Is(err, control.ErrInconsistentAssignment) || audits() != before {
 				t.Fatalf("%s: renaming an inconsistent agent must change and audit nothing: %v, %d audits after %d", what, err, audits(), before)
 			}
 			for _, agent := range []*control.Agent{inTarget, inBaseline} {
@@ -1119,7 +1119,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 					t.Fatalf("%s: view: %v", label, err)
 				}
 			}
-			if _, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All(), ApplicationID: app.ID}); !errors.Is(err, control.ErrInconsistentAssignment) {
+			if _, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: app.ID}); !errors.Is(err, control.ErrInconsistentAssignment) {
 				t.Fatalf("%s: list: %v", what, err)
 			}
 
@@ -1133,7 +1133,7 @@ func TestPostgresStoreInconsistentAssignmentsAreUnavailable(t *testing.T) {
 			for label, draft := range refusals {
 				prepared := f.revision()
 				_, previewErr := store.PreviewPolicyAssignment(ctx, draft)
-				_, applyErr := store.ChangePolicyAssignment(admin.In(ctx), draft, prepared)
+				_, applyErr := store.ChangePolicyAssignment(ctx, draft, prepared)
 				if previewErr == nil || applyErr == nil || previewErr.Error() != applyErr.Error() || f.revision() != prepared {
 					t.Fatalf("%s: %s must be refused alike: preview %v, apply %v, revision %d after %d", what, label, previewErr, applyErr, f.revision(), prepared)
 				}
@@ -1609,7 +1609,7 @@ func TestPostgresStoreAgentsResolveTheInstallationPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	own := tenants[0]
 	if _, err := store.AuthorizeAgent(ctx, own.app.ID, own.app.Secret, "", "agt_missing"); !errors.Is(err, control.ErrAgentNotFound) {
 		t.Fatalf("credentials naming an unknown agent: expected ErrAgentNotFound, got %v", err)
@@ -1623,20 +1623,20 @@ func TestPostgresStoreAgentsResolveTheInstallationPolicy(t *testing.T) {
 
 	gone, goneEnv := f.application("Gone")
 	f.agent(gone, goneEnv, "gone-1")
-	if err := store.DeleteApplication(admin.In(ctx), gone.ID); err != nil {
+	if err := store.DeleteApplication(ctx, gone.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
 	live := len(agents[0]) + len(agents[1])
-	page, err := store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true, Scope: tenancy.All()})
+	page, err := store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true})
 	if err != nil || page.Total != live {
 		t.Fatalf("an unrestricted list holds the %d live agents: %d, %v", live, page.Total, err)
 	}
-	health, err := store.FleetHealth(ctx, control.AgentQuery{Scope: tenancy.All()})
+	health, err := store.FleetHealth(ctx, control.AgentQuery{})
 	if err != nil || health.Total != live || health.Online != live {
 		t.Fatalf("fleet health counts %d agents, %d online, want %d of both: %v", health.Total, health.Online, live, err)
 	}
 	counted := 0
-	groups, err := store.AgentStatusGroups(ctx, tenancy.All())
+	groups, err := store.AgentStatusGroups(ctx)
 	for _, group := range groups {
 		counted += group.Agents
 		if group.ApplicationID == gone.ID {
@@ -1647,7 +1647,7 @@ func TestPostgresStoreAgentsResolveTheInstallationPolicy(t *testing.T) {
 		t.Fatalf("status groups hold %d agents, want %d: %v", counted, live, err)
 	}
 	for i, tn := range tenants {
-		scoped, err := store.FleetHealth(ctx, control.AgentQuery{Scope: tenancy.Only(tn.app.ID)})
+		scoped, err := store.FleetHealth(tenancy.WithScope(ctx, tenancy.Only(tn.app.ID)), control.AgentQuery{})
 		if want := len(agents[i]); err != nil || scoped.Total != want {
 			t.Fatalf("fleet health scoped to application %d counts %d agents, want %d: %v", i, scoped.Total, want, err)
 		}

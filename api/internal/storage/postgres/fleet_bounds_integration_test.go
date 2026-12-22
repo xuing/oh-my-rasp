@@ -11,7 +11,6 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 // The database buckets agents for the canary with a function of its own, so the
@@ -65,20 +64,21 @@ func TestFleetReadsAreBoundedInSQL(t *testing.T) {
 		f.agent(fmt.Sprintf("bounded-%d", i))
 	}
 	store, rows := countingRows(t, f.store)
+	ctx := f.actor.In(t.Context())
 
-	page, err := store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, Limit: 7, Offset: 5})
+	page, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: f.app.ID, Limit: 7, Offset: 5})
 	if err != nil || page.Total != agents || len(page.Items) != 7 {
 		t.Fatalf("a page of 7 of %d: total %d items %d, %v", agents, page.Total, len(page.Items), err)
 	}
 	requireScanned(t, "a page of 7 agents", rows, 7+slack)
 	rows.reset()
-	filtered, err := store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyNotReported}, Limit: 3})
+	filtered, err := store.ListAgents(ctx, control.AgentQuery{ApplicationID: f.app.ID, PolicyStatuses: []string{control.PolicyNotReported}, Limit: 3})
 	if err != nil || filtered.Total != agents || len(filtered.Items) != 3 {
 		t.Fatalf("a filter is applied before the page: total %d items %d, %v", filtered.Total, len(filtered.Items), err)
 	}
 	requireScanned(t, "a filtered page of 3 agents", rows, 3+slack)
 	rows.reset()
-	policies, err := store.ListPolicies(t.Context(), control.PolicyQuery{})
+	policies, err := store.ListPolicies(ctx, control.PolicyQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestVersionStatusPagesReadOnePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	store, rows := countingRows(t, f.store)
-	page, err := store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, VersionStatuses: []string{control.VersionCurrent}, Limit: 1})
+	page, err := store.ListAgents(f.actor.In(t.Context()), control.AgentQuery{ApplicationID: f.app.ID, VersionStatuses: []string{control.VersionCurrent}, Limit: 1})
 	if err != nil || page.Total != current || len(page.Items) != 1 {
 		t.Fatalf("a one-row page of %d current agents: total %d items %d (%v)", current, page.Total, len(page.Items), err)
 	}
@@ -187,7 +187,7 @@ func TestAgentsStoredBeforeKeysAreKeyedAtStart(t *testing.T) {
 	if err := f.store.db.QueryRowContext(t.Context(), `SELECT count(*) FILTER (WHERE search_key IS NULL), count(*) FILTER (WHERE version_key IS NULL) FROM agents WHERE id LIKE 'agt_legacy_%'`).Scan(&unkeyed, &wrong); err != nil || unkeyed != 0 || wrong != 0 {
 		t.Fatalf("%d agents left without keys, %d without a version key (%v)", unkeyed, wrong, err)
 	}
-	page, err := f.store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: f.app.ID, Search: "istanbul-12", Limit: 1})
+	page, err := f.store.ListAgents(f.actor.In(t.Context()), control.AgentQuery{ApplicationID: f.app.ID, Search: "istanbul-12", Limit: 1})
 	if err != nil || page.Total != 15 || page.Items[0].DisplayName() != "İSTANBUL-1201" {
 		t.Fatalf("legacy agents are searched and ordered by their keys: total %d, %#v, %v", page.Total, page.Items, err)
 	}
@@ -199,11 +199,11 @@ func TestAgentsStoredBeforeKeysAreKeyedAtStart(t *testing.T) {
 // overrides it names, not one per environment.
 func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	f := newFleetFixture(t)
-	ctx := t.Context()
+	ctx := f.actor.In(t.Context())
 	const environments = 60
 	var overridden []control.PolicyScope
 	for i := range environments {
-		env, err := f.store.CreateEnvironment(f.actor.In(ctx), f.app.ID, control.Environment{Name: fmt.Sprintf("env-%02d", i), Kind: "staging"})
+		env, err := f.store.CreateEnvironment(ctx, f.app.ID, control.Environment{Name: fmt.Sprintf("env-%02d", i), Kind: "staging"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +217,7 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	for _, scope := range overridden {
 		f.assign(scope, f.policy.ID, 1)
 	}
-	other, err := f.store.CreateApplication(f.actor.In(ctx), control.Application{Name: "Elsewhere"})
+	other, err := f.store.CreateApplication(ctx, control.Application{Name: "Elsewhere"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	requireScanned(t, "an environment preview", rows, 8)
 	rows.reset()
 
-	list, err := store.ListPolicyAssignments(ctx, control.AssignmentQuery{Scope: tenancy.All(), ApplicationID: other.ID})
+	list, err := store.ListPolicyAssignments(ctx, control.AssignmentQuery{ApplicationID: other.ID})
 	if err != nil || len(list.Items) != 1 {
 		t.Fatalf("another application's list: %d items (%v)", len(list.Items), err)
 	}
@@ -305,7 +305,7 @@ func TestAgentStatusGroupsAreAggregatedInSQL(t *testing.T) {
 		}
 	}
 	store, rows := countingRows(t, f.store)
-	groups, err := store.AgentStatusGroups(t.Context(), tenancy.All())
+	groups, err := store.AgentStatusGroups(f.actor.In(t.Context()))
 	if err != nil || len(groups) != 2 {
 		t.Fatalf("groups %+v (%v)", groups, err)
 	}

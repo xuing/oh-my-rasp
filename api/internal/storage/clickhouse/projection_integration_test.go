@@ -174,7 +174,7 @@ func TestDetectionLatencyReadsTheTypedColumn(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT countIf(latency_us IS NULL) FROM security_events`).Scan(&nulls); err != nil || nulls != 2 {
 		t.Fatalf("expected the two events without a numeric latency stored as NULL, got %d (%v)", nulls, err)
 	}
-	report, err := analytics.Observability(ctx, control.ObservabilityQuery{Scope: tenancy.Only("app"), ApplicationID: "app"})
+	report, err := analytics.Observability(tenancy.WithScope(ctx, tenancy.Only("app")), control.ObservabilityQuery{ApplicationID: "app"})
 	if err != nil {
 		t.Fatal(err)
 	}

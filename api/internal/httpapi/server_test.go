@@ -108,7 +108,7 @@ func TestApplicationDeleteAnswersNoContentThenNotFound(t *testing.T) {
 	if deleted.Code != http.StatusNoContent {
 		t.Fatalf("expected application delete to return 204, got %d: %s", deleted.Code, deleted.Body.String())
 	}
-	applications, err := client.store.ListApplications(t.Context(), tenancy.All())
+	applications, err := client.store.ListApplications(tenancy.WithScope(t.Context(), tenancy.All()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,11 +477,12 @@ func TestSingleEventIngestQueuesAlertDeliveriesWithoutAuditing(t *testing.T) {
 		"attributes":     map[string]any{"exception_class": "java.lang.IllegalStateException"},
 	})
 
-	errorEvents, err := client.store.ListEvents(tenancy.WithScope(t.Context(), tenancy.All()), control.EventFilter{Types: []string{"error"}}, nil, 10)
+	ctx := tenancy.WithScope(t.Context(), tenancy.All())
+	errorEvents, err := client.store.ListEvents(ctx, control.EventFilter{Types: []string{"error"}}, nil, 10)
 	if err != nil || len(errorEvents.Items) != 1 || errorEvents.Items[0].Hook != "servlet" || errorEvents.Items[0].Attributes["exception_class"] != "java.lang.IllegalStateException" {
 		t.Fatalf("expected the error event with its attributes, got %#v (%v)", errorEvents.Items, err)
 	}
-	deliveries, err := client.store.ListAlertDeliveries(t.Context(), control.AlertDeliveryQuery{Scope: tenancy.All()})
+	deliveries, err := client.store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{})
 	if err != nil || len(deliveries) != 2 {
 		t.Fatalf("expected attack and crash alert deliveries, got %#v (%v)", deliveries, err)
 	}
@@ -719,7 +720,7 @@ func (c *testClient) createAlertRule(t *testing.T, rule control.AlertRule) strin
 
 func (c *testClient) countAlertDeliveries(t *testing.T, ruleID string) int {
 	t.Helper()
-	deliveries, err := c.store.ListAlertDeliveries(t.Context(), control.AlertDeliveryQuery{Scope: tenancy.All()})
+	deliveries, err := c.store.ListAlertDeliveries(tenancy.WithScope(t.Context(), tenancy.All()), control.AlertDeliveryQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -188,7 +188,7 @@ func TestAlertRuleInputIsRefusedWithFieldErrors(t *testing.T) {
 			t.Errorf("%s: expected 400 %v, got %d %v", name, tc.want, status, answer)
 		}
 	}
-	if rules, _ := client.store.ListAlertRules(t.Context()); len(rules) != 0 {
+	if rules, _ := client.store.ListAlertRules(tenancy.WithScope(t.Context(), tenancy.All())); len(rules) != 0 {
 		t.Fatalf("a refused request must store nothing: %v", rules)
 	}
 
@@ -326,7 +326,7 @@ func TestAlertTargetTestUsesTheDeliveryTransportAndStoresNoDelivery(t *testing.T
 	if _, answer = client.call(t, http.MethodPost, "/api/v1/alert-rules/test", token, map[string]any{"target": webhook.URL}); answer["status_code"] != float64(404) || answer["delivered"] != false {
 		t.Fatalf("a client error is reported with its status: %v", answer)
 	}
-	if deliveries, err := client.store.ListAlertDeliveries(t.Context(), control.AlertDeliveryQuery{Scope: tenancy.All()}); err != nil || len(deliveries) != 0 {
+	if deliveries, err := client.store.ListAlertDeliveries(tenancy.WithScope(t.Context(), tenancy.All()), control.AlertDeliveryQuery{}); err != nil || len(deliveries) != 0 {
 		t.Fatalf("a test is not a delivery: %v %v", deliveries, err)
 	}
 	// The test is audited, with the scheme and host of the target only.

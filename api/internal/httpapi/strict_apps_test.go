@@ -229,7 +229,7 @@ func TestListApplicationsReturnsTheCallersScopeWithEnvironmentsAndFleetCounts(t 
 	}{{visible, visibleEnv}, {visible, visibleEnv}, {hidden, hiddenEnv}} {
 		client.registerAgent(t, appHeaders(target.app.ID, target.app.Secret), target.env, "host")
 	}
-	agents, err := client.store.ListAgents(t.Context(), control.AgentQuery{Scope: tenancy.All(), ApplicationID: visible.ID})
+	agents, err := client.store.ListAgents(tenancy.WithScope(t.Context(), tenancy.All()), control.AgentQuery{ApplicationID: visible.ID})
 	if err != nil || len(agents.Items) != 2 {
 		t.Fatalf("expected two registered agents: %v (%v)", agents, err)
 	}

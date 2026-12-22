@@ -286,9 +286,8 @@ func openAPIAgentPolicyDocument(document control.AgentPolicy) generated.AgentPol
 
 // controlAgentQuery checks the agent list's parameters, which the generated
 // server does not.
-func controlAgentQuery(ctx context.Context, params generated.ListAgentsParams) (control.AgentQuery, error) {
+func controlAgentQuery(params generated.ListAgentsParams) (control.AgentQuery, error) {
 	query := control.AgentQuery{
-		Scope:          tenancy.FromContext(ctx),
 		ApplicationID:  stringFromPointer(params.ApplicationId),
 		EnvironmentID:  stringFromPointer(params.EnvironmentId),
 		IncludeIgnored: params.Ignored != nil && *params.Ignored,

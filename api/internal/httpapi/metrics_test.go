@@ -28,12 +28,12 @@ func scraperContext() context.Context {
 	return tenancy.WithScope(context.Background(), tenancy.All())
 }
 
-func (s *spyMetricsStore) AgentStatusGroups(ctx context.Context, scope tenancy.Scope) ([]control.AgentStatusGroup, error) {
+func (s *spyMetricsStore) AgentStatusGroups(ctx context.Context) ([]control.AgentStatusGroup, error) {
 	s.statusGroupCalls.Add(1)
 	if s.delay > 0 {
 		time.Sleep(s.delay)
 	}
-	return s.Store.AgentStatusGroups(ctx, scope)
+	return s.Store.AgentStatusGroups(ctx)
 }
 
 // ListAgents is never what a scrape reads: it materializes every agent.
@@ -190,7 +190,7 @@ func TestDerivedOfflineStatusAcrossAgentsOverviewAndMetrics(t *testing.T) {
 	// Advance another 31s: agentA is 91s old (> 90s TTL -> offline), agentB is 31s old (online).
 	advance(31 * time.Second)
 
-	agents, err := store.ListAgents(ctx, control.AgentQuery{Scope: tenancy.All()})
+	agents, err := store.ListAgents(ctx, control.AgentQuery{})
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}

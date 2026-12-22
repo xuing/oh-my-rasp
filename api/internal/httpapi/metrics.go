@@ -122,15 +122,14 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 	writeMetricHeader(b, "ohmyrasp_metrics_scrape_error", "Whether a metrics scrape failed to collect a source from the control store", "gauge")
 	scrapeErrors := map[string]float64{"agents": 0, "overview": 0, "events": 0, "observability": 0}
 
-	scope := tenancy.FromContext(ctx)
-	groups, err := store.AgentStatusGroups(ctx, scope)
+	groups, err := store.AgentStatusGroups(ctx)
 	if err != nil {
 		scrapeErrors["agents"] = 1
 	} else {
 		renderAgentMetrics(b, groups)
 	}
 
-	totals, err := store.EventTotals(ctx, scope)
+	totals, err := store.EventTotals(ctx)
 	if err != nil {
 		scrapeErrors["overview"] = 1
 	} else {
@@ -144,14 +143,14 @@ func (m *metricsRecorder) renderStoreMetrics(ctx context.Context, b *strings.Bui
 		renderEventFreshnessMetrics(b, latestByType, scrapeTime)
 	}
 
-	report, err := store.Observability(ctx, control.ObservabilityQuery{Scope: scope})
+	report, err := store.Observability(ctx, control.ObservabilityQuery{})
 	if err != nil {
 		scrapeErrors["observability"] = 1
 	} else {
 		renderObservabilityMetrics(b, report)
 	}
 
-	if lag, ok := store.(eventProjectionLag); ok && scope.IsAll() {
+	if lag, ok := store.(eventProjectionLag); ok && tenancy.FromContext(ctx).IsAll() {
 		scrapeErrors["event_projection"] = 0
 		if months, err := lag.UnprojectedEventMonths(ctx); err != nil {
 			scrapeErrors["event_projection"] = 1

@@ -463,8 +463,7 @@ func dispatchOne(t *testing.T, store *Store, token string) string {
 // application's.
 func mustListDeliveries(t *testing.T, store *Store, query control.AlertDeliveryQuery) []control.AlertDelivery {
 	t.Helper()
-	query.Scope = tenancy.All()
-	deliveries, err := store.ListAlertDeliveries(t.Context(), query)
+	deliveries, err := store.ListAlertDeliveries(tenancy.WithScope(t.Context(), tenancy.All()), query)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -820,8 +819,7 @@ func (f alertFixture) delivery(ruleID string) control.AlertDelivery {
 // deliveries lists the deliveries the query selects among every application's.
 func (f alertFixture) deliveries(query control.AlertDeliveryQuery) []control.AlertDelivery {
 	f.t.Helper()
-	query.Scope = tenancy.All()
-	deliveries, err := f.store.ListAlertDeliveries(f.t.Context(), query)
+	deliveries, err := f.store.ListAlertDeliveries(tenancy.WithScope(f.t.Context(), tenancy.All()), query)
 	if err != nil {
 		f.t.Fatalf("list deliveries: %v", err)
 	}
@@ -902,7 +900,7 @@ func alertRulesOfDeletedApplicationsAreAbsent(t *testing.T, h alertHarness) {
 	if err := store.DeleteApplication(admin.In(ctx), f.app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
-	rules, err := store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: tenancy.All()})
+	rules, err := store.ListAlertRules(ctx, control.AlertRuleQuery{})
 	if err != nil {
 		t.Fatalf("list rules: %v", err)
 	}
@@ -954,7 +952,7 @@ func alertConditionOfAnEarlierVersionStaysLegacy(t *testing.T, h alertHarness) {
 	check := func(when string, wantFired map[string]int, wantLegacy map[string]bool) {
 		t.Helper()
 		f.fireHook("sql", "high")
-		listed, err := h.Store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: tenancy.All(), ApplicationID: f.app.ID})
+		listed, err := h.Store.ListAlertRules(ctx, control.AlertRuleQuery{ApplicationID: f.app.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1008,7 +1006,7 @@ func alertRuleDeleteKeepsHistory(t *testing.T, h alertHarness) {
 	if _, err := store.GetAlertRule(ctx, rule.ID); !errors.Is(err, control.ErrNotFound) {
 		t.Fatalf("expected a deleted rule to be missing, got %v", err)
 	}
-	if rules, _ := store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: tenancy.All()}); slices.Contains(ruleIDs(rules), rule.ID) {
+	if rules, _ := store.ListAlertRules(ctx, control.AlertRuleQuery{}); slices.Contains(ruleIDs(rules), rule.ID) {
 		t.Fatalf("a deleted rule is still listed")
 	}
 	if owners, _ := store.ResourceOwners(ctx, control.ResourceAlertRule, []string{rule.ID}); len(owners) != 0 {
@@ -1125,7 +1123,7 @@ func alertDeliveriesFilterAndPage(t *testing.T, h alertHarness) {
 	if got, of := f.deliveries(control.AlertDeliveryQuery{RuleID: sent.AlertRuleID, Status: "queued"}), f.deliveries(control.AlertDeliveryQuery{RuleID: sent.AlertRuleID}); len(got) != len(of)-1 {
 		t.Fatalf("rule and status filters: %s of %s", brief(got), brief(of))
 	}
-	if got, err := f.store.ListAlertDeliveries(t.Context(), control.AlertDeliveryQuery{Scope: tenancy.Only("app_elsewhere")}); err != nil || len(got) != 0 {
+	if got, err := f.store.ListAlertDeliveries(tenancy.WithScope(t.Context(), tenancy.Only("app_elsewhere")), control.AlertDeliveryQuery{}); err != nil || len(got) != 0 {
 		t.Fatalf("scope must hide other applications' deliveries: %s", brief(got))
 	}
 
@@ -1165,7 +1163,7 @@ func alertRulesOfTheInstallationAreReadOnlyToScopedCallers(t *testing.T, h alert
 	foreignRule := f.rule(other.app.ID, "Foreign", "true")
 	scoped := scopedOperator(t, store, admin, "rules", f.app.ID).In(t.Context())
 
-	rules, err := store.ListAlertRules(scoped, control.AlertRuleQuery{Scope: tenancy.Only(f.app.ID)})
+	rules, err := store.ListAlertRules(scoped, control.AlertRuleQuery{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -1255,7 +1253,7 @@ func alertRulesStoreWhatTheContractAllows(t *testing.T, h alertHarness) {
 		t.Fatalf("a rule that never fired has no last delivery: %#v %v", got, err)
 	}
 	f.fire("critical")
-	listed, err := store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: tenancy.All(), ApplicationID: f.app.ID})
+	listed, err := store.ListAlertRules(ctx, control.AlertRuleQuery{ApplicationID: f.app.ID})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -1326,7 +1324,7 @@ func alertLastDeliveryShowsOnlyWhatTheCallerMaySee(t *testing.T, h alertHarness)
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
-		query := control.AlertRuleQuery{Scope: tenancy.FromContext(ctx), ApplicationID: applicationID}
+		query := control.AlertRuleQuery{ApplicationID: applicationID}
 		listed, err := store.ListAlertRules(ctx, query)
 		if err != nil {
 			t.Fatalf("list: %v", err)

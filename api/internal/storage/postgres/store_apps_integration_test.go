@@ -198,7 +198,7 @@ func TestPostgresApplicationWritesMapConstraintViolations(t *testing.T) {
 // environment are deleted while the read is between its statements.
 func TestPostgresApplicationReadsShowOneSnapshot(t *testing.T) {
 	store, admin := openStore(t)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	app, env := newApplicationWithEnvironment(t, store, admin)
 	if _, err := storetest.RegisterAgent(ctx, store, app.ID, app.Secret, control.Agent{EnvironmentID: env.ID, Hostname: "snap-1", Version: "1.0.0"}); err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestPostgresApplicationReadsShowOneSnapshot(t *testing.T) {
 	for name, read := range map[string]func(*Store) (control.Application, error){
 		"get": func(s *Store) (control.Application, error) { return s.GetApplication(ctx, app.ID) },
 		"list": func(s *Store) (control.Application, error) {
-			apps, err := s.ListApplications(ctx, tenancy.All())
+			apps, err := s.ListApplications(ctx)
 			for _, listed := range apps {
 				if listed.ID == app.ID {
 					return listed, err
@@ -245,7 +245,7 @@ func TestPostgresApplicationReadsShowOneSnapshot(t *testing.T) {
 			}
 			// Put the deleted rows back for the next round.
 			var err error
-			env, err = store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "production", Kind: "production"})
+			env, err = store.CreateEnvironment(ctx, app.ID, control.Environment{Name: "production", Kind: "production"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -258,7 +258,7 @@ func TestPostgresApplicationReadsShowOneSnapshot(t *testing.T) {
 
 func listedApplication(t *testing.T, store control.Store, scope tenancy.Scope, id string) (control.Application, bool) {
 	t.Helper()
-	apps, err := store.ListApplications(t.Context(), scope)
+	apps, err := store.ListApplications(tenancy.WithScope(t.Context(), scope))
 	if err != nil {
 		t.Fatalf("list applications: %v", err)
 	}
@@ -388,13 +388,13 @@ func TestPostgresStoreReadsApplications(t *testing.T) {
 // nothing is left behind, not even the application's own name.
 func TestPostgresStoreCreatesApplicationsAtomically(t *testing.T) {
 	store, admin := openStore(t)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	name := "Atomic " + control.NewID("app")
-	_, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name, Environments: []control.Environment{
+	_, err := store.CreateApplication(ctx, control.Application{Name: name, Environments: []control.Environment{
 		{Name: "qa", Kind: "test"}, {Name: "qa", Kind: "staging"},
 	}})
 	requireConflict(t, "duplicate initial environments", err, control.ErrEnvironmentNameTaken)
-	apps, err := store.ListApplications(ctx, tenancy.All())
+	apps, err := store.ListApplications(ctx)
 	if err != nil {
 		t.Fatalf("list applications: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestPostgresStoreCreatesApplicationsAtomically(t *testing.T) {
 			t.Fatalf("the refused application was stored: %#v", app)
 		}
 	}
-	created, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name, Environments: []control.Environment{{Name: "qa", Kind: "test"}}})
+	created, err := store.CreateApplication(ctx, control.Application{Name: name, Environments: []control.Environment{{Name: "qa", Kind: "test"}}})
 	if err != nil || len(created.Environments) != 1 {
 		t.Fatalf("the name must be free after the refusal, got %#v (%v)", created, err)
 	}
@@ -601,13 +601,13 @@ func TestPostgresStoreRotatesSecretsByVersion(t *testing.T) {
 // starts empty.
 func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 	store, admin := openStore(t)
-	ctx := t.Context()
+	ctx := admin.In(t.Context())
 	name := "Gone " + control.NewID("app")
-	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name, Environments: []control.Environment{{Name: "production", Kind: "production"}}})
+	app, err := store.CreateApplication(ctx, control.Application{Name: name, Environments: []control.Environment{{Name: "production", Kind: "production"}}})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	survivor, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Survivor " + control.NewID("app")})
+	survivor, err := store.CreateApplication(ctx, control.Application{Name: "Survivor " + control.NewID("app")})
 	if err != nil {
 		t.Fatalf("create second application: %v", err)
 	}
@@ -623,7 +623,7 @@ func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 		t.Fatalf("policy of a live application's agent: %v", err)
 	}
 	reporting := storetest.AsAgentOf(t, store, app)
-	if err := store.DeleteApplication(admin.In(ctx), app.ID); err != nil {
+	if err := store.DeleteApplication(ctx, app.ID); err != nil {
 		t.Fatalf("delete application: %v", err)
 	}
 
@@ -639,16 +639,16 @@ func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 	_, err = store.GetApplication(ctx, app.ID)
 	notFound("get application", err)
 	label := "x"
-	_, err = editApplication(admin.In(ctx), store, app.ID, control.ApplicationPatch{Description: &label})
+	_, err = editApplication(ctx, store, app.ID, control.ApplicationPatch{Description: &label})
 	notFound("update application", err)
-	_, err = store.RotateApplicationSecret(admin.In(ctx), app.ID, 1)
+	_, err = store.RotateApplicationSecret(ctx, app.ID, 1)
 	notFound("rotate secret", err)
-	notFound("delete application again", store.DeleteApplication(admin.In(ctx), app.ID))
-	_, err = store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "late", Kind: "test"})
+	notFound("delete application again", store.DeleteApplication(ctx, app.ID))
+	_, err = store.CreateEnvironment(ctx, app.ID, control.Environment{Name: "late", Kind: "test"})
 	notFound("create environment", err)
-	_, err = editEnvironment(admin.In(ctx), store, app.ID, env.ID, control.EnvironmentPatch{Name: &label})
+	_, err = editEnvironment(ctx, store, app.ID, env.ID, control.EnvironmentPatch{Name: &label})
 	notFound("update environment", err)
-	notFound("delete environment", store.DeleteEnvironment(admin.In(ctx), app.ID, env.ID))
+	notFound("delete environment", store.DeleteEnvironment(ctx, app.ID, env.ID))
 	_, err = store.ScopeSettings(ctx, control.SettingsScope{ApplicationID: app.ID})
 	notFound("application settings", err)
 	_, err = store.ScopeSettings(ctx, control.SettingsScope{ApplicationID: app.ID, EnvironmentID: env.ID})
@@ -657,11 +657,11 @@ func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 	notFound("resolved config", err)
 	_, err = store.GetAgentPolicy(ctx, agent.ID)
 	notFound("agent policy", err)
-	_, err = store.UpdateAgent(admin.In(ctx), agent.ID, control.AgentPatch{Alias: new("alias")})
+	_, err = store.UpdateAgent(ctx, agent.ID, control.AgentPatch{Alias: new("alias")})
 	notFound("agent alias", err)
-	_, err = store.UpdateAgent(admin.In(ctx), agent.ID, control.AgentPatch{Ignored: new(true)})
+	_, err = store.UpdateAgent(ctx, agent.ID, control.AgentPatch{Ignored: new(true)})
 	notFound("agent ignore", err)
-	if report, err := store.DeleteAgents(admin.In(ctx), []string{agent.ID}); err != nil || report.Count != 0 || len(report.IDs) != 0 {
+	if report, err := store.DeleteAgents(ctx, []string{agent.ID}); err != nil || report.Count != 0 || len(report.IDs) != 0 {
 		t.Fatalf("a batch delete deletes no agent of a deleted application: %#v, %v", report, err)
 	}
 	if _, err := store.HeartbeatAgent(reporting, agent.ID, "online"); !errors.Is(err, control.ErrUnauthorized) {
@@ -687,13 +687,16 @@ func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 			t.Fatalf("%s owners of a deleted application: %v (%v)", kind, owners, err)
 		}
 	}
-	for _, query := range []control.AgentQuery{{ApplicationID: app.ID, Scope: tenancy.All()}, {EnvironmentID: env.ID, Scope: tenancy.All()}, {Scope: tenancy.Only(app.ID)}} {
-		agents, err := store.ListAgents(ctx, query)
+	for _, read := range []struct {
+		ctx   context.Context
+		query control.AgentQuery
+	}{{ctx, control.AgentQuery{ApplicationID: app.ID}}, {ctx, control.AgentQuery{EnvironmentID: env.ID}}, {tenancy.WithScope(ctx, tenancy.Only(app.ID)), control.AgentQuery{}}} {
+		agents, err := store.ListAgents(read.ctx, read.query)
 		if err != nil || agents.Total != 0 || len(agents.Items) != 0 {
-			t.Fatalf("a deleted application has no agents for %#v, got %#v (%v)", query, agents, err)
+			t.Fatalf("a deleted application has no agents for %#v, got %#v (%v)", read.query, agents, err)
 		}
 	}
-	all, err := store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true, Scope: tenancy.All()})
+	all, err := store.ListAgents(ctx, control.AgentQuery{IncludeIgnored: true})
 	if err != nil {
 		t.Fatalf("list agents: %v", err)
 	}
@@ -701,7 +704,7 @@ func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 		t.Fatal("a deleted application's agent was listed")
 	}
 
-	reborn, err := store.CreateApplication(admin.In(ctx), control.Application{Name: name})
+	reborn, err := store.CreateApplication(ctx, control.Application{Name: name})
 	if err != nil {
 		t.Fatalf("a deleted application's name must be reusable: %v", err)
 	}
@@ -722,8 +725,8 @@ func TestPostgresStoreHidesDeletedApplicationDependents(t *testing.T) {
 // checks hold while all of them race.
 func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T) {
 	store, admin := openStore(t)
-	ctx := t.Context()
-	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Race " + control.NewID("app")})
+	ctx := admin.In(t.Context())
+	app, err := store.CreateApplication(ctx, control.Application{Name: "Race " + control.NewID("app")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
@@ -733,7 +736,7 @@ func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T
 		err   error
 	}
 	newEnvironment := func(t *testing.T, label string) control.Environment {
-		env, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: label, Kind: "test"})
+		env, err := store.CreateEnvironment(ctx, app.ID, control.Environment{Name: label, Kind: "test"})
 		if err != nil {
 			t.Fatalf("%s: create environment: %v", label, err)
 		}
@@ -776,7 +779,7 @@ func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T
 				t.Fatalf("%s: a registration must succeed or find the environment gone, got %v", what, result.err)
 			}
 		}
-		agents, err := store.ListAgents(ctx, control.AgentQuery{EnvironmentID: env.ID, Scope: tenancy.All()})
+		agents, err := store.ListAgents(ctx, control.AgentQuery{EnvironmentID: env.ID})
 		if err != nil {
 			t.Fatalf("%s: list agents: %v", what, err)
 		}
@@ -812,7 +815,7 @@ func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T
 
 	t.Run("deletion first", func(t *testing.T) {
 		env := newEnvironment(t, "deletion-first")
-		deleteErr := store.DeleteEnvironment(admin.In(ctx), app.ID, env.ID)
+		deleteErr := store.DeleteEnvironment(ctx, app.ID, env.ID)
 		start := make(chan struct{})
 		var wg sync.WaitGroup
 		results := registerAll(env, start, &wg)
@@ -830,7 +833,7 @@ func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T
 		results := registerAll(env, start, &wg)
 		close(start)
 		wg.Wait()
-		deleteErr := store.DeleteEnvironment(admin.In(ctx), app.ID, env.ID)
+		deleteErr := store.DeleteEnvironment(ctx, app.ID, env.ID)
 		if named := check(t, "registrations first", env, results, deleteErr); named != registrations {
 			t.Fatalf("the deletion after %d registrations must be refused naming %d agents, got %v", registrations, registrations, deleteErr)
 		}
@@ -847,7 +850,7 @@ func TestPostgresStoreSerializesRegistrationWithEnvironmentDeletion(t *testing.T
 				go func() {
 					defer wg.Done()
 					<-start
-					deleteErr = store.DeleteEnvironment(admin.In(ctx), app.ID, env.ID)
+					deleteErr = store.DeleteEnvironment(ctx, app.ID, env.ID)
 				}()
 			}
 			if round%2 == 0 {

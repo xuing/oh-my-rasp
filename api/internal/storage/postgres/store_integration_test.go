@@ -11,7 +11,6 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
@@ -47,8 +46,8 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if !containsUser(users, admin.ID) {
 		t.Fatalf("expected seeded admin user in %#v", users)
 	}
-	adminActor := storetest.Actor{User: admin, SessionToken: session.Token}
-	analyst, err := store.CreateUser(adminActor.In(ctx), control.NewUser{
+	ctx = storetest.Actor{User: admin, SessionToken: session.Token}.In(ctx)
+	analyst, err := store.CreateUser(ctx, control.NewUser{
 		Email:    fmt.Sprintf("analyst-%d@example.test", suffix),
 		Name:     "Security Analyst",
 		Password: "change-me-2",
@@ -69,7 +68,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("analyst token before disable: %v", err)
 	}
 	viewerRoles, disable := []control.Role{control.RoleViewer}, true
-	disabledAnalyst, err := storetest.EditUser(adminActor.In(ctx), store, analyst.ID, control.UserPatch{Roles: &viewerRoles, Disabled: &disable})
+	disabledAnalyst, err := storetest.EditUser(ctx, store, analyst.ID, control.UserPatch{Roles: &viewerRoles, Disabled: &disable})
 	if err != nil {
 		t.Fatalf("disable user: %v", err)
 	}
@@ -87,7 +86,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("expected disabled user token to be unauthorized, got %v", err)
 	}
 
-	app, err := store.CreateApplication(adminActor.In(ctx), control.Application{
+	app, err := store.CreateApplication(ctx, control.Application{
 		Name:        fmt.Sprintf("Payments API %d", suffix),
 		Description: "PCI scoped service",
 	})
@@ -97,11 +96,11 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if app.Secret == "" {
 		t.Fatal("expected one-time application secret")
 	}
-	env, err := store.CreateEnvironment(adminActor.In(ctx), app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	env, err := store.CreateEnvironment(ctx, app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatalf("create env: %v", err)
 	}
-	policy, err := store.CreatePolicy(adminActor.In(ctx), control.PolicyDraft{
+	policy, err := store.CreatePolicy(ctx, control.PolicyDraft{
 		Name: fmt.Sprintf("Default Web Protection %d", suffix),
 		Rules: []control.Rule{{
 			Name:       "Block SQL user input",
@@ -122,7 +121,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil || len(v1.Rules) != 1 || v1.Rules[0].ID == "" {
 		t.Fatalf("expected v1 with a minted rule id, got %#v err=%v", v1, err)
 	}
-	v2, created, err := store.CreatePolicyVersion(adminActor.In(ctx), policy.ID, []control.Rule{{
+	v2, created, err := store.CreatePolicyVersion(ctx, policy.ID, []control.Rule{{
 		Name:       "Log command execution",
 		Hook:       "command",
 		Algorithm:  "command_userinput",
@@ -133,7 +132,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil || !created || v2.Version != 2 {
 		t.Fatalf("add policy v2: version=%d created=%v err=%v", v2.Version, created, err)
 	}
-	if again, created, err := store.CreatePolicyVersion(adminActor.In(ctx), policy.ID, v1.Rules, "", 2); err != nil || created || again.Version != 1 {
+	if again, created, err := store.CreatePolicyVersion(ctx, policy.ID, v1.Rules, "", 2); err != nil || created || again.Version != 1 {
 		t.Fatalf("resubmitting v1's rules must answer v1, got version=%d created=%v err=%v", again.Version, created, err)
 	}
 	policies, err := store.ListPolicies(ctx, control.PolicyQuery{})
@@ -150,7 +149,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		if err != nil {
 			t.Fatalf("list assignments: %v", err)
 		}
-		return store.ChangePolicyAssignment(adminActor.In(ctx), draft, current.Revision)
+		return store.ChangePolicyAssignment(ctx, draft, current.Revision)
 	}
 	first, err := assign(control.AssignmentDraft{Action: control.AssignPolicy, PolicyID: new(policy.ID), Version: new(1)})
 	if err != nil {
@@ -195,7 +194,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}
 	pull(1)
 
-	criticalAttackRule, err := store.CreateAlertRule(adminActor.In(ctx), control.AlertRule{
+	criticalAttackRule, err := store.CreateAlertRule(ctx, control.AlertRule{
 		ApplicationID: app.ID,
 		Name:          "Critical attack event",
 		Enabled:       true,
@@ -223,7 +222,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("ingest event: %v", err)
 	}
 	filter := control.EventFilter{Types: []string{"attack"}, ApplicationID: app.ID, AgentID: agent.ID, Severities: []string{"critical"}, Hook: "sql", PolicyID: policy.ID}
-	page, err := store.ListEvents(adminActor.In(ctx), filter, nil, 1)
+	page, err := store.ListEvents(ctx, filter, nil, 1)
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
@@ -231,23 +230,23 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("expected filtered attack event for agent %s in %#v", agent.ID, page.Items)
 	}
 	eventID := page.Items[0].ID
-	if recycled, err := store.DeleteEvents(adminActor.In(ctx), []string{eventID}); err != nil || len(recycled) != 1 {
+	if recycled, err := store.DeleteEvents(ctx, []string{eventID}); err != nil || len(recycled) != 1 {
 		t.Fatalf("expected one recycled event, got %v %v", recycled, err)
 	}
-	if live, err := store.ListEvents(adminActor.In(ctx), control.EventFilter{ApplicationID: app.ID}, nil, 10); err != nil || len(live.Items) != 0 {
+	if live, err := store.ListEvents(ctx, control.EventFilter{ApplicationID: app.ID}, nil, 10); err != nil || len(live.Items) != 0 {
 		t.Fatalf("expected recycled event to leave the live list, got %#v %v", live.Items, err)
 	}
-	bin, err := store.ListEvents(adminActor.In(ctx), control.EventFilter{ApplicationID: app.ID, Deleted: true}, nil, 10)
+	bin, err := store.ListEvents(ctx, control.EventFilter{ApplicationID: app.ID, Deleted: true}, nil, 10)
 	if err != nil {
 		t.Fatalf("list recycled events: %v", err)
 	}
 	if len(bin.Items) != 1 || bin.Items[0].DeletedAt == nil || bin.Items[0].DeletedBy == nil || bin.Items[0].DeletedBy.ID != admin.ID {
 		t.Fatalf("expected deleted event metadata, got %#v", bin.Items)
 	}
-	if restored, err := store.RestoreEvents(adminActor.In(ctx), []string{eventID}); err != nil || len(restored) != 1 {
+	if restored, err := store.RestoreEvents(ctx, []string{eventID}); err != nil || len(restored) != 1 {
 		t.Fatalf("expected one restored event, got %v %v", restored, err)
 	}
-	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{})
 	if err != nil {
 		t.Fatalf("list alert deliveries: %v", err)
 	}
@@ -272,7 +271,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ingest dependency: %v", err)
 	}
-	dependencies, err := store.ListDependencies(adminActor.In(ctx), control.DependencyQuery{
+	dependencies, err := store.ListDependencies(ctx, control.DependencyQuery{
 		ApplicationID: app.ID,
 		EnvironmentID: env.ID,
 		Q:             "spring",
@@ -301,7 +300,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ingest baseline finding: %v", err)
 	}
-	findings, err := store.ListBaselineFindings(adminActor.In(ctx), control.BaselineFindingQuery{
+	findings, err := store.ListBaselineFindings(ctx, control.BaselineFindingQuery{
 		ApplicationID: app.ID,
 		EnvironmentID: env.ID,
 		Severity:      "medium",
@@ -315,7 +314,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if len(findings.Items) != 1 || findings.Items[0].CheckID != "jvm.security_manager" || findings.Items[0].Attributes["runtime"] != "java" || findings.Items[0].AgentHostname != agent.Hostname {
 		t.Fatalf("expected filtered baseline finding for agent %s, got %#v", agent.ID, findings)
 	}
-	findings, err = store.ListBaselineFindings(adminActor.In(ctx), control.BaselineFindingQuery{
+	findings, err = store.ListBaselineFindings(ctx, control.BaselineFindingQuery{
 		ApplicationID: app.ID,
 		Status:        "failed",
 		Limit:         1,
@@ -326,7 +325,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if findings.Total != 0 || len(findings.Items) != 0 {
 		t.Fatalf("expected failed baseline query to be empty, got %#v", findings)
 	}
-	totals, err := store.EventTotals(ctx, tenancy.All())
+	totals, err := store.EventTotals(ctx)
 	if err != nil {
 		t.Fatalf("event totals: %v", err)
 	}
@@ -345,7 +344,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 			t.Fatalf("expected %s to be excluded from audit logs", noisy)
 		}
 	}
-	alertRule, err := store.CreateAlertRule(adminActor.In(ctx), control.AlertRule{
+	alertRule, err := store.CreateAlertRule(ctx, control.AlertRule{
 		Name:        "Critical crash",
 		Description: "Notify on critical crashes",
 		Enabled:     true,
@@ -358,14 +357,14 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		t.Fatalf("create alert rule: %v", err)
 	}
 	disabled, description := false, "Disabled for maintenance"
-	alertRule, err = store.UpdateAlertRule(adminActor.In(ctx), alertRule.ID, control.AlertRulePatch{ExpectedRevision: alertRule.Revision, Description: &description, Enabled: &disabled})
+	alertRule, err = store.UpdateAlertRule(ctx, alertRule.ID, control.AlertRulePatch{ExpectedRevision: alertRule.Revision, Description: &description, Enabled: &disabled})
 	if err != nil {
 		t.Fatalf("update alert rule: %v", err)
 	}
 	if alertRule.Enabled {
 		t.Fatalf("expected alert rule to be disabled: %#v", alertRule)
 	}
-	alertRules, err := store.ListAlertRules(ctx, control.AlertRuleQuery{Scope: tenancy.All()})
+	alertRules, err := store.ListAlertRules(ctx, control.AlertRuleQuery{})
 	if err != nil {
 		t.Fatalf("list alert rules: %v", err)
 	}
@@ -374,7 +373,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}
 
 	cleanupCutoff := now().Add(time.Hour)
-	previewCleanup, err := store.MaintenanceCleanup(adminActor.In(ctx), control.MaintenanceCleanupRequest{
+	previewCleanup, err := store.MaintenanceCleanup(ctx, control.MaintenanceCleanupRequest{
 		ApplicationID:           app.ID,
 		Before:                  cleanupCutoff,
 		DryRun:                  true,
@@ -389,7 +388,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if previewCleanup.Counts.Events == 0 || previewCleanup.Counts.Dependencies == 0 || previewCleanup.Counts.BaselineFindings == 0 {
 		t.Fatalf("expected cleanup preview to count operational data, got %#v", previewCleanup)
 	}
-	if _, err := store.MaintenanceCleanup(adminActor.In(ctx), control.MaintenanceCleanupRequest{
+	if _, err := store.MaintenanceCleanup(ctx, control.MaintenanceCleanupRequest{
 		ApplicationID:           app.ID,
 		Before:                  cleanupCutoff,
 		DryRun:                  false,
@@ -400,7 +399,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}); err == nil {
 		t.Fatalf("expected destructive cleanup without confirmation to fail")
 	}
-	appliedCleanup, err := store.MaintenanceCleanup(adminActor.In(ctx), control.MaintenanceCleanupRequest{
+	appliedCleanup, err := store.MaintenanceCleanup(ctx, control.MaintenanceCleanupRequest{
 		ApplicationID:           app.ID,
 		Before:                  cleanupCutoff,
 		DryRun:                  false,
@@ -428,7 +427,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	}
 
 	reloaded := NewStore(db, now)
-	apps, err := reloaded.ListApplications(ctx, tenancy.All())
+	apps, err := reloaded.ListApplications(ctx)
 	if err != nil {
 		t.Fatalf("reload applications: %v", err)
 	}

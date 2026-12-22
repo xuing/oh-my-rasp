@@ -19,7 +19,7 @@ import (
 type telemetry struct {
 	Ingest func(control.SecurityEvent) error
 	Record func([]control.RuleOverheadSample) error
-	Report func(control.ObservabilityQuery) (control.ObservabilityReport, error)
+	Report func(context.Context, control.ObservabilityQuery) (control.ObservabilityReport, error)
 }
 
 var telemetryEpoch = time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
@@ -38,9 +38,10 @@ func (tel telemetry) event(t *testing.T, event control.SecurityEvent) {
 	}
 }
 
-func (tel telemetry) report(t *testing.T, query control.ObservabilityQuery) control.ObservabilityReport {
+// report is what a caller of the scope reads.
+func (tel telemetry) report(t *testing.T, scope tenancy.Scope, query control.ObservabilityQuery) control.ObservabilityReport {
 	t.Helper()
-	report, err := tel.Report(query)
+	report, err := tel.Report(tenancy.WithScope(t.Context(), scope), query)
 	if err != nil {
 		t.Fatalf("observability: %v", err)
 	}
@@ -58,9 +59,7 @@ func TestClickHouseObservabilityDatasets(t *testing.T) {
 	appA, appB := control.NewID("app"), control.NewID("app")
 	env := control.NewID("env")
 	at := func(offset time.Duration) time.Time { return telemetryEpoch.Add(offset) }
-	window := func(scope ...string) control.ObservabilityQuery {
-		return control.ObservabilityQuery{Scope: tenancy.Only(scope...), From: at(-time.Hour), To: at(time.Hour)}
-	}
+	window := control.ObservabilityQuery{From: at(-time.Hour), To: at(time.Hour)}
 
 	attack := func(app, hook string, latency int, offset time.Duration) {
 		attributes := map[string]any{}
@@ -98,7 +97,7 @@ func TestClickHouseObservabilityDatasets(t *testing.T) {
 		t.Fatalf("record rule overhead: %v", err)
 	}
 
-	own := tel.report(t, window(appA))
+	own := tel.report(t, tenancy.Only(appA), window)
 	for name, available := range map[string]bool{"rule_overhead": own.RuleOverhead.Available, "detection_latency": own.DetectionLatency.Available, "agent_overhead": own.AgentOverhead.Available, "policy_performance": own.PolicyPerformance.Available} {
 		if !available {
 			t.Errorf("%s should be available", name)
@@ -127,7 +126,7 @@ func TestClickHouseObservabilityDatasets(t *testing.T) {
 		t.Errorf("the fleet-wide maximum sees only the caller's agents: %v", own.MaxAgentCPUOverheadPCT)
 	}
 
-	both := tel.report(t, window(appA, appB))
+	both := tel.report(t, tenancy.Only(appA, appB), window)
 	if both.MaxAgentCPUOverheadPCT == nil || *both.MaxAgentCPUOverheadPCT != 99 || len(both.AgentOverhead.Items) != 2 || both.AgentOverhead.Items[0].AgentID != "agt_b" ||
 		len(both.RuleOverhead.Items) != 2 || len(both.DetectionLatency.Items) != 3 || len(both.PolicyPerformance.Items) != 2 {
 		t.Errorf("both applications in scope: %+v", both)
@@ -140,7 +139,7 @@ func TestClickHouseObservabilityDatasets(t *testing.T) {
 	}
 
 	for _, scope := range [][]string{{}, {"app_elsewhere"}} {
-		hidden := tel.report(t, window(scope...))
+		hidden := tel.report(t, tenancy.Only(scope...), window)
 		if !hidden.RuleOverhead.Available || !hidden.AgentOverhead.Available || !hidden.DetectionLatency.Available || !hidden.PolicyPerformance.Available {
 			t.Errorf("scope %v: a source with nothing in scope is available and empty: %+v", scope, hidden)
 		}
@@ -249,7 +248,7 @@ func TestClickHouseObservabilityWindowsAreHalfOpen(t *testing.T) {
 		{"the end is exclusive to the millisecond", at(0), at(200 * time.Millisecond), nil},
 		{"both samples", at(0), at(2 * time.Second), []string{"early", "late"}},
 	} {
-		requireSamples(t, tc.name, tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: tc.from, To: tc.to}), tc.want...)
+		requireSamples(t, tc.name, tel.report(t, tenancy.Only(app), control.ObservabilityQuery{From: tc.from, To: tc.to}), tc.want...)
 	}
 }
 
@@ -266,8 +265,8 @@ func TestClickHouseObservabilityWindowsBeforeTheEpoch(t *testing.T) {
 	if err := tel.Record([]control.RuleOverheadSample{{BucketStart: at, ApplicationID: app, EnvironmentID: env, RuleID: "early_rule", Hook: "sql", Executions: 1, TotalNS: 1000, MaxNS: 1000}}); err != nil {
 		t.Fatalf("record rule overhead: %v", err)
 	}
-	requireSamples(t, "a window ending at the epoch", tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: epoch.Add(-time.Second), To: epoch}), "early")
-	requireSamples(t, "a window starting at the epoch", tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: epoch, To: epoch.Add(time.Second)}))
+	requireSamples(t, "a window ending at the epoch", tel.report(t, tenancy.Only(app), control.ObservabilityQuery{From: epoch.Add(-time.Second), To: epoch}), "early")
+	requireSamples(t, "a window starting at the epoch", tel.report(t, tenancy.Only(app), control.ObservabilityQuery{From: epoch, To: epoch.Add(time.Second)}))
 }
 
 // TestClickHouseDetectionLatencyQuantiles pins the quantiles on the samples
@@ -291,7 +290,7 @@ func TestClickHouseDetectionLatencyQuantiles(t *testing.T) {
 			tel.event(t, control.SecurityEvent{Type: "attack", ApplicationID: app, EnvironmentID: env, Hook: hook, OccurredAt: storetest.EventTime(telemetryEpoch.Add(time.Duration(i) * time.Millisecond)), Attributes: map[string]any{"latency_us": latency}})
 		}
 	}
-	report := tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)})
+	report := tel.report(t, tenancy.Only(app), control.ObservabilityQuery{From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)})
 	got := map[string]control.HookLatency{}
 	for _, item := range report.DetectionLatency.Items {
 		got[item.Hook] = item
@@ -326,7 +325,7 @@ func TestClickHouseRuleOverheadRowsAreOrderedCompletely(t *testing.T) {
 		t.Fatalf("record rule overhead: %v", err)
 	}
 	for range 2 {
-		items := tel.report(t, control.ObservabilityQuery{Scope: tenancy.Only(app), From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)}).RuleOverhead.Items
+		items := tel.report(t, tenancy.Only(app), control.ObservabilityQuery{From: telemetryEpoch.Add(-time.Hour), To: telemetryEpoch.Add(time.Hour)}).RuleOverhead.Items
 		if len(items) != 100 {
 			t.Fatalf("want the 100-row limit, got %d rows", len(items))
 		}
@@ -350,8 +349,6 @@ func clickHouseTelemetry(t *testing.T) telemetry {
 		Record: func(samples []control.RuleOverheadSample) error {
 			return analytics.RecordRuleOverheads(context.Background(), samples)
 		},
-		Report: func(query control.ObservabilityQuery) (control.ObservabilityReport, error) {
-			return analytics.Observability(context.Background(), query)
-		},
+		Report: analytics.Observability,
 	}
 }

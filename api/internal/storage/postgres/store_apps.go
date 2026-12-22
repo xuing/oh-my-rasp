@@ -30,8 +30,8 @@ func liveApplication(ctx context.Context, tx *sql.Tx, appID string) error {
 	return nil
 }
 
-func (s *Store) ListApplications(ctx context.Context, scope tenancy.Scope) ([]control.Application, error) {
-	return s.readApplicationsSnapshot(ctx, scope, "")
+func (s *Store) ListApplications(ctx context.Context) ([]control.Application, error) {
+	return s.readApplicationsSnapshot(ctx, tenancy.FromContext(ctx), "")
 }
 
 func (s *Store) GetApplication(ctx context.Context, appID string) (control.Application, error) {

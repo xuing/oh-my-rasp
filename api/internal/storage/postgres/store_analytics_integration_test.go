@@ -16,15 +16,16 @@ import (
 )
 
 // observabilityStub answers Observability with a fixed report and records the
-// query it was asked.
+// query it was asked and the scope it was asked in.
 type observabilityStub struct {
 	captureAnalytics
 	report control.ObservabilityReport
 	asked  control.ObservabilityQuery
+	scope  tenancy.Scope
 }
 
-func (o *observabilityStub) Observability(_ context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
-	o.asked = query
+func (o *observabilityStub) Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
+	o.asked, o.scope = query, tenancy.FromContext(ctx)
 	return o.report, nil
 }
 
@@ -57,8 +58,9 @@ func TestPostgresObservabilityNamesAttributedPoliciesAndPassesTheQueryOn(t *test
 	store.WithEventAnalytics(stub)
 	t.Cleanup(func() { store.WithEventAnalytics(nil) })
 
-	query := control.ObservabilityQuery{Scope: tenancy.Only("app_a"), ApplicationID: "app_a", EnvironmentID: "env_a", From: time.Unix(100, 0), To: time.Unix(200, 0)}
-	report, err := store.Observability(t.Context(), query)
+	scope := tenancy.Only("app_a")
+	query := control.ObservabilityQuery{ApplicationID: "app_a", EnvironmentID: "env_a", From: time.Unix(100, 0), To: time.Unix(200, 0)}
+	report, err := store.Observability(tenancy.WithScope(t.Context(), scope), query)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +68,8 @@ func TestPostgresObservabilityNamesAttributedPoliciesAndPassesTheQueryOn(t *test
 	if len(items) != 2 || items[0].PolicyName != policy.Name || items[1].PolicyName != "" || items[1].PolicyID != "" {
 		t.Fatalf("an attributed policy is named, an unattributed sample is not: %+v", items)
 	}
-	if !reflect.DeepEqual(stub.asked, query) {
-		t.Fatalf("scope, environment and window reach the analytics store: %+v", stub.asked)
+	if !reflect.DeepEqual(stub.asked, query) || !reflect.DeepEqual(stub.scope, scope) {
+		t.Fatalf("scope, environment and window reach the analytics store: %+v in %+v", stub.asked, stub.scope)
 	}
 }
 
@@ -182,7 +184,7 @@ func overviewFixture(t *testing.T, store *Store, admin storetest.Actor) (control
 			t.Fatal(err)
 		}
 	}
-	return control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: control.AnalyticsWindow{From: from, To: from.Add(2 * time.Hour), Bucket: control.BucketHour}}, ingest
+	return control.OverviewQuery{ApplicationID: app.ID, Window: control.AnalyticsWindow{From: from, To: from.Add(2 * time.Hour), Bucket: control.BucketHour}}, ingest
 }
 
 // anotherStore is a store over a pool of its own on store's database, as a
@@ -202,7 +204,7 @@ func TestPostgresOverviewReadsOneSnapshot(t *testing.T) {
 	// first query: the severity and ranking queries must not see it, or the
 	// response contradicts itself.
 	writer := anotherStore(t, store)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(admin.In(t.Context()), 30*time.Second)
 	defer cancel()
 	arrived := false
 	overview, err := store.overview(ctx, query, func(string, int) {
@@ -237,7 +239,7 @@ func TestPostgresOverviewQueriesReturnBoundedRows(t *testing.T) {
 		ingest(store, fmt.Sprintf("sev%02d", i), fmt.Sprintf("hook%02d", i), fmt.Sprintf("act%02d", i))
 	}
 	rowCounts := map[string]int{}
-	overview, err := store.overview(t.Context(), query, func(name string, rows int) { rowCounts[name] = rows })
+	overview, err := store.overview(admin.In(t.Context()), query, func(name string, rows int) { rowCounts[name] = rows })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,16 +258,16 @@ func TestPostgresOverviewQueriesReturnBoundedRows(t *testing.T) {
 // window and of the window before it.
 func TestPostgresStoreOverviewCounts(t *testing.T) {
 	store, admin := openStore(t)
-	ctx := t.Context()
-	app, err := store.CreateApplication(admin.In(ctx), control.Application{Name: "Overview " + control.NewID("app")})
+	ctx := admin.In(t.Context())
+	app, err := store.CreateApplication(ctx, control.Application{Name: "Overview " + control.NewID("app")})
 	if err != nil {
 		t.Fatalf("create application: %v", err)
 	}
-	prod, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "prod", Kind: "production"})
+	prod, err := store.CreateEnvironment(ctx, app.ID, control.Environment{Name: "prod", Kind: "production"})
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
-	staging, err := store.CreateEnvironment(admin.In(ctx), app.ID, control.Environment{Name: "staging", Kind: "staging"})
+	staging, err := store.CreateEnvironment(ctx, app.ID, control.Environment{Name: "staging", Kind: "staging"})
 	if err != nil {
 		t.Fatalf("create environment: %v", err)
 	}
@@ -307,11 +309,11 @@ func TestPostgresStoreOverviewCounts(t *testing.T) {
 	ingest(prod.ID, "error", window.To.Add(time.Hour), "low", "diagnostic", "hook_miss", "")
 	ingest(prod.ID, "attack", from.Add(-6*time.Hour-time.Second), "critical", "sql", "", "block")
 	// The recycle bin is not excluded from analytics.
-	if _, err := store.DeleteEvents(admin.In(ctx), []string{binned}); err != nil {
+	if _, err := store.DeleteEvents(ctx, []string{binned}); err != nil {
 		t.Fatalf("recycle: %v", err)
 	}
 
-	overview, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, EnvironmentID: prod.ID, Window: window})
+	overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, EnvironmentID: prod.ID, Window: window})
 	if err != nil {
 		t.Fatalf("overview: %v", err)
 	}
@@ -348,7 +350,7 @@ func TestPostgresStoreOverviewCounts(t *testing.T) {
 	}
 
 	// Without the environment filter the staging attack counts too.
-	whole, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
+	whole, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, Window: window})
 	if err != nil {
 		t.Fatalf("overview of the application: %v", err)
 	}
@@ -357,7 +359,7 @@ func TestPostgresStoreOverviewCounts(t *testing.T) {
 	}
 
 	// Scope narrows an unfiltered query, and an empty scope sees nothing.
-	own, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.Only(app.ID), Window: window})
+	own, err := store.Overview(tenancy.WithScope(ctx, tenancy.Only(app.ID)), control.OverviewQuery{Window: window})
 	if err != nil {
 		t.Fatalf("overview in scope: %v", err)
 	}
@@ -365,7 +367,7 @@ func TestPostgresStoreOverviewCounts(t *testing.T) {
 		t.Errorf("scoped to the application: want %+v, got %+v", whole.Attacks, own.Attacks)
 	}
 	for _, scope := range []tenancy.Scope{tenancy.Only("app_elsewhere"), tenancy.Only()} {
-		hidden, err := store.Overview(ctx, control.OverviewQuery{Scope: scope, ApplicationID: "", Window: window})
+		hidden, err := store.Overview(tenancy.WithScope(ctx, scope), control.OverviewQuery{Window: window})
 		if err != nil {
 			t.Fatalf("overview in scope %v: %v", scope, err)
 		}
@@ -387,7 +389,7 @@ func TestPostgresStoreOverviewCounts(t *testing.T) {
 func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
 	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
-		ctx := t.Context()
+		ctx := admin.In(t.Context())
 		app, prod, window := overviewApplication(t, store, admin, "Spellings")
 		reporting := storetest.AsAgentOf(t, store, app)
 		ingest := func(severity, hook, algorithm, action string) {
@@ -411,7 +413,7 @@ func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
 			ingest(severity, "", "", "")
 		}
 
-		overview, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
+		overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, Window: window})
 		if err != nil {
 			t.Fatalf("overview: %v", err)
 		}
@@ -447,7 +449,7 @@ func TestPostgresStoreOverviewFoldsSpellings(t *testing.T) {
 func TestPostgresStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
 	store, admin := openStore(t)
 	withOutboxCleanup(t, store, func() (applicationID string) {
-		ctx := t.Context()
+		ctx := admin.In(t.Context())
 		app, prod, window := overviewApplication(t, store, admin, "Lifecycle")
 		reporting := storetest.AsAgentOf(t, store, app)
 		var ids []string
@@ -464,7 +466,7 @@ func TestPostgresStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
 		}
 		counted := func(stage string, want int) {
 			t.Helper()
-			overview, err := store.Overview(ctx, control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
+			overview, err := store.Overview(ctx, control.OverviewQuery{ApplicationID: app.ID, Window: window})
 			if err != nil {
 				t.Fatalf("%s: overview: %v", stage, err)
 			}
@@ -476,14 +478,14 @@ func TestPostgresStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
 				overview.AttacksBySeverity != (control.SeverityCounts{High: want}) || len(overview.AttacksByHook) != want || len(overview.AttacksByAlgorithm) != want {
 				t.Errorf("%s: expected the overview to count %d attack, got %+v", stage, want, overview)
 			}
-			totals, err := store.EventTotals(ctx, tenancy.Only(app.ID))
+			totals, err := store.EventTotals(tenancy.WithScope(ctx, tenancy.Only(app.ID)))
 			if err != nil {
 				t.Fatalf("%s: totals: %v", stage, err)
 			}
 			if totals.ByType["attack"] != want || totals.ByType["performance"] != want || totals.BySeverity["high"] != want || totals.BySeverity["low"] != want {
 				t.Errorf("%s: expected the totals to count %d of each event, got %+v", stage, want, totals)
 			}
-			report, err := store.Observability(ctx, control.ObservabilityQuery{Scope: tenancy.All(), ApplicationID: app.ID, From: window.From, To: window.To})
+			report, err := store.Observability(ctx, control.ObservabilityQuery{ApplicationID: app.ID, From: window.From, To: window.To})
 			if err != nil {
 				t.Fatalf("%s: observability: %v", stage, err)
 			}
@@ -496,7 +498,7 @@ func TestPostgresStoreOverviewCountsEventsUntilTheyArePurged(t *testing.T) {
 		}
 		step := func(name string, batch func(context.Context, []string) ([]string, error)) {
 			t.Helper()
-			if changed, err := batch(admin.In(ctx), ids); err != nil || len(changed) != len(ids) {
+			if changed, err := batch(ctx, ids); err != nil || len(changed) != len(ids) {
 				t.Fatalf("%s: %v, %v", name, changed, err)
 			}
 		}
@@ -562,7 +564,7 @@ func TestPostgresStoreOverviewFoldsActionPadding(t *testing.T) {
 		}
 		ingest("\u00a0BLOCK\u00a0", window.From.Add(-time.Minute))
 
-		overview, err := store.Overview(t.Context(), control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
+		overview, err := store.Overview(admin.In(t.Context()), control.OverviewQuery{ApplicationID: app.ID, Window: window})
 		if err != nil {
 			t.Fatalf("overview: %v", err)
 		}
@@ -606,7 +608,7 @@ func TestPostgresStoreOverviewFoldsAlgorithmAliases(t *testing.T) {
 		ingest(alias, 2)
 		ingest(canonical, 2)
 
-		overview, err := store.Overview(t.Context(), control.OverviewQuery{Scope: tenancy.All(), ApplicationID: app.ID, Window: window})
+		overview, err := store.Overview(admin.In(t.Context()), control.OverviewQuery{ApplicationID: app.ID, Window: window})
 		if err != nil {
 			t.Fatalf("overview: %v", err)
 		}
@@ -658,7 +660,7 @@ func TestPostgresStoreRuleOverheadNamesOnlyVisiblePolicies(t *testing.T) {
 	seed(appA.ID, []string{own.ID, foreign.ID, shared.ID})
 
 	names := func(scope tenancy.Scope) map[string]string {
-		report, err := store.Observability(ctx, control.ObservabilityQuery{Scope: scope, ApplicationID: appA.ID})
+		report, err := store.Observability(tenancy.WithScope(ctx, scope), control.ObservabilityQuery{ApplicationID: appA.ID})
 		if err != nil {
 			t.Fatalf("observability: %v", err)
 		}

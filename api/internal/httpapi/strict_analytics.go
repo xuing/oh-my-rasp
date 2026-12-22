@@ -5,7 +5,6 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
-	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
 func (s *strictServer) GetOverviewAnalytics(ctx context.Context, request generated.GetOverviewAnalyticsRequestObject) (generated.GetOverviewAnalyticsResponseObject, error) {
@@ -19,7 +18,6 @@ func (s *strictServer) GetOverviewAnalytics(ctx context.Context, request generat
 		return nil, err
 	}
 	query := control.OverviewQuery{
-		Scope:         tenancy.FromContext(ctx),
 		ApplicationID: stringFromPointer(params.ApplicationId),
 		EnvironmentID: stringFromPointer(params.EnvironmentId),
 		Window:        window,
@@ -37,7 +35,7 @@ func (s *strictServer) GetOverviewAnalytics(ctx context.Context, request generat
 
 // fleetHealth counts the agents of the overview's scope that are not ignored.
 func (s *strictServer) fleetHealth(ctx context.Context, query control.OverviewQuery) (control.FleetHealth, error) {
-	return s.server.store.FleetHealth(ctx, control.AgentQuery{Scope: query.Scope, ApplicationID: query.ApplicationID, EnvironmentID: query.EnvironmentID})
+	return s.server.store.FleetHealth(ctx, control.AgentQuery{ApplicationID: query.ApplicationID, EnvironmentID: query.EnvironmentID})
 }
 
 func openAPIOverview(overview control.Overview, fleet control.FleetHealth) generated.Overview {
@@ -79,7 +77,6 @@ func (s *strictServer) GetObservabilityAnalytics(ctx context.Context, request ge
 		return nil, err
 	}
 	report, err := s.server.store.Observability(ctx, control.ObservabilityQuery{
-		Scope:         tenancy.FromContext(ctx),
 		ApplicationID: stringFromPointer(params.ApplicationId),
 		EnvironmentID: stringFromPointer(params.EnvironmentId),
 		From:          window.From,
