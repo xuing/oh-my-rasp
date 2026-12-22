@@ -57,6 +57,15 @@ test("the filtered log exports as a CSV file naming the action", async ({ page, 
   await expect(page.getByText(t.audit.exportTruncated)).toHaveCount(0);
 });
 
+test("an export pressed right after typing a target holds that target only", async ({ page, seed }) => {
+  await page.goto("/admin/audit");
+  await expect(page.getByRole("row").nth(1)).toBeVisible();
+  await page.getByRole("searchbox", { name: t.audit.resourceFilter }).fill(seed.application.id);
+  const request = page.waitForRequest((sent) => new URL(sent.url()).pathname === "/api/v1/audit-logs/export");
+  await page.getByRole("button", { name: t.audit.exportCsv }).click({ delay: 60 }); // as long as a press takes
+  expect(new URL((await request).url()).searchParams.get("resource")).toBe(seed.application.id);
+});
+
 test("an export that reached the limit still downloads and says the older entries are not in it", async ({ page }) => {
   await page.route(/\/api\/v1\/audit-logs\/export/, (route) =>
     route.fulfill({ status: 200, headers: { "Content-Type": "text/csv", "X-Truncated": "true" }, body: "id,created_at\n" }),
