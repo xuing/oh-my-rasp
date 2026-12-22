@@ -61,11 +61,11 @@ extract_changelog_section() {
   local version="$2"
   local out="$3"
   [[ -f "$changelog" ]] || return 1
-  python3 - "$changelog" "$version" "$out" <<'PY'
+  python3 - "$changelog" "$version" "$out" "https://github.com/${GITHUB_REPOSITORY}/blob/${REF}" <<'PY'
 import re
 import sys
 
-changelog_path, version, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+changelog_path, version, out_path, base = sys.argv[1:]
 with open(changelog_path, "r", encoding="utf-8") as fh:
     lines = fh.read().splitlines()
 
@@ -85,6 +85,9 @@ for line in lines:
 body = "\n".join(collected).strip()
 if not body:
     sys.exit(1)
+
+# A release page does not resolve the changelog's repository-relative links.
+body = re.sub(r"\]\((?!https?://|#)([^)\s]+)\)", lambda m: f"]({base}/{m[1]})", body)
 
 with open(out_path, "w", encoding="utf-8") as out:
     out.write(body + "\n")
