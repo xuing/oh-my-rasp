@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.model.RequestContext;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -168,12 +169,13 @@ public final class WebFluxRequestScope {
   }
 
   private static final class Bridge {
-    final Method autoEnabled, requestUri, httpMethod, methodName, queryParams, headers, firstHeader, contextOf, contextWrite;
+    final Method autoEnabled, requestUri, remoteAddress, httpMethod, methodName, queryParams, headers, firstHeader, contextOf, contextWrite;
     final Class<?> registryType;
 
     Bridge(ClassLoader loader) throws ReflectiveOperationException {
       Class<?> request = loader.loadClass("org.springframework.http.server.reactive.ServerHttpRequest");
       requestUri = request.getMethod("getURI");
+      remoteAddress = request.getMethod("getRemoteAddress");
       httpMethod = request.getMethod("getMethod");
       methodName = httpMethod.getReturnType().getMethod("name");
       queryParams = request.getMethod("getQueryParams");
@@ -207,7 +209,13 @@ public final class WebFluxRequestScope {
       }
       String path = uri.getRawPath();
       return new RequestContext(method, path != null && path.length() <= MAX_TEXT ? path : "",
-          copyQuery ? query : "", parameters, retained);
+          copyQuery ? query : "", parameters, retained).withRemoteAddr(peer(remoteAddress.invoke(request)));
+    }
+
+    /** The address of the connection's peer, without a name lookup, or "" when the server does not know it. */
+    private static String peer(Object remoteAddress) {
+      return remoteAddress instanceof InetSocketAddress socket && socket.getAddress() != null
+          ? socket.getAddress().getHostAddress() : "";
     }
   }
 

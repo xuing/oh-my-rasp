@@ -97,12 +97,7 @@ final class RequestPayloadDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactXxePayloadQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactXxePayloadQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactXxePayloadQuery(String query) {
@@ -167,12 +162,7 @@ final class RequestPayloadDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactTypedParameterDeserializationQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactTypedParameterDeserializationQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactTypedParameterDeserializationQuery(String query) {
@@ -355,12 +345,7 @@ final class RequestPayloadDetector {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactTypedPayloadDeserializationQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactTypedPayloadDeserializationQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactTypedPayloadDeserializationQuery(String query) {

@@ -102,6 +102,10 @@ final class EventContractTest {
       return "/app/upload";
     }
 
+    public String getRemoteAddr() {
+      return "203.0.113.7";
+    }
+
     public String getQueryString() {
       return "folder=reports&password=hunter2";
     }

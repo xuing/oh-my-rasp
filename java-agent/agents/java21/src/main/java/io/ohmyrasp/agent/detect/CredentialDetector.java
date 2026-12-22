@@ -248,8 +248,7 @@ public final class CredentialDetector {
     } else if (headers.containsKey(tokenSource)) {
       headers.put(tokenSource, "[redacted]");
     }
-    return new RequestContext(
-        request.method(), request.uri(), request.query(), request.parameters(), headers, request.body());
+    return request.rewritten(request.query(), request.parameters(), headers, request.body());
   }
 
   private static Optional<JwtDefaultSecretMatch> defaultJwtSecretMatch(RequestContext request) {
@@ -376,8 +375,7 @@ public final class CredentialDetector {
     if (authorization.regionMatches(true, 0, "Basic ", 0, "Basic ".length())) {
       headers.put("authorization", "Basic [redacted]");
     }
-    return new RequestContext(
-        request.method(), request.uri(), redactCredentialQuery(request.query()), parameters, headers);
+    return request.rewritten(redactCredentialQuery(request.query()), parameters, headers);
   }
 
   private static String redactCredentialQuery(String query) {

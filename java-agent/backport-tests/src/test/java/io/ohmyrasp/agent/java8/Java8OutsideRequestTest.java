@@ -186,6 +186,49 @@ final class Java8OutsideRequestTest {
     assertFalse(blockedOnAnotherThread(new Object(), metadata), "submitted outside a request");
   }
 
+  /** The exchange's event names the peer of the request that submitted it, not of the one its thread serves by then. */
+  @Test
+  void anExchangeRunByAThreadServingAnotherRequestNamesThePeerThatSubmittedIt() throws Exception {
+    final URI metadata = URI.create(METADATA);
+    final Object carried = new Object();
+    Java8RaspHooks.beforeHttpRequest(new PeerRequest("203.0.113.7"));
+    try {
+      Java8RaspHooks.captureHttpSubmission(carried, metadata);
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    Java8RaspHooks.beforeHttpRequest(new PeerRequest("198.51.100.9"));
+    try {
+      assertThrows(Java8RaspBlockException.class,
+          () -> Java8RaspHooks.beforeHttpExchange(carried, new Object(), metadata));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+    }
+    assertTrue(events().contains("\"request\":{\"remote_addr\":\"203.0.113.7\"}"), events());
+    assertFalse(events().contains("198.51.100.9"), events());
+  }
+
+  /** A servlet request that names its peer, read by the agent through reflection like a container's. */
+  public static final class PeerRequest {
+    private final String remoteAddr;
+
+    PeerRequest(String remoteAddr) {
+      this.remoteAddr = remoteAddr;
+    }
+
+    public String getMethod() {
+      return "GET";
+    }
+
+    public String getRequestURI() {
+      return "/reports";
+    }
+
+    public String getRemoteAddr() {
+      return remoteAddr;
+    }
+  }
+
   /**
    * A CXF XOP attachment reference that opens a host file is intrinsic: read on another thread, with no request behind
    * it and log only, it still blocks, as on the primary.

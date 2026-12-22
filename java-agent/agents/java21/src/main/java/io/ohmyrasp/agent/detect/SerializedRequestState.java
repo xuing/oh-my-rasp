@@ -36,12 +36,7 @@ final class SerializedRequestState {
       }
       parameters.put(name, List.copyOf(redactedValues));
     }
-    return new RequestContext(
-        request.method(),
-        request.uri(),
-        redactSerializedClientStateQuery(request.query()),
-        parameters,
-        request.headers());
+    return request.rewritten(redactSerializedClientStateQuery(request.query()), parameters, request.headers());
   }
 
   private static String redactSerializedClientStateQuery(String query) {

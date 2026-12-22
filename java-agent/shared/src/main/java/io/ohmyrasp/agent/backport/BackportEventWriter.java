@@ -31,6 +31,7 @@ import static io.ohmyrasp.agent.backport.BackportSqlHooks.*;
 import static io.ohmyrasp.agent.backport.BackportFileHooks.*;
 import static io.ohmyrasp.agent.backport.BackportProcessNetworkHooks.*;
 import static io.ohmyrasp.agent.backport.BackportDeserExpressionHooks.*;
+import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestOrigin;
 import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Shared event formatting, dedup state, redaction, and tiny utilities for the backport hooks. */
@@ -392,6 +393,7 @@ final class BackportEventWriter {
     finding = withoutUrlCredentials(publicFinding(finding));
     if (finding.extra != null) resolvedAddress = null; // derived from an operand a body may have supplied
     String logPath = RaspRuntime.resolveLogPath();
+    String remoteAddr = remoteAddr();
     String event =
         "{"
             + "\"event\":\"ohmyrasp-detection\","
@@ -413,6 +415,7 @@ final class BackportEventWriter {
             + "\"message\":\""
             + json(finding.message)
             + "\","
+            + (remoteAddr.isEmpty() ? "" : "\"request\":{\"remote_addr\":\"" + json(remoteAddr) + "\"},")
             + "\"details\":{\""
             + json(finding.detailKey)
             + "\":\""
@@ -470,7 +473,7 @@ final class BackportEventWriter {
       RequestBody body = RequestBodyCapture.current();
       RequestSnapshot request = CURRENT_REQUEST.get();
       boolean bodied = (body != null && body.version() > 0) || (request != null && request.formBody)
-          || CARRIED_BODY.get() != null;
+          || (CARRIED.get() != null && CARRIED.get().bodied);
       if (!bodied) return finding;
       Map<?, ?> fields = null;
       if (request != null) {
@@ -516,10 +519,18 @@ final class BackportEventWriter {
   }
 
   /**
-   * Set while a finding of an operation carried from a request with a body is recorded on another thread (an HTTP
-   * exchange a request submitted): its event is built as on that request.
+   * Set while a finding of an operation a request started is decided and recorded, on whatever thread runs it: its
+   * event is built as on that request.
    */
-  static final ThreadLocal<Object> CARRIED_BODY = new ThreadLocal<Object>();
+  static final ThreadLocal<RequestOrigin> CARRIED = new ThreadLocal<RequestOrigin>();
+
+  /** The peer of the request a finding belongs to, or "": the carried request's before this thread's. */
+  static String remoteAddr() {
+    RequestOrigin carried = CARRIED.get();
+    if (carried != null) return carried.remoteAddr;
+    RequestSnapshot request = CURRENT_REQUEST.get();
+    return request == null ? "" : request.remoteAddr;
+  }
 
   static boolean hasText(String value) {
     return value != null && value.trim().length() > 0;

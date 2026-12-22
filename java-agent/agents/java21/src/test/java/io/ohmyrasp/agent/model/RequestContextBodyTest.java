@@ -34,6 +34,18 @@ final class RequestContextBodyTest {
     assertEquals(Map.of("lang", List.of("en")), context.inputParameters(), "the context's inputs hold no body field");
   }
 
+  /** An event is built from a copy of the request; whichever copy it is, it names the peer the request came from. */
+  @Test
+  void everyCopyOfARequestKeepsItsPeer() {
+    RequestContext context = context().withRemoteAddr("203.0.113.7");
+    context.observeBody(RequestBodySnapshot.of("{\"cmd\":\"id\"}", "application/json"));
+    for (RequestContext copy : List.of(context.withFormBody(), context.withoutBody(), context.publicEnvelope(),
+        context.withBodyParameters(), context.withOnlyBodyParameters(), context.withUri("/redacted"),
+        context.rewritten("", Map.of(), Map.of()), context.rewritten("", Map.of(), Map.of(), "{}"))) {
+      assertEquals("203.0.113.7", copy.remoteAddr());
+    }
+  }
+
   @Test
   void inputsMadeFromTheCurrentStateAreCachedWithIt() {
     RequestContext context = context();
