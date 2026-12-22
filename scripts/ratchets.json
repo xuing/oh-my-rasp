@@ -11,7 +11,7 @@
     "daemon/src/uploader.rs": 4678,
     "daemon/src/uploader/": 32768,
     "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/": 36864,
-    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/VulnerableServlet.java": 16900
+    "java-agent/playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/VulnerableServlet.java": 16800
   },
   "floors": {
     "fp_report_min_inputs": 416

@@ -586,7 +586,6 @@ line it runs holds a block event for each identifier in its `required_algorithms
 - `request_jwt_verification_failure`
 - `request_default_crypto_cookie`
 - `request_serialized_client_state`
-- `request_default_credential`
 - `request_empty_credential_bypass`
 - `request_setup_state_reset`
 - `request_server_side_script_put`
@@ -669,7 +668,6 @@ line it runs holds a block event for each identifier in its `required_algorithms
 - `fileUpload_multipart_script`
 - `fileUpload_multipart_expression`
 - `fileUpload_path_traversal`
-- `fileUpload_multipart_html`
 - `fileUpload_multipart_exe`
 - `fileUpload_java_archive`
 - `fileUpload_webdav`
@@ -718,6 +716,7 @@ in its check; the probe runs against the built agent JAR.
 | `directory_unwanted` | [file-read](../probes/file-read/) |
 | `jmx_file_write` | [jmx-dispatch](../probes/jmx-dispatch/) |
 | `jndi_jaas_config` | [jndi-route](../probes/jndi-route/) |
+| `request_default_credential` | [servlet-admission](../probes/servlet-admission/) |
 | `request_remote_job_submission` | [spark-submit](../probes/spark-submit/), [yarn-submit](../probes/yarn-submit/) |
 | `request_scanner` | [servlet-admission](../probes/servlet-admission/) |
 | `response_dataLeak` | [servlet-admission](../probes/servlet-admission/) |
