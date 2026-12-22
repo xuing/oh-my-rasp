@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -35,10 +37,7 @@ prepare_jmet() {
   if [[ -s "$jmet_jar" ]]; then
     return
   fi
-  if [[ ! -s "$ysoserial_jar" ]]; then
-    echo "ysoserial jar not found at ${ysoserial_jar}; needed to build jmet" >&2
-    exit 1
-  fi
+  ohmyrasp_attack_tool ysoserial "$ysoserial_jar"
 
   mkdir -p "$jmet_work" "$m2"
   if [[ ! -d "${jmet_work}/src/.git" ]]; then

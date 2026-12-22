@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -60,14 +62,7 @@ generate_payload() {
   local ysoserial_dir
   local ysoserial_file
 
-  # shellcheck source=acceptance/lib/ysoserial.sh
-  source acceptance/lib/ysoserial.sh
-  prepare_ysoserial_jar "$ysoserial_jar"
-
-  if [[ ! -s "$ysoserial_jar" ]]; then
-    echo "ysoserial jar not found at ${ysoserial_jar}" >&2
-    exit 1
-  fi
+  ohmyrasp_attack_tool ysoserial "$ysoserial_jar"
 
   ysoserial_dir="$(cd "$(dirname "$ysoserial_jar")" && pwd)"
   ysoserial_file="$(basename "$ysoserial_jar")"

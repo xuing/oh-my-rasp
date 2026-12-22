@@ -12,28 +12,16 @@ protected_port="${OHMYRASP_VULHUB_OFBIZ_49070_PROTECTED_PORT:-18465}"
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
-maven_jdk8_image="${OHMYRASP_MAVEN_JDK8_IMAGE:-maven:3.8.1-jdk-8}"
 baseline_dir="logs/vulhub-ofbiz-18.12.09-49070-java8-baseline"
 protected_dir="logs/vulhub-ofbiz-18.12.09-49070-java8-protected"
 payload_dir="logs/vulhub-ofbiz-18.12.09-49070-java8-payload"
 protected_log="${protected_dir}/events.jsonl"
 marker="/tmp/ohmyrasp-ofbiz-49070-success"
 xmlrpc_path="/webtools/control/xmlrpc;/?USERNAME=&PASSWORD=&requirePasswordChange=Y"
-
-prepare_ysoserial() {
-  # shellcheck source=acceptance/lib/ysoserial.sh
-  source acceptance/lib/ysoserial.sh
-  prepare_ysoserial_jar "${ysoserial_dir}/ysoserial.jar"
-  return
-  mkdir -p "$ysoserial_dir"
-  if [[ ! -s "${ysoserial_dir}/ysoserial.jar" ]]; then
-    rm -rf "${ysoserial_dir}/src"
-    docker run --rm -v "${ysoserial_dir}:/work" -w /work "$maven_jdk8_image" \
-      bash -lc 'git clone --depth 1 https://github.com/frohoff/ysoserial.git src && cd src && mvn -q -DskipTests package && cp target/ysoserial-*-all.jar /work/ysoserial.jar'
-  fi
-}
 
 write_payload() {
   docker run --rm --entrypoint sh \
@@ -210,7 +198,7 @@ mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"
 chmod 666 "$protected_log"
 docker rm -f "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
 
-prepare_ysoserial
+ohmyrasp_attack_tool ysoserial "${ysoserial_dir}/ysoserial.jar"
 verify_image_java8
 write_payload
 run_baseline

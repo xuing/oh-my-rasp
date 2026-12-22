@@ -142,7 +142,7 @@ class AcceptanceBuildGuardTest(unittest.TestCase):
         ):
             self.assertEqual(guard.violations(source + "\n" + build), [], source)
         # Other libraries may be sourced.
-        self.assertEqual(guard.violations(SOURCE + "source acceptance/lib/ysoserial.sh\n" + build), [])
+        self.assertEqual(guard.violations(SOURCE + "source acceptance/lib/attack-tools.sh\n" + build), [])
 
     def test_a_comment_at_the_end_of_a_line_is_not_scanned(self):
         for text in (

@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -50,12 +52,7 @@ cleanup() {
 trap cleanup EXIT
 
 prepare_payload() {
-  mkdir -p "$payload_dir"
-  if [[ ! -s "${payload_dir}/ysoserial.jar" ]]; then
-    rm -rf "${payload_dir}/src"
-    docker run --rm -v "${payload_dir}:/work" -w /work maven:3.8.1-jdk-8 \
-      bash -lc 'git clone --depth 1 https://github.com/frohoff/ysoserial.git src && cd src && mvn -q -DskipTests package && cp target/ysoserial-*-all.jar /work/ysoserial.jar'
-  fi
+  ohmyrasp_attack_tool ysoserial "${payload_dir}/ysoserial.jar"
   docker run --rm -v "${payload_dir}:/work" -w /work maven:3.8.1-jdk-8 \
     bash -lc '/usr/local/openjdk-8/bin/java -jar ysoserial.jar CommonsCollections6 "touch /tmp/ohmyrasp-dubbo-success" > /work/dubbo-cc6-touch.ser && test -s /work/dubbo-cc6-touch.ser'
 }

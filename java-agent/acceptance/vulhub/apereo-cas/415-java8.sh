@@ -8,15 +8,16 @@ baseline_port="${OHMYRASP_VULHUB_APEREO_CAS_415_BASELINE_PORT:-18693}"
 protected_port="${OHMYRASP_VULHUB_APEREO_CAS_415_PROTECTED_PORT:-18694}"
 marker="${OHMYRASP_VULHUB_APEREO_CAS_415_MARKER:-/tmp/ohmyrasp-cas415-success}"
 attack_dir="${OHMYRASP_APEREO_CAS_ATTACK_DIR:-/tmp/ohmyrasp-apereo-cas-attack}"
-ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
 maven_jdk8_image="${OHMYRASP_MAVEN_JDK8_IMAGE:-maven:3.9-eclipse-temurin-8}"
-attack_jar="${attack_dir}/target/apereo-cas-attack-1.0-SNAPSHOT-all.jar"
+attack_jar="${attack_dir}/apereo-cas-attack-1.0-SNAPSHOT-all.jar"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "${script_dir}/../../../.." && pwd)"
 agent_root="${repo_root}/java-agent"
 # shellcheck source=acceptance/lib/agent-build.sh
 source "${agent_root}/acceptance/lib/agent-build.sh"
+# shellcheck source=acceptance/lib/attack-tools.sh
+source "${agent_root}/acceptance/lib/attack-tools.sh"
 agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 work_dir="${OHMYRASP_VULHUB_APEREO_CAS_415_WORK_DIR:-/tmp/ohmyrasp-cas415}"
 baseline_payload="${work_dir}/baseline-execution.txt"
@@ -33,54 +34,6 @@ cleanup() {
 }
 
 trap cleanup EXIT
-
-safe_remove_tree() {
-  local path="$1"
-  if [[ ! -e "${path}" && ! -L "${path}" ]]; then
-    return 0
-  fi
-  local parent base
-  parent="$(dirname -- "${path}")"
-  base="$(basename -- "${path}")"
-  docker run --rm --network none --user 0:0     -v "${parent}:/ohmyrasp-cleanup"     --entrypoint sh     "${maven_jdk8_image}"     -c 'chmod -R u+rwX "/ohmyrasp-cleanup/$1" 2>/dev/null || true; rm -rf "/ohmyrasp-cleanup/$1"' sh "${base}"     >/dev/null 2>&1 || true
-  rm -rf "${path}"
-}
-
-prepare_ysoserial() {
-  mkdir -p "${ysoserial_dir}"
-  if [[ ! -s "${ysoserial_dir}/ysoserial.jar" ]]; then
-    safe_remove_tree "${ysoserial_dir}/src"
-    docker run --rm -u "$(id -u):$(id -g)" \
-      -e HOME=/tmp/maven-home \
-      -e MAVEN_CONFIG=/tmp/maven-config \
-      -v "${ysoserial_dir}:/work" \
-      -w /work \
-      "${maven_jdk8_image}" \
-      bash -lc 'git clone --depth 1 https://github.com/frohoff/ysoserial.git src && cd src && mvn -q -Duser.home=/tmp/maven-home -DskipTests package && cp target/ysoserial-*-all.jar /work/ysoserial.jar'
-  fi
-}
-
-prepare_attack_tool() {
-  prepare_ysoserial
-  if [[ ! -f "${attack_dir}/pom.xml" ]]; then
-    safe_remove_tree "${attack_dir}"
-    git clone --depth 1 https://github.com/vulhub/Apereo-CAS-Attack.git "${attack_dir}"
-  fi
-  safe_remove_tree "${attack_dir}/target"
-  safe_remove_tree "${attack_dir}/my-repo"
-  docker run --rm -u "$(id -u):$(id -g)" \
-    -e HOME=/tmp/maven-home \
-    -e MAVEN_CONFIG=/tmp/maven-config \
-    -v "${attack_dir}:/workspace" \
-    -v "${ysoserial_dir}/ysoserial.jar:/tmp/ysoserial.jar:ro" \
-    -w /workspace \
-    "${maven_jdk8_image}" \
-    sh -c 'mvn -q -Duser.home=/tmp/maven-home org.apache.maven.plugins:maven-install-plugin:2.5.2:install-file -Dfile=/tmp/ysoserial.jar -DgroupId=ysoserial -DartifactId=ysoserial -Dversion=0.0.6 -Dpackaging=jar -DlocalRepositoryPath=my-repo && mvn -q -Duser.home=/tmp/maven-home clean package assembly:single'
-  if [[ ! -s "${attack_jar}" ]]; then
-    echo "missing built Apereo CAS attack jar: ${attack_jar}" >&2
-    exit 1
-  fi
-}
 
 generate_execution_payload() {
   local output_file="$1"
@@ -163,7 +116,7 @@ raw = (
         ]
     )
     + "&execution="
-    + payload
+    + urllib.parse.quote(payload, safe="")
     + "&_eventId=submit&submit=LOGIN"
 )
 status, body = request("/cas/login", raw)
@@ -185,7 +138,7 @@ mkdir -p "${protected_logs}"
 chmod 777 "${protected_logs}"
 chmod 666 "${protected_log}"
 cleanup
-prepare_attack_tool
+ohmyrasp_attack_tool apereo-cas-attack "${attack_jar}"
 generate_execution_payload "${baseline_payload}"
 generate_execution_payload "${protected_payload}"
 

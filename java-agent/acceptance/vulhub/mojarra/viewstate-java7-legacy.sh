@@ -5,6 +5,8 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -37,21 +39,6 @@ cleanup() {
   docker rm -f "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-
-prepare_ysoserial() {
-  if [[ -s "$ysoserial_jar" ]]; then
-    return
-  fi
-  if [[ -n "${OHMYRASP_YSOSERIAL_JAR:-}" ]]; then
-    echo "ysoserial jar not found at ${ysoserial_jar}" >&2
-    exit 1
-  fi
-
-  mkdir -p "$ysoserial_dir"
-  rm -rf "${ysoserial_dir}/src"
-  docker run --rm -v "${ysoserial_dir}:/work" -w /work "$maven_jdk8_image" \
-    bash -lc 'git clone --depth 1 https://github.com/frohoff/ysoserial.git src && cd src && mvn -q -DskipTests package && cp target/ysoserial-*-all.jar /work/ysoserial.jar'
-}
 
 verify_image_java7() {
   docker run --rm --entrypoint java "$image" -version > "${payload_dir}/image-java-version.txt" 2>&1
@@ -185,7 +172,7 @@ mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"
 chmod 777 "$protected_dir"
 docker rm -f "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
 
-prepare_ysoserial
+ohmyrasp_attack_tool ysoserial "$ysoserial_jar"
 verify_image_java7
 write_payload
 run_baseline

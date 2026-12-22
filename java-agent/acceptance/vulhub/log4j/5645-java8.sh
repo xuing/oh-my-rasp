@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
-source acceptance/lib/ysoserial.sh
+source acceptance/lib/attack-tools.sh
 
 ohmyrasp_build :agents:java8:agentJava8Jar
 
@@ -51,9 +51,7 @@ payload_file_for_gadget() {
 }
 
 prepare_payload() {
-  # shellcheck source=acceptance/lib/ysoserial.sh
-  source acceptance/lib/ysoserial.sh
-  prepare_ysoserial_jar "$ysoserial_jar"
+  ohmyrasp_attack_tool ysoserial "$ysoserial_jar"
 
   for gadget in "${payload_gadgets[@]}"; do
     local payload_file

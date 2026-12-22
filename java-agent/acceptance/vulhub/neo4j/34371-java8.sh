@@ -58,7 +58,7 @@ prepare_exploit() {
     bash -lc 'rm -rf /work/* /work/.[!.]* /work/..?* 2>/dev/null || true; chmod 777 /work'
   cp -R "${exploit_src}/." "$exploit_dir"
   docker run --rm -v "${exploit_dir}:/work" -w /work "$maven_jdk8_image" \
-    mvn -q -DskipTests package
+    bash -c 'for wait in 20 60 120; do mvn -q -DskipTests package && exit; sleep "$wait"; done; exec mvn -q -DskipTests package'
   if [[ ! -s "${exploit_dir}/target/${exploit_jar_name}" ]]; then
     echo "missing built Neo4j rhino_gadget fat jar at ${exploit_dir}/target/${exploit_jar_name}" >&2
     exit 1
