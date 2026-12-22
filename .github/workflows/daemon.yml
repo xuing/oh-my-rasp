@@ -2,6 +2,9 @@ name: daemon
 
 on:
   push:
+    # A pull request runs this suite through pr-compatibility.yml.
+    branches:
+      - main
     paths:
       - "daemon/**"
       # The daemon's tests read the agent-daemon contract examples.

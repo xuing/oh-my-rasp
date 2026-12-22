@@ -2,6 +2,9 @@ name: control
 
 on:
   push:
+    # A pull request runs this suite through pr-compatibility.yml.
+    branches:
+      - main
     paths:
       - "api/**"
       - "console/**"

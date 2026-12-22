@@ -131,7 +131,7 @@
     <circle cx="64" cy="362.2" r="1.6" class="bullet"/>
     <text x="72" y="366">Shaded ASM bytecode hooks · JDK 8/11/17/21/25</text>
     <circle cx="64" cy="381.2" r="1.6" class="bullet"/>
-    <text x="72" y="385">28 hook families · 54 detector capabilities</text>
+    <text x="72" y="385">Sink hooks · detection engine</text>
     <circle cx="64" cy="400.2" r="1.6" class="bullet"/>
     <text x="72" y="404"><tspan class="mono">StackWalker</tspan> stacks &amp; HTTP param correlation</text>
     <circle cx="64" cy="419.2" r="1.6" class="bullet"/>

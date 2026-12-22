@@ -42,13 +42,13 @@ OhMyRASP 以 Java agent 的方式挂到 JVM 上。agent 在利用必须调用的
 - **调用栈。** sink 之上的栈帧说明这次调用是怎么来的。进程启动发生在 OGNL 或 SpEL 表达式引擎的栈帧之下时，agent 把它当作利用。Java 8、11 和 17 的构建对反序列化器的栈帧也这样处理。
 - **参数本身。** 有些参数不需要请求也是利用。例如 agent 反序列化名单上的类、`ldap://host/name` 这样的远程 JNDI 名称、反弹 shell 命令。`block` 模式下，这类调用不在 HTTP 请求里也会被拦下。
 
-agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只记录的规则记下检测结果，调用照常执行。`monitor` 模式对所有规则都这样处理。
+agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只记录的规则记下检测结果，调用照常执行。`monitor` 模式对所有规则都这样处理。如果正常软件也会做同样的事，对应的规则就只记录，例如用已知的默认口令登录，或构建脚本在请求之外启动进程。判定为无害的事件叫“观察记录”，例如上传一个普通的 `.html` 文件。Web 控制台把观察记录和攻击分开列出。
 
 [`docs/detection.zh-CN.md`](docs/detection.zh-CN.md) 说明每一项检查。[`java-agent/docs/DETECTION-COVERAGE.md`](java-agent/docs/DETECTION-COVERAGE.md) 列出每一条规则。
 
 ## 规则如何测试
 
-仓库用真实利用来测试规则。[`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) 下的每个脚本对两个 [Vulhub](https://github.com/vulhub/vulhub) 容器跑同一个利用。一个容器不挂 agent，利用必须在那里成功。在另一个容器里，agent 必须拦下利用。Confluence 和 Jira 的 setup-boundary 脚本是例外。已覆盖的 Vulhub 目标包括 GhostBits、Spring4Shell、Log4Shell、Ghostcat、ZipSlip、Tomcat Tribes、ActiveMQ Jolokia、DataEase 和 GeoServer RCE。独立探针和规则测试还验证了 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938) 和 [Elasticsearch LZ4 传输漏洞](docs/detection.zh-CN.md#elasticsearch-lz4-传输块隔离cve-2026-82303)。[`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) 列出已审计的 Vulhub 快照里的每个 Java 目标及其证据。
+仓库用真实利用来测试规则。[`java-agent/acceptance/vulhub/`](java-agent/acceptance/vulhub/) 下的每个脚本对两个 [Vulhub](https://github.com/vulhub/vulhub) 容器跑同一个利用。一个容器不挂 agent，利用必须在那里成功。在另一个容器里，agent 必须拦下利用。Confluence 和 Jira 的 setup-boundary 脚本是例外。CI 每晚运行 Java 8 及更高版本的全部脚本。已覆盖的 Vulhub 目标包括 GhostBits、Spring4Shell、Log4Shell、Ghostcat、ZipSlip、Tomcat Tribes、ActiveMQ Jolokia、DataEase 和 GeoServer RCE。独立探针和规则测试还验证了 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938) 和 [Elasticsearch LZ4 传输漏洞](docs/detection.zh-CN.md#elasticsearch-lz4-传输块隔离cve-2026-82303)。[`docs/development/vulhub-coverage.md`](docs/development/vulhub-coverage.md) 列出已审计的 Vulhub 快照里的每个 Java 目标及其证据。
 
 误报方面，[`java-agent/scripts/FpReport.java`](java-agent/scripts/FpReport.java) 把正常输入交给检测器。`benign-app-replay` 探针让普通流量经过一个挂着 agent 的 servlet 应用，agent 处于 `block` 模式。
 
@@ -78,7 +78,7 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 | `console/` | React, Vite, TypeScript, Tailwind CSS | 概览仪表盘、威胁处置、策略编辑测试、延迟与基线视图（EN/中文/日本語） |
 | `deploy/` | Helm, Compose, shirudo | Kubernetes Helm chart、可观测性资产、[shirudo Java upatch 包](deploy/shirudo/README.md) |
 
-`ohmyrasp-agent-all.jar` 这一个文件按 LTS 代际打包了独立构建，并在 JVM 启动时自动选用最匹配的那一条。面向 Java 21 及更高版本的主构建直接使用 `StackWalker` 和 `ObjectInputFilter`，较早 LTS 的独立构建则贴合各自的字节码和类加载器规则。agent 里没有脚本引擎，也不连接其他主机。配合 `ohmyrasp-daemon` 运行时，agent 把事件追加到 `/tmp/ohmyrasp-events.jsonl` 这样的本地文件。`ohmyrasp-daemon` 是同一台主机上的 Rust 进程，它读取这个文件。daemon 可以在不重启 JVM 的情况下把模式设为 `off`、`monitor` 或 `block`。控制平面是一个 Go API 加一个 Web 控制台，由你自己部署。把 daemon 接到控制平面之后，daemon 上报检测结果并拉取策略。用控制平面下发策略。Web 控制台显示每个已接入 JVM 的检测结果。[`docs/architecture.zh-CN.md`](docs/architecture.zh-CN.md) 说明各组件之间的数据流。
+`ohmyrasp-agent-all.jar` 这一个文件按 LTS 代际打包了独立构建，并在 JVM 启动时自动选用最匹配的那一条。面向 Java 21 及更高版本的主构建直接使用 `StackWalker` 和 `ObjectInputFilter`，较早 LTS 的独立构建则贴合各自的字节码和类加载器规则。agent 里没有脚本引擎，也不连接其他主机。配合 `ohmyrasp-daemon` 运行时，agent 把事件追加到 `/tmp/ohmyrasp-events.jsonl` 这样的本地文件。`ohmyrasp-daemon` 是同一台主机上的 Rust 进程，它读取这个文件。daemon 可以在不重启 JVM 的情况下把模式设为 `off`、`monitor` 或 `block`。控制平面是一个由你自己部署的容器，里面的 Go API 同时提供 Web 控制台。它用 PostgreSQL 存数据，用 Valkey 做请求限流。把 daemon 接到控制平面之后，daemon 上报检测结果并拉取策略。用控制平面下发策略。Web 控制台显示每个已接入 JVM 的检测结果。[`docs/architecture.zh-CN.md`](docs/architecture.zh-CN.md) 说明各组件之间的数据流。
 
 ### 可选的语义决策模型
 

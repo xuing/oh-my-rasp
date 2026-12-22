@@ -7,10 +7,16 @@ on:
 permissions:
   contents: read
 
+# A newer push makes the runs of the older commits worthless.
+concurrency:
+  group: pr-verification-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
+      code: ${{ steps.paths.outputs.code }}
       agent: ${{ steps.paths.outputs.agent }}
       control: ${{ steps.paths.outputs.control }}
       daemon: ${{ steps.paths.outputs.daemon }}
@@ -33,6 +39,8 @@ jobs:
             abort "could not read changed paths" unless $?.success?
           end
           all = ENV.fetch("BASE").empty? || files.include?(".github/workflows/pr-compatibility.yml")
+          # CodeQL and the dependency audits read nothing in a document.
+          puts "code=#{all || files.any? { |f| !f.end_with?('.md') && !f.start_with?('docs/') }}"
           %w[agent control daemon].each do |suite|
             config = YAML.load_file(".github/workflows/#{suite}.yml")
             events = config.fetch("on") { config.fetch(true) }
@@ -69,8 +77,12 @@ jobs:
   docs:
     uses: ./.github/workflows/docs.yml
   supply-chain:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     uses: ./.github/workflows/supply-chain.yml
   codeql:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     permissions:
       contents: read
       actions: read
@@ -87,6 +99,6 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -e '
-            all((.changes, .docs, ."supply-chain", .codeql); .result == "success") and
-            all((.agent, .control, .daemon); .result == "success" or .result == "skipped")
+            all((.changes, .docs); .result == "success") and
+            all((.agent, .control, .daemon, ."supply-chain", .codeql); .result == "success" or .result == "skipped")
           ' <<< "$RESULTS"

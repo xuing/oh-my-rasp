@@ -9,6 +9,9 @@ name: docs
 
 on:
   push:
+    # A pull request runs this check through pr-compatibility.yml.
+    branches:
+      - main
   workflow_call:
   workflow_dispatch:
 
