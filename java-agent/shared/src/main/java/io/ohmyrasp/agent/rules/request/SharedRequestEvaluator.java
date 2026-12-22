@@ -33,6 +33,23 @@ public final class SharedRequestEvaluator {
     return out;
   }
 
+  /**
+   * Whether the request rule {@code family} withholds the value of the parameter {@code name} in the request it
+   * reports on, because it is what the rule decides on. The JDK 21 and 25 detectors write the marker over the same
+   * values.
+   */
+  public static boolean withholds(String family, HttpRequestView request, String name, String value) {
+    return !RequestTextUtil.isBlank(value)
+        && (RequestCredentialRules.withholds(family, name, value)
+            || RequestConfigPayloadRules.withholds(family, request, name, value)
+            || RequestExpressionRules.withholds(family, request, name, value));
+  }
+
+  /** {@link #withholds} for the value of a header. */
+  public static boolean withholdsHeader(String family, String name, String value) {
+    return RequestExpressionRules.withholdsHeader(family, name, value);
+  }
+
   private static boolean add(List<RequestRuleMatch> out, boolean firstOnly, RequestRuleMatch match) {
     if (match == null) {
       return false;

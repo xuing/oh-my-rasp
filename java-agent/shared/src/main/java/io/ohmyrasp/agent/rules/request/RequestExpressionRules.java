@@ -25,6 +25,7 @@ import io.ohmyrasp.agent.rules.request.RequestTextUtil.JsonStringField;
 import io.ohmyrasp.agent.rules.request.RequestTextUtil.JsonStringToken;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -148,6 +149,50 @@ public final class RequestExpressionRules {
       setOf("m", "start", "end", "wxh", "style", "grid", "json", "yrange", "y2range", "xrange", "x2range", "key");
 
   private RequestExpressionRules() {}
+
+  /** See {@link SharedRequestEvaluator#withholds}. */
+  static boolean withholds(String family, HttpRequestView request, String name, String value) {
+    switch (family) {
+      case "request_jndi_lookup":
+        // The request is searched for the selector only for a value that is a lookup's with one.
+        return jndiParameterProtocol(name, value, true).length() > 0
+            && jndiParameterProtocol(name, value, requestHasJndiDriverSelector(request)).length() > 0;
+      case "request_expression_parameter":
+        String engine = requestExpressionParameterEngine(value);
+        return isRequestExpressionParameterContext(request, name, engine)
+            && dangerousRequestExpressionValue(engine, value);
+      case "request_xxe_payload":
+        return xxePayloadScheme(value).length() > 0;
+      case "request_plot_command_injection":
+        return plotCommand(name, value);
+      default:
+        return false;
+    }
+  }
+
+  /** See {@link SharedRequestEvaluator#withholdsHeader}. */
+  static boolean withholdsHeader(String family, String name, String value) {
+    return ("request_jndi_lookup".equals(family) && jndiLookupProtocol(value).length() > 0)
+        || ("request_expression_header".equals(family) && dangerousExpressionHeader(name, value));
+  }
+
+  /**
+   * The parameters that hand a dangerous expression to another one, and those others: the rule {@code
+   * request_expression_parameter} withholds every value of both.
+   */
+  public static Set<String> delegatedExpressionParameters(HttpRequestView request) {
+    Set<String> names = new HashSet<String>();
+    for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
+      for (String value : entry.getValue()) {
+        String target = delegatedExpressionTarget(request, value);
+        if (target != null) {
+          names.add(entry.getKey());
+          names.add(target);
+        }
+      }
+    }
+    return names;
+  }
 
   public static RequestRuleMatch expressionHeader(HttpRequestView request) {
     if (request == null || !request.active() || request.headers().isEmpty()) {
@@ -469,18 +514,13 @@ public final class RequestExpressionRules {
       return null;
     }
     for (Map.Entry<String, List<String>> entry : request.parameters().entrySet()) {
-      if (!PLOT_COMMAND_PARAMETERS.contains(normalizeParameterName(entry.getKey()))) {
-        continue;
-      }
       List<String> values = entry.getValue();
       if (values == null) {
         continue;
       }
       for (int i = 0; i < values.size(); i++) {
         String value = values.get(i);
-        if (!isBlank(value)
-            && value.length() <= 4096
-            && GeneratedScriptRules.hasExecutionPrimitive(percentDecode(value))) {
+        if (plotCommand(entry.getKey(), value)) {
           return new RequestRuleMatch(
               "request_plot_command_injection",
               90,
@@ -499,6 +539,13 @@ public final class RequestExpressionRules {
       }
     }
     return null;
+  }
+
+  private static boolean plotCommand(String name, String value) {
+    return PLOT_COMMAND_PARAMETERS.contains(normalizeParameterName(name))
+        && !isBlank(value)
+        && value.length() <= 4096
+        && GeneratedScriptRules.hasExecutionPrimitive(percentDecode(value));
   }
 
   public static String requestExpressionParameterEngine(String value) {
@@ -654,33 +701,38 @@ public final class RequestExpressionRules {
       }
       for (int i = 0; i < values.size(); i++) {
         String value = values.get(i);
-        if (isBlank(value) || !"ognl".equals(requestExpressionParameterEngine(value))) {
-          continue;
-        }
-        String targetName = delegatedOgnlParameterName(value);
-        if (targetName == null) {
-          continue;
-        }
-        List<String> targets = request.parameters().get(targetName);
-        if (targets == null) {
-          continue;
-        }
-        for (int j = 0; j < targets.size(); j++) {
-          String targetValue = targets.get(j);
-          String targetEngine = requestExpressionParameterEngine(targetValue);
-          if ((targetEngine.length() > 0 && dangerousRequestExpressionValue(targetEngine, targetValue))
-              || RequestConfigPayloadRules.isDangerousTemplateParameterValue(
-                  RequestConfigPayloadRules.templateParameterEngine(request, targetName, targetValue),
-                  targetValue)) {
-            return new RequestRuleMatch(
-                "request_expression_parameter",
-                90,
-                "Request parameter carries a runtime expression payload",
-                "parameter",
-                abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=ognl", 1200),
+        if (delegatedExpressionTarget(request, value) != null) {
+          return new RequestRuleMatch(
+              "request_expression_parameter",
+              90,
+              "Request parameter carries a runtime expression payload",
+              "parameter",
+              abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=ognl", 1200),
             "parameter", entry.getKey(), "engine", "ognl", "expressionLength", String.valueOf(value.length()));
-          }
         }
+      }
+    }
+    return null;
+  }
+
+  /** The parameter {@code value} hands a dangerous expression to, or null. */
+  private static String delegatedExpressionTarget(HttpRequestView request, String value) {
+    if (isBlank(value) || !"ognl".equals(requestExpressionParameterEngine(value))) {
+      return null;
+    }
+    String targetName = delegatedOgnlParameterName(value);
+    List<String> targets = targetName == null ? null : request.parameters().get(targetName);
+    if (targets == null) {
+      return null;
+    }
+    for (int i = 0; i < targets.size(); i++) {
+      String targetValue = targets.get(i);
+      String targetEngine = requestExpressionParameterEngine(targetValue);
+      if ((targetEngine.length() > 0 && dangerousRequestExpressionValue(targetEngine, targetValue))
+          || RequestConfigPayloadRules.isDangerousTemplateParameterValue(
+              RequestConfigPayloadRules.templateParameterEngine(request, targetName, targetValue),
+              targetValue)) {
+        return targetName;
       }
     }
     return null;

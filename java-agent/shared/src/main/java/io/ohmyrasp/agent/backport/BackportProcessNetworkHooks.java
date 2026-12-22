@@ -279,7 +279,7 @@ final class BackportProcessNetworkHooks {
     // An exchange submitted inside a request carries it (origin): inside a request on whatever thread runs it.
     if (origin != null) CARRIED.set(origin);
     try {
-      boolean block = shouldBlockCarried(finding, origin != null);
+      boolean block = shouldBlock(finding, origin != null);
       recordRuleTiming(finding.algorithm, block, started);
       emitHttpDestination(finding, "HTTP.acquireExchange",
           peer == null ? "http_exchange_acquire" : "http_resolved_route", block, peer);

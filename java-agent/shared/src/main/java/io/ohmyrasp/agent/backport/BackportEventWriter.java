@@ -18,6 +18,7 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -310,10 +311,6 @@ final class BackportEventWriter {
    * {@link OutsideRequest} scope in one read of the active control snapshot.
    */
   static Decision decide(Finding finding, boolean heldRequest) {
-    return decide(finding, heldRequest, true);
-  }
-
-  static Decision decide(Finding finding, boolean heldRequest, boolean sameThreadRequest) {
     if (finding == null) {
       return Decision.suppress("", OutsideRequest.CONTEXT);
     }
@@ -325,7 +322,7 @@ final class BackportEventWriter {
             control,
             DecisionCore.RequestEvidence.forBackport(
                 requestEvidence, RaspRuntime.inOwnIo(), RaspRuntime.legacyBlockFlag()));
-    return BackportSemanticHooks.adjudicate(finding, decision, heldRequest, sameThreadRequest);
+    return BackportSemanticHooks.adjudicate(finding, decision, heldRequest);
   }
 
   /**
@@ -334,16 +331,7 @@ final class BackportEventWriter {
    * {@link OutsideRequest}).
    */
   static boolean shouldBlock(Finding finding, boolean heldRequest) {
-    return decide(finding, heldRequest, true).blocks();
-  }
-
-  /**
-   * Variant for operations carried asynchronously from another thread/request (e.g. HTTP exchanges
-   * or directory walks with a carried origin): when {@code heldRequest} is {@code true}, semantic
-   * adjudication will NOT read the current worker thread's {@code DISPATCH} request or trace.
-   */
-  static boolean shouldBlockCarried(Finding finding, boolean heldRequest) {
-    return decide(finding, heldRequest, !heldRequest).blocks();
+    return decide(finding, heldRequest).blocks();
   }
 
   /**
@@ -470,14 +458,11 @@ final class BackportEventWriter {
    */
   static Finding publicFinding(Finding finding) {
     try {
-      RequestBody body = RequestBodyCapture.current();
-      RequestSnapshot request = CURRENT_REQUEST.get();
-      boolean bodied = (body != null && body.version() > 0) || (request != null && request.formBody)
-          || (CARRIED.get() != null && CARRIED.get().bodied);
-      if (!bodied) return finding;
+      RequestOrigin carried = CARRIED.get();
+      if (!requestHasBody() && (carried == null || !carried.bodied)) return finding;
       List<String> operands = finding.detailValue == null ? Collections.<String>emptyList()
           : Collections.singletonList(finding.detailValue);
-      String[] input = BodyEvidence.matched(requestFields(), finding.parameter, operands);
+      String[] input = BodyEvidence.matched(onItsRequest() ? requestFields() : null, finding.parameter, operands);
       String[] extra = input == null ? new String[0] : input[1] == null
           ? new String[] {BodyEvidence.INPUT_FIELD, input[0]}
           : new String[] {BodyEvidence.INPUT_FIELD, input[0], BodyEvidence.INPUT_VALUE, input[1]};
@@ -500,6 +485,18 @@ final class BackportEventWriter {
         : BackportRequestBody.withParameters(request.entryParameters, snapshot.values());
   }
 
+  /** The details of a public finding by name, as {@link #writeDetection} writes them. */
+  static Map<String, String> details(Finding finding) {
+    Map<String, String> details = new HashMap<String, String>();
+    details.put(finding.detailKey, finding.detailValue);
+    for (int i = 0; finding.extra != null && i + 1 < finding.extra.length; i += 2) {
+      details.put(finding.extra[i], finding.extra[i + 1]);
+    }
+    if (finding.policyDigest != null) details.put("archive_policy_sha256", finding.policyDigest);
+    if (finding.decisionBasis != null) details.put("decision_basis", finding.decisionBasis);
+    return details;
+  }
+
   /** The extra detail pairs of a public finding, as JSON members after the first. */
   static String extraDetails(String[] extra) {
     if (extra == null || extra.length == 0) return "";
@@ -515,6 +512,15 @@ final class BackportEventWriter {
    * event is built as on that request.
    */
   static final ThreadLocal<RequestOrigin> CARRIED = new ThreadLocal<RequestOrigin>();
+
+  /**
+   * Whether the finding this thread decides or records belongs to the request the thread serves. That of an operation
+   * another request started does not, and nothing of this request may be read for it.
+   */
+  static boolean onItsRequest() {
+    RequestOrigin carried = CARRIED.get();
+    return carried == null || carried.startedIn(CURRENT_REQUEST.get());
+  }
 
   /** The peer of the request a finding belongs to, or "": the carried request's before this thread's. */
   static String remoteAddr() {

@@ -169,7 +169,7 @@ final class BackportFileHooks {
     if (origin != null) CARRIED.set(origin);
     boolean block;
     try {
-      block = shouldBlockCarried(finding, origin != null);
+      block = shouldBlock(finding, origin != null);
       recordRuleTiming(finding.algorithm, block, started);
       String operation = opened == null ? "FileSystem.list" : relative ? "SecureDirectoryStream.open" : "DirectoryStream.open";
       appendEvent(finding, operation, block ? "block" : "log");

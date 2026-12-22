@@ -3,6 +3,11 @@ package io.ohmyrasp.agent.semantic;
 import io.ohmyrasp.agent.decision.DecisionCore;
 import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.rules.RuleIds;
+import io.ohmyrasp.agent.rules.request.HttpRequestView;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Shared hook dispatch metadata and canonical registry-backed rule-to-hook resolution for both
@@ -116,6 +121,48 @@ public final class SemanticHookSupport {
         + " "
         + (cleanUri == null ? "" : cleanUri)
         + (cleanQuery == null || cleanQuery.isEmpty() ? "" : "?" + cleanQuery);
+  }
+
+  /**
+   * What the decision model is told of a finding under review: {@code details}, the details an event shows of it, as
+   * {@code {key=value, ...}} without credentials. In the order of the keys, so that one finding is always one text.
+   */
+  public static String findingText(Map<String, String> details) {
+    if (details.isEmpty()) {
+      return "";
+    }
+    StringBuilder text = new StringBuilder(128).append('{');
+    for (Map.Entry<String, String> detail : new TreeMap<String, String>(details).entrySet()) {
+      if (text.length() > 1) {
+        text.append(", ");
+      }
+      String value = EventRedactor.redactDetail(detail.getKey(), detail.getValue());
+      text.append(detail.getKey()).append('=').append(value == null ? "" : value);
+    }
+    return text.append('}').toString();
+  }
+
+  /**
+   * What the decision model is told of a request: its line, its headers and every value of its parameters. A request
+   * with a body ({@code bodied}) goes without its parameters, which may be the body's.
+   */
+  public static SemanticContext.RequestInfo requestInfo(HttpRequestView request, boolean bodied) {
+    Map<String, String> parameters = new LinkedHashMap<String, String>();
+    if (!bodied) {
+      for (Map.Entry<String, List<String>> field : request.parameters().entrySet()) {
+        List<String> values = field.getValue();
+        if (field.getKey() != null && values != null && !values.isEmpty()) {
+          parameters.put(field.getKey(), String.join(",", values));
+        }
+      }
+    }
+    return new SemanticContext.RequestInfo(
+        request.method(),
+        request.uri(),
+        request.query(),
+        request.headerValue("content-type"),
+        request.headers(),
+        parameters);
   }
 
   /** Maps a calibrated probability in [0, 1] to an integer finding confidence in [50, 100]. */
