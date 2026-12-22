@@ -28,6 +28,7 @@ mod identity_store;
 mod installed_policy;
 mod model;
 mod outbox;
+mod peer;
 mod store;
 mod tailer;
 mod uploader;

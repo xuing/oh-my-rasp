@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Clearing old data works: `POST /api/v1/maintenance/cleanup` answered `501` for every request. It now deletes the selected rows and records the cleanup in one transaction, and analytics follows from it.
 - A finding on a form post shows none of the form's other fields. On JDK 21 and 25, a request rule that matched one field wrote the whole form into the event's `request.parameters`, and the same form went to the decision model when it adjudicates findings. Such a finding now reports as one on a JSON body does ([Request bodies](docs/agent.md#request-bodies)).
+- The daemon's exported cases (`GET /api/events/export-cases`) no longer say who sent the request. They left out `remote_addr` but kept the headers a proxy writes the same address in, such as `X-Forwarded-For`, `Forwarded` and `X-Real-IP`.
 
 ### Added
 
