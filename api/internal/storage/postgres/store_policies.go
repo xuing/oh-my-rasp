@@ -160,7 +160,7 @@ func (s *Store) CreatePolicy(ctx context.Context, draft control.PolicyDraft) (co
 		if _, _, err := s.allocateVersion(ctx, tx, policyID, draft.Rules, draft.Note, 0); err != nil {
 			return control.Policy{}, err
 		}
-		if err := s.audit(ctx, tx, "policy.create", policyID, map[string]any{"name": draft.Name, "application_id": draft.ApplicationID}); err != nil {
+		if err := s.audit(ctx, tx, control.AuditPolicyCreate, policyID, map[string]any{"name": draft.Name, "application_id": draft.ApplicationID}); err != nil {
 			return control.Policy{}, err
 		}
 		return s.policyDetail(ctx, tx, policyID)
@@ -213,7 +213,7 @@ func (s *Store) UpdatePolicy(ctx context.Context, policyID string, patch control
 		`, policyID, summary.Name, summary.Description, summary.ArchivedAt, now); err != nil {
 			return control.Policy{}, mapConstraintError(err)
 		}
-		if err := s.audit(ctx, tx, "policy.update", policyID, details); err != nil {
+		if err := s.audit(ctx, tx, control.AuditPolicyUpdate, policyID, details); err != nil {
 			return control.Policy{}, err
 		}
 		return s.policyDetail(ctx, tx, policyID)
@@ -311,7 +311,7 @@ func (s *Store) allocateVersion(ctx context.Context, tx *sql.Tx, policyID string
 	if _, err := tx.ExecContext(ctx, `UPDATE policies SET updated_at = $2 WHERE id = $1`, policyID, now); err != nil {
 		return control.PolicyVersion{}, false, err
 	}
-	if err := s.audit(ctx, tx, "policy.version.create", policyID, map[string]any{"version": number, "rule_count": len(stored)}); err != nil {
+	if err := s.audit(ctx, tx, control.AuditPolicyVersionCreate, policyID, map[string]any{"version": number, "rule_count": len(stored)}); err != nil {
 		return control.PolicyVersion{}, false, err
 	}
 	version, err := s.policyVersion(ctx, tx, policyID, number)
@@ -764,7 +764,7 @@ func (s *Store) ChangePolicyAssignment(ctx context.Context, draft control.Assign
 			author.ID, author.Email, author.Name, now); err != nil {
 			return control.PolicyAssignment{}, mapConstraintError(err)
 		}
-		if err := s.audit(ctx, tx, "policy.assignment.change", row.ID, control.AssignmentAuditDetails(draft, row)); err != nil {
+		if err := s.audit(ctx, tx, control.AuditPolicyAssignmentChange, row.ID, control.AssignmentAuditDetails(draft, row)); err != nil {
 			return control.PolicyAssignment{}, err
 		}
 		written, err := s.queryAssignments(ctx, tx, ` AND pa.id = $1`, row.ID)

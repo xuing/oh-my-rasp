@@ -253,7 +253,7 @@ func (s *Server) authorize(next generated.StrictHandlerFunc, name string) genera
 // denyWrite records the refusal under the caller's session alone: the entry
 // is theirs to leave whatever they may not do.
 func (s *Server) denyWrite(ctx context.Context, operation string) error {
-	if err := s.store.RecordAuditLog(ctx, "access.denied", operation, nil); err != nil {
+	if err := s.store.RecordAuditLog(ctx, control.AuditAccessDenied, operation, nil); err != nil {
 		return err
 	}
 	return control.ErrForbidden

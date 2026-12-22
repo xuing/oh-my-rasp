@@ -136,7 +136,7 @@ func (s *Store) CreateAlertRule(ctx context.Context, input control.AlertRule) (c
 			callerActor(ctx).ID, rule.CreatedAt.UTC(), rule.UpdatedAt.UTC(), rule.Revision); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, "alert_rule.create", rule.ID, map[string]any{"name": rule.Name, "severity": rule.Severity})
+		return s.audit(ctx, tx, control.AuditAlertRuleCreate, rule.ID, map[string]any{"name": rule.Name, "severity": rule.Severity})
 	})
 	if err != nil {
 		return control.AlertRule{}, err
@@ -173,7 +173,7 @@ func (s *Store) UpdateAlertRule(ctx context.Context, alertRuleID string, patch c
 				return control.AlertRule{}, err
 			}
 		}
-		if err := s.audit(ctx, tx, "alert_rule.update", alertRuleID, map[string]any{"name": updated.Name, "enabled": updated.Enabled}); err != nil {
+		if err := s.audit(ctx, tx, control.AuditAlertRuleUpdate, alertRuleID, map[string]any{"name": updated.Name, "enabled": updated.Enabled}); err != nil {
 			return control.AlertRule{}, err
 		}
 		return readAlertRule(ctx, tx, alertRuleID)
@@ -193,7 +193,7 @@ func (s *Store) DeleteAlertRule(ctx context.Context, alertRuleID string) error {
 		if err := cancelQueuedAlertDeliveries(ctx, tx, alertRuleID); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, "alert_rule.delete", alertRuleID, map[string]any{"name": current.Name})
+		return s.audit(ctx, tx, control.AuditAlertRuleDelete, alertRuleID, map[string]any{"name": current.Name})
 	})
 }
 

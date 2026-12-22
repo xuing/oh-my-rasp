@@ -74,6 +74,9 @@ func openAPIAuditLog(entry control.AuditLog) generated.AuditLog {
 		Resource:  entry.Resource,
 		CreatedAt: entry.CreatedAt,
 	}
+	if name := entry.ResourceName(); name != "" {
+		out.ResourceName = &name
+	}
 	if len(entry.Details) > 0 {
 		out.Details = &entry.Details
 	}
@@ -109,7 +112,7 @@ func (s *strictServer) ExportAuditLogs(ctx context.Context, request generated.Ex
 	return auditExportResponse{export: export}, nil
 }
 
-var auditCSVHeader = []string{"id", "created_at", "actor_kind", "actor_id", "actor_name", "actor_email", "action", "resource", "details"}
+var auditCSVHeader = []string{"id", "created_at", "actor_kind", "actor_id", "actor_name", "actor_email", "action", "resource", "details", "resource_name"}
 
 // auditExportResponse streams the entries of an export as CSV, one row at a
 // time with nothing held but the row, from the snapshot the store opened. It
@@ -180,5 +183,6 @@ func auditCSVRow(entry control.AuditLog) []string {
 		csvText(entry.ID), entry.CreatedAt.UTC().Format(time.RFC3339Nano), string(entry.Actor.Kind),
 		csvText(entry.Actor.ID), csvText(entry.Actor.Name), csvText(entry.Actor.Email),
 		csvText(entry.Action), csvText(entry.Resource), csvText(details),
+		csvText(entry.ResourceName()),
 	}
 }

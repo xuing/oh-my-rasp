@@ -111,7 +111,7 @@ type Store interface {
 	// the dispatch no longer holds the delivery: another dispatch took it over
 	// after the lease ran out, or it was erased.
 	CompleteAlertDelivery(ctx context.Context, token string, deliveryID string, status string, lastError string, retryAfter time.Duration) (AlertDelivery, error)
-	RecordAuditLog(ctx context.Context, action string, resource string, details map[string]any) error
+	RecordAuditLog(ctx context.Context, action AuditAction, resource string, details map[string]any) error
 	ListAuditLogs(ctx context.Context, filter AuditFilter, after *AuditCursor, limit int) (AuditPage, error)
 	GetAuditLog(ctx context.Context, auditLogID string) (AuditLog, error)
 	ExportAuditLogs(ctx context.Context, filter AuditFilter, limit int) (AuditExport, error)

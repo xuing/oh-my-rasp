@@ -70,7 +70,7 @@ func (s *Store) issueSession(ctx context.Context, verified control.User) (contro
 		if err != nil {
 			return control.User{}, err
 		}
-		return user, s.auditAs(ctx, tx, control.UserActor(user.ID, user.Email, user.Name), "auth.login", "session", map[string]any{"email": user.Email})
+		return user, s.auditAs(ctx, tx, control.UserActor(user.ID, user.Email, user.Name), control.AuditLogin, "session", map[string]any{"email": user.Email})
 	})
 	if err != nil {
 		return control.Session{}, control.User{}, err
@@ -97,7 +97,7 @@ func (s *Store) Logout(ctx context.Context, token string) error {
 		if err != nil {
 			return err
 		}
-		return s.auditAs(ctx, tx, control.UserActor(actor.ID, actor.Email, actor.Name), "auth.logout", "session", nil)
+		return s.auditAs(ctx, tx, control.UserActor(actor.ID, actor.Email, actor.Name), control.AuditLogout, "session", nil)
 	})
 }
 
