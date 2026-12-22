@@ -118,6 +118,32 @@ func TestEventsAreFoundByTheirPeer(t *testing.T) {
 	}
 }
 
+// A person reads which policy judged an event by its name. An id that names no
+// policy of the application, another application's included, has none.
+func TestEventsNameTheirPolicy(t *testing.T) {
+	f := newScopeFixture(t)
+	for name, tc := range map[string]struct {
+		policyID string
+		version  int
+		want     any
+	}{
+		"the application's policy":      {f.ownPolicy, 2, map[string]any{"policy_id": f.ownPolicy, "policy_name": "Policy of app_default", "version": 2.0}},
+		"the installation's policy":     {f.orgPolicy, 1, map[string]any{"policy_id": f.orgPolicy, "policy_name": "Policy of the installation", "version": 1.0}},
+		"another application's policy":  {f.policy, 1, map[string]any{"policy_id": f.policy, "policy_name": "", "version": 1.0}},
+		"an id that names no policy":    {"pol_gone", 3, map[string]any{"policy_id": "pol_gone", "policy_name": "", "version": 3.0}},
+		"a policy without its version":  {f.ownPolicy, 0, map[string]any{"policy_id": f.ownPolicy, "policy_name": "Policy of app_default", "version": 0.0}},
+		"an event that names no policy": {"", 0, nil},
+		"a version without its policy":  {"", 4, nil},
+	} {
+		id := f.client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: name, PolicyID: tc.policyID, PolicyVersion: tc.version})
+		listed := arrayValue(t, f.client.request(t, http.MethodGet, "/api/v1/events?limit=1&q="+url.QueryEscape(name), f.token, nil), "items")[0].(map[string]any)
+		read := f.client.request(t, http.MethodGet, "/api/v1/events/"+id, f.token, nil)
+		if !reflect.DeepEqual(listed["policy"], tc.want) || !reflect.DeepEqual(read["policy"], tc.want) {
+			t.Errorf("%s: listed %v, read %v, want %v", name, listed["policy"], read["policy"], tc.want)
+		}
+	}
+}
+
 // A cursor continues only the filters that issued it: with other filters it
 // is refused on /cursor, and so is a malformed one.
 func TestListEventsCursorIsBoundToItsFilters(t *testing.T) {

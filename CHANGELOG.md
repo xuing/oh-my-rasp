@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ClickHouse's `security_events` and `performance_events` tables are recreated empty and rebuilt from PostgreSQL, newest month first. Until `ohmyrasp_event_projection_unprojected_months` reaches zero, the event overview and observability views show fewer events than PostgreSQL holds.
 - PostgreSQL migration `059_index_events_by_remote_addr.sql` rewrites the event table and builds an index on it while the table is locked, so the API ingests no events until it is done. Allow for the time and for free disk space the size of the table.
 - API clients must send `expected_revision` with every update (see Changed below): updates without it are refused with `400`.
-- API clients that read a policy-assignment preview, an agent's policy status or the algorithm catalogue must read the new members (see Changed below).
+- API clients that read a policy-assignment preview, an agent's policy status, an event's policy or the algorithm catalogue must read the new members (see Changed below).
 
 ### Changed
 
@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The API answers what an assignment change will do.** A preview lists `changes`: how many agents go from which version to which, unchanged ones included. It also gives `smallest_canary_percent`, the smallest canary that reaches one of them. `target_agents`, `baseline_agents` and `unprotected_agents` are gone.
 - **An agent that reported no installed policy is `not_reported`.** The policy status `unknown` is gone, and an agent whose report names no installed policy no longer counts as `drift`. An agent carries `installed_policy`, with the policy's name, in place of the `installed_policy_id` and `installed_policy_version` of its `runtime_state`. The agent contract still answers both.
+- **An event names the policy it was judged by.** `GET /api/v1/events` and `GET /api/v1/events/{event_id}` answer `policy`, with the policy's id, name and version, in place of `policy_id` and `policy_version`. Agents still send those two, and the filter is still `policy_id`.
 - **Every detection algorithm has a title and a description.** `GET /api/v1/policies/algorithms` lists each algorithm as `id`, `title` and `description` (was the bare id). The default rules take their names and descriptions from it. Policy versions made before keep their rules as they are.
 - **A rule that can never match is refused.** An expression that excludes the hook or the algorithm its rule names is answered at `/expression`. A built-in rule that names an algorithm needs no expression. The algorithm `<hook>_match`, which no agent ever reported, is no longer accepted.
 

@@ -211,7 +211,7 @@ func openAPISecurityEvent(event control.SecurityEvent) generated.SecurityEvent {
 		DeletedAt:     event.DeletedAt,
 	}
 	if event.PolicyID != "" {
-		out.Policy = openAPIPolicyRef(&control.PolicyRef{PolicyID: event.PolicyID, Version: event.PolicyVersion})
+		out.Policy = openAPIPolicyRef(&control.PolicyRef{PolicyID: event.PolicyID, PolicyName: event.PolicyName, Version: event.PolicyVersion})
 	}
 	if attributes := reportedAttributes(event); len(attributes) > 0 {
 		out.Attributes = &attributes

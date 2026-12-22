@@ -134,11 +134,18 @@ func (s *Store) agentViewsSQL(filter agentFilter, fleet control.AgentFleet, args
 			END AS policy_status
 		FROM decided x
 		LEFT JOIN policies p ON p.id = CASE WHEN x.rollout = 'baseline' THEN x.baseline_id ELSE x.target_id END
-		LEFT JOIN policies ip ON ip.id = x.state->>'installed_policy_id' AND (ip.application_id IS NULL OR ip.application_id = x.application_id)
+		` + reportedPolicyJoin("ip", "x.state->>'installed_policy_id'", "x.application_id") + `
 		LEFT JOIN policy_versions tv ON tv.policy_id = x.target_id AND tv.version = x.target_version
 		LEFT JOIN policy_versions bv ON bv.policy_id = x.baseline_id AND bv.version = x.baseline_version
 	)
 	`, policy
+}
+
+// reportedPolicyJoin joins, as alias, the policy an agent of applicationID
+// reported by id. The id is the agent's word: one of another application's
+// policy joins nothing, so that policy's name is not given away.
+func reportedPolicyJoin(alias string, id string, applicationID string) string {
+	return fmt.Sprintf("LEFT JOIN policies %[1]s ON %[1]s.id = %[2]s AND (%[1]s.application_id IS NULL OR %[1]s.application_id = %[3]s)", alias, id, applicationID)
 }
 
 // ListAgents reads one page of agent views, and how many agents match, in one

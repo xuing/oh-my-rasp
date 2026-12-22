@@ -126,7 +126,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/events` | Bearer | List events, newest first, a page at a time (`limit`, `cursor`) |
+| `GET` | `/api/v1/events` | Bearer | List events, newest first, a page at a time (`limit`, `cursor`), each with the agent that reported it and the policy it was judged by |
 | `GET` | `/api/v1/events/facets` | Bearer | Count the events the filters select, by type, severity, action and hook |
 | `POST` | `/api/v1/events/attack` | App headers | Ingest attack event (`202`) |
 | `POST` | `/api/v1/events/hook` | App headers | Ingest hook event (`202`) |

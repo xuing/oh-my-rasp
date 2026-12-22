@@ -219,6 +219,9 @@ type SecurityEvent struct {
 	PurgedAt *time.Time `json:"-"`
 	// Agent is filled by browsing reads; nil when the agent no longer exists.
 	Agent *EventAgent `json:"-"`
+	// PolicyName is filled by browsing reads; empty when PolicyID names no
+	// policy the event's application can run.
+	PolicyName string `json:"-"`
 }
 
 const DefaultAgentOfflineTTL = 90 * time.Second
