@@ -97,6 +97,9 @@ func NewWorker(store control.Store, logger *slog.Logger, opts Options) (*Worker,
 	}, nil
 }
 
+// Run sends what is due at every interval until ctx ends. It returns once the
+// send in flight then, if any, has ended and been recorded, which takes no
+// longer than a dispatch's lease.
 func (w *Worker) Run(ctx context.Context) {
 	ticker := time.NewTicker(w.opts.Interval)
 	defer ticker.Stop()
@@ -170,14 +173,14 @@ func (w *Worker) sendOne(ctx context.Context) (sendOutcome, error) {
 		w.logger.Warn("alert delivery was not sent: the store answered too late for the request to fit its hold", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
 		return answeredLate, nil
 	}
-	sendCtx, cancel := context.WithDeadline(ctx, sendBy)
-	status, lastError, retryAfter := w.deliver(sendCtx, delivery)
-	cancel()
-	// The outcome is recorded even when the worker is stopping, since a send
-	// that is not recorded is sent again, but not after the hold ends.
-	settleCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), heldUntil)
+	// Nothing recalls a dispatched delivery, the worker's own stop included:
+	// a request cut off, or an outcome not recorded, would be sent again.
+	heldCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), heldUntil)
 	defer cancel()
-	if _, err := w.store.CompleteAlertDelivery(settleCtx, token, delivery.ID, status, lastError, retryAfter); err != nil {
+	sendCtx, cancelSend := context.WithDeadline(heldCtx, sendBy)
+	status, lastError, retryAfter := w.deliver(sendCtx, delivery)
+	cancelSend()
+	if _, err := w.store.CompleteAlertDelivery(heldCtx, token, delivery.ID, status, lastError, retryAfter); err != nil {
 		if errors.Is(err, control.ErrLeaseLost) {
 			w.logger.Warn("alert delivery outcome was not recorded: another dispatch took the delivery over, or it was erased", "delivery_id", delivery.ID, "worker_id", w.opts.WorkerID)
 			return unrecorded, nil

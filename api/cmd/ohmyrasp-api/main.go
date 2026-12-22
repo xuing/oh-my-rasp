@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -63,6 +64,8 @@ func main() {
 		}
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	defer stopWorkers()
+	var workers sync.WaitGroup
 	alerts, err := alertDeliveryWorker(store, logger)
 	if err != nil {
 		logger.Error("invalid alert delivery settings", "error", err)
@@ -70,15 +73,14 @@ func main() {
 	}
 	server.WithAlertWebhook(alerts.Webhook)
 	if envBool("OHMYRASP_ALERT_DELIVERY_ENABLED", true) {
-		go alerts.Run(workerCtx)
+		workers.Go(func() { alerts.Run(workerCtx) })
 		logger.Info("alert delivery worker enabled")
 	}
 	if reconciler, ok := store.(httpapi.EventProjectionReconciler); ok && envBool("OHMYRASP_EVENT_PROJECTION_ENABLED", true) {
 		worker := httpapi.NewEventProjectionWorker(reconciler, logger, envDuration("OHMYRASP_EVENT_PROJECTION_INTERVAL", 15*time.Second))
-		go worker.Run(workerCtx)
+		workers.Go(func() { worker.Run(workerCtx) })
 		logger.Info("event projection worker enabled")
 	}
-	defer stopWorkers()
 
 	addr := env("OHMYRASP_API_ADDR", ":8080")
 	httpServer := &http.Server{
@@ -106,9 +108,14 @@ func main() {
 		}
 	}
 
+	stopWorkers()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := httpServer.Shutdown(ctx); err != nil {
+	err = httpServer.Shutdown(ctx)
+	// An alert being sent is recorded before the store closes, or the next
+	// process would send it again.
+	workers.Wait()
+	if err != nil {
 		logger.Error("server shutdown failed", "error", err)
 		os.Exit(1)
 	}

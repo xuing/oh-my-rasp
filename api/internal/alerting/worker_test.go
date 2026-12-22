@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -729,6 +730,57 @@ func (s *lateDispatch) DispatchAlertDelivery(ctx context.Context, dispatch contr
 		s.then()
 	}
 	return delivery, found, err
+}
+
+// A worker told to stop while a target is still answering finishes that send
+// and records it before Run returns, and dispatches nothing more.
+func TestAlertDeliveryWorkerFinishesTheSendInFlightWhenStopped(t *testing.T) {
+	store := postgrestest.Open(t, nil)
+	reached, release := make(chan struct{}, 2), make(chan struct{})
+	webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer webhook.Close()
+	ctx := context.Background()
+	if _, err := store.CreateAlertRule(postgrestest.AdminContext(t, store, ctx), control.AlertRule{Name: "Stopped", Enabled: true, EventType: "attack", Severity: "high", Target: webhook.URL}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := store.IngestEvent(agentContext(t, store, ctx), control.SecurityEvent{Type: "attack", ApplicationID: "app_default", EnvironmentID: "env_default", AgentID: "agt_live", Severity: "high", Message: "m"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	running, stop := context.WithCancel(ctx)
+	defer stop()
+	stopped := make(chan struct{})
+	worker := newTestWorker(t, store, Options{AllowPrivateTargets: true})
+	go func() {
+		worker.Run(running)
+		close(stopped)
+	}()
+	<-reached
+	stop()
+	select {
+	case <-stopped:
+		t.Error("the worker returned while its send was in flight")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	<-stopped
+	deliveries, err := store.ListAlertDeliveries(ctx, control.AlertDeliveryQuery{Scope: tenancy.All()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, delivery := range deliveries {
+		got = append(got, fmt.Sprintf("%s after %d", delivery.Status, delivery.Attempts))
+	}
+	slices.Sort(got)
+	if want := []string{"delivered after 1", "queued after 0"}; !slices.Equal(got, want) {
+		t.Fatalf("the send in flight is recorded and the other delivery left queued: %q, want %q", got, want)
+	}
 }
 
 func TestAlertDeliveryWorkerBlocksMalformed3xxLocationImmediately(t *testing.T) {
