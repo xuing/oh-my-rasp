@@ -46,6 +46,7 @@ export const ja: Catalog = {
     discard: "破棄",
     optional: "任意",
     saved: "保存しました",
+    nothingChanged: "変更はありません。一覧が古かったため、更新しました。",
   },
   errors: {
     field: {

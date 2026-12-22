@@ -44,6 +44,7 @@ export const en = {
     discard: "Discard",
     optional: "Optional",
     saved: "Saved",
+    nothingChanged: "Nothing changed. The list was out of date and is now refreshed.",
   },
   errors: {
     field: {

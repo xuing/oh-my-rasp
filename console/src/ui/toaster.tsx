@@ -1,7 +1,18 @@
-import { Toaster as Sonner } from "sonner";
+import { type ExternalToast, Toaster as Sonner, toast } from "sonner";
+import { useI18n } from "@/i18n";
 import { useTheme } from "@/lib/theme";
 
-export { toast } from "sonner";
+export { toast };
+
+/**
+ * Says how many of the selected things an action changed. The server skips those that are gone, or that somebody else
+ * changed first, so the number can be smaller than the selection, and it can be none.
+ */
+export function useBulkToast() {
+  const { t } = useI18n();
+  return (changed: readonly string[], message: (count: number) => string, options?: ExternalToast) =>
+    changed.length > 0 ? toast.success(message(changed.length), options) : toast.info(t.common.nothingChanged);
+}
 
 export function Toaster() {
   const { resolved } = useTheme();

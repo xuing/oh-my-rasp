@@ -46,6 +46,7 @@ export const zh: Catalog = {
     discard: "放弃",
     optional: "可选",
     saved: "已保存",
+    nothingChanged: "没有变更。列表已过期，现已刷新。",
   },
   errors: {
     field: {

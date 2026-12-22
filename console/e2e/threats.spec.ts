@@ -1,4 +1,4 @@
-import { getMe } from "../src/api/gen/sdk.gen";
+import { deleteEvents, getMe, listEvents } from "../src/api/gen/sdk.gen";
 import type { AgentList } from "../src/api/gen/types.gen";
 import { zExportEventCaseResponse, zListAgentsResponse } from "../src/api/gen/zod.gen";
 import { contract, expect, expectServerError, t, test } from "./fixtures";
@@ -266,6 +266,19 @@ test.describe("on a phone", () => {
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
+});
+
+test("moving an event somebody else already moved says that nothing changed, and drops it from the list", async ({ page, own, attack, api: client }) => {
+  await page.goto(`/apps/${own.application.id}/threats`);
+  const row = page.getByRole("row").filter({ hasText: attack.message });
+  await row.getByRole("checkbox", { name: t.common.selectRow(attack.message) }).check();
+  const { data: listed } = await listEvents({ client, query: { application_id: own.application.id }, throwOnError: true });
+  await deleteEvents({ client, body: { ids: listed.items.map((event) => event.id) }, throwOnError: true });
+
+  await page.getByRole("button", { name: t.threats.moveToBin }).click();
+  await expect(page.getByText(t.common.nothingChanged)).toBeVisible();
+  await expect(page.getByRole("button", { name: t.threats.undo })).toHaveCount(0);
+  await expect(row).toBeHidden();
 });
 
 test("a list that could not load does not claim to be checking for new events", async ({ page, seed }) => {

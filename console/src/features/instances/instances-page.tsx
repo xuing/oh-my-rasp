@@ -19,7 +19,7 @@ import { Pager } from "@/ui/pager";
 import { SearchBox } from "@/ui/search-box";
 import { Segmented } from "@/ui/segmented";
 import { ErrorState } from "@/ui/states";
-import { toast } from "@/ui/toaster";
+import { useBulkToast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
 import { idListMax } from "@/api/limits";
 import { ConnectInstance } from "../applications/connect-instance";
@@ -60,11 +60,12 @@ export function InstancesPage() {
   });
 
   const { selection, ids, clear, overflowed } = useSelection(query.data?.items, (agent) => agent.id, idListMax, filters);
+  const announce = useBulkToast();
   const remove = useAction(
     {
       ...deleteAgentsMutation(),
       onSuccess: (report) => {
-        toast.success(t.instances.deleted(report.ids.length));
+        announce(report.ids, t.instances.deleted);
         clear();
       },
     },

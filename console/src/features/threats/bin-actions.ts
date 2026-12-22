@@ -1,7 +1,7 @@
 import { deleteEventsMutation, restoreEventsMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { useAction } from "@/api/use-action";
 import { useI18n } from "@/i18n";
-import { toast } from "@/ui/toaster";
+import { useBulkToast } from "@/ui/toaster";
 
 /**
  * Moving events to the bin and back, said the same way wherever it starts, the list or an event's sheet: a move offers
@@ -9,12 +9,13 @@ import { toast } from "@/ui/toaster";
  */
 export function useBinActions(settled?: () => void) {
   const { t } = useI18n();
+  const announce = useBulkToast();
   const restore = useAction(
     {
       ...restoreEventsMutation(),
       onSuccess: (report) => {
         settled?.();
-        toast.success(t.threats.restored(report.ids.length));
+        announce(report.ids, t.threats.restored);
       },
     },
     "toast",
@@ -24,7 +25,7 @@ export function useBinActions(settled?: () => void) {
       ...deleteEventsMutation(),
       onSuccess: (report) => {
         settled?.();
-        toast.success(t.threats.moved(report.ids.length), { action: { label: t.threats.undo, onClick: () => restore.run({ body: { ids: report.ids } }) } });
+        announce(report.ids, t.threats.moved, { action: { label: t.threats.undo, onClick: () => restore.run({ body: { ids: report.ids } }) } });
       },
     },
     "toast",

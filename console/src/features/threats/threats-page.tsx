@@ -31,7 +31,7 @@ import { SearchBox } from "@/ui/search-box";
 import { Select } from "@/ui/select";
 import { ErrorState } from "@/ui/states";
 import { RelativeTime, Moment } from "@/ui/time";
-import { toast } from "@/ui/toaster";
+import { useBulkToast } from "@/ui/toaster";
 import { useAction } from "@/api/use-action";
 import { useBinActions } from "./bin-actions";
 import { idListMax } from "@/api/limits";
@@ -106,12 +106,13 @@ export function ThreatsPage() {
 
   const { selection, ids, clear, overflowed } = useSelection(rows, (event) => event.id, idListMax, filters);
   const { remove, restore } = useBinActions(clear);
+  const announce = useBulkToast();
   const purge = useAction(
     {
       ...purgeEventsMutation(),
       onSuccess: (report) => {
         clear();
-        toast.success(t.threats.purged(report.ids.length));
+        announce(report.ids, t.threats.purged);
       },
     },
     "inline",
