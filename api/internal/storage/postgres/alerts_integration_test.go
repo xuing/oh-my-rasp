@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,7 +139,7 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 			if ended && kind == "held" {
 				row = "cancelled 1 2 earlier-failure - - - -"
 			}
-			want = append(want, rule.id+"_"+kind+" "+row+" - "+rule.target+" activation=1 owner=unknown")
+			want = append(want, rule.id+"_"+kind+" "+row+" "+rule.target+" activation=1 owner=unknown")
 		}
 	}
 	got := queryLines(t, db, `
@@ -148,7 +147,6 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 			COALESCE(to_char(lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
 			COALESCE(to_char(next_attempt_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
 			COALESCE(to_char(delivered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
-			COALESCE(to_char(dispatching_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
 			target, 'activation=' || rule_activation,
 			CASE WHEN ownership_known THEN 'owner=' || COALESCE(rule_application_id, 'installation') ELSE 'owner=unknown' END
 		FROM alert_deliveries ORDER BY id COLLATE "C"`)
@@ -233,8 +231,9 @@ func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
 // Installations could move a rule to another application before deliveries
 // recorded their rule's owner, so a delivery of a live application can belong
 // to a rule whose application is now deleted. That rule is gone with its
-// application, so the delivery is not sent: a send claimed before the delete
-// is refused, and the next claim cancels instead of claiming.
+// application, so its deliveries are not sent again: the one in flight when
+// the application was deleted finishes, and its retry ends cancelled; the one
+// still queued is cancelled.
 func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T) {
 	store, admin := openScratchStore(t)
 	ctx := t.Context()
@@ -249,9 +248,9 @@ func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T
 	}
 	f.ingest()
 	f.ingest()
-	claimed, err := store.ClaimAlertDeliveries(ctx, "worker-a", 1, time.Minute)
-	if err != nil || len(claimed) != 1 {
-		t.Fatalf("worker-a claims the older delivery: %+v %v", claimed, err)
+	inFlight, found, err := store.DispatchAlertDelivery(ctx, control.AlertDispatch{Token: "worker-a", Lease: time.Minute, MaxAttempts: 5})
+	if err != nil || !found {
+		t.Fatalf("worker-a dispatches the older delivery: %v %v", found, err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE alert_rules SET application_id = $1 WHERE id = $2`, owner.ID, rule.ID); err != nil {
 		t.Fatal(err)
@@ -260,11 +259,11 @@ func TestPostgresDeliveryOfARuleWhoseApplicationWasDeletedIsNotSent(t *testing.T
 		t.Fatal(err)
 	}
 
-	if err := store.BeginAlertDispatch(ctx, "worker-a", claimed[0].ID, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
-		t.Fatalf("a send of a rule whose application was deleted must not begin, got %v", err)
+	if again := dispatchAs(t, store, "worker-b", time.Minute); len(again) != 0 {
+		t.Fatalf("nothing of the rule is dispatched: %s", brief(again))
 	}
-	if again, err := store.ClaimAlertDeliveries(ctx, "worker-b", 10, time.Minute); err != nil || len(again) != 0 {
-		t.Fatalf("nothing of the rule is claimed: %+v %v", again, err)
+	if got, err := store.CompleteAlertDelivery(ctx, "worker-a", inFlight.ID, "queued", "the target did not answer", time.Second); err != nil || got.Status != "cancelled" {
+		t.Fatalf("the send in flight finishes, and its retry ends cancelled: %+v %v", got, err)
 	}
 	if got := queryLines(t, store.db, `SELECT status FROM alert_deliveries WHERE alert_rule_id = $1`, rule.ID); !slices.Equal(got, []string{"cancelled", "cancelled"}) {
 		t.Fatalf("both deliveries are cancelled: %q", got)
@@ -293,7 +292,7 @@ func TestPostgresWorkersWhoseClocksDisagreeCannotBothSend(t *testing.T) {
 	slow, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(-time.Hour) })
 	fast, _ := pinnedStore(t, store, func() time.Time { return time.Now().Add(time.Hour) })
 	worker := func(store *Store, id string) *alerting.Worker {
-		worker, err := alerting.NewWorker(store, nil, alerting.Options{WorkerID: id, LeaseTTL: time.Minute, AllowPrivateTargets: true})
+		worker, err := alerting.NewWorker(store, nil, alerting.Options{WorkerID: id, AllowPrivateTargets: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -388,11 +387,8 @@ func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
 		t.Fatalf("an error recorded earlier reads as unsanitized: %q sanitized=%v", got.LastError, got.LastErrorSanitized)
 	}
 	const worded = "the https target hooks.example.test answered HTTP 500"
-	if claimed := claimOne(t, store, "worker-a"); claimed != id {
-		t.Fatalf("claimed %s, want %s", claimed, id)
-	}
-	if err := store.BeginAlertDispatch(t.Context(), "worker-a", id, time.Minute); err != nil {
-		t.Fatal(err)
+	if dispatched := dispatchOne(t, store, "worker-a"); dispatched != id {
+		t.Fatalf("dispatched %s, want %s", dispatched, id)
 	}
 	if _, err := store.CompleteAlertDelivery(t.Context(), "worker-a", id, "failed", worded, 0); err != nil {
 		t.Fatal(err)
@@ -454,14 +450,14 @@ func (f postgresAlertFixture) event() control.SecurityEvent {
 	return control.SecurityEvent{Type: "attack", ApplicationID: f.app.ID, EnvironmentID: f.env.ID, AgentID: f.agent.ID, Severity: "high", Message: "race"}
 }
 
-// claimOne claims as worker and expects exactly one delivery.
-func claimOne(t *testing.T, store *Store, worker string) string {
+// dispatchOne dispatches as token and expects exactly one delivery due.
+func dispatchOne(t *testing.T, store *Store, token string) string {
 	t.Helper()
-	claimed, err := store.ClaimAlertDeliveries(t.Context(), worker, 10, time.Minute)
-	if err != nil || len(claimed) != 1 {
-		t.Fatalf("%s claims one delivery: %+v %v", worker, claimed, err)
+	dispatched := dispatchAs(t, store, token, time.Minute)
+	if len(dispatched) != 1 {
+		t.Fatalf("%s dispatches one delivery: %s", token, brief(dispatched))
 	}
-	return claimed[0].ID
+	return dispatched[0].ID
 }
 
 // mustListDeliveries lists the deliveries the query selects among every
@@ -726,32 +722,32 @@ type alertHarness struct {
 // store's own clock only orders what the test creates.
 func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 	for name, check := range map[string]func(*testing.T, alertHarness){
-		"rules of a deleted application are absent":                 alertRulesOfDeletedApplicationsAreAbsent,
-		"deleting a rule keeps its history":                         alertRuleDeleteKeepsHistory,
-		"an earlier version's condition stays legacy":               alertConditionOfAnEarlierVersionStaysLegacy,
-		"disabling a rule cancels queued deliveries":                disablingAnAlertRuleCancelsQueuedDeliveries,
-		"deliveries filter and page":                                alertDeliveriesFilterAndPage,
-		"installation rules are read-only to scoped callers":        alertRulesOfTheInstallationAreReadOnlyToScopedCallers,
-		"the contract's event types and severities are saved":       alertRulesStoreWhatTheContractAllows,
-		"a rule changed before ingest queues nothing":               alertRuleChangedBeforeIngestQueuesNothing,
-		"the last delivery shows only what the caller sees":         alertLastDeliveryShowsOnlyWhatTheCallerMaySee,
-		"an ingest after its application's delete queues nothing":   alertIngestAfterItsApplicationWasDeletedQueuesNothing,
-		"a send claimed before its application's delete is refused": alertSendClaimedBeforeItsApplicationWasDeletedIsRefused,
-		"a claim hands out the oldest first":                        alertClaimHandsOutTheOldestFirst,
-		"a completion records the worker's error as sanitized":      alertCompletionRecordsTheWorkersErrorAsSanitized,
-		"cleaning one application keeps another's deliveries":       alertCleanupOfOneApplicationKeepsAnothersDeliveries,
-		"a send in flight when its application is deleted finishes": alertSendInFlightWhenItsApplicationIsDeletedFinishes,
-		"a purged event's deliveries go with it":                    alertDeliveriesGoWithTheirPurgedEvent,
+		"rules of a deleted application are absent":                   alertRulesOfDeletedApplicationsAreAbsent,
+		"deleting a rule keeps its history":                           alertRuleDeleteKeepsHistory,
+		"an earlier version's condition stays legacy":                 alertConditionOfAnEarlierVersionStaysLegacy,
+		"disabling a rule cancels queued deliveries":                  disablingAnAlertRuleCancelsQueuedDeliveries,
+		"deliveries filter and page":                                  alertDeliveriesFilterAndPage,
+		"installation rules are read-only to scoped callers":          alertRulesOfTheInstallationAreReadOnlyToScopedCallers,
+		"the contract's event types and severities are saved":         alertRulesStoreWhatTheContractAllows,
+		"a rule changed before ingest queues nothing":                 alertRuleChangedBeforeIngestQueuesNothing,
+		"the last delivery shows only what the caller sees":           alertLastDeliveryShowsOnlyWhatTheCallerMaySee,
+		"an ingest after its application's delete queues nothing":     alertIngestAfterItsApplicationWasDeletedQueuesNothing,
+		"a delivery queued at its application's delete is never sent": alertQueuedWhenItsApplicationWasDeletedIsNeverSent,
+		"dispatches take the oldest first":                            alertDispatchHandsOutTheOldestFirst,
+		"a completion records the worker's error as sanitized":        alertCompletionRecordsTheWorkersErrorAsSanitized,
+		"cleaning one application keeps another's deliveries":         alertCleanupOfOneApplicationKeepsAnothersDeliveries,
+		"a send in flight when its application is deleted finishes":   alertSendInFlightWhenItsApplicationIsDeletedFinishes,
+		"a purged event's deliveries go with it":                      alertDeliveriesGoWithTheirPurgedEvent,
 
-		"dispatch refuses what cancellation took":                        alertDispatchRefusesWhatCancellationTook,
-		"a claim holds until its lease runs out":                         alertClaimHoldsUntilItsLeaseRunsOut,
-		"dispatch extends the lease over the send":                       alertDispatchExtendsTheLeaseOverTheSend,
+		"cancellation takes only what no dispatch holds":                 alertCancellationTakesOnlyWhatNoDispatchHolds,
+		"a dispatch holds until its lease runs out":                      alertDispatchHoldsUntilItsLeaseRunsOut,
 		"a retry waits on the store's clock":                             alertRetryWaitsOnTheStoreClock,
 		"a send that fails after its activation ended is cancelled":      alertSendThatFailsAfterItsActivationEndedIsCancelled,
 		"a worker failure after a disable ends cancelled":                alertWorkerFailureAfterADisableEndsCancelled,
 		"a send lost during a disable is not repeated after re-enabling": alertSendLostDuringADisableIsNotRepeatedAfterReenabling,
+		"a worker dying after the target answered sends again":           alertWorkerDyingAfterTheTargetAnsweredSendsAgain,
+		"a delivery erased in flight records no outcome":                 alertDeliveryErasedInFlightRecordsNoOutcome,
 		"the worker never sends what was cancelled while it was sending": alertCancelledDeliveryIsNeverSent,
-		"deliveries are copied out of the store":                         alertDeliveriesAreCopiedOutOfTheStore,
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, admin := openScratchStore(t)
@@ -761,8 +757,7 @@ func TestPostgresStoreAlertRulesAndDeliveries(t *testing.T) {
 				if _, err := store.db.ExecContext(t.Context(), `
 					UPDATE alert_deliveries
 					SET lease_until = lease_until - $1::bigint * interval '1 microsecond',
-						next_attempt_at = next_attempt_at - $1::bigint * interval '1 microsecond',
-						dispatching_at = dispatching_at - $1::bigint * interval '1 microsecond'
+						next_attempt_at = next_attempt_at - $1::bigint * interval '1 microsecond'
 				`, d.Microseconds()); err != nil {
 					t.Fatal(err)
 				}
@@ -904,52 +899,35 @@ func brief(deliveries []control.AlertDelivery) string {
 	return "[" + strings.Join(parts, " ") + "]"
 }
 
-// markDelivered sends a delivery the way the worker does: claim, begin the
-// send, then complete it.
+// markDelivered sends a delivery the way the worker does: dispatch it, then
+// record it delivered. It must be the oldest due delivery, so no other is
+// left in flight.
 func markDelivered(t *testing.T, store control.Store, deliveryID string) {
 	t.Helper()
-	for _, claimed := range mustClaim(t, store) {
-		if claimed.ID == deliveryID {
-			begin(t, store, "storetest", deliveryID)
-			if _, err := store.CompleteAlertDelivery(t.Context(), "storetest", deliveryID, "delivered", "", 0); err != nil {
-				t.Fatalf("complete: %v", err)
-			}
-			return
+	dispatched, found, err := store.DispatchAlertDelivery(t.Context(), control.AlertDispatch{Token: "storetest", Lease: time.Minute, MaxAttempts: 5})
+	if err != nil || !found || dispatched.ID != deliveryID {
+		t.Fatalf("delivery %s is the oldest due: dispatched %+v %v %v", deliveryID, dispatched, found, err)
+	}
+	if _, err := store.CompleteAlertDelivery(t.Context(), "storetest", deliveryID, "delivered", "", 0); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+}
+
+// dispatchAs dispatches every due delivery under token, oldest first, and
+// sends none: each stays in flight under the token until its lease runs out.
+func dispatchAs(t *testing.T, store control.Store, token string, lease time.Duration) []control.AlertDelivery {
+	t.Helper()
+	var dispatched []control.AlertDelivery
+	for {
+		delivery, found, err := store.DispatchAlertDelivery(t.Context(), control.AlertDispatch{Token: token, Lease: lease, MaxAttempts: 5})
+		if err != nil {
+			t.Fatalf("dispatch as %s: %v", token, err)
 		}
+		if !found {
+			return dispatched
+		}
+		dispatched = append(dispatched, delivery)
 	}
-	t.Fatalf("delivery %s was not claimable", deliveryID)
-}
-
-// begin begins a send the worker claimed, with a minute to finish it.
-func begin(t *testing.T, store control.Store, worker string, deliveryID string) {
-	t.Helper()
-	if err := store.BeginAlertDispatch(t.Context(), worker, deliveryID, time.Minute); err != nil {
-		t.Fatalf("%s begins sending %s: %v", worker, deliveryID, err)
-	}
-}
-
-// claimAs claims every claimable delivery for one worker, the way a worker's
-// tick does.
-func claimAs(t *testing.T, store control.Store, worker string, leaseTTL time.Duration) map[string]control.AlertDelivery {
-	t.Helper()
-	claimed, err := store.ClaimAlertDeliveries(t.Context(), worker, 500, leaseTTL)
-	if err != nil {
-		t.Fatalf("claim as %s: %v", worker, err)
-	}
-	byID := map[string]control.AlertDelivery{}
-	for _, delivery := range claimed {
-		byID[delivery.ID] = delivery
-	}
-	return byID
-}
-
-func mustClaim(t *testing.T, store control.Store) []control.AlertDelivery {
-	t.Helper()
-	claimed, err := store.ClaimAlertDeliveries(t.Context(), "storetest", 500, time.Minute)
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-	return claimed
 }
 
 // updateRule edits the rule as the caller of ctx, prepared against the revision
@@ -1009,8 +987,8 @@ func alertRulesOfDeletedApplicationsAreAbsent(t *testing.T, h alertHarness) {
 			t.Fatalf("expected no deliveries of the deleted application for %+v, got %s", query, brief(got))
 		}
 	}
-	if claimed := mustClaim(t, store); len(claimed) != 0 {
-		t.Fatalf("nothing of a deleted application is sent: %s", brief(claimed))
+	if dispatched := dispatchAs(t, store, "storetest", time.Minute); len(dispatched) != 0 {
+		t.Fatalf("nothing of a deleted application is sent: %s", brief(dispatched))
 	}
 }
 
@@ -1081,7 +1059,7 @@ func alertRuleDeleteKeepsHistory(t *testing.T, h alertHarness) {
 	rule := f.rule(f.app.ID, "Doomed", "true")
 	f.fire("high")
 	f.fire("high")
-	sent := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID})[0]
+	sent := f.deliveries(control.AlertDeliveryQuery{RuleID: rule.ID})[1]
 	markDelivered(t, store, sent.ID)
 	if err := store.DeleteAlertRule(admin.In(ctx), rule.ID); err != nil {
 		t.Fatalf("delete rule: %v", err)
@@ -1124,8 +1102,8 @@ func alertRuleDeleteKeepsHistory(t *testing.T, h alertHarness) {
 			t.Fatalf("a delivery names the application of the rule that owns it, deleted rule included: %#v", delivery)
 		}
 	}
-	for _, claimed := range mustClaim(t, store) {
-		if claimed.AlertRuleName == "Doomed" {
+	for _, dispatched := range dispatchAs(t, store, "storetest", time.Minute) {
+		if dispatched.AlertRuleName == "Doomed" {
 			t.Fatalf("nothing of the deleted rule may be left to send")
 		}
 	}
@@ -1201,13 +1179,13 @@ func alertDeliveriesFilterAndPage(t *testing.T, h alertHarness) {
 	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: second.ID}); len(got) != 3 {
 		t.Fatalf("rule filter: expected 3, got %d", len(got))
 	}
-	sent := f.deliveries(control.AlertDeliveryQuery{RuleID: first.ID})[0]
+	sent := all[len(all)-1]
 	markDelivered(t, store, sent.ID)
 	if got := f.deliveries(control.AlertDeliveryQuery{ApplicationID: f.app.ID, Status: "delivered"}); len(got) != 1 || got[0].ID != sent.ID {
 		t.Fatalf("status filter: %s", brief(got))
 	}
-	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: first.ID, Status: "queued"}); len(got) != 3 {
-		t.Fatalf("rule and status filters: %s", brief(got))
+	if got, of := f.deliveries(control.AlertDeliveryQuery{RuleID: sent.AlertRuleID, Status: "queued"}), f.deliveries(control.AlertDeliveryQuery{RuleID: sent.AlertRuleID}); len(got) != len(of)-1 {
+		t.Fatalf("rule and status filters: %s of %s", brief(got), brief(of))
 	}
 	if got, err := f.store.ListAlertDeliveries(t.Context(), control.AlertDeliveryQuery{Scope: tenancy.Only("app_elsewhere")}); err != nil || len(got) != 0 {
 		t.Fatalf("scope must hide other applications' deliveries: %s", brief(got))
@@ -1446,27 +1424,26 @@ func alertLastDeliveryShowsOnlyWhatTheCallerMaySee(t *testing.T, h alertHarness)
 	}
 }
 
-// alertSendClaimedBeforeItsApplicationWasDeletedIsRefused checks deliveries a
-// worker claimed before their application was deleted, of an installation
-// rule and of the application's own: neither may begin its send.
-func alertSendClaimedBeforeItsApplicationWasDeletedIsRefused(t *testing.T, h alertHarness) {
+// alertQueuedWhenItsApplicationWasDeletedIsNeverSent checks the deliveries
+// no dispatch held when their application was deleted, of an installation
+// rule and of the application's own: none is dispatched afterwards, whatever
+// time passes.
+func alertQueuedWhenItsApplicationWasDeletedIsNeverSent(t *testing.T, h alertHarness) {
 	t.Helper()
 	store, admin := h.Store, h.Admin
-	ctx := admin.In(t.Context())
 	f := newAlertFixture(t, h)
-	rules := []control.AlertRule{f.rule("", "Everywhere", "true"), f.rule(f.app.ID, "Own", "true")}
+	f.rule("", "Everywhere", "true")
+	f.rule(f.app.ID, "Own", "true")
 	f.fire("high")
-	ids := []string{f.delivery(rules[0].ID).ID, f.delivery(rules[1].ID).ID}
-	if claimed := claimAs(t, store, "worker-a", time.Minute); len(claimed) != 2 {
-		t.Fatalf("the worker claims both deliveries: %s", brief(slices.Collect(maps.Values(claimed))))
-	}
-	if err := store.DeleteApplication(admin.In(ctx), f.app.ID); err != nil {
+	if err := store.DeleteApplication(admin.In(t.Context()), f.app.ID); err != nil {
 		t.Fatal(err)
 	}
-	for i, id := range ids {
-		if err := store.BeginAlertDispatch(ctx, "worker-a", id, time.Minute); !errors.Is(err, control.ErrLeaseLost) {
-			t.Fatalf("the %s rule's delivery of a deleted application must not be sent, got %v", rules[i].Name, err)
-		}
+	h.Elapse(t, time.Hour)
+	if dispatched := dispatchAs(t, store, "worker-a", time.Minute); len(dispatched) != 0 {
+		t.Fatalf("nothing of a deleted application is dispatched: %s", brief(dispatched))
+	}
+	if stored := h.StoredDeliveries(t, f.app.ID); stored != 2 {
+		t.Fatalf("both deliveries stay stored, cancelled and hidden: %d", stored)
 	}
 }
 
@@ -1502,9 +1479,9 @@ func alertCleanupOfOneApplicationKeepsAnothersDeliveries(t *testing.T, h alertHa
 }
 
 // alertSendInFlightWhenItsApplicationIsDeletedFinishes checks the sends a
-// worker had begun when their application was deleted, of an installation
-// rule and of the application's own: each finishes and records how it ended,
-// as BeginAlertDispatch promises. A send that was delivered stays delivered;
+// worker had dispatched when their application was deleted, of an
+// installation rule and of the application's own: each finishes and records
+// how it ended, as DispatchAlertDelivery promises. A send that was delivered stays delivered;
 // one that asks for a retry ends cancelled, since nothing of a deleted
 // application is sent again. Neither shows in a read afterwards.
 func alertSendInFlightWhenItsApplicationIsDeletedFinishes(t *testing.T, h alertHarness) {
@@ -1515,9 +1492,9 @@ func alertSendInFlightWhenItsApplicationIsDeletedFinishes(t *testing.T, h alertH
 	everywhere, own := f.rule("", "Everywhere", "true"), f.rule(f.app.ID, "Own", "true")
 	f.fire("high")
 	delivered, retried := f.delivery(everywhere.ID).ID, f.delivery(own.ID).ID
-	claimAs(t, store, "worker-a", time.Minute)
-	begin(t, store, "worker-a", delivered)
-	begin(t, store, "worker-a", retried)
+	if dispatched := dispatchAs(t, store, "worker-a", time.Minute); len(dispatched) != 2 {
+		t.Fatalf("the worker dispatches both deliveries: %s", brief(dispatched))
+	}
 	if err := store.DeleteApplication(admin.In(ctx), f.app.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1528,8 +1505,8 @@ func alertSendInFlightWhenItsApplicationIsDeletedFinishes(t *testing.T, h alertH
 		t.Fatalf("a send that asks for a retry ends cancelled: %#v %v", got, err)
 	}
 	h.Elapse(t, time.Hour)
-	if claimed := claimAs(t, store, "worker-b", time.Minute); len(claimed) != 0 {
-		t.Fatalf("nothing of a deleted application is sent again: %s", brief(slices.Collect(maps.Values(claimed))))
+	if dispatched := dispatchAs(t, store, "worker-b", time.Minute); len(dispatched) != 0 {
+		t.Fatalf("nothing of a deleted application is sent again: %s", brief(dispatched))
 	}
 	if got := f.deliveries(control.AlertDeliveryQuery{RuleID: everywhere.ID}); len(got) != 0 {
 		t.Fatalf("deliveries of a deleted application are not listed: %s", brief(got))
@@ -1603,8 +1580,8 @@ func alertIngestAfterItsApplicationWasDeletedQueuesNothing(t *testing.T, h alert
 	if got, err := store.GetAlertRule(ctx, rule.ID); err != nil || got.LastDelivery != nil {
 		t.Fatalf("the rule's last delivery is not one of a deleted application: %v %v", got.LastDelivery, err)
 	}
-	if claimed := mustClaim(t, store); len(claimed) != 0 {
-		t.Fatalf("nothing of a deleted application is sent: %s", brief(claimed))
+	if dispatched := dispatchAs(t, store, "storetest", time.Minute); len(dispatched) != 0 {
+		t.Fatalf("nothing of a deleted application is sent: %s", brief(dispatched))
 	}
 }
 
