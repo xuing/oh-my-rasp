@@ -48,6 +48,22 @@ public final class ServletParameterVisitor {
     return false;
   }
 
+  /**
+   * Whether the application's parameter calls on this container request reach the hooks: the class that implements
+   * them is one this visitor rewrites. A class loader of an OSGi container (GlassFish, Felix) keeps the agent out, and
+   * a class that takes the servlet interface from another one is not recognized. A type that is no servlet request
+   * stands for itself, as in {@link ServletContracts}.
+   */
+  static boolean advised(Object request) {
+    Class<?> type = request.getClass();
+    if (ServletContracts.of(request) == type) return true;
+    try {
+      return loadedTarget(type.getMethod("getParameterMap").getDeclaringClass());
+    } catch (NoSuchMethodException | LinkageError unavailable) {
+      return false;
+    }
+  }
+
   /** An already-loaded direct implementation, for retransformation on a late attach. */
   public static boolean loadedTarget(Class<?> type) {
     if (type == null || type.isInterface() || !RequestBodyVisitor.loaderSeesAgent(type.getClassLoader())) {

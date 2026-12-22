@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.detect.DetectorEngine;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -455,6 +456,48 @@ final class DeferredFormParametersTest {
     }
     if (OhMyRaspHooks.currentRequest() != null) {
       assertTrue(new DetectorEngine().detectRequest(OhMyRaspHooks.currentRequest()).isPresent());
+    }
+  }
+
+  /** Struts reads the form in a filter and then forwards to a JSP, whose tags evaluate it (CVE-2019-0230). */
+  @Test
+  void aFormAFilterHasReadIsInspectedAtRequestEntry() {
+    System.setProperty("ohmyrasp.block", "true");
+    CountingRequest request =
+        new CountingRequest(
+            "POST",
+            "/app/rest/debug/processes",
+            "",
+            Map.of("exePath", new String[] {"id"}),
+            Map.of("Content-Type", "application/x-www-form-urlencoded"));
+    OhMyRaspHooks.afterParameterAccess(OhMyRaspHooks.beforeParameterAccess(request));
+
+    OhMyRaspBlockException blocked =
+        assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.admitServletRequest(request, null));
+    assertEquals("request_debug_process_launch", blocked.detection().algorithm());
+  }
+
+  @Test
+  void aNestedDispatchKnowsTheFormTheOuterOneRead() {
+    CountingRequest request =
+        new CountingRequest(
+            "POST",
+            "/orders",
+            "",
+            Map.of("note", new String[] {"hello"}),
+            Map.of("Content-Type", "application/x-www-form-urlencoded"));
+    assertTrue(OhMyRaspHooks.admitServletRequest(request, null));
+    try {
+      OhMyRaspHooks.afterParameterAccess(OhMyRaspHooks.beforeParameterAccess(request));
+      assertTrue(OhMyRaspHooks.admitServletRequest(request, null));
+      try {
+        assertFalse(OhMyRaspHooks.currentRequest().bodyParametersPending());
+        assertEquals(List.of("hello"), OhMyRaspHooks.currentRequest().parameters().get("note"));
+      } finally {
+        OhMyRaspHooks.exitHttpRequest();
+      }
+    } finally {
+      OhMyRaspHooks.exitHttpRequest();
     }
   }
 

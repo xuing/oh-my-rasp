@@ -232,6 +232,39 @@ final class Java8RequestBodyTest {
     assertFalse(read(log).contains("shell.jsp"), read(log));
   }
 
+  /** Struts reads the form in a filter and then forwards to a JSP, whose tags evaluate it (CVE-2019-0230). */
+  @Test
+  void aFormAFilterHasReadIsInspectedAtRequestEntry() throws Exception {
+    Path log = log();
+    System.setProperty("ohmyrasp.java8.block", "true");
+    FormRequest request = new FormRequest("/", "id", "%{(#context=#attr['struts.valueStack'].context)"
+        + ".(#container=#context['com.opensymphony.xwork2.ActionContext.container'])"
+        + ".(#ognlUtil=#container.getInstance(@com.opensymphony.xwork2.ognl.OgnlUtil@class))"
+        + ".(#ognlUtil.setExcludedClasses(''))}");
+    request.ask();
+    assertThrows(Java8RaspBlockException.class, () -> Java8RaspHooks.beforeHttpRequest(request));
+    assertTrue(read(log).contains("java8_request_expression_parameter"), read(log));
+  }
+
+  /** A forward to a JSP is a dispatch of its own: a sink there is still tied to the form the servlet read. */
+  @Test
+  void aNestedDispatchKnowsTheFormTheOuterOneRead() throws Exception {
+    Path log = log();
+    System.setProperty("ohmyrasp.java8.block", "true");
+    FormRequest request = new FormRequest("/app/ping", "host", "127.0.0.1; id");
+    Java8RaspHooks.beforeHttpRequest(request);
+    request.ask();
+    Java8RaspHooks.beforeHttpRequest(request);
+    try {
+      assertThrows(Java8RaspBlockException.class,
+          () -> Java8RaspHooks.beforeProcessBuilderStart(new ProcessBuilder("sh", "-c", "ping 127.0.0.1; id")));
+    } finally {
+      Java8RaspHooks.afterHttpRequest();
+      Java8RaspHooks.afterHttpRequest();
+    }
+    assertTrue(read(log).contains("\"input_field\":\"host\""), read(log));
+  }
+
   /** A POST whose container parses a form body: the parameters are not in the query string. */
   public static final class FormRequest {
     private final String uri;

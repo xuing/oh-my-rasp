@@ -798,11 +798,15 @@ final class RequestHooks {
   }
 
   static void afterParameterAccess(Object token) {
-    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, null, null));
+    if (token == null) return;
+    DISPATCH.parametersAnswered(token);
+    finishParameterAccess(DISPATCH.endParameterAccess(true, null, null));
   }
 
   static void afterParameterAccess(Object token, Object result) {
-    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, token, result));
+    if (token == null) return;
+    DISPATCH.parametersAnswered(token);
+    finishParameterAccess(DISPATCH.endParameterAccess(true, token, result));
   }
 
   /** Discard partial observations on an exceptional outer return. */
@@ -827,6 +831,7 @@ final class RequestHooks {
    */
   static void adoptAfterMultipartLookup(Object receiver) {
     if (DISPATCH.adoptingParameters()) return;
+    DISPATCH.parametersAnswered(receiver);
     RequestContext before = REQUEST.get();
     if (!before.bodyParametersPending()) return;
     List<Object> receivers = new ArrayList<>(1);
@@ -907,15 +912,16 @@ final class RequestHooks {
     String uri = wrapperNeeded ? wrapper : classificationUri;
     String query = HookSupport.invokeString(ServletContracts.of(request), request, "getQueryString").orElse("");
     Map<String, String> headers = readHeaders(request);
-    // A form's parameters are read when the application asks for them, so that its own reading is not changed.
     boolean form = formContent(method, headers.get("content-type"));
-    Map<String, List<String>> parameters = form ? ServletQueryParameters.parse(query) : readParameterMap(request, query);
+    boolean unread = form && DISPATCH.formUnread(request);
+    Map<String, List<String>> parameters = unread ? ServletQueryParameters.parse(query) : readParameterMap(request, query);
     RequestContext context = new RequestContext(method, uri, query, parameters, headers)
         .withRemoteAddr(HookSupport.invokeString(ServletContracts.of(request), request, "getRemoteAddr").orElse(""))
         .withDispatch(HookSupport.invokeString(ServletContracts.of(request), request, "getDispatcherType").orElse(null),
             DISPATCH.outermost());
     if (classificationUri != null) context = context.withServletUris(nativeUri, wrapper, state.generation());
-    return form ? context.withBodyParametersPending(request) : context;
+    if (unread) return context.withBodyParametersPending(request);
+    return form && parsedFromBody(parameters, query) ? context.withFormBody() : context;
   }
 
   private static boolean formContent(String method, String contentType) {

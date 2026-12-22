@@ -373,13 +373,16 @@ final class BackportRequestHooks {
   static void beforeHttpRequestImpl(Object request, boolean beforeServlet) {
     String method = stringValue(invokeServlet(request, "getMethod"));
     String contentType = requestHeader(request, "Content-Type");
-    // A form's parameters are read when the application asks for them, so that its own reading is not changed.
     boolean form = formContent(method, contentType);
-    Object raw = form ? null : invokeServlet(request, "getParameterMap");
+    // Before the servlet is initialized the container does not know whether it takes parts, so those always wait.
+    boolean unread = form && (DISPATCH.formUnread(request)
+        || beforeServlet && contentType.trim().regionMatches(true, 0, "multipart/", 0, 10));
+    Object raw = unread ? null : invokeServlet(request, "getParameterMap");
     Map<?, ?> parameters = raw instanceof Map<?, ?> ? (Map<?, ?>) raw : ServletQueryParameters.parse(requestQuery(request));
     RequestSnapshot snapshot = new RequestSnapshot(parameters, stringValue(invokeServlet(request, "getRemoteAddr")));
     snapshot.form = form;
-    snapshot.parameterSource = form ? request : null;
+    snapshot.parameterSource = unread ? request : null;
+    snapshot.formBody = form && !unread && parsedFromBody(parameters, requestQuery(request));
     CURRENT_REQUEST.set(snapshot);
     captureRequestControlledUrls(parameters);
     if (RaspRuntime.detectionOff()) {
@@ -459,11 +462,15 @@ final class BackportRequestHooks {
   }
 
   static void afterParameterAccess(Object token) {
-    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, null, null));
+    if (token == null) return;
+    DISPATCH.parametersAnswered(token);
+    finishParameterAccess(DISPATCH.endParameterAccess(true, null, null));
   }
 
   static void afterParameterAccess(Object token, Object result) {
-    if (token != null) finishParameterAccess(DISPATCH.endParameterAccess(true, token, result));
+    if (token == null) return;
+    DISPATCH.parametersAnswered(token);
+    finishParameterAccess(DISPATCH.endParameterAccess(true, token, result));
   }
 
   /** Discard partial observations on an exceptional outer return. */
@@ -553,6 +560,7 @@ final class BackportRequestHooks {
     if (DISPATCH.adoptingParameters()) {
       return;
     }
+    DISPATCH.parametersAnswered(receiver);
     RequestSnapshot snapshot = CURRENT_REQUEST.get();
     if (snapshot == null || snapshot.parameterSource == null) {
       return;

@@ -6,6 +6,7 @@ public final class ServletDispatchScope<R, C> {
   private final ThreadLocal<C> companion;
   private final ThreadLocal<?> archiveEntry;
   private final ThreadLocal<Saved<R, C>> active = new ThreadLocal<Saved<R, C>>();
+  private final AnsweredRequests answered = new AnsweredRequests();
 
   public ServletDispatchScope(ThreadLocal<R> request, ThreadLocal<C> companion, ThreadLocal<?> archiveEntry) {
     this.request = request;
@@ -45,10 +46,27 @@ public final class ServletDispatchScope<R, C> {
     }
   }
 
-  /** A nested dispatch gets its own frame even when the parent's getter is still active. */
+  /**
+   * Whether to leave this request's form unread until the application asks for it: asking first would make the
+   * container consume a body that the application may want to read itself. Not when the container has parsed it
+   * already, for a filter or an outer dispatch, and not when the agent could not see the application ask.
+   */
+  public boolean formUnread(Object request) {
+    Object container = MultipartFilename.rootRequest(request);
+    return container != null && ServletParameterVisitor.advised(container) && !answered.contains(container);
+  }
+
+  /** A parameter accessor, or a part lookup, of {@code receiver} returned normally to the application. */
+  public void parametersAnswered(Object receiver) {
+    if (receiver != null) answered.add(receiver);
+  }
+
+  /** A nested dispatch gets its own frame even when the parent's getter is still active. Outside a dispatch the
+   * receiver is still the token of its call, whose return says that the form is parsed. */
   public Object beginParameterAccess(Object receiver) {
     Saved<R, C> frame = active.get();
-    if (frame == null || receiver == null || frame.adopting) return null;
+    if (receiver == null || frame != null && frame.adopting) return null;
+    if (frame == null) return receiver;
     if (frame.access == null) frame.access = new ParameterAccess(frame.requestOwner);
     AccessorReceivers.record(frame.access.receivers, receiver);
     frame.access.depth++;
@@ -277,6 +295,7 @@ public final class ServletDispatchScope<R, C> {
       request.remove();
       companion.remove();
       archiveEntry.remove();
+      answered.clear();
       return;
     }
     active.set(saved.parent);

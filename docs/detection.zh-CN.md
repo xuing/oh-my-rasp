@@ -239,7 +239,7 @@ Servlet 入口、应用读取表单参数和应用直接读取原始表单流时
 
 所有版本线仅在应用自身读取请求体时旁路记录读取返回值，绝不主动消费流，因此应用从未读取的请求体不会被检查。
 
-**表单与 multipart 参数。** 对非 GET/HEAD 且 Content-Type 为表单或 multipart 的请求，Agent 在入口不调用任何参数或 part 访问器，因为 Servlet 规范会让首次访问消费并解析请求体；入口状态仅包含查询串参数。应用自身的 `getParameter`、`getParameterValues`、`getParameterMap` 或 `getParameterNames` 正常返回后，Agent 才采纳容器刚刚解析出的参数表，并重新运行输入发生变化的请求规则；阻断会抛进应用自己的参数调用。若应用改为直接读取请求体，表单键值仍按[字段提取](#请求体)所述从已记录字节中提取。multipart 文件与 part 观测继续走既有 multipart hook：两条引擎的入口本身都不再触发 multipart 解析。 直接继承 HTTP 请求包装类的子类即使用自己的映射返回参数，也会触发上述检查。更深层的子类若重写访问器且不委托调用，则超出该范围。
+**表单与 multipart 参数。** 对非 GET/HEAD 且 Content-Type 为表单或 multipart 的请求，Agent 在入口不调用任何参数或 part 访问器，因为 Servlet 规范会让首次访问消费并解析请求体；入口状态仅包含查询串参数。有两种例外，Agent 会在入口读取表单。一是容器已经为应用解析过的表单：过滤器在 Servlet 之前读过（如 Struts），或外层分派读过之后再转发给 JSP。二是 Agent 无法改写其请求类的容器，此时看不到应用何时读取：GlassFish、Payara 等 OSGi 容器，以及从其他接口间接继承 Servlet 接口的请求类；在这类容器上，自行读取表单原始请求体的应用会发现请求体已被消费。应用自身的 `getParameter`、`getParameterValues`、`getParameterMap` 或 `getParameterNames` 正常返回后，Agent 才采纳容器刚刚解析出的参数表，并重新运行输入发生变化的请求规则；阻断会抛进应用自己的参数调用。若应用改为直接读取请求体，表单键值仍按[字段提取](#请求体)所述从已记录字节中提取。multipart 文件与 part 观测继续走既有 multipart hook：两条引擎的入口本身都不再触发 multipart 解析。 直接继承 HTTP 请求包装类的子类即使用自己的映射返回参数，也会触发上述检查。更深层的子类若重写访问器且不委托调用，则超出该范围。
 
 **插桩范围。** 插桩直接父类为 `javax.servlet.ServletInputStream` 或 `jakarta.servlet.ServletInputStream` 的类所声明的读方法（`read`、`readLine`、`readAllBytes`、`readNBytes`、`read(ByteBuffer)`），覆盖 Tomcat `CoyoteInputStream`、Jetty `HttpInput`、Undertow `ServletInputStreamImpl`、Spring `ContentCachingInputStream`，以及 Tomcat 直接读字符缓冲的 `CoyoteReader`（[RequestBodyVisitor](../java-agent/shared/src/main/java/io/ohmyrasp/agent/http/RequestBodyVisitor.java)，验证过的容器版本见 [HOOK-TARGETS.md](../java-agent/docs/HOOK-TARGETS.md)）。不插桩 `skip`/`transferTo`/`available`/`mark`/`reset` 以及引导加载器和 OSGi 加载器的类。
 

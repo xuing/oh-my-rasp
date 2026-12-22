@@ -172,6 +172,7 @@ public final class VulnerableServlet extends HttpServlet {
         agentRequestEntered = PlaygroundSupport.enterAgentRequest(request, response);
       }
       String result = dispatch(request, action);
+      request.getParameterMap(); // As the real products do.
       if (action.equals("/") || action.equals("/ui") || action.equals("/blocked")) {
         response.setContentType("text/html");
       } else if (action.equals("/cases")

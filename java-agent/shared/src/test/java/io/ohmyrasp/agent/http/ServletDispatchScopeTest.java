@@ -6,8 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletRequestWrapper;
 import org.junit.jupiter.api.Test;
 
 final class ServletDispatchScopeTest {
@@ -19,7 +24,6 @@ final class ServletDispatchScopeTest {
     Object outer = new Object();
     Object inner = new Object();
     Object delegate = new Object();
-    assertNull(scope.beginParameterAccess(outer));
     scope.enter(outer);
     try {
       assertSame(outer, scope.beginParameterAccess(outer));
@@ -91,5 +95,72 @@ final class ServletDispatchScopeTest {
     }
     assertFalse(scope.adoptingParameters());
     assertNull(scope.endParameterAccess(true, null, null));
+  }
+
+  @Test
+  void aFormIsLeftUnreadUntilItsContainerHasAnsweredTheApplication() {
+    HttpServletRequest container = request("/orders", new HashMap<String, Object>());
+    HttpServletRequest wrapper = new HttpServletRequestWrapper(container);
+    assertTrue(scope.formUnread(container));
+    assertTrue(scope.formUnread(wrapper));
+
+    // A wrapper that answers from fields of its own has not made the container parse anything.
+    scope.parametersAnswered(wrapper);
+    assertTrue(scope.formUnread(wrapper));
+
+    // A filter asks before the first dispatch; every dispatch of the request then knows it, a nested one too.
+    assertSame(container, scope.beginParameterAccess(container));
+    scope.parametersAnswered(container);
+    assertNull(scope.endParameterAccess(true, null, null));
+    scope.enter(wrapper);
+    assertFalse(scope.formUnread(wrapper));
+    scope.enter(new HttpServletRequestWrapper(wrapper));
+    assertFalse(scope.formUnread(new HttpServletRequestWrapper(wrapper)));
+    scope.exit();
+    scope.exit();
+    assertTrue(scope.formUnread(container), "the request is over");
+  }
+
+  @Test
+  void aRequestObjectUsedAgainIsAnotherRequestAndAForwardedOneIsNot() {
+    String[] uri = {"/login"};
+    Map<String, Object> attributes = new HashMap<String, Object>();
+    HttpServletRequest container = request(uri, attributes);
+    scope.parametersAnswered(container);
+
+    uri[0] = "/view.jsp";
+    attributes.put("javax.servlet.forward.request_uri", "/login");
+    assertFalse(scope.formUnread(container));
+
+    attributes.clear();
+    uri[0] = "/upload";
+    assertTrue(scope.formUnread(container));
+  }
+
+  @Test
+  void aFormIsReadAtOnceWhereTheAgentCannotSeeItAskedFor() {
+    // The container's class takes the servlet interface from another one, so its accessors are not rewritten.
+    HttpServletRequest indirect = (HttpServletRequest) Proxy.newProxyInstance(
+        getClass().getClassLoader(), new Class<?>[] {ContainerRequest.class}, (proxy, method, arguments) -> null);
+    assertFalse(scope.formUnread(indirect));
+    assertFalse(scope.formUnread(new HttpServletRequestWrapper(indirect)));
+  }
+
+  interface ContainerRequest extends HttpServletRequest {}
+
+  private static HttpServletRequest request(String uri, Map<String, Object> attributes) {
+    return request(new String[] {uri}, attributes);
+  }
+
+  private static HttpServletRequest request(String[] uri, Map<String, Object> attributes) {
+    return (HttpServletRequest) Proxy.newProxyInstance(ServletDispatchScopeTest.class.getClassLoader(),
+        new Class<?>[] {HttpServletRequest.class}, (proxy, method, arguments) -> {
+          switch (method.getName()) {
+            case "getMethod": return "POST";
+            case "getRequestURI": return uri[0];
+            case "getAttribute": return attributes.get(arguments[0]);
+            default: return null;
+          }
+        });
   }
 }
