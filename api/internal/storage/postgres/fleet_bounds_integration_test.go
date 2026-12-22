@@ -226,7 +226,7 @@ func TestPreviewReadsCountsAndTheAssignmentChain(t *testing.T) {
 	store, rows := countingRows(t, f.store)
 	version := 1
 	preview, err := store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: control.PolicyScope{Kind: control.ScopeInstallation}, Action: control.AssignPolicy, PolicyID: new(f.policy.ID), Version: &version})
-	if err != nil || preview.AffectedAgents != environments-len(overridden) || preview.TargetAgents != environments-len(overridden) || len(preview.OverriddenScopes) != 4 {
+	if err != nil || preview.AffectedAgents != environments-len(overridden) || len(preview.Changes) != 1 || len(preview.OverriddenScopes) != 4 {
 		t.Fatalf("installation preview: %+v (%v)", preview, err)
 	}
 	// The four overrides it names, the revision, the target, the counts.

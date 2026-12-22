@@ -520,8 +520,18 @@ func previewCountsTheBlastRadius(t *testing.T, store control.Store, admin storet
 			inCanary++
 		}
 	}
-	if preview.Revision != f.revision() || preview.AffectedAgents != len(decided) || preview.TargetAgents != inCanary || preview.BaselineAgents != len(decided)-inCanary || preview.UnprotectedAgents != 0 {
-		t.Fatalf("preview %#v, want %d affected of which %d in the canary", preview, len(decided), inCanary)
+	if preview.Revision != f.revision() || preview.AffectedAgents != len(decided) {
+		t.Fatalf("preview %#v, want %d affected", preview, len(decided))
+	}
+	// Whatever the ids' buckets, the agents in the canary go from Base to Next
+	// and the others stay on Base.
+	requireChanges(t, "a canary", preview, map[[2]string]int{{base.Name, next.Name}: inCanary, {base.Name, base.Name}: len(decided) - inCanary})
+	lowest := 100
+	for _, agent := range decided {
+		lowest = min(lowest, control.CanaryBucket(agent.ID)+1)
+	}
+	if preview.SmallestCanaryPercent != lowest {
+		t.Fatalf("the smallest canary that reaches an agent is %d%%, want %d%%", preview.SmallestCanaryPercent, lowest)
 	}
 	if !sameRef(preview.Baseline, ref(base, 1)) || !sameRef(preview.Target, ref(next, 1)) || len(preview.OverriddenScopes) != 1 || preview.OverriddenScopes[0].EnvironmentID != overridden.ID {
 		t.Fatalf("preview refs and overridden scopes: %#v", preview)
@@ -533,11 +543,50 @@ func previewCountsTheBlastRadius(t *testing.T, store control.Store, admin storet
 	}
 	// Of the agents, the six decided by the installation lose it, the staging
 	// agent keeps its environment's and the ignored one is not counted.
-	if unassign.Target != nil || unassign.AffectedAgents != len(decided) || unassign.UnprotectedAgents != len(decided) || unassign.TargetAgents != 0 || unassign.BaselineAgents != 0 {
-		t.Fatalf("unassigning the installation: %#v, want %d affected and unprotected agents", unassign, len(decided))
+	if unassign.Target != nil || unassign.AffectedAgents != len(decided) {
+		t.Fatalf("unassigning the installation: %#v, want %d affected agents", unassign, len(decided))
 	}
+	requireChanges(t, "unassigning the installation", unassign, map[[2]string]int{{base.Name, ""}: len(decided)})
 	if f.revision() != preview.Revision {
 		t.Fatal("a preview changed the revision")
+	}
+
+	// Growing and ending the canary start from what each agent runs in it.
+	f.assign(canary(applicationScope(app), next.ID, 1, 50))
+	all, err := store.PreviewPolicyAssignment(ctx, full(applicationScope(app), next.ID, 1))
+	if err != nil {
+		t.Fatalf("preview a full rollout: %v", err)
+	}
+	requireChanges(t, "a full rollout", all, map[[2]string]int{{next.Name, next.Name}: inCanary, {base.Name, next.Name}: len(decided) - inCanary})
+	back, err := store.PreviewPolicyAssignment(ctx, control.AssignmentDraft{Scope: applicationScope(app), Action: control.UnassignPolicy})
+	if err != nil {
+		t.Fatalf("preview the end of a canary: %v", err)
+	}
+	requireChanges(t, "the end of a canary", back, map[[2]string]int{{next.Name, base.Name}: inCanary, {base.Name, base.Name}: len(decided) - inCanary})
+
+	empty, err := store.PreviewPolicyAssignment(ctx, full(environmentScope(f.environment(app, "empty")), next.ID, 1))
+	if err != nil || len(empty.Changes) != 0 || empty.SmallestCanaryPercent != 0 {
+		t.Fatalf("a scope without agents changes nothing and no canary reaches one: %#v, %v", empty, err)
+	}
+}
+
+// requireChanges checks a preview's changes by the names of the policies the
+// agents go from and to; a pair no agent takes must not be listed.
+func requireChanges(t *testing.T, label string, preview control.AssignmentPreview, want map[[2]string]int) {
+	t.Helper()
+	name := func(ref *control.PolicyRef) string {
+		if ref == nil {
+			return ""
+		}
+		return ref.PolicyName
+	}
+	got := map[[2]string]int{}
+	for _, change := range preview.Changes {
+		got[[2]string{name(change.From), name(change.To)}] = change.Agents
+	}
+	maps.DeleteFunc(want, func(_ [2]string, agents int) bool { return agents == 0 })
+	if len(got) != len(preview.Changes) || !maps.Equal(got, want) {
+		t.Fatalf("%s: agents change %v, want %v", label, got, want)
 	}
 }
 

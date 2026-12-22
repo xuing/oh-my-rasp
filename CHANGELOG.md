@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each operation in `api/api/openapi.yaml` declares who may call it as `x-capability`: a capability, `session`, `agent` or `public`.
 - Request bodies are limited per operation by the limits each declares as `x-body-limits` in `api/api/openapi.yaml` (bytes, JSON values, nesting depth). A body over any of them is answered `400 batch_too_large` before the rest is read.
 
+- **The API answers what an assignment change will do.** A preview lists `changes`: how many agents go from which version to which, unchanged ones included. It also gives `smallest_canary_percent`, the smallest canary that reaches one of them. `target_agents`, `baseline_agents` and `unprotected_agents` are gone.
 - **An agent that reported no installed policy is `not_reported`.** The policy status `unknown` is gone, and an agent whose report names no installed policy no longer counts as `drift`. An agent carries `installed_policy`, with the policy's name, in place of the `installed_policy_id` and `installed_policy_version` of its `runtime_state`. The agent contract still answers both.
 
 ### Fixed

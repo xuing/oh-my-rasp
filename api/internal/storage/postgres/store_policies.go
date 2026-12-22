@@ -595,10 +595,10 @@ func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.Assig
 		if err != nil {
 			return control.AssignmentPreview{}, err
 		}
-		// The agents the change decides are counted in the database, as
-		// AssignmentFacts.Decides selects them: inside the scope and without a
-		// current assignment of their own nearer than it; the canary's members by
-		// the bucket function agents resolve with.
+		// The agents the change reaches are those inside the scope without a
+		// current assignment of their own nearer than it. One of them runs one
+		// side of the deciding assignment before, and of the one after, by the
+		// bucket function agents resolve with.
 		nearer := map[control.ScopeKind]string{
 			control.ScopeInstallation: `'application:' || g.application_id, 'environment:' || g.environment_id`,
 			control.ScopeApplication:  `'environment:' || g.environment_id`,
@@ -608,17 +608,33 @@ func (s *Store) PreviewPolicyAssignment(ctx context.Context, draft control.Assig
 			overridden = `EXISTS (SELECT 1 FROM policy_assignments pa WHERE pa.superseded_at IS NULL
 				AND pa.policy_id IS NOT NULL AND pa.scope_key IN (` + nearer + `))`
 		}
-		var decided control.DecidedAgents
-		if err := tx.QueryRowContext(ctx, `
-			SELECT count(*), count(*) FILTER (WHERE $3::int > 0 AND ohmyrasp_canary_bucket(g.id) < $3::int)
+		before, after := facts.Deciders(row)
+		rows, err := tx.QueryContext(ctx, `
+			SELECT min(b.bucket), count(*)
 			FROM agents g JOIN applications a ON a.id = g.application_id
+			CROSS JOIN LATERAL (SELECT ohmyrasp_canary_bucket(g.id) AS bucket) b
 			WHERE a.deleted_at IS NULL AND g.ignored_at IS NULL
 				AND ($1::text = '' OR g.application_id = $1::text) AND ($2::text = '' OR g.environment_id = $2::text)
-				AND NOT `+overridden,
-			draft.Scope.ApplicationID, draft.Scope.EnvironmentID, row.CanaryShare()).Scan(&decided.Agents, &decided.InCanary); err != nil {
+				AND NOT `+overridden+`
+			GROUP BY b.bucket < $3::int, b.bucket < $4::int
+			ORDER BY 1`,
+			draft.Scope.ApplicationID, draft.Scope.EnvironmentID, before.CanaryShare(), after.CanaryShare())
+		if err != nil {
 			return control.AssignmentPreview{}, err
 		}
-		return control.PreviewAssignment(row, facts, decided), nil
+		defer rows.Close()
+		var groups []control.AgentGroup
+		for rows.Next() {
+			var group control.AgentGroup
+			if err := rows.Scan(&group.LowestBucket, &group.Agents); err != nil {
+				return control.AssignmentPreview{}, err
+			}
+			groups = append(groups, group)
+		}
+		if err := rows.Err(); err != nil {
+			return control.AssignmentPreview{}, err
+		}
+		return control.PreviewAssignment(row, facts, groups), nil
 	})
 }
 

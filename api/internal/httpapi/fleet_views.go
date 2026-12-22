@@ -150,14 +150,16 @@ func openAPIAssignments(rows []control.PolicyAssignment) []generated.PolicyAssig
 
 func openAPIAssignmentPreview(preview control.AssignmentPreview) generated.PolicyAssignmentPreview {
 	result := generated.PolicyAssignmentPreview{
-		Revision:          int(preview.Revision),
-		Target:            openAPIPolicyRef(preview.Target),
-		Baseline:          openAPIPolicyRef(preview.Baseline),
-		AffectedAgents:    preview.AffectedAgents,
-		TargetAgents:      preview.TargetAgents,
-		BaselineAgents:    preview.BaselineAgents,
-		UnprotectedAgents: &preview.UnprotectedAgents,
-		OverriddenScopes:  openAPIScopeViews(preview.OverriddenScopes),
+		Revision:              int(preview.Revision),
+		Target:                openAPIPolicyRef(preview.Target),
+		Baseline:              openAPIPolicyRef(preview.Baseline),
+		AffectedAgents:        preview.AffectedAgents,
+		Changes:               make([]generated.PolicyChange, len(preview.Changes)),
+		SmallestCanaryPercent: nonZero(preview.SmallestCanaryPercent),
+		OverriddenScopes:      openAPIScopeViews(preview.OverriddenScopes),
+	}
+	for i, change := range preview.Changes {
+		result.Changes[i] = generated.PolicyChange{From: openAPIPolicyRef(change.From), To: openAPIPolicyRef(change.To), Agents: change.Agents}
 	}
 	if preview.Target != nil {
 		result.CanaryPercent = &preview.CanaryPercent

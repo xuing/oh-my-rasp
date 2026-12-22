@@ -116,7 +116,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/policies/test` | Bearer (`admin`, `security_engineer`) | Test a built-in or declarative rule against a sample security event |
 | `GET` | `/api/v1/policy-assignments` | Bearer | List the current assignments and the installation's assignment revision |
 | `GET` | `/api/v1/policy-assignments/history` | Bearer | Page one scope's assignment history |
-| `POST` | `/api/v1/policy-assignments/preview` | Bearer | Count the agents a change would affect, at the current revision |
+| `POST` | `/api/v1/policy-assignments/preview` | Bearer | Say what a change would do at the current revision: how many agents go from which version to which (`changes`), and the smallest canary percentage that reaches one of them |
 | `POST` | `/api/v1/policy-assignments` | Bearer (`admin`, `security_engineer`) | Assign, unassign or restore at `expected_revision` for a scope of kind `installation`, `application` or `environment`; a stale revision is `409` |
 
 ### Events and Recycle Bin
