@@ -106,7 +106,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
               value: policy ? (
                 <span className="flex flex-wrap items-center gap-2">
                   <PolicyLink policy={policy} />
-                  <Badge tone={policy.rollout === "full" ? "neutral" : "accent"}>{t.agents.rollout[policy.rollout]}</Badge>
+                  <Badge tone="outline">{t.agents.rollout[policy.rollout]}</Badge>
                 </span>
               ) : (
                 <span className="text-fg-subtle">{t.agents.policyStatus.unassigned}</span>
@@ -122,7 +122,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
               ),
             },
             { label: t.instances.modeLabel, value: <AgentMode mode={state?.mode} /> },
-            ...(state?.outside_request ? [{ label: t.instances.outsideRequest, value: state.outside_request }] : []),
+            ...(state?.outside_request ? [{ label: t.instances.outsideRequest, value: outsideRequest(t, state.outside_request) }] : []),
             ...(misses ? [{ label: t.instances.hookMisses, value: misses }] : []),
           ]}
         />
@@ -243,3 +243,5 @@ function hookMisses(t: Catalog, fmt: Formatters, count: number | undefined, supp
   if (count === undefined) return suppressed ? t.instances.hookMissesSuppressedOnly(fmt.number(suppressed)) : undefined;
   return suppressed ? t.instances.hookMissesWithSuppressed(fmt.number(count), fmt.number(suppressed)) : fmt.number(count);
 }
+
+const outsideRequest = (t: Catalog, action: string) => (action === "block" || action === "log" ? t.protection.outside[action] : action);

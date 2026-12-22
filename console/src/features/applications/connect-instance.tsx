@@ -51,7 +51,7 @@ export function ConnectInstance({ app, secret }: { app: Application; secret?: st
         </a>
       </Step>
       <Step number={2} title={t.connect.start}>
-        <div className="flex flex-wrap gap-4">
+        <div className="flex flex-wrap items-start gap-4">
           {app.environments.length > 1 ? (
             <Field label={t.connect.environment} className="w-56">
               {(control) => (

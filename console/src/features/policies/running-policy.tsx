@@ -30,13 +30,15 @@ export function PolicyLink({ policy, className }: { policy: PolicyRef; className
 /** What runs in a place, one line per version: the answer to "what protects this now", next to what was asked for. */
 export function RunningPolicy({ running, agents, label }: { running: readonly PolicyShare[]; agents: number; label?: string }) {
   const { t, fmt } = useI18n();
-  if (agents === 0) return <p className="text-sm text-fg-muted">{t.policies.noInstancesHere}</p>;
+  if (agents === 0 && running.length === 0) return <p className="text-sm text-fg-muted">{t.policies.noInstancesHere}</p>;
   return (
     <ul aria-label={label ?? t.policies.runsNow} className="grid gap-1 text-sm">
       {running.map((share) => (
         <li key={share.policy ? `${share.policy.policy_id}:${share.policy.version}` : ""} className="flex flex-wrap items-baseline gap-x-2">
           {share.policy ? <PolicyLink policy={share.policy} /> : <span className="font-medium text-warn-text">{t.agents.policyStatus.unassigned}</span>}
-          <span className="text-fg-muted tnum">{t.policies.onInstances(fmt.number(share.agents), fmt.number(agents))}</span>
+          <span className="text-fg-muted tnum">
+            {agents === 0 ? t.policies.noInstancesHere : t.policies.onInstances(fmt.number(share.agents), fmt.number(agents))}
+          </span>
         </li>
       ))}
     </ul>

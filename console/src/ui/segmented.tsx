@@ -32,7 +32,7 @@ export function Segmented<V extends string>({
         const match = options.find((option) => option.value === next);
         if (match) onValueChange(match.value);
       }}
-      className={cn("inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-surface-3 p-0.5", className)}
+      className={cn("inline-flex w-fit max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-surface-3 p-0.5", className)}
     >
       {options.map((option) => (
         <ToggleGroup.Item

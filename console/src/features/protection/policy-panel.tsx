@@ -99,7 +99,6 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
       ) : target && effective ? (
         <div className="grid gap-3">
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <PolicyLink policy={target} className="text-base" />
             {own ? (
               <Badge tone="accent">{t.protection.assignedHere}</Badge>
             ) : (
@@ -107,7 +106,13 @@ export function PolicyPanel({ scope }: { scope: PolicyScopeView }) {
             )}
             <span className="text-sm text-fg-muted">{rolloutText(t, effective)}</span>
           </p>
-          {coverage.data ? <RunningPolicy running={runningUnder(effective, under.running)} agents={under.agents} /> : null}
+          {coverage.data ? (
+            <RunningPolicy running={runningUnder(effective, under.running)} agents={under.agents} />
+          ) : coverage.isLoading ? (
+            <Skeleton className="h-5 w-64" />
+          ) : (
+            <PolicyLink policy={target} />
+          )}
         </div>
       ) : (
         <p className="text-sm text-warn-text">{t.protection.nothingRuns}</p>
