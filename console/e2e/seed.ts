@@ -25,7 +25,7 @@ export type Seed = {
   environment: { id: string; name: string };
   agent: { id: string; hostname: string };
   policy: { id: string; name: string };
-  attack: { message: string };
+  attack: { message: string; source: string };
   /** What the seeded instance reports as: its application's credentials and where its events come from. */
   reporter: { applicationId: string; secret: string; event: EventSource };
   dependency: { name: string; vulnerability: string; fixedVersion: string };
@@ -59,14 +59,14 @@ export async function seed(client: Client): Promise<Seed> {
   await createPolicyAssignment({ ...options, body: { ...draft, expected_revision: preview.revision } });
 
   const event: EventSource = { application_id: application.id, environment_id: environment.id, agent_id: agent.id, policy_id: policy.id, policy_version: 1 };
-  const attack = { message: `${tag} SQL tautology blocked` };
+  const attack = { message: `${tag} SQL tautology blocked`, source: "203.0.113.7" };
   await asAgent.attack({
     ...event,
     hook: "sql",
     algorithm: "sql_userinput",
     severity: "critical",
     message: attack.message,
-    attributes: { path: "/checkout", latency_us: 900 },
+    attributes: { path: "/checkout", latency_us: 900, "request.remote_addr": attack.source },
   });
   await asAgent.hook({
     ...event,

@@ -43,7 +43,7 @@ export function DeliveriesView() {
     {
       id: "rule",
       header: t.alerts.rule,
-      width: 15,
+      width: 13,
       rank: 2,
       cell: (delivery) => (
         <span className="grid min-w-0 gap-0.5">
@@ -57,7 +57,7 @@ export function DeliveriesView() {
     {
       id: "status",
       header: t.alerts.status,
-      width: 16,
+      width: 15,
       rank: 1,
       cell: (delivery) => (
         <span className="grid min-w-0 gap-0.5">

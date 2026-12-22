@@ -24,3 +24,13 @@ test("the least important column goes first, then the last of its equals", () =>
 test("the column that names the row keeps its width before any other shows", () => {
   assert.deepEqual(shown(primaryWidth + 8), []);
 });
+
+test("a row named by a sentence keeps the room it asked for", () => {
+  assert.deepEqual(
+    [...fitColumns(columns, 1000, 20)],
+    columns.map((column) => column.id),
+  );
+  const total = columns.reduce((sum, column) => sum + column.width, 0);
+  assert.equal(fitColumns(columns, total + 14).size, columns.length);
+  assert.ok(fitColumns(columns, total + 14, 20).size < columns.length);
+});

@@ -15,7 +15,7 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
   await expect(sheet).toContainText(seed.attack.message);
   // The policy that judged it, at the version it ran: the link names both and opens the rules of
   // that version for what was detected.
-  const policy = sheet.getByRole("link", { name: `${seed.policy.id} · v1` });
+  const policy = sheet.getByRole("link", { name: `${seed.policy.name} v1` });
   await expect(policy).toHaveAttribute("href", `/policies/${seed.policy.id}?version=1&q=sql_userinput`);
 
   // A modal: announced as one, and Tab never leaves it for the rows behind.
@@ -34,6 +34,22 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
   await page.goBack();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).not.toHaveURL(/[?&]event=/);
+});
+
+test("the address an attack came from leads to everything else it sent, and to nothing from anyone else", async ({ page, seed, attack }) => {
+  await page.goto(`/apps/${seed.application.id}/threats`);
+  const other = page.getByRole("row").filter({ hasText: attack.message });
+  await expect(other).toBeVisible();
+  await page.getByRole("row").filter({ hasText: seed.attack.message }).getByRole("link").click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText(seed.attack.source, { exact: true })).toBeVisible();
+  await sheet.getByRole("link", { name: t.threats.fromSource }).click();
+
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole("row").filter({ hasText: seed.attack.message })).toContainText(seed.attack.source);
+  await expect(other).toHaveCount(0);
+  await page.getByRole("button", { name: t.common.removeFilter(t.threats.source) }).click();
+  await expect(other).toBeVisible();
 });
 
 test("an event moved to the recycle bin can be restored", async ({ page, seed, attack, api: client }) => {

@@ -29,7 +29,7 @@ export function CheckCounts({ check }: { check: BaselineCheck }) {
         .filter((status) => check[status] > 0)
         .map((status) => (
           <span key={status} className={countTones[status]}>
-            {t.software.counts[status](fmt.number(check[status]))}
+            {t.software.counts[status](check[status], fmt.number(check[status]))}
           </span>
         ))}
     </span>

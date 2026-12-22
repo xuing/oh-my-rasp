@@ -43,6 +43,7 @@ export function BaselineView() {
       id: "check",
       header: t.software.check,
       primary: true,
+      min: 20,
       cell: (check) => (
         <span className="grid min-w-0 gap-0.5">
           <span className="truncate font-medium text-fg">{check.title}</span>

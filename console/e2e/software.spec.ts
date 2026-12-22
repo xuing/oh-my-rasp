@@ -36,17 +36,18 @@ test("the dependency list exports as a CSV file", async ({ page, seed }) => {
   expect(csv).toContain(seed.dependency.name);
 });
 
-test("the baseline view lists the failed finding and opens it", async ({ page, seed }) => {
+test("the baseline lists a check once and opens it to how it is fixed and the host it failed on", async ({ page, seed }) => {
   await page.goto(`/apps/${seed.application.id}/software`);
   await page.getByRole("radio", { name: t.software.baseline }).click();
   await expect(page).toHaveURL(/[?&]view=baseline/);
 
   const row = page.getByRole("row").filter({ hasText: seed.finding.title });
   await expect(row).toBeVisible();
-  await expect(row.getByText(t.software.statuses.failed)).toBeVisible();
+  await expect(row.getByText(t.software.counts.failed(1, "1"))).toBeVisible();
 
   await row.getByRole("link").click();
   const sheet = page.getByRole("dialog", { name: seed.finding.title });
   await expect(sheet.getByRole("heading", { name: t.software.remediation })).toBeVisible();
-  await expect(sheet.getByText(t.software.statuses.failed)).toBeVisible();
+  const host = sheet.getByRole("list", { name: t.software.checkedOn }).getByRole("listitem").filter({ hasText: seed.agent.hostname });
+  await expect(host.getByText(t.software.statuses.failed)).toBeVisible();
 });

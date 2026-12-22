@@ -20,8 +20,10 @@ export type Column<T> = {
   align?: "left" | "right";
 } & (
   | {
-      /** The cell that names the row and becomes its link or button. It takes the room the others leave, never less than `primaryWidth`. */
+      /** The cell that names the row and becomes its link or button. It takes the room the others leave, never less than `min` rem. */
       primary: true;
+      /** `primaryWidth` unless the row is named by a sentence. */
+      min?: number;
     }
   | {
       /** In rem, padding included: wide enough for the longest value in every language, since a cell never draws outside itself. */
@@ -112,7 +114,8 @@ function useLayout<T>(columns: readonly Column<T>[], selectable: boolean) {
   const cards = available < cardsBelow;
   const fixed = columns.reduce((sum, column) => sum + ("action" in column ? column.width : 0), selectable ? selectWidth : 0);
   const ranked = columns.filter((column) => "rank" in column);
-  const fits = cards ? new Set(ranked.filter((column) => column.rank === 1).map((column) => column.id)) : fitColumns(ranked, available - fixed);
+  const primary = columns.find((column) => "primary" in column);
+  const fits = cards ? new Set(ranked.filter((column) => column.rank === 1).map((column) => column.id)) : fitColumns(ranked, available - fixed, primary?.min);
   return { ref, cards, shown: columns.filter((column) => !("rank" in column) || fits.has(column.id)) };
 }
 

@@ -1,6 +1,7 @@
 import type { Request } from "@playwright/test";
 import { zListPolicyAssignmentHistoryResponse, zPreviewPolicyAssignmentResponse, zValidatePolicyRulesResponse } from "../src/api/gen/zod.gen";
-import { createPolicy } from "../src/api/gen/sdk.gen";
+import { createApplication, createPolicy, createPolicyAssignment, previewPolicyAssignment } from "../src/api/gen/sdk.gen";
+import { agentClient } from "./agent";
 import { signOut } from "./api";
 import { adminCredentials } from "./env";
 import { contract, expect, t, test } from "./fixtures";
@@ -409,4 +410,70 @@ test("conditions left behind by switching a rule to built-in neither hold Apply 
   await page.getByRole("radio", { name: t.policies.viewJson }).click();
   const rules = JSON.parse(await page.getByRole("textbox", { name: t.policies.viewJson }).inputValue()) as { name: string; when?: unknown }[];
   expect(rules.find((candidate) => candidate.name === rule)).not.toHaveProperty("when");
+});
+
+test("a policy set to only log in one go says what that changed, and assigning it says what each instance will run", async ({ page, seed, api: client }) => {
+  const options = { client, throwOnError: true } as const;
+  const { data: created } = await createApplication({
+    ...options,
+    body: { name: `${seed.tag} logs first`, environments: [{ name: "production", kind: "production" }] },
+  });
+  const app = created.application;
+  const agent = agentClient(app.id, created.secret);
+  await agent.register({ environment_id: app.environments[0]!.id, hostname: `${seed.tag}-logs-first`, runtime: "java", version: "1.0.0" });
+  const rules = ["sql_userinput", "sql_policy"].map((algorithm) => ({
+    name: algorithm,
+    hook: "sql",
+    algorithm,
+    action: "block" as const,
+    severity: "high" as const,
+  }));
+  const { data: policy } = await createPolicy({ ...options, body: { name: `${seed.tag} logs first`, application_id: app.id, rules } });
+  const scope = { kind: "application" as const, application_id: app.id };
+  const draft = { scope, action: "assign" as const, policy_id: policy.id, version: 1, canary_percent: 100 };
+  const { data: preview } = await previewPolicyAssignment({ ...options, body: draft });
+  await createPolicyAssignment({ ...options, body: { ...draft, expected_revision: preview.revision } });
+
+  await page.goto(`/policies/${policy.id}`);
+  const running = page.getByRole("list", { name: t.policies.runsIn(app.name) });
+  await expect(running).toContainText(t.policies.onInstances("1", "1"));
+
+  await page.getByRole("button", { name: t.policies.editRules }).click();
+  await page.getByRole("checkbox", { name: t.common.selectAll }).click();
+  await page.getByRole("button", { name: t.policies.setTo(t.policies.ruleAction.log) }).click();
+  await page.getByRole("button", { name: t.policies.saveVersion }).click();
+  await page.getByRole("dialog", { name: t.policies.saveTitle }).getByRole("button", { name: t.policies.saveVersion }).click();
+  await expect(page.getByRole("heading", { name: t.policies.version(2) })).toBeVisible();
+
+  await page.getByRole("button", { name: t.policies.changesSince(1) }).click();
+  const changes = page.getByRole("list", { name: t.policies.ruleChanges });
+  await expect(changes.getByText(t.policies.fromTo(t.policies.action, t.policies.ruleAction.block, t.policies.ruleAction.log))).toHaveCount(2);
+
+  // Saved is not running: the instance keeps version 1 until version 2 is assigned, and the dialog says so before it is.
+  await expect(running.getByRole("link", { name: `${policy.name} v1` })).toBeVisible();
+  await page.getByRole("button", { name: t.policies.updateTo(2) }).click();
+  const dialog = page.getByRole("dialog", { name: t.policies.assignTitle(app.name) });
+  await expect(dialog.getByText(t.policies.goFrom(1, t.policies.instances(1, "1")))).toBeVisible();
+  await expect(dialog.getByRole("listitem").filter({ hasText: `${policy.name} v1` })).toContainText(`${policy.name} v2`);
+  await dialog.getByRole("button", { name: t.policies.assignAction }).click();
+  await expect(dialog).toBeHidden();
+  await expect(running.getByRole("link", { name: `${policy.name} v2` })).toBeVisible();
+});
+
+test("testing a rule against an attack says which of its conditions the attack does not meet", async ({ page, seed, api: client }) => {
+  const { data: policy } = await createPolicy({
+    client,
+    throwOnError: true,
+    body: {
+      name: `${seed.tag} other algorithm`,
+      rules: [{ name: "Stacked statements only", hook: "sql", algorithm: "sql_policy", action: "block", severity: "high" }],
+    },
+  });
+  await page.goto(`/policies/${policy.id}`);
+  await page.getByRole("row").filter({ hasText: "Stacked statements only" }).getByRole("link").click();
+  const sheet = page.getByRole("dialog", { name: "Stacked statements only" });
+  await sheet.getByRole("radiogroup", { name: t.policies.testRecorded }).getByRole("radio").first().click();
+  await sheet.getByRole("button", { name: t.policies.runTest }).click();
+  await expect(sheet.getByText(t.policies.notMatched, { exact: true })).toBeVisible();
+  await expect(sheet.getByRole("listitem").filter({ hasText: "sql_policy" })).toContainText(`${t.policies.eventHas} sql_userinput`);
 });

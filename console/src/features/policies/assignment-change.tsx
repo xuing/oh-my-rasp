@@ -103,7 +103,7 @@ function PreviewSummary({
       {preview.affected_agents === 0 ? <p className="text-fg-muted">{t.policies.reachesNone}</p> : null}
       {moved.length > 0 ? (
         <div className="grid gap-1">
-          <p className="font-medium text-fg">{t.policies.goFrom(instances(total(moved)))}</p>
+          <p className="font-medium text-fg">{t.policies.goFrom(total(moved), instances(total(moved)))}</p>
           <ul className="grid gap-1">
             {moved.map((change) => (
               <li key={`${refKey(change.from)}>${refKey(change.to)}`} className="flex flex-wrap items-center gap-x-2">
@@ -128,7 +128,7 @@ function PreviewSummary({
       ) : null}
       {kept.length > 0 ? (
         <div className="grid gap-1 text-fg-muted">
-          <p>{t.policies.stayOn(instances(total(kept)))}</p>
+          <p>{t.policies.stayOn(total(kept), instances(total(kept)))}</p>
           <p className="flex flex-wrap gap-x-3">
             {kept.map((change) => (
               <Version key={refKey(change.from)} policy={change.from} />

@@ -148,11 +148,12 @@ export function ThreatsPage() {
       id: "event",
       header: t.threats.event,
       primary: true,
+      min: 20,
       cell: (event) => (
         <span className="grid min-w-0 gap-0.5">
           <span className="truncate font-medium text-fg">{event.message || t.events.type[event.type]}</span>
           <span className="truncate text-xs text-fg-subtle">
-            {[t.events.type[event.type], detectionSite(event), event.request?.uri].filter(Boolean).join(" · ")}
+            {[event.type === "attack" ? undefined : t.events.type[event.type], detectionSite(event), event.request?.uri].filter(Boolean).join(" · ")}
           </span>
         </span>
       ),

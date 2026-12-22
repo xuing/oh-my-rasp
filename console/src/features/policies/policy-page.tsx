@@ -1,3 +1,4 @@
+import { useLastShown } from "@/ui/overlay";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { AlertTriangle, Archive, ArchiveRestore, Copy, GitCompare, ListChecks, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
@@ -720,7 +721,9 @@ function WhereItRuns({ policy, version }: { policy: Policy; version: number | un
   const { may } = useMe();
   const applications = useApplications();
   const coverage = useCoverage();
-  const [assigning, setAssigning] = useState(false);
+  // Where the dialog may assign: one place it runs already, or all it could.
+  const [places, setPlaces] = useState<readonly PolicyScopeView[] | null>(null);
+  const shownPlaces = useLastShown(places);
   const chosen = version ?? policy.latest_version;
   const owner = applications.filter((app) => !policy.application_id || app.id === policy.application_id);
   const scopes: PolicyScopeView[] = [
@@ -738,12 +741,13 @@ function WhereItRuns({ policy, version }: { policy: Policy; version: number | un
       ];
     }),
   ];
+  const assignable = may("createPolicyAssignment") && !policy.archived_at && chosen !== undefined;
   return (
     <Panel
       title={t.policies.whereItRuns}
       actions={
-        may("createPolicyAssignment") && !policy.archived_at && chosen !== undefined ? (
-          <Button size="sm" onClick={() => setAssigning(true)}>
+        assignable ? (
+          <Button size="sm" onClick={() => setPlaces(scopes)}>
             {t.policies.assignTo}
           </Button>
         ) : null
@@ -760,12 +764,18 @@ function WhereItRuns({ policy, version }: { policy: Policy; version: number | un
                 <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="font-medium">{scopeName(t, assignment.scope)}</span>
                   <span className="text-fg-muted">{rolloutText(t, assignment)}</span>
+                  <span className="ml-auto" />
+                  {assignable && assignment.target && assignment.target.version !== chosen ? (
+                    <Button size="sm" onClick={() => setPlaces([assignment.scope])}>
+                      {assignment.target.version < chosen ? t.policies.updateTo(chosen) : t.policies.goBackTo(chosen)}
+                    </Button>
+                  ) : null}
                   {assignment.scope.application_id ? (
                     <Link
                       to="/apps/$appId/protection"
                       params={{ appId: assignment.scope.application_id }}
                       search={{ env: assignment.scope.environment_id }}
-                      className={cn("ml-auto text-xs", linkClass)}
+                      className={cn("text-xs", linkClass)}
                     >
                       {t.policies.openProtection}
                     </Link>
@@ -784,10 +794,10 @@ function WhereItRuns({ policy, version }: { policy: Policy; version: number | un
         </ul>
       )}
       <AssignDialog
-        scopes={scopes}
+        scopes={shownPlaces ?? scopes}
         start={chosen === undefined ? undefined : { policy_id: policy.id, policy_name: policy.name, version: chosen }}
-        open={assigning}
-        onOpenChange={setAssigning}
+        open={places !== null}
+        onOpenChange={(open) => !open && setPlaces(null)}
       />
     </Panel>
   );
