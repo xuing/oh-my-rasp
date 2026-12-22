@@ -608,7 +608,17 @@ public final class RequestExpressionRules {
     }
     String decoded = expressionDecodedValue(value);
     return containsRuntimeExpressionPrimitive(engine, decoded)
-        || looksLikeScriptCommandExecution(decoded);
+        || looksLikeScriptCommandExecution(decoded)
+        || ("ognl".equals(engine) && opensStrutsSandbox(decoded));
+  }
+
+  /**
+   * Whether an expression touches the lists of what Struts expressions may not use. Emptying them runs nothing by
+   * itself, but the application stays open to every later request until it restarts.
+   */
+  private static boolean opensStrutsSandbox(String expression) {
+    String text = lower(expression);
+    return text.indexOf("excludedclasses") >= 0 || text.indexOf("excludedpackagename") >= 0;
   }
 
   private static String expressionDecodedValue(String value) {
