@@ -12,7 +12,7 @@ import (
 // and that a deleted application frees its name and those of its policies. Names carry a fresh
 // suffix so the check can rerun against a persistent database.
 func TestPostgresStoreRejectsDuplicateNames(t *testing.T) {
-	store, admin := openSeededStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	suffix := control.NewID("uniq")
 

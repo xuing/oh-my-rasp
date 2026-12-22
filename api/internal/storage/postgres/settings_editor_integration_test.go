@@ -10,7 +10,7 @@ import (
 // What a settings write recorded is history: changing a user's email or
 // deleting the user must not change who is shown as the editor.
 func TestPostgresSettingsKeepTheEditorOfAChangedOrDeletedUser(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	scope, editor := settingsEditorIsRecorded(t, store, admin)
 	ctx := t.Context()
 	requireEditor := func(when string) {

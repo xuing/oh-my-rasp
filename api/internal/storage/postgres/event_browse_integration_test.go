@@ -92,7 +92,7 @@ func explain(t *testing.T, db *sql.DB, query string, args []any) string {
 // index in the list's order, comparing ids bytewise, so a page is cut from the index without
 // sorting the application's events.
 func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
+	store, admin := openStore(t)
 	fixture := newEventFixture(t, store, admin)
 	fixture.ingest(t, store, "indexed")
 	for name, want := range map[string]string{
@@ -125,7 +125,7 @@ func TestPostgresEventBrowseIndexesServeTheListOrder(t *testing.T) {
 // A container behind a proxy can report any text a client sent as the peer.
 // None is too long for the index, and a purge leaves none behind.
 func TestPostgresEventRemoteAddrNeitherFailsAnInsertNorOutlivesAPurge(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
+	store, admin := openStore(t)
 	fixture := newEventFixture(t, store, admin)
 	var text strings.Builder
 	for text.Len() < 16<<10 {
@@ -156,7 +156,7 @@ func TestPostgresEventRemoteAddrNeitherFailsAnInsertNorOutlivesAPurge(t *testing
 // Events of one microsecond are ordered by their ids' bytes, the order Go
 // compares them in, whatever the database's collation.
 func TestPostgresEventTiesCompareIdsBytewise(t *testing.T) {
-	store, admin := openIsolatedStore(t, time.Now)
+	store, admin := openStore(t)
 	fixture := newEventFixture(t, store, admin)
 	at := time.Date(2026, 6, 1, 12, 0, 0, 123_456_000, time.UTC)
 	suffix := strings.TrimPrefix(fixture.app.ID, "app_")
@@ -184,21 +184,4 @@ func TestPostgresEventTiesCompareIdsBytewise(t *testing.T) {
 	if len(second.Items) != 1 || second.Items[0].ID != upper || !second.Items[0].OccurredAt.Equal(control.MustEventTime(at)) {
 		t.Fatalf("expected %s at %s on the second page, got %#v", upper, at.Format(time.RFC3339Nano), second.Items)
 	}
-}
-
-// openIsolatedStore seeds a fresh schema that is dropped when the test ends.
-// Event tests write many rows; in the shared database they would crowd out
-// the rows that tests on a fixed clock look for among the newest.
-func openIsolatedStore(t *testing.T, now func() time.Time) (*Store, storetest.Actor) {
-	t.Helper()
-	return seedIsolatedStore(t, openScratchDB(t), now)
-}
-
-func seedIsolatedStore(t *testing.T, db *sql.DB, now func() time.Time) (*Store, storetest.Actor) {
-	t.Helper()
-	store := must(NewStore(db, now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
-	if err := store.EnsureSeedData(t.Context()); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	return store, storetest.SignIn(t, store, "admin@ohmyrasp.local", integrationAdminPassword)
 }

@@ -17,37 +17,31 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations/legacysettings"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations/preflight"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // legacyOrganizationID is the one organization a schema held before the
 // installation became the tenant (migration 051).
 const legacyOrganizationID = "org_default"
 
-// legacySettings is a scratch schema migrated by the runner up to just before
+// legacySettings is a database migrated by the runner up to just before
 // the conversion of application_settings, with an organization and a user,
 // for tests that write legacy rows and then convert them.
 type legacySettings struct {
-	t   *testing.T
-	db  *sql.DB
-	dsn string
+	t  *testing.T
+	db *sql.DB
+	// session holds the settings ("name=value") its sessions take, the runner's
+	// included.
+	session []string
 }
 
-// newLegacySettings opens the schema with the given session settings
-// ("&name=value" pairs, which every connection of the DSN takes, the runner's
-// included).
-func newLegacySettings(t *testing.T, session string) *legacySettings {
+func newLegacySettings(t *testing.T, session ...string) *legacySettings {
 	t.Helper()
-	_, dsn := openScratchSchema(t, false)
-	dsn += session
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := pgtest.Reopen(t, pgtest.Empty(t), session...)
 	if err := migrations.ApplyPostgresUpTo(t.Context(), db, settingsConversionVersion(t)-1); err != nil {
 		t.Fatalf("migrate up to the settings conversion: %v", err)
 	}
-	l := &legacySettings{t: t, db: db, dsn: dsn}
+	l := &legacySettings{t: t, db: db, session: session}
 	l.exec(`INSERT INTO organizations (id, name) VALUES ($1, 'Upgrade')`, legacyOrganizationID)
 	l.exec(`INSERT INTO users (id, organization_id, email, name, password_hash) VALUES ('usr_upgrade', $1, 'upgrade@example.com', 'Upgrade', 'x')`, legacyOrganizationID)
 	return l
@@ -228,16 +222,19 @@ func TestSettingsUpgradeKeepsWhatAgentsReceive(t *testing.T) {
 	if len(cases) < 110 {
 		t.Fatalf("only %d cases in the golden file", len(cases))
 	}
-	for _, session := range []struct{ name, params string }{
-		{"default session", ""},
-		{"extra_float_digits=0", "&extra_float_digits=0"},
+	for _, session := range []struct {
+		name     string
+		settings []string
+	}{
+		{"default session", nil},
+		{"extra_float_digits=0", []string{"extra_float_digits=0"}},
 	} {
-		t.Run(session.name, func(t *testing.T) { checkSettingsUpgrade(t, cases, session.params) })
+		t.Run(session.name, func(t *testing.T) { checkSettingsUpgrade(t, cases, session.settings) })
 	}
 }
 
-func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session string) {
-	legacy := newLegacySettings(t, session)
+func checkSettingsUpgrade(t *testing.T, cases []settingsUpgradeCase, session []string) {
+	legacy := newLegacySettings(t, session...)
 	ids := make([][2]string, len(cases))
 	for i, c := range cases {
 		app, env := fmt.Sprintf("app_upgrade_%d", i), fmt.Sprintf("env_upgrade_%d", i)

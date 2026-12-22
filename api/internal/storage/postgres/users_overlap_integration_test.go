@@ -107,7 +107,7 @@ func sessionIsLive(t *testing.T, store *Store, token string) bool {
 // input and a session of its own, so none is refused for another reason: a
 // refusal must be the one a serial order gives.
 func TestPostgresUserLocksNeverDeadlock(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	boss := newUser(t, store, admin, []control.Role{control.RoleAdmin}, allApplications)
 	bossActor := storetest.SignIn(t, store, boss.Email, initialPassword)

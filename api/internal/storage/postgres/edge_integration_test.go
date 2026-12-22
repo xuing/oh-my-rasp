@@ -14,11 +14,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/httpapi"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // onStore runs check against the store behind its own server. Every query
@@ -26,7 +30,12 @@ import (
 // Postgres cannot hold.
 func onStore(t *testing.T, check func(t *testing.T, f edgeFixture)) {
 	sent := &unstorableSent{}
-	store, _ := openTracedStore(t, sent)
+	db := migrationstest.Open(t)
+	config := must(pgx.ParseConfig(pgtest.DSN(t, db)))
+	config.Tracer = sent
+	traced := stdlib.OpenDB(*config)
+	t.Cleanup(func() { _ = traced.Close() })
+	store, _ := seedStore(t, traced, time.Now, integrationAdminPassword)
 	f := newEdgeFixture(t, store)
 	f.sent = sent
 	check(t, f)

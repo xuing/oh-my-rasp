@@ -1,6 +1,6 @@
 // Package postgrestest opens the store for the tests of the packages that use
-// it: a migrated, seeded installation in a schema of its own, or one still to
-// be upgraded.
+// it: a migrated, seeded installation in a database of its own, or one still
+// to be upgraded.
 package postgrestest
 
 import (
@@ -11,6 +11,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrationstest"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	"github.com/ohmyrasp/control-plane/internal/storage/postgres"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
@@ -25,7 +26,7 @@ const (
 )
 
 // Open returns a store on a fresh installation that reads the time from now
-// (time.Now when nil). The schema is dropped when the test ends.
+// (time.Now when nil). The database is dropped when the test ends.
 func Open(t testing.TB, now func() time.Time) *postgres.Store {
 	t.Helper()
 	store, _ := OpenDB(t, now)
@@ -36,10 +37,7 @@ func Open(t testing.TB, now func() time.Time) *postgres.Store {
 // tests that change what the store keeps behind its back.
 func OpenDB(t testing.TB, now func() time.Time) (*postgres.Store, *sql.DB) {
 	t.Helper()
-	db, _ := pgtest.Schema(t)
-	if err := migrations.Upgrade(t.Context(), migrations.Stores{Postgres: db}); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
+	db := migrationstest.Open(t)
 	store, err := postgres.NewStore(db, now).WithBootstrapAdmin(AdminEmail, AdminPassword, "Default Admin")
 	if err != nil {
 		t.Fatalf("bootstrap administrator: %v", err)
@@ -71,7 +69,7 @@ const lastReleased = 37
 func SlowUpgrade(t testing.TB, limit time.Duration) string {
 	t.Helper()
 	ctx := t.Context()
-	db, dsn := pgtest.Schema(t)
+	db := pgtest.Empty(t)
 	if err := migrations.ApplyPostgresUpTo(ctx, db, lastReleased); err != nil {
 		t.Fatalf("migrate to the last release: %v", err)
 	}
@@ -100,5 +98,5 @@ func SlowUpgrade(t testing.TB, limit time.Duration) string {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
-	return dsn
+	return pgtest.DSN(t, db)
 }

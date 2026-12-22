@@ -43,7 +43,7 @@ func v040(t *testing.T, fixture string) Stores {
 	t.Helper()
 	ctx := t.Context()
 	stores := Stores{ClickHouse: scratchClickHouse(t)}
-	stores.Postgres, _ = pgtest.Schema(t)
+	stores.Postgres = pgtest.Empty(t)
 	if err := ApplyPostgresUpTo(ctx, stores.Postgres, released[Postgres]); err != nil {
 		t.Fatalf("migrate postgres to release %s: %v", lastRelease, err)
 	}
@@ -429,7 +429,7 @@ func must[T any](value T, err error) T {
 // migrator and by the API, instead of serving on it.
 func TestADatabaseWhoseMigrationsWereEditedSinceIsRefused(t *testing.T) {
 	stores := Stores{}
-	stores.Postgres, _ = pgtest.Schema(t)
+	stores.Postgres = pgtest.Empty(t)
 	ctx := t.Context()
 	if err := Upgrade(ctx, stores); err != nil {
 		t.Fatal(err)

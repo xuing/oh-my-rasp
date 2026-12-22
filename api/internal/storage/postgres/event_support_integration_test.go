@@ -12,6 +12,7 @@ import (
 
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
+	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 )
 
 // captureAnalytics stands in for ClickHouse: it holds each month as the
@@ -103,7 +104,6 @@ func (c *captureAnalytics) Observability(context.Context, control.ObservabilityQ
 // ClickHouse connection. The database's clock is the one clock they share.
 type eventReplicas struct {
 	plain     *Store
-	dsn       string
 	analytics *captureAnalytics
 	admin     storetest.Actor
 	fixture   eventFixture
@@ -111,9 +111,8 @@ type eventReplicas struct {
 
 func openEventReplicas(t *testing.T) *eventReplicas {
 	t.Helper()
-	db, dsn := openScratchSchema(t, true)
-	plain, admin := seedIsolatedStore(t, db, time.Now)
-	return &eventReplicas{plain: plain, dsn: dsn, analytics: &captureAnalytics{}, admin: admin, fixture: newEventFixture(t, plain, admin)}
+	plain, admin := openStore(t)
+	return &eventReplicas{plain: plain, analytics: &captureAnalytics{}, admin: admin, fixture: newEventFixture(t, plain, admin)}
 }
 
 // withAnalytics opens another replica that has the analytics connection.
@@ -126,12 +125,7 @@ func (r *eventReplicas) withAnalytics() *Store {
 // waits for which lock.
 func (r *eventReplicas) named(t *testing.T, name string, analytics bool) *Store {
 	t.Helper()
-	db, err := sql.Open("pgx", r.dsn+"&application_name="+name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	store := NewStore(db, time.Now)
+	store := NewStore(pgtest.Reopen(t, r.plain.db, "application_name="+name), time.Now)
 	if analytics {
 		store = store.WithEventAnalytics(r.analytics)
 	}

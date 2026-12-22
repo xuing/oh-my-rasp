@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,39 +15,21 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations/preflight"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
-	"github.com/ohmyrasp/control-plane/internal/testenv"
 )
 
-// scratchConn returns a connection whose search_path is a fresh schema of the
-// integration database, dropped when the test ends. Extensions resolve from
-// public.
+// scratchConn returns a connection to an empty database of the test's own.
 func scratchConn(t *testing.T) *sql.Conn {
 	t.Helper()
-	dsn := testenv.Require(t, testenv.PostgresDSN)
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	ctx := t.Context()
-	if err := pgtest.EnsureCitext(ctx, db); err != nil {
-		t.Fatalf("install citext: %v", err)
-	}
-	schema := fmt.Sprintf("migration_test_%d", time.Now().UnixNano())
-	if _, err := db.ExecContext(ctx, `CREATE SCHEMA `+schema); err != nil {
-		t.Fatalf("create schema: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), `DROP SCHEMA `+schema+` CASCADE`)
-	})
-	conn, err := db.Conn(ctx)
+	return connect(t, pgtest.Empty(t))
+}
+
+func connect(t *testing.T, db *sql.DB) *sql.Conn {
+	t.Helper()
+	conn, err := db.Conn(t.Context())
 	if err != nil {
 		t.Fatalf("acquire connection: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if _, err := conn.ExecContext(ctx, `SET search_path TO `+schema+`, public`); err != nil {
-		t.Fatalf("set search_path: %v", err)
-	}
 	return conn
 }
 
@@ -224,35 +205,6 @@ func dependencyInventoryMigration(t *testing.T, all []Migration) int {
 	return move
 }
 
-func currentSchema(t *testing.T, conn *sql.Conn) string {
-	t.Helper()
-	var schema string
-	if err := conn.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
-	return schema
-}
-
-// siblingConn is another connection to a scratch schema.
-func siblingConn(t *testing.T, schema string) *sql.Conn {
-	t.Helper()
-	ctx := t.Context()
-	db, err := sql.Open("pgx", os.Getenv("OHMYRASP_POSTGRES_TEST_DSN"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	sibling, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sibling.Close() })
-	if _, err := sibling.ExecContext(ctx, `SET search_path TO `+schema+`, public`); err != nil {
-		t.Fatal(err)
-	}
-	return sibling
-}
-
 // Dependencies move to the environment-aware table in one transaction: every
 // row is converted with its id, agent and timestamps, its environment stays
 // unknown until re-observed, its risk columns are computed from the stored
@@ -355,7 +307,8 @@ func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	move := dependencyInventoryMigration(t, all)
-	conn := scratchConn(t)
+	db := pgtest.Empty(t)
+	conn := connect(t, db)
 	ctx := t.Context()
 	if err := applyPostgresMigrations(ctx, conn, all[:move]); err != nil {
 		t.Fatalf("apply migrations before the move: %v", err)
@@ -372,8 +325,7 @@ func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
 	}
 
 	// The old replica has its report open when the move starts.
-	schema := currentSchema(t, conn)
-	inFlight, err := siblingConn(t, schema).BeginTx(ctx, nil)
+	inFlight, err := connect(t, db).BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,12 +336,12 @@ func TestDependencyInventoryMigrationExcludesOldWriters(t *testing.T) {
 	moved := make(chan error, 1)
 	migrator := backendPID(t, conn)
 	go func() { moved <- applyPostgresMigrations(ctx, conn, all) }()
-	observer := siblingConn(t, schema)
+	observer := connect(t, db)
 	waitForLock(t, observer, migrator, "dependency_inventory", "AccessExclusiveLock")
 
 	// The late writer touches another row than the report in flight, so what
 	// it waits for is the table lock, not a row.
-	late := siblingConn(t, schema)
+	late := connect(t, db)
 	lateWriter := backendPID(t, late)
 	lateWrite := make(chan error, 1)
 	go func() {
@@ -458,7 +410,8 @@ func TestDependencyInventoryMigrationDoesNotDeadlockWithAnAgentDeletion(t *testi
 		t.Fatal(err)
 	}
 	move := dependencyInventoryMigration(t, all)
-	conn := scratchConn(t)
+	db := pgtest.Empty(t)
+	conn := connect(t, db)
 	ctx := t.Context()
 	if err := applyPostgresMigrations(ctx, conn, all[:move]); err != nil {
 		t.Fatalf("apply migrations before the move: %v", err)
@@ -478,14 +431,13 @@ func TestDependencyInventoryMigrationDoesNotDeadlockWithAnAgentDeletion(t *testi
 			t.Fatalf("seed: %v\n%s", err, statement)
 		}
 	}
-	schema := currentSchema(t, conn)
-	gate := siblingConn(t, schema)
+	gate := connect(t, db)
 	if _, err := gate.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, gateKey); err != nil {
 		t.Fatal(err)
 	}
-	observer := siblingConn(t, schema)
+	observer := connect(t, db)
 
-	deleter := siblingConn(t, schema)
+	deleter := connect(t, db)
 	deleterPID := backendPID(t, deleter)
 	deleted := make(chan error, 1)
 	go func() {
@@ -910,7 +862,8 @@ func TestPostgresMigrationStepFailureUndoesItsVersionAndARerunResumes(t *testing
 // of its first statement (REPEATABLE READ, which a session may default to)
 // would copy the table without those rows.
 func TestPostgresMigrationsSeeRowsCommittedWhileTheyRun(t *testing.T) {
-	conn := scratchConn(t)
+	db := pgtest.Empty(t)
+	conn := connect(t, db)
 	ctx := t.Context()
 	if _, err := conn.ExecContext(ctx, `SET default_transaction_isolation = 'repeatable read'`); err != nil {
 		t.Fatal(err)
@@ -920,18 +873,8 @@ func TestPostgresMigrationsSeeRowsCommittedWhileTheyRun(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var schema string
-	if err := conn.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
-	other, err := sql.Open("pgx", os.Getenv("OHMYRASP_POSTGRES_TEST_DSN"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Close()
-
 	copyAfterAnotherCommit := func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := other.ExecContext(ctx, `INSERT INTO `+schema+`.source (id) VALUES (7)`); err != nil {
+		if _, err := db.ExecContext(ctx, `INSERT INTO source (id) VALUES (7)`); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO copied SELECT id FROM source`)
@@ -956,21 +899,7 @@ func TestPostgresMigrationsSeeRowsCommittedWhileTheyRun(t *testing.T) {
 // migrations up to the version applied and recorded, none after; Upgrade then
 // resumes from there.
 func TestApplyPostgresUpToStopsAtItsVersion(t *testing.T) {
-	dsn := os.Getenv("OHMYRASP_POSTGRES_TEST_DSN")
-	conn := scratchConn(t)
-	var schema string
-	if err := conn.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
-	separator := "?"
-	if strings.Contains(dsn, "?") {
-		separator = "&"
-	}
-	db, err := sql.Open("pgx", dsn+separator+"search_path="+schema+",public")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := pgtest.Empty(t)
 	all, err := List(Postgres)
 	if err != nil {
 		t.Fatal(err)

@@ -45,12 +45,15 @@ func TestSettingsConversionWritesNumbersAsJavaDoes(t *testing.T) {
 	if len(written) < 3000 || len(byHand) < 500 {
 		t.Fatalf("%d numbers a release could have stored and %d it could not: the file no longer covers both", len(written), len(byHand))
 	}
-	for _, session := range []struct{ name, params string }{
-		{"default session", ""},
-		{"extra_float_digits=0", "&extra_float_digits=0"},
+	for _, session := range []struct {
+		name     string
+		settings []string
+	}{
+		{"default session", nil},
+		{"extra_float_digits=0", []string{"extra_float_digits=0"}},
 	} {
 		t.Run(session.name, func(t *testing.T) {
-			legacy := newLegacySettings(t, session.params)
+			legacy := newLegacySettings(t, session.settings...)
 			legacy.addApplication("app_numbers", "env_numbers")
 			legacy.addRow("app_numbers", "", "protection.allowlist", json.RawMessage(`{"enabled":true,"entries":[`+strings.Join(written, ",")+`]}`))
 			// A sample of the spellings no release stored, the review's

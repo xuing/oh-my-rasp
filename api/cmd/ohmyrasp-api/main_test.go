@@ -50,8 +50,7 @@ func TestBuildStoreRefusesABootstrapEmailNoAccountCanHold(t *testing.T) {
 }
 
 func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.T) {
-	_, dsn := pgtest.Schema(t)
-	t.Setenv("OHMYRASP_POSTGRES_DSN", dsn)
+	t.Setenv("OHMYRASP_POSTGRES_DSN", pgtest.DSN(t, pgtest.Empty(t)))
 	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
 	t.Setenv("OHMYRASP_AUTO_MIGRATE", "true")

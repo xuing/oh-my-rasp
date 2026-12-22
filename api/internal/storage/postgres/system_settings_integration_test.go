@@ -33,7 +33,7 @@ func systemSettingsNow(t *testing.T, store control.Store) control.SystemSettings
 // revision by one, and that a change prepared against an earlier revision is
 // refused with the settings as they are. store must hold no system setting yet.
 func TestPostgresStoreSystemSettingsChangeOnlyWhatTheyName(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	read := func() control.SystemSettings {
 		t.Helper()
@@ -130,7 +130,7 @@ func TestPostgresStoreSystemSettingsChangeOnlyWhatTheyName(t *testing.T) {
 // any invalid member is refused as a whole, naming each invalid member's
 // pointer and reason, and that settings which pass are stored exactly as given.
 func TestPostgresStoreSystemSettingsRefuseInvalidValues(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	type problem struct{ path, code string }
 	long := strings.Repeat("a", 2049)
@@ -202,7 +202,7 @@ func ptr[T any](value T) *T { return &value }
 // name the user who last changed them as they were then, which neither a rename
 // nor the user's deletion changes. deleteUser removes the user from the store.
 func TestPostgresStoreSystemSettingsRecordWhoChangedThem(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	deleteUser := deleteUserRow(store)
 	ctx := t.Context()
 	engineer, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: allApplications})
@@ -228,7 +228,7 @@ func TestPostgresStoreSystemSettingsRecordWhoChangedThem(t *testing.T) {
 // names its actor once: the answer, a later read and the audit entry say the
 // same.
 func TestPostgresStoreSystemSettingsNameOneActorPerChange(t *testing.T) {
-	store, admin := openScratchStore(t)
+	store, admin := openStore(t)
 	ctx := t.Context()
 	ada, err := store.CreateUser(admin.In(ctx), control.NewUser{Name: "Ada", Email: control.NewID("ada") + "@example.test", Password: "settings-password-1", Roles: []control.Role{control.RoleAdmin}, Access: allApplications})
 	if err != nil {
