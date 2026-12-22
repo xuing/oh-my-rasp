@@ -257,6 +257,7 @@ final class DecisionCoreTest {
           "configured_listener",
           "expression_evaluation",
           "script_evaluation",
+          "script_service",
           "object_deserialization",
           "xml_deserialization",
           "database_stack",
@@ -289,5 +290,14 @@ final class DecisionCoreTest {
                 springDisabled,
                 DecisionCore.RequestEvidence.forBackport(true, false, false))
             .blocks());
+  }
+
+  @Test
+  void searchScriptEvaluationUsesTheScriptEvaluationCanonicalId() {
+    assertEquals(
+        DecisionCore.basisSpecificAlgorithm(
+            "java8_command_execution_exploit_primitive", "script_evaluation"),
+        DecisionCore.basisSpecificAlgorithm(
+            "java8_command_execution_exploit_primitive", "script_service"));
   }
 }

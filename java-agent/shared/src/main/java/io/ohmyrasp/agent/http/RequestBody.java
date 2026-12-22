@@ -49,7 +49,7 @@ public final class RequestBody {
   static final int UNKNOWN = 0;
   static final int NONE = 1;
   static final int JSON = 2;
-  static final int FORM = 3;
+  public static final int FORM = 3;
   static final int TEXT = 4;
   static final int AUTO = 5;
 

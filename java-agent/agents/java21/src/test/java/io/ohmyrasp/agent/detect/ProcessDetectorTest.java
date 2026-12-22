@@ -316,4 +316,18 @@ final class ProcessDetectorTest {
 
     assertAlgorithm(result, "webshell_ld_preload");
   }
+
+  @Test
+  void aServerThatRunsItsClientsScriptsGetsItsOwnBasis() {
+    var search = ProcessDetector.detectCommand(List.of("id"), RequestContext.empty(),
+        List.of("org.codehaus.groovy.runtime.ProcessGroovyMethods", "org.elasticsearch.script.GroovyScriptEngineService"));
+    var graph = ProcessDetector.detectCommand(List.of("touch", "/tmp/x"), RequestContext.empty(),
+        List.of("org.codehaus.groovy.runtime.ProcessGroovyMethods", "org.apache.tinkerpop.gremlin.groovy.engine.GremlinExecutor"));
+    var build = ProcessDetector.detectCommand(List.of("id"), RequestContext.empty(),
+        List.of("org.codehaus.groovy.runtime.ProcessGroovyMethods", "org.gradle.execution.ExecuteBuildAction"));
+
+    assertEquals("script_service", search.orElseThrow().details().get("decision_basis"));
+    assertEquals("script_service", graph.orElseThrow().details().get("decision_basis"));
+    assertEquals("script_evaluation", build.orElseThrow().details().get("decision_basis"));
+  }
 }

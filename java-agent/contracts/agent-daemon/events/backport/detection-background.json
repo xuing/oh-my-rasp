@@ -1,0 +1,1 @@
+{"event":"ohmyrasp-detection","timestamp":1767225600000,"hook":"FileOutputStream.open","algorithm":"javaN_file_script_write","action":"log","evidence_scope":"background","confidence":90,"message":"Script or executable file write reached a Java N file sink","details":{"path":"/srv/webapps/reports/Report.class","decision_basis":"deployment_artifact"}}

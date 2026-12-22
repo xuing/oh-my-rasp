@@ -56,9 +56,10 @@ func EventTimeFromUnixMicro(micros int64) (EventTime, bool) {
 // ceiled to the microsecond: over microsecond times the window holds the
 // same events either way. A bound outside the range of event times is
 // clamped where that selects the same events (an open end), and refused
-// where the window could hold no event at all. path names the bound.
-func EventBoundOf(requested time.Time, path string, upper bool) (EventTime, error) {
-	if requested.IsZero() {
+// where the window could hold no event at all. A bound not requested is an
+// open end; the zero time is a time like any other. path names the bound.
+func EventBoundOf(requested *time.Time, path string, upper bool) (EventTime, error) {
+	if requested == nil {
 		return EventTime{}, nil
 	}
 	at := requested.UTC()

@@ -3,6 +3,9 @@ package io.ohmyrasp.agent.backport;
 import io.ohmyrasp.agent.file.EscapingPath;
 import io.ohmyrasp.agent.file.GeneratedScriptRules;
 import io.ohmyrasp.agent.file.HostReadPath;
+import io.ohmyrasp.agent.file.HostFileSystem;
+import io.ohmyrasp.agent.file.JavacClassOutput;
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.file.ScriptFileWrite;
 import io.ohmyrasp.agent.file.HostDirectory;
 import io.ohmyrasp.agent.rules.RuleIds;
@@ -16,9 +19,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
-import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
-import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.*;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.*;
 import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
@@ -67,6 +67,9 @@ final class BackportFileHooks {
   static void afterMultipartLookup(Object result, Object request, int kind, boolean bulk) {
     if (inactive()) return;
     DISPATCH.multipartResult(request, result, kind, bulk);
+    if (kind == io.ohmyrasp.agent.http.MultipartFilename.SERVLET_REQUEST) {
+      BackportRequestHooks.adoptAfterMultipartLookup(request);
+    }
   }
 
   static void inspectMultipartFilename(String filename, boolean archiveOnly) {
@@ -78,6 +81,7 @@ final class BackportFileHooks {
 
   static void beforeFileUpload(String filename) {
     if (inactive()) return;
+    if (filename == null) return;
     inspectFileUpload(filename, false);
   }
 
@@ -89,6 +93,15 @@ final class BackportFileHooks {
       recordRuleTiming(archiveOnly ? ORD_FILEUPLOAD_ARCHIVE : ORD_FILEUPLOAD_SCRIPT, false, started);
       BackportSemanticHooks.probeFileUpload("MultipartUpload.filename", filename);
       return;
+    }
+    if ("fileUpload_path_traversal".equals(finding.algorithm)
+        && !MULTIPART_EXPRESSION_UPLOAD_FILE.matcher(filename).find()) {
+      String leaf = MultipartFilename.projectedLeaf(filename, RaspRuntime.controlSnapshot(), false);
+      if (leaf != null && classifyFileUpload(leaf) == null) {
+        MultipartFilename.deferProjection(filename);
+        recordRuleTiming(finding.algorithm, false, started);
+        return;
+      }
     }
     boolean block = shouldBlock(finding);
     recordRuleTiming(finding.algorithm, block, started);
@@ -102,6 +115,11 @@ final class BackportFileHooks {
       if (!block && repeats(finding.detailValue, previous)) return;
       if (request == null) LAST_LOGGED_FILE_UPLOAD.set(finding.detailValue);
       else request.lastUpload = finding.detailValue;
+    }
+    if (!block && "fileUpload_multipart_html".equals(finding.algorithm)
+        && MultipartFilename.plainHtmlName(filename) && RaspRuntime.controlSnapshot().usesDefaultRules()) {
+      finding = new Finding(finding.algorithm, finding.confidence, "HTML document name submitted",
+          finding.detailKey, finding.detailValue, MultipartFilename.HTML_NAME);
     }
     appendEvent(finding, "MultipartUpload.filename", action);
     if (block) throw line().block("OhMyRASP " + line().displayName + " blocked suspicious file upload");
@@ -233,6 +251,20 @@ final class BackportFileHooks {
 
   static void beforeFileWrite(Object path) {
     if (inactive()) return;
+    inspectFileWrite(path, false);
+  }
+
+  static void beforePathCopy(Object from, Object to) {
+    if (inactive() || RaspRuntime.inOwnIo() || RaspRuntime.detectionOff()) return;
+    if (from == null || to == null || HostFileSystem.selfCopy(from, to)) {
+      ARCHIVE_ENTRY.remove();
+      return;
+    }
+    inspectFileWrite(to, true);
+  }
+
+  private static void inspectFileWrite(Object path, boolean pathCopy) {
+    ModuleCache cache = ModuleCache.take();
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O: before any application state
     if (RaspRuntime.detectionOff()) return;
     if (!ARCHIVE_ENTRY.hostDestination(path)) return;
@@ -246,6 +278,31 @@ final class BackportFileHooks {
     }
     long started = System.nanoTime();
     Finding finding = classifyFileWrite(normalizedPath);
+    if (entry == null && finding != null && "deployment_artifact".equals(finding.decisionBasis)
+        && defaultBackground() && JavacClassOutput.matches(path)) {
+      finding = null;
+    }
+    if (cache != null && entry == null && finding != null && "deployment_artifact".equals(finding.decisionBasis)
+        && defaultBackground()) {
+      ModuleCache.Origin origin = cache.origin(rawPath);
+      if (origin != null && !origin.readOnlyStartup) {
+        finding = new Finding(finding.algorithm, finding.confidence, ModuleCache.LOCAL_MESSAGE, finding.detailKey,
+            finding.detailValue, finding.decisionBasis, null,
+            new String[] {"member", origin.member, "file_operation", ModuleCache.LOCAL_OPERATION}, finding.parameter);
+      } else if (origin != null) {
+        // A later independent write of the same name needs its own enforcement and report.
+        LAST_LOGGED_FILE_WRITE.remove();
+        finding = new Finding(finding.algorithm, finding.confidence, ModuleCache.MESSAGE, "path", rawPath,
+            finding.decisionBasis, null, new String[] {"member", origin.member}, finding.parameter);
+        emitFileFinding(finding, null, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
+        return;
+      }
+    }
+    if (pathCopy && finding != null) {
+      finding = new Finding(finding.algorithm, finding.confidence, finding.message, finding.detailKey,
+          finding.detailValue, finding.decisionBasis, null, new String[]{"file_operation", "Files.copy"},
+          finding.parameter);
+    }
     emitFileFinding(finding, LAST_LOGGED_FILE_WRITE, "FileOutputStream.open", ORD_WRITEFILE_SCRIPT, started);
     if (finding == null) {
       BackportSemanticHooks.probeWriteFile("FileOutputStream.open", normalizedPath);
@@ -380,6 +437,7 @@ final class BackportFileHooks {
 
   static void afterArchiveEntryName(String name) {
     if (inactive()) return;
+    if (ModuleCache.inspecting()) return;
     if (RaspRuntime.inOwnIo()) return; // the agent's own I/O: before any bookkeeping of application state
     ARCHIVE_ENTRY.observe(name);
   }
@@ -420,7 +478,8 @@ final class BackportFileHooks {
 
   static Finding classifyFileWrite(String path) {
     String normalized = normalizePath(path);
-    if (!ScriptFileWrite.protectedWrite(normalized)) {
+    String basis = ScriptFileWrite.protectedWriteBasis(normalized);
+    if (basis == null) {
       return null;
     }
     return new Finding(
@@ -428,7 +487,8 @@ final class BackportFileHooks {
         90,
         "Script or executable file write reached a " + line().displayName + " file sink",
         "path",
-        normalized);
+        normalized,
+        basis);
   }
 
   static Finding classifyFileUpload(String filename) {

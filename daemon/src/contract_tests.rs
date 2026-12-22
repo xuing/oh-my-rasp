@@ -818,18 +818,23 @@ struct Expect {
     /// epoch milliseconds converted. Empty for a line with none, such as a start line.
     timestamp: &'static str,
     severity: &'static str,
-    /// What the daemon does with the line: only a detection is counted, logged and uploaded.
+    /// How the daemon distinguishes attacks, audit observations and operational records.
     class: EventClass,
 }
 
 #[rustfmt::skip]
 fn expectations() -> Vec<Expect> {
-    use EventClass::{Detection, Diagnostic, Lifecycle, Telemetry};
+    use EventClass::{Detection, Diagnostic, Lifecycle, Observation, Telemetry};
     let e = |file, kind, hook, algorithm, action, confidence, latency_us, timestamp, severity, class| Expect {
         file, kind, hook, algorithm, action, confidence, latency_us, timestamp, severity, class,
     };
     let at = "2026-01-01T00:00:00Z";
     vec![
+        e("primary/observation-module-cache.json", "observation", "writeFile", "writeFile_script", "observe", 90, Some(1234), at, "low", Observation),
+        e("backport/observation-module-cache.json", "observation", "FileOutputStream.open", "java8_file_script_write", "observe", 90, None, at, "low", Observation),
+        e("primary/observation-html.json", "observation", "fileUpload", "fileUpload_multipart_html", "observe", 90, Some(1234), at, "low", Observation),
+        e("backport/observation-html.json", "observation", "MultipartUpload.filename", "fileUpload_multipart_html", "observe", 82, None, at, "low", Observation),
+        e("primary/detection-background.json", "detection", "writeFile", "writeFile_script", "log", 90, Some(1234), at, "high", Detection),
         e("primary/detection-block-request.json", "detection", "writeFile", "writeFile_script", "block", 90, Some(1234), at, "critical", Detection),
         e("primary/detection-monitor-no-request.json", "detection", "ssrf", "ssrf_aws", "log", 100, Some(1234), at, "critical", Detection),
         // The strings that mark a diagnostic, inside the escaped data of a detection: still a detection.
@@ -839,6 +844,8 @@ fn expectations() -> Vec<Expect> {
         e("primary/lifecycle-start.json", "lifecycle", "", "", "", 0, None, at, "low", Lifecycle),
         // The backports write `"event":"ohmyrasp-detection"` and no `kind`, and the time as epoch
         // milliseconds.
+        // javaN is a fixture placeholder. Only real agent identifiers qualify below.
+        e("backport/detection-background.json", "detection", "FileOutputStream.open", "javaN_file_script_write", "log", 90, None, at, "critical", Detection),
         e("backport/detection-block-request.json", "detection", "ProcessBuilder.start", "javaN_command_execution_shell_meta", "block", 85, None, at, "high", Detection),
         e("backport/detection-monitor-no-request.json", "detection", "ProcessBuilder.start", "javaN_command_execution_exploit_primitive", "log", 95, None, at, "critical", Detection),
         e("backport/detection-reserved-strings.json", "detection", "ProcessBuilder.start", "javaN_command_execution_exploit_primitive", "log", 95, None, at, "critical", Detection),
@@ -872,7 +879,14 @@ fn golden_events() -> Vec<(String, String)> {
             let text = fs::read_to_string(path.join(&name)).unwrap();
             let line = text.strip_suffix('\n').unwrap_or(&text);
             assert!(!line.contains('\n'), "events/{dir}/{name} is one line");
-            found.push((format!("{dir}/{name}"), line.to_string()));
+            // The cache rule accepts only real backport lines. Use Java 8 for
+            // the shared routing/schema suite and exercise all lines below.
+            let example = if dir == "backport" && name == "observation-module-cache.json" {
+                line.replace("javaN_file_script_write", "java8_file_script_write")
+            } else {
+                line.to_owned()
+            };
+            found.push((format!("{dir}/{name}"), example));
         }
     }
     found
@@ -885,6 +899,14 @@ fn identity() -> CloudIdentity {
         agent_id: "agent1".into(),
         policy_id: Some("pol1".into()),
         policy_version: 3,
+    }
+}
+
+/// The policy [`identity`] names, as the events received under it keep it.
+fn policy() -> crate::identity_store::PolicyRef {
+    crate::identity_store::PolicyRef {
+        id: Some("pol1".into()),
+        version: 3,
     }
 }
 
@@ -923,6 +945,48 @@ fn every_golden_event_line_parses_to_what_the_daemon_reads() {
             serde_json::from_str::<Value>(line).unwrap(),
             "{name} raw line kept verbatim"
         );
+    }
+}
+
+#[test]
+fn module_cache_audit_on_each_backport_line() {
+    let path = contracts().join("events/backport/observation-module-cache.json");
+    let template = fs::read_to_string(path).unwrap();
+    assert!(
+        AgentEvent::parse_line(7, RECEIVED_AT.into(), &template)
+            .unwrap()
+            .is_detection()
+    );
+    for line in ["java8", "java11", "java17"] {
+        let algorithm = format!("{line}_file_script_write");
+        let text = template.replace("javaN_file_script_write", &algorithm);
+        let event = AgentEvent::parse_line(7, RECEIVED_AT.into(), &text).unwrap();
+        assert_eq!(event.class(), EventClass::Observation);
+        let item = event.to_cloud_batch_item(Some(&policy()), "cache").unwrap();
+        assert_eq!(item.algorithm, algorithm);
+        assert_eq!(item.event_type, "hook");
+        assert_eq!(item.severity, "low");
+        for field in ["path", "member", "decision_basis"] {
+            assert_eq!(
+                item.attributes[&format!("detail.{field}")],
+                event.raw["details"][field]
+            );
+        }
+    }
+}
+
+#[test]
+fn deployment_severity_on_each_backport_line() {
+    let (_, template) = golden_events()
+        .into_iter()
+        .find(|(name, _)| name == "backport/detection-background.json")
+        .unwrap();
+    for line in ["java8", "java11", "java17"] {
+        let raw = template.replace("javaN_", &format!("{line}_"));
+        let event = AgentEvent::parse_line(7, RECEIVED_AT.into(), &raw).unwrap();
+        assert_eq!(event.severity(), "high", "{line}");
+        assert_eq!(event.confidence, 90);
+        assert!(!event.is_block());
     }
 }
 
@@ -975,18 +1039,26 @@ fn reserved_strings_inside_escaped_detection_data_do_not_make_a_diagnostic() {
     }
 }
 
-/// What the daemon uploads for each detection: the fields it forwards, and nothing the agent
+/// What the daemon uploads for detections and observations, and nothing the agent
 /// redacted. Telemetry is never uploaded (`main.rs` routes it to the latency panel only).
 #[test]
-fn every_golden_detection_uploads_the_body_the_daemon_builds() {
+fn golden_detection_and_observation_uploads_match_the_schema() {
     let expectations = expectations();
     for (name, line) in golden_events() {
         let event = AgentEvent::parse_line(7, RECEIVED_AT.into(), &line).unwrap();
-        if !event.is_detection() {
-            continue;
-        }
         let want = expectations.iter().find(|e| e.file == name).unwrap();
-        let body = event.to_cloud_attack(&identity());
+        let expected_type = match want.class {
+            EventClass::Detection => "attack",
+            EventClass::Observation => "hook",
+            _ => continue,
+        };
+        let item = event.to_cloud_batch_item(Some(&policy()), "").unwrap();
+        assert_eq!(item.event_type, expected_type, "{name}");
+        assert_eq!(item.severity, want.severity, "{name}");
+        let body = item.to_single_event_body(&identity());
+        if event.is_detection() {
+            assert_eq!(body, event.to_cloud_attack(&identity()), "{name}");
+        }
         let raw: Value = serde_json::from_str(&line).unwrap();
 
         openapi::assert_matches("SecurityEventInput", &body);
@@ -1064,12 +1136,10 @@ fn every_golden_detection_uploads_the_body_the_daemon_builds() {
     }
 }
 
-/// What the pipeline does with each golden line: a detection is recorded and offered to the
-/// uploader once; telemetry feeds the latency panel; a start line only describes the agent; a
-/// diagnostic is kept in the local status view. A start line or a diagnostic is never a
-/// detection, so it is not counted and not uploaded.
+/// Only detections reach the attack log and its callback. The WAL path for
+/// observations and diagnostics runs separately, before local routing.
 #[test]
-fn only_golden_detections_are_recorded_and_offered_to_the_uploader() {
+fn only_golden_detections_are_recorded_as_attacks() {
     let expectations = expectations();
     for (name, line) in golden_events() {
         let want = expectations.iter().find(|e| e.file == name).unwrap();
@@ -1087,6 +1157,11 @@ fn only_golden_detections_are_recorded_and_offered_to_the_uploader() {
             "{name} detections"
         );
         assert_eq!(stats.total, u64::from(is_detection), "{name} total");
+        assert_eq!(
+            stats.observations,
+            u64::from(want.class == EventClass::Observation),
+            "{name} observations"
+        );
         assert_eq!(
             stats.retained,
             usize::from(is_detection),

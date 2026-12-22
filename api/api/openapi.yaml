@@ -3459,6 +3459,12 @@ components:
     RuleType:
       type: string
       enum: [builtin, declarative]
+    RuleUriSource:
+      type: string
+      enum: [wrapper, container]
+      description: "Which servlet URI the rule reads: the one the application sees (wrapper, also when absent), or the one the server dispatched\
+        \ (container). Agents read the rule as it is written here, so the member keeps their spelling. No agent confirms yet that it supports\
+        \ container, so a version with such a rule can be saved and tested, and assigning it is refused."
     RulePredicate:
       type: object
       required: [field, op, value]
@@ -3473,6 +3479,8 @@ components:
         type:
           $ref: "#/components/schemas/RuleType"
         outside_request: {type: boolean}
+        uriSource:
+          $ref: "#/components/schemas/RuleUriSource"
         when:
           type: array
           maxItems: 16
@@ -3507,6 +3515,8 @@ components:
         type:
           $ref: "#/components/schemas/RuleType"
         outside_request: {type: boolean}
+        uriSource:
+          $ref: "#/components/schemas/RuleUriSource"
         when:
           type: array
           maxItems: 16
@@ -3557,6 +3567,10 @@ components:
         action: {type: string}
         algorithm: {type: string}
         confidence: {type: integer}
+        unobserved:
+          type: string
+          description: "Why the event cannot tell whether the rule matches: the URI the rule reads was not recorded. Absent when the event decides\
+            \ it, also when it lacks that URI and fails another check."
         checks:
           type: array
           description: "Everything the rule asks of the event, in order: its hook, its algorithm, each condition of its expression, each condition\
@@ -3576,6 +3590,7 @@ components:
           description: "What the event holds there, cut to 500 characters. Absent when it holds nothing there, and for a condition on `any`, which\
             \ reads the whole event."
         matched: {type: boolean}
+        unobserved: {type: string, description: "Why the event cannot answer the check. `matched` is then false."}
     SecurityEvent:
       type: object
       required: [id, type, application_id, environment_id, agent_id, severity, message, occurred_at]
@@ -4922,6 +4937,8 @@ components:
     EventType:
       type: string
       enum: [attack, hook, performance, crash, error]
+      description: "attack: a detection. hook: something the application did by itself that an agent noted and judged no attack, such as a class\
+        \ loader filling its cache; it counts in no attack figure. performance, crash, error: reports about the agent and its host."
     EventSeverity:
       type: string
       enum: [critical, high, medium, low, info, unknown]

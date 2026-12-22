@@ -22,9 +22,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
-import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
-import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
 import static io.ohmyrasp.agent.backport.BackportEventWriter.*;
 import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
 import static io.ohmyrasp.agent.backport.BackportSqlHooks.*;
@@ -56,19 +53,23 @@ final class BackportRequestHooks {
 
   static void beforeHttpRequest(Object request) {
     if (inactive()) return;
-    beforeHttpRequest(request, false);
+    beforeHttpRequest(request, false, false);
   }
 
   static void beforeContainerRequest(Object request) {
     if (inactive()) return;
-    beforeHttpRequest(request, true);
+    beforeHttpRequest(request, true, false);
   }
 
-  static void beforeHttpRequest(Object request, boolean beforeServlet) {
+  static void beforeHttpRequest(Object request, boolean beforeServlet, boolean genericService) {
     long started = System.nanoTime();
     boolean outermost = !DISPATCH.inRequest();
-    if (outermost) forgetLoggedValues();
-    DISPATCH.enter(beforeServlet ? null : request);
+    if (outermost) {
+      RequestBodyCapture.clearParameterDenial();
+      forgetLoggedValues();
+    }
+    if (beforeServlet) DISPATCH.enterContainer(request);
+    else DISPATCH.enter(request, genericService);
     RequestBodyCapture.dispatchEntered();
     try {
       try {
@@ -89,7 +90,10 @@ final class BackportRequestHooks {
     DISPATCH.exit();
     boolean ended = !DISPATCH.inRequest();
     RequestBodyCapture.dispatchExited(ended);
-    if (ended) forgetLoggedValues();
+    if (ended) {
+      RequestBodyCapture.clearParameterDenial();
+      forgetLoggedValues();
+    }
   }
 
   // ---- request body: what the application's own read calls returned (RequestBodyVisitor injects these) ----
@@ -98,6 +102,8 @@ final class BackportRequestHooks {
 
   static Object enterBodyRead(Object source) {
     if (inactive()) return null;
+    RuntimeException sticky = RequestBodyCapture.parameterDenial();
+    if (sticky != null && !DISPATCH.adoptingParameters()) throw sticky;
     try {
       return RequestBodyCapture.enter(source);
     } catch (RuntimeException denied) {
@@ -110,6 +116,8 @@ final class BackportRequestHooks {
 
   static Object enterBodyRead(Object source, java.nio.Buffer buffer) {
     if (inactive()) return null;
+    RuntimeException sticky = RequestBodyCapture.parameterDenial();
+    if (sticky != null && !DISPATCH.adoptingParameters()) throw sticky;
     try {
       return RequestBodyCapture.enter(source, buffer);
     } catch (RuntimeException denied) {
@@ -229,29 +237,36 @@ final class BackportRequestHooks {
     long started = System.nanoTime();
     try {
       Object servletRequest = DISPATCH.servletRequest() != null ? DISPATCH.servletRequest() : body.servletRequest();
-      BackportSemanticHooks.probeRequestBody(snapshot.text(), servletRequest);
+      boolean form = snapshot.kind() == RequestBody.FORM;
+      if (!form) BackportSemanticHooks.probeRequestBody(snapshot.text(), servletRequest, false);
       BodyState state = BodyState.of(body);
       Map<Object, Object> merged = BackportRequestBody.withParameters(request.entryParameters, snapshot.values());
       Map<Object, Object> bodyOnly = BackportRequestBody.withParameters(null, snapshot.values());
       List<Finding> findings = bodyFindings(servletRequest, merged, bodyOnly, snapshot.text(), request.admitted);
       if (findings.isEmpty()) {
         recordRuleTiming(ORD_REQUEST_PATH_CONFUSION, false, started);
-        return;
       }
       for (Finding finding : findings) {
+        if (request.hasParameterFinding(finding)) continue;
         String once = finding.algorithm + '\0' + finding.detailValue + '\0' + System.identityHashCode(request);
         if (state.reported.contains(once)) continue;
         boolean block = shouldBlock(finding);
         recordRuleTiming(finding.algorithm, block, started);
         String action = block ? "block" : "log";
-        appendEvent(finding, "HttpServlet.requestBody", action);
+        appendEvent(finding, bodyHookName(snapshot), action);
         state.reported.add(once);
         if (block) {
-          RuntimeException blockEx = line().block("OhMyRASP " + line().displayName + " blocked a suspicious request body");
-          RequestBodyCapture.deny(blockEx);
+          RuntimeException blockEx = line().block("OhMyRASP " + line().displayName
+              + (form ? " blocked suspicious request path" : " blocked a suspicious request body"));
+          if (form) {
+            noteBlock(blockEx);
+          } else {
+            RequestBodyCapture.deny(blockEx);
+          }
           throw blockEx;
         }
       }
+      if (form) BackportSemanticHooks.probeRequestBody(snapshot.text(), servletRequest, true);
     } catch (RuntimeException failure) {
       if (line().isBlock(failure)) {
         RequestBodyCapture.deny(failure);
@@ -261,6 +276,12 @@ final class BackportRequestHooks {
     } catch (Throwable failure) {
       request.bodyDecided = decided;
     }
+  }
+
+  /** The hook a body's finding reports: a form body's fields are the request's parameters, which the entry
+   * hook would have read had the application not read them from the stream; every other body keeps its own. */
+  static String bodyHookName(io.ohmyrasp.agent.http.RequestBodySnapshot snapshot) {
+    return snapshot.kind() == io.ohmyrasp.agent.http.RequestBody.FORM ? "HttpServlet.service" : "HttpServlet.requestBody";
   }
 
   /** What one request's body decisions keep: the findings reported, and the body's URLs for one state. */
@@ -291,7 +312,7 @@ final class BackportRequestHooks {
       Object request, Map<?, ?> merged, Map<?, ?> bodyOnly, String bodyText, Finding admitted) {
     List<Finding> found = new ArrayList<Finding>(2);
     if (request == null) return found;
-    String uri = requestUri(request);
+    String uri = classificationUri(request);
     if (uri.length() == 0) return found;
     String query = requestQuery(request);
     for (int rule = 0; rule < PARAMETER_RULES; rule++) {
@@ -350,15 +371,18 @@ final class BackportRequestHooks {
   }
 
   static void beforeHttpRequestImpl(Object request, boolean beforeServlet) {
-    // Parameter-map access can consume a multipart body before lazy servlet initialization.
-    boolean deferMultipart = beforeServlet
-        && requestHeader(request, "Content-Type").trim().regionMatches(true, 0, "multipart/", 0, 10);
-    Object raw = deferMultipart ? null : invokeServlet(request, "getParameterMap");
+    String method = stringValue(invokeServlet(request, "getMethod"));
+    String contentType = requestHeader(request, "Content-Type");
+    boolean form = formContent(method, contentType);
+    // Before the servlet is initialized the container does not know whether it takes parts, so those always wait.
+    boolean unread = form && (DISPATCH.formUnread(request)
+        || beforeServlet && contentType.trim().regionMatches(true, 0, "multipart/", 0, 10));
+    Object raw = unread ? null : invokeServlet(request, "getParameterMap");
     Map<?, ?> parameters = raw instanceof Map<?, ?> ? (Map<?, ?>) raw : ServletQueryParameters.parse(requestQuery(request));
     RequestSnapshot snapshot = new RequestSnapshot(parameters, stringValue(invokeServlet(request, "getRemoteAddr")));
-    snapshot.formBody = raw instanceof Map<?, ?> && formContent(stringValue(invokeServlet(request, "getMethod")),
-        requestHeader(request, "Content-Type"))
-        && parsedFromBody(parameters, requestQuery(request));
+    snapshot.form = form;
+    snapshot.parameterSource = unread ? request : null;
+    snapshot.formBody = form && !unread && parsedFromBody(parameters, requestQuery(request));
     CURRENT_REQUEST.set(snapshot);
     captureRequestControlledUrls(parameters);
     if (RaspRuntime.detectionOff()) {
@@ -369,7 +393,7 @@ final class BackportRequestHooks {
     if (finding == null) {
       recordRuleTiming(ORD_REQUEST_PATH_CONFUSION, false, started);
       if (BackportSemanticHooks.isActive()) {
-        BackportSemanticHooks.probeRequest("HttpServlet.service", request);
+        BackportSemanticHooks.probeRequest("HttpServlet.service", request, true);
       }
       return;
     }
@@ -377,15 +401,173 @@ final class BackportRequestHooks {
     recordRuleTiming(finding.algorithm, block, started);
     String action = block ? "block" : "log";
     String previous = LAST_LOGGED_REQUEST.get();
+    snapshot.admitted = finding;
+    if (block || !repeats(finding.detailValue, previous)) {
+      LAST_LOGGED_REQUEST.set(finding.detailValue);
+      appendEvent(finding, "HttpServlet.service", action);
+    }
+    if (block) {
+      throw line().block("OhMyRASP " + line().displayName + " blocked suspicious request path");
+    }
+    if (BackportSemanticHooks.isActive()) BackportSemanticHooks.probeRequest("HttpServlet.service", request, false);
+  }
+
+  /**
+   * An alert-only request-chain match is its own log event: it never ends the first-match chain, so it is
+   * emitted where the chain is consumed, with the entry's own de-duplication. It blocks only when a control
+   * or an explicit rule makes it, the same decision the chain's deciding match gets.
+   */
+  static void logAlertOnlyRequestFinding(Finding finding) {
+    if (finding == null || RaspRuntime.detectionOff()) {
+      return;
+    }
+    long started = System.nanoTime();
+    boolean block = shouldBlock(finding, true);
+    recordRuleTiming(finding.algorithm, block, started);
+    String previous = LAST_LOGGED_REQUEST.get();
     if (!block && repeats(finding.detailValue, previous)) {
       return;
     }
     LAST_LOGGED_REQUEST.set(finding.detailValue);
-    snapshot.admitted = finding;
-    appendEvent(finding, "HttpServlet.service", action);
+    appendEvent(finding, "HttpServlet.service", block ? "block" : "log");
     if (block) {
       throw line().block("OhMyRASP " + line().displayName + " blocked suspicious request path");
     }
+  }
+
+  /**
+   * The request classification of this request's form-body parameters decided to block: the denial is sticky
+   * for the request, because the entry block of the un-deferred agent stopped the request before the application
+   * ran. Every later parameter accessor on that request or its wrapper throws the same block (see beforeParameterAccess) and
+   * every later body read throws it through the recorder's own denial. Nothing is recorded outside a request,
+   * and the denial is dropped when the request ends, so the next request on the thread is not affected.
+   */
+  public static void noteBlock(RuntimeException block) {
+    try {
+      if (DISPATCH.inRequest()) {
+        RequestBodyCapture.rememberParameterDenial(DISPATCH, block);
+      }
+      io.ohmyrasp.agent.http.RequestBodyCapture.deny(block);
+    } catch (Throwable ignored) {
+      // Recording a denial never fails the operation that was blocked.
+    }
+  }
+
+  /** The accessor receiver is also its scope token. Only the outermost return decides. */
+  static Object beforeParameterAccess(Object access) {
+    if (access == null || DISPATCH.adoptingParameters()) return null;
+    RuntimeException sticky = RequestBodyCapture.parameterDenial(access);
+    if (sticky != null) throw sticky;
+    return DISPATCH.beginParameterAccess(access);
+  }
+
+  static void afterParameterAccess(Object token) {
+    if (token == null) return;
+    DISPATCH.parametersAnswered(token);
+    finishParameterAccess(DISPATCH.endParameterAccess(true, null, null));
+  }
+
+  static void afterParameterAccess(Object token, Object result) {
+    if (token == null) return;
+    DISPATCH.parametersAnswered(token);
+    finishParameterAccess(DISPATCH.endParameterAccess(true, token, result));
+  }
+
+  /** Discard partial observations on an exceptional outer return. */
+  static void afterParameterAccessExceptionally(Object token) {
+    if (token != null) DISPATCH.endParameterAccess(false, null, null);
+  }
+
+  private static void finishParameterAccess(ServletDispatchScope.ParameterAccess access) {
+    if (access == null) return;
+    RequestSnapshot snapshot = CURRENT_REQUEST.get();
+    if (snapshot == null || !snapshot.form) return;
+    boolean pending = snapshot.parameterSource != null;
+    Object source = pending ? snapshot.parameterSource : access.owner;
+    Map<?, ?> returned = access.returnedFor(source);
+    if (!pending && returned == null) return;
+    adoptParameters(snapshot, access.receivers, source, returned);
+  }
+
+  /**
+   * Use the map returned by the entry request itself. A different wrapper can expose a different view,
+   * so connected accessors on other receivers and part lookups still consult the entry request.
+   */
+  private static void adoptParameters(RequestSnapshot snapshot, List<Object> receivers, Object source, Map<?, ?> returned) {
+    if (source == null) {
+      return;
+    }
+    DISPATCH.adoptingParameters(true);
+    try {
+      if (!io.ohmyrasp.agent.http.AccessorReceivers.connected(receivers, source)) return;
+      Object raw = returned == null ? invokeServlet(source, "getParameterMap") : returned;
+      Map<?, ?> parameters = raw instanceof Map<?, ?> ? BackportRequestBody.copyForm((Map<?, ?>) raw)
+          : ServletQueryParameters.parse(requestQuery(source));
+      if (snapshot.parameterSource == null && BackportRequestBody.sameForm(snapshot.entryParameters, parameters)) return;
+      snapshot.parameterSource = null;
+      snapshot.replaceParameters(parameters);
+      snapshot.formBody |= parsedFromBody(parameters, requestQuery(source));
+      captureRequestControlledUrls(parameters);
+      if (RaspRuntime.detectionOff()) {
+        return;
+      }
+      long started = System.nanoTime();
+      List<Finding> findings = bodyFindings(source, parameters, parameters, "", snapshot.admitted);
+      boolean decidingFinding = snapshot.admitted != null;
+      for (int i = 0; i < findings.size(); i++) {
+        Finding finding = findings.get(i);
+        if (io.ohmyrasp.agent.rules.OutsideRequest.scope(
+            io.ohmyrasp.agent.rules.OutsideRequest.family(finding.algorithm), finding.decisionBasis)
+            != io.ohmyrasp.agent.rules.OutsideRequest.ALERT_ONLY) decidingFinding = true;
+        boolean block = shouldBlock(finding, true);
+        recordRuleTiming(finding.algorithm, block, started);
+        String action = block ? "block" : "log";
+        String previous = LAST_LOGGED_REQUEST.get();
+        if (!block && repeats(finding.detailValue, previous)) {
+          continue;
+        }
+        LAST_LOGGED_REQUEST.set(finding.detailValue);
+        snapshot.parameterFinding(finding);
+        appendEvent(finding, "HttpServlet.service", action);
+        if (block) {
+          RuntimeException denial = line().block("OhMyRASP " + line().displayName + " blocked suspicious request path");
+          noteBlock(denial);
+          throw denial;
+        }
+      }
+      if (BackportSemanticHooks.isActive()) {
+        BackportSemanticHooks.probeRequest("HttpServlet.service", source, !decidingFinding);
+      }
+    } catch (RuntimeException failure) {
+      if (line().isBlock(failure)) {
+        noteBlock(failure);
+        throw failure;
+      }
+    } catch (Throwable ignored) {
+      // A container or reflection failure of the agent's own lookup must not fail the application's call.
+    } finally {
+      DISPATCH.adoptingParameters(false);
+    }
+  }
+
+  /**
+   * The application's own {@code getParts()}/{@code getPart()} returned normally on {@code receiver}: the container
+   * has parsed the parts, so the form fields of a multipart body are in its parameter map now. Adopts them under the
+   * same connection rule a parameter accessor follows.
+   */
+  static void adoptAfterMultipartLookup(Object receiver) {
+    if (inactive()) return;
+    if (DISPATCH.adoptingParameters()) {
+      return;
+    }
+    DISPATCH.parametersAnswered(receiver);
+    RequestSnapshot snapshot = CURRENT_REQUEST.get();
+    if (snapshot == null || snapshot.parameterSource == null) {
+      return;
+    }
+    java.util.List<Object> receivers = new java.util.ArrayList<Object>(1);
+    receivers.add(receiver);
+    adoptParameters(snapshot, receivers, snapshot.parameterSource, null);
   }
 
   /** Whether a container parses this request's body into parameters: a form or multipart body, not on GET or HEAD. */
@@ -498,10 +680,19 @@ final class BackportRequestHooks {
     values.add(String.valueOf(value));
   }
 
+  /** Built-in classification uses the current container route. Explicit policies retain the servlet view. */
+  static String classificationUri(Object request) {
+    String nativeUri = io.ohmyrasp.agent.http.TomcatDispatchUri.forRequest(request);
+    if (nativeUri == null) nativeUri = io.ohmyrasp.agent.http.InitialServletUri.forRequest(request);
+    return nativeUri != null ? nativeUri : requestUri(request);
+  }
+
   static String requestUri(Object request) {
+    String prior = DISPATCH.observedUri(request);
+    if (prior != null) return prior;
     String uri = stringValue(invokeServlet(request, "getRequestURI"));
     if (uri.length() > 0) {
-      return uri;
+      return DISPATCH.rememberUri(request, uri);
     }
     Object requestUri = invoke(request, "getRequestUri");
     if (requestUri == null) {
@@ -664,6 +855,8 @@ final class BackportRequestHooks {
    */
   static final class RequestOrigin extends ArrayList<String> {
     private static final long serialVersionUID = 1L;
+    /** Of an operation that no request started, also when the thread that runs it serves one by then. */
+    static final RequestOrigin NONE = new RequestOrigin(Collections.<String>emptyList(), false, null);
     final boolean bodied;
     final String remoteAddr;
     // Weak: an exchange that outlives its request keeps none of the request's parameters.
@@ -690,7 +883,12 @@ final class BackportRequestHooks {
 
   static final class RequestSnapshot {
     String lastUpload;
-    // The container parsed some of the parameters from the request's body (a form or multipart body).
+    // The request's content type is that of a form or multipart body.
+    boolean form;
+    // The request to ask for the parameters of that body once the application has asked for them itself, or null when
+    // there is nothing left to ask. Until then the application may hold a value of it that the agent has not seen.
+    Object parameterSource;
+    // The container parsed some of the parameters from the request's body. Never cleared.
     boolean formBody;
     // The finding the servlet entry reported for the request, or null.
     Finding admitted;
@@ -701,9 +899,10 @@ final class BackportRequestHooks {
     final String remoteAddr;
     // The headers as the decision model is told them, or null while no call asked for them.
     Map<String, String> headers;
-    final Map<?, ?> entryParameters;
-    final List<String> sqlInputs;
-    final List<String> parameterValues;
+    Map<?, ?> entryParameters;
+    List<String> sqlInputs;
+    List<String> parameterValues;
+    final List<Finding> parameterFindings = new ArrayList<Finding>();
     // The parameter values with the body's added, for the body state of bodyVersion.
     private int bodyVersion = -1;
     private List<String> inputs;
@@ -753,11 +952,16 @@ final class BackportRequestHooks {
 
     RequestSnapshot(Map<?, ?> parameters, String remoteAddr) {
       this.remoteAddr = remoteAddr;
+      replaceParameters(parameters);
+    }
+
+    /** Replaces the query-only parameters with the container's parsed map after the application asked for them. */
+    void replaceParameters(Map<?, ?> parameters) {
       entryParameters = parameters;
       sqlInputs = new ArrayList<String>();
+      parameterValues = new ArrayList<String>();
       if (parameters != null) {
-        // Snapshot values at request entry. Framework-owned parameter arrays can change later.
-        parameterValues = new ArrayList<String>();
+        // Snapshot values when they reach the agent. Framework-owned parameter arrays can change later.
         for (Object value : parameters.values()) {
           if (value instanceof String[]) {
             java.util.Collections.addAll(parameterValues, (String[]) value);
@@ -772,9 +976,21 @@ final class BackportRequestHooks {
             sqlInputs.add(item);
           }
         }
-      } else {
-        parameterValues = null;
       }
+      inputs = null;
+      sqlInputsWithBody = null;
+      bodyVersion = -1;
+    }
+
+    void parameterFinding(Finding finding) {
+      if (finding != null) parameterFindings.add(finding);
+    }
+
+    boolean hasParameterFinding(Finding finding) {
+      for (int i = 0; i < parameterFindings.size(); i++) {
+        if (sameFinding(parameterFindings.get(i), finding)) return true;
+      }
+      return false;
     }
   }
 }

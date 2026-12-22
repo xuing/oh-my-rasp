@@ -17,11 +17,18 @@ const observabilityRows = 100
 // Observability reads the runtime cost of protection in one snapshot: what
 // events measured, purged ones left out, and the rule timings agents report.
 func (s *Store) Observability(ctx context.Context, query control.ObservabilityQuery) (control.ObservabilityReport, error) {
-	from, err := control.EventBoundOf(query.From, "/from", false)
+	// A query's zero time is an open end.
+	requested := func(at time.Time) *time.Time {
+		if at.IsZero() {
+			return nil
+		}
+		return &at
+	}
+	from, err := control.EventBoundOf(requested(query.From), "/from", false)
 	if err != nil {
 		return control.ObservabilityReport{}, err
 	}
-	to, err := control.EventBoundOf(query.To, "/to", true)
+	to, err := control.EventBoundOf(requested(query.To), "/to", true)
 	if err != nil {
 		return control.ObservabilityReport{}, err
 	}

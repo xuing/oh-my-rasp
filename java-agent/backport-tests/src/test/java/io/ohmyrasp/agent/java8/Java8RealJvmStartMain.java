@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.PrintStream;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -12,6 +13,7 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -51,6 +53,10 @@ public final class Java8RealJvmStartMain {
 
   public static void main(String[] args) throws Exception {
     String scenario = args[0];
+    if (scenario.equals("log-environment")) {
+      logEnvironment(args[1]);
+      return;
+    }
     if (scenario.equals("spool-charset")) {
       spoolCharset(args[1]);
       return;
@@ -200,6 +206,26 @@ public final class Java8RealJvmStartMain {
       }
     }
     return false;
+  }
+
+  private static void logEnvironment(String override) throws Exception {
+    Java8RaspLine.start();
+    // Reproduce a library replacing its environment in this disposable child only.
+    Map<String, String> env = System.getenv();
+    Field backing = env.getClass().getDeclaredField("m");
+    backing.setAccessible(true);
+    ((Map<?, ?>) backing.get(env)).remove("OHMYRASP_LOG");
+    if (System.getenv("OHMYRASP_LOG") != null) {
+      throw new AssertionError("Expected a changed child environment");
+    }
+    Class<?> runtime = Class.forName("io.ohmyrasp.agent.backport.RaspRuntime");
+    Method resolve = runtime.getMethod("resolveLogPath");
+    Method write = runtime.getMethod("writeEvent", String.class, String.class);
+    System.setProperty("ohmyrasp.log", override);
+    write.invoke(null, resolve.invoke(null), "{\"event\":\"override\"}");
+    System.clearProperty("ohmyrasp.log");
+    write.invoke(null, resolve.invoke(null), "{\"event\":\"fallback\"}");
+    OUT.println("RESULT\t" + (System.getenv("OHMYRASP_LOG") == null));
   }
 
   private static void spoolCharset(String log) throws Exception {

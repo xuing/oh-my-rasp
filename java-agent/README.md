@@ -110,4 +110,4 @@ java-agent/
 └── docs/                             generated DETECTION-COVERAGE.md + FALSE-POSITIVE-REPORT.md
 ```
 
-[AGENTS.md](AGENTS.md#layout) says which command checks a change in each directory and the rules for changing it. [docs/detection.md](../docs/detection.md#primary-agent-detector-layout) maps each kind of evidence to its class in `detect/`.
+[AGENTS.md](AGENTS.md) holds the Java agent domain rules and probe commands. [docs/detection.md](../docs/detection.md#primary-agent-detector-layout) maps each kind of evidence to its class in `detect/`.

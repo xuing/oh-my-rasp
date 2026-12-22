@@ -83,6 +83,22 @@ expect_block() {
   fi
 }
 
+# A finding that is reported and never blocks: the page answers, and the event is checked with reported_algorithms.
+expect_answer() {
+  local version="$1"
+  local name="$2"
+  shift 2
+  local outfile="logs/tomcat${version}-protected/$(slug "$name").response"
+  local final
+  final="$(final_url "$outfile" "$@")"
+  if [[ "$final" == *"/rasp/blocked"* ]]; then
+    echo "tomcat${version} blocked ${name}, which is only reported; final URL was ${final}" >&2
+    missing_redirect=1
+  else
+    echo "answered tomcat${version} ${name}"
+  fi
+}
+
 expect_block_redirect() {
   local version="$1"
   local name="$2"
@@ -1005,9 +1021,9 @@ XML
   expect_block_redirect "$version" request_shiro_cve_2016_4437_default_rememberme -H "Cookie: ${shiro_default_rememberme_cookie}" "${protected_url}/"
   expect_block "$version" request_serialized_client_state "${protected_url}/rasp/policy/request-serialized-client-state"
   expect_block "$version" request_mojarra_jsf_viewstate_deserialization -X POST -H "Content-Type: application/x-www-form-urlencoded" --data-binary "javax.faces.ViewState=${jsf_viewstate_payload}&submit=Login" "${protected_url}/index.xhtml"
-  expect_block "$version" request_default_credential "${protected_url}/rasp/policy/request-default-credential"
-  expect_block "$version" request_tomcat8_manager_default_credential -u "tomcat:tomcat" "${protected_url}/manager/html"
-  expect_block "$version" request_weblogic_weak_password_console_login -X POST -H "Content-Type: application/x-www-form-urlencoded" --data-binary "j_username=weblogic&j_password=Oracle%40123" "${protected_url}/console/j_security_check"
+  expect_answer "$version" request_default_credential "${protected_url}/rasp/policy/request-default-credential"
+  expect_answer "$version" request_tomcat8_manager_default_credential -u "tomcat:tomcat" "${protected_url}/manager/html"
+  expect_answer "$version" request_weblogic_weak_password_console_login -X POST -H "Content-Type: application/x-www-form-urlencoded" --data-binary "j_username=weblogic&j_password=Oracle%40123" "${protected_url}/console/j_security_check"
   expect_block "$version" request_empty_credential_bypass "${protected_url}/rasp/policy/request-empty-credential-bypass"
   expect_block "$version" request_setup_state_reset "${protected_url}/rasp/policy/request-setup-state-reset"
   expect_block "$version" request_server_side_script_put "${protected_url}/rasp/policy/request-server-side-script-put"
@@ -1326,7 +1342,7 @@ XML
   expect_block "$version" fileUpload_struts2_cve_2017_5638_s2046_filename -X POST -H "Content-Type: multipart/form-data; boundary=${struts2_s2046_boundary}" --data-binary "@${struts2_s2046_body_file}" "${protected_url}/index.action"
   expect_block "$version" fileUpload_path_traversal "${protected_url}/rasp/policy/upload-traversal"
   expect_block "$version" fileUpload_flink_cve_2020_17518_jar_upload -X POST -H "Content-Type: multipart/form-data; boundary=${flink_cve_2020_17518_boundary}" --data-binary "@${flink_cve_2020_17518_body_file}" "${protected_url}/jars/upload"
-  expect_block "$version" fileUpload_multipart_html "${protected_url}/rasp/policy/upload-html"
+  expect_answer "$version" fileUpload_multipart_html "${protected_url}/rasp/policy/upload-html"
   expect_block "$version" fileUpload_multipart_exe "${protected_url}/rasp/policy/upload-exe"
   expect_block "$version" fileUpload_java_archive -F 'file=@-;filename=release.jar;type=application/java-archive' "${protected_url}/plugin/add" <<< 'release'
   expect_block "$version" fileUpload_metersphere_plugin_add_jar_upload -X POST -F "file=@${metersphere_plugin_jar_file};filename=Evil.jar;type=application/java-archive" "${protected_url}/plugin/add"
@@ -1372,7 +1388,6 @@ required_algorithms=(
   request_jwt_verification_failure
   request_default_crypto_cookie
   request_serialized_client_state
-  request_default_credential
   request_empty_credential_bypass
   request_setup_state_reset
   request_server_side_script_put
@@ -1455,7 +1470,6 @@ required_algorithms=(
   fileUpload_multipart_script
   fileUpload_multipart_expression
   fileUpload_path_traversal
-  fileUpload_multipart_html
   fileUpload_multipart_exe
   fileUpload_java_archive
   fileUpload_webdav
@@ -1486,6 +1500,11 @@ for version in "${versions[@]}"; do
   run_version "$version"
 done
 
+reported_algorithms=(
+  request_default_credential
+  fileUpload_multipart_html
+)
+
 sleep 2
 for version in "${versions[@]}"; do
   docker compose exec -T "tomcat${version}-protected" sh -c 'chmod 666 /opt/ohmyrasp/logs/events.jsonl' || true
@@ -1500,6 +1519,17 @@ for version in "${versions[@]}"; do
     else
       echo "missing tomcat${version} ${algorithm} block event" >&2
       missing=1
+    fi
+  done
+  for algorithm in "${reported_algorithms[@]}"; do
+    if ! grep -q "\"algorithm\":\"${algorithm}\"" "$protected_log"; then
+      echo "missing tomcat${version} ${algorithm} event" >&2
+      missing=1
+    elif grep -q "\"algorithm\":\"${algorithm}\".*\"action\":\"block\"" "$protected_log"; then
+      echo "tomcat${version} ${algorithm} blocked, which is only reported" >&2
+      missing=1
+    else
+      echo "ok tomcat${version} ${algorithm} reported"
     fi
   done
 done

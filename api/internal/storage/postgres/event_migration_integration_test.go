@@ -27,9 +27,9 @@ type installationBeforeEvents struct {
 	pending []migrations.Migration
 }
 
-func openInstallationBeforeEvents(t *testing.T) *installationBeforeEvents {
+func openInstallationBeforeEvents(t *testing.T, databaseOptions ...string) *installationBeforeEvents {
 	t.Helper()
-	db := pgtest.Empty(t)
+	db := pgtest.Empty(t, databaseOptions...)
 	all, err := migrations.List()
 	if err != nil {
 		t.Fatal(err)
@@ -137,25 +137,36 @@ func TestUpgradeRecordsDeletersAsTheyWere(t *testing.T) {
 }
 
 // Upgrading reads every stored severity once, as control.NormalizeEventSeverity
-// does, and keeps the value stored before as the reported one.
+// does, and keeps the value stored before as the reported one, whatever the
+// database's locale.
 func TestUpgradeReadsStoredSeveritiesAsTheNormalizerDoes(t *testing.T) {
-	ctx := t.Context()
-	inst := openInstallationBeforeEvents(t)
-	reported := []string{"critical", "FATAL", " warn ", "\u00a0High\u2003", "\tdebug\n", "notice", "weird", "", "\u200bhigh"}
+	reported := []string{"critical", "FATAL", " warn ", "\u00a0High\u2003", "\tdebug\n", "notice", "weird", "", "\u200bhigh",
+		"H\u0130GH", "\u0130NFO", "h\u0131gh"}
 	for aliased := range control.EventSeverityAliases {
-		reported = append(reported, aliased)
+		reported = append(reported, aliased, strings.ToUpper(aliased))
 	}
-	for i, severity := range reported {
-		inst.insertEvent(t, fmt.Sprintf("evt_severity_%d", i), `severity = $2`, severity)
-	}
-	inst.upgrade(t)
-	for i, severity := range reported {
-		var stored, kept string
-		if err := inst.db.QueryRowContext(ctx, `SELECT severity, reported_severity FROM event_ingest_outbox WHERE id = $1`, fmt.Sprintf("evt_severity_%d", i)).Scan(&stored, &kept); err != nil {
-			t.Fatal(err)
+	upgraded := func(t *testing.T, inst *installationBeforeEvents) {
+		for i, severity := range reported {
+			inst.insertEvent(t, fmt.Sprintf("evt_severity_%d", i), `severity = $2`, severity)
 		}
-		if want := control.NormalizeEventSeverity(severity); stored != want || kept != severity {
-			t.Fatalf("%q: expected %q kept as reported and read as %q, got %q read as %q", severity, severity, want, kept, stored)
+		inst.upgrade(t)
+		for i, severity := range reported {
+			var stored, kept string
+			if err := inst.db.QueryRowContext(t.Context(), `SELECT severity, reported_severity FROM event_ingest_outbox WHERE id = $1`, fmt.Sprintf("evt_severity_%d", i)).Scan(&stored, &kept); err != nil {
+				t.Fatal(err)
+			}
+			if want := control.NormalizeEventSeverity(severity); stored != want || kept != severity {
+				t.Errorf("%q: expected %q kept as reported and read as %q, got %q read as %q", severity, severity, want, kept, stored)
+			}
 		}
 	}
+	t.Run("the server's locale", func(t *testing.T) { upgraded(t, openInstallationBeforeEvents(t)) })
+	t.Run("a Turkish locale", func(t *testing.T) {
+		inst := openInstallationBeforeEvents(t, `ENCODING 'UTF8' LOCALE 'C.UTF-8' LOCALE_PROVIDER icu ICU_LOCALE 'tr-TR'`)
+		var lowered string
+		if err := inst.db.QueryRowContext(t.Context(), `SELECT lower('HIGH')`).Scan(&lowered); err != nil || lowered != "h\u0131gh" {
+			t.Fatalf("expected a database whose locale lowers HIGH to h\u0131gh, got %q (%v)", lowered, err)
+		}
+		upgraded(t, inst)
+	})
 }

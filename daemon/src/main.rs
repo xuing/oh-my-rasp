@@ -551,7 +551,7 @@ fn open_persisted(
     })
 }
 
-/// Process one tailer batch: parse lines, stage detections and each *new*
+/// Process one tailer batch: parse lines, stage detections, observations and each *new*
 /// deduplicated `HookMiss` (bounded to 64/host) into the durable WAL *before*
 /// mutating [`EventStore`], commit to WAL, update local state, and notify the
 /// HTTP shipper. Returns `false` if WAL persistence fails so the tailer defers
@@ -577,7 +577,7 @@ fn ingest_tail_lines(
     for line in lines {
         if let Some(event) = AgentEvent::parse_line(0, received_at.clone(), &line.text) {
             match event.class() {
-                EventClass::Detection => {
+                EventClass::Detection | EventClass::Observation => {
                     wal_batch.push(WalRecord {
                         client_event_id: outbox::client_event_id(
                             hostname,
@@ -587,7 +587,7 @@ fn ingest_tail_lines(
                             &line.text,
                         ),
                         received_at: event.received_at.clone(),
-                        raw: event.raw.clone(),
+                        raw: event.wal_payload(),
                         policy: policy.clone(),
                         received_to: Some(line.end),
                     });
@@ -656,6 +656,7 @@ fn route_with_diag(
             store.record(&event);
             offer(event);
         }
+        EventClass::Observation => store.record_observation(),
         // Telemetry: per-rule timing rollups or hook-latency samples; never the
         // attack log, detection counters, or the WAL / PG outbox.
         EventClass::Telemetry => {

@@ -1732,6 +1732,7 @@ struct BatchMock {
     telemetry_requests: Vec<Value>,
     telemetry_script: VecDeque<ScriptedBatch>,
     single_attacks: Vec<(Option<String>, Value)>,
+    single_hooks: Vec<(Option<String>, Value)>,
     single_errors: Vec<(Option<String>, Value)>,
     single_script: VecDeque<StatusCode>,
 }
@@ -1752,6 +1753,7 @@ impl Default for BatchMock {
             telemetry_requests: Vec::new(),
             telemetry_script: VecDeque::new(),
             single_attacks: Vec::new(),
+            single_hooks: Vec::new(),
             single_errors: Vec::new(),
             single_script: VecDeque::new(),
         }
@@ -1890,6 +1892,19 @@ async fn mock_batch_control_plane(mock: Arc<Mutex<BatchMock>>) -> std::net::Sock
                             m.single_attacks.push((idem, body));
                         }
                         (status, "attack-resp".to_string())
+                    },
+                ),
+            )
+            .route(
+                "/api/v1/events/hook",
+                post(
+                    |State(state): Shared, headers: HeaderMap, Json(body): Json<Value>| async move {
+                        let idem = headers
+                            .get("x-idempotency-key")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string);
+                        state.lock().unwrap().single_hooks.push((idem, body));
+                        StatusCode::ACCEPTED
                     },
                 ),
             )
@@ -2059,6 +2074,102 @@ async fn batch_upload_caps_at_200_events_and_under_2mib_payload() {
             raw_bytes <= 1200,
             "batch JSON exceeded cap: {raw_bytes} > 1200"
         );
+    }
+}
+
+#[tokio::test]
+async fn html_audit_survives_ingestion_batch_and_single_hook_fallback() {
+    let observation = json!({
+        "kind":"observation", "action":"observe", "algorithm":"fileUpload_multipart_html",
+        "hook":"fileUpload", "confidence":90, "message":"HTML filename", "latency_us":1234,
+        "details":{"decision_basis":"html_filename_only", "operand":"[redacted]"},
+        "request":{"method":"POST","uri":"/upload","query":"","parameters":{},"headers":{}}
+    });
+    let mut blocked = observation.clone();
+    blocked["action"] = json!("block");
+    for fallback in [false, true] {
+        let mock = Arc::new(Mutex::new(BatchMock::default()));
+        if fallback {
+            mock.lock()
+                .unwrap()
+                .batch_script
+                .push_back(ScriptedBatch::RawStatus(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    "method not allowed".into(),
+                ));
+        }
+        let addr = mock_batch_control_plane(mock.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut control, mut shipper, outbox, status) = make_harness(dir.path(), addr, None);
+        control.ensure_registered().await;
+        let store = crate::store::EventStore::new(4);
+        let lines = |line_offset, raw: &Value| crate::tailer::TailLine {
+            dev: 1,
+            ino: 2,
+            line_offset,
+            text: raw.to_string(),
+            end: crate::tailer::SpoolCursor {
+                dev: 1,
+                ino: 2,
+                offset: line_offset + 1,
+                seq: line_offset + 1,
+                line: None,
+            },
+        };
+        assert!(crate::ingest_tail_lines(
+            &[lines(0, &observation), lines(200, &blocked)],
+            "fixture",
+            &std::sync::atomic::AtomicU64::new(1),
+            &store,
+            &outbox,
+            &Notify::new(),
+            &InstalledPolicy::standalone(),
+            None,
+        ));
+        let stats = store.stats();
+        assert_eq!(
+            (
+                stats.observations,
+                stats.total,
+                stats.detections,
+                stats.blocks,
+                stats.retained
+            ),
+            (1, 1, 1, 1, 1)
+        );
+        assert!(stats.ignored_kinds.is_empty());
+        let pending = outbox.peek_batch(5).unwrap();
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].record.raw, observation);
+        let id = client_event_id("fixture", 1, 2, 0, &observation.to_string());
+        assert!(matches!(
+            shipper.flush_once(&control.identity).await,
+            FlushOutcome::Empty
+        ));
+        assert_eq!(outbox.stats().pending, 0);
+        assert_eq!(status.snapshot().uploaded_total, 2);
+        let m = mock.lock().unwrap();
+        assert_eq!(m.batch_requests.len(), 1);
+        let items = &m.batch_requests[0]["events"];
+        assert_eq!(items[0]["client_event_id"], id);
+        assert_eq!(items[0]["type"], "hook");
+        assert_eq!(items[0]["severity"], "low");
+        assert_eq!(items[0]["attributes"]["detail.operand"], "[redacted]");
+        assert_eq!(items[0]["attributes"]["request.uri"], "/upload");
+        assert_eq!(items[1]["type"], "attack");
+        assert_eq!(items[1]["attributes"]["action"], "block");
+        assert_eq!(m.single_hooks.len(), usize::from(fallback));
+        assert_eq!(m.single_attacks.len(), usize::from(fallback));
+        assert!(m.single_errors.is_empty());
+        if fallback {
+            let (idem, body) = &m.single_hooks[0];
+            assert_eq!(idem.as_deref(), Some(id.as_str()));
+            let mut expected = items[0]["attributes"].clone();
+            expected["client_event_id"] = json!(id);
+            assert_eq!(body["attributes"], expected);
+            assert_eq!(body["severity"], "low");
+            assert_eq!(m.single_attacks[0].1["attributes"]["action"], "block");
+        }
     }
 }
 

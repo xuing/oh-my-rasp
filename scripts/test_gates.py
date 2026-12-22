@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,13 +31,11 @@ class GatesTest(unittest.TestCase):
                                     f"{gate.id}: `{command}` is not in .github/workflows/{gate.ci}; "
                                     "update the gate or the workflow so they run the same thing")
 
-    def test_api_gate_points_the_tests_at_the_services_ci_starts(self):
-        # A test whose service variable is unset fails, so the gate must set the ones the backend job sets.
-        backend = re.search(r"^  backend:\n((?:    .*\n|\n)+?)^  \S", (WORKFLOWS / "control.yml").read_text(), re.M).group(1)
-        self.assertIn(f"run: {gates.CI_SERVICES} up -d --wait", backend)
-        ci_env = dict(re.findall(r"^      (OHMYRASP_\w+_TEST_\w+): (\S+)$", backend, re.M))
-        self.assertEqual(ci_env, gates.API_TEST_ENV)
-        self.assertIn(gates.API_TEST_ENV_FLAGS, gates.BY_ID["api"].commands[0])
+    def test_the_api_tests_get_their_services_from_one_script(self):
+        # A test whose service variable is unset fails, so every caller goes through the script that sets them.
+        self.assertIn(f"run: {gates.WITH_TEST_SERVICES} go -C api test ./...", (WORKFLOWS / "control.yml").read_text())
+        exported = re.findall(r"^export (\w+)=", (gates.ROOT / gates.WITH_TEST_SERVICES).read_text(), re.M)
+        self.assertEqual(sorted(re.findall(r"-e (OHMYRASP_\w+)", gates.API_TEST_FLAGS)), sorted(exported))
 
     def test_every_gate_script_exists(self):
         for gate in gates.GATES:
@@ -76,13 +75,37 @@ class GatesTest(unittest.TestCase):
         self.assertIn("--artifact all", commands[1])
         self.assertEqual(commands[0].replace("check-agent.sh ", "check-agent.sh --artifact all "), commands[1])
 
+    def test_ratchet_command_is_augmented_with_a_valid_base_ref(self):
+        command = "python3 scripts/ratchet_baseline.py --check"
+        with unittest.mock.patch.object(gates, "valid_git_ref", side_effect=lambda ref: ref == "origin/main"):
+            self.assertEqual(gates._augment_command(command, "origin/main"),
+                             command + " --against-git-ref origin/main")
+
+    def test_ratchet_command_falls_back_to_default_base_then_head(self):
+        command = "python3 scripts/ratchet_baseline.py --check"
+        with unittest.mock.patch.object(gates, "valid_git_ref", side_effect=lambda ref: ref == "origin/main"):
+            self.assertEqual(gates._augment_command(command, "missing-ref"),
+                             command + " --against-git-ref origin/main")
+        with unittest.mock.patch.object(gates, "valid_git_ref", side_effect=lambda ref: ref == "HEAD"):
+            self.assertEqual(gates._augment_command(command, None),
+                             command + " --against-git-ref HEAD")
+
+    def test_command_augmentation_leaves_other_commands_untouched(self):
+        command = "python3 scripts/check-docs.py"
+        with unittest.mock.patch.object(gates, "valid_git_ref", return_value=True):
+            self.assertEqual(gates._augment_command(command, "origin/main"), command)
+
     def test_changed_paths_pick_the_expected_gates(self):
         def ids(paths, slow=False):
             return [gate.id for gate, _ in gates.select(paths, slow)]
         self.assertEqual(ids(["README.md"]), ["docs"])
         self.assertEqual(ids(["daemon/src/main.rs"]), ["docs", "daemon"])
-        self.assertEqual(ids(["java-agent/agents/java11/src/main/java/X.java"]), ["docs", "agent-parity", "agent-backports"])
-        self.assertEqual(ids(["java-agent/shared/src/main/java/X.java"]), ["docs", "agent-primary", "agent-backports"])
+        self.assertEqual(ids(["java-agent/agents/java11/src/main/java/X.java"]),
+                         ["docs", "agent-parity", "agent-backports", "packaged-readers", "agent-tooling"])
+        self.assertEqual(ids(["java-agent/shared/src/main/java/X.java"]),
+                         ["docs", "agent-primary", "agent-backports", "packaged-readers", "agent-tooling"])
+        self.assertIn("packaged-readers", ids(["scripts/coverage-dashboard/ArchivedClassifiers.java"]))
+        self.assertNotIn("packaged-readers", ids(["scripts/coverage-dashboard/dashboard.css"]))
         self.assertIn("agent-probes", ids(["java-agent/shared/src/main/java/X.java"], slow=True))
         # The agent-daemon contract examples are read by the agent tests on every line and by the daemon tests.
         self.assertEqual(ids(["java-agent/contracts/agent-daemon/control/mode-block.json"]),

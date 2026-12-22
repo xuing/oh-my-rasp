@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.hookmiss.HookExpectations;
 import io.ohmyrasp.agent.hookmiss.HookMissSink;
 import io.ohmyrasp.agent.hookmiss.HookMissWatch;
@@ -71,6 +72,54 @@ final class Java8EventContractTest {
     }
 
     Java8ContractFiles.assertGolden("events/backport/detection-block-request.json", only(log, true));
+  }
+
+  @Test
+  void aVerifiedModuleCacheWriteIsAudited() throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    String member = "org/example/extension/html/Report.class";
+    String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
+    Finding finding = new Finding(BackportEventWriter.rule("file_script_write"), 90, ModuleCache.MESSAGE,
+        "path", path, "deployment_artifact", null, new String[] {"member", member}, null);
+    BackportEventWriter.writeDetection(finding, "FileOutputStream.open", "log", null, -1);
+    Java8ContractFiles.assertGolden("events/backport/observation-module-cache.json", only(log, true));
+  }
+
+  @Test
+  void aTemporaryModuleArchiveKeepsItsBackgroundDetection() throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    String member = "org/example/extension/html/Report.class";
+    String path = "/tmp/module-check/.example-lib-cache/reports/" + member;
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    Finding finding = new Finding(BackportEventWriter.rule("file_script_write"), 90, ModuleCache.LOCAL_MESSAGE,
+        "path", path, "deployment_artifact", null,
+        new String[] {"member", member, "file_operation", ModuleCache.LOCAL_OPERATION}, null);
+    BackportEventWriter.writeDetection(finding, "FileOutputStream.open", "log", null, -1);
+    String line = only(log, true);
+    assertTrue(line.contains("\"event\":\"ohmyrasp-detection\""), line);
+    assertTrue(line.contains("\"action\":\"log\""), line);
+    assertTrue(line.contains("\"file_operation\":\"JarFile.getInputStream\""), line);
+    assertTrue(line.contains("\"evidence_scope\":\"background\""), line);
+  }
+
+  @Test
+  void aPlainHtmlNameIsRecordedSeparately() throws Exception {
+    Path log = dir.resolve("events.jsonl");
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    Java8RaspHooks.beforeFileUpload("report.html");
+    Java8ContractFiles.assertGolden("events/backport/observation-html.json", only(log, true));
+  }
+
+  @Test
+  void aBackgroundDeploymentKeepsItsDetection() throws Exception {
+    Java8RaspHooks.beforeHttpRequest(new ContractRequest("folder", "reports"));
+    Java8RaspHooks.afterHttpRequest();
+    Path log = dir.resolve("events.jsonl");
+    System.setProperty("ohmyrasp.java8.log", log.toString());
+    System.setProperty("ohmyrasp.java8.block", "true");
+    Java8RaspHooks.beforeFileWrite("/srv/webapps/reports/Report.class");
+    Java8ContractFiles.assertGolden("events/backport/detection-background.json", only(log, true));
   }
 
   @Test

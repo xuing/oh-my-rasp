@@ -7,7 +7,7 @@ on:
       - "console/**"
       - "deploy/**"
       - "docker-compose.yml"
-      - "deploy/docker-compose.ci-services.yml"
+      - "scripts/with-test-services.sh"
       - ".github/workflows/control.yml"
       - ".github/workflows/release.yml"
   workflow_call:
@@ -21,9 +21,6 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    env:
-      OHMYRASP_POSTGRES_TEST_DSN: postgres://ohmyrasp:ohmyrasp@localhost:55432/ohmyrasp?sslmode=disable
-      OHMYRASP_VALKEY_TEST_ADDR: localhost:56379
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -31,17 +28,8 @@ jobs:
           go-version: stable
           check-latest: true
           cache-dependency-path: api/go.sum
-      - name: Start integration-test services
-        run: docker compose -f deploy/docker-compose.ci-services.yml up -d --wait
-      - name: Run API tests
-        working-directory: api
-        run: go test ./...
-      - name: Dump integration-service logs
-        if: failure()
-        run: docker compose -f deploy/docker-compose.ci-services.yml logs --no-color
-      - name: Stop integration-test services
-        if: always()
-        run: docker compose -f deploy/docker-compose.ci-services.yml down -v
+      - name: Run API tests against PostgreSQL and Valkey
+        run: scripts/with-test-services.sh go -C api test ./...
 
   console:
     runs-on: ubuntu-latest

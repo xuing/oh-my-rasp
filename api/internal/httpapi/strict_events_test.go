@@ -506,3 +506,64 @@ func TestEventSeverityIsReadOnceForEveryReader(t *testing.T) {
 		t.Fatalf("expected the export to read the stored severity and leave the reported one out, got %v", exported)
 	}
 }
+
+// What an application did by itself reaches the console as a hook event, found
+// by its type and message, and counts as no attack: not in the threats the
+// console opens on, the overview, or an alert on attacks.
+func TestObservationsAreListedAndCountAsNoAttack(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	app, envID := client.createApplication(t, "Reports")
+	headers := appHeaders(app.ID, app.Secret)
+	agentID := client.registerAgent(t, headers, envID, "reports-1")
+	onAttacks := client.createAlertRule(t, control.AlertRule{ApplicationID: app.ID, Name: "Attacks", Enabled: true, EventType: "attack", Severity: "low", Target: "https://alerts.example.test/hook"})
+	report := client.requestWithHeaders(t, http.MethodPost, "/api/v1/events/batch", headers, map[string]any{
+		"application_id": app.ID, "environment_id": envID, "agent_id": agentID,
+		"events": []any{map[string]any{
+			"client_event_id": "evt_observed", "type": "hook", "hook": "writeFile", "algorithm": "writeFile_script", "severity": "low",
+			"message": "Class loader opened a module cache destination", "occurred_at": time.Now().UTC().Format(time.RFC3339),
+			"attributes": map[string]any{"action": "observe", "confidence": 90, "detail.decision_basis": "module_cache_class"},
+		}},
+	})
+	if report["accepted"] != float64(1) {
+		t.Fatalf("expected the observation stored, got %v", report)
+	}
+
+	attacks := client.request(t, http.MethodGet, "/api/v1/events?type=attack&application_id="+app.ID, token, nil)
+	if items := arrayValue(t, attacks, "items"); len(items) != 0 {
+		t.Fatalf("expected no attack listed, got %v", items)
+	}
+	overview := client.request(t, http.MethodGet, "/api/v1/analytics/overview?application_id="+app.ID, token, nil)
+	if total := objectValue(t, overview, "attacks")["total"]; total != float64(0) || overview["errors"] != float64(0) {
+		t.Fatalf("expected nothing counted in the overview, got %v", overview)
+	}
+	if sent := client.countAlertDeliveries(t, onAttacks); sent != 0 {
+		t.Fatalf("expected no alert, got %d", sent)
+	}
+
+	observed := arrayValue(t, client.request(t, http.MethodGet, "/api/v1/events?type=hook&application_id="+app.ID, token, nil), "items")
+	if len(observed) != 1 {
+		t.Fatalf("expected the observation listed as a hook event, got %v", observed)
+	}
+	event := observed[0].(map[string]any)
+	if event["message"] != "Class loader opened a module cache destination" || event["severity"] != "low" || event["action"] != "unknown" {
+		t.Fatalf("expected the observation as reported, got %v", event)
+	}
+}
+
+// A bound of the zero time is a bound: up to year 1 there is no event, so the
+// request is refused as any end before the first event time is, and does not
+// list everything as a request without the bound does.
+func TestEventBoundOfTheZeroTimeIsABound(t *testing.T) {
+	client := newTestClient(t)
+	token := client.login(t)
+	id := client.seedEvent(t, control.SecurityEvent{Hook: "sql", Severity: "high", Message: "m"})
+	const query = "/api/v1/events?application_id=app_default&"
+	for _, path := range []string{query, "/api/v1/events/facets?application_id=app_default&"} {
+		expectField(t, fieldErrors(t, client.raw(t, http.MethodGet, path+"to=0001-01-01T00:00:00Z", token, nil, nil)), "/to", control.FieldOutOfRange)
+	}
+	from := client.request(t, http.MethodGet, query+"from=0001-01-01T00:00:00Z", token, nil)
+	if ids := itemIDs(t, from); !slices.Equal(ids, []string{id}) {
+		t.Fatalf("expected a start before every event to list it, got %v", ids)
+	}
+}

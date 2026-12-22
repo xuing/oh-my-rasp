@@ -1,5 +1,8 @@
 package io.ohmyrasp.agent.net;
 
+import io.ohmyrasp.agent.file.HostReadPath;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -39,6 +42,42 @@ public final class OutboundUrlRules {
     }
     String lower = rawUrl.toLowerCase(Locale.ROOT);
     return lower.startsWith("jar:file:") || lower.startsWith("jar:nested:");
+  }
+
+  /** Whether {@code rawUrl} is a local file URL, or a JAR URL whose inner URL is one. */
+  public static boolean isFileOrJarFileUrl(String rawUrl) {
+    if (rawUrl == null) {
+      return false;
+    }
+    String lower = rawUrl.trim().toLowerCase(Locale.ROOT);
+    return lower.startsWith("file:") || lower.startsWith("jar:file:");
+  }
+
+  /** Whether a local entity URL names a protected host file; for a JAR URL, whether the JAR itself is one. */
+  public static boolean isProtectedHostFileUrl(String rawUrl) {
+    String path = fileUrlPath(rawUrl);
+    return path != null && HostReadPath.isProtectedHostFile(HostReadPath.location(path));
+  }
+
+  private static String fileUrlPath(String rawUrl) {
+    if (rawUrl == null) {
+      return null;
+    }
+    String value = rawUrl.trim();
+    String lower = value.toLowerCase(Locale.ROOT);
+    if (lower.startsWith("jar:file:")) {
+      int bang = value.indexOf("!/");
+      value = value.substring(4, bang < 0 ? value.length() : bang);
+      lower = value.toLowerCase(Locale.ROOT);
+    }
+    if (!lower.startsWith("file:")) {
+      return null;
+    }
+    try {
+      return new URI(value).getPath();
+    } catch (URISyntaxException invalid) {
+      return null;
+    }
   }
 
   public static boolean looksObfuscatedHost(String host) {

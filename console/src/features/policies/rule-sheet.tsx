@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo } from "react";
 import { Controller, type FieldPath, useFieldArray, useWatch } from "react-hook-form";
 import { z } from "zod";
 import type { RuleInput } from "@/api/gen/types.gen";
+import { zRuleUriSource } from "@/api/gen/zod.gen";
 import { useMe } from "@/api/me";
 import { fieldMessage } from "@/api/errors";
 import { useI18n } from "@/i18n";
@@ -45,6 +46,7 @@ const errorPlaces = (values: { type: string }): ErrorPlaces => ({
   "/tags": "tags",
   "/tags/#": "tags",
   "/outside_request": "outside_request",
+  "/uriSource": "uriSource",
   "/description": "description",
 });
 
@@ -65,6 +67,7 @@ const formSchema = (t: Catalog) =>
       when: z.array(z.object({ base: z.string(), name: z.string().trim(), op: z.string(), value: z.string() })).max(maxPredicates),
       tags: z.string(),
       outside_request: z.boolean(),
+      uriSource: zRuleUriSource,
     })
     .superRefine((rule, context) => {
       // A built-in rule keeps the conditions typed while it was declarative, for switching back, but neither checks
@@ -96,6 +99,7 @@ function toForm(rule: RuleInput | undefined): RuleForm {
     when: (rule?.when ?? []).map(({ field, op, value }) => ({ ...splitPredicateField(field), op, value })),
     tags: rule?.tags?.join(", ") ?? "",
     outside_request: rule?.outside_request ?? false,
+    uriSource: rule?.uriSource ?? "wrapper",
   };
 }
 
@@ -125,6 +129,7 @@ function fromForm(form: RuleForm, id: string | undefined): RuleInput {
       .map((tag) => tag.trim())
       .filter(Boolean),
     ...(form.outside_request ? { outside_request: true } : {}),
+    ...(form.uriSource === "container" ? { uriSource: form.uriSource } : {}),
   };
 }
 
@@ -166,6 +171,7 @@ function RuleView({ rule }: { rule: RuleInput }) {
           { label: t.policies.hook, value: <code className="font-mono text-[13px]">{rule.hook}</code> },
           { label: t.policies.algorithm, value: rule.algorithm ? <code className="font-mono text-[13px]">{rule.algorithm}</code> : t.policies.anyAlgorithm },
           ...(rule.outside_request ? [{ label: t.policies.outsideRequest, value: t.common.yes }] : []),
+          ...(rule.uriSource === "container" ? [{ label: t.policies.uriSource, value: t.policies.uriSources.container }] : []),
           ...(rule.tags?.length ? [{ label: t.policies.tags, value: rule.tags.join(", ") }] : []),
         ]}
       />
@@ -465,6 +471,29 @@ function RuleEditor({
               )}
             </Field>
           </div>
+          {/* No instance can be given a rule that reads the container's URI yet, so only a rule that already does shows the choice. */}
+          {original?.uriSource === "container" ? (
+            <Field
+              label={t.policies.uriSource}
+              hint={values.uriSource === "container" ? t.policies.uriSourceNotAssignable : undefined}
+              error={errors.uriSource?.message}
+            >
+              {(control) => (
+                <Controller
+                  control={form.control}
+                  name="uriSource"
+                  render={({ field }) => (
+                    <Select
+                      {...control}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={zRuleUriSource.options.map((source) => ({ value: source, label: t.policies.uriSources[source] }))}
+                    />
+                  )}
+                />
+              )}
+            </Field>
+          ) : null}
           <Field label={t.policies.descriptionLabel} optional error={errors.description?.message}>
             {(control) => <Textarea {...control} {...form.register("description")} rows={2} />}
           </Field>

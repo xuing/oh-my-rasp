@@ -48,9 +48,12 @@ const eventUnknown = "unknown"
 
 // NormalizeEventSeverity is the severity a reported one reads as. Ingest
 // stores what it returns, so reads, filters, counts, alerts and exports all
-// see one severity.
+// see one severity. Case folds in ASCII only, as the migration that read the
+// severities stored earlier folds it: the words are ASCII, and Unicode or the
+// rules of a locale read one report two ways (Go lowers the dotted İ to i, a
+// Turkish database I to the dotless ı).
 func NormalizeEventSeverity(reported string) string {
-	if severity, ok := EventSeverityAliases[strings.ToLower(strings.TrimSpace(reported))]; ok {
+	if severity, ok := EventSeverityAliases[asciiLower(strings.TrimSpace(reported))]; ok {
 		return severity
 	}
 	return eventUnknown
@@ -92,6 +95,15 @@ func IngestedEvent(reported SecurityEvent, now time.Time) (SecurityEvent, error)
 		OccurredAt:       at,
 		Attributes:       attributes,
 	}, nil
+}
+
+func asciiLower(text string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, text)
 }
 
 // EventAction is the action an event's attributes report.

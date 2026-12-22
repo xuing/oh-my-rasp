@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.ohmyrasp.agent.config.StartupSettings;
 import io.ohmyrasp.agent.java8.Java8RaspBlockException;
 import io.ohmyrasp.agent.java8.Java8RaspHooks;
 import io.ohmyrasp.agent.java8.Java8RaspLine;
@@ -553,13 +554,13 @@ final class Java8ShirudoStandaloneTest {
     assertTrue(errText.contains("err-line"));
     assertTrue(errText.contains("err-start"));
     assertTrue(errText.contains("err-upper-line"));
+    assertTrue(errText.contains("out-line"));
+    assertTrue(errText.contains("out-start"));
+    assertTrue(errText.contains("out-upper-line"));
     assertTrue(errText.contains("null-line"));
     assertTrue(errText.contains("null-start"));
     assertFalse(errText.contains("drop-"));
-    assertTrue(outText.contains("out-line"));
-    assertTrue(outText.contains("out-start"));
-    assertTrue(outText.contains("out-upper-line"));
-    assertFalse(outText.contains("drop-"));
+    assertEquals("", outText);
     assertFalse(Files.exists(Paths.get("stderr")));
     assertFalse(Files.exists(Paths.get("stdout")));
     assertFalse(Files.exists(Paths.get("none")));
@@ -805,6 +806,46 @@ final class Java8ShirudoStandaloneTest {
   }
 
   @Test
+  void eventTargetUsesTheStartupEnvironmentAfterPropertyOverridesAreCleared() {
+    Map<String, String> env = new HashMap<>();
+    env.put("OHMYRASP_LOG", "initial.jsonl");
+    System.setProperty("ohmyrasp.log", "global.jsonl");
+    StartupSettings.Lookup start = RaspRuntime.Config.captureLogEnvironment(StartupSettings.lookupOf(env));
+    assertEquals("global.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    env.clear();
+    System.setProperty("ohmyrasp.java8.log", "line.jsonl");
+    assertEquals("line.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    System.clearProperty("ohmyrasp.java8.log");
+    assertEquals("global.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    System.clearProperty("ohmyrasp.log");
+    assertEquals("initial.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    assertTrue(env.isEmpty());
+    env.put("OHMYRASP_LOG", "later.jsonl");
+    env.put("OHMYRASP_LATENCY_SAMPLE", "13");
+    assertEquals("initial.jsonl", RaspRuntime.Config.resolveCurrent(null, start).logPath);
+    assertEquals("13", start.get("OHMYRASP_LATENCY_SAMPLE"));
+    StartupSettings.Lookup restart = RaspRuntime.Config.captureLogEnvironment(StartupSettings.lookupOf(env));
+    assertEquals("later.jsonl", RaspRuntime.Config.resolveCurrent(null, restart).logPath);
+  }
+
+  @Test
+  void startupEnvironmentPreservesAbsenceAndBakedLogRestrictions() {
+    Map<String, String> env = new HashMap<>();
+    StartupSettings.Lookup absent = RaspRuntime.Config.captureLogEnvironment(StartupSettings.lookupOf(env));
+    env.put("OHMYRASP_LOG", "later.jsonl");
+    assertNull(RaspRuntime.Config.resolveCurrent(null, absent).logPath);
+    Properties baked = new Properties();
+    baked.setProperty("lock_config", "true");
+    baked.setProperty("standalone", "true");
+    baked.setProperty("log", "baked.jsonl");
+    env.put("OHMYRASP_LOG", "none");
+    StartupSettings.Lookup locked = RaspRuntime.Config.captureLogEnvironment(StartupSettings.lookupOf(env));
+    env.clear();
+    System.setProperty("ohmyrasp.log", "none");
+    assertEquals("baked.jsonl", RaspRuntime.Config.resolveCurrent(baked, locked).logPath);
+  }
+
+  @Test
   void resolveCurrentReadsSystemPropertiesDynamically() {
     System.setProperty("ohmyrasp.java8.log", "stdout");
     System.setProperty("ohmyrasp.latency_sample", "0");
@@ -921,7 +962,8 @@ final class Java8ShirudoStandaloneTest {
         jar.close();
       }
     }
-    assertTrue(expected.contains(BackportHooks.class.getName() + "$Finding"), expected.toString());
+    assertTrue(expected.contains(Finding.class.getName()), expected.toString());
+    assertTrue(expected.contains(BackportRequestHooks.class.getName() + "$RequestSnapshot"), expected.toString());
     expected.add(Java8RaspHooks.class.getName());
     expected.add(Java8RaspBlockException.class.getName());
     expected.add(Java8RaspLine.class.getName());

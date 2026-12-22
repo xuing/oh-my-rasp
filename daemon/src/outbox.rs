@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::config::BufferConfig;
 use crate::identity_store::PolicyRef;
-use crate::model::AgentEvent;
+use crate::model::{AgentEvent, EventClass};
 use crate::tailer::SpoolCursor;
 use crate::util::{self, now_rfc3339};
 
@@ -649,8 +649,8 @@ impl Outbox {
         self.inner.lock().expect("outbox mutex").stats()
     }
 
-    /// Moves the detections in the `outbox.ndjson` a daemon from before segments left in
-    /// `buffer_dir` into this outbox, and removes the file. The file is its own intent record:
+    /// Moves the detections and observations in the `outbox.ndjson` a daemon from before segments
+    /// left in `buffer_dir` into this outbox, and removes the file. The file is its own intent record:
     /// its records are appended (less those an interrupted migration already appended), made
     /// durable, and only then is it removed, so a start interrupted anywhere migrates it again
     /// and each record arrives once. A file that cannot be read stops the opening and stays.
@@ -668,7 +668,7 @@ impl Outbox {
             self.append(&fresh, false)?;
             tracing::info!(
                 count = fresh.len(),
-                "migrated detections from legacy outbox.ndjson into segmented WAL"
+                "migrated detections and observations from legacy outbox.ndjson into segmented WAL"
             );
         }
         util::remove_entry(&legacy).context("removing the migrated outbox.ndjson")?;
@@ -677,9 +677,9 @@ impl Outbox {
     }
 }
 
-/// The detections in the `outbox.ndjson` at `path`, each under the id its migration gives it;
-/// none when there is no file. A last line without its newline was cut short by the crash of the
-/// daemon writing it, and is no record.
+/// The detections and observations in the `outbox.ndjson` at `path`, each under the id its
+/// migration gives it; none when there is no file. A last line without its newline was cut short
+/// by the crash of the daemon writing it, and is no record.
 fn legacy_records(path: &Path) -> Result<Option<Vec<WalRecord>>> {
     let mut bytes = Vec::new();
     match util::open_read_nofollow(path).and_then(|mut file| file.read_to_end(&mut bytes)) {
@@ -695,12 +695,15 @@ fn legacy_records(path: &Path) -> Result<Option<Vec<WalRecord>>> {
         };
         let line = String::from_utf8_lossy(line);
         if let Some(event) = AgentEvent::parse_line(0, now_rfc3339(), &line)
-            && event.is_detection()
+            && matches!(
+                event.class(),
+                EventClass::Detection | EventClass::Observation
+            )
         {
             records.push(WalRecord {
                 client_event_id: client_event_id("legacy", 0, 0, idx as u64, &line),
+                raw: event.wal_payload(),
                 received_at: event.received_at,
-                raw: event.raw,
                 policy: None,
                 received_to: None,
             });
@@ -1631,7 +1634,7 @@ mod tests {
     }
 
     #[test]
-    fn migrates_legacy_outbox_ndjson_skipping_non_detections() {
+    fn migrates_legacy_outbox_detections_and_observations() {
         let dir = tempfile::tempdir().unwrap();
         let legacy = dir.path().join("outbox.ndjson");
         std::fs::write(
@@ -1640,6 +1643,8 @@ mod tests {
                 "{\"event\":\"ohmyrasp-java8-agent-start\",\"java_version\":\"1.8.0_402\"}\n",
                 "{\"event\":\"ohmyrasp-detection\",\"timestamp\":1767225600000,\"hook\":\"h\",\"algorithm\":\"a\",\"action\":\"log\"}\n",
                 "{\"kind\":\"diagnostic\",\"hook\":\"h\"}\n",
+                r#"{"event":"ohmyrasp-observation","hook":"MultipartUpload.filename","algorithm":"fileUpload_multipart_html","action":"observe","confidence":82,"details":{"decision_basis":"html_filename_only"}}"#,
+                "\n",
             ),
         )
         .unwrap();
@@ -1651,10 +1656,11 @@ mod tests {
         };
         let ob = Outbox::open(&cfg).unwrap();
         assert!(!legacy.exists(), "legacy file removed after WAL migration");
-        assert_eq!(ob.stats().pending, 1);
+        assert_eq!(ob.stats().pending, 2);
         let items = ob.peek_batch(10).unwrap();
-        assert_eq!(items.len(), 1);
+        assert_eq!(items.len(), 2);
         assert_eq!(items[0].record.raw["hook"], "h");
+        assert_eq!(items[1].record.raw["event"], "ohmyrasp-observation");
     }
 
     /// The migration of an `outbox.ndjson` is interrupted where it removes the file, the only

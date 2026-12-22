@@ -69,11 +69,12 @@ export function ThreatsPage() {
   });
   const rows = list.data?.pages.flatMap((page) => page.items);
 
-  const facets = useQuery({
-    ...getEventFacetsOptions({ query: { ...filters, type: undefined, severity: undefined, action: undefined } }),
-    placeholderData: keepPreviousData,
-  });
-  // The exact count the list's filters match; the facets above leave three filters out so each option can count itself.
+  // The counts beside a filter's options leave that filter out, so each option can count itself. Severity and action keep
+  // the type: what is not an attack is not shown, and so not counted there.
+  const uncut = { ...filters, severity: undefined, action: undefined };
+  const byType = useQuery({ ...getEventFacetsOptions({ query: { ...uncut, type: undefined } }), placeholderData: keepPreviousData });
+  const facets = useQuery({ ...getEventFacetsOptions({ query: uncut }), placeholderData: keepPreviousData });
+  // The exact count the list's filters match.
   // No placeholder: the count shows only once it is this filter's, never the previous filter's beside these rows.
   const matching = useQuery(getEventFacetsOptions({ query: filters }));
   const newest = useQuery({
@@ -119,7 +120,7 @@ export function ThreatsPage() {
   );
   const purging = useSelectionConfirm(ids, purge.isPending);
 
-  const type = countsOf(facets.data?.by_type);
+  const type = countsOf(byType.data?.by_type);
   const severity = countsOf(facets.data?.by_severity);
   const action = countsOf(facets.data?.by_action);
 

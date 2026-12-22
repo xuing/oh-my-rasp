@@ -44,6 +44,14 @@ test("predicates survive normalization with their members intact", () => {
   assert.deepEqual(changedMembers(change.from, change.to), ["when"]);
 });
 
+test("a rule keeps the URI it reads, and the application's URI is the same as saying nothing", () => {
+  assert.equal(normalizeRule(rule({ uriSource: "container" })).uriSource, "container");
+  assert.equal(hasChanges(diffRules([rule()], [rule({ uriSource: "wrapper" })])), false);
+  const [change] = diffRules([rule()], [rule({ uriSource: "container" })]).changes;
+  assert.ok(change?.kind === "changed");
+  assert.deepEqual(changedMembers(change.from, change.to), ["uriSource"]);
+});
+
 test("added, removed, changed and reordered rules are listed against the base version", () => {
   const base = [rule({ id: "a" }), rule({ id: "b" }), rule({ id: "c" })];
   const draft = [normalizeRule(rule({ id: "c" })), normalizeRule(rule({ id: "a", action: "log" })), normalizeRule(rule({ id: undefined, name: "New" }))];

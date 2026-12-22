@@ -283,5 +283,23 @@ final class NetworkDestinationDetectorTest {
 
     assertTrue(result.isPresent());
     assertEquals("xxe_protocol", result.orElseThrow().algorithm());
+    assertEquals("protected_host_entity", result.orElseThrow().details().get("decision_basis"));
+  }
+
+  @Test
+  void xxeDecisionBasisSeparatesLocalEntitiesFromRemoteOnes() {
+    assertEquals("local_entity", NetworkDestinationDetector.detectXxeEntity(
+        "xxe", "jar:file:/opt/app/schema.jar!/schema.dtd", request(), true).orElseThrow().details().get("decision_basis"));
+    assertEquals("local_entity", NetworkDestinationDetector.detectXxeEntity(
+        "xxe", "file:/work/src/webapps/docs/project.xml", request(), true).orElseThrow().details().get("decision_basis"));
+    assertEquals("local_entity", NetworkDestinationDetector.detectXxeEntity(
+        "xxe", "jar:file:///opt/solr/server/solr-webapp/webapp/WEB-INF/lib/lucene-queryparser-7.0.1.jar!/queries.dtd",
+        request(), true).orElseThrow().details().get("decision_basis"));
+    assertEquals("protected_host_entity", NetworkDestinationDetector.detectXxeEntity(
+        "xxe", "file:/etc/passwd", request(), true).orElseThrow().details().get("decision_basis"));
+    assertEquals("parser_url_open", NetworkDestinationDetector.detectXxeEntity(
+        "xxe", "http://127.0.0.1/evil.dtd", request(), true).orElseThrow().details().get("decision_basis"));
+    assertEquals("parser_url_open", NetworkDestinationDetector.detectXxeEntity(
+        "xxe", "jar:http://127.0.0.1/schema.jar!/schema.dtd", request(), true).orElseThrow().details().get("decision_basis"));
   }
 }

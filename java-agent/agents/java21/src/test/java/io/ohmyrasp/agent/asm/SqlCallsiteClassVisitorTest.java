@@ -51,9 +51,9 @@ final class SqlCallsiteClassVisitorTest {
                       String methodDescriptor,
                       boolean isInterface) {
                     if (opcode == Opcodes.INVOKESTATIC
-                        && owner.equals("io/ohmyrasp/agent/hook/OhMyRaspHooks")
-                        && methodName.equals("beforeJavaCompilationUnits")
-                        && methodDescriptor.equals("(Ljava/lang/Object;)V")) {
+                        && owner.equals("io/ohmyrasp/agent/hook/JavacInputs")
+                        && methodName.equals("forCompilerCall")
+                        && methodDescriptor.equals("(Ljava/lang/Object;Ljava/lang/Iterable;)Ljava/lang/Iterable;")) {
                       hookCalls.incrementAndGet();
                     }
                     if (opcode == Opcodes.INVOKEINTERFACE

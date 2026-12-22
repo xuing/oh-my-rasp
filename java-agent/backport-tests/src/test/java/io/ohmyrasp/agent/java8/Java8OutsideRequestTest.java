@@ -304,4 +304,23 @@ final class Java8OutsideRequestTest {
       throw new AssertionError(e);
     }
   }
+
+  /** A server that runs its clients' scripts is the attack surface itself: their Groovy launch blocks outside a request. */
+  @Test
+  void aLaunchByAScriptOfAScriptServiceBlocksOutsideARequest() {
+    assertThrows(Java8RaspBlockException.class,
+        () -> org.elasticsearch.script.ScriptServiceStandIn.launch("ls", "-l", "/srv/reports"));
+    assertTrue(events().contains("\"decision_basis\":\"script_service\""), events());
+    assertThrows(Java8RaspBlockException.class,
+        () -> org.apache.tinkerpop.gremlin.groovy.engine.GremlinExecutorStandIn.launch("touch", "/tmp/x"));
+  }
+
+  /** The Gradle evidence the request-only class exists for: an ordinary scripted build command logs. */
+  @Test
+  void aGradleScriptLaunchLogsOutsideARequest() {
+    org.gradle.execution.GradleScriptStandIn.launch("git", "rev-parse", "HEAD");
+
+    assertTrue(events().contains("\"decision_basis\":\"script_evaluation\""), events());
+    assertTrue(events().contains("\"action\":\"log\""), events());
+  }
 }

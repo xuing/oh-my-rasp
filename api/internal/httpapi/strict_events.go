@@ -129,11 +129,11 @@ func (s *strictServer) changeEvents(ctx context.Context, body *generated.IdList,
 
 // eventFilter reads the filter listEvents and getEventFacets share.
 func eventFilter(p generated.ListEventsParams) (control.EventFilter, error) {
-	from, err := control.EventBoundOf(timeFromPointer(p.From), "/from", false)
+	from, err := control.EventBoundOf(p.From, "/from", false)
 	if err != nil {
 		return control.EventFilter{}, err
 	}
-	to, err := control.EventBoundOf(timeFromPointer(p.To), "/to", true)
+	to, err := control.EventBoundOf(p.To, "/to", true)
 	if err != nil {
 		return control.EventFilter{}, err
 	}

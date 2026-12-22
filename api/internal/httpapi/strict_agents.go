@@ -460,7 +460,7 @@ func openAPIRules(rules []control.Rule) []generated.Rule {
 			when = &predicates
 		}
 		result = append(result, generated.Rule{
-			Type: kind, OutsideRequest: rule.OutsideRequest, When: when,
+			Type: kind, OutsideRequest: rule.OutsideRequest, UriSource: (*generated.RuleUriSource)(nonZero(rule.URISource)), When: when,
 			Id:          rule.ID,
 			Name:        rule.Name,
 			Hook:        rule.Hook,

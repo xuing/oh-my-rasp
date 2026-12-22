@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "lucide-react";
 import { useState } from "react";
-import { errorMessage, isStale } from "@/api/errors";
+import { errorMessage, isApiError, isStale } from "@/api/errors";
 import { createPolicyAssignmentMutation } from "@/api/gen/@tanstack/react-query.gen";
 import { previewPolicyAssignment } from "@/api/gen/sdk.gen";
 import type { PolicyAssignment, PolicyAssignmentDraft, PolicyAssignmentPreview, PolicyChange, PolicyRef } from "@/api/gen/types.gen";
@@ -54,6 +54,9 @@ export function useAssignmentChange(draft: PolicyAssignmentDraft | undefined, on
   return { preview, ready, submit, stale, change };
 }
 
+/** A version with rules that is still not allowed to run has one that reads the container's URI. */
+const readsContainerUri = (error: unknown) => isApiError(error) && error.fields.some(({ path, code }) => code === "not_allowed" && path === "/version");
+
 /** `onPercent` lets the preview offer the smallest canary that reaches anyone. */
 export function ChangePreview({ state, onPercent }: { state: ReturnType<typeof useAssignmentChange>; onPercent?: (percent: number) => void }) {
   const { t } = useI18n();
@@ -66,7 +69,9 @@ export function ChangePreview({ state, onPercent }: { state: ReturnType<typeof u
       ) : null}
       <section aria-live="polite" className="grid gap-2 rounded-lg border bg-surface-2 p-3 text-sm">
         {preview.isError ? (
-          <p className="text-danger-text">{errorMessage(preview.error, t, { conflict: t.policies.canaryConflict })}</p>
+          <p className="text-danger-text">
+            {readsContainerUri(preview.error) ? t.policies.readsContainerUri : errorMessage(preview.error, t, { conflict: t.policies.canaryConflict })}
+          </p>
         ) : !preview.data ? (
           <p className="flex items-center gap-2 text-fg-muted">
             <Spinner />

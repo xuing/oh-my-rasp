@@ -27,6 +27,9 @@ public final class RequestBodySnapshot {
 
   public String text() { return text; }
 
+  /** How this body is read: JSON, a form, other text or automatic; see {@link RequestBody}. */
+  public int kind() { return kind; }
+
   /** How many records into the request this state was taken; a later state has a larger number. */
   public int version() { return version; }
 

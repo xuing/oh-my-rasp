@@ -1,8 +1,10 @@
 package io.ohmyrasp.agent.backport;
 
+import io.ohmyrasp.agent.decision.BackgroundObservation;
 import io.ohmyrasp.agent.decision.ControlSnapshot;
 import io.ohmyrasp.agent.decision.Decision;
 import io.ohmyrasp.agent.decision.DecisionCore;
+import io.ohmyrasp.agent.file.ModuleCache;
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.redact.EventRedactor;
 import io.ohmyrasp.agent.http.ServletContracts;
@@ -23,9 +25,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import io.ohmyrasp.agent.backport.BackportHooks.Finding;
-import static io.ohmyrasp.agent.backport.BackportHooks.LAST_LOGGED_AT;
-import static io.ohmyrasp.agent.backport.BackportHooks.REMOTE_JNDI_LOOKUP;
 import static io.ohmyrasp.agent.backport.BackportRequestHooks.*;
 import static io.ohmyrasp.agent.backport.BackportRequestClassifier.*;
 import static io.ohmyrasp.agent.backport.BackportSqlHooks.*;
@@ -37,6 +36,16 @@ import io.ohmyrasp.agent.backport.BackportRequestHooks.RequestSnapshot;
 
 /** Shared event formatting, dedup state, redaction, and tiny utilities for the backport hooks. */
 final class BackportEventWriter {
+  // When this thread last logged a finding (System.nanoTime), in slot 0: outside a request a repeat is
+  // suppressed only within REPEAT_WINDOW_NANOS of it. One array per thread, so the hot path allocates nothing.
+  static final ThreadLocal<long[]> LAST_LOGGED_AT =
+      new ThreadLocal<long[]>() {
+        @Override
+        protected long[] initialValue() {
+          return new long[1];
+        }
+      };
+
   static {
     BackportLine.initialise(
         BackportSemanticHooks.class,
@@ -315,7 +324,7 @@ final class BackportEventWriter {
       return Decision.suppress("", OutsideRequest.CONTEXT);
     }
     ControlSnapshot control = RaspRuntime.controlSnapshot();
-    boolean requestEvidence = heldRequest || DISPATCH.inRequest();
+    boolean requestEvidence = heldRequest || (onItsRequest() && DISPATCH.inRequest());
     Decision decision =
         DecisionCore.decide(
             DecisionCore.Finding.uncontrolled(finding.algorithm, finding.decisionBasis),
@@ -368,10 +377,15 @@ final class BackportEventWriter {
     }
   }
 
+  static boolean defaultBackground() {
+    return !DISPATCH.inRequest() && CURRENT_REQUEST.get() == null && CARRIED.get() == null
+        && !RequestBodyCapture.active() && RaspRuntime.controlSnapshot().usesDefaultRules();
+  }
+
   static void writeDetection(Finding finding, String hook, String action, String resolvedAddress, int argc) {
-    if (RaspRuntime.detectionOff()
-        || !DecisionCore.isAlgorithmEnabled(
-            RaspRuntime.controlSnapshot(), finding.algorithm, finding.decisionBasis)) {
+    if (RaspRuntime.detectionOff()) return;
+    ControlSnapshot control = RaspRuntime.controlSnapshot();
+    if (!DecisionCore.isAlgorithmEnabled(control, finding.algorithm, finding.decisionBasis)) {
       return;
     }
     // The public finding first, then the URL credentials in its detail (a JDBC URL a pool configured). Without a
@@ -379,12 +393,31 @@ final class BackportEventWriter {
     // matches the operand to the inputs as the application built it and replaces the detail with an allow-list;
     // BodyEvidence removes the credentials from the one name and value it shows, before it cuts them.
     finding = withoutUrlCredentials(publicFinding(finding));
+    boolean module = "log".equals(action) && "deployment_artifact".equals(finding.decisionBasis)
+        && "file_script_write".equals(OutsideRequest.family(finding.algorithm)) && defaultBackground()
+        && finding.extra != null && finding.extra.length == 2 && "member".equals(finding.extra[0])
+        && "path".equals(finding.detailKey) && ModuleCache.MESSAGE.equals(finding.message);
+    boolean observation = module || ("log".equals(action) && "fileUpload_multipart_html".equals(finding.algorithm)
+        && MultipartFilename.HTML_NAME.equals(finding.decisionBasis) && control.usesDefaultRules());
+    boolean copy = finding.extra != null && finding.extra.length == 2 && "file_operation".equals(finding.extra[0])
+        && "Files.copy".equals(finding.extra[1]) && "path".equals(finding.detailKey);
+    // An unverified local archive still generates a detection. Its operation metadata
+    // describes a background file sink and must not turn it into a request finding.
+    boolean localArchive = ModuleCache.LOCAL_MESSAGE.equals(finding.message)
+        && "path".equals(finding.detailKey) && "deployment_artifact".equals(finding.decisionBasis)
+        && "file_script_write".equals(OutsideRequest.family(finding.algorithm))
+        && finding.extra != null && finding.extra.length == 4 && "member".equals(finding.extra[0])
+        && "file_operation".equals(finding.extra[2]) && ModuleCache.LOCAL_OPERATION.equals(finding.extra[3]);
+    boolean background = BackgroundObservation.eligible(control,
+        (finding.extra != null && !copy && !localArchive) || DISPATCH.inRequest() || CURRENT_REQUEST.get() != null
+            || CARRIED.get() != null || RequestBodyCapture.active(),
+        action, finding.algorithm, finding.decisionBasis, finding.detailValue, argc);
     if (finding.extra != null) resolvedAddress = null; // derived from an operand a body may have supplied
     String logPath = RaspRuntime.resolveLogPath();
     String remoteAddr = remoteAddr();
     String event =
         "{"
-            + "\"event\":\"ohmyrasp-detection\","
+            + (observation ? "\"event\":\"ohmyrasp-observation\"," : "\"event\":\"ohmyrasp-detection\",")
             + "\"timestamp\":"
             + System.currentTimeMillis()
             + ","
@@ -395,8 +428,9 @@ final class BackportEventWriter {
             + json(finding.algorithm)
             + "\","
             + "\"action\":\""
-            + json(action)
+            + (observation ? "observe" : json(action))
             + "\","
+            + (background ? "\"evidence_scope\":\"background\"," : "")
             + "\"confidence\":"
             + finding.confidence
             + ","
@@ -415,7 +449,7 @@ final class BackportEventWriter {
             + (finding.policyDigest != null && DISPATCH.deliveredPart(MultipartFilename.receiver())
                 ? ",\"multipart_source\":\"active_request_lookup\"" : "")
             + (finding.policyDigest == null ? "" : ",\"archive_policy_sha256\":\"" + finding.policyDigest + "\"")
-            + (finding.decisionBasis == null ? "" : ",\"decision_basis\":\"" + json(finding.decisionBasis) + "\"")
+            + (finding.decisionBasis == null ? "" : ",\"decision_basis\":\"" + json(module ? ModuleCache.BASIS : finding.decisionBasis) + "\"")
             + "}"
             + "}";
     RaspRuntime.writeEvent(logPath, event);
@@ -450,8 +484,16 @@ final class BackportEventWriter {
         finding.decisionBasis, finding.policyDigest, cleanExtra, finding.parameter);
   }
 
+  /** {@code finding} with its operand as a kind and a length: that of a compiler task a request left to another thread. */
+  static Finding detachedOperand(Finding finding) {
+    String operand = BodyEvidence.operand(finding.detailKey, Collections.singletonList(finding.detailValue));
+    return new Finding(finding.algorithm, finding.confidence, BodyEvidence.fixedMessage(finding.algorithm),
+        BodyEvidence.OPERAND, operand == null ? "" : operand, finding.decisionBasis, finding.policyDigest, new String[0],
+        finding.parameter);
+  }
+
   /**
-   * The finding as an event carries it. On a request with a body (recorded, or a form the container parsed) or
+   * The finding as an event carries it. On a request with a body (see requestHasBody) or
    * an operation carried from one, it is built from an allow-list (see BodyEvidence): the rule's fields and
    * decision basis, a fixed message, the one input field it matched (with its value when the detail holds it), and
    * its detail as a kind and a length; any other finding is as the rule made it. When this fails, the detail and message are dropped.
@@ -460,15 +502,24 @@ final class BackportEventWriter {
     try {
       RequestOrigin carried = CARRIED.get();
       if (!requestHasBody() && (carried == null || !carried.bodied)) return finding;
+      // The name of an uploaded file is what its rule decided on, and all that the agent knows of an unread form.
+      RequestSnapshot request = CURRENT_REQUEST.get();
+      if (request != null && request.parameterSource != null && "filename".equals(finding.detailKey)) return finding;
       List<String> operands = finding.detailValue == null ? Collections.<String>emptyList()
           : Collections.singletonList(finding.detailValue);
+      List<String> extra = new ArrayList<String>();
+      for (int i = 0; finding.extra != null && i + 1 < finding.extra.length; i += 2) {
+        if (BodyEvidence.SHOWN.contains(finding.extra[i])) Collections.addAll(extra, finding.extra[i], finding.extra[i + 1]);
+      }
       String[] input = BodyEvidence.matched(onItsRequest() ? requestFields() : null, finding.parameter, operands);
-      String[] extra = input == null ? new String[0] : input[1] == null
-          ? new String[] {BodyEvidence.INPUT_FIELD, input[0]}
-          : new String[] {BodyEvidence.INPUT_FIELD, input[0], BodyEvidence.INPUT_VALUE, input[1]};
+      if (input != null) {
+        Collections.addAll(extra, BodyEvidence.INPUT_FIELD, input[0]);
+        if (input[1] != null) Collections.addAll(extra, BodyEvidence.INPUT_VALUE, input[1]);
+      }
       String operand = BodyEvidence.operand(finding.detailKey, operands);
       return new Finding(finding.algorithm, finding.confidence, BodyEvidence.fixedMessage(finding.algorithm),
-          BodyEvidence.OPERAND, operand == null ? "" : operand, finding.decisionBasis, finding.policyDigest, extra, null);
+          BodyEvidence.OPERAND, operand == null ? "" : operand, finding.decisionBasis, finding.policyDigest,
+          extra.toArray(new String[0]), null);
     } catch (Throwable failure) {
       return new Finding(finding.algorithm, finding.confidence, BodyEvidence.fixedMessage(finding.algorithm),
           BodyEvidence.OPERAND, "", finding.decisionBasis, finding.policyDigest, new String[0], null);

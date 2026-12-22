@@ -316,7 +316,7 @@ def spec_lines(case: rule_cases.Case, tmp: Path, classes: Path) -> str:
 
 def run_case(case, agent, classpath, classes, work, track, major) -> tuple[Actual, str]:
     tmp = work / "cases" / f"{case.file}--{case.name}"
-    tmp.mkdir(parents=True)
+    tmp.mkdir(mode=0o700)
     for name in case.setup.get("files", []):
         path = Path(name.replace("{tmp}", str(tmp)))
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -345,6 +345,7 @@ def run_case(case, agent, classpath, classes, work, track, major) -> tuple[Actua
         # Daemon-managed: the agent reads the control document at start, as it reads the daemon's.
         control = tmp / "control.json"
         control.write_text(json.dumps({"mode": "block", **case.control}, indent=2) + "\n")
+        control.chmod(0o600)
         settings = ["-Dohmyrasp.standalone=false", f"-Dohmyrasp.control={control}"]
     else:
         settings = ["-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block", "-Dohmyrasp.control=none"]
@@ -518,6 +519,9 @@ def main():
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="rule-cases-") as directory:
         work = Path(directory)
+        # The control reader rejects any group-writable ancestor, including one
+        # implicitly created by mkdir(parents=True) under a shared umask.
+        (work / "cases").mkdir(mode=0o700)
         classes, remote = work / "classes", work / "remote"
         api = api_jar("javax", work, args.api_dir)
         for output, sources, extra in ((classes, ["RuleCaseDriver.java", "StubStatement.java", "ManagementCases.java", "RegistryReports.java",

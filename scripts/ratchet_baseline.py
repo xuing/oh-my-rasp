@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
@@ -31,6 +32,22 @@ ROOT = Path(__file__).resolve().parent.parent
 RATCHETS_FILE = Path(__file__).resolve().parent / "ratchets.json"
 sys.path.insert(0, str(ROOT / "java-agent" / "scripts"))
 import rule_catalogue  # noqa: E402
+
+CODE_BYTES_SUPERSEDED_BY_INVARIANT: dict[str, str] = {
+    "java-agent/shared/src/main/java/io/ohmyrasp/agent/backport/BackportHooks.java": "backport_hooks_facade_violations",
+    "java-agent/agents/java21/src/main/java/io/ohmyrasp/agent/hook/OhMyRaspHooks.java": "primary_hooks_facade_violations",
+}
+
+
+def _load_agent_rules_module():
+    module_name = "_ohmyrasp_check_agent_rules"
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    spec = importlib.util.spec_from_file_location(module_name, ROOT / "java-agent/scripts/check-agent-rules.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _strip_c_style_comments(text: str, *, blank_strings: bool = False) -> str:
@@ -250,6 +267,8 @@ def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:
         "fp_report_false_positives": lambda root: fp_report_totals(root)[1],
         "rule_cases_divergences": measure_rule_cases_divergences,
         "registry_unmapped_primary": measure_registry_unmapped_primary,
+        "backport_hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_backport_hooks_facade(root / "java-agent")),
+        "primary_hooks_facade_violations": lambda root: len(_load_agent_rules_module().check_primary_hooks_facade(root / "java-agent")),
     }
     for key in baseline.get("invariants", {}):
         if key not in invariants:
@@ -308,6 +327,9 @@ def check_monotonic_against(
                 if renamed in cand_map:
                     cand_key = renamed
             if cand_key not in cand_map:
+                replacement = CODE_BYTES_SUPERSEDED_BY_INVARIANT.get(key) if section == "code_bytes" else None
+                if replacement and candidate_baseline.get("invariants", {}).get(replacement) == 0:
+                    continue
                 hint = (
                     "; if renamed, ensure git detects the move"
                     if section == "code_bytes" and rename_map is not None

@@ -181,6 +181,11 @@ type Rule struct {
 	Expression     string                  `json:"expression"`
 	Tags           []string                `json:"tags"`
 	Description    string                  `json:"description"`
+	// URISource is the request URI the rule reads: "wrapper", what the
+	// application sees, or "container", what the server dispatched. Empty is
+	// "wrapper", as in every rule stored before the choice existed. The agents
+	// parse the member under this name.
+	URISource string `json:"uriSource,omitempty"`
 }
 
 // Algorithm is a detection of the agents that a policy rule can name.
@@ -552,6 +557,9 @@ type RuleTestResult struct {
 	Action     string `json:"action"`
 	Algorithm  string `json:"algorithm"`
 	Confidence int    `json:"confidence"`
+	// Unobserved is why the event cannot tell whether the rule matches, empty
+	// when it can.
+	Unobserved string `json:"unobserved,omitempty"`
 	// Checks are what the rule asks of the event, in order; it matches when
 	// every one does.
 	Checks []RuleCheck `json:"checks"`
@@ -565,4 +573,6 @@ type RuleCheck struct {
 	Expected string `json:"expected"`
 	Actual   string `json:"actual,omitempty"`
 	Matched  bool   `json:"matched"`
+	// Unobserved is why the event cannot answer the check, empty when it can.
+	Unobserved string `json:"unobserved,omitempty"`
 }

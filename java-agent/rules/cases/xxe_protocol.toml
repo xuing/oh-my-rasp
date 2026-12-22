@@ -6,12 +6,14 @@ op = "xml.parse"
 args = { document = "<?xml version=\"1.0\"?><!DOCTYPE r [<!ENTITY x SYSTEM \"http://127.0.0.1:{port}/entity.txt\">]><r>&x;</r>" }
 
 [case.primary]
-effect = "block"
+effect = "log"
 rule = "xxe_protocol"
+why = "programs fetch remote schemas and DTDs themselves outside a request, so this case only records"
 
 [case.backport]
-effect = "block"
+effect = "log"
 rule = "xxe_external_entity_protocol"
+why = "programs fetch remote schemas and DTDs themselves outside a request, so this case only records"
 
 [[case]]
 name = "http-entity-in-request"
@@ -55,9 +57,30 @@ op = "xml.parse"
 args = { document = "<?xml version=\"1.0\"?><!DOCTYPE r SYSTEM \"http://127.0.0.1:{port}/ext.dtd\"><r>&remote;</r>" }
 
 [case.primary]
-effect = "block"
+effect = "log"
 rule = "xxe_protocol"
+why = "programs fetch remote schemas and DTDs themselves outside a request, so this case only records"
 
 [case.backport]
-effect = "block"
+effect = "log"
 rule = "xxe_external_entity_protocol"
+why = "programs fetch remote schemas and DTDs themselves outside a request, so this case only records"
+
+[[case]]
+name = "local-file-dtd-outside-request"
+kind = "attack"
+via = "sink"
+op = "xml.parse"
+args = { document = "<?xml version=\"1.0\"?><!DOCTYPE r SYSTEM \"file://{tmp}/project.dtd\"><r/>" }
+setup = { files = ["{tmp}/project.dtd"] }
+completes_with = ["SAXParseException"]
+
+[case.primary]
+effect = "log"
+rule = "xxe_protocol"
+why = "a local file: entity is ordinary parser input outside a request, so this case only records"
+
+[case.backport]
+effect = "log"
+rule = "xxe_external_entity_protocol"
+why = "a local file: entity is ordinary parser input outside a request, so this case only records"

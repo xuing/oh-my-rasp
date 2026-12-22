@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @WebServlet(
     name = "VulnerableServlet",
@@ -172,11 +173,10 @@ public final class VulnerableServlet extends HttpServlet {
         agentRequestEntered = PlaygroundSupport.enterAgentRequest(request, response);
       }
       String result = dispatch(request, action);
-      if (action.equals("/") || action.equals("/ui") || action.equals("/blocked")) {
+      request.getParameterMap(); // As the real products do.
+      if (Set.of("/", "/ui", "/blocked").contains(action)) {
         response.setContentType("text/html");
-      } else if (action.equals("/cases")
-          || action.equals("/environments")
-          || action.equals("/labs")) {
+      } else if (Set.of("/cases", "/environments", "/labs").contains(action)) {
         response.setContentType("application/json");
       }
       try (PrintWriter writer = response.getWriter()) {
@@ -188,7 +188,7 @@ public final class VulnerableServlet extends HttpServlet {
       }
       response.setStatus(500);
       try (PrintWriter writer = response.getWriter()) {
-        writer.println(e.getClass().getName() + ": " + e.getMessage());
+        writer.println(e);
       }
     } finally {
       if (agentRequestEntered) {

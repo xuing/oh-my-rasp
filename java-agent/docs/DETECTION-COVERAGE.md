@@ -8,8 +8,8 @@
 
 | Metric | Count |
 |--------|------:|
-| Hook families (instrumentation points) | 36 |
-| Detector capabilities (public `detect*` entry points) | 63 |
+| Hook families (instrumentation points) | 37 |
+| Detector capabilities (public `detect*` entry points) | 64 |
 | Algorithm signatures asserted in acceptance scripts | 208 |
 | End-to-end vulnerability acceptance scenarios | 139 |
 | JDK lines exercised | 6 |
@@ -49,6 +49,7 @@ rewrites a family of risky call sites and routes them to a detector class.
 | Response | `ResponseHookModule` |
 | RmiRegistry | `RmiRegistryHookModule` |
 | Servlet | `ServletHookModule` |
+| ServletParameter | `ServletParameterHookModule` |
 | Session | `SessionHookModule` |
 | SparkSubmit | `SparkSubmitHookModule` |
 | SpringConfig | `SpringConfigHookModule` |
@@ -61,7 +62,7 @@ rewrites a family of risky call sites and routes them to a detector class.
 
 ## Detector capabilities
 
-The detector classes in `agents/java21/src/main/java/io/ohmyrasp/agent/detect/` expose **63**
+The detector classes in `agents/java21/src/main/java/io/ohmyrasp/agent/detect/` expose **64**
 distinct public `detect*` entry points. Hooks call the class that owns each one;
 `DetectorEngine.detectRequest` runs the request-level detectors in a fixed first-match order.
 
@@ -71,7 +72,7 @@ distinct public `detect*` entry points. Hooks call the class that owns each one;
 | `CodeExecutionDetector` | `detectEval` · `detectExpression` · `detectJavaCompilation` · `detectLoadLibrary` · `detectOgnl` · `detectWebshellCallable` · `detectWebshellCallableDispatch` · `detectWebshellEval` · `detectWebshellEvalFromHook` |
 | `CredentialDetector` | `detectJwtVerificationFailure` |
 | `DeserializationDetector` | `detectDeserialization` · `detectFastjsonClassResource` · `detectHessianAllocation` · `detectHttpInvokerDeserialization` · `detectHttpObjectStreamDeserialization` · `detectOpenWireThrowable` · `detectPolymorphicType` · `detectRmiRegistryBind` · `detectSessionDeserialization` · `detectXmlDecoderExpression` · `detectXmlDecoderOperation` · `detectXmlRpcSerializableValue` |
-| `DetectorEngine` | `detectRequest` · `detectScannerUserAgent` |
+| `DetectorEngine` | `detectRequest` · `detectRequestEntryChain` · `detectScannerUserAgent` |
 | `FileAccessDetector` | `detectArgumentFileExpansion` · `detectDirectoryList` · `detectFileRead` · `detectInclude` · `detectServletIncludeAttributes` |
 | `FileUploadDetector` | `detectFileUpload` · `detectWebdavUpload` |
 | `HostFileMutationDetector` | `detectArchiveExtraction` · `detectFileDelete` · `detectFileWrite` · `detectGeneratedScriptFileWrite` · `detectJmxFileWrite` · `detectLink` · `detectRename` · `detectWebshellFileWrite` · `detectWebshellFileWriteFromHook` · `detectWindowsStreamWrite` |
@@ -585,7 +586,6 @@ line it runs holds a block event for each identifier in its `required_algorithms
 - `request_jwt_verification_failure`
 - `request_default_crypto_cookie`
 - `request_serialized_client_state`
-- `request_default_credential`
 - `request_empty_credential_bypass`
 - `request_setup_state_reset`
 - `request_server_side_script_put`
@@ -668,7 +668,6 @@ line it runs holds a block event for each identifier in its `required_algorithms
 - `fileUpload_multipart_script`
 - `fileUpload_multipart_expression`
 - `fileUpload_path_traversal`
-- `fileUpload_multipart_html`
 - `fileUpload_multipart_exe`
 - `fileUpload_java_archive`
 - `fileUpload_webdav`
@@ -717,6 +716,7 @@ in its check; the probe runs against the built agent JAR.
 | `directory_unwanted` | [file-read](../probes/file-read/) |
 | `jmx_file_write` | [jmx-dispatch](../probes/jmx-dispatch/) |
 | `jndi_jaas_config` | [jndi-route](../probes/jndi-route/) |
+| `request_default_credential` | [servlet-admission](../probes/servlet-admission/) |
 | `request_remote_job_submission` | [spark-submit](../probes/spark-submit/), [yarn-submit](../probes/yarn-submit/) |
 | `request_scanner` | [servlet-admission](../probes/servlet-admission/) |
 | `response_dataLeak` | [servlet-admission](../probes/servlet-admission/) |
