@@ -256,14 +256,13 @@ const (
 	// any, has passed.
 	dueAlertDeliverySQL       = unsentAlertDeliverySQL + ` AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= clock_timestamp())`
 	cancelledAlertDeliverySQL = `status = 'cancelled', claimed_by = NULL, lease_until = NULL, next_attempt_at = NULL`
-	alertDeliveryAttemptsSQL  = `GREATEST(d.attempts, d.attempt_count)`
 	// alertDeliveryErrorColumns are a delivery's error and whether the worker
 	// of this version worded it: that worker writes sanitized_last_error and
 	// empties last_error, so last_error holds only what an earlier version,
 	// or an earlier replica during an upgrade, recorded.
 	alertDeliveryErrorColumns = `CASE WHEN d.last_error <> '' THEN d.last_error ELSE d.sanitized_last_error END, d.last_error = ''`
 	alertDeliveryLeaseColumns = `d.id, COALESCE(d.application_id, ''), d.alert_rule_id, d.alert_rule_name, d.event_id, d.event_type, d.severity,
-		d.target, d.status, ` + alertDeliveryAttemptsSQL + `, ` + alertDeliveryErrorColumns + `, d.created_at, d.delivered_at,
+		d.target, d.status, d.attempts, ` + alertDeliveryErrorColumns + `, d.created_at, d.delivered_at,
 		COALESCE(d.claimed_by, ''), d.lease_until, d.next_attempt_at`
 )
 
@@ -272,7 +271,7 @@ func (s *Store) ListAlertDeliveries(ctx context.Context, queries ...control.Aler
 	sqlQuery := `
 		SELECT d.id, COALESCE(d.application_id, ''), CASE WHEN r.deleted_at IS NULL THEN d.alert_rule_id ELSE '' END,
 			d.alert_rule_name, d.event_id, d.event_type, d.severity, d.target, d.status,
-			` + alertDeliveryAttemptsSQL + `, ` + alertDeliveryErrorColumns + `, d.created_at, d.delivered_at,
+			d.attempts, ` + alertDeliveryErrorColumns + `, d.created_at, d.delivered_at,
 			COALESCE(d.rule_application_id, '')
 		FROM alert_deliveries d
 		JOIN alert_rules r ON r.id = d.alert_rule_id
@@ -339,7 +338,7 @@ func (s *Store) DispatchAlertDelivery(ctx context.Context, dispatch control.Aler
 			var id string
 			var sendable, exhausted bool
 			err := tx.QueryRowContext(ctx, `
-				SELECT d.id, `+sendableAlertDeliverySQL+`, `+alertDeliveryAttemptsSQL+` >= $1
+				SELECT d.id, `+sendableAlertDeliverySQL+`, d.attempts >= $1
 				FROM alert_deliveries d
 				WHERE `+dueAlertDeliverySQL+`
 				ORDER BY d.created_at, d.id
@@ -365,7 +364,7 @@ func (s *Store) DispatchAlertDelivery(ctx context.Context, dispatch control.Aler
 				delivery, err := scanAlertDeliveryWithLease(tx.QueryRowContext(ctx, `
 					UPDATE alert_deliveries d
 					SET claimed_by = $2, lease_until = clock_timestamp() + $3::bigint * interval '1 microsecond', next_attempt_at = NULL,
-						attempts = `+alertDeliveryAttemptsSQL+` + 1, attempt_count = `+alertDeliveryAttemptsSQL+` + 1
+						attempts = d.attempts + 1
 					WHERE d.id = $1
 					RETURNING `+alertDeliveryLeaseColumns,
 					id, token, dispatch.Lease.Microseconds()))

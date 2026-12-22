@@ -128,22 +128,22 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 		ended := !rule.enabled || !strings.HasPrefix(rule.target, "https://")
 		for _, kind := range kinds {
 			row := map[string]string{
-				"delivered": "delivered 1 1 - - - - 2026-01-02T03:04:05.678901",
-				"failed":    "failed 5 4 webhook-returned-HTTP-500 - - - -",
-				"fresh":     "queued 0 0 - - - - -",
-				"held":      "queued 1 2 earlier-failure old-worker 2030-01-01T00:00:07.123456 2030-01-01T00:05:09.654321 -",
+				"delivered": "delivered 1 - - - - 2026-01-02T03:04:05.678901",
+				"failed":    "failed 5 webhook-returned-HTTP-500 - - - -",
+				"fresh":     "queued 0 - - - - -",
+				"held":      "queued 2 earlier-failure old-worker 2030-01-01T00:00:07.123456 2030-01-01T00:05:09.654321 -",
 			}[kind]
 			if ended && kind == "fresh" {
-				row = "cancelled 0 0 - - - - -"
+				row = "cancelled 0 - - - - -"
 			}
 			if ended && kind == "held" {
-				row = "cancelled 1 2 earlier-failure - - - -"
+				row = "cancelled 2 earlier-failure - - - -"
 			}
 			want = append(want, rule.id+"_"+kind+" "+row+" "+rule.target+" activation=1 owner=unknown")
 		}
 	}
 	got := queryLines(t, db, `
-		SELECT id, status, attempts, attempt_count, COALESCE(NULLIF(replace(last_error, ' ', '-'), ''), '-'), COALESCE(claimed_by, '-'),
+		SELECT id, status, attempts, COALESCE(NULLIF(replace(last_error, ' ', '-'), ''), '-'), COALESCE(claimed_by, '-'),
 			COALESCE(to_char(lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
 			COALESCE(to_char(next_attempt_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
 			COALESCE(to_char(delivered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '-'),
@@ -380,7 +380,7 @@ func TestPostgresErrorAnEarlierVersionRecordedReadsUnsanitized(t *testing.T) {
 	}
 	id := read().ID
 	const earlier = `Post "https://hooks.example.test/SECRET": EOF`
-	if _, err := store.db.ExecContext(t.Context(), `UPDATE alert_deliveries SET attempts = 1, attempt_count = 1, last_error = $2 WHERE id = $1`, id, earlier); err != nil {
+	if _, err := store.db.ExecContext(t.Context(), `UPDATE alert_deliveries SET attempts = 1, last_error = $2 WHERE id = $1`, id, earlier); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(); got.LastError != earlier || got.LastErrorSanitized {
