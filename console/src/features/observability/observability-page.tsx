@@ -150,6 +150,7 @@ function LatencyTable({ items }: { items: HookLatency[] | undefined }) {
       header: t.observability.p95,
       width: 18,
       rank: 1,
+      named: true,
       cell: (row) => (
         <MeterCell value={row.p95_latency_us} max={max}>
           {measured(row.samples, fmt.duration(row.p95_latency_us))}
@@ -220,6 +221,7 @@ function RuleCostTable({ items }: { items: RuleOverhead[] | undefined }) {
       header: t.observability.totalTime,
       width: 18,
       rank: 1,
+      named: true,
       cell: (row) => (
         <MeterCell value={totalTime(row)} max={max}>
           {measured(row.executions, fmt.duration(totalTime(row)))}
@@ -276,6 +278,7 @@ function AgentOverheadTable({ items }: { items: AgentOverhead[] | undefined }) {
       header: t.observability.cpu,
       width: 18,
       rank: 1,
+      named: true,
       cell: (row) => (
         <MeterCell value={row.cpu_overhead_pct} max={max}>
           {measured(row.samples, cpu(fmt, row.cpu_overhead_pct))}
@@ -345,6 +348,7 @@ function PolicyPerformanceTable({ items }: { items: PolicyPerformance[] | undefi
       header: t.observability.cpu,
       width: 18,
       rank: 1,
+      named: true,
       cell: (row) => (
         <MeterCell value={row.cpu_overhead_pct} max={max}>
           {measured(row.samples, cpu(fmt, row.cpu_overhead_pct))}

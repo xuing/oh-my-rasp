@@ -134,7 +134,13 @@ export function ColumnChart<T>({
                   );
                 })}
                 {xLabels.has(index) ? (
-                  <text x={pad.left + index * band + band / 2} y={height - 6} textAnchor="middle" className="fill-fg-subtle text-[11px]">
+                  // On a narrow chart the last label is wider than its column: it ends with the plot instead of being cut off.
+                  <text
+                    x={band < 40 && index === rows.length - 1 ? width - pad.right : pad.left + index * band + band / 2}
+                    y={height - 6}
+                    textAnchor={band < 40 && index === rows.length - 1 ? "end" : "middle"}
+                    className="fill-fg-subtle text-[11px]"
+                  >
                     {xLabel(row)}
                   </text>
                 ) : null}

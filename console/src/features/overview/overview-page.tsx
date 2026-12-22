@@ -114,7 +114,7 @@ export function OverviewPage() {
         </div>
       ) : (
         <div className="grid gap-4">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             {[0, 1, 2, 3].map((index) => (
               <Skeleton key={index} className="h-28" />
             ))}
@@ -149,7 +149,7 @@ function Headline({ overview }: { overview: Overview }) {
   const threats = useThreatsLink();
   const { attacks, previous_attacks: previous, fleet } = overview;
   return (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
       <StatTile label={t.overview.attacks} value={fmt.number(attacks.total)} link={threats()} delta={change(attacks.total, previous.total, t, fmt)} />
       <StatTile
         label={t.overview.blockedShare}

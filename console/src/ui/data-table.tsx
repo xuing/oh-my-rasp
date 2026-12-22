@@ -29,6 +29,8 @@ export type Column<T> = {
       /** In rem, padding included: wide enough for the longest value in every language, since a cell never draws outside itself. */
       width: number;
       rank: ColumnRank;
+      /** On a card the header goes before the value. A right-aligned number always has it: it says nothing without its name. */
+      named?: true;
     }
   | {
       /** Buttons for the row, in rem: always there, in the corner of a card. */
@@ -193,13 +195,13 @@ export function DataTable<T>({
           "min-w-0 overflow-hidden",
           "primary" in column && "order-first basis-full font-medium",
           "action" in column && "absolute top-2 right-3",
+          "rank" in column && column.named && "flex items-center",
           column.align === "right" && "tnum",
         )
       : cn("h-11 overflow-hidden px-3 py-2 align-middle first:pl-4 last:pr-4", column.align === "right" && "text-right tnum", column.className);
   const checkboxClass = cards ? "absolute top-3 left-4" : "py-2 pl-4";
-  // A number says nothing without its name; the other values on a card name themselves.
   const cardLabel = (column: Column<T>) =>
-    cards && "rank" in column && column.align === "right" ? (
+    cards && "rank" in column && (column.named || column.align === "right") ? (
       <span aria-hidden className="mr-1.5 text-xs text-fg-muted">
         {column.header}
       </span>

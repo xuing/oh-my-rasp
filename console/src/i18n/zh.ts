@@ -931,7 +931,7 @@ export const zh: Catalog = {
     checkedOn: "检查的主机",
   },
   protection: {
-    description: (scope) => `${scope}中的实例运行什么策略、如何自我防护。`,
+    description: (scope) => `${scope} 中的实例运行什么策略、如何自我防护。`,
     allEnvironments: "全部环境",
     policy: "策略",
     assignedHere: "在此分配",
@@ -969,7 +969,7 @@ export const zh: Catalog = {
     decision: "决策模型",
     decisionHint: "由外部模型判定规则拿不准的检测。API 密钥只保存在各主机的守护进程上。",
     decisionUnset: "未配置：各主机的守护进程使用自己的配置。",
-    decisionInherited: (scope, model) => (model ? `在${scope}设置：${model}。` : `在${scope}关闭。`),
+    decisionInherited: (scope, model) => (model ? `在 ${scope} 设置：${model}。` : `在 ${scope} 关闭。`),
     configureHere: "在此配置",
     decisionEnabled: "启用决策模型",
     provider: "提供方",

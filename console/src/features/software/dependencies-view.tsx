@@ -104,7 +104,7 @@ export function DependenciesView() {
       cell: (dependency) => <Badge tone="outline">{dependency.ecosystem}</Badge>,
     },
     { id: "vulnerabilities", header: t.software.vulnerabilities, width: 16, rank: 1, cell: (dependency) => <VulnerabilitySummary dependency={dependency} /> },
-    { id: "fixed", header: t.software.fixedIn, width: 9, rank: 1, cell: (dependency) => <FixedIn dependency={dependency} /> },
+    { id: "fixed", header: t.software.fixedIn, width: 9, rank: 1, named: true, cell: (dependency) => <FixedIn dependency={dependency} /> },
     {
       id: "seen",
       header: t.software.lastSeen,
@@ -120,7 +120,7 @@ export function DependenciesView() {
 
   return (
     <>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {totals ? (
           <>
             <StatTile label={t.software.dependencies} value={fmt.number(totals.dependency_count)} link={narrowed({})} />

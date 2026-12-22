@@ -460,7 +460,7 @@ export const ja: Catalog = {
     noSamples: "この期間のサンプルはありません。",
   },
   policies: {
-    description: "エージェントが実行するルールセット。すべてのアプリケーション、1 つのアプリケーション、環境のいずれかに割り当てます。",
+    description: "エージェントが実行するルールセット。全体、アプリケーション、環境のいずれかに割り当てます。",
     create: "新しいポリシー",
     search: "ポリシーを検索",
     rules: "ルール",
@@ -944,7 +944,7 @@ export const ja: Catalog = {
     checkedOn: "チェックしたホスト",
   },
   protection: {
-    description: (scope) => `${scope}のインスタンスが実行するポリシーと保護の設定。`,
+    description: (scope) => `${scope} のインスタンスが実行するポリシーと保護の設定。`,
     allEnvironments: "すべての環境",
     policy: "ポリシー",
     assignedHere: "ここで割り当て",
