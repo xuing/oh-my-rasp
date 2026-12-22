@@ -12,7 +12,6 @@ if [[ -f "$REPO_ROOT/.env" ]]; then
 fi
 
 API_URL="${API_URL:-http://localhost:${API_PORT:-18090}}"
-WEB_URL="${WEB_URL:-http://localhost:${WEB_PORT:-18091}}"
 ADMIN_EMAIL="${ADMIN_EMAIL:-${OHMYRASP_BOOTSTRAP_ADMIN_EMAIL:-admin@ohmyrasp.local}}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:-${OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD:-change-me}}"
 
@@ -124,7 +123,7 @@ echo "Checking health endpoints"
 wait_for_url "API health" "$API_URL/healthz" "$tmp_dir/health.json"
 wait_for_url "API readiness" "$API_URL/readyz" "$tmp_dir/ready.json"
 wait_for_url_matching "API metrics" "$API_URL/metrics" "ohmyrasp_api_up 1" "$tmp_dir/metrics-ready.txt" "${metrics_auth[@]}"
-wait_for_url_matching "web console" "$WEB_URL/" "<title>OhMyRASP" "$tmp_dir/web.html"
+wait_for_url_matching "web console" "$API_URL/" "<title>OhMyRASP" "$tmp_dir/web.html"
 
 echo "Logging in"
 request_json POST /api/v1/auth/login "$tmp_dir/login.json" "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}"

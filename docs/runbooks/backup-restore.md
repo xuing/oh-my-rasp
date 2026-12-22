@@ -25,7 +25,7 @@ mkdir -p "$BACKUP_DIR"
 Stop the API, and keep it stopped until both backups below are finished:
 
 ```bash
-docker compose -f "$COMPOSE_FILE" stop api web migrate
+docker compose -f "$COMPOSE_FILE" stop api migrate
 ```
 
 Create a logical PostgreSQL dump:
@@ -46,7 +46,7 @@ docker run --rm \
   -v "$BACKUP_DIR":/backup \
   busybox sh -c 'tar czf /backup/clickhouse-data.tgz -C /data .'
 
-docker compose -f "$COMPOSE_FILE" up -d clickhouse api web
+docker compose -f "$COMPOSE_FILE" up -d clickhouse api
 ```
 
 Record the running image and source revision with the backup:
@@ -58,7 +58,7 @@ git rev-parse HEAD > "$BACKUP_DIR/source-revision.txt" 2>/dev/null || true
 
 ## Docker Compose Restore
 
-Test restores in an isolated environment first when possible. Stop API and web before replacing database contents:
+Test restores in an isolated environment first when possible. Stop the API before replacing database contents:
 
 ```bash
 export COMPOSE_FILE=docker-compose.yml
@@ -66,7 +66,7 @@ export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ohmyrasp-control}"
 export BACKUP_DIR="$PWD/backups/<timestamp>"
 export CLICKHOUSE_VOLUME="${COMPOSE_PROJECT_NAME}_clickhouse-data"
 
-docker compose -f "$COMPOSE_FILE" stop api web migrate
+docker compose -f "$COMPOSE_FILE" stop api migrate
 ```
 
 Restore PostgreSQL:
@@ -114,11 +114,11 @@ docker compose -f "$COMPOSE_FILE" run --rm migrate
 If the two snapshots are not a pair taken together (see [Inconsistent restore](#inconsistent-restore-rebuild-the-event-projection)), rebuild the event projection now, before the API starts. Then start the stack and verify:
 
 ```bash
-docker compose -f "$COMPOSE_FILE" up -d api web prometheus alertmanager grafana
+docker compose -f "$COMPOSE_FILE" up -d api prometheus alertmanager grafana
 
 curl -fsS http://localhost:18090/healthz
 curl -fsS http://localhost:18090/readyz
-curl -fsS http://localhost:18091/
+curl -fsS http://localhost:18090/
 curl -fsS http://localhost:19093/-/ready
 curl -fsS http://localhost:13000/api/health
 deploy/scripts/smoke-control-plane.sh
@@ -151,7 +151,7 @@ docker compose -f "$COMPOSE_FILE" exec -T postgres \
 Both steps are safe to repeat, so run both again if either fails; do not start the API until both have succeeded. Then start the API and watch the months being rebuilt:
 
 ```bash
-docker compose -f "$COMPOSE_FILE" up -d api web
+docker compose -f "$COMPOSE_FILE" up -d api
 docker compose -f "$COMPOSE_FILE" exec -T postgres \
   psql -U ohmyrasp -d ohmyrasp -tAc 'SELECT count(*) FROM event_months WHERE generation <> projected_generation'
 ```
@@ -186,18 +186,18 @@ helm -n ohmyrasp get values ohmyrasp-control --all > "$BACKUP_DIR/helm-values.ya
 helm -n ohmyrasp get manifest ohmyrasp-control > "$BACKUP_DIR/helm-manifest.yaml"
 ```
 
-Take both backups with `deploy/ohmyrasp-api` and `deploy/ohmyrasp-web` scaled to zero across both, as in the Compose procedure, and scale them back up afterwards. Managed snapshots of the two services taken at different moments are not a pair: rebuild the event projection after restoring them.
+Take both backups with `deploy/ohmyrasp-api` scaled to zero across both, as in the Compose procedure, and scale it back up afterwards. Managed snapshots of the two services taken at different moments are not a pair: rebuild the event projection after restoring them.
 
 Restore order:
 
-1. Scale `deploy/ohmyrasp-api` and `deploy/ohmyrasp-web` to zero.
+1. Scale `deploy/ohmyrasp-api` to zero.
 2. Restore PostgreSQL and ClickHouse.
 3. Rebuild the event projection if the snapshots are not a pair.
 4. Flush Valkey.
 5. Reinstall the matching chart version and image tags with the saved values.
 
 ```bash
-kubectl -n ohmyrasp scale deploy/ohmyrasp-api deploy/ohmyrasp-web --replicas=0
+kubectl -n ohmyrasp scale deploy/ohmyrasp-api --replicas=0
 
 helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   -n ohmyrasp --create-namespace \
@@ -205,7 +205,6 @@ helm upgrade --install ohmyrasp-control deploy/helm/ohmyrasp-control \
   --wait
 
 kubectl -n ohmyrasp rollout status deploy/ohmyrasp-api
-kubectl -n ohmyrasp rollout status deploy/ohmyrasp-web
 ```
 
 ## Restore Acceptance Checks

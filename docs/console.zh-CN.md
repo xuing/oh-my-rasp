@@ -6,11 +6,11 @@
 
 ## 技术栈
 
-版本固定在 `console/package.json` 和 `console/Dockerfile` 中：
+版本固定在 `console/package.json` 和 `api/Dockerfile` 中：
 
 | 层次 | 依赖包 |
 |---|---|
-| 运行环境要求 | Node.js（范围见 `engines.node`；Node Alpine 镜像标签见 `console/Dockerfile`） |
+| 运行环境要求 | Node.js（范围见 `engines.node`；Node Alpine 镜像标签见 `api/Dockerfile`） |
 | UI 框架 | `react`、`react-dom` |
 | 类型检查 | `typescript` 和 `@typescript/native`（别名定义在 `package.json` 中） |
 | 构建工具 | `vite`（`@vitejs/plugin-react`） |
@@ -80,18 +80,18 @@ npm run build       # 类型检查并生产构建到 dist/
 npm run test:live   # 针对运行中的部署运行 Playwright（见下文）
 ```
 
-`npm run test:live` 使用 Chromium 驱动运行中部署的控制台（首次运行前执行 `npx playwright install chromium`）。目标地址为 `http://127.0.0.1:18091` 或 `OHMYRASP_E2E_LIVE_URL`，以 `OHMYRASP_E2E_ADMIN_EMAIL` / `OHMYRASP_E2E_ADMIN_PASSWORD` 登录，未设置时使用环境变量或根目录 `.env` 中的引导管理员。测试开始前，它通过生成的客户端创建一个名称带有本次运行标记的应用。本次运行创建的每个对象，无论经由该客户端还是在浏览器中创建，都会在创建应答时按 id 记录（`e2e/owned.ts`），结束时只删除这些对象，且先删依赖方；预置的事件先移入回收站再彻底清除。只有应答才能确认删除（成功，或对象已不存在时的 404）；未确认的对象保留在记录中，本次运行判为失败，由下一次运行的准备阶段重试。记录、保存的会话和预置数据位于 `e2e/.state/<host>/`，每个部署一个目录；其中的锁文件阻止针对同一部署的第二次运行启动。预置实例上报的组件清单没有按 id 删除的接口，会随已删除的应用一直保留，直到执行维护清理。`mobile` 项目在 390×844 的触屏尺寸上运行 `mobile.spec.ts`，`accessibility.spec.ts` 用 axe 在浅色和深色主题下扫描每个页面。任一标签页中的控制台报错、页面未捕获异常或 5xx 响应都会使测试失败，除非该 5xx 是测试自己路由并声明的（`expectServerError`）；违反契约的响应也会，因为控制台会将其记录为错误。路由返回的应答在送出前会先按该操作生成的 schema 校验（`contract`）。CI 在 [control.yml](../.github/workflows/control.yml) 的 `compose-smoke` 任务中运行该套件。
+`npm run test:live` 使用 Chromium 驱动运行中部署的控制台（首次运行前执行 `npx playwright install chromium`）。目标地址为 `http://127.0.0.1:18090` 或 `OHMYRASP_E2E_LIVE_URL`，以 `OHMYRASP_E2E_ADMIN_EMAIL` / `OHMYRASP_E2E_ADMIN_PASSWORD` 登录，未设置时使用环境变量或根目录 `.env` 中的引导管理员。测试开始前，它通过生成的客户端创建一个名称带有本次运行标记的应用。本次运行创建的每个对象，无论经由该客户端还是在浏览器中创建，都会在创建应答时按 id 记录（`e2e/owned.ts`），结束时只删除这些对象，且先删依赖方；预置的事件先移入回收站再彻底清除。只有应答才能确认删除（成功，或对象已不存在时的 404）；未确认的对象保留在记录中，本次运行判为失败，由下一次运行的准备阶段重试。记录、保存的会话和预置数据位于 `e2e/.state/<host>/`，每个部署一个目录；其中的锁文件阻止针对同一部署的第二次运行启动。预置实例上报的组件清单没有按 id 删除的接口，会随已删除的应用一直保留，直到执行维护清理。`mobile` 项目在 390×844 的触屏尺寸上运行 `mobile.spec.ts`，`accessibility.spec.ts` 用 axe 在浅色和深色主题下扫描每个页面。任一标签页中的控制台报错、页面未捕获异常或 5xx 响应都会使测试失败，除非该 5xx 是测试自己路由并声明的（`expectServerError`）；违反契约的响应也会，因为控制台会将其记录为错误。路由返回的应答在送出前会先按该操作生成的 schema 校验（`contract`）。CI 在 [control.yml](../.github/workflows/control.yml) 的 `compose-smoke` 任务中运行该套件。
 
 检查无法覆盖的贡献规则见 [console/CONVENTIONS.md](../console/CONVENTIONS.md)（英文）。
 
-## 容器与 Nginx 代理
+## 控制台的提供方式
 
-`console/Dockerfile` 使用 Node Alpine 镜像构建 `dist/`，再通过 nginx Alpine 镜像（具体标签见 `console/Dockerfile`）在 `8080` 端口提供服务（在 `docker-compose.yml` 中映射到 `WEB_PORT=18091`）。镜像启动时用 `NGINX_PORT` 和 `API_UPSTREAM` 渲染 [console/nginx/default.conf.template](../console/nginx/default.conf.template)；Dockerfile 为 Compose 设置默认值，Helm chart 在 Kubernetes 中设置这两个变量。渲染后的配置：
+控制台由 API 直接提供：同一个地址既是控制台也是 API，浏览器只访问自己的来源。`api/Dockerfile` 使用 Node Alpine 镜像构建 `dist/`，并复制到 API 镜像中，镜像用 `OHMYRASP_CONSOLE_DIR` 指明该目录。未设置此变量的 API 不提供控制台。它的响应规则（[console.go](../api/internal/httpapi/console.go)）：
 
-- 将 `/api/` 代理到 `API_UPSTREAM`，并透传 `Host`、`X-Forwarded-For` 和 `X-Forwarded-Proto`。
-- 仅对成功响应为 `/assets/` 设置 `Cache-Control: public, max-age=31536000, immutable`，滚动升级期间旧 Pod 返回的 404 不会被缓存。
-- 为 `index.html` 设置 `Cache-Control: no-cache`，并将 SPA 路由回退到它，浏览器下次加载即可拿到新版本。
-- 为每个响应添加 [console/nginx/security-headers.conf](../console/nginx/security-headers.conf) 中的安全头。
+- `/api/` 和 `/v1/` 之外、没有对应操作的 `GET` 请求，返回该路径上的文件；没有该文件时返回 `index.html`，由其中的路由识别控制台页面。
+- `/assets/` 下的文件以内容命名，响应带 `Cache-Control: public, max-age=31536000, immutable`。缺失的文件返回 `404`，不会被缓存。
+- 其他文件带 `Cache-Control: no-cache` 和 `ETag`，浏览器下次加载即可拿到新版本。
+- 每个文件都带安全头，其中 `Content-Security-Policy` 只允许控制台自己的脚本。
 
 ## 源码目录结构
 
@@ -106,7 +106,6 @@ console/
     i18n/        文案目录（en 为源，zh 和 ja 必须符合其类型）与格式化函数
     lib/         会话、存储、主题、表单辅助、时间范围
     styles.css   浅色与深色的 Tailwind 主题 token
-  nginx/         容器配置模板与安全头
   scripts/       路由生成、生成代码检查、主题类名检查、单元测试解析器
 ```
 

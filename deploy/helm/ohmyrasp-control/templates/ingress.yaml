@@ -19,18 +19,22 @@ spec:
   {{- end }}
   rules:
     {{- range .Values.ingress.hosts }}
+    {{- $host := .host }}
     - host: {{ .host | quote }}
       http:
         paths:
-          {{- $paths := default (list (dict "path" "/" "pathType" "Prefix" "serviceName" "ohmyrasp-web" "servicePort" $.Values.service.webPort)) .paths }}
+          {{- $paths := default (list (dict "path" "/" "pathType" "Prefix" "serviceName" "ohmyrasp-api" "servicePort" $.Values.service.apiPort)) .paths }}
           {{- range $paths }}
+          {{- if eq (default "" .serviceName) "ohmyrasp-web" }}
+          {{- fail (printf "ingress host %s: the API serves the console now and the service ohmyrasp-web is gone. Set serviceName to ohmyrasp-api and servicePort to %v." $host $.Values.service.apiPort) }}
+          {{- end }}
           - path: {{ .path | quote }}
             pathType: {{ default "Prefix" .pathType }}
             backend:
               service:
-                name: {{ default "ohmyrasp-web" .serviceName }}
+                name: {{ default "ohmyrasp-api" .serviceName }}
                 port:
-                  number: {{ default $.Values.service.webPort .servicePort }}
+                  number: {{ default $.Values.service.apiPort .servicePort }}
           {{- end }}
     {{- end }}
 {{- end }}

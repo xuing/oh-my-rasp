@@ -1,0 +1,14 @@
+# The build context is the repository root; the image needs these two folders.
+*
+!api
+!console
+api/bin
+api/tmp
+**/.cache
+**/*.log
+console/node_modules
+console/dist
+console/test-results
+console/playwright-report
+console/e2e
+console/.vite

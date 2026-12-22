@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -29,8 +30,10 @@ import (
 )
 
 type Server struct {
-	store           control.Store
-	logger          *slog.Logger
+	store  control.Store
+	logger *slog.Logger
+	// console holds the built web console, or is nil (WithConsole).
+	console         fs.FS
 	rateLimiter     RateLimiter
 	rateLimit       int64
 	rateLimitWindow time.Duration
@@ -220,12 +223,16 @@ func (b *readToEnd) Read(p []byte) (int, error) {
 // walking it, mounts included: its middleware and fallbacks are not, a route
 // behind middleware of its own would run it before the edge and panics, and
 // so does a set of routes other than the spec's operations. A request no
-// route serves is answered by the router's own fallbacks, in the contract's
-// error shape.
+// route serves is answered by the router's own fallbacks: with the console
+// where the server has one, or in the contract's error shape.
 func (s *Server) serve(source chi.Routes) http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID, s.logRequests, middleware.Recoverer, closeUntilRead)
-	router.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+	router.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		if s.servesConsole(r) {
+			s.serveConsole(w, r)
+			return
+		}
 		writeErrorResponse(w, http.StatusNotFound, "not_found", "No operation is served at this path.", nil)
 	})
 	router.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
@@ -433,7 +440,8 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, key string, ask f
 // authorizeMetrics gates /metrics. With a configured token only that token
 // scrapes, installation-wide. Without one, a session token scrapes the
 // caller's applications, and an anonymous scrape is allowed, installation-wide,
-// only while no operator is restricted to some applications.
+// only while no operator is restricted to some applications and only to who
+// reaches the server directly: a proxy brings the console's visitors.
 func (s *Server) authorizeMetrics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -457,7 +465,7 @@ func (s *Server) authorizeMetrics(next http.Handler) http.Handler {
 				s.writeError(w, err)
 				return
 			}
-			if restricted {
+			if restricted || r.Header.Get("X-Forwarded-For") != "" {
 				s.refuseMetrics(w)
 				return
 			}

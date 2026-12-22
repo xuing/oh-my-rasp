@@ -58,13 +58,8 @@ render "$tmp_dir/hardened.yaml" \
   --set networkPolicy.enabled=true \
   --set networkPolicy.egress.enabled=true \
   --set autoscaling.api.enabled=true \
-  --set autoscaling.web.enabled=true \
   --set api.topologySpreadConstraints[0].maxSkew=1 \
   --set api.topologySpreadConstraints[0].topologyKey=kubernetes.io/hostname \
   --set api.topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway \
-  --set api.topologySpreadConstraints[0].labelSelector.matchLabels.app\\.kubernetes\\.io/name=ohmyrasp-api \
-  --set web.topologySpreadConstraints[0].maxSkew=1 \
-  --set web.topologySpreadConstraints[0].topologyKey=kubernetes.io/hostname \
-  --set web.topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway \
-  --set web.topologySpreadConstraints[0].labelSelector.matchLabels.app\\.kubernetes\\.io/name=ohmyrasp-web
+  --set api.topologySpreadConstraints[0].labelSelector.matchLabels.app\\.kubernetes\\.io/name=ohmyrasp-api
 validate hardened "$tmp_dir/hardened.yaml"

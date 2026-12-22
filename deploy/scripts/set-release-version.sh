@@ -70,13 +70,11 @@ if version_count != 1 or app_version_count != 1:
 chart_path.write_text(chart, encoding="utf-8")
 
 api_repository = f"{registry}/{namespace}/control-api"
-web_repository = f"{registry}/{namespace}/control-web"
 
 lines = values_path.read_text(encoding="utf-8").splitlines()
 section = None
 image_block = False
-repository_updated = {"api": False, "web": False}
-tag_updated = {"api": False, "web": False}
+repository_updated = tag_updated = False
 out = []
 
 for line in lines:
@@ -84,24 +82,19 @@ for line in lines:
         section = line.split(":", 1)[0]
         image_block = False
 
-    if section in {"api", "web"} and re.match(r"^  image:\s*$", line):
+    if section == "api" and re.match(r"^  image:\s*$", line):
         image_block = True
         out.append(line)
         continue
 
-    if image_block and section == "api" and re.match(r"^    repository:\s*", line):
+    if image_block and re.match(r"^    repository:\s*", line):
         out.append(f"    repository: {api_repository}")
-        repository_updated["api"] = True
+        repository_updated = True
         continue
 
-    if image_block and section == "web" and re.match(r"^    repository:\s*", line):
-        out.append(f"    repository: {web_repository}")
-        repository_updated["web"] = True
-        continue
-
-    if image_block and section in {"api", "web"} and re.match(r"^    tag:\s*", line):
+    if image_block and re.match(r"^    tag:\s*", line):
         out.append(f"    tag: {version}")
-        tag_updated[section] = True
+        tag_updated = True
         continue
 
     if image_block and line and not line.startswith("    "):
@@ -109,17 +102,8 @@ for line in lines:
 
     out.append(line)
 
-missing = [
-    f"{section}.{field}"
-    for section in ("api", "web")
-    for field, updated in (
-        ("image.repository", repository_updated[section]),
-        ("image.tag", tag_updated[section]),
-    )
-    if not updated
-]
-if missing:
-    raise SystemExit(f"missing expected values.yaml keys: {', '.join(missing)}")
+if not (repository_updated and tag_updated):
+    raise SystemExit("missing expected values.yaml keys: api.image.repository or api.image.tag")
 
 values_path.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY

@@ -113,7 +113,6 @@ cat >> "$notes_file" <<EOF
 - **Rust Host Daemon**: \`ohmyrasp-daemon-linux-amd64.tar.gz\`
 - **Control Plane Images & Helm Chart**:
   - \`${REGISTRY}/${IMAGE_NAMESPACE}/control-api:${VERSION}\`
-  - \`${REGISTRY}/${IMAGE_NAMESPACE}/control-web:${VERSION}\`
   - \`oci://${REGISTRY}/${IMAGE_NAMESPACE}/charts/ohmyrasp-control:${VERSION}\`
 
 ## Verification

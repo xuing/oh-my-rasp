@@ -40,8 +40,8 @@ case "$arch" in
     ;;
 esac
 
-# 1. Node.js (version pinned in console/Dockerfile)
-node_version="$(awk '$1 == "FROM" && $2 ~ /^node:/ { sub(/^node:/, "", $2); sub(/-.*/, "", $2); print $2; exit }' "$repo_root/console/Dockerfile")"
+# 1. Node.js (version pinned in api/Dockerfile)
+node_version="$(awk '$1 == "FROM" && $2 ~ /^node:/ { sub(/^node:/, "", $2); sub(/-.*/, "", $2); print $2; exit }' "$repo_root/api/Dockerfile")"
 node_dir="$HOME/.local/opt/node-v${node_version}-linux-${node_arch}"
 if [ ! -x "$node_dir/bin/node" ]; then
   tmp_node="$(mktemp "/tmp/node-v${node_version}.XXXXXX.tar.xz")"

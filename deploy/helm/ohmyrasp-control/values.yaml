@@ -8,8 +8,6 @@ serviceAccount:
 
 podSecurityContext:
   runAsNonRoot: true
-  fsGroup: 101
-  fsGroupChangePolicy: OnRootMismatch
   seccompProfile:
     type: RuntimeDefault
 
@@ -58,29 +56,9 @@ migrations:
   securityContext: {}
   resources: {}
 
-web:
-  image:
-    repository: ghcr.io/xuing/control-web
-    tag: 0.4.0
-  replicas: 2
-  podAnnotations: {}
-  podLabels: {}
-  nodeSelector: {}
-  affinity: {}
-  tolerations: []
-  topologySpreadConstraints: []
-  securityContext:
-    runAsUser: 101
-    runAsGroup: 101
-  writableRuntimeDirs:
-    enabled: true
-  resources: {}
-
 service:
   type: ClusterIP
   apiPort: 8080
-  webPort: 80
-  webTargetPort: 8080
 
 secrets:
   create: false
@@ -104,15 +82,12 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
-          serviceName: ohmyrasp-web
-          servicePort: 80
+          serviceName: ohmyrasp-api
+          servicePort: 8080
   tls: []
 
 podDisruptionBudgets:
   api:
-    enabled: true
-    minAvailable: 1
-  web:
     enabled: true
     minAvailable: 1
 
@@ -123,28 +98,15 @@ autoscaling:
     maxReplicas: 6
     targetCPUUtilizationPercentage: 70
     targetMemoryUtilizationPercentage: null
-  web:
-    enabled: false
-    minReplicas: 2
-    maxReplicas: 6
-    targetCPUUtilizationPercentage: 70
-    targetMemoryUtilizationPercentage: null
 
 networkPolicy:
   enabled: false
   ingress:
-    web:
-      from: []
     api:
-      from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: ohmyrasp-web
+      from: []
   egress:
     enabled: false
     api:
-      to: []
-    web:
       to: []
 
 monitoring:

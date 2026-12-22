@@ -6,11 +6,11 @@ The `console/` directory holds the OhMyRASP control-plane web console: a single-
 
 ## Technology Stack
 
-Versions are pinned in `console/package.json` and `console/Dockerfile`:
+Versions are pinned in `console/package.json` and `api/Dockerfile`:
 
 | Layer | Package |
 |---|---|
-| Runtime requirement | Node.js (range in `engines.node`; Node Alpine image tag in `console/Dockerfile`) |
+| Runtime requirement | Node.js (range in `engines.node`; Node Alpine image tag in `api/Dockerfile`) |
 | UI framework | `react`, `react-dom` |
 | Type checking | `typescript` and `@typescript/native` (aliases defined in `package.json`) |
 | Build tool | `vite` (`@vitejs/plugin-react`) |
@@ -80,18 +80,18 @@ npm run build       # typecheck and production build into dist/
 npm run test:live   # Playwright against a running stack (see below)
 ```
 
-`npm run test:live` drives the console of a running stack with Chromium (run `npx playwright install chromium` once). It targets `http://127.0.0.1:18091`, or `OHMYRASP_E2E_LIVE_URL`, and signs in as `OHMYRASP_E2E_ADMIN_EMAIL` / `OHMYRASP_E2E_ADMIN_PASSWORD`, falling back to the bootstrap admin from the environment or the root `.env`. Before the tests it seeds one application, whose names carry a run tag, through the generated client. Every object the run creates, through that client or in the browser, is recorded by id as the create answers (`e2e/owned.ts`), and teardown deletes exactly those, dependents first; the seeded events go to the recycle bin and are purged. Only an answer confirms a removal (success, or 404 for something already gone); whatever is not confirmed stays recorded, fails the run, and is retried by the next run's setup. The record, the stored session and the seed live under `e2e/.state/<host>/`, one directory per stack, and a lock there keeps a second run against the same stack from starting. The inventory the seeded instance reports has no removal by id and stays with its deleted application until a maintenance cleanup. The `mobile` project runs `mobile.spec.ts` on a 390×844 touch screen, and `accessibility.spec.ts` scans every page with axe in the light and dark themes. A console error, an uncaught page error or a 5xx answer in any tab fails the test, unless the test routed that 5xx itself and declared it (`expectServerError`), and so does a response that breaks the contract, because the console logs one as an error. A routed answer is checked against the operation's generated schema before it is served (`contract`). CI runs the suite in the `compose-smoke` job of [control.yml](../.github/workflows/control.yml).
+`npm run test:live` drives the console of a running stack with Chromium (run `npx playwright install chromium` once). It targets `http://127.0.0.1:18090`, or `OHMYRASP_E2E_LIVE_URL`, and signs in as `OHMYRASP_E2E_ADMIN_EMAIL` / `OHMYRASP_E2E_ADMIN_PASSWORD`, falling back to the bootstrap admin from the environment or the root `.env`. Before the tests it seeds one application, whose names carry a run tag, through the generated client. Every object the run creates, through that client or in the browser, is recorded by id as the create answers (`e2e/owned.ts`), and teardown deletes exactly those, dependents first; the seeded events go to the recycle bin and are purged. Only an answer confirms a removal (success, or 404 for something already gone); whatever is not confirmed stays recorded, fails the run, and is retried by the next run's setup. The record, the stored session and the seed live under `e2e/.state/<host>/`, one directory per stack, and a lock there keeps a second run against the same stack from starting. The inventory the seeded instance reports has no removal by id and stays with its deleted application until a maintenance cleanup. The `mobile` project runs `mobile.spec.ts` on a 390×844 touch screen, and `accessibility.spec.ts` scans every page with axe in the light and dark themes. A console error, an uncaught page error or a 5xx answer in any tab fails the test, unless the test routed that 5xx itself and declared it (`expectServerError`), and so does a response that breaks the contract, because the console logs one as an error. A routed answer is checked against the operation's generated schema before it is served (`contract`). CI runs the suite in the `compose-smoke` job of [control.yml](../.github/workflows/control.yml).
 
 Contributor rules that a check cannot see are in [console/CONVENTIONS.md](../console/CONVENTIONS.md).
 
-## Container and Nginx Proxy
+## Serving the Console
 
-`console/Dockerfile` builds `dist/` with a Node Alpine image and serves it from an nginx Alpine image (tags in `console/Dockerfile`) on port `8080` (`WEB_PORT=18091` in `docker-compose.yml`). At start the image renders [console/nginx/default.conf.template](../console/nginx/default.conf.template) from `NGINX_PORT` and `API_UPSTREAM`; the Dockerfile sets defaults for Compose and the Helm chart sets both for Kubernetes. The rendered config:
+The API serves the console, so one address is both and the browser calls its own origin. `api/Dockerfile` builds `dist/` with a Node Alpine image and copies it into the API image, which names the folder in `OHMYRASP_CONSOLE_DIR`. An API without that variable serves no console. What it answers ([console.go](../api/internal/httpapi/console.go)):
 
-- Proxies `/api/` to `API_UPSTREAM` with `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto`.
-- Serves `/assets/` with `Cache-Control: public, max-age=31536000, immutable` on successful responses only, so a 404 from an older pod during a rolling upgrade is never cached.
-- Sends `index.html` with `Cache-Control: no-cache` and falls back SPA routes to it, so browsers pick up a new release on the next load.
-- Adds the security headers in [console/nginx/security-headers.conf](../console/nginx/security-headers.conf) to every response.
+- Any `GET` outside `/api/` and `/v1/` that no operation serves gets the file at that path, or `index.html`, whose router knows the console's pages.
+- Files under `/assets/` are named by their content and sent with `Cache-Control: public, max-age=31536000, immutable`. A missing one is a `404` that no cache keeps.
+- Every other file is sent with `Cache-Control: no-cache` and an `ETag`, so browsers pick up a new release on the next load.
+- Every file carries the security headers, among them a `Content-Security-Policy` that allows only the console's own scripts.
 
 ## Source Layout
 
@@ -106,7 +106,6 @@ console/
     i18n/        catalogs (en is the source; zh and ja must match its type) and formatters
     lib/         session, storage, theme, form helpers, time ranges
     styles.css   Tailwind theme tokens for light and dark
-  nginx/         container config template and security headers
   scripts/       route generation, generated-code check, theme-class check, unit-test resolver
 ```
 

@@ -16,7 +16,7 @@
 | Upgrades: preflight, lock, migrations and their checksums | [upgrade.go](../../api/internal/storage/migrations/upgrade.go), [migrations.go](../../api/internal/storage/migrations/migrations.go), [installationlock.go](../../api/internal/storage/installationlock/installationlock.go), [036_add_worker_leases.sql](../../api/internal/storage/migrations/postgres/036_add_worker_leases.sql), [008_replace_rule_overhead_rollups.sql](../../api/internal/storage/migrations/clickhouse/008_replace_rule_overhead_rollups.sql) |
 | Low-cardinality Prometheus exposition | [metrics.go](../../api/internal/httpapi/metrics.go) |
 | Console API client generated from the contract (capabilities come from `GET /me`, so the console keeps no copy of the role matrix) | [openapi-ts.config.ts](../../console/openapi-ts.config.ts), [check-clean.ts](../../console/scripts/check-clean.ts), [me.ts](../../console/src/api/me.ts) |
-| Helm deployment and nginx proxy | [api-deployment.yaml](../../deploy/helm/ohmyrasp-control/templates/api-deployment.yaml), [web-deployment.yaml](../../deploy/helm/ohmyrasp-control/templates/web-deployment.yaml), [default.conf.template](../../console/nginx/default.conf.template) |
+| Helm deployment and serving the console | [api-deployment.yaml](../../deploy/helm/ohmyrasp-control/templates/api-deployment.yaml), [console.go](../../api/internal/httpapi/console.go) |
 
 ## Failure semantics and design contracts
 
