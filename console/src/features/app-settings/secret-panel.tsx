@@ -8,6 +8,7 @@ import { Button } from "@/ui/button";
 import { ConfirmDialog, DialogContent, SubjectDialog } from "@/ui/dialog";
 import { Panel } from "@/ui/page";
 import { Notice } from "@/ui/states";
+import { CodeBlock } from "@/ui/text";
 import { useAction } from "@/api/use-action";
 import { useDiscardGuard } from "@/ui/discard-guard";
 import { SecretReveal } from "../applications/secret-reveal";
@@ -82,7 +83,6 @@ export function SecretPanel({ app }: { app: Application }) {
         {(shown) => (
           <DialogContent
             dismissible={false}
-            className="max-w-2xl"
             title={t.appSettings.rotatedTitle}
             footer={
               <Button variant="primary" onClick={acknowledge}>
@@ -90,7 +90,10 @@ export function SecretPanel({ app }: { app: Application }) {
               </Button>
             }
           >
-            <SecretReveal app={app} secret={shown.secret} />
+            <SecretReveal secret={shown.secret} next={t.appSettings.rotatedNext}>
+              <p className="text-sm text-fg-muted">{t.appSettings.rotatedNextBody}</p>
+              <CodeBlock value={`OHMYRASP_APP_SECRET=${shown.secret}`} name={t.appSettings.rotatedVariable} />
+            </SecretReveal>
           </DialogContent>
         )}
       </SubjectDialog>

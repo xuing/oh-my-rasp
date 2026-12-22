@@ -387,6 +387,9 @@ export const en = {
       "Deletes the application and its environments. Its policies are archived, its alert rules deleted, and its instances are rejected from their next request. Events and inventory stay until cleanup.",
     deleteTitle: (name: string) => `Delete ${name}?`,
     deleted: (name: string) => `Deleted ${name}.`,
+    rotatedNext: "Put it on every host",
+    rotatedNextBody: "Replace the old secret where the daemon reads it, then restart the daemon. Your services do not need a restart.",
+    rotatedVariable: "Daemon setting",
   },
   charts: {
     showTable: "Show as table",

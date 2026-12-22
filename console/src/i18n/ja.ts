@@ -389,6 +389,9 @@ export const ja: Catalog = {
       "アプリケーションとその環境を削除します。ポリシーはアーカイブされ、アラートルールは削除され、インスタンスは次のリクエストから拒否されます。イベントと資産情報はクリーンアップまで残ります。",
     deleteTitle: (name) => `${name} を削除しますか？`,
     deleted: (name) => `${name} を削除しました。`,
+    rotatedNext: "各ホストに設定する",
+    rotatedNextBody: "デーモンが読み込む古いシークレットを置き換えて、デーモンを再起動します。サービスの再起動は不要です。",
+    rotatedVariable: "デーモンの設定",
   },
   charts: {
     showTable: "表で表示",

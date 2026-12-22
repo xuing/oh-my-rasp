@@ -17,6 +17,7 @@ import { Input, Textarea } from "@/ui/input";
 import { Select } from "@/ui/select";
 import { FormError } from "@/ui/form-error";
 import { applicationDescriptionSchema, applicationNameSchema, environmentKinds, environmentSchema } from "./schemas";
+import { ConnectInstance } from "./connect-instance";
 import { SecretReveal } from "./secret-reveal";
 import { useMe } from "@/api/me";
 import { firstAppPage } from "@/shell/nav";
@@ -77,7 +78,9 @@ function CreatedApplication({ created, close }: { created: ApplicationCreated; c
           />
         }
       >
-        <SecretReveal app={created.application} secret={created.secret} />
+        <SecretReveal secret={created.secret} next={t.connect.title}>
+          <ConnectInstance app={created.application} secret={created.secret} />
+        </SecretReveal>
       </DialogContent>
       {revealed.dialog}
     </>

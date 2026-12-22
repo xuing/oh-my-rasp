@@ -384,6 +384,9 @@ export const zh: Catalog = {
     dangerBody: "删除应用及其环境。它的策略会被归档，告警规则会被删除，实例下次请求会被拒绝。事件和资产清单在清理前会保留。",
     deleteTitle: (name) => `删除 ${name}？`,
     deleted: (name) => `已删除 ${name}。`,
+    rotatedNext: "更新每台主机",
+    rotatedNextBody: "把守护进程使用的旧密钥换成新的，然后重启守护进程。你的服务无需重启。",
+    rotatedVariable: "守护进程配置",
   },
   charts: {
     showTable: "以表格查看",

@@ -1,13 +1,12 @@
-import type { Application } from "@/api/gen/types.gen";
+import type { ReactNode } from "react";
 import { useI18n } from "@/i18n";
 import { Field } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Notice } from "@/ui/states";
 import { CopyButton } from "@/ui/text";
-import { ConnectInstance } from "./connect-instance";
 
-/** A secret the server returns once: shown in full, copyable, with the command that uses it. */
-export function SecretReveal({ app, secret }: { app: Application; secret: string }) {
+/** A secret the server returns once: shown in full, copyable, with what to do with it next. */
+export function SecretReveal({ secret, next, children }: { secret: string; next: string; children: ReactNode }) {
   const { t } = useI18n();
   return (
     <div className="grid gap-4">
@@ -28,8 +27,8 @@ export function SecretReveal({ app, secret }: { app: Application; secret: string
         )}
       </Field>
       <section className="grid gap-2">
-        <h3 className="text-sm font-semibold">{t.connect.title}</h3>
-        <ConnectInstance app={app} secret={secret} />
+        <h3 className="text-sm font-semibold">{next}</h3>
+        {children}
       </section>
     </div>
   );

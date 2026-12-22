@@ -31,7 +31,7 @@ test("an application is created, renamed, given an environment, rotated and dele
   const ready = page.getByRole("dialog", { name: t.applications.createdTitle(name) });
   await expect(ready.getByText(t.applications.secretOnce)).toBeVisible();
   await expect(ready.getByRole("textbox", { name: t.applications.secret })).toHaveValue(secret);
-  await expect(ready.getByText(secret)).toBeVisible(); // inside the connect command
+  await expect(ready.getByText(secret)).toBeVisible(); // as the daemon reads it
   await ready.getByRole("button", { name: t.common.close, exact: true }).click();
   await expect(ready).toBeHidden();
   await expect(page.getByRole("textbox", { name: t.applications.secret })).toHaveCount(0);
@@ -65,7 +65,7 @@ test("an application is created, renamed, given an environment, rotated and dele
   const next = (await (await rotation).json()) as { secret: string; secret_preview: string };
   const rotated = page.getByRole("dialog", { name: t.appSettings.rotatedTitle });
   await expect(rotated.getByRole("textbox", { name: t.applications.secret })).toHaveValue(next.secret);
-  await expect(rotated.getByText(next.secret)).toBeVisible(); // inside the connect command
+  await expect(rotated.getByText(next.secret)).toBeVisible(); // as the daemon reads it
   await rotated.getByRole("button", { name: t.common.close, exact: true }).click();
   await expect(page.getByText(t.appSettings.secretPreview(next.secret_preview))).toBeVisible();
   await expect(page.getByRole("textbox", { name: t.applications.secret })).toHaveCount(0);

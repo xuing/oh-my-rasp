@@ -142,7 +142,7 @@ export function DialogContent({ title, description, children, footer, className,
             </fieldset>
           </div>
         ) : null}
-        {footer ? <div className="flex flex-wrap items-center gap-2 px-5 pt-4 pb-5">{footer}</div> : <div className="h-5" />}
+        {footer ? <div className="flex flex-wrap items-center justify-end gap-2 px-5 pt-4 pb-5">{footer}</div> : <div className="h-5" />}
       </D.Content>
     </D.Portal>
   );
