@@ -52,7 +52,7 @@ export function UsersPage() {
     {
       id: "access",
       header: t.users.access,
-      width: 11,
+      width: 12.5,
       rank: 2,
       cell: (user) =>
         user.access.mode === "all" ? (

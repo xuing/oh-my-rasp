@@ -931,7 +931,7 @@ export const ja: Catalog = {
     ofDependencies: (share) => `依存関係全体の ${share}`,
     exploited: "悪用が確認済み",
     exploitedHint: "CISA の Known Exploited Vulnerabilities カタログに掲載",
-    criticalHint: "最も深刻な脆弱性がクリティカル",
+    criticalHint: "最も深刻な脆弱性が緊急",
     searchDependencies: "パッケージ名で検索",
     ecosystem: "エコシステム",
     risk: "リスク",

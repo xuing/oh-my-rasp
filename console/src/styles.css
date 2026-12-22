@@ -152,6 +152,10 @@
     /* A sliver of space where Chinese or Japanese meets a Latin word or a number, whichever way a sentence was put together. */
     text-autospace: normal;
   }
+  /* A line of Japanese breaks between phrases, never inside a word. */
+  :lang(ja) {
+    word-break: auto-phrase;
+  }
   body {
     @apply min-h-dvh font-sans text-sm leading-5;
   }
