@@ -26,6 +26,8 @@ test("an attack opens from the keyboard, shows what the agent reported, and clos
     expect(await sheet.evaluate((element) => element.contains(document.activeElement))).toBe(true);
   }
 
+  // From a control without a tooltip, whose own Escape comes first.
+  await sheet.getByRole("button", { name: t.common.close, exact: true }).focus();
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(page).not.toHaveURL(/[?&]event=/);

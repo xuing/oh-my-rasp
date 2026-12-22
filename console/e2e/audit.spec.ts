@@ -1,26 +1,35 @@
 import { readFile } from "node:fs/promises";
+import type { Page } from "@playwright/test";
 import { listAuditLogs } from "../src/api/gen/sdk.gen";
 import { expect, t, test } from "./fixtures";
 
 const creation = "application.create";
+const created = t.audit.actions[creation];
 
-test("the creation of the seeded application is listed, filterable by action, and opens with its details", async ({ page, seed }) => {
+async function showOnly(page: Page, action: string) {
+  await page.getByRole("button", { name: t.audit.action, exact: true }).click();
+  await page.getByRole("option", { name: action, exact: true }).click();
+}
+
+test("the log says in words who created the seeded application, filters by action, and opens an entry with its details", async ({ page, seed }) => {
   await page.goto("/admin/audit");
   await expect(page.getByRole("heading", { level: 1, name: t.nav.audit, exact: true })).toBeVisible();
 
-  await page.getByPlaceholder(t.audit.actionPlaceholder).fill(creation);
+  await showOnly(page, created);
   await expect(page).toHaveURL(/[?&]action=application\.create/);
   const row = page.getByRole("row").filter({ hasText: seed.application.id });
-  await expect(row).toBeVisible();
+  await expect(row).toContainText(created);
+  await expect(row).toContainText(seed.application.name);
   // Only the header row lacks the action once the filter has applied.
-  await expect(page.getByRole("row").filter({ hasNotText: creation })).toHaveCount(1);
+  await expect(page.getByRole("row").filter({ hasNotText: created })).toHaveCount(1);
 
   await row.getByRole("link").focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/[?&]entry=/);
-  const sheet = page.getByRole("dialog", { name: creation });
+  const sheet = page.getByRole("dialog", { name: created });
   await expect(sheet.getByRole("heading", { name: t.audit.details })).toBeVisible();
   await expect(sheet).toContainText(seed.application.name);
+  await expect(sheet).toContainText(creation);
   await expect(sheet).toContainText(seed.application.id);
 
   await page.keyboard.press("Escape");
@@ -29,9 +38,9 @@ test("the creation of the seeded application is listed, filterable by action, an
 
 test("the filtered log exports as a CSV file naming the action", async ({ page, seed }) => {
   await page.goto("/admin/audit");
-  await page.getByPlaceholder(t.audit.actionPlaceholder).fill(creation);
+  await showOnly(page, created);
   // The person exports what the list shows once it has applied the filter.
-  await expect(page.getByRole("row").filter({ hasText: "policy.create" })).toHaveCount(0);
+  await expect(page.getByRole("row").filter({ hasText: t.audit.actions["policy.create"] })).toHaveCount(0);
   await expect(page.getByRole("row").filter({ hasText: seed.application.id })).toBeVisible();
 
   const download = page.waitForEvent("download");
@@ -67,7 +76,7 @@ test("a link to an entry opens it when the list on screen does not hold it, and 
   // The filter matches nothing, so the sheet can only have read the entry by its id.
   await page.goto(`/admin/audit?action=no.such.action&entry=${entry.id}`);
   await expect(page.getByText(t.audit.filteredTitle)).toBeVisible();
-  const sheet = page.getByRole("dialog", { name: creation });
+  const sheet = page.getByRole("dialog", { name: created });
   await expect(sheet).toContainText(seed.application.id);
 
   await page.goto("/admin/audit?entry=no_such_entry");

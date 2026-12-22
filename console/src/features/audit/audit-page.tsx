@@ -4,11 +4,13 @@ import { Download, History } from "lucide-react";
 import { actorName } from "@/api/actor";
 import { getAuditLogOptions, listAuditLogsInfiniteOptions, listUsersOptions } from "@/api/gen/@tanstack/react-query.gen";
 import { exportAuditLogs } from "@/api/gen/sdk.gen";
-import type { Actor, AuditLog } from "@/api/gen/types.gen";
+import type { Actor, AuditAction, AuditLog } from "@/api/gen/types.gen";
+import { zAuditAction } from "@/api/gen/zod.gen";
 import { useMe } from "@/api/me";
 import { cursorPaging } from "@/api/paging";
 import { ApiError } from "@/api/errors";
 import { useI18n } from "@/i18n";
+import type { Catalog } from "@/i18n/catalog";
 import { LoadMore } from "@/ui/load-more";
 import { downloadText } from "@/lib/download";
 import { timeRangeLabel, timeRanges, useAnchoredRange } from "@/lib/time-range";
@@ -30,6 +32,30 @@ import { FilterBar } from "@/ui/filter-bar";
 import { PickFilter } from "@/ui/facet-filter";
 
 const route = getRouteApi("/_app/admin/audit");
+
+/** What was done, in words; an entry of an earlier version may hold a name this one no longer records, shown as it is. */
+const actionLabel = (t: Catalog, action: string) => (Object.hasOwn(t.audit.actions, action) ? t.audit.actions[action as AuditAction] : action);
+
+/** What stands for an object without an id where the action already says what it was. */
+const saidByAction = new Set(["session", "system-settings", "operational-data"]);
+
+/** What it was done to: by the name it had then, over its id, which stays the same whatever it is called now. */
+function ResourceCell({ entry }: { entry: AuditLog }) {
+  const { t, fmt } = useI18n();
+  const count = entry.details?.count;
+  if (typeof count === "number") return <span className="block truncate">{t.audit.items(fmt.number(count))}</span>;
+  if (saidByAction.has(entry.resource)) return null;
+  return (
+    <span className="grid min-w-0 gap-0.5">
+      {entry.resource_name ? <span className="truncate">{entry.resource_name}</span> : null}
+      <span className="truncate font-mono text-xs text-fg-muted">{entry.resource}</span>
+    </span>
+  );
+}
+
+/** The application and environment an assignment or a setting is for, as they were called then. */
+const placeOf = ({ details }: AuditLog) =>
+  [details?.application_name, details?.environment_name].filter((name) => typeof name === "string" && name !== "").join(" · ");
 
 function ActorCell({ actor }: { actor: Actor }) {
   const { t } = useI18n();
@@ -80,14 +106,19 @@ export function AuditPage() {
       id: "action",
       header: t.audit.action,
       primary: true,
-      cell: (entry) => <span className="block truncate font-mono text-[13px]">{entry.action}</span>,
+      cell: (entry) => (
+        <span className="grid min-w-0 gap-0.5">
+          <span className="truncate font-medium text-fg">{actionLabel(t, entry.action)}</span>
+          {placeOf(entry) ? <span className="truncate text-xs text-fg-muted">{placeOf(entry)}</span> : null}
+        </span>
+      ),
     },
     {
       id: "resource",
       header: t.audit.resource,
-      width: 20,
-      rank: 2,
-      cell: (entry) => <span className="block truncate font-mono text-[13px] text-fg-muted">{entry.resource}</span>,
+      width: 22,
+      rank: 1,
+      cell: (entry) => <ResourceCell entry={entry} />,
     },
   ];
 
@@ -105,22 +136,12 @@ export function AuditPage() {
       />
       <FilterBar
         search={
-          <>
-            <SearchBox
-              value={search.action ?? ""}
-              onCommit={(action) => setSearch({ action: action || undefined })}
-              label={t.audit.actionFilter}
-              placeholder={t.audit.actionPlaceholder}
-              className="sm:w-60"
-            />
-            <SearchBox
-              value={search.resource ?? ""}
-              onCommit={(resource) => setSearch({ resource: resource || undefined })}
-              label={t.audit.resourceFilter}
-              placeholder={t.audit.resourcePlaceholder}
-              className="sm:w-60"
-            />
-          </>
+          <SearchBox
+            value={search.resource ?? ""}
+            onCommit={(resource) => setSearch({ resource: resource || undefined })}
+            label={t.audit.resourceFilter}
+            placeholder={t.audit.resourcePlaceholder}
+          />
         }
         range={
           <Select
@@ -133,6 +154,12 @@ export function AuditPage() {
         }
         onClear={filtered ? () => setSearch({ actor: undefined, action: undefined, resource: undefined }) : undefined}
       >
+        <PickFilter
+          label={t.audit.action}
+          value={search.action}
+          onChange={(action) => setSearch({ action })}
+          options={zAuditAction.options.map((action) => ({ value: action as string, label: t.audit.actions[action] }))}
+        />
         {users.data ? (
           <PickFilter
             label={t.audit.actor}
@@ -172,7 +199,12 @@ function AuditSheet({ entryId, loaded, onClose }: { entryId: string | undefined;
   const gone = query.error instanceof ApiError && query.error.code === "not_found";
 
   return (
-    <Sheet open={entryId !== undefined} onOpenChange={(open) => !open && onClose()} title={entry?.action ?? t.audit.entry}>
+    <Sheet
+      open={entryId !== undefined}
+      onOpenChange={(open) => !open && onClose()}
+      title={entry ? actionLabel(t, entry.action) : t.audit.entry}
+      description={entry?.resource_name}
+    >
       {entry ? <AuditEntry entry={entry} /> : <SheetPlaceholder query={query} gone={gone} />}
     </Sheet>
   );
@@ -196,7 +228,7 @@ function AuditEntry({ entry }: { entry: AuditLog }) {
               </span>
             ),
           },
-          { label: t.audit.action, value: <span className="font-mono text-[13px]">{entry.action}</span> },
+          { label: t.audit.actionCode, value: <span className="font-mono text-[13px]">{entry.action}</span> },
           { label: t.audit.resource, value: <Identifier value={entry.resource} name={t.audit.resource} /> },
         ]}
       />
