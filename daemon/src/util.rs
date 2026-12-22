@@ -34,7 +34,7 @@ pub fn now_rfc3339() -> String {
 }
 
 /// Current UTC time truncated to the start of the minute as RFC3339 (e.g. `2026-06-06T12:00:00Z`),
-/// matching ClickHouse `rule_overhead_rollups_v2` minute buckets.
+/// matching the minute rows in which the control plane keeps rule timings.
 pub fn now_minute_rfc3339() -> String {
     OffsetDateTime::now_utc()
         .replace_second(0)
