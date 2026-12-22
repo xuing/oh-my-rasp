@@ -318,13 +318,16 @@ func (f BaselineFinding) AgentDisplayName() string {
 	return cmp.Or(f.AgentAlias, f.AgentHostname, f.AgentID)
 }
 
-// BaselineFindingQuery filters findings; the caller's applications come from
-// the context (tenancy.FromContext).
+// BaselineFindingQuery filters findings, for the list of them and the list of
+// their checks; the caller's applications come from the context
+// (tenancy.FromContext).
 type BaselineFindingQuery struct {
 	ApplicationID string
 	EnvironmentID string
 	Severity      string
 	Status        string
+	// CheckID keeps one check, by its exact id.
+	CheckID string
 	// Q matches the title, check id or resource, ignoring case.
 	Q      string
 	Limit  int
@@ -333,6 +336,26 @@ type BaselineFindingQuery struct {
 
 type BaselineFindingPage struct {
 	Items []BaselineFinding
+	Total int
+}
+
+// BaselineCheck is one check over the findings a query selects: how many have
+// each status, and what the one observed last says of the check.
+type BaselineCheck struct {
+	CheckID     string
+	Title       string
+	Category    string
+	Severity    string
+	Remediation string
+	Failed      int
+	Warning     int
+	Passed      int
+	Suppressed  int
+	ObservedAt  time.Time
+}
+
+type BaselineCheckPage struct {
+	Items []BaselineCheck
 	Total int
 }
 

@@ -241,6 +241,11 @@ request_json POST /api/v1/baseline-findings "$tmp_dir/baseline.json" '{"applicat
 request_json GET "/api/v1/baseline-findings?application_id=$app_id&environment_id=$env_id&severity=medium&status=warning&q=jvm.security&limit=1" "$tmp_dir/baseline-filtered.json" "" "${auth[@]}"
 require_non_empty "filtered baseline finding" "$(json_get "$tmp_dir/baseline-filtered.json" items.0.id)"
 require_non_empty "filtered baseline check" "$(json_get "$tmp_dir/baseline-filtered.json" items.0.check_id)"
+request_json GET "/api/v1/baseline-checks?application_id=$app_id&environment_id=$env_id" "$tmp_dir/baseline-checks.json" "" "${auth[@]}"
+if [[ "$(json_get "$tmp_dir/baseline-checks.json" items.0.warning)" != "1" ]]; then
+  echo "baseline checks did not count the ingested warning" >&2
+  exit 1
+fi
 request_json GET "/api/v1/analytics/observability?application_id=$app_id&environment_id=$env_id" "$tmp_dir/observability-filtered.json" "" "${auth[@]}"
 request_json POST /api/v1/maintenance/cleanup "$tmp_dir/maintenance-cleanup-preview.json" '{"application_id":"'"$app_id"'","before":"1970-01-01T00:00:00Z","dry_run":true}' "${auth[@]}"
 if [[ "$(json_get "$tmp_dir/maintenance-cleanup-preview.json" dry_run)" != "True" && "$(json_get "$tmp_dir/maintenance-cleanup-preview.json" dry_run)" != "true" ]]; then

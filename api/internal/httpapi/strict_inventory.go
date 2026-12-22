@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/csv"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -88,25 +87,59 @@ func (s *strictServer) ExportDependencies(ctx context.Context, request generated
 	return dependencyExport{ctx: ctx, store: s.server.store, query: query}, nil
 }
 
-func (s *strictServer) ListBaselineChecks(context.Context, generated.ListBaselineChecksRequestObject) (generated.ListBaselineChecksResponseObject, error) {
-	return nil, errors.New("listBaselineChecks is not served yet")
+func (s *strictServer) ListBaselineChecks(ctx context.Context, request generated.ListBaselineChecksRequestObject) (generated.ListBaselineChecksResponseObject, error) {
+	query, err := baselineQuery(generated.ListBaselineFindingsParams{
+		ApplicationId: request.Params.ApplicationId, EnvironmentId: request.Params.EnvironmentId, Severity: request.Params.Severity,
+		Status: request.Params.Status, Q: request.Params.Q, Limit: request.Params.Limit, Offset: request.Params.Offset,
+	})
+	if err != nil {
+		return nil, err
+	}
+	page, err := s.server.store.ListBaselineChecks(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]generated.BaselineCheck, len(page.Items))
+	for i, check := range page.Items {
+		items[i] = generated.BaselineCheck{
+			CheckId:     check.CheckID,
+			Title:       check.Title,
+			Category:    check.Category,
+			Severity:    generated.BaselineSeverity(check.Severity),
+			Remediation: presentString(check.Remediation),
+			Failed:      check.Failed,
+			Warning:     check.Warning,
+			Passed:      check.Passed,
+			Suppressed:  check.Suppressed,
+			ObservedAt:  check.ObservedAt,
+		}
+	}
+	return generated.ListBaselineChecks200JSONResponse{Items: items, Total: page.Total}, nil
+}
+
+// baselineQuery reads the filters and the page listBaselineFindings and
+// listBaselineChecks share.
+func baselineQuery(p generated.ListBaselineFindingsParams) (control.BaselineFindingQuery, error) {
+	query := control.BaselineFindingQuery{
+		ApplicationID: stringFromPointer(p.ApplicationId),
+		EnvironmentID: stringFromPointer(p.EnvironmentId),
+		CheckID:       stringFromPointer(p.CheckId),
+		Q:             stringFromPointer(p.Q),
+	}
+	if p.Severity != nil {
+		query.Severity = string(*p.Severity)
+	}
+	if p.Status != nil {
+		query.Status = string(*p.Status)
+	}
+	var err error
+	query.Limit, query.Offset, err = control.InventoryPaging(p.Limit, p.Offset)
+	return query, err
 }
 
 func (s *strictServer) ListBaselineFindings(ctx context.Context, request generated.ListBaselineFindingsRequestObject) (generated.ListBaselineFindingsResponseObject, error) {
-	params := request.Params
-	query := control.BaselineFindingQuery{
-		ApplicationID: stringFromPointer(params.ApplicationId),
-		EnvironmentID: stringFromPointer(params.EnvironmentId),
-		Q:             stringFromPointer(params.Q),
-	}
-	if params.Severity != nil {
-		query.Severity = string(*params.Severity)
-	}
-	if params.Status != nil {
-		query.Status = string(*params.Status)
-	}
-	var err error
-	if query.Limit, query.Offset, err = control.InventoryPaging(params.Limit, params.Offset); err != nil {
+	query, err := baselineQuery(request.Params)
+	if err != nil {
 		return nil, err
 	}
 	page, err := s.server.store.ListBaselineFindings(ctx, query)

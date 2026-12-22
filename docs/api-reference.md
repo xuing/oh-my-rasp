@@ -146,7 +146,8 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/dependencies` | App headers | Ingest dependency observation (`202`) |
 | `GET` | `/api/v1/dependencies/export` | Bearer | Export dependency observations |
 | `GET` | `/api/v1/dependencies/summary` | Bearer | Aggregate dependency summary (`application_id`, `agent_id`) |
-| `GET` | `/api/v1/baseline-findings` | Bearer | List baseline posture findings (`application_id`, `environment_id`, `agent_id`, `severity`, `status`, `category`, `observed_after`, `observed_before`, `limit`) |
+| `GET` | `/api/v1/baseline-checks` | Bearer | List baseline findings by check, the worst first (`application_id`, `environment_id`, `severity`, `status`, `q`, `limit`, `offset`), each with its number of findings by status |
+| `GET` | `/api/v1/baseline-findings` | Bearer | List baseline findings (the same filters, and `check_id` for the hosts of one check) |
 | `POST` | `/api/v1/baseline-findings` | App headers | Ingest baseline finding (`202`) |
 
 ### Analytics and Observability
