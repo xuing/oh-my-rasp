@@ -195,7 +195,7 @@ An event detected inside an HTTP request carries the address of the request's pe
 
 The agent does not read `X-Forwarded-For`: a client can send any value in it. Behind a reverse proxy the peer is the proxy, until the container is told which proxies to trust and resolves the client's address itself. On Tomcat that is the [`RemoteIpValve`](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html#Remote_IP_Valve), which has to run before the application; other containers have an equivalent.
 
-The address is personal data. The daemon uploads it with the event, and the control plane keeps it in PostgreSQL until the event is purged. It is not copied to ClickHouse. Exported regression cases leave it out, also where a proxy repeated it in a header such as `X-Forwarded-For`.
+The address is personal data. The daemon uploads it with the event, and the control plane keeps it in PostgreSQL until the event is purged. It is not copied to ClickHouse. Exported regression cases and the provider of the [decision model](decision-model.md#broker-architecture-and-trust-boundary) do not get it, not even where a proxy repeated it in a header such as `X-Forwarded-For`.
 
 ## Hooks that did not apply
 

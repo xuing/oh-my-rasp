@@ -524,7 +524,6 @@ final class BackportSemanticHooks {
     String uri = servletRequest == null ? "" : requestUri(servletRequest);
     String query = servletRequest == null ? "" : requestQuery(servletRequest);
     String contentType = servletRequest == null ? "" : requestHeader(servletRequest, "Content-Type");
-    String remoteAddr = snap == null ? "" : snap.remoteAddr;
     Map<String, String> params = new LinkedHashMap<String, String>();
     // Omit form-body-derived parameters when the request carried a body (matching primary publicEnvelope).
     boolean hasBody = BackportProcessNetworkHooks.requestHasBody();
@@ -545,8 +544,7 @@ final class BackportSemanticHooks {
         }
       }
     }
-    return new SemanticContext.RequestInfo(
-        method, uri, query, contentType, remoteAddr, null, params);
+    return new SemanticContext.RequestInfo(method, uri, query, contentType, null, params);
   }
 
   private static boolean evaluateDeclarative(

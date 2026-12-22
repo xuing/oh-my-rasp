@@ -254,7 +254,6 @@ final class SemanticDecisionEngineTest {
               "/api/users",
               "user[password]=" + sentinel + "_q1&callback=/reset?token=" + sentinel + "_q2&q=1",
               "application/json",
-              "127.0.0.1",
               headers,
               params);
 
@@ -373,7 +372,7 @@ final class SemanticDecisionEngineTest {
       // 4. Excluded URI (/api/healthz) skips even though /api/* is allowlisted.
       SemanticContext.RequestInfo excludedReq =
           new SemanticContext.RequestInfo(
-              "GET", "/api/healthz", "", "", "127.0.0.1", null, null);
+              "GET", "/api/healthz", "", "", null, null);
       SemanticDecisionEngine.Outcome excludedOutcome =
           SemanticDecisionEngine.evaluate(
               client,
@@ -700,7 +699,7 @@ final class SemanticDecisionEngineTest {
             ctrlChars.toString() + ctrlChars.toString(),
             null,
             new SemanticContext.RequestInfo(
-                "POST", "/api/x", "", "application/json", "127.0.0.1", hugeHeaders, hugeParams),
+                "POST", "/api/x", "", "application/json", hugeHeaders, hugeParams),
             null);
     assertTrue(
         hugeJson.getBytes(StandardCharsets.UTF_8).length <= 64 * 1024,
@@ -883,7 +882,6 @@ final class SemanticDecisionEngineTest {
                 "/api/v1/protected/search?token=secret123",
                 "token=secret123",
                 "text/plain",
-                "127.0.0.1",
                 Collections.<String, String>emptyMap(),
                 Collections.<String, String>emptyMap()),
             null,

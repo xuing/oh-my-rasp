@@ -3,6 +3,9 @@
 //! It is personal data. The daemon uploads the one the container names, `request.remote_addr`,
 //! with the event it belongs to. Nothing else that leaves the host needs it.
 
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
 /// The headers in which a proxy names the client it forwards a request for.
@@ -36,4 +39,11 @@ pub fn remove_from(request: &mut Map<String, Value>) -> Vec<String> {
         });
     }
     removed
+}
+
+/// Reads a request's headers without the ones that hold the address.
+pub fn without<'de, D: Deserializer<'de>>(from: D) -> Result<BTreeMap<String, String>, D::Error> {
+    let mut headers = BTreeMap::<String, String>::deserialize(from)?;
+    headers.retain(|name, _| !is_address(name));
+    Ok(headers)
 }

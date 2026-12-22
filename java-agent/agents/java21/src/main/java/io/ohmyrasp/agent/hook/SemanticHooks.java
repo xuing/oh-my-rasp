@@ -529,7 +529,6 @@ final class SemanticHooks {
         safeReq.uri(),
         safeReq.query(),
         contentType,
-        "",
         safeReq.headers(),
         flatParams);
   }
