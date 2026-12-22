@@ -61,7 +61,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | `POST` | `/api/v1/auth/login` | None | Exchange email/password for operator session token and user object |
-| `GET` | `/api/v1/me` | Bearer | Current authenticated user (`profile:read`) |
+| `GET` | `/api/v1/me` | Bearer | Current authenticated user and the capabilities they hold (any signed-in user) |
 | `GET` | `/api/v1/users` | Bearer (`admin`) | List users (`search`, `role`, `status` filters) |
 | `POST` | `/api/v1/users` | Bearer (`admin`) | Create user (`201`) |
 | `GET` | `/api/v1/users/{userID}` | Bearer (`admin`) | Get one user as the list shows them |
@@ -166,7 +166,7 @@ All `GET /api/v1/events/{attack,hook,performance,crash,error}` routes accept opt
 | `GET` | `/api/v1/system-settings` | Bearer | Read the installation's settings (`public_url`, `agent_minimum_version`) |
 | `PATCH` | `/api/v1/system-settings` | Bearer (`admin`) | Set or `clear` system settings at `expected_revision` |
 | `GET` | `/api/v1/system/version` | Bearer | Control-plane component version metadata |
-| `POST` | `/api/v1/maintenance/cleanup` | Bearer (`admin`) | Preview (`dry_run`) or apply operational data cleanup before a cutoff, for `scope` `installation` or `application` (`confirmation: DELETE` required to apply; writes `maintenance.cleanup` audit entry) |
+| `POST` | `/api/v1/maintenance/cleanup` | Bearer (`admin`) | Preview (`dry_run`) or apply operational data cleanup before a cutoff, for `scope` `installation` or `application` (`confirmation: DELETE` required to apply; the deletions and the `maintenance.cleanup` audit entry commit together, and analytics follows at the projection's next reconcile) |
 | `GET` | `/api/v1/alert-rules` | Bearer | List alert rules (`application_id` filter) |
 | `POST` | `/api/v1/alert-rules` | Bearer (`admin`, `security_engineer`) | Create alert rule (`201`) |
 | `GET` | `/api/v1/alert-rules/{alertRuleID}` | Bearer | Get one alert rule |
