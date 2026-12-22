@@ -1,6 +1,6 @@
 # Helm Production Install Runbook
 
-This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, ClickHouse, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api` (with an optional `migrate` initContainer), `ohmyrasp-web`, Services, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
+This runbook covers installing the `ohmyrasp-control` Helm chart ([deploy/helm/ohmyrasp-control](../../deploy/helm/ohmyrasp-control)) into a Kubernetes cluster with existing PostgreSQL, Valkey, ingress, and TLS infrastructure. The chart deploys `ohmyrasp-api` (with an optional `migrate` initContainer), its Service, optional Secret, and optional Ingress/NetworkPolicy/HPA/monitoring ConfigMaps.
 
 ## Backing Service Secret
 
@@ -12,7 +12,6 @@ secrets:
   name: ohmyrasp-control-env
   data:
     postgresDsn: postgres://ohmyrasp:<password>@postgres.example:5432/ohmyrasp?sslmode=require
-    clickhouseDsn: clickhouse://ohmyrasp:<password>@clickhouse.example:9000?database=ohmyrasp
     valkeyAddr: valkey.example:6379
     valkeyUsername: ohmyrasp
     valkeyPassword: <password>
@@ -31,7 +30,6 @@ An existing Secret must provide these keys. `OHMYRASP_METRICS_TOKEN` is optional
 
 ```text
 OHMYRASP_POSTGRES_DSN
-OHMYRASP_CLICKHOUSE_DSN
 OHMYRASP_VALKEY_ADDR
 OHMYRASP_VALKEY_USERNAME
 OHMYRASP_VALKEY_PASSWORD
@@ -41,7 +39,7 @@ OHMYRASP_METRICS_TOKEN
 
 When `secrets.create=false` and `secrets.existingSecret=""`, the chart falls back to plain `api.env` values (for local rendering and non-sensitive development installs only); `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD` still references `ohmyrasp-control-env` (optionally, as above) unless `api.env.bootstrapAdminPassword` is explicitly set.
 
-Background worker tuning (`api.env.alertDelivery*`, `api.env.eventProjection*`), `api.env.metricsCacheTtl`, and `api.env.trustedProxies` (`OHMYRASP_TRUSTED_PROXIES`, comma-separated proxy/ingress IPs or CIDRs; empty by default so forwarded headers are ignored unless explicitly trusted) are exposed in `values.yaml`. `api.replicas` supports multi-replica HA (default pinned in `deploy/helm/ohmyrasp-control/values.yaml`) because alert delivery workers coordinate via Postgres `FOR UPDATE SKIP LOCKED` leases and one replica at a time rebuilds the analytics event projection under a Postgres advisory lock.
+Alert delivery tuning (`api.env.alertDelivery*`), `api.env.metricsCacheTtl`, and `api.env.trustedProxies` (`OHMYRASP_TRUSTED_PROXIES`, comma-separated proxy/ingress IPs or CIDRs; empty by default so forwarded headers are ignored unless explicitly trusted) are exposed in `values.yaml`. `api.replicas` supports multi-replica HA (default pinned in `deploy/helm/ohmyrasp-control/values.yaml`) because alert delivery workers coordinate via Postgres `FOR UPDATE SKIP LOCKED` leases.
 
 ## Ingress and TLS
 

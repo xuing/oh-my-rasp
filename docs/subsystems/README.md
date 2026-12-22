@@ -5,7 +5,7 @@ Each page in this directory documents one architectural boundary of OhMyRASP. Pa
 | Subsystem | Scope | Contract page |
 |---|---|---|
 | Java agent | Rule registry, shared Java 8 decision core, ASM hooks, redaction, and per-rule timing | [Java agent](java-agent.md) |
-| Control plane and console | Single-source Go rule catalogue, lease workers, batch ingest, ClickHouse rollups, OpenAPI TS, and RBAC | [Control plane](control-plane.md) |
+| Control plane and console | Single-source Go rule catalogue, lease workers, batch ingest, rule-timing rollups, OpenAPI TS, and RBAC | [Control plane](control-plane.md) |
 | Host daemon | Two-file contract, atomic writes, local console auth, inode cursor, WAL outbox, and batch shipper | [Host daemon](daemon.md) |
 | Continuous quality loop | North-star metrics, zero-FP invariant, shrink-only ratchets, A/B startup benchmarks, and lessons escalation | [Quality loop](quality-loop.md) |
 

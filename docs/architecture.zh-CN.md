@@ -45,7 +45,7 @@ Go 后端（`cmd/ohmyrasp-api`）基于 `net/http`、`chi`、结构化 `slog` JS
 - 策略集全生命周期（草稿规则、校验、模拟、不可变版本发布、灰度放量、回滚），以及 Agent 注册、心跳与策略拉取。
 - 安全事件（含软删除/恢复/彻底清理回收站）、依赖清单、基线风险项与运行时开销报告的摄入与筛选查询。
 - 系统级与应用级设置、维护清理与告警规则评估。
-- 后台工作协程（`AlertDeliveryWorker` 与 `EventProjectionWorker`）以及 `/metrics` 上的 Prometheus 指标暴露（可选用 `OHMYRASP_METRICS_TOKEN` 保护）。
+- 告警投递（`AlertDeliveryWorker`）以及 `/metrics` 上的 Prometheus 指标暴露（可选用 `OHMYRASP_METRICS_TOKEN` 保护）。
 
 接口详情与运行时配置见 [API Reference](api-reference.md)（英文）。
 
@@ -57,7 +57,7 @@ Go 后端（`cmd/ohmyrasp-api`）基于 `net/http`、`chi`、结构化 `slog` JS
 
 | 拓扑 | 组件 | 控制与遥测路径 | 主要适用场景 |
 |---|---|---|---|
-| 完整控制平面 | Java agent + 宿主机守护进程 + `api` + `console` + PostgreSQL、ClickHouse、Valkey、Prometheus/Alertmanager/Grafana | Agent -> `events.jsonl` -> Daemon -> `/api/v1` -> PostgreSQL + ClickHouse；策略 -> Daemon -> `control.json` -> Agent | 需要集中策略下发、RBAC、审计日志与分析的多主机生产集群。 |
+| 完整控制平面 | Java agent + 宿主机守护进程 + `api` + `console` + PostgreSQL、Valkey、Prometheus/Alertmanager/Grafana | Agent -> `events.jsonl` -> Daemon -> `/api/v1` -> PostgreSQL；策略 -> Daemon -> `control.json` -> Agent | 需要集中策略下发、RBAC、审计日志与分析的多主机生产集群。 |
 | 仅本地宿主机守护进程 | Java agent + 宿主机守护进程（`cloud.enabled = false`） | Agent -> `events.jsonl` -> Daemon `:7070` 控制台（令牌认证或 Unix socket）；运维人员 -> Daemon -> `control.json` -> Agent | 单机部署、离线隔离环境或本地延迟/攻击评估。 |
 | 独立 / shirudo 无守护进程模式 | 通过 `deploy/shirudo/` 打包的 Shirudo upatch JAR（通用 `ohmyrasp.jar`，或供固定 Java 版本主机使用的单线路 JAR，资产清单见[发布手册](runbooks/release.md)） | 不启动控制文件轮询线程，且除非启动时将 `log` 覆盖为文件，否则也不启动日志写盘线程；内置 `META-INF/ohmyrasp-shirudo.properties`；JSON 检测事件输出到 `stderr` | 无需守护进程和控制平面的不可变、ML-DSA-87 签名、TPM2 度量 [shirudo](https://github.com/shirudo-dev/shirudo) 目标机。 |
 
@@ -83,12 +83,11 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 
 ## 存储边界
 
-控制平面将持久化状态、分析数据与易失缓存拆分到三类后端存储（镜像固定在 `docker-compose.yml` 与 `deploy/docker-compose.ci-services.yml`；存储实现见 `api/internal/storage/`）：
+控制平面把状态保存在一个数据库中，并通过易失缓存让多个副本共享计数（镜像固定在 `docker-compose.yml` 与 `deploy/docker-compose.ci-services.yml`；存储实现见 `api/internal/storage/`）：
 
 | 存储 | 镜像 | 归属数据 | 持久性与故障行为 |
 |---|---|---|---|
-| **PostgreSQL** | `postgres` | 用户、哈希会话、应用与哈希密钥、环境、Agent、策略集与不可变发布版本、依赖清单、基线风险项、系统设置、告警规则/投递记录、审计日志与 `event_ingest_outbox`。 | 权威主库（`api/internal/storage/migrations/postgres/`）。 |
-| **ClickHouse** | `clickhouse/clickhouse-server` | 安全事件与性能事件的投影（不含事件内容），按月从 PostgreSQL 重建；依赖观测记录以及规则开销汇总表（`api/internal/storage/migrations/clickhouse/`）。 | 事件只写入 PostgreSQL 的 `event_ingest_outbox`。ClickHouse 不可达期间，发生变化的月份保持待重建，恢复后由 `EventProjectionWorker` 重建（`ohmyrasp_event_projection_unprojected_months`）。 |
+| **PostgreSQL** | `postgres` | 用户、哈希会话、应用与哈希密钥、环境、Agent、策略集与不可变发布版本、依赖清单、基线风险项、系统设置、告警规则/投递记录、审计日志、全部事件（`event_ingest_outbox`）以及 Agent 上报的规则耗时（`rule_overhead_rollups`）。 | 权威主库（`api/internal/storage/migrations/postgres/`）。控制台的概览页与可观测性页在打开时直接由它计算。 |
 | **Valkey** | `valkey/valkey` | 原子固定窗口限流计数器（`ohmyrasp:ratelimit:*`，默认每 `1m` `600` 次请求）以及分布式登录节流状态（`ohmyrasp:login-throttle:*`）。 | 仅作易失缓存（`api/internal/storage/valkey/cache.go`）。其中只有这些计数，会话在每次请求时都从 PostgreSQL 读取。Agent 策略文档从不缓存：每次拉取都在同一个快照内由 PostgreSQL 构建，因此策略、分配或设置的变更会体现在下一次拉取中。 |
 
 ## RBAC 与审计边界

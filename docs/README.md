@@ -28,7 +28,7 @@ Current system documentation, operational runbooks, development ledgers, and gen
 
 | Runbook | Description |
 |---|---|
-| [Backup and Restore](runbooks/backup-restore.md) | Backing up and restoring PostgreSQL and ClickHouse platform state. |
+| [Backup and Restore](runbooks/backup-restore.md) | Backing up and restoring the control plane's state in PostgreSQL. |
 | [Helm Production](runbooks/helm-production.md) | Deploying the control plane to Kubernetes with the Helm chart. |
 | [Observability](runbooks/observability.md) | Prometheus, Grafana, Alertmanager, and `/metrics` configuration. |
 | [Release](runbooks/release.md) | Versioning, GHCR images, OCI Helm chart, and GitHub Release publishing. |

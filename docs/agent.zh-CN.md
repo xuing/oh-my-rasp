@@ -195,7 +195,7 @@ Agent 刻意把类加载开销前置到启动阶段，换取业务线程热路�
 
 Agent 不读取 `X-Forwarded-For`：客户端可以在其中填写任意值。位于反向代理之后时，对端就是代理本身，除非容器配置了受信任的代理并自行解析客户端地址。Tomcat 使用 [`RemoteIpValve`](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html#Remote_IP_Valve)，它必须先于应用执行；其他容器有对应的机制。
 
-该地址属于个人数据。daemon 会随事件上传它，控制面将其保存在 PostgreSQL 中，直到事件被彻底清除。它不会复制到 ClickHouse。导出的回归用例与[决策模型](decision-model.zh-CN.md#代理架构与信任边界)的上游都不会得到该地址，代理在 `X-Forwarded-For` 等请求头中重复写入的也一并去除。
+该地址属于个人数据。daemon 会随事件上传它，控制面将其保存在 PostgreSQL 中，直到事件被彻底清除。导出的回归用例与[决策模型](decision-model.zh-CN.md#代理架构与信任边界)的上游都不会得到该地址，代理在 `X-Forwarded-For` 等请求头中重复写入的也一并去除。
 
 ## 未生效的 hook
 

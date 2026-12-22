@@ -43,11 +43,10 @@ deploy/scripts/validate-observability-assets.sh
 - `ohmyrasp_last_event_ingested_timestamp_seconds`: newest accepted event timestamp by `type`.
 - `ohmyrasp_event_ingest_lag_seconds`: age in seconds of the newest accepted event by `type`.
 - `ohmyrasp_policy_pull_latency_seconds` (`_bucket`, `_sum`, `_count`): Agent policy-pull latency histogram by `status` (`success`, `error`).
-- `ohmyrasp_hook_latency_p95_seconds`: hook execution p95 latency by `hook`.
-- `ohmyrasp_rule_eval_latency_p95_seconds`: rule evaluation p95 latency by `policy_id` and `policy_version`.
-- `ohmyrasp_agent_cpu_overhead_percent`: max reported Agent CPU overhead percentage.
-- `ohmyrasp_event_projection_unprojected_months`: months whose events changed in PostgreSQL since ClickHouse analytics was last rebuilt from them; zero once the projection has converged.
-- `ohmyrasp_metrics_scrape_error`: per-source (`agents`, `overview`, `events`, `observability`, `event_projection`) store query failure indicator.
+- `ohmyrasp_hook_latency_p95_seconds`: hook execution p95 latency by `hook` over the last 24 hours.
+- `ohmyrasp_rule_eval_latency_p95_seconds`: rule evaluation p95 latency by `policy_id` and `policy_version` over the last 24 hours.
+- `ohmyrasp_agent_cpu_overhead_percent`: highest average CPU overhead percentage of any Agent over the last 24 hours.
+- `ohmyrasp_metrics_scrape_error`: per-source (`agents`, `overview`, `events`, `observability`) store query failure indicator.
 
 Responses are cached in-memory for `OHMYRASP_METRICS_CACHE_TTL` (default `10s`) with `singleflight` refresh coalescing to bound store query load under concurrent scrapes.
 

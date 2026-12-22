@@ -161,7 +161,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `GET` | `/api/v1/system-settings` | Bearer | Read the installation's settings (`public_url`, `agent_minimum_version`) |
 | `PATCH` | `/api/v1/system-settings` | Bearer (`admin`) | Set or `clear` system settings at `expected_revision` |
 | `GET` | `/api/v1/system/version` | Bearer | Control-plane component version metadata |
-| `POST` | `/api/v1/maintenance/cleanup` | Bearer (`admin`) | Preview (`dry_run`) or apply operational data cleanup before a cutoff, for `scope` `installation` or `application` (`confirmation: DELETE` required to apply; the deletions and the `maintenance.cleanup` audit entry commit together, and analytics follows at the projection's next reconcile) |
+| `POST` | `/api/v1/maintenance/cleanup` | Bearer (`admin`) | Preview (`dry_run`) or apply operational data cleanup before a cutoff, for `scope` `installation` or `application` (`confirmation: DELETE` required to apply; the deletions and the `maintenance.cleanup` audit entry commit together; `events` takes the rule timings of its time with it) |
 | `GET` | `/api/v1/alert-rules` | Bearer | List alert rules (`application_id` filter) |
 | `POST` | `/api/v1/alert-rules` | Bearer (`admin`, `security_engineer`) | Create alert rule (`201`) |
 | `GET` | `/api/v1/alert-rules/{alertRuleID}` | Bearer | Get one alert rule |
@@ -172,7 +172,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 ## Running the API
 
-The API keeps its state in PostgreSQL, so `OHMYRASP_POSTGRES_DSN` is required. The Compose stack starts the API with PostgreSQL, ClickHouse and Valkey in one command, once `.env` is set up as in [Getting Started](getting-started.md#configure-environment):
+The API keeps its state in PostgreSQL, so `OHMYRASP_POSTGRES_DSN` is required. The Compose stack starts the API with PostgreSQL and Valkey in one command, once `.env` is set up as in [Getting Started](getting-started.md#configure-environment):
 
 ```bash
 docker compose --env-file .env -f docker-compose.yml up -d --build api
@@ -181,35 +181,32 @@ docker compose --env-file .env -f docker-compose.yml up -d --build api
 To run the API from source instead, start only the stack's data services and point the API at their ports. Run from the repository root; `.env` supplies the credentials, ports and bootstrap settings:
 
 ```bash
-docker compose --env-file .env -f docker-compose.yml up -d --wait postgres clickhouse valkey
+docker compose --env-file .env -f docker-compose.yml up -d --wait postgres valkey
 set -a; . ./.env; set +a
 cd api
 OHMYRASP_POSTGRES_DSN="postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@localhost:$POSTGRES_PORT/$POSTGRES_DB?sslmode=disable" \
-OHMYRASP_CLICKHOUSE_DSN="clickhouse://$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD@localhost:$CLICKHOUSE_NATIVE_PORT?database=$CLICKHOUSE_DB" \
 OHMYRASP_VALKEY_ADDR="localhost:$VALKEY_PORT" OHMYRASP_VALKEY_PASSWORD="$VALKEY_PASSWORD" \
 OHMYRASP_AUTO_MIGRATE=true OHMYRASP_API_ADDR=127.0.0.1:8080 \
 go run ./cmd/ohmyrasp-api
 ```
 
-- `OHMYRASP_POSTGRES_DSN`: required; holds control-plane state, RBAC, policies, settings, audit logs, and security events (the record ClickHouse analytics is rebuilt from).
-- `OHMYRASP_CLICKHOUSE_DSN`: optional; enables the observability analytics (rule overhead, detection latency, agent overhead, policy performance). ClickHouse holds a projection of events without their content, which the API rebuilds from PostgreSQL a month at a time, plus dependency observations and rule-overhead rollups.
+- `OHMYRASP_POSTGRES_DSN`: required; holds control-plane state, RBAC, policies, settings, audit logs, events, and rule timings.
 - `OHMYRASP_VALKEY_ADDR`: optional for local experiments, recommended in production. Several API replicas then share one count of requests and of failed sign-ins.
 - `OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD`: required only on the first start, which initializes an empty database (admin and default application); a database that is already initialized starts without it.
 - `OHMYRASP_BOOTSTRAP_APP_SECRET`: optional agent secret of that default application, read only when an empty database is initialized; when it is unset, the API generates a random one.
 
 ## Migrations
 
-Embedded PostgreSQL and ClickHouse schemas are applied via `cmd/ohmyrasp-migrate` (or automatically at API startup when `OHMYRASP_AUTO_MIGRATE=true`):
+The embedded PostgreSQL schema is applied via `cmd/ohmyrasp-migrate` (or automatically at API startup when `OHMYRASP_AUTO_MIGRATE=true`):
 
 ```bash
 OHMYRASP_POSTGRES_DSN='postgres://ohmyrasp:ohmyrasp@localhost:15432/ohmyrasp?sslmode=disable' \
-OHMYRASP_CLICKHOUSE_DSN='clickhouse://ohmyrasp:ohmyrasp@localhost:19000?database=ohmyrasp' \
 go run ./cmd/ohmyrasp-migrate
 ```
 
-Flags: `-postgres-dsn`, `-clickhouse-dsn`, `-skip-clickhouse` (the installation has no ClickHouse), `-preflight` (print what an upgrade would apply and refuse, and write nothing), `-timeout` (how long to wait for each database to answer, default `30s`; the migrations themselves have no time limit). PostgreSQL is always part of the run: it holds the lock that keeps the API's writes out of the upgrade. An upgrade that would change what an Agent enforces is refused before it writes; see the [upgrade runbook](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses).
+Flags: `-postgres-dsn`, `-preflight` (print what an upgrade would apply and refuse, and write nothing), `-timeout` (how long to wait for the database to answer, default `30s`; the migrations themselves have no time limit). An upgrade that would change what an Agent enforces is refused before it writes; see the [upgrade runbook](runbooks/upgrade-downgrade.md#what-an-upgrade-refuses).
 
-Without `OHMYRASP_AUTO_MIGRATE=true` the API only checks the databases when it starts, and exits unless they are exactly at its schema.
+Without `OHMYRASP_AUTO_MIGRATE=true` the API only checks the database when it starts, and exits unless it is exactly at its schema.
 
 The migrator records the checksum of each migration it applies in `schema_migrations`. A migration a release shipped never changes ([released_test.go](../api/internal/storage/migrations/released_test.go) fails if one does). A migration no release has shipped yet may be edited in place, and a development database that applied its earlier text is then refused by the migrator and the API, which name the migration. So is a development database that applied unreleased migrations before checksums were recorded. Drop that database, create it empty, and migrate again.
 
@@ -220,7 +217,7 @@ GO_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^golang:/ { print $2; exit }' Dockerfile)
 docker run --rm --network host \
   -e OHMYRASP_POSTGRES_DSN='postgres://ohmyrasp:ohmyrasp@localhost:15432/ohmyrasp?sslmode=disable' \
   -v "$PWD":/src -w /src "$GO_IMAGE" \
-  go run ./cmd/ohmyrasp-migrate -skip-clickhouse
+  go run ./cmd/ohmyrasp-migrate
 ```
 
 ## OpenAPI Code Generation
@@ -236,4 +233,4 @@ docker run --rm -v "$PWD":/src -w /src "$GO_IMAGE" go generate ./...
 
 ## Local and Integration Tests
 
-The tests run against PostgreSQL, ClickHouse and Valkey, and a test whose service variable is unset fails. [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api) in `CONTRIBUTING.md` shows how to start the services and run the suite or one package.
+The tests run against PostgreSQL and Valkey, and a test whose service variable is unset fails. [Go control-plane API](../CONTRIBUTING.md#go-control-plane-api) in `CONTRIBUTING.md` shows how to start the services and run the suite or one package.

@@ -1,29 +1,40 @@
 # Upgrade and Downgrade Runbook
 
-This runbook covers control-plane upgrades and downgrades for Docker Compose and Helm deployments. Database migrations are forward-only: if an upgrade applies a schema change, downgrade requires restoring the pre-upgrade PostgreSQL and ClickHouse backups before starting the previous API and web versions.
+This runbook covers control-plane upgrades and downgrades for Docker Compose and Helm deployments. Database migrations are forward-only: if an upgrade applies a schema change, downgrade requires restoring the pre-upgrade PostgreSQL backup before starting the previous version.
 
 ## What an Upgrade Does
 
-`ohmyrasp-migrate` (or the API itself, when it starts with `OHMYRASP_AUTO_MIGRATE=true`) upgrades both databases in one run:
+`ohmyrasp-migrate` (or the API itself, when it starts with `OHMYRASP_AUTO_MIGRATE=true`) upgrades the database in one run:
 
 1. It takes the installation lock in PostgreSQL, which every request that writes also takes. Writes already running finish first; a write that arrives during the upgrade waits up to 5 seconds and is answered `503 unavailable`. If something else holds the lock for 30 seconds, another upgrade for example, it gives up, having written nothing, and says so.
-2. It reads both databases and checks that every Agent will go on enforcing what it enforces now. If anything cannot be carried over unchanged, it refuses: nothing is written to either database, and it lists each item with the reason and what to do.
-3. It migrates PostgreSQL, then ClickHouse. If it stops part way, run it again and it continues.
+2. It reads the database and checks that every Agent will go on enforcing what it enforces now. If anything cannot be carried over unchanged, it refuses: nothing is written, and it lists each item with the reason and what to do.
+3. It applies the pending migrations. If it stops part way, run it again and it continues.
 
 The migrations have no time limit, because an upgrade that rewrites the events table takes longer the more events PostgreSQL holds. PostgreSQL then also needs free disk for a second copy of the table and its indexes, and for its write-ahead log. The upgrade notes of each release in the [changelog](../../CHANGELOG.md) say what to allow for. The log names each migration as it starts, so its last line shows what is running.
 
-The API starts only on databases that are exactly at its own schema. Otherwise it exits and says why.
+The API starts only on a database that is exactly at its own schema. Otherwise it exits and says why.
 
 An upgrade starts from the release before it. From an older installation, upgrade to that release first.
 
 > [!IMPORTANT]
-> The release before the installation lock existed does not take it, so nothing in the databases stops that API from writing during the upgrade. Always stop the old API first. The steps below do that, and the Helm chart does it for you.
+> The release before the installation lock existed does not take it, so nothing in the database stops that API from writing during the upgrade. Always stop the old API first. The steps below do that, and the Helm chart does it for you.
+
+## ClickHouse Is No Longer Used
+
+Earlier releases also ran ClickHouse. This version keeps everything in PostgreSQL, and the upgrade neither reads nor changes ClickHouse. PostgreSQL already held every event, so the Observability page covers the events from before the upgrade. The rule timings recorded before it were only in ClickHouse and are not carried over: the rule cost table starts empty and fills as Agents report.
+
+Once you no longer intend to go back to the earlier release, remove ClickHouse:
+
+- Docker Compose: `--remove-orphans` in the steps below removes the container. Delete its data with `docker volume rm ohmyrasp-control_clickhouse-data`, and the `CLICKHOUSE_*` and `OHMYRASP_EVENT_OUTBOX_DRAIN_*` lines from `.env`.
+- Helm: delete `clickhouseDsn` and `eventOutboxDrain*` from your values, and `OHMYRASP_CLICKHOUSE_DSN` from an existing Secret. The chart ignores them. Then remove your ClickHouse service.
+
+If you do go back, the earlier release finds ClickHouse as it left it.
 
 ## Pre-Upgrade Checklist
 
-1. Review release notes and check whether PostgreSQL or ClickHouse migrations changed (`api/internal/storage/migrations/`).
+1. Review release notes and check whether migrations changed (`api/internal/storage/migrations/`).
 2. Pin the target image tag or Git revision; record exact digests rather than relying on floating tags.
-3. Take a coordinated backup using [backup-restore.md](./backup-restore.md).
+3. Back up PostgreSQL using [backup-restore.md](./backup-restore.md).
 4. Confirm the current stack is healthy:
 
 ```bash
@@ -182,7 +193,7 @@ Log in to the console and verify:
 
 ## Docker Compose Downgrade
 
-If no database migrations were applied, roll back only the application containers. If any were, the previous version does not run on the migrated databases.
+If no database migrations were applied, roll back only the application containers. If any were, the previous version does not run on the migrated database.
 
 ```bash
 export COMPOSE_FILE=docker-compose.yml
@@ -199,7 +210,7 @@ export COMPOSE_FILE=docker-compose.yml
 export BACKUP_DIR="$PWD/backups/<pre-upgrade-timestamp>"
 
 docker compose -f "$COMPOSE_FILE" stop api migrate
-# Restore PostgreSQL and ClickHouse using backup-restore.md.
+# Restore PostgreSQL using backup-restore.md.
 git checkout <previous-source-revision>
 docker compose -f "$COMPOSE_FILE" build
 docker compose -f "$COMPOSE_FILE" run --rm migrate
@@ -240,7 +251,7 @@ If the `migrate` initContainer refuses the upgrade, the new pods do not start an
 kubectl -n ohmyrasp logs deploy/ohmyrasp-api -c migrate
 ```
 
-With `migrations.enabled=false` the Deployment rolls replicas one by one, and you run `/ohmyrasp-migrate` yourself, with the API scaled to zero. Use it to deploy without downtime when the new version has no migrations (`"pending"` is empty for both databases in the preflight).
+With `migrations.enabled=false` the Deployment rolls replicas one by one, and you run `/ohmyrasp-migrate` yourself, with the API scaled to zero. Use it to deploy without downtime when the new version has no migrations (`"pending"` is empty in the preflight).
 
 Verify rollout and health:
 
@@ -269,14 +280,14 @@ kubectl -n ohmyrasp rollout status deploy/ohmyrasp-api
 If migrations were applied:
 
 1. Scale `deploy/ohmyrasp-api` to zero.
-2. Restore the pre-upgrade PostgreSQL and ClickHouse backups using [backup-restore.md](./backup-restore.md).
+2. Restore the pre-upgrade PostgreSQL backup using [backup-restore.md](./backup-restore.md).
 3. Flush Valkey.
 4. Roll back the Helm release or reinstall the previous chart and image tags.
 5. Run the upgrade verification checks.
 
 ```bash
 kubectl -n ohmyrasp scale deploy/ohmyrasp-api --replicas=0
-# Restore backing stores using backup-restore.md.
+# Restore PostgreSQL using backup-restore.md.
 helm -n ohmyrasp rollback ohmyrasp-control <revision> --wait
 ```
 
@@ -285,7 +296,7 @@ helm -n ohmyrasp rollback ohmyrasp-control <revision> --wait
 Watch these signals for 30 minutes after an upgrade or downgrade:
 
 - API error rate and `/metrics` (`ohmyrasp_api_up`, `ohmyrasp_metrics_scrape_error`).
-- PostgreSQL and ClickHouse connection errors and `ohmyrasp_event_projection_unprojected_months`.
+- PostgreSQL connection errors.
 - Migration initContainer logs (`kubectl -n ohmyrasp logs deploy/ohmyrasp-api -c migrate`).
 - Login success and audit-log entries.
 - Agent heartbeat freshness and policy-pull latency (`ohmyrasp_policy_pull_latency_seconds`).

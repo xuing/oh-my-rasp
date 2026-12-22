@@ -45,7 +45,7 @@ The Go backend (`cmd/ohmyrasp-api`) uses `net/http`, `chi`, structured `slog` JS
 - Policy set lifecycle (draft rules, validation, simulation, immutable version promotion, canary rollout, rollback) and agent registration, heartbeats, and policy pulls.
 - Ingestion and filtered queries for security events (plus soft-delete/restore/purge recycle bin), dependency inventory, baseline findings, and runtime overhead reports.
 - System and application-scoped settings, maintenance cleanup, and alert rule evaluation.
-- Background workers (`AlertDeliveryWorker` and `EventProjectionWorker`) and Prometheus exposition at `/metrics` (optionally protected by `OHMYRASP_METRICS_TOKEN`).
+- Alert delivery (`AlertDeliveryWorker`) and Prometheus exposition at `/metrics` (optionally protected by `OHMYRASP_METRICS_TOKEN`).
 
 See [API Reference](api-reference.md) for endpoints and runtime configuration.
 
@@ -57,7 +57,7 @@ The console reaches the API only through a client generated from the same OpenAP
 
 | Topology | Components | Control & Telemetry Path | Primary Use Case |
 |---|---|---|---|
-| Full control plane | Java agent + Host daemon + `api` + `console` + PostgreSQL, ClickHouse, Valkey, Prometheus/Alertmanager/Grafana | Agent -> `events.jsonl` -> Daemon -> `/api/v1` -> PostgreSQL + ClickHouse; Policy -> Daemon -> `control.json` -> Agent | Multi-host production fleets with central policy rollout, RBAC, audit logs, and analytics. |
+| Full control plane | Java agent + Host daemon + `api` + `console` + PostgreSQL, Valkey, Prometheus/Alertmanager/Grafana | Agent -> `events.jsonl` -> Daemon -> `/api/v1` -> PostgreSQL; Policy -> Daemon -> `control.json` -> Agent | Multi-host production fleets with central policy rollout, RBAC, audit logs, and analytics. |
 | Host daemon local-only | Java agent + Host daemon (`cloud.enabled = false`) | Agent -> `events.jsonl` -> Daemon `:7070` console (token-authenticated or Unix socket); Operator -> Daemon -> `control.json` -> Agent | Single-host deployments, air-gapped environments, or local latency/attack evaluation. |
 | Standalone / shirudo daemonless | Shirudo upatch JARs (the universal `ohmyrasp.jar`, or one per JDK track for a host pinned to one Java version; see the asset list in the [Release runbook](runbooks/release.md)) packaged via `deploy/shirudo/` | No control-file poller, and no log-file writer thread unless `log` is overridden to a file at startup; baked `META-INF/ohmyrasp-shirudo.properties`; JSON detections emitted to `stderr` | Immutable, ML-DSA-87-signed, TPM2-measured [shirudo](https://github.com/shirudo-dev/shirudo) targets without a daemon or control plane. |
 
@@ -83,12 +83,11 @@ When the cloud uplink is unreachable or disabled, `outbox.rs` persists detection
 
 ## Storage Boundaries
 
-The control plane splits durable state, analytics, and volatile cache across three backing stores (images pinned in `docker-compose.yml` and `deploy/docker-compose.ci-services.yml`; storage code in `api/internal/storage/`):
+The control plane keeps its state in one database and shares counters between replicas in a volatile cache (images pinned in `docker-compose.yml` and `deploy/docker-compose.ci-services.yml`; storage code in `api/internal/storage/`):
 
 | Store | Image | Owns | Durability & Failure Behavior |
 |---|---|---|---|
-| **PostgreSQL** | `postgres` | Users, hashed sessions, applications and hashed secrets, environments, agents, policy sets and immutable promoted versions, dependency inventory, baseline findings, settings, alert rules/deliveries, audit logs, and `event_ingest_outbox`. | Authoritative system of record (`api/internal/storage/migrations/postgres/`). |
-| **ClickHouse** | `clickhouse/clickhouse-server` | A projection of security and performance events without their content, rebuilt from PostgreSQL a month at a time; dependency observations and rule-overhead rollups (`api/internal/storage/migrations/clickhouse/`). | Events are stored in PostgreSQL `event_ingest_outbox` only. While ClickHouse is unreachable the months they changed stay due, and `EventProjectionWorker` rebuilds them when it recovers (`ohmyrasp_event_projection_unprojected_months`). |
+| **PostgreSQL** | `postgres` | Users, hashed sessions, applications and hashed secrets, environments, agents, policy sets and immutable promoted versions, dependency inventory, baseline findings, settings, alert rules/deliveries, audit logs, every event (`event_ingest_outbox`), and the rule timings agents report (`rule_overhead_rollups`). | The system of record (`api/internal/storage/migrations/postgres/`). The console's overview and observability pages are computed from it when they are opened. |
 | **Valkey** | `valkey/valkey` | Atomic fixed-window rate-limit counters (`ohmyrasp:ratelimit:*`, default `600` req/`1m`), and distributed login throttle state (`ohmyrasp:login-throttle:*`). | Volatile cache only (`api/internal/storage/valkey/cache.go`). It holds nothing but these counts. Sessions are read from PostgreSQL on every request. Agent policy documents are never cached: every pull is built from PostgreSQL in one snapshot, so a policy, assignment or setting change shows in the next pull. |
 
 ## RBAC and Audit Boundaries
