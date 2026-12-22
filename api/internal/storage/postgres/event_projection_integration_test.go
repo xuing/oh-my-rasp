@@ -174,7 +174,7 @@ func TestPostgresEveryEventWriteLeavesItsMonthUnprojected(t *testing.T) {
 		}},
 		{"cleanup", func() error {
 			_, err := store.MaintenanceCleanup(r.admin.In(t.Context()), control.MaintenanceCleanupRequest{
-				Before: old.Time().Add(time.Hour), ApplicationID: r.fixture.app.ID, IncludeEvents: true, Confirmation: "CLEAR_OPERATIONAL_DATA"})
+				Before: old.Time().Add(time.Hour), ApplicationID: r.fixture.app.ID, IncludeEvents: true, Confirmation: control.CleanupConfirmation})
 			return err
 		}},
 	} {

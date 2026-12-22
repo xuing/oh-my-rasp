@@ -337,22 +337,64 @@ type BaselineFindingPage struct {
 	Total int
 }
 
+// MaintenanceCleanupRequest takes the data of the chosen classes from before
+// Before out of the store: of one application, which may be deleted, or of
+// every one when ApplicationID is empty. A dry run counts it and changes
+// nothing; anything else must be confirmed with CleanupConfirmation.
 type MaintenanceCleanupRequest struct {
-	ApplicationID           string    `json:"application_id,omitempty"`
-	Before                  time.Time `json:"before"`
-	DryRun                  bool      `json:"dry_run"`
-	IncludeEvents           bool      `json:"include_events"`
-	IncludeDependencies     bool      `json:"include_dependencies"`
-	IncludeBaselineFindings bool      `json:"include_baseline_findings"`
-	IncludeAlertDeliveries  bool      `json:"include_alert_deliveries"`
-	Confirmation            string    `json:"confirmation,omitempty"`
+	ApplicationID           string
+	Before                  time.Time
+	DryRun                  bool
+	IncludeEvents           bool
+	IncludeDependencies     bool
+	IncludeBaselineFindings bool
+	IncludeAlertDeliveries  bool
+	Confirmation            string
 }
 
+// CleanupConfirmation is what a cleanup that changes data is confirmed with.
+const CleanupConfirmation = "DELETE"
+
+// MaintenanceCleanupReport is what a cleanup took, or a dry run would take.
 type MaintenanceCleanupReport struct {
-	ApplicationID string         `json:"application_id,omitempty"`
-	Before        time.Time      `json:"before"`
-	DryRun        bool           `json:"dry_run"`
-	Counts        map[string]int `json:"counts"`
+	ApplicationID string
+	Before        time.Time
+	DryRun        bool
+	Counts        MaintenanceCleanupCounts
+	Analytics     CleanupAnalytics
+}
+
+// MaintenanceCleanupCounts are disjoint counts of the rows a cleanup takes.
+type MaintenanceCleanupCounts struct {
+	Events           int `json:"events"`
+	Dependencies     int `json:"dependencies"`
+	BaselineFindings int `json:"baseline_findings"`
+	// AlertDeliveries are deliveries from before the cutoff whose event
+	// stays; CascadedAlertDeliveries go, whatever their age, because their
+	// event does.
+	AlertDeliveries         int `json:"alert_deliveries"`
+	CascadedAlertDeliveries int `json:"cascaded_alert_deliveries"`
+}
+
+// CleanupAnalytics is what becomes of analytics once a cleanup commits.
+type CleanupAnalytics string
+
+const (
+	// CleanupAnalyticsQueued: the reconciler takes the cleaned events, and
+	// the rule overhead rollups from before the cutoff, out of analytics.
+	CleanupAnalyticsQueued CleanupAnalytics = "queued"
+	// CleanupAnalyticsSkipped: a dry run, or a cleanup without events.
+	CleanupAnalyticsSkipped CleanupAnalytics = "skipped"
+	// CleanupAnalyticsUnavailable: the store runs without analytics.
+	CleanupAnalyticsUnavailable CleanupAnalytics = "unavailable"
+)
+
+// AnalyticsCleanup is what a cleanup of events takes out of analytics that
+// analytics holds without a record to be rebuilt from: the rule overhead
+// rollups from before Before, of ApplicationID's when it names one.
+type AnalyticsCleanup struct {
+	Before        time.Time
+	ApplicationID string
 }
 
 type AlertRule struct {

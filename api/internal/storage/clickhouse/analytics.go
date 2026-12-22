@@ -3,8 +3,6 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -73,74 +71,18 @@ func (a *Analytics) execBatch(ctx context.Context, query string, rows [][]any) e
 	return tx.Commit()
 }
 
-func (a *Analytics) IngestDependency(ctx context.Context, dep control.Dependency, environmentID string) error {
-	dep = control.NormalizeDependency(dep)
-	if dep.ID == "" {
-		dep.ID = control.NewID("dep")
+// CleanUp takes the rule overhead rollups from before the cleanup's cutoff,
+// of its application when it names one, out of analytics: analytics is
+// their only record. It returns once ClickHouse has applied the deletion,
+// so taking them again takes out nothing more.
+func (a *Analytics) CleanUp(ctx context.Context, cleanup control.AnalyticsCleanup) error {
+	where, args := "bucket_start < ?", []any{cleanup.Before.UTC()}
+	if cleanup.ApplicationID != "" {
+		where, args = where+" AND application_id = ?", append(args, cleanup.ApplicationID)
 	}
-	if dep.ObservedAt.IsZero() {
-		dep.ObservedAt = a.now().UTC()
-	}
-	licenses := dep.Licenses
-	if licenses == nil {
-		licenses = []string{}
-	}
-	vulnerabilities := dep.Vulnerabilities
-	if vulnerabilities == nil {
-		vulnerabilities = []control.DependencyVulnerability{}
-	}
-	vulnerabilitiesJSON, err := json.Marshal(vulnerabilities)
-	if err != nil {
-		return err
-	}
-	_, err = a.db.ExecContext(a.writeContext(ctx), `
-		INSERT INTO dependency_observations (
-			id, application_id, environment_id, agent_id, name, version, ecosystem,
-			package_path, licenses, vulnerabilities_json, observed_at, ingested_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, dep.ID, dep.ApplicationID, environmentID, dep.AgentID, dep.Name, dep.Version, dep.Ecosystem, dep.PackagePath, licenses, string(vulnerabilitiesJSON), dep.ObservedAt.UTC(), a.now().UTC())
+	ctx = clickhousego.Context(ctx, clickhousego.WithSettings(clickhousego.Settings{"mutations_sync": 2}))
+	_, err := a.db.ExecContext(ctx, `ALTER TABLE rule_overhead_rollups_v2 DELETE WHERE `+where, args...)
 	return err
-}
-
-// CleanupOperationalData deletes what analytics holds that has no record
-// elsewhere: rule overhead rollups and dependency observations. Events are a
-// projection of Postgres, so they leave analytics when the reconciler
-// rebuilds the months Postgres cleanup changed.
-func (a *Analytics) CleanupOperationalData(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
-	request, err := control.NormalizeMaintenanceCleanupRequest(request)
-	if err != nil {
-		return control.MaintenanceCleanupReport{}, err
-	}
-	report := control.MaintenanceCleanupReport{
-		ApplicationID: request.ApplicationID,
-		Before:        request.Before,
-		DryRun:        request.DryRun,
-		Counts:        map[string]int{"clickhouse_dependencies": 0, "clickhouse_rollups": 0},
-	}
-	tables := []struct {
-		name, timeColumn, count string
-		included                bool
-	}{
-		{"rule_overhead_rollups_v2", "bucket_start", "clickhouse_rollups", request.IncludeEvents},
-		{"rule_overhead_rollups", "bucket_start", "clickhouse_rollups", request.IncludeEvents},
-		{"dependency_observations", "observed_at", "clickhouse_dependencies", request.IncludeDependencies},
-	}
-	for _, table := range tables {
-		if !table.included {
-			continue
-		}
-		count, err := a.countCleanupRows(ctx, table.name, table.timeColumn, request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		report.Counts[table.count] += count
-		if !request.DryRun {
-			if err := a.deleteCleanupRows(ctx, table.name, table.timeColumn, request); err != nil {
-				return control.MaintenanceCleanupReport{}, err
-			}
-		}
-	}
-	return report, nil
 }
 
 // Observability reads each dataset on its own. A dataset whose read fails is
@@ -431,31 +373,6 @@ func ceilUnixMilli(t time.Time) int64 {
 		millis++
 	}
 	return millis
-}
-
-func (a *Analytics) countCleanupRows(ctx context.Context, table string, timeColumn string, request control.MaintenanceCleanupRequest) (int, error) {
-	where, args := clickHouseCleanupWhere(timeColumn, request)
-	var count uint64
-	if err := a.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT count() FROM %s %s`, table, where), args...).Scan(&count); err != nil {
-		return 0, err
-	}
-	return intFromUint64(count), nil
-}
-
-func (a *Analytics) deleteCleanupRows(ctx context.Context, table string, timeColumn string, request control.MaintenanceCleanupRequest) error {
-	where, args := clickHouseCleanupWhere(timeColumn, request)
-	_, err := a.db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s DELETE %s`, table, where), args...)
-	return err
-}
-
-func clickHouseCleanupWhere(timeColumn string, request control.MaintenanceCleanupRequest) (string, []any) {
-	args := []any{request.Before}
-	clauses := []string{fmt.Sprintf("%s < ?", timeColumn)}
-	if request.ApplicationID != "" {
-		clauses = append(clauses, "application_id = ?")
-		args = append(args, request.ApplicationID)
-	}
-	return "WHERE " + strings.Join(clauses, " AND "), args
 }
 
 func intFromUint64(value uint64) int {

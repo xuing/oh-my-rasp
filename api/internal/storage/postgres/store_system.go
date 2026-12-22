@@ -10,190 +10,157 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 )
 
-// MaintenanceCleanup takes operational data older than the request's cutoff
-// out of the store and then out of analytics, and records what it took.
+// MaintenanceCleanup takes the data a cleanup selects out of the store in
+// one console transaction, which also records what analytics must take out
+// beside it, audits it, and bumps the months of the events it took last:
+// analytics follows from what committed (event_projection.go). A dry run
+// counts the same rows in one snapshot and writes nothing.
 func (s *Store) MaintenanceCleanup(ctx context.Context, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupReport, error) {
 	request, err := control.NormalizeMaintenanceCleanupRequest(request)
 	if err != nil {
 		return control.MaintenanceCleanupReport{}, err
 	}
-	report := emptyMaintenanceCleanupReport(request)
+	report := control.MaintenanceCleanupReport{ApplicationID: request.ApplicationID, Before: request.Before, DryRun: request.DryRun}
+	switch {
+	case request.DryRun || !request.IncludeEvents:
+		report.Analytics = control.CleanupAnalyticsSkipped
+	case s.analytics == nil:
+		report.Analytics = control.CleanupAnalyticsUnavailable
+	default:
+		report.Analytics = control.CleanupAnalyticsQueued
+	}
+	if request.DryRun {
+		report.Counts, err = within(ctx, s, read, func(ctx context.Context, tx *sql.Tx) (control.MaintenanceCleanupCounts, error) {
+			return countCleanup(ctx, tx, request)
+		})
+		return report, err
+	}
 	err = s.transact(ctx, console, func(ctx context.Context, tx *sql.Tx) error {
-		if request.ApplicationID != "" {
-			if err := liveApplication(ctx, tx, request.ApplicationID); err != nil {
-				return err
-			}
+		if report.Counts, err = countCleanup(ctx, tx, request); err != nil {
+			return err
 		}
-		// Events go before deliveries, the order a purge takes them in (see
-		// purgeEvents); the deliveries are counted first, so one selected here
-		// counts whether its event's deletion or the delete below removed it.
-		if request.IncludeAlertDeliveries {
-			count, err := countCleanupRows(ctx, tx, "alert_deliveries", "created_at", request)
-			if err != nil {
-				return err
-			}
-			report.Counts["alert_deliveries"] = count
-		}
+		var months []control.EventTime
 		if request.IncludeEvents {
-			count, err := s.cleanupEvents(ctx, tx, request)
-			if err != nil {
-				return err
-			}
-			report.Counts["events"] = count
-		}
-		if request.IncludeAlertDeliveries && !request.DryRun {
-			if err := deleteCleanupRows(ctx, tx, "alert_deliveries", "created_at", request); err != nil {
+			if months, err = cleanupEvents(ctx, tx, request); err != nil {
 				return err
 			}
 		}
-		for _, table := range []struct {
-			include                 bool
-			name, timeColumn, count string
-		}{
-			{request.IncludeDependencies, "application_dependencies", "last_observed_at", "dependencies"},
-			{request.IncludeBaselineFindings, "baseline_findings", "observed_at", "baseline_findings"},
-		} {
-			if !table.include {
-				continue
-			}
-			count, err := countCleanupRows(ctx, tx, table.name, table.timeColumn, request)
-			if err != nil {
-				return err
-			}
-			report.Counts[table.count] = count
-			if !request.DryRun {
-				if err := deleteCleanupRows(ctx, tx, table.name, table.timeColumn, request); err != nil {
+		for _, class := range cleanupClasses {
+			if class.included(request) {
+				where, args := cleanupWhere("t", class.table, class.age, request)
+				if _, err := tx.ExecContext(ctx, `DELETE FROM `+class.table+` AS t `+where, args...); err != nil {
 					return err
 				}
 			}
 		}
-		return nil
+		if err := s.audit(ctx, tx, "maintenance.cleanup", "operational-data", map[string]any{
+			"application_id": request.ApplicationID,
+			"before":         request.Before.Format(time.RFC3339Nano),
+			"counts":         report.Counts,
+		}); err != nil {
+			return err
+		}
+		return touchEventMonths(ctx, tx, months)
 	})
 	if err != nil {
 		return control.MaintenanceCleanupReport{}, err
 	}
-	if analytics, ok := s.analytics.(MaintenanceAnalytics); ok {
-		analyticsReport, err := analytics.CleanupOperationalData(ctx, request)
-		if err != nil {
-			return control.MaintenanceCleanupReport{}, err
-		}
-		for key, count := range analyticsReport.Counts {
-			report.Counts[key] = count
-		}
-	}
-	if request.DryRun {
-		return report, nil
-	}
-	return report, s.transact(ctx, console, func(ctx context.Context, tx *sql.Tx) error {
-		return s.audit(ctx, tx, "maintenance.cleanup", "operational-data", map[string]any{
-			"application_id": request.ApplicationID,
-			"before":         request.Before.Format(time.RFC3339),
-			"counts":         report.Counts,
-		})
-	})
+	return report, nil
 }
 
-func emptyMaintenanceCleanupReport(request control.MaintenanceCleanupRequest) control.MaintenanceCleanupReport {
-	return control.MaintenanceCleanupReport{
-		ApplicationID: request.ApplicationID,
-		Before:        request.Before,
-		DryRun:        request.DryRun,
-		Counts: map[string]int{
-			"events":                  0,
-			"dependencies":            0,
-			"baseline_findings":       0,
-			"alert_deliveries":        0,
-			"clickhouse_dependencies": 0,
-			"clickhouse_rollups":      0,
-		},
-	}
+// cleanupClasses are the classes a cleanup takes by their own age, besides
+// events: table holds them, age is the column that dates them and count is
+// where the report counts them.
+var cleanupClasses = []struct {
+	table, age string
+	included   func(control.MaintenanceCleanupRequest) bool
+	count      func(*control.MaintenanceCleanupCounts) *int
+}{
+	{"alert_deliveries", "created_at",
+		func(r control.MaintenanceCleanupRequest) bool { return r.IncludeAlertDeliveries },
+		func(c *control.MaintenanceCleanupCounts) *int { return &c.AlertDeliveries }},
+	{"application_dependencies", "last_observed_at",
+		func(r control.MaintenanceCleanupRequest) bool { return r.IncludeDependencies },
+		func(c *control.MaintenanceCleanupCounts) *int { return &c.Dependencies }},
+	{"baseline_findings", "observed_at",
+		func(r control.MaintenanceCleanupRequest) bool { return r.IncludeBaselineFindings },
+		func(c *control.MaintenanceCleanupCounts) *int { return &c.BaselineFindings }},
 }
 
-func countCleanupRows(ctx context.Context, q reader, table string, timeColumn string, request control.MaintenanceCleanupRequest) (int, error) {
-	where, args := cleanupWhere(table, timeColumn, request)
-	var count int
-	if err := q.QueryRowContext(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM %s AS t %s`, table, where), args...).Scan(&count); err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
-func deleteCleanupRows(ctx context.Context, tx *sql.Tx, table string, timeColumn string, request control.MaintenanceCleanupRequest) error {
-	where, args := cleanupWhere(table, timeColumn, request)
-	_, err := tx.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %s AS t %s`, table, where), args...)
-	return err
-}
-
-const cleanupEventChunk = 1000
-
-// cleanupEvents deletes the events cleanup selects, with the alert deliveries
-// they fired, and bumps their months so analytics drops them on the next
-// rebuild; it returns how many it deleted (a dry run counts them). It takes
-// the candidates a chunk at a time in id order.
-func (s *Store) cleanupEvents(ctx context.Context, tx *sql.Tx, request control.MaintenanceCleanupRequest) (int, error) {
-	where, args := cleanupWhere("event_ingest_outbox", "occurred_at", request)
-	if request.DryRun {
-		var count int
-		err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_ingest_outbox AS t `+where, args...).Scan(&count)
-		return count, err
-	}
-	chunk := fmt.Sprintf(`SELECT t.id FROM event_ingest_outbox AS t %s AND t.id COLLATE "C" > $%d ORDER BY t.id COLLATE "C" LIMIT %d`, where, len(args)+1, cleanupEventChunk)
-	deleted, after := 0, ""
-	for {
-		ids, err := queryStrings(ctx, tx, chunk, append(args, after)...)
-		if err != nil || len(ids) == 0 {
-			return deleted, err
-		}
-		times, err := deleteEvents(ctx, tx, ids)
-		if err != nil {
-			return deleted, err
-		}
-		if err := touchEventMonths(ctx, tx, times); err != nil {
-			return deleted, err
-		}
-		deleted += len(times)
-		if len(ids) < cleanupEventChunk {
-			return deleted, nil
-		}
-		after = ids[len(ids)-1]
-	}
-}
-
-// deleteEvents deletes the events ids name and returns when each occurred.
-// Their alert deliveries go with them.
-func deleteEvents(ctx context.Context, tx *sql.Tx, ids []string) ([]control.EventTime, error) {
-	rows, err := tx.QueryContext(ctx, `DELETE FROM event_ingest_outbox WHERE id = ANY($1::text[]) RETURNING occurred_at`, ids)
+// cleanupEvents deletes the events the cleanup selects, and with them their
+// deliveries (ON DELETE CASCADE), and records the analytics cleanup that
+// goes with them. It returns an event of each month it took events from.
+func cleanupEvents(ctx context.Context, tx *sql.Tx, request control.MaintenanceCleanupRequest) ([]control.EventTime, error) {
+	where, args := cleanupWhere("t", "event_ingest_outbox", "occurred_at", request)
+	rows, err := tx.QueryContext(ctx, `
+		WITH taken AS (DELETE FROM event_ingest_outbox AS t `+where+` RETURNING t.occurred_at)
+		SELECT min(occurred_at) FROM taken GROUP BY date_trunc('month', occurred_at AT TIME ZONE 'UTC')
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var times []control.EventTime
+	var months []control.EventTime
 	for rows.Next() {
 		var at control.EventTime
 		if err := rows.Scan(&at); err != nil {
 			return nil, err
 		}
-		times = append(times, at)
+		months = append(months, at)
 	}
-	return times, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var application *string
+	if request.ApplicationID != "" {
+		application = &request.ApplicationID
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO analytics_cleanups (before, application_id) VALUES ($1, $2)`, request.Before, application)
+	return months, err
 }
 
-func cleanupWhere(table string, timeColumn string, request control.MaintenanceCleanupRequest) (string, []any) {
+// countCleanup counts the rows the cleanup takes, each once: a delivery of
+// an event the cleanup takes is cascaded, whatever its age.
+func countCleanup(ctx context.Context, tx *sql.Tx, request control.MaintenanceCleanupRequest) (control.MaintenanceCleanupCounts, error) {
+	var counts control.MaintenanceCleanupCounts
+	events, args := cleanupWhere("e", "event_ingest_outbox", "occurred_at", request)
+	if request.IncludeEvents {
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*), COALESCE(SUM((SELECT COUNT(*) FROM alert_deliveries AS d WHERE d.event_id = e.id)), 0)
+			FROM event_ingest_outbox AS e `+events, args...).Scan(&counts.Events, &counts.CascadedAlertDeliveries); err != nil {
+			return counts, err
+		}
+	}
+	for _, class := range cleanupClasses {
+		if !class.included(request) {
+			continue
+		}
+		where, _ := cleanupWhere("t", class.table, class.age, request)
+		if class.table == "alert_deliveries" && request.IncludeEvents {
+			where += ` AND NOT EXISTS (SELECT 1 FROM event_ingest_outbox AS e ` + events + ` AND e.id = t.event_id)`
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+class.table+` AS t `+where, args...).Scan(class.count(&counts)); err != nil {
+			return counts, err
+		}
+	}
+	return counts, nil
+}
+
+// cleanupWhere selects, from table as alias, the rows from before the
+// cutoff by their age column, of the request's application when it names
+// one. Its arguments are the cutoff and the application, in that order,
+// whatever the table.
+func cleanupWhere(alias string, table string, age string, request control.MaintenanceCleanupRequest) (string, []any) {
 	args := []any{request.Before}
-	where := fmt.Sprintf(`WHERE t.%s < $1`, timeColumn)
+	where := fmt.Sprintf(`WHERE %s.%s < $1`, alias, age)
 	if request.ApplicationID == "" {
 		return where, args
 	}
 	args = append(args, request.ApplicationID)
 	if table == "alert_deliveries" {
-		where += ` AND EXISTS (
-			SELECT 1 FROM event_ingest_outbox AS e
-			WHERE e.id = t.event_id AND e.application_id = $2
-		)`
-		return where, args
+		return where + fmt.Sprintf(` AND EXISTS (SELECT 1 FROM event_ingest_outbox AS owner WHERE owner.id = %s.event_id AND owner.application_id = $2)`, alias), args
 	}
-	where += ` AND t.application_id = $2`
-	return where, args
+	return where + fmt.Sprintf(` AND %s.application_id = $2`, alias), args
 }
 
 func normalizeSettingKey(key string) string {

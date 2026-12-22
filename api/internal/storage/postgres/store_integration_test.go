@@ -407,7 +407,7 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview maintenance cleanup: %v", err)
 	}
-	if previewCleanup.Counts["events"] == 0 || previewCleanup.Counts["dependencies"] == 0 || previewCleanup.Counts["baseline_findings"] == 0 {
+	if previewCleanup.Counts.Events == 0 || previewCleanup.Counts.Dependencies == 0 || previewCleanup.Counts.BaselineFindings == 0 {
 		t.Fatalf("expected cleanup preview to count operational data, got %#v", previewCleanup)
 	}
 	if _, err := store.MaintenanceCleanup(adminActor.In(ctx), control.MaintenanceCleanupRequest{
@@ -429,12 +429,12 @@ func TestStoreIntegrationPostgresWorkflow(t *testing.T) {
 		IncludeDependencies:     true,
 		IncludeBaselineFindings: true,
 		IncludeAlertDeliveries:  true,
-		Confirmation:            "CLEAR_OPERATIONAL_DATA",
+		Confirmation:            control.CleanupConfirmation,
 	})
 	if err != nil {
 		t.Fatalf("apply maintenance cleanup: %v", err)
 	}
-	if appliedCleanup.Counts["events"] != previewCleanup.Counts["events"] || appliedCleanup.Counts["dependencies"] != previewCleanup.Counts["dependencies"] {
+	if appliedCleanup.Counts.Events != previewCleanup.Counts.Events || appliedCleanup.Counts.Dependencies != previewCleanup.Counts.Dependencies {
 		t.Fatalf("expected cleanup counts to match preview=%#v applied=%#v", previewCleanup, appliedCleanup)
 	}
 	eventsAfterCleanup, err := store.ListEvents(ctx, control.EventFilter{ApplicationID: app.ID}, nil, 10)

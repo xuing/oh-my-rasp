@@ -23,6 +23,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/plan"
 )
 
 // spaces is a body of JSON white space that counts what is read.
@@ -96,7 +97,7 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 				continue
 			}
 			bodies++
-			op := operations[contract.operation]
+			op := plans[contract.operation]
 			target, headers := strings.Replace(pattern, "{agentID}", agentID, 1), defaultAppHeaders()
 			// An environment's scope is found from the environment, so its
 			// operations name one that exists.
@@ -110,7 +111,7 @@ func TestEveryDeclaredBodyIsBounded(t *testing.T) {
 					target = strings.Replace(target, "{"+parameter.Value.Name+"}", text, 1)
 				}
 			}
-			if op.principal != principalAgent {
+			if op.Capability != plan.Agent {
 				headers = authHeaders(token)
 			}
 			budget := contract.limits
@@ -1040,14 +1041,14 @@ func TestABodyIsReadOnlyWhenItsRequestIsUnambiguous(t *testing.T) {
 				continue
 			}
 			bodies++
-			op := operations[contract.operation]
+			op := plans[contract.operation]
 			target, headers := strings.Replace(pattern, "{agentID}", agentID, 1), defaultAppHeaders()
 			for _, parameter := range contract.parameters {
 				if parameter.Value.In == openapi3.ParameterInPath {
 					target = strings.Replace(target, "{"+parameter.Value.Name+"}", strings.Trim(string(mustJSON(t, minimalValue(t, parameter.Value.Schema.Value))), `"`), 1)
 				}
 			}
-			if op.principal != principalAgent {
+			if op.Capability != plan.Agent {
 				headers = authHeaders(token)
 			}
 			with := func(credentials map[string]string, contentTypes ...string) http.Header {
@@ -1083,12 +1084,12 @@ func TestABodyIsReadOnlyWhenItsRequestIsUnambiguous(t *testing.T) {
 					t.Errorf("%s with %q: expected the body read, got %d after reading %d bytes: %s", contract.operation, contentType, rec.Code, read, rec.Body.String())
 				}
 			}
-			if op.principal != principalPublic {
+			if op.Capability != plan.Public {
 				if rec, read := send(with(nil, "text/plain")); rec.Code != http.StatusUnauthorized || read != 0 {
 					t.Errorf("%s without credentials: expected 401 before the declaration is checked, got %d after reading %d bytes", contract.operation, rec.Code, read)
 				}
 			}
-			if op.principal == principalAgent {
+			if op.Capability == plan.Agent {
 				for _, name := range []string{"X-OhMyRasp-App-ID", "X-OhMyRasp-App-Secret"} {
 					header := with(headers, "application/json")
 					header.Add(name, header.Get(name))

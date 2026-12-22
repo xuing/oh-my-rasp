@@ -24,6 +24,8 @@ type captureAnalytics struct {
 	replaced []control.EventMonth
 	during   func(control.EventMonth)
 	err      error
+	// cleanups are the analytics cleanups applied, in order.
+	cleanups []control.AnalyticsCleanup
 }
 
 func (c *captureAnalytics) ReplaceEventMonth(_ context.Context, month control.EventMonth, events iter.Seq2[control.ProjectedEvent, error]) error {
@@ -85,7 +87,10 @@ func (c *captureAnalytics) agents(application string) []string {
 	return agents
 }
 
-func (c *captureAnalytics) IngestDependency(context.Context, control.Dependency, string) error {
+func (c *captureAnalytics) CleanUp(_ context.Context, cleanup control.AnalyticsCleanup) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cleanups = append(c.cleanups, cleanup)
 	return nil
 }
 

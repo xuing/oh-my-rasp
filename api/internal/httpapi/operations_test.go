@@ -23,25 +23,36 @@ import (
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/control/storetest"
 	"github.com/ohmyrasp/control-plane/internal/generated"
+	"github.com/ohmyrasp/control-plane/internal/plan"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
-func TestEveryStrictOperationHasARegistryEntry(t *testing.T) {
+// signedIn reports whether an operation with capability serves signed-in
+// people: every one but a public or an agent's operation.
+func signedIn(capability plan.Capability) bool {
+	return capability != plan.Public && capability != plan.Agent
+}
+
+// Every operation the generated server serves is declared by the contract,
+// with its capability; exactly those a signed-in person calls have a tenancy
+// rule, which reads the request the operation receives.
+func TestEverySignedInOperationHasATenancyRule(t *testing.T) {
 	iface := reflect.TypeFor[generated.StrictServerInterface]()
 	served := map[string]bool{}
 	for i := range iface.NumMethod() {
 		method := iface.Method(i)
 		served[method.Name] = true
-		op, ok := operations[method.Name]
-		if !ok {
-			t.Errorf("%s has no registry entry", method.Name)
+		planned, declared := plans[method.Name]
+		if !declared {
+			t.Errorf("%s is not declared by the contract", method.Name)
 			continue
 		}
-		if op.principal != principalUser {
-			continue
+		op, ruled := operations[method.Name]
+		if ruled != signedIn(planned.Capability) {
+			t.Errorf("%s needs %q, and has a tenancy rule: %v", method.Name, planned.Capability, ruled)
 		}
-		if !slices.Contains(permissions, op.permission) {
-			t.Errorf("%s needs %q, which is not in the permission matrix", method.Name, op.permission)
+		if !ruled {
+			continue
 		}
 		if op.scope.name == "" || op.scope.check == nil {
 			t.Errorf("%s has no scope rule", method.Name)
@@ -52,7 +63,7 @@ func TestEveryStrictOperationHasARegistryEntry(t *testing.T) {
 	}
 	for name := range operations {
 		if !served[name] {
-			t.Errorf("registry entry %s names no strict operation", name)
+			t.Errorf("tenancy rule %s names no strict operation", name)
 		}
 	}
 }
@@ -65,12 +76,13 @@ func TestOperationsThatHideResourcesDeclareNotFound(t *testing.T) {
 	for path, item := range spec.Paths.Map() {
 		for method, operation := range item.Operations() {
 			name := strictName(operation.OperationID)
-			op := operations[name]
-			if op.principal != principalUser {
+			capability := plans[name].Capability
+			if !signedIn(capability) {
 				continue
 			}
+			op := operations[name]
 			read := method == http.MethodGet || op.reads
-			scoped := slices.ContainsFunc(permissionMatrix[op.permission], func(role control.Role) bool { return role != control.RoleAdmin })
+			scoped := capability == plan.Session || slices.ContainsFunc(permissionMatrix[permission(capability)], func(role control.Role) bool { return role != control.RoleAdmin })
 			var hides bool
 			switch op.scope.name {
 			case "unscoped", "administrators":
@@ -106,18 +118,18 @@ func TestPermissionsAreTheContractCapabilities(t *testing.T) {
 }
 
 // A capability the console is told about must gate something: GET /me lists
-// permissions from their own list, so one that no registered operation needs
+// the matrix's capabilities, so one that no operation of the contract needs
 // any more would stay advertised until somebody noticed.
-func TestEveryAdvertisedPermissionIsUsedByARegisteredOperation(t *testing.T) {
+func TestEveryAdvertisedPermissionIsUsedByAnOperation(t *testing.T) {
 	used := map[permission][]string{}
-	for name, op := range operations {
-		if op.principal == principalUser {
-			used[op.permission] = append(used[op.permission], name)
+	for name, planned := range plans {
+		if signedIn(planned.Capability) && planned.Capability != plan.Session {
+			used[permission(planned.Capability)] = append(used[permission(planned.Capability)], name)
 		}
 	}
 	for _, p := range permissions {
 		if len(used[p]) == 0 {
-			t.Errorf("%s is advertised by GET /me and no registered operation requires it", p)
+			t.Errorf("%s is advertised by GET /me and no operation requires it", p)
 		}
 	}
 	for p, names := range used {
@@ -274,13 +286,13 @@ func TestRoutesServesExactlyTheSpecsOperations(t *testing.T) {
 				}
 			}
 			rec := serve(method, target)
-			switch operations[contract.operation].principal {
-			case principalUser, principalAgent:
-				assertErrorBody(t, rec, http.StatusUnauthorized, unauthorized)
-			default:
+			switch plans[contract.operation].Capability {
+			case plan.Public:
 				if strings.Contains(rec.Body.String(), "No operation is served") {
 					t.Errorf("%s %s: expected its edge to answer, got the fallback %d: %s", method, target, rec.Code, rec.Body.String())
 				}
+			default:
+				assertErrorBody(t, rec, http.StatusUnauthorized, unauthorized)
 			}
 		}
 	}
@@ -398,16 +410,16 @@ func TestBuildingTheRouterPanicsOnARouteTheEdgeCannotName(t *testing.T) {
 		}, "edge: GET /api/v1/me: the endpoint … is not a method of generated.ServerInterfaceWrapper"},
 		{"a generated endpoint at another operation's route", func(r chi.Router) {
 			r.Get("/api/v1/me", wrapper.ListUsers)
-		}, "edge: GET /api/v1/me: the endpoint serves ListUsers, the spec GetMe"},
+		}, "edge: GET /api/v1/me: the endpoint serves ListUsers, which the contract does not declare at this route"},
 		{"a generated endpoint under a method the spec does not declare", func(r chi.Router) {
 			r.Post("/api/v1/me", wrapper.GetMe)
-		}, "edge: POST /api/v1/me: the contract declares no operation POST /api/v1/me"},
-		{"an operation without a registry entry", func(r chi.Router) {
+		}, "edge: POST /api/v1/me: the endpoint serves GetMe, which the contract does not declare at this route"},
+		{"an operation without a tenancy rule", func(r chi.Router) {
 			r.Get("/api/v1/me", wrapper.GetMe)
 			entry := operations["GetMe"]
 			delete(operations, "GetMe")
 			t.Cleanup(func() { operations["GetMe"] = entry })
-		}, "edge: GET /api/v1/me: operation GetMe has no registry entry"},
+		}, "edge: GET /api/v1/me: operation GetMe serves signed-in people and has no tenancy rule"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			routes := chi.NewRouter()

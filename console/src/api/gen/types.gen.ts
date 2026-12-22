@@ -941,7 +941,7 @@ export type Role = 'admin' | 'security_engineer' | 'viewer';
 /**
  * A permission the caller holds. Which applications it applies to is the user's `access`.
  */
-export type Capability = 'profile:read' | 'users:read' | 'users:manage' | 'applications:read' | 'applications:manage' | 'agents:read' | 'agents:manage' | 'policies:read' | 'policies:manage' | 'policies:evaluate' | 'events:read' | 'events:manage' | 'analytics:read' | 'settings:read' | 'settings:manage' | 'alert_rules:read' | 'alert_rules:manage' | 'alert_deliveries:read' | 'audit_logs:read' | 'system:manage';
+export type Capability = 'users:read' | 'users:manage' | 'applications:read' | 'applications:manage' | 'agents:read' | 'agents:manage' | 'policies:read' | 'policies:manage' | 'policies:evaluate' | 'events:read' | 'events:manage' | 'analytics:read' | 'settings:read' | 'settings:manage' | 'alert_rules:read' | 'alert_rules:manage' | 'alert_deliveries:read' | 'audit_logs:read' | 'system:manage';
 
 /**
  * Which applications the user may see. Admins always have `all` (the server sets it). `selected` with no ids means none.

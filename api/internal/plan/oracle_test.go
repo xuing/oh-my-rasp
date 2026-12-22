@@ -38,7 +38,8 @@ func TestThePlanAndTheSchemaEngineGiveOneVerdict(t *testing.T) {
 		}
 		// Every body is held to its whole schema here, the agents' too:
 		// their schemas are schemas all the same.
-		op, err := Compile(doc, r.method, r.pattern, r.body, true)
+		strict := true
+		op, err := compileOperation(doc, r.method, r.pattern, r.body, &strict)
 		if err != nil {
 			t.Fatal(err)
 		}

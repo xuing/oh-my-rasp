@@ -556,7 +556,6 @@ export const zRole = z.enum([
  * A permission the caller holds. Which applications it applies to is the user's `access`.
  */
 export const zCapability = z.enum([
-    'profile:read',
     'users:read',
     'users:manage',
     'applications:read',
