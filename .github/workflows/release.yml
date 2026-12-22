@@ -201,7 +201,8 @@ jobs:
 
       - name: Package and push Helm chart
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HELM_USER: ${{ github.actor }}
+          HELM_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.release.outputs.version }}
           IMAGE_NAMESPACE: ${{ steps.release.outputs.namespace }}
         shell: bash
@@ -209,21 +210,12 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           helm_image="$(deploy/scripts/resolve-tool-image.sh helm)"
-          docker run --rm --entrypoint sh \
-            -e GITHUB_TOKEN \
-            -e GITHUB_ACTOR \
-            -e VERSION \
-            -e IMAGE_NAMESPACE \
-            -v "$PWD":/work \
-            -w /work \
-            "$helm_image" -c '
-              set -eu
-              echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-              helm lint deploy/helm/ohmyrasp-control
-              helm package deploy/helm/ohmyrasp-control --destination dist
-              sha256sum "dist/ohmyrasp-control-${VERSION}.tgz" > "dist/ohmyrasp-control-${VERSION}.tgz.sha256"
-              helm push "dist/ohmyrasp-control-${VERSION}.tgz" "oci://ghcr.io/${IMAGE_NAMESPACE}/charts"
-            '
+          docker run --rm --entrypoint sh -v "$PWD":/work -w /work "$helm_image" -c '
+            set -eu
+            helm lint deploy/helm/ohmyrasp-control
+            helm package deploy/helm/ohmyrasp-control --destination dist
+          '
+          deploy/scripts/push-helm-chart.sh "dist/ohmyrasp-control-${VERSION}.tgz" "${REGISTRY}/${IMAGE_NAMESPACE}/charts"
 
       - name: Attest Helm chart package provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
