@@ -7,6 +7,8 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 
 ohmyrasp_build :agents:java8:agentJava8Jar
@@ -39,12 +41,8 @@ cleanup() {
 trap cleanup EXIT
 
 prepare_cookie() {
-  mkdir -p "$payload_dir" "$ysoserial_dir"
-  if [[ ! -s "${ysoserial_dir}/ysoserial.jar" ]]; then
-    rm -rf "${ysoserial_dir}/src"
-    docker run --rm -v "${ysoserial_dir}:/work" -w /work maven:3.8.1-jdk-8 \
-      bash -lc 'git clone --depth 1 https://github.com/frohoff/ysoserial.git src && cd src && mvn -q -DskipTests package && cp target/ysoserial-*-all.jar /work/ysoserial.jar'
-  fi
+  mkdir -p "$payload_dir"
+  ohmyrasp_attack_tool ysoserial "${ysoserial_dir}/ysoserial.jar"
   cp "${ysoserial_dir}/ysoserial.jar" "${payload_dir}/ysoserial.jar"
   docker run --rm -v "${payload_dir}:/work" -w /work maven:3.8.1-jdk-8 \
     bash -lc "/usr/local/openjdk-8/bin/java -jar ysoserial.jar CommonsBeanutils1 'touch ${marker}' > shiro-4437.ser && test -s shiro-4437.ser"

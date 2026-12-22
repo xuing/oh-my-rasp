@@ -21,7 +21,7 @@ caller's uid, and OHMYRASP_AGENT_JAR can replace the build. This check flags:
     per-script variable may still override.
 
 A comment, whole-line or at the end of a line, is not scanned. Other libraries
-(acceptance/lib/ysoserial.sh) may be sourced.
+(acceptance/lib/attack-tools.sh) may be sourced.
 
 Run: python3 java-agent/scripts/check-acceptance-build.py
 """

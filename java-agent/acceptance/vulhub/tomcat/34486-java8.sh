@@ -14,24 +14,16 @@ protected_http_port="${OHMYRASP_VULHUB_TOMCAT_34486_PROTECTED_HTTP_PORT:-19081}"
 protected_tribes_port="${OHMYRASP_VULHUB_TOMCAT_34486_PROTECTED_TRIBES_PORT:-19401}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
-maven_jdk8_image="${OHMYRASP_MAVEN_JDK8_IMAGE:-maven:3.8.1-jdk-8}"
 baseline_dir="logs/vulhub-tomcat-9.0.116-34486-java8-baseline"
 protected_dir="logs/vulhub-tomcat-9.0.116-34486-java8-protected"
 payload_dir="logs/vulhub-tomcat-9.0.116-34486-java8-payload"
 protected_log="${protected_dir}/events.jsonl"
 payload_ser="${payload_dir}/payload.ser"
 marker="/tmp/ohmyrasp-tomcat-34486-success"
-
-prepare_ysoserial() {
-  mkdir -p "$ysoserial_dir"
-  if [[ ! -s "${ysoserial_dir}/ysoserial.jar" ]]; then
-    rm -rf "${ysoserial_dir}/src"
-    docker run --rm -v "${ysoserial_dir}:/work" -w /work "$maven_jdk8_image" \
-      bash -lc 'git clone --depth 1 https://github.com/frohoff/ysoserial.git src && cd src && mvn -q -DskipTests package && cp target/ysoserial-*-all.jar /work/ysoserial.jar'
-  fi
-}
 
 copy_artifacts() {
   local name="$1"
@@ -235,7 +227,7 @@ chmod 666 "$protected_log"
 docker rm -f -v "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
 
 verify_inputs
-prepare_ysoserial
+ohmyrasp_attack_tool ysoserial "${ysoserial_dir}/ysoserial.jar"
 write_payload
 run_baseline
 run_protected

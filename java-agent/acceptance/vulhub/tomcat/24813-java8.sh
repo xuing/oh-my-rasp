@@ -11,9 +11,10 @@ baseline_port="${OHMYRASP_VULHUB_TOMCAT_24813_BASELINE_PORT:-19146}"
 protected_port="${OHMYRASP_VULHUB_TOMCAT_24813_PROTECTED_PORT:-19147}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+# shellcheck source=acceptance/lib/attack-tools.sh
+source acceptance/lib/attack-tools.sh
 host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
 ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
-maven_jdk8_image="${OHMYRASP_MAVEN_JDK8_IMAGE:-maven:3.8.1-jdk-8}"
 openjdk8u292_image="${OHMYRASP_OPENJDK_8U292_IMAGE:-openjdk:8u292}"
 baseline_dir="logs/vulhub-tomcat-9.0.97-24813-java8-baseline"
 protected_dir="logs/vulhub-tomcat-9.0.97-24813-java8-protected"
@@ -26,15 +27,6 @@ dns_log="${payload_dir}/dns-queries.log"
 token_suffix="${OHMYRASP_VULHUB_TOMCAT_24813_TOKEN_SUFFIX:-$(date +%s)$$}"
 baseline_domain="base-${token_suffix}.tomcat24813.ohmyrasp.test"
 protected_domain="prot-${token_suffix}.tomcat24813.ohmyrasp.test"
-
-prepare_ysoserial() {
-  mkdir -p "$ysoserial_dir"
-  if [[ ! -s "${ysoserial_dir}/ysoserial.jar" ]]; then
-    rm -rf "${ysoserial_dir}/src"
-    docker run --rm -v "${ysoserial_dir}:/work" -w /work "$maven_jdk8_image" \
-      bash -lc 'git clone --depth 1 https://github.com/frohoff/ysoserial.git src && cd src && mvn -q -DskipTests package && cp target/ysoserial-*-all.jar /work/ysoserial.jar'
-  fi
-}
 
 write_urldns_payload() {
   local domain="$1"
@@ -305,7 +297,7 @@ docker rm -f "$baseline_name" "$protected_name" >/dev/null 2>&1 || true
 
 docker build -t "$image" "$vulhub_dir" >/dev/null
 verify_image_java8
-prepare_ysoserial
+ohmyrasp_attack_tool ysoserial "${ysoserial_dir}/ysoserial.jar"
 write_urldns_payload "$baseline_domain" "${payload_dir}/baseline-urldns.ser"
 write_urldns_payload "$protected_domain" "${payload_dir}/protected-urldns.ser"
 start_dns_server
