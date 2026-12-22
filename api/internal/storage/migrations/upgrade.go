@@ -33,10 +33,10 @@ import (
 // some installation cannot be upgraded within. The log names each migration
 // as it starts.
 
-// lastRelease is the release whose installations this build upgrades, and
-// released is the last migration it shipped. Migrations up to there are
-// immutable (released_test.go pins them); later ones are edited in place
-// until they ship. Both move when a release is cut.
+// lastRelease is the oldest release whose installations this build upgrades,
+// and released is the last migration it shipped. Both move when a build stops
+// upgrading that release. testdata/released.sha256 pins what the newest
+// release shipped; a later migration is edited in place until it ships.
 const (
 	lastRelease = "v0.4.0"
 	released    = 37
