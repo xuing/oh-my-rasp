@@ -10,10 +10,7 @@ The OhMyRASP control-plane API (`ohmyrasp-api`, module `github.com/ohmyrasp/cont
 | Java Agent / Host Daemon | Application credentials | `X-OhMyRasp-App-ID`, `X-OhMyRasp-App-Secret` | Agent lifecycle, policy pull, event/dependency/baseline ingest |
 | Prometheus Scraper | Optional static bearer token | `Authorization: Bearer <OHMYRASP_METRICS_TOKEN>` | `GET /metrics`. See [scrape access](subsystems/control-plane.md#application-entitlements) |
 
-Operator RBAC roles defined in [rbac.go](../api/internal/httpapi/rbac.go):
-- `admin`: full read/write access including user administration (`users:read`, `users:manage`).
-- `security_engineer`: read access across inventory/events/audit plus mutations for applications, agents, policies, events, settings, and alert rules.
-- `viewer`: read-only access to profile, applications, agents, policies, events, analytics, settings, alert rules/deliveries, and audit logs.
+Operators have the role `admin`, `security_engineer` or `viewer`. [RBAC and audit boundaries](architecture.md#rbac-and-audit-boundaries) says what each may do.
 
 ## Rate Limiting and Login Protection
 
@@ -133,7 +130,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `POST` | `/api/v1/events/performance` | App headers | Ingest performance event (`202`) |
 | `POST` | `/api/v1/events/crash` | App headers | Ingest crash event (`202`) |
 | `POST` | `/api/v1/events/error` | App headers | Ingest error event (`202`) |
-| `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export an event as an offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview. The case holds only identifiers, catalog names and the detector inputs, and the response names what was left out. Inputs are kept as observed, so review them before sharing |
+| `POST` | `/api/v1/events/{event_id}/export-case` | Bearer | Export an offline regression case (`benign` or `attack`) with optional `rule-cases` TOML preview. It holds the detector's inputs as observed, which can include credentials or personal data: review it before you share it |
 | `POST` | `/api/v1/events/recycle-bin/delete` | Bearer (`admin`, `security_engineer`) | Soft-delete events (excluded from normal lists/overview) |
 | `POST` | `/api/v1/events/recycle-bin/restore` | Bearer (`admin`, `security_engineer`) | Restore soft-deleted events |
 | `POST` | `/api/v1/events/recycle-bin/purge` | Bearer (`admin`, `security_engineer`) | Permanently purge deleted events |
@@ -142,10 +139,10 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| `GET` | `/api/v1/dependencies` | Bearer | List dependencies (`application_id`, `agent_id`, `name`, `ecosystem`, `vulnerability_severity`, `observed_after`, `observed_before`, `limit`) |
+| `GET` | `/api/v1/dependencies` | Bearer | List dependencies, the most severe vulnerability first (`application_id`, `environment_id`, `q`, `ecosystem`, `min_severity`, `vulnerable`, `known_exploited`, `limit`, `offset`) |
 | `POST` | `/api/v1/dependencies` | App headers | Ingest dependency observation (`202`) |
-| `GET` | `/api/v1/dependencies/export` | Bearer | Export dependency observations |
-| `GET` | `/api/v1/dependencies/summary` | Bearer | Aggregate dependency summary (`application_id`, `agent_id`) |
+| `GET` | `/api/v1/dependencies/export` | Bearer | Export dependencies as CSV (the same filters, no paging) |
+| `GET` | `/api/v1/dependencies/summary` | Bearer | Aggregate dependency summary (the same filters, no paging) |
 | `GET` | `/api/v1/baseline-checks` | Bearer | List baseline findings by check, the worst first (`application_id`, `environment_id`, `severity`, `status`, `q`, `limit`, `offset`), each with its number of findings by status |
 | `GET` | `/api/v1/baseline-findings` | Bearer | List baseline findings (the same filters, and `check_id` for the hosts of one check) |
 | `POST` | `/api/v1/baseline-findings` | App headers | Ingest baseline finding (`202`) |
@@ -171,7 +168,7 @@ All paths from [openapi.yaml](../api/api/openapi.yaml) are listed below by domai
 | `PATCH` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Update alert rule at `expected_revision` |
 | `DELETE` | `/api/v1/alert-rules/{alertRuleID}` | Bearer (`admin`, `security_engineer`) | Delete alert rule and cancel its queued deliveries (`204`) |
 | `GET` | `/api/v1/alert-deliveries` | Bearer | List alert deliveries, newest first, a page at a time (`application_id`, `rule_id`, `status`, `limit`, `cursor`), each with its application's name and what its event says happened |
-| `GET` | `/api/v1/audit-logs` | Bearer | List operation audit logs |
+| `GET` | `/api/v1/audit-logs` | Bearer (`admin`) | List operation audit logs |
 
 ## Running the API
 

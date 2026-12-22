@@ -26,6 +26,7 @@ import (
 // a write can aim at.
 type raceScopes struct {
 	appID      string
+	appName    string
 	app        control.SettingsScope
 	env1, env2 control.SettingsScope
 }
@@ -44,7 +45,7 @@ func newRaceScopes(t *testing.T, store control.Store, actor storetest.Actor) rac
 		}
 		return control.SettingsScope{ApplicationID: app.ID, EnvironmentID: e.ID}
 	}
-	return raceScopes{appID: app.ID, app: control.SettingsScope{ApplicationID: app.ID}, env1: env("one"), env2: env("two")}
+	return raceScopes{appID: app.ID, appName: app.Name, app: control.SettingsScope{ApplicationID: app.ID}, env1: env("one"), env2: env("two")}
 }
 
 // raceWrite is one settings write: where it aims and what it changes, as a
@@ -120,10 +121,10 @@ func serialOutcomes(t *testing.T, writes [2]raceWrite) map[string]string {
 	return outcomes
 }
 
-// normalizeRace makes text comparable across runs, which have environment ids
-// of their own.
+// normalizeRace makes text comparable across runs, which have an application
+// name and environment ids of their own.
 func normalizeRace(outcome string, scopes raceScopes) string {
-	for from, to := range map[string]string{scopes.env1.EnvironmentID: "<env one>", scopes.env2.EnvironmentID: "<env two>"} {
+	for from, to := range map[string]string{scopes.appName: "<app>", scopes.env1.EnvironmentID: "<env one>", scopes.env2.EnvironmentID: "<env two>"} {
 		outcome = strings.ReplaceAll(outcome, from, to)
 	}
 	return outcome

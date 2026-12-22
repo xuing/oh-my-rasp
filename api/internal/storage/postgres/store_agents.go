@@ -346,6 +346,7 @@ func (s *Store) UpdateAgent(ctx context.Context, agentID string, patch control.A
 		if patch.Alias != nil {
 			edited.Alias = *patch.Alias
 		}
+		details["name"] = edited.DisplayName()
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE agents
 			SET alias = $2, search_key = $3, sort_key = $4,
@@ -355,7 +356,7 @@ func (s *Store) UpdateAgent(ctx context.Context, agentID string, patch control.A
 		`, agentID, edited.Alias, control.AgentSearchKey(edited), control.AgentSortKey(edited), ignored, s.now().UTC()); err != nil {
 			return control.AgentView{}, mapConstraintError(err)
 		}
-		if err := s.audit(ctx, tx, "agent.update", agentID, details); err != nil {
+		if err := s.audit(ctx, tx, control.AuditAgentUpdate, agentID, details); err != nil {
 			return control.AgentView{}, err
 		}
 		return s.agentView(ctx, tx, agentID)
@@ -389,7 +390,7 @@ func (s *Store) DeleteAgents(ctx context.Context, agentIDs []string) (control.Ag
 		}
 		deleted := slices.DeleteFunc(ids, func(id string) bool { return !gone[id] })
 		if len(deleted) > 0 {
-			if err := s.audit(ctx, tx, "agent.delete", "agents", map[string]any{"ids": deleted, "count": len(deleted)}); err != nil {
+			if err := s.audit(ctx, tx, control.AuditAgentDelete, "agents", map[string]any{"ids": deleted, "count": len(deleted)}); err != nil {
 				return control.AgentBatchOperationReport{}, err
 			}
 		}

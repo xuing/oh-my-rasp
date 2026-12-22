@@ -96,9 +96,9 @@ Agent 与宿主机守护进程协同运行时，仅通过宿主机本地的两�
 访问控制（`api/internal/control/types.go`、`api/internal/httpapi/rbac.go`）严格区分人类运维人员与工作负载/Agent 调用方：
 
 - **人类角色**：
-  - `viewer`：对应用、Agent、策略、事件、统计分析、设置、告警规则/投递记录与审计日志拥有只读权限。
-  - `security_engineer`：在 `viewer` 基础上增加应用管理（含密钥轮换）、Agent 管理、策略与规则评估、事件生命周期（含回收站）、系统设置和告警规则管理权限。
-  - `admin`：在 `security_engineer` 基础上增加用户账号查询与管理权限（`users:read`、`users:manage`）。禁用用户会撤销其会话。
+  - `viewer`：对应用、Agent、策略、事件、统计分析、防护设置与告警规则/投递记录拥有只读权限。
+  - `security_engineer`：在 `viewer` 基础上增加应用管理（含密钥轮换）、Agent 管理、策略与规则评估、事件生命周期（含回收站）、防护设置和告警规则管理权限。
+  - `admin`：在 `security_engineer` 基础上增加用户账号（`users:read`、`users:manage`）、审计日志（`audit_logs:read`）、系统设置与数据清理（`system:manage`）权限。禁用用户会撤销其会话。
 - **机器凭据**：
   - Agent 与应用接口要求携带 `X-OhMyRasp-App-ID` 和 `X-OhMyRasp-App-Secret`。
   - 全集群指标抓取认证与按运维作用域过滤的指标遵循[应用权限契约](subsystems/control-plane.md#application-entitlements)。

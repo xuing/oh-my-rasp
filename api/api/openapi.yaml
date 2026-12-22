@@ -2041,7 +2041,7 @@ paths:
         \ inclusive, `to` exclusive, and `from` may not be after `to`."
       parameters:
       - $ref: "#/components/parameters/AuditActorID"
-      - $ref: "#/components/parameters/AuditAction"
+      - $ref: "#/components/parameters/AuditActionName"
       - $ref: "#/components/parameters/AuditResource"
       - $ref: "#/components/parameters/From"
       - $ref: "#/components/parameters/To"
@@ -2801,11 +2801,11 @@ paths:
       description: "CSV of the entries matching the filters of `listAuditLogs`, newest first, from one snapshot of the log, at most 10,000 rows (the\
         \ newest ones). `X-Truncated: true` says the cap was reached and older matching entries are not in the file; narrow the filters or\
         \ move `to` back to read them. Columns: id, created_at (UTC), actor_kind, actor_id, actor_name, actor_email, action, resource,\
-        \ details (JSON). A cell that would start with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an apostrophe, so a\
-        \ spreadsheet shows it as text."
+        \ details (JSON), resource_name. A cell that would start with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an\
+        \ apostrophe, so a spreadsheet shows it as text."
       parameters:
       - $ref: "#/components/parameters/AuditActorID"
-      - $ref: "#/components/parameters/AuditAction"
+      - $ref: "#/components/parameters/AuditActionName"
       - $ref: "#/components/parameters/AuditResource"
       - $ref: "#/components/parameters/From"
       - $ref: "#/components/parameters/To"
@@ -3027,10 +3027,10 @@ components:
       in: query
       description: Entries recorded for this actor id, whether or not that user still exists
       schema: {type: string, maxLength: 200}
-    AuditAction:
+    AuditActionName:
       name: action
       in: query
-      description: The exact action name, such as policy.assign
+      description: "The exact action name: an `AuditAction`, or a name an earlier version recorded"
       schema: {type: string, maxLength: 100}
     AuditResource:
       name: resource
@@ -3856,8 +3856,8 @@ components:
     BaselineCheck:
       type: object
       description: "One check over the findings that match the filters: `failed`, `warning`, `passed` and `suppressed` count them by status,\
-        \ one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category`,\
-        \ `severity` and `remediation` are those of the finding observed last."
+        \ one for each agent and resource. Agents can report a check in different words or with another severity: `title`, `category`\
+        \ and `severity` are those of the finding observed last, and `remediation` is the last one that is not empty."
       required: [check_id, title, category, severity, failed, warning, passed, suppressed, observed_at]
       properties:
         check_id: {type: string}
@@ -3939,16 +3939,63 @@ components:
         errors: {type: integer, description: Error events in the window}
         fleet:
           $ref: "#/components/schemas/FleetHealth"
+    AuditAction:
+      type: string
+      description: "What this version records in the audit log. Entries of earlier versions are kept and may hold other names, so `AuditLog.action`\
+        \ is any string."
+      enum:
+      - auth.login
+      - auth.logout
+      - access.denied
+      - user.create
+      - user.update
+      - user.delete
+      - user.password_reset
+      - user.password_change
+      - application.create
+      - application.update
+      - application.delete
+      - application.secret.rotate
+      - environment.create
+      - environment.update
+      - environment.delete
+      - agent.update
+      - agent.delete
+      - policy.create
+      - policy.update
+      - policy.version.create
+      - policy.assignment.change
+      - settings.update
+      - event.recycle.delete
+      - event.recycle.restore
+      - event.recycle.purge
+      - alert_rule.create
+      - alert_rule.update
+      - alert_rule.delete
+      - alert_target.test
+      - system_settings.update
+      - maintenance.cleanup
+      - policy.assignment.migrate
+      - policy.assignment.migration_skipped
+      - settings.migration_skipped
     AuditLog:
       type: object
-      description: "One recorded action. The actor is as it was when the action happened; renaming or deleting the user later changes nothing here."
+      description: "One recorded action. The actor and the resource's name are as they were when the action happened; renaming or deleting either\
+        \ later changes nothing here."
       required: [id, actor, action, resource, created_at]
       properties:
         id: {type: string}
         actor:
           $ref: "#/components/schemas/Actor"
-        action: {type: string}
-        resource: {type: string}
+        action: {type: string, description: "An `AuditAction`, or a name an earlier version recorded"}
+        resource:
+          type: string
+          description: "Id of what the action was done to, or what stands for it when it has no id: `session`, `events`, the operation that was\
+            \ refused, a webhook's scheme and host"
+        resource_name:
+          type: string
+          description: "Name of what the action was done to, an email for a user. The policy, for an assignment; the application, for its settings.\
+            \ Absent when it has no name of its own, such as several agents deleted at once, and when an earlier version did not record it."
         details: {type: object, additionalProperties: true}
         created_at: {type: string, format: date-time}
     ApplicationConfig:

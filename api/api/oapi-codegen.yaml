@@ -6,6 +6,9 @@ generate:
   models: true
   embedded-spec: true
 output-options:
+  # AuditAction is named by descriptions alone, as an entry's action may be
+  # one an earlier version recorded.
+  skip-prune: true
   user-templates:
     # The strict handlers take each request body from the edge, which has
     # read it; the path is relative to api/, where go generate runs.

@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Store) DeleteEvents(ctx context.Context, eventIDs []string) ([]string, error) {
-	return s.changeEvents(ctx, "event.recycle.delete", eventIDs, func(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
+	return s.changeEvents(ctx, control.AuditEventDelete, eventIDs, func(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
 		deleter := callerActor(ctx)
 		return updateEvents(ctx, tx, eventIDs, `deleted_at = $2, deleted_by = $3, deleted_by_email = $4, deleted_by_name = $5`,
 			`e.deleted_at IS NULL`, now, deleter.ID, deleter.Email, deleter.Name)
@@ -18,7 +18,7 @@ func (s *Store) DeleteEvents(ctx context.Context, eventIDs []string) ([]string, 
 }
 
 func (s *Store) RestoreEvents(ctx context.Context, eventIDs []string) ([]string, error) {
-	return s.changeEvents(ctx, "event.recycle.restore", eventIDs, func(ctx context.Context, tx *sql.Tx, _ time.Time) ([]string, error) {
+	return s.changeEvents(ctx, control.AuditEventRestore, eventIDs, func(ctx context.Context, tx *sql.Tx, _ time.Time) ([]string, error) {
 		return updateEvents(ctx, tx, eventIDs, `deleted_at = NULL, deleted_by = NULL, deleted_by_email = NULL, deleted_by_name = NULL`,
 			`e.deleted_at IS NOT NULL AND e.purged_at IS NULL`)
 	})
@@ -28,7 +28,7 @@ func (s *Store) RestoreEvents(ctx context.Context, eventIDs []string) ([]string,
 // read at once (see purgeEvents). Analytics never held their content, and
 // drops them from its counts when it rebuilds their months.
 func (s *Store) PurgeEvents(ctx context.Context, eventIDs []string) ([]string, error) {
-	return s.changeEvents(ctx, "event.recycle.purge", eventIDs, func(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
+	return s.changeEvents(ctx, control.AuditEventPurge, eventIDs, func(ctx context.Context, tx *sql.Tx, now time.Time) ([]string, error) {
 		return purgeEvents(ctx, tx, eventIDs, now)
 	})
 }
@@ -86,7 +86,7 @@ func purgeEvents(ctx context.Context, tx *sql.Tx, eventIDs []string, now time.Ti
 // changeEvents judges the batch against the events as they are now
 // (control.JudgeEventBatch), runs change and audits the ids it changed, in one
 // console transaction.
-func (s *Store) changeEvents(ctx context.Context, action string, eventIDs []string, change func(context.Context, *sql.Tx, time.Time) ([]string, error)) ([]string, error) {
+func (s *Store) changeEvents(ctx context.Context, action control.AuditAction, eventIDs []string, change func(context.Context, *sql.Tx, time.Time) ([]string, error)) ([]string, error) {
 	if len(eventIDs) == 0 {
 		return []string{}, nil
 	}
