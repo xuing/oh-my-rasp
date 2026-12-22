@@ -306,7 +306,23 @@ func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder, status int, w
 // enumerates, which the console localizes: the constants control/errors.go
 // declares, read from its source so a new constant cannot be forgotten here.
 func TestFieldCodesAreTheContractsEnum(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "../control/errors.go", nil, 0)
+	declared := declaredStrings(t, "../control/errors.go", "Field")
+	var enumerated []string
+	for _, value := range spec.Components.Schemas["FieldError"].Value.Properties["code"].Value.Enum {
+		enumerated = append(enumerated, value.(string))
+	}
+	slices.Sort(declared)
+	slices.Sort(enumerated)
+	if !slices.Contains(declared, control.FieldIncorrect) || !slices.Equal(declared, enumerated) {
+		t.Fatalf("control/errors.go declares field codes %q, the contract enumerates %q", declared, enumerated)
+	}
+}
+
+// declaredStrings are the values of the string constants a source file
+// declares under names with the prefix, in source order.
+func declaredStrings(t *testing.T, path string, prefix string) []string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,20 +333,12 @@ func TestFieldCodesAreTheContractsEnum(t *testing.T) {
 			return true
 		}
 		for i, name := range spec.Names {
-			if literal, ok := spec.Values[i].(*ast.BasicLit); ok && literal.Kind == token.STRING && strings.HasPrefix(name.Name, "Field") {
+			if literal, ok := spec.Values[i].(*ast.BasicLit); ok && literal.Kind == token.STRING && strings.HasPrefix(name.Name, prefix) {
 				value, _ := strconv.Unquote(literal.Value)
 				declared = append(declared, value)
 			}
 		}
 		return true
 	})
-	var enumerated []string
-	for _, value := range spec.Components.Schemas["FieldError"].Value.Properties["code"].Value.Enum {
-		enumerated = append(enumerated, value.(string))
-	}
-	slices.Sort(declared)
-	slices.Sort(enumerated)
-	if !slices.Contains(declared, control.FieldIncorrect) || !slices.Equal(declared, enumerated) {
-		t.Fatalf("control/errors.go declares field codes %q, the contract enumerates %q", declared, enumerated)
-	}
+	return declared
 }

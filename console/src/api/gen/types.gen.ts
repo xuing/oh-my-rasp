@@ -685,13 +685,28 @@ export type Overview = {
 };
 
 /**
- * One recorded action. The actor is as it was when the action happened; renaming or deleting the user later changes nothing here.
+ * What this version records in the audit log. Entries of earlier versions are kept and may hold other names, so `AuditLog.action` is any string.
+ */
+export type AuditAction = 'auth.login' | 'auth.logout' | 'access.denied' | 'user.create' | 'user.update' | 'user.delete' | 'user.password_reset' | 'user.password_change' | 'application.create' | 'application.update' | 'application.delete' | 'application.secret.rotate' | 'environment.create' | 'environment.update' | 'environment.delete' | 'agent.update' | 'agent.delete' | 'policy.create' | 'policy.update' | 'policy.version.create' | 'policy.assignment.change' | 'settings.update' | 'event.recycle.delete' | 'event.recycle.restore' | 'event.recycle.purge' | 'alert_rule.create' | 'alert_rule.update' | 'alert_rule.delete' | 'alert_target.test' | 'system_settings.update' | 'maintenance.cleanup' | 'policy.assignment.migrate' | 'policy.assignment.migration_skipped' | 'settings.migration_skipped';
+
+/**
+ * One recorded action. The actor and the resource's name are as they were when the action happened; renaming or deleting either later changes nothing here.
  */
 export type AuditLog = {
     id: string;
     actor: Actor;
+    /**
+     * An `AuditAction`, or a name an earlier version recorded
+     */
     action: string;
+    /**
+     * Id of what the action was done to, or what stands for it when it has no id: `session`, `events`, the operation that was refused, a webhook's scheme and host
+     */
     resource: string;
+    /**
+     * Name of what the action was done to, an email for a user. The policy, for an assignment; the application, for its settings. Absent when it has no name of its own, such as several agents deleted at once, and when an earlier version did not record it.
+     */
+    resource_name?: string;
     details?: {
         [key: string]: unknown;
     };
@@ -1907,9 +1922,9 @@ export type AuditLogId = string;
 export type AuditActorId = string;
 
 /**
- * The exact action name, such as policy.assign
+ * The exact action name: an `AuditAction`, or a name an earlier version recorded
  */
-export type AuditAction = string;
+export type AuditActionName = string;
 
 /**
  * A resource id, or the start of ids and names (a prefix such as `pol_`)
@@ -4853,7 +4868,7 @@ export type ListAuditLogsData = {
          */
         actor_id?: string;
         /**
-         * The exact action name, such as policy.assign
+         * The exact action name: an `AuditAction`, or a name an earlier version recorded
          */
         action?: string;
         /**
@@ -6092,7 +6107,7 @@ export type ExportAuditLogsData = {
          */
         actor_id?: string;
         /**
-         * The exact action name, such as policy.assign
+         * The exact action name: an `AuditAction`, or a name an earlier version recorded
          */
         action?: string;
         /**

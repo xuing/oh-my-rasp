@@ -1323,7 +1323,7 @@ export const updateAlertRule = <ThrowOnError extends boolean = false>(options: O
 });
 
 /**
- * CSV of the entries matching the filters of `listAuditLogs`, newest first, from one snapshot of the log, at most 10,000 rows (the newest ones). `X-Truncated: true` says the cap was reached and older matching entries are not in the file; narrow the filters or move `to` back to read them. Columns: id, created_at (UTC), actor_kind, actor_id, actor_name, actor_email, action, resource, details (JSON). A cell that would start with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an apostrophe, so a spreadsheet shows it as text.
+ * CSV of the entries matching the filters of `listAuditLogs`, newest first, from one snapshot of the log, at most 10,000 rows (the newest ones). `X-Truncated: true` says the cap was reached and older matching entries are not in the file; narrow the filters or move `to` back to read them. Columns: id, created_at (UTC), actor_kind, actor_id, actor_name, actor_email, action, resource, details (JSON), resource_name. A cell that would start with `=`, `+`, `-`, `@`, a tab or a carriage return is prefixed with an apostrophe, so a spreadsheet shows it as text.
  */
 export const exportAuditLogs = <ThrowOnError extends boolean = false>(options?: Options<ExportAuditLogsData, ThrowOnError>): RequestResult<ExportAuditLogsResponses, ExportAuditLogsErrors, ThrowOnError> => (options?.client ?? client).get<ExportAuditLogsResponses, ExportAuditLogsErrors, ThrowOnError>({
     requestValidator: async (data) => await z.object({

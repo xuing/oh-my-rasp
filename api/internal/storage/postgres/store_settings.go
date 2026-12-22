@@ -97,7 +97,7 @@ func (s *Store) UpdateScopeSettings(ctx context.Context, scope control.SettingsS
 		if err := s.writeSettings(ctx, tx, scope, fields, stored.Revision); err != nil {
 			return control.ScopeSettings{}, err
 		}
-		if err := s.audit(ctx, tx, "settings.update", scope.ApplicationID, change.AuditDetails(scope)); err != nil {
+		if err := s.audit(ctx, tx, control.AuditSettingsUpdate, scope.ApplicationID, change.AuditDetails(scope)); err != nil {
 			return control.ScopeSettings{}, err
 		}
 		return s.scopeSettings(ctx, tx, scope)

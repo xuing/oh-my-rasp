@@ -30,9 +30,27 @@ import (
 func recordAudit(t *testing.T, store control.Store, actor storetest.Actor, action string, resources ...string) {
 	t.Helper()
 	for _, resource := range resources {
-		if err := store.RecordAuditLog(actor.In(t.Context()), action, resource, map[string]any{"note": "kept " + resource}); err != nil {
+		if err := store.RecordAuditLog(actor.In(t.Context()), control.AuditAction(action), resource, map[string]any{"note": "kept " + resource}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// The contract lists the actions the server records, so a client can put each
+// into words: the constants control declares, all of them, in one order.
+func TestAuditActionsAreTheContractsEnum(t *testing.T) {
+	var recorded, enumerated []string
+	for _, action := range control.AuditActions {
+		recorded = append(recorded, string(action))
+	}
+	for _, value := range spec.Components.Schemas["AuditAction"].Value.Enum {
+		enumerated = append(enumerated, value.(string))
+	}
+	if declared := declaredStrings(t, "../control/audit_actions.go", "Audit"); !slices.Equal(declared, recorded) {
+		t.Errorf("control/audit_actions.go declares the actions %q, AuditActions lists %q", declared, recorded)
+	}
+	if !slices.Equal(recorded, enumerated) {
+		t.Errorf("AuditActions lists %q, the contract enumerates %q", recorded, enumerated)
 	}
 }
 
@@ -314,7 +332,7 @@ func TestAuditExportKeepsSpreadsheetsFromRunningFormulas(t *testing.T) {
 	}
 	rec := client.raw(t, http.MethodGet, "/api/v1/audit-logs/export?action=formula.test&actor_id="+attacker.ID, token, nil, nil)
 	rows := readCSV(t, rec)
-	if got, want := rows[0], []string{"id", "created_at", "actor_kind", "actor_id", "actor_name", "actor_email", "action", "resource", "details"}; !slices.Equal(got, want) {
+	if got, want := rows[0], []string{"id", "created_at", "actor_kind", "actor_id", "actor_name", "actor_email", "action", "resource", "details", "resource_name"}; !slices.Equal(got, want) {
 		t.Fatalf("expected the header %v, got %v", want, got)
 	}
 	var resources []string

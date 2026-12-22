@@ -336,6 +336,46 @@ export const zBaselineFindingInput = z.object({
     observed_at: z.iso.datetime({ offset: true }).optional()
 });
 
+/**
+ * What this version records in the audit log. Entries of earlier versions are kept and may hold other names, so `AuditLog.action` is any string.
+ */
+export const zAuditAction = z.enum([
+    'auth.login',
+    'auth.logout',
+    'access.denied',
+    'user.create',
+    'user.update',
+    'user.delete',
+    'user.password_reset',
+    'user.password_change',
+    'application.create',
+    'application.update',
+    'application.delete',
+    'application.secret.rotate',
+    'environment.create',
+    'environment.update',
+    'environment.delete',
+    'agent.update',
+    'agent.delete',
+    'policy.create',
+    'policy.update',
+    'policy.version.create',
+    'policy.assignment.change',
+    'settings.update',
+    'event.recycle.delete',
+    'event.recycle.restore',
+    'event.recycle.purge',
+    'alert_rule.create',
+    'alert_rule.update',
+    'alert_rule.delete',
+    'alert_target.test',
+    'system_settings.update',
+    'maintenance.cleanup',
+    'policy.assignment.migrate',
+    'policy.assignment.migration_skipped',
+    'settings.migration_skipped'
+]);
+
 export const zApplicationConfig = z.object({
     allowlist: z.record(z.string(), z.unknown()),
     hardening: z.record(z.string(), z.unknown()),
@@ -500,13 +540,14 @@ export const zActor = z.object({
 });
 
 /**
- * One recorded action. The actor is as it was when the action happened; renaming or deleting the user later changes nothing here.
+ * One recorded action. The actor and the resource's name are as they were when the action happened; renaming or deleting either later changes nothing here.
  */
 export const zAuditLog = z.object({
     id: z.string(),
     actor: zActor,
     action: z.string(),
     resource: z.string(),
+    resource_name: z.string().optional(),
     details: z.record(z.string(), z.unknown()).optional(),
     created_at: z.iso.datetime({ offset: true })
 });
@@ -1684,9 +1725,9 @@ export const zAuditLogId = z.string();
 export const zAuditActorId = z.string().max(200);
 
 /**
- * The exact action name, such as policy.assign
+ * The exact action name: an `AuditAction`, or a name an earlier version recorded
  */
-export const zAuditAction = z.string().max(100);
+export const zAuditActionName = z.string().max(100);
 
 /**
  * A resource id, or the start of ids and names (a prefix such as `pol_`)

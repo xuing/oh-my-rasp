@@ -166,7 +166,7 @@ func (s *Store) CreateApplication(ctx context.Context, input control.Application
 			}
 			app.Environments = append(app.Environments, env)
 		}
-		return s.audit(ctx, tx, "application.create", app.ID, map[string]any{"name": app.Name})
+		return s.audit(ctx, tx, control.AuditApplicationCreate, app.ID, map[string]any{"name": app.Name})
 	})
 	if err != nil {
 		return control.Application{}, err
@@ -202,7 +202,7 @@ func (s *Store) UpdateApplication(ctx context.Context, appID string, patch contr
 		`, patch.Name, patch.Description, s.now().UTC(), appID); err != nil {
 			return control.Application{}, mapConstraintError(err)
 		}
-		if err := s.audit(ctx, tx, "application.update", appID, changed); err != nil {
+		if err := s.audit(ctx, tx, control.AuditApplicationUpdate, appID, changed); err != nil {
 			return control.Application{}, err
 		}
 		return s.readApplication(ctx, tx, appID)
@@ -232,7 +232,7 @@ func (s *Store) RotateApplicationSecret(ctx context.Context, appID string, expec
 		if err != nil {
 			return control.ApplicationSecret{}, err
 		}
-		if err := s.audit(ctx, tx, "application.secret.rotate", appID, map[string]any{"name": name}); err != nil {
+		if err := s.audit(ctx, tx, control.AuditApplicationSecretRotate, appID, map[string]any{"name": name}); err != nil {
 			return control.ApplicationSecret{}, err
 		}
 		return control.ApplicationSecret{Secret: secret, Preview: preview, Version: version}, nil
@@ -259,7 +259,7 @@ func (s *Store) DeleteApplication(ctx context.Context, appID string) error {
 		if err := s.endApplicationAlerting(ctx, tx, appID); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, "application.delete", appID, map[string]any{"name": name})
+		return s.audit(ctx, tx, control.AuditApplicationDelete, appID, map[string]any{"name": name})
 	})
 }
 
@@ -290,7 +290,7 @@ func (s *Store) CreateEnvironment(ctx context.Context, appID string, input contr
 		if err != nil {
 			return control.Environment{}, err
 		}
-		return env, s.audit(ctx, tx, "environment.create", env.ID, map[string]any{"application_id": appID, "name": env.Name})
+		return env, s.audit(ctx, tx, control.AuditEnvironmentCreate, env.ID, map[string]any{"application_id": appID, "name": env.Name})
 	})
 }
 
@@ -329,7 +329,7 @@ func (s *Store) UpdateEnvironment(ctx context.Context, appID string, envID strin
 		if err != nil {
 			return control.Environment{}, mapConstraintError(err)
 		}
-		return env, s.audit(ctx, tx, "environment.update", envID, changed)
+		return env, s.audit(ctx, tx, control.AuditEnvironmentUpdate, envID, changed)
 	})
 }
 
@@ -369,6 +369,6 @@ func (s *Store) DeleteEnvironment(ctx context.Context, appID string, envID strin
 		if _, err := tx.ExecContext(ctx, `DELETE FROM environments WHERE id = $1`, envID); err != nil {
 			return mapConstraintError(err)
 		}
-		return s.audit(ctx, tx, "environment.delete", envID, map[string]any{"application_id": appID, "name": name})
+		return s.audit(ctx, tx, control.AuditEnvironmentDelete, envID, map[string]any{"application_id": appID, "name": name})
 	})
 }

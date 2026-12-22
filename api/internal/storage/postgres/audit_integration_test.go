@@ -85,7 +85,7 @@ func (a auditSource) filter() control.AuditFilter {
 // listed.
 func (a auditSource) record(t *testing.T, actor storetest.Actor, resource string) control.AuditLog {
 	t.Helper()
-	if err := a.store.RecordAuditLog(actor.In(t.Context()), a.action, a.resource+resource, map[string]any{"note": resource}); err != nil {
+	if err := a.store.RecordAuditLog(actor.In(t.Context()), control.AuditAction(a.action), a.resource+resource, map[string]any{"note": resource}); err != nil {
 		t.Fatalf("record %s: %v", resource, err)
 	}
 	page, err := a.store.ListAuditLogs(t.Context(), control.AuditFilter{Action: a.action, Resource: a.resource + resource}, nil, 1)
@@ -135,7 +135,7 @@ func TestPostgresStoreAuditListFilters(t *testing.T) {
 	third := source.record(t, ada, "beta-3")
 	pause()
 	other := control.NewID("other")
-	if err := store.RecordAuditLog(ada.In(ctx), other, source.resource+"alpha-4", nil); err != nil {
+	if err := store.RecordAuditLog(ada.In(ctx), control.AuditAction(other), source.resource+"alpha-4", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -415,7 +415,7 @@ func TestPostgresStoreAuditActorsAreRecordedAsTheyWere(t *testing.T) {
 		t.Fatalf("expected both entries listed under the deleted user's id, got %v (%v)", resources(page.Items), err)
 	}
 	// An entry names the caller, so a request without a session records none.
-	if err := store.RecordAuditLog(ctx, source.action, source.resource+"by-nobody", nil); !errors.Is(err, control.ErrUnauthorized) {
+	if err := store.RecordAuditLog(ctx, control.AuditAction(source.action), source.resource+"by-nobody", nil); !errors.Is(err, control.ErrUnauthorized) {
 		t.Fatalf("expected a request without a session to be refused, got %v", err)
 	}
 }
@@ -428,7 +428,7 @@ func TestPostgresStoreAuditEntriesCarryNothingTheCallerCanChange(t *testing.T) {
 	ctx := t.Context()
 	source := newAuditSource(store)
 	details := map[string]any{"ids": []string{"a", "b"}, "count": 2, "nested": map[string]any{"ok": true}}
-	if err := store.RecordAuditLog(admin.In(ctx), source.action, source.resource+"details", details); err != nil {
+	if err := store.RecordAuditLog(admin.In(ctx), control.AuditAction(source.action), source.resource+"details", details); err != nil {
 		t.Fatal(err)
 	}
 	details["count"] = 99

@@ -53,7 +53,7 @@ func (s *Store) MaintenanceCleanup(ctx context.Context, request control.Maintena
 				}
 			}
 		}
-		if err := s.audit(ctx, tx, "maintenance.cleanup", "operational-data", map[string]any{
+		if err := s.audit(ctx, tx, control.AuditMaintenanceCleanup, "operational-data", map[string]any{
 			"application_id": request.ApplicationID,
 			"before":         request.Before.Format(time.RFC3339Nano),
 			"counts":         report.Counts,

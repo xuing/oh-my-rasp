@@ -92,7 +92,7 @@ func (s *Store) CreateUser(ctx context.Context, input control.NewUser) (control.
 		if err := entitlements.Replace(ctx, tx, id, input.Access); err != nil {
 			return control.User{}, err
 		}
-		if err := s.audit(ctx, tx, "user.create", id, map[string]any{"email": input.Email, "roles": control.RoleStrings(input.Roles)}); err != nil {
+		if err := s.audit(ctx, tx, control.AuditUserCreate, id, map[string]any{"email": input.Email, "roles": control.RoleStrings(input.Roles)}); err != nil {
 			return control.User{}, err
 		}
 		created, err := userByID(ctx, tx, id)
@@ -156,7 +156,7 @@ func (s *Store) UpdateUser(ctx context.Context, userID string, patch control.Use
 				return control.User{}, err
 			}
 		}
-		if err := s.audit(ctx, tx, "user.update", userID, map[string]any{"email": updated.Email, "roles": control.RoleStrings(updated.Roles), "disabled": updated.DisabledAt != nil}); err != nil {
+		if err := s.audit(ctx, tx, control.AuditUserUpdate, userID, map[string]any{"email": updated.Email, "roles": control.RoleStrings(updated.Roles), "disabled": updated.DisabledAt != nil}); err != nil {
 			return control.User{}, err
 		}
 		return userByID(ctx, tx, userID)
@@ -188,7 +188,7 @@ func (s *Store) DeleteUser(ctx context.Context, userID string) error {
 			return err
 		}
 		// The audit row outlives the user, so it carries who they were.
-		if err := s.audit(ctx, tx, "user.delete", userID, map[string]any{"email": user.Email, "name": user.Name, "roles": control.RoleStrings(user.Roles)}); err != nil {
+		if err := s.audit(ctx, tx, control.AuditUserDelete, userID, map[string]any{"email": user.Email, "name": user.Name, "roles": control.RoleStrings(user.Roles)}); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID)
@@ -232,7 +232,7 @@ func (s *Store) ResetUserPassword(ctx context.Context, userID string, password s
 		if err := s.revokeSessions(ctx, tx, userID, ""); err != nil {
 			return control.User{}, err
 		}
-		if err := s.audit(ctx, tx, "user.password_reset", userID, map[string]any{"email": current.Email}); err != nil {
+		if err := s.audit(ctx, tx, control.AuditUserPasswordReset, userID, map[string]any{"email": current.Email}); err != nil {
 			return control.User{}, err
 		}
 		return userByID(ctx, tx, userID)
@@ -278,7 +278,7 @@ func (s *Store) ChangeOwnPassword(ctx context.Context, currentPassword string, n
 		if err := s.revokeSessions(ctx, tx, caller.ID, hashSecret(authorization.SessionToken)); err != nil {
 			return err
 		}
-		return s.audit(ctx, tx, "user.password_change", caller.ID, map[string]any{"email": email})
+		return s.audit(ctx, tx, control.AuditUserPasswordChange, caller.ID, map[string]any{"email": email})
 	})
 	if err != nil {
 		return err

@@ -121,7 +121,7 @@ func (s *strictServer) TestAlertTarget(ctx context.Context, request generated.Te
 	if problems := control.CheckAlertTarget(target); len(problems) > 0 {
 		return nil, control.ValidationError{Fields: problems}
 	}
-	if err := s.server.store.RecordAuditLog(ctx, "alert_target.test", redactWebhookTarget(target), nil); err != nil {
+	if err := s.server.store.RecordAuditLog(ctx, control.AuditAlertTargetTest, redactWebhookTarget(target), nil); err != nil {
 		return nil, err
 	}
 	started := time.Now()

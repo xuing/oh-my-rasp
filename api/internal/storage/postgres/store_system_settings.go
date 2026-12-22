@@ -68,7 +68,7 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, change control.SystemS
 		`, next.PublicURL, next.AgentMinimumVersion, actor.ID, actor.Email, actor.Name, next.UpdatedAt).Scan(&next.Revision); err != nil {
 			return control.SystemSettings{}, err
 		}
-		if err := s.auditAs(ctx, tx, actor, "system_settings.update", "system-settings", details); err != nil {
+		if err := s.auditAs(ctx, tx, actor, control.AuditSystemSettingsUpdate, "system-settings", details); err != nil {
 			return control.SystemSettings{}, err
 		}
 		return next, nil

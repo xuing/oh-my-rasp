@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -39,12 +40,25 @@ func UserActor(id string, email string, name string) RecordedActor {
 
 // AuditLog is one recorded action.
 type AuditLog struct {
-	ID        string
-	Actor     RecordedActor
+	ID    string
+	Actor RecordedActor
+	// Action is an AuditAction, or a name an earlier version recorded.
 	Action    string
 	Resource  string
 	Details   map[string]any
 	CreatedAt time.Time
+}
+
+// ResourceName is the name of what the action was done to, as the details
+// recorded it: a user's email, the name of anything else. It is empty when
+// they hold none.
+func (l AuditLog) ResourceName() string {
+	member := "name"
+	if strings.HasPrefix(l.Action, "user.") {
+		member = "email"
+	}
+	name, _ := l.Details[member].(string)
+	return name
 }
 
 const (
@@ -64,7 +78,8 @@ const (
 type AuditFilter struct {
 	// ActorID is the id the entries were recorded for, exactly.
 	ActorID string
-	// Action is the action name, exactly.
+	// Action is the action name, exactly: an AuditAction, or a name an earlier
+	// version recorded.
 	Action string
 	// Resource is a resource id or the start of ids and names.
 	Resource string
