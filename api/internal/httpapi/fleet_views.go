@@ -215,7 +215,7 @@ func controlRule(input generated.RuleInput) control.Rule {
 		Hook:           input.Hook,
 		Algorithm:      stringFromPointer(input.Algorithm),
 		Severity:       stringFromPointer(input.Severity),
-		Expression:     input.Expression,
+		Expression:     stringFromPointer(input.Expression),
 		Description:    stringFromPointer(input.Description),
 		OutsideRequest: input.OutsideRequest,
 	}

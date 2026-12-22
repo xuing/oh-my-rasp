@@ -22,7 +22,6 @@ func TestValidateRulesAcceptsGeneratedCatalogueAlgorithms(t *testing.T) {
 		{hook: "request", algorithm: "java11_request_default_jwt_secret"},
 		{hook: "writefile", algorithm: "writefile_ntfs"},
 		{hook: "writefile", algorithm: "java8_file_script_write"},
-		{hook: "command", algorithm: "command_match"},
 	}
 
 	rules := make([]Rule, 0, len(cases))

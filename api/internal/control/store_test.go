@@ -112,6 +112,75 @@ func TestValidateRulesLocatesEachProblem(t *testing.T) {
 	}
 }
 
+// A rule whose expression excludes the hook or algorithm the rule names can
+// never match, whatever the request.
+func TestValidateRulesRefusesARuleThatCanNeverMatch(t *testing.T) {
+	const own, other = "sql_userinput", "sql_policy"
+	for _, tc := range []struct {
+		name       string
+		algorithm  string
+		expression string
+		refused    bool
+	}{
+		{"no expression", own, "", false},
+		{"its own algorithm", own, `algorithm == "sql_userinput"`, false},
+		{"its own algorithm by an alias of the event field", own, `event.algorithm == "sql_userinput" && message contains x`, false},
+		{"another algorithm", own, `algorithm == "sql_policy"`, true},
+		{"not its own algorithm", own, `algorithm != "sql_userinput"`, true},
+		{"not another algorithm", own, `algorithm != "sql_policy"`, false},
+		{"another algorithm after a condition", own, `message contains x && algorithm == "sql_policy"`, true},
+		{"another hook", own, `event.hook == "command"`, true},
+		{"any algorithm of its hook", "", `algorithm == "sql_policy"`, false},
+		{"an algorithm of another hook", "", `algorithm == "command_reflect"`, true},
+		{"nothing to match by", "", "", true},
+	} {
+		validation := ValidateRules([]Rule{{Name: "Rule", Hook: "sql", Algorithm: tc.algorithm, Action: "block", Expression: tc.expression}})
+		if validation.Valid == tc.refused {
+			t.Errorf("%s: problems %#v, want refused %v", tc.name, validation.Problems, tc.refused)
+		}
+		if tc.refused && (len(validation.Problems) != 1 || validation.Problems[0].Path != "/rules/0/expression") {
+			t.Errorf("%s: problems %#v, want one at the expression", tc.name, validation.Problems)
+		}
+	}
+	if CanonicalAlgorithm(other) != other {
+		t.Fatalf("%s is no longer an algorithm: choose another for this test", other)
+	}
+}
+
+// A test of a rule answers with everything the rule asks, those after the
+// first failure included.
+func TestTestRuleReportsEveryCheck(t *testing.T) {
+	rule := Rule{Name: "Rule", Hook: "sql", Algorithm: "sql_userinput", Action: "block", Expression: `message contains "union" && severity == "high"`}
+	event := SecurityEvent{Hook: "sql", Algorithm: "sql_policy", Message: "UNION select", Severity: "low"}
+	result := TestRule(rule, event)
+	want := []RuleCheck{
+		{Path: "/hook", Expected: "sql", Actual: "sql", Matched: true},
+		{Path: "/algorithm", Expected: "sql_userinput", Actual: "sql_policy", Matched: false},
+		{Path: "/expression", Expected: `message contains "union"`, Actual: "UNION select", Matched: true},
+		{Path: "/expression", Expected: `severity == "high"`, Actual: "low", Matched: false},
+	}
+	if result.Matched || !slices.Equal(result.Checks, want) {
+		t.Fatalf("checks = %#v, want %#v", result.Checks, want)
+	}
+	event.Algorithm, event.Severity = "", "high"
+	if result = TestRule(rule, event); !result.Matched || result.Checks[1].Actual != "" || !result.Checks[1].Matched {
+		t.Fatalf("an event that does not name its algorithm is taken to be of the rule's: %#v", result)
+	}
+
+	custom := Rule{Name: "Rule", Hook: "request", Type: "declarative", Action: "block", Expression: `request.method == "POST"`,
+		When: []declarative.Predicate{{Field: "request.uri", Op: "starts_with", Value: "/api"}, {Field: "request.header.x-token", Op: "contains", Value: "a"}}}
+	result = TestRule(custom, SecurityEvent{Hook: "request", Attributes: map[string]any{"request.method": "GET", "request.uri": "/api/users"}})
+	want = []RuleCheck{
+		{Path: "/hook", Expected: "request", Actual: "request", Matched: true},
+		{Path: "/expression", Expected: `request.method == "POST"`, Actual: "GET", Matched: false},
+		{Path: "/when/0", Expected: `request.uri starts_with "/api"`, Actual: "/api/users", Matched: true},
+		{Path: "/when/1", Expected: `request.header.x-token contains "a"`, Matched: false},
+	}
+	if result.Matched || !slices.Equal(result.Checks, want) {
+		t.Fatalf("checks = %#v, want %#v", result.Checks, want)
+	}
+}
+
 func TestValidateRulesBoundsTheList(t *testing.T) {
 	rule := Rule{Name: "Log", Hook: "command", Action: "log", Expression: "message contains x"}
 	for _, tc := range []struct {

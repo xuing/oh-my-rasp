@@ -54,7 +54,7 @@ const MaxPredicates = 16
 // CompileRule compiles a rule's expression and predicates. A failure is a Problem.
 func CompileRule(expression, kind, action string, when []Predicate) ([]Condition, error) {
 	trimmed := strings.TrimSpace(expression)
-	if trimmed == "" && len(when) == 0 {
+	if trimmed == "" && len(when) == 0 && (kind == "declarative" || strings.TrimSpace(algorithm) == "") {
 		return nil, Problem{Member: "expression", Kind: Missing, Reason: "is required"}
 	}
 	if strings.Contains(strings.ToLower(strings.ReplaceAll(trimmed, " ", "")), "while(true)") {
@@ -89,6 +89,7 @@ func CompileRule(expression, kind, action string, when []Predicate) ([]Condition
 		}
 		conditions = append(conditions, Condition{Field: predicate.Field, Operator: predicate.Op, Value: predicate.Value})
 	}
+	conditions := make([]Condition, 0, len(parts)+len(when))
 	for _, part := range parts {
 		condition, err := compileCondition(part)
 		if err != nil {

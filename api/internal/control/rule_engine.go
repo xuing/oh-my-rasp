@@ -117,8 +117,41 @@ func ValidateRule(rule Rule, at string) []FieldError {
 		} else {
 			add("expression", FieldInvalid, "is invalid")
 		}
+	} else if reason := contradiction(rule, conditions); reason != "" {
+		add("expression", FieldConflict, reason)
 	}
 	return problems
+}
+
+// contradiction is why the rule could never match: a condition that excludes
+// the hook or the algorithm the rule itself names. It is empty when none does.
+func contradiction(rule Rule, conditions []declarative.Condition) string {
+	hook, algorithm := asciiLowerTrim(rule.Hook), CanonicalAlgorithm(rule.Algorithm)
+	for _, c := range conditions {
+		if c.Operator != "==" && c.Operator != "!=" {
+			continue
+		}
+		wants := c.Operator == "=="
+		switch strings.TrimPrefix(c.Field, "event.") {
+		case "hook":
+			if (asciiLowerTrim(c.Value) == hook) != wants {
+				return fmt.Sprintf("asks for %s, so the rule could never match: its hook is %s", conditionText(c), hook)
+			}
+		case "algorithm":
+			if algorithm != "" {
+				if algorithmsEqual(c.Value, algorithm) != wants {
+					return fmt.Sprintf("asks for %s, so the rule could never match: its algorithm is %s", conditionText(c), algorithm)
+				}
+			} else if owner := AlgorithmHook(c.Value); wants && owner != "" && owner != hook {
+				return fmt.Sprintf("asks for %s, so the rule could never match: that algorithm belongs to the hook %s", conditionText(c), owner)
+			}
+		}
+	}
+	return ""
+}
+
+func conditionText(c declarative.Condition) string {
+	return fmt.Sprintf(`%s %s "%s"`, c.Field, c.Operator, c.Value)
 }
 
 // Clone returns the rule with tags, predicates and flags of its own.
@@ -378,16 +411,7 @@ func isSupportedPolicyHook(hook string) bool {
 }
 
 func isSupportedPolicyAlgorithm(hook string, algorithm string) bool {
-	normalizedHook := asciiLowerTrim(hook)
-	normalizedAlgorithm := asciiLowerTrim(algorithm)
-	if normalizedAlgorithm == "" {
-		return true
-	}
-	if normalizedAlgorithm == normalizedHook+"_match" {
-		return isSupportedPolicyHook(normalizedHook)
-	}
-	algHook := AlgorithmHook(CanonicalAlgorithm(algorithm))
-	return algHook != "" && algHook == normalizedHook
+	return asciiLowerTrim(algorithm) == "" || AlgorithmHook(algorithm) == asciiLowerTrim(hook)
 }
 
 func SupportedPolicyAlgorithmCatalog() PolicyAlgorithmCatalog {
