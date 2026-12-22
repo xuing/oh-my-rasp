@@ -19,6 +19,10 @@ import (
 
 type erroringLimiter struct{}
 
+func (erroringLimiter) Room(context.Context, string, int64, time.Duration) (control.RateLimitDecision, error) {
+	return control.RateLimitDecision{}, errors.New("valkey unavailable")
+}
+
 func (erroringLimiter) Allow(context.Context, string, int64, time.Duration) (control.RateLimitDecision, error) {
 	return control.RateLimitDecision{}, errors.New("valkey unavailable")
 }

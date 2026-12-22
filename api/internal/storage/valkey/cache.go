@@ -33,6 +33,10 @@ end
 return {count, pttl}
 `)
 
+	rateLimitRoomScript = valkeygo.NewLuaScript(`
+return {tonumber(redis.call('GET', KEYS[1]) or '0'), redis.call('PTTL', KEYS[1])}
+`)
+
 	loginThrottleFailureScript = valkeygo.NewLuaScript(`
 local count = redis.call('INCR', KEYS[1])
 if count == 1 then
@@ -111,13 +115,27 @@ func (c *Cache) Ping(ctx context.Context) error {
 	return c.client.Do(ctx, c.client.B().Ping().Build()).Error()
 }
 
+// Allow counts a request under key in the current window and says whether the
+// limit let it in.
 func (c *Cache) Allow(ctx context.Context, key string, limit int64, window time.Duration) (control.RateLimitDecision, error) {
+	return c.rateLimit(ctx, rateLimitAllowScript, 0, key, limit, window)
+}
+
+// Room says whether the limit would let one more request in under key, and
+// counts nothing.
+func (c *Cache) Room(ctx context.Context, key string, limit int64, window time.Duration) (control.RateLimitDecision, error) {
+	return c.rateLimit(ctx, rateLimitRoomScript, 1, key, limit, window)
+}
+
+// rateLimit decides on what script counted under key, plus the requests asked
+// about that it did not count.
+func (c *Cache) rateLimit(ctx context.Context, script *valkeygo.Lua, uncounted int64, key string, limit int64, window time.Duration) (control.RateLimitDecision, error) {
 	if limit <= 0 || window <= 0 {
 		return control.RateLimitDecision{Allowed: true, Limit: limit, Remaining: math.MaxInt64}, nil
 	}
 	cacheKey := c.key(rateLimitKeyPrefix + key)
 	windowMs := maxInt64(1, window.Milliseconds())
-	values, err := c.execLuaInts(ctx, rateLimitAllowScript, []string{cacheKey}, []string{strconv.FormatInt(windowMs, 10)})
+	values, err := c.execLuaInts(ctx, script, []string{cacheKey}, []string{strconv.FormatInt(windowMs, 10)})
 	if err != nil {
 		return control.RateLimitDecision{}, err
 	}
@@ -134,7 +152,7 @@ func (c *Cache) Allow(ctx context.Context, key string, limit int64, window time.
 		retryAfter = time.Duration(pttl) * time.Millisecond
 	}
 	return control.RateLimitDecision{
-		Allowed:    count <= limit,
+		Allowed:    count+uncounted <= limit,
 		Limit:      limit,
 		Remaining:  remaining,
 		RetryAfter: retryAfter,

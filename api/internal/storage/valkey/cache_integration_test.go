@@ -36,14 +36,24 @@ func TestCacheIntegrationValkeyWorkflow(t *testing.T) {
 	other.WithKeyNamespace(fmt.Sprintf("test:valkey-other:%d", suffix))
 
 	rateKey := fmt.Sprintf("rate_%d", suffix)
+	roomFor := func(want bool, when string) {
+		t.Helper()
+		if room, err := cache.Room(ctx, rateKey, 2, time.Minute); err != nil || room.Allowed != want {
+			t.Fatalf("room %s: got %#v (%v), want allowed %v", when, room, err, want)
+		}
+	}
+	roomFor(true, "before any request")
+	roomFor(true, "asked twice, which counts nothing")
 	first, err := cache.Allow(ctx, rateKey, 2, time.Minute)
 	if err != nil {
 		t.Fatalf("rate first: %v", err)
 	}
+	roomFor(true, "for the last request")
 	second, err := cache.Allow(ctx, rateKey, 2, time.Minute)
 	if err != nil {
 		t.Fatalf("rate second: %v", err)
 	}
+	roomFor(false, "at the limit")
 	third, err := cache.Allow(ctx, rateKey, 2, time.Minute)
 	if err != nil {
 		t.Fatalf("rate third: %v", err)

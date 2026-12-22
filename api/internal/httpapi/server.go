@@ -46,7 +46,10 @@ type Server struct {
 }
 
 type RateLimiter interface {
+	// Allow counts a request under key and says whether limit let it in.
 	Allow(ctx context.Context, key string, limit int64, window time.Duration) (control.RateLimitDecision, error)
+	// Room says whether limit would let one more in, and counts nothing.
+	Room(ctx context.Context, key string, limit int64, window time.Duration) (control.RateLimitDecision, error)
 }
 
 func NewServer(store control.Store, logger *slog.Logger) *Server {
@@ -267,10 +270,11 @@ func (s *Server) serve(source chi.Routes) http.Handler {
 // another route, panics, so the server never starts with a route whose
 // checks are unknown. Every request is canonical before any check reads it
 // (canonicalPath, canonicalInputs). Probes pass unchecked; everything else
-// is rate limited by client IP; every operation that serves an agent or a
-// signed-in person authenticates that kind of caller before anything else
-// reads the request, so a caller without its credentials learns nothing
-// about which inputs, or which agents, would have been accepted.
+// is rate limited, by the caller once its credentials name one and by its
+// address until then; every operation that serves an agent or a signed-in
+// person authenticates that kind of caller before anything else reads the
+// request, so a caller without its credentials learns nothing about which
+// inputs, or which agents, would have been accepted.
 func (s *Server) edge(method string, pattern string, endpoint http.Handler) (string, http.Handler) {
 	fail := func(format string, args ...any) {
 		panic(fmt.Sprintf("edge: %s %s: ", method, pattern) + fmt.Sprintf(format, args...))
@@ -295,12 +299,12 @@ func (s *Server) edge(method string, pattern string, endpoint http.Handler) (str
 	case read.Capability == plan.Public:
 		checked = s.limitByClientIP(inputs(endpoint))
 	case read.Capability == plan.Agent:
-		checked = s.limitByClientIP(s.authenticateAgent(s.limitAuthenticatedAgent(inputs(endpoint))))
+		checked = s.limitGuesses(s.authenticateAgent(s.limitAuthenticatedAgent(inputs(endpoint))))
 	default:
 		if _, ruled := operations[name]; !ruled {
 			fail("operation %s serves signed-in people and has no tenancy rule", name)
 		}
-		checked = s.limitByClientIP(s.authenticateUser(s.limitAuthenticatedUser(inputs(endpoint))))
+		checked = s.limitGuesses(s.authenticateUser(s.limitAuthenticatedUser(inputs(endpoint))))
 	}
 	return name, canonicalPath(checked)
 }
@@ -331,10 +335,38 @@ func operationName(endpoint http.Handler) (string, error) {
 	return strings.TrimSuffix(method, "-fm"), nil
 }
 
+// limitByClientIP counts every request of an operation that needs no
+// credentials against the address it came from.
 func (s *Server) limitByClientIP(next http.Handler) http.Handler {
-	return s.limitByKey(func(r *http.Request) string {
-		return "ip:" + s.clientIP(r)
-	})(next)
+	return s.limitByKey(s.addressKey)(next)
+}
+
+func (s *Server) addressKey(r *http.Request) string { return "ip:" + s.clientIP(r) }
+
+// limitGuesses refuses, before any store reads their credentials, the
+// requests of an address that has used up its limit on requests that named no
+// caller (refuseCaller counts them). A caller that is identified has a limit
+// of its own and costs its address nothing, because an address is not a
+// caller: a company behind one proxy, or a fleet behind one gateway, is many.
+func (s *Server) limitGuesses(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.rateLimiter == nil || s.admit(w, r, s.addressKey(r), s.rateLimiter.Room) {
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+// refuseCaller answers a request whose credentials did not name its caller,
+// and counts it against its address (limitGuesses) unless it is the store that
+// failed.
+func (s *Server) refuseCaller(w http.ResponseWriter, r *http.Request, err error) {
+	guess := errors.Is(err, control.ErrUnauthorized) || errors.Is(err, control.ErrNotFound)
+	if guess && s.rateLimiter != nil && s.rateLimit > 0 {
+		if _, countErr := s.rateLimiter.Allow(r.Context(), s.addressKey(r), s.rateLimit, s.rateLimitWindow); countErr != nil {
+			s.logger.Warn("rate limiter failed to count a refused caller", "error", countErr)
+		}
+	}
+	s.writeError(w, err)
 }
 
 func (s *Server) limitAuthenticatedUser(next http.Handler) http.Handler {
@@ -361,51 +393,41 @@ func (s *Server) limitAuthenticatedAgent(next http.Handler) http.Handler {
 func (s *Server) limitByKey(keyFn func(*http.Request) string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if s.rateLimiter == nil || s.rateLimit <= 0 || !shouldRateLimit(r.URL.Path) {
-				next.ServeHTTP(w, r)
-				return
-			}
 			key := keyFn(r)
-			if key == "" {
+			if s.rateLimiter == nil || key == "" || s.admit(w, r, key, s.rateLimiter.Allow) {
 				next.ServeHTTP(w, r)
-				return
 			}
-			decision, err := s.rateLimiter.Allow(r.Context(), key, s.rateLimit, s.rateLimitWindow)
-			if err != nil {
-				// The limiter backend is unavailable. Fail OPEN for ordinary traffic
-				// to preserve availability, but fail CLOSED for the login endpoint so
-				// a backend outage cannot be used to bypass brute-force protection.
-				if isLoginRequest(r) {
-					s.logger.Warn("rate limiter unavailable, refusing login", "error", err)
-					writeErrorResponse(w, http.StatusServiceUnavailable, "rate_limiter_unavailable", "Sign-in is temporarily unavailable. Try again later.", nil)
-					return
-				}
-				s.logger.Warn("rate limiter failed open", "error", err)
-				next.ServeHTTP(w, r)
-				return
-			}
-			w.Header().Set("X-RateLimit-Limit", strconv.FormatInt(decision.Limit, 10))
-			w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(decision.Remaining, 10))
-			if !decision.Allowed {
-				w.Header().Set("Retry-After", strconv.FormatInt(maxInt64(1, int64(decision.RetryAfter/time.Second)), 10))
-				writeErrorResponse(w, http.StatusTooManyRequests, "rate_limited", "Too many requests. Try again later.", nil)
-				return
-			}
-			next.ServeHTTP(w, r)
 		})
 	}
 }
 
-// shouldRateLimit reports whether a path is subject to request rate limiting.
-// Everything is throttled except the cheap liveness/readiness probes, so
-// endpoints such as /metrics and /v1/version are covered.
-func shouldRateLimit(path string) bool {
-	switch path {
-	case "/healthz", "/readyz":
-		return false
-	default:
+// admit asks the limiter whether the request may go on under key, and answers
+// it when it may not.
+func (s *Server) admit(w http.ResponseWriter, r *http.Request, key string, ask func(context.Context, string, int64, time.Duration) (control.RateLimitDecision, error)) bool {
+	if s.rateLimit <= 0 {
 		return true
 	}
+	decision, err := ask(r.Context(), key, s.rateLimit, s.rateLimitWindow)
+	if err != nil {
+		// The limiter backend is unavailable. Fail OPEN for ordinary traffic
+		// to preserve availability, but fail CLOSED for the login endpoint so
+		// a backend outage cannot be used to bypass brute-force protection.
+		if isLoginRequest(r) {
+			s.logger.Warn("rate limiter unavailable, refusing login", "error", err)
+			writeErrorResponse(w, http.StatusServiceUnavailable, "rate_limiter_unavailable", "Sign-in is temporarily unavailable. Try again later.", nil)
+			return false
+		}
+		s.logger.Warn("rate limiter failed open", "error", err)
+		return true
+	}
+	w.Header().Set("X-RateLimit-Limit", strconv.FormatInt(decision.Limit, 10))
+	w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(decision.Remaining, 10))
+	if !decision.Allowed {
+		w.Header().Set("Retry-After", strconv.FormatInt(maxInt64(1, int64(decision.RetryAfter/time.Second)), 10))
+		writeErrorResponse(w, http.StatusTooManyRequests, "rate_limited", "Too many requests. Try again later.", nil)
+		return false
+	}
+	return true
 }
 
 // authorizeMetrics gates /metrics. With a configured token only that token
@@ -492,12 +514,12 @@ func (s *Server) authenticateUser(next http.Handler) http.Handler {
 		_, hasAppSecret := r.Header[http.CanonicalHeaderKey(appSecretHeader)]
 		token := bearerToken(r)
 		if token == "" || hasAppID || hasAppSecret {
-			s.writeError(w, control.ErrUnauthorized)
+			s.refuseCaller(w, r, control.ErrUnauthorized)
 			return
 		}
 		user, err := s.store.UserForToken(r.Context(), token)
 		if err != nil {
-			s.writeError(w, err)
+			s.refuseCaller(w, r, err)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(withSessionToken(withUser(r.Context(), user), token)))
@@ -515,20 +537,20 @@ func (s *Server) authenticateAgent(next http.Handler) http.Handler {
 		appID, appSecret := r.Header.Get(appIDHeader), r.Header.Get(appSecretHeader)
 		agentID := chi.URLParam(r, "agentID")
 		if appID == "" || appSecret == "" || !control.StorableText(appID) {
-			s.writeError(w, control.ErrUnauthorized)
+			s.refuseCaller(w, r, control.ErrUnauthorized)
 			return
 		}
 		if !control.StorableText(agentID) {
 			if _, err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", ""); err != nil {
-				s.writeError(w, err)
+				s.refuseCaller(w, r, err)
 				return
 			}
-			s.writeError(w, control.ErrAgentNotFound)
+			s.refuseCaller(w, r, control.ErrAgentNotFound)
 			return
 		}
 		credential, err := s.store.AuthorizeAgent(r.Context(), appID, appSecret, "", agentID)
 		if err != nil {
-			s.writeError(w, err)
+			s.refuseCaller(w, r, err)
 			return
 		}
 		ctx := control.WithAgentCredential(withAgentClient(r.Context()), credential)

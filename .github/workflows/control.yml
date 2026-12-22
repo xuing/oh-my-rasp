@@ -99,6 +99,8 @@ jobs:
       OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD: ohmyrasp-ci-admin
       OHMYRASP_BOOTSTRAP_ADMIN_NAME: CI Admin
       OHMYRASP_BOOTSTRAP_APP_SECRET: ohmyrasp-ci-app-secret
+      # The live suite is one administrator doing a day's work in four minutes.
+      OHMYRASP_RATE_LIMIT: "6000"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
