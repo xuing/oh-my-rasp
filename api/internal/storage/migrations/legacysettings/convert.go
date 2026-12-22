@@ -1,13 +1,14 @@
-// Package legacysettings is migration 040's Go step: it converts the
+// Package legacysettings is the Go half of the migration that converts the
 // application_settings rows of releases v0.2.0-alpha.1 through v0.4.0 to
 // protection_settings.
 //
 // A row some release could have stored (the input domain, documented in
 // domain.go) converts to the fields that make every agent read what it read
-// before. Any other row was edited by hand: it is left out and audited as
-// settings.migration_skipped, and Preview lists those rows before an upgrade.
-// Decision models are judged and read with release v0.4.0's own code, frozen
-// in package v040.
+// before. A row agents read that no release could have stored was edited by
+// hand: the conversion does not know what to keep of it, so Check reports it
+// before an upgrade writes anything and Convert refuses it. A row no agent
+// read is left out and audited as settings.migration_skipped. Decision models
+// are judged and read with release v0.4.0's own code, frozen in package v040.
 package legacysettings
 
 import (
@@ -20,16 +21,18 @@ import (
 	"time"
 
 	"github.com/ohmyrasp/control-plane/internal/storage/migrations/legacysettings/v040"
+	"github.com/ohmyrasp/control-plane/internal/storage/migrations/preflight"
 )
 
-// Convert runs inside migration 040's transaction, after its SQL has created
+// Convert runs inside the migration's transaction, after its SQL has created
 // protection_settings and locked application_settings against writes. It
-// copies the legacy rows, removes the credentials older builds kept in them
-// and in system_settings, and then seals application_settings: the table
-// stays, so that API replicas of an older release still serving agents during
-// the upgrade read what they read before, but any write to it fails with a
-// message to upgrade, instead of landing where nothing reads it. A later
-// migration drops it.
+// refuses, which undoes the migration, when a row is one Check reports.
+// Otherwise it copies the legacy rows, removes the credentials older builds
+// kept in them and in system_settings, and then seals application_settings:
+// the table stays, so that API replicas of an older release still serving
+// agents during the upgrade read what they read before, but any write to it
+// fails with a message to upgrade, instead of landing where nothing reads it.
+// A later migration drops it.
 func Convert(ctx context.Context, tx *sql.Tx) error {
 	rows, err := readLegacyRows(ctx, tx)
 	if err != nil {
@@ -38,6 +41,9 @@ func Convert(ctx context.Context, tx *sql.Tx) error {
 	planned, err := planConversion(rows)
 	if err != nil {
 		return err
+	}
+	if len(planned.refused) > 0 {
+		return preflight.Refused(planned.refused)
 	}
 	for _, settings := range planned.settings {
 		if err := insertProtectionSettings(ctx, tx, settings); err != nil {
@@ -75,16 +81,9 @@ func Convert(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// Preview lists the rows Convert would leave out of the settings in db, and
-// changes nothing. Operators run it before an upgrade
-// (ohmyrasp-migrate -preview-settings).
-func Preview(ctx context.Context, db *sql.DB) ([]Skip, error) {
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	rows, err := readLegacyRows(ctx, tx)
+// Check reports the rows Convert would refuse, and writes nothing.
+func Check(ctx context.Context, db preflight.Reader) ([]preflight.Refusal, error) {
+	rows, err := readLegacyRows(ctx, db)
 	if err != nil {
 		return nil, err
 	}
@@ -92,11 +91,7 @@ func Preview(ctx context.Context, db *sql.DB) ([]Skip, error) {
 	if err != nil {
 		return nil, err
 	}
-	reserved, err := reservedSystemSettings(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	return append(planned.skipped, reserved...), nil
+	return planned.refused, nil
 }
 
 // sealLegacySettings makes every write to application_settings fail, except
@@ -119,11 +114,7 @@ CREATE TRIGGER application_settings_moved
 	FOR EACH STATEMENT EXECUTE FUNCTION refuse_legacy_application_settings_write();
 `
 
-type queryer interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}
-
-func readLegacyRows(ctx context.Context, q queryer) ([]legacyRow, error) {
+func readLegacyRows(ctx context.Context, q preflight.Reader) ([]legacyRow, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT s.application_id, coalesce(s.environment_id, ''), s.key, s.value::text,
 			coalesce(s.updated_by, ''), coalesce(u.email, ''), s.updated_at,
@@ -151,7 +142,7 @@ func readLegacyRows(ctx context.Context, q queryer) ([]legacyRow, error) {
 // application-scoped. Migration 033 moved four of them and left
 // protection.decision_model, which no release read again (v0.4.0 hid such rows
 // from every read, FilterSystemSettings, matching keys as this does).
-func reservedSystemSettings(ctx context.Context, q queryer) ([]Skip, error) {
+func reservedSystemSettings(ctx context.Context, q preflight.Reader) ([]Skip, error) {
 	rows, err := q.QueryContext(ctx, `SELECT key FROM system_settings ORDER BY key`)
 	if err != nil {
 		return nil, fmt.Errorf("read system_settings: %w", err)
@@ -191,8 +182,8 @@ func insertProtectionSettings(ctx context.Context, tx *sql.Tx, s protectionSetti
 	return nil
 }
 
-// audit records a row the conversion left out. The actor is the migration,
-// which has none.
+// audit records a row the conversion left out because no agent read it. The
+// actor is the migration, which has none.
 func audit(ctx context.Context, tx *sql.Tx, resource string, skipped Skip) error {
 	details, err := json.Marshal(map[string]string{
 		"scope": skipped.Scope, "environment_id": skipped.EnvironmentID, "setting": skipped.Setting, "reason": skipped.Reason,

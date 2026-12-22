@@ -309,8 +309,8 @@ func TestBootstrapSecretPreviewCountsCharactersForAViewer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := func() time.Time { return time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC) }
-			db, _ := pgtest.Schema(t, migrations.PostgresMigrationLockID)
-			if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
+			db, _ := pgtest.Schema(t)
+			if err := migrations.Upgrade(t.Context(), migrations.Stores{Postgres: db}); err != nil {
 				t.Fatal(err)
 			}
 			store, err := postgres.NewStore(db, now).WithBootstrapAdmin(postgrestest.AdminEmail, postgrestest.AdminPassword, "")

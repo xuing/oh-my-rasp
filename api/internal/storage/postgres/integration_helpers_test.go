@@ -42,7 +42,7 @@ func openTracedStore(t *testing.T, tracer pgx.QueryTracer) (*Store, storetest.Ac
 	t.Cleanup(func() { _ = db.Close() })
 	connectionStrings.Store(db, dsn)
 	ctx := t.Context()
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
+	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	store := must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin"))
@@ -65,10 +65,10 @@ func openScratchDB(t *testing.T) *sql.DB {
 // when migrate is set, and returns the DSN that reaches it.
 func openScratchSchema(t *testing.T, migrate bool) (*sql.DB, string) {
 	t.Helper()
-	db, scratchDSN := pgtest.Schema(t, migrations.PostgresMigrationLockID)
+	db, scratchDSN := pgtest.Schema(t)
 	connectionStrings.Store(db, scratchDSN)
 	if migrate {
-		if err := migrations.Apply(t.Context(), db, migrations.Postgres); err != nil {
+		if err := migrations.Upgrade(t.Context(), migrations.Stores{Postgres: db}); err != nil {
 			t.Fatalf("apply migrations: %v", err)
 		}
 	}

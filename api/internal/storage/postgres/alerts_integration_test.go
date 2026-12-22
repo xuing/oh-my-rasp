@@ -114,7 +114,7 @@ func TestAlertMigrationUpgradesPopulatedHistory(t *testing.T) {
 	}
 	exec(`UPDATE alert_rules SET application_id = 'app_a', target = 'https://hooks.example.test/app-a' WHERE id = 'alr_moved'`)
 
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
+	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
 
@@ -208,7 +208,7 @@ func TestAlertMigrationKeepsEarlierConditionsLegacy(t *testing.T) {
 	exec(insertRule, "alr_legacy", "hook == sql")
 	exec(insertRule, "alr_looks_current", `v2:hook equals "sql"`)
 	exec(insertRule, "alr_true", "true")
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
+	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
 	exec(`INSERT INTO alert_rules (id, name, enabled, event_type, severity, condition, target)
@@ -527,7 +527,7 @@ func emptyScratchDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pgtest.EnsureCitext(t.Context(), owner, migrations.PostgresMigrationLockID); err != nil {
+	if err := pgtest.EnsureCitext(t.Context(), owner); err != nil {
 		t.Fatalf("install citext: %v", err)
 	}
 	schema := fmt.Sprintf("scratch_%d", time.Now().UnixNano())
@@ -569,24 +569,8 @@ func scratchDBBefore(t *testing.T, suffix string) *sql.DB {
 	if upgrade < 0 {
 		t.Fatalf("no migration is named like %q", suffix)
 	}
-	if _, err := db.ExecContext(t.Context(), `CREATE TABLE schema_migrations (
-		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), duration_ms BIGINT NOT NULL DEFAULT 0)`); err != nil {
-		t.Fatal(err)
-	}
-	for _, migration := range all[:upgrade] {
-		tx, err := db.BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.ExecContext(t.Context(), migration.SQL); err != nil {
-			t.Fatalf("%s: %v", migration.Name, err)
-		}
-		if _, err := tx.ExecContext(t.Context(), `INSERT INTO schema_migrations (version, name) VALUES ($1, $2)`, migration.Version, migration.Name); err != nil {
-			t.Fatal(err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
+	if err := migrations.ApplyPostgresUpTo(t.Context(), db, all[upgrade].Version-1); err != nil {
+		t.Fatalf("migrate to just before %s: %v", all[upgrade].Name, err)
 	}
 	return db
 }

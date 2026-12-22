@@ -7,10 +7,11 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/ohmyrasp/control-plane/internal/storage/migrations"
 	"github.com/ohmyrasp/control-plane/internal/storage/pgtest"
 	pgstore "github.com/ohmyrasp/control-plane/internal/storage/postgres"
+	"github.com/ohmyrasp/control-plane/internal/storage/postgrestest"
 )
 
 func TestBuildStoreRequiresAPostgresDSN(t *testing.T) {
@@ -19,7 +20,7 @@ func TestBuildStoreRequiresAPostgresDSN(t *testing.T) {
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
 	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
 
-	store, limiter, cleanup, err := buildStore(context.Background(), testLogger())
+	store, limiter, cleanup, err := buildStore(context.Background(), connectTimeout, testLogger())
 	if err == nil {
 		cleanup()
 		t.Fatalf("expected missing postgres dsn error, got store=%T limiter=%T", store, limiter)
@@ -40,7 +41,7 @@ func TestBuildStoreRefusesABootstrapEmailNoAccountCanHold(t *testing.T) {
 	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
 	for _, email := range []string{"admin@example.test\n", "admin\x1b@example.test", "admin@example.test\ufffd", "admin.example.test", strings.Repeat("a", 243) + "@example.test"} {
 		t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_EMAIL", email)
-		_, _, cleanup, err := buildStore(context.Background(), testLogger())
+		_, _, cleanup, err := buildStore(context.Background(), connectTimeout, testLogger())
 		cleanup()
 		if err == nil || !strings.Contains(err.Error(), "OHMYRASP_BOOTSTRAP_ADMIN_EMAIL must be an email address") {
 			t.Errorf("bootstrap email %q: expected a startup error naming the setting, got %v", email, err)
@@ -49,14 +50,14 @@ func TestBuildStoreRefusesABootstrapEmailNoAccountCanHold(t *testing.T) {
 }
 
 func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.T) {
-	_, dsn := pgtest.Schema(t, migrations.PostgresMigrationLockID)
+	_, dsn := pgtest.Schema(t)
 	t.Setenv("OHMYRASP_POSTGRES_DSN", dsn)
 	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
 	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
 	t.Setenv("OHMYRASP_AUTO_MIGRATE", "true")
 
 	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "")
-	if _, _, cleanup, err := buildStore(context.Background(), testLogger()); err == nil {
+	if _, _, cleanup, err := buildStore(context.Background(), connectTimeout, testLogger()); err == nil {
 		cleanup()
 		t.Fatal("initializing an empty database without the bootstrap password must fail")
 	} else if !errors.Is(err, pgstore.ErrBootstrapPasswordRequired) || !strings.Contains(err.Error(), "OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD") {
@@ -64,16 +65,32 @@ func TestBuildStoreNeedsTheBootstrapPasswordOnlyToInitializePostgres(t *testing.
 	}
 
 	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
-	_, _, cleanup, err := buildStore(context.Background(), testLogger())
+	_, _, cleanup, err := buildStore(context.Background(), connectTimeout, testLogger())
 	if err != nil {
 		t.Fatalf("initialize: %v", err)
 	}
 	cleanup()
 
 	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "")
-	_, _, cleanup, err = buildStore(context.Background(), testLogger())
+	_, _, cleanup, err = buildStore(context.Background(), connectTimeout, testLogger())
 	if err != nil {
 		t.Fatalf("an initialized installation must start without the bootstrap password: %v", err)
+	}
+	cleanup()
+}
+
+// An API that upgrades the installation itself waits a bounded time for each
+// service to answer, and as long as the upgrade needs for the upgrade.
+func TestAStartThatUpgradesIsNotBoundedByTheConnectTimeout(t *testing.T) {
+	const timeout = 2 * time.Second
+	t.Setenv("OHMYRASP_POSTGRES_DSN", postgrestest.SlowUpgrade(t, timeout))
+	t.Setenv("OHMYRASP_CLICKHOUSE_DSN", "")
+	t.Setenv("OHMYRASP_VALKEY_ADDR", "")
+	t.Setenv("OHMYRASP_AUTO_MIGRATE", "true")
+	t.Setenv("OHMYRASP_BOOTSTRAP_ADMIN_PASSWORD", "main-test-admin-password")
+	_, _, cleanup, err := buildStore(context.Background(), timeout, testLogger())
+	if err != nil {
+		t.Fatalf("start: %v", err)
 	}
 	cleanup()
 }

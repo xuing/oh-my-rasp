@@ -16,15 +16,14 @@ import (
 // when the test ends. It returns a handle whose connections resolve names in
 // that schema, and the DSN that reaches it. Each schema is one installation:
 // tests in it see no other test's records and wait on no other test's locks.
-// lockID is the migration advisory lock (see EnsureCitext).
-func Schema(t testing.TB, lockID int64) (*sql.DB, string) {
+func Schema(t testing.TB) (*sql.DB, string) {
 	t.Helper()
 	dsn := testenv.Require(t, testenv.PostgresDSN)
 	owner, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open postgres: %v", err)
 	}
-	if err := EnsureCitext(t.Context(), owner, lockID); err != nil {
+	if err := EnsureCitext(t.Context(), owner); err != nil {
 		t.Fatalf("install citext: %v", err)
 	}
 	schema := fmt.Sprintf("scratch_%d", time.Now().UnixNano())

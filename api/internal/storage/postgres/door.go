@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/ohmyrasp/control-plane/internal/control"
 	"github.com/ohmyrasp/control-plane/internal/storage/entitlements"
+	"github.com/ohmyrasp/control-plane/internal/storage/installationlock"
 	"github.com/ohmyrasp/control-plane/internal/tenancy"
 )
 
@@ -18,13 +19,18 @@ import (
 // touches the database handle: door_lint_test.go fails the build of anything
 // that does.
 //
-// Writes coordinate through one lock, the installation lock. A console change
-// holds it exclusively, so it sees every earlier change committed and nothing
-// changes underneath it: uniqueness, the last administrator and "is this
-// application still live" are plain reads. Agents and workers hold it shared:
-// they run beside each other and never beside a console change. What two
-// shared holders can both write (an agent's row, an event, a delivery) they
-// write with one statement that is idempotent and takes its rows in key order.
+// Writes coordinate through one lock, the installation lock (package
+// installationlock). A console change holds it exclusively, so it sees every
+// earlier change committed and nothing changes underneath it: uniqueness, the
+// last administrator and "is this application still live" are plain reads.
+// Agents and workers hold it shared: they run beside each other and never
+// beside a console change. What two shared holders can both write (an agent's
+// row, an event, a delivery) they write with one statement that is idempotent
+// and takes its rows in key order. The migrator holds the same lock
+// exclusively for a whole upgrade, so no write of any mode runs beside a
+// migration: it waits its lock wait and answers "unavailable". A request that
+// writes ClickHouse is admitted here too, and writes it after the transaction,
+// so the lock never waits for ClickHouse.
 
 // mode is how a transaction begins and what it confirms before the caller's
 // statements run.
@@ -85,19 +91,11 @@ func maintenance(job string, lock installationLock) mode {
 	return mode{name: "maintenance: " + job, lock: lock}
 }
 
-// installationLockClass is the advisory lock class of the installation lock.
-// The key within it is the schema the installation lives in, so two
-// installations in one database do not wait on each other.
-const installationLockClass = 0x6f6d72
-
 // defaultLockWait bounds every lock wait of a write. A request that cannot
 // get its turn in time answers "unavailable" instead of holding a connection.
 const defaultLockWait = 5 * time.Second
 
-const (
-	lockNotAvailable = "55P03"
-	deadlockDetected = "40P01"
-)
+const deadlockDetected = "40P01"
 
 // transact runs fn in a transaction of the mode and commits when fn returns
 // nil. fn's context is the one the mode admitted.
@@ -150,22 +148,20 @@ func (s *Store) lockInstallation(ctx context.Context, tx *sql.Tx, lock installat
 	if wait <= 0 {
 		wait = defaultLockWait
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('lock_timeout', $1, true)`, fmt.Sprintf("%dms", wait.Milliseconds())); err != nil {
+	if err := installationlock.LimitWait(ctx, tx, wait); err != nil {
 		return err
 	}
-	statement := `SELECT pg_advisory_xact_lock($1, hashtext(current_schema()))`
 	if lock == shared {
-		statement = `SELECT pg_advisory_xact_lock_shared($1, hashtext(current_schema()))`
+		return installationlock.Shared(ctx, tx)
 	}
-	_, err := tx.ExecContext(ctx, statement, installationLockClass)
-	return err
+	return installationlock.Exclusive(ctx, tx)
 }
 
 // busy turns a lock wait that ran out, or a deadlock PostgreSQL broke, into
 // the answer a client retries.
 func busy(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && (pgErr.Code == lockNotAvailable || pgErr.Code == deadlockDetected) {
+	if installationlock.TimedOut(err) || errors.As(err, &pgErr) && pgErr.Code == deadlockDetected {
 		return fmt.Errorf("%w: another change is in progress", control.ErrUnavailable)
 	}
 	return err

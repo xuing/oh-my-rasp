@@ -269,11 +269,11 @@ func TestPostgresBootstrapAdministratorMustBeAnAccountEmail(t *testing.T) {
 // by control.AccountKey, whatever the database's case folding. Here it is
 // that of a database under the C locale, which folds only ASCII letters:
 // "Ünit@…" and "ünit@…" could be two accounts, and "ädmin@…" did not find
-// "Ädmin@…". Accounts that share a key stop the start, named, with no account
-// keyed; once one of them has another email, the next start keys them all,
-// and an account an older release inserted since. From then on the key alone
-// names an account, in sign-in and creation. An email that names no account
-// keeps no key.
+// "Ädmin@…". Accounts that share a key refuse the upgrade, named, before it
+// writes anything; once one of them has another email, the database upgrades
+// and the start keys them all, with an account inserted since. From then on
+// the key alone names an account, in sign-in and creation. An email that
+// names no account keeps no key.
 //
 // The key follows the email on every start, not only the first: an account
 // inserted without a key that shares the key of one already keyed stops the
@@ -298,7 +298,7 @@ func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	target.Path = "/" + name
 	db := must(sql.Open("pgx", target.String()))
 	t.Cleanup(func() { _ = db.Close() })
-	if err := pgtest.EnsureCitext(ctx, db, migrations.PostgresMigrationLockID); err != nil {
+	if err := pgtest.EnsureCitext(ctx, db); err != nil {
 		t.Fatalf("install citext: %v", err)
 	}
 	all, err := migrations.List(migrations.Postgres)
@@ -328,8 +328,25 @@ func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	insert("usr_twin_a", "Ünit@example.test")
 	insert("usr_twin_b", "ünit@example.test")
 	insert("usr_unnamed", "unnamed.example.test")
-	if err := migrations.Apply(ctx, db, migrations.Postgres); err != nil {
-		t.Fatalf("migrate: %v", err)
+	version := func() (version int) {
+		if err := db.QueryRowContext(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		return version
+	}
+	before := version()
+	err = migrations.Upgrade(ctx, migrations.Stores{Postgres: db})
+	if want := `accounts usr_twin_a <Ünit@example.test>, usr_twin_b <ünit@example.test>`; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "usr_admin") {
+		t.Fatalf("upgrade with two accounts of one key: expected a refusal naming them, %s, and no other, got %v", want, err)
+	}
+	if got := version(); got != before {
+		t.Fatalf("the refused upgrade applied migrations up to %d, the database was at %d", got, before)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE users SET email = 'unit-b@example.test' WHERE id = 'usr_twin_b'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Upgrade(ctx, migrations.Stores{Postgres: db}); err != nil {
+		t.Fatalf("upgrade once every key is one account's: %v", err)
 	}
 	keys := func() map[string]string {
 		rows, err := db.QueryContext(ctx, `SELECT id, coalesce(account_key, '(none)') FROM users`)
@@ -351,21 +368,9 @@ func TestPostgresKeysTheAccountsStoredBeforeKeys(t *testing.T) {
 	start := func() error {
 		return must(NewStore(db, time.Now).WithBootstrapAdmin("admin@ohmyrasp.local", integrationAdminPassword, "Default Admin")).EnsureSeedData(ctx)
 	}
-	err = start()
-	if want := `"ünit@example.test" is the key of usr_twin_a <Ünit@example.test>, usr_twin_b <ünit@example.test>;`; err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "usr_admin") {
-		t.Fatalf("start with two accounts of one key: expected an error naming them, %s, and no other, got %v", want, err)
-	}
-	unkeyed := map[string]string{"usr_admin": "(none)", "usr_twin_a": "(none)", "usr_twin_b": "(none)", "usr_unnamed": "(none)"}
-	if got := keys(); !maps.Equal(got, unkeyed) {
-		t.Fatalf("a refused start must key no account, got %v", got)
-	}
-
-	if _, err := db.ExecContext(ctx, `UPDATE users SET email = 'unit-b@example.test' WHERE id = 'usr_twin_b'`); err != nil {
-		t.Fatal(err)
-	}
 	insert("usr_late", "Late@Example.Test")
 	if err := start(); err != nil {
-		t.Fatalf("start once every key is one account's: %v", err)
+		t.Fatalf("start: %v", err)
 	}
 	want := map[string]string{"usr_admin": "ädmin@example.test", "usr_twin_a": "ünit@example.test", "usr_twin_b": "unit-b@example.test", "usr_late": "late@example.test", "usr_unnamed": "(none)"}
 	if got := keys(); !maps.Equal(got, want) {
