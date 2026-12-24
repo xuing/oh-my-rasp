@@ -2,6 +2,7 @@ package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.runtime.OwnRights;
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.security.PrivilegedAction;
@@ -43,6 +44,8 @@ final class WebRoots {
     }
     Path target = path(file);
     if (SEEN.isEmpty() || target == null) return true;
+    // Whatever a server calls its application, what lies in it is recognised by the directory that every application has.
+    for (Path at = target.getParent(); at != null && at.getNameCount() > 0; at = at.getParent()) if (Files.isDirectory(at.resolve("WEB-INF"))) return true;
     for (Path root : SEEN) if (target.startsWith(root)) return true;
     return false;
   }

@@ -17,6 +17,11 @@ public sealed interface Operation permits Start, Query, Evaluate, UseFile, Conne
   /** What {@code part} of text number {@code index} decides, or null when it only fills in a value. */
   Choice decidedBy(int index, Part part);
 
+  /** Whether text number {@code index} may have been taken from {@code literal}, a string in the program's code. */
+  default boolean mayComeFrom(int index, String literal) {
+    return true;
+  }
+
   /** Whether it can be seen at once, without looking at who wrote what, that nobody decided anything here. */
   default boolean isHarmless(Request request) {
     return false;

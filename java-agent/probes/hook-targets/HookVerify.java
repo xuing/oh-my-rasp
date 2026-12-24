@@ -1,3 +1,10 @@
+import io.ohmyrasp.agent.shaded.asm.ClassReader;
+import io.ohmyrasp.agent.shaded.asm.Type;
+import io.ohmyrasp.agent.shaded.asm.tree.AbstractInsnNode;
+import io.ohmyrasp.agent.shaded.asm.tree.ClassNode;
+import io.ohmyrasp.agent.shaded.asm.tree.FieldInsnNode;
+import io.ohmyrasp.agent.shaded.asm.tree.MethodInsnNode;
+import io.ohmyrasp.agent.shaded.asm.tree.MethodNode;
 import java.io.File;
 import java.lang.ref.SoftReference;
 import java.security.MessageDigest;
@@ -9,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -48,6 +56,8 @@ import java.util.jar.JarFile;
  * loader and the rewritten one in another with the same classpath.
  * <ul>
  * <li>The original links and the rewritten does too: verified.</li>
+ * <li>Both link, and the rewritten uses a method or field that is not there: a failure. The JVM would tell the
+ *     application, when the call runs.</li>
  * <li>The original links and the rewritten throws anything (VerifyError, ClassFormatError, a NoClassDefFoundError
  *     for a class only the rewritten code needs, any other LinkageError): a failure.</li>
  * <li>The original does not link here (a class it needs is not staged, its class file is newer than this JVM, or
@@ -325,7 +335,7 @@ public final class HookVerify {
     if (before == LINKS) before = null;
     Throwable after = link(library, internal, rewritten);
     if (before == null) {
-      verdict = new Verdict(after == null ? null : message(after), null);
+      verdict = new Verdict(after == null ? unknownMembers(library, internal, original, rewritten) : message(after), null);
     } else if (after != null && rejectsBytes(after) && !rejectsBytes(before)) {
       verdict = new Verdict(message(after) + " (the original class does not link here either: " + message(before) + ")", null);
     } else {
@@ -333,6 +343,63 @@ public final class HookVerify {
     }
     verdicts.put(key, verdict);
     return verdict;
+  }
+
+  /**
+   * What the rewritten code uses and this version of the library does not have, or null. The JVM looks for a method when
+   * the call runs, not when it verifies the class, so an application would be the first to find out.
+   */
+  private static String unknownMembers(Library library, String internal, byte[] original, byte[] rewritten) {
+    TreeSet<String> added = members(rewritten);
+    added.removeAll(members(original));
+    ClassLoader loader = new ProbeLoader(library, internal, rewritten);
+    StringBuilder unknown = new StringBuilder();
+    for (String member : added) {
+      String[] parts = member.split(" ");
+      if (parts[0].startsWith("[")) continue;
+      try {
+        if (!hasMember(Class.forName(parts[0].replace('/', '.'), false, loader), parts[1], parts[2])) unknown.append(' ').append(member).append(';');
+      } catch (ClassNotFoundException | LinkageError missing) {
+        unknown.append(' ').append(member).append(" (").append(missing).append(");");
+      }
+    }
+    return unknown.length() == 0 ? null : "the hook uses what this version does not have:" + unknown;
+  }
+
+  /** The fields and methods that the code of a class uses, each as its owner, its name and its descriptor. */
+  private static TreeSet<String> members(byte[] bytes) {
+    ClassNode node = new ClassNode();
+    new ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+    TreeSet<String> found = new TreeSet<String>();
+    for (MethodNode method : node.methods) {
+      for (AbstractInsnNode code : method.instructions.toArray()) {
+        if (code instanceof MethodInsnNode) {
+          MethodInsnNode call = (MethodInsnNode) code;
+          found.add(call.owner + ' ' + call.name + ' ' + call.desc);
+        } else if (code instanceof FieldInsnNode) {
+          FieldInsnNode field = (FieldInsnNode) code;
+          found.add(field.owner + ' ' + field.name + ' ' + field.desc);
+        }
+      }
+    }
+    return found;
+  }
+
+  private static boolean hasMember(Class<?> type, String name, String descriptor) {
+    for (Class<?> at = type; at != null; at = at.getSuperclass()) {
+      if (name.equals("<init>")) {
+        for (java.lang.reflect.Constructor<?> each : at.getDeclaredConstructors()) if (Type.getConstructorDescriptor(each).equals(descriptor)) return true;
+        return false;
+      }
+      for (java.lang.reflect.Method each : at.getDeclaredMethods()) {
+        if (each.getName().equals(name) && Type.getMethodDescriptor(each).equals(descriptor)) return true;
+      }
+      for (java.lang.reflect.Field each : at.getDeclaredFields()) {
+        if (each.getName().equals(name) && Type.getDescriptor(each.getType()).equals(descriptor)) return true;
+      }
+      for (Class<?> each : at.getInterfaces()) if (hasMember(each, name, descriptor)) return true;
+    }
+    return type.isInterface() && hasMember(Object.class, name, descriptor);
   }
 
   private static boolean rejectsBytes(Throwable failure) {
@@ -367,7 +434,7 @@ public final class HookVerify {
       String internal = entry.getKey();
       byte[] original = read(library, entry.getValue());
       try {
-        new io.ohmyrasp.agent.shaded.asm.ClassReader(original);
+        new ClassReader(original);
       } catch (IllegalArgumentException unsupported) {
         continue; // the agent's ASM cannot read it, so the transformer does not change it (HookMap counts these)
       }

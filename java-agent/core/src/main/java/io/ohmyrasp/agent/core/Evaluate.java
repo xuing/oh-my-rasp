@@ -25,19 +25,32 @@ public record Evaluate(String text, Language language) implements Operation {
   public Choice decidedBy(int index, Part part) {
     Tokens tokens = Tokens.of(text, language);
     if (tokens.insideOne(part.from(), part.to())) return null;
-    Token before = null;
-    for (Token token : tokens.list()) {
-      if (part.touches(token.from(), token.to())) {
-        if (token.kind() == Kind.WORD && tokens.is(token, "new")) return Choice.WRITE_CODE;
-        if (token.kind() == Kind.SYMBOL) {
-          char c = text.charAt(token.from());
-          if (c == '@' || c == '#' || c == ';' || c == '=' && !isComparison(token.from())
-              || c == '(' && before != null && before.kind() == Kind.WORD) return Choice.WRITE_CODE;
-        }
-      }
-      before = token;
-    }
+    for (int i = 0; i < tokens.list().size(); i++) if (makesCode(tokens, i, part)) return Choice.WRITE_CODE;
     return null;
+  }
+
+  /**
+   * Whether token number {@code i} makes the text a program and the part wrote it, together with the word it goes with. A
+   * browser that calls itself {@code (build 129390)} did not write the call {@code start(build)}.
+   */
+  private boolean makesCode(Tokens tokens, int i, Part part) {
+    Token token = tokens.list().get(i);
+    Token before = i == 0 ? token : tokens.list().get(i - 1);
+    Token after = i + 1 == tokens.list().size() ? token : tokens.list().get(i + 1);
+    if (token.kind() == Kind.WORD) return tokens.is(token, "new") && part.covers(token.from(), after.to());
+    if (token.kind() != Kind.SYMBOL) return false;
+    return switch (text.charAt(token.from())) {
+      case '(' -> before.kind() == Kind.WORD && part.covers(before.from(), token.to());
+      case '@', '#', ';' -> part.covers(token.from(), after.to());
+      // A page that is asked for with size=20 did not write the size=20 of a script.
+      case '=' -> !isComparison(token.from()) && part.covers(before.from(), token.to()) && (part.covers(0, text.length()) || !isPlain(tokens, i - 1));
+      default -> false;
+    };
+  }
+
+  /** Whether token number {@code i} is a word that stands alone, and not the last step of a path such as {@code user.admin}. */
+  private boolean isPlain(Tokens tokens, int i) {
+    return i < 1 || tokens.list().get(i).kind() == Kind.WORD && ".#@]".indexOf(text.charAt(tokens.list().get(i - 1).from())) < 0;
   }
 
   @Override

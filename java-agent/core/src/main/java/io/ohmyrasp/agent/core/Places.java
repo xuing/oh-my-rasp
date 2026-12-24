@@ -25,15 +25,37 @@ final class Places {
       "/etc/init.d/", "/etc/rc.d/", "/etc/rc.local", "/etc/profile", "/etc/profile.d/", "/etc/ld.so.preload", "/etc/systemd/",
       "**/.ssh/authorized_keys", "**/.bashrc", "**/.bash_profile", "**/.profile", "**/.zshrc", "**/start menu/programs/startup/");
 
-  /** Places that belong to the operating system or keep an application's secrets. A program that serves files does not mean these. */
-  private static final List<String> PRIVATE = List.of(
+  /** Places that belong to the operating system or keep somebody's keys. A program that serves files does not mean these. */
+  private static final List<String> MACHINES = List.of(
       "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/windows/", "/winnt/", "/users/administrator/",
-      "**/.ssh/", "**/.aws/", "**/.kube/", "**/.docker/", "**/web-inf/", "**/meta-inf/", "**/boot-inf/");
+      "**/.ssh/", "**/.aws/", "**/.kube/", "**/.docker/");
+
+  /** Where a web application keeps what its clients may not see. The application itself reads there all the time. */
+  private static final List<String> HIDDEN = List.of("**/web-inf/", "**/meta-inf/", "**/boot-inf/");
 
   private Places() {}
 
   static boolean isPrivate(String path) {
-    return isIn(PRIVATE, path);
+    return isIn(MACHINES, path) || isIn(HIDDEN, path);
+  }
+
+  static boolean isMachines(String path) {
+    return isIn(MACHINES, path);
+  }
+
+  static boolean isHiddenFromClients(String path) {
+    return isIn(HIDDEN, path);
+  }
+
+  /**
+   * Whether the part names a private file: it writes the path from the name of the private directory into the name of the
+   * file. Whoever put the steps in front of it, this says which file it is.
+   */
+  static boolean namesPrivate(String path, Part part) {
+    int name = path.length() - name(path).length();
+    if (part.from() >= name || part.to() <= name) return false;
+    String directory = '/' + path.substring(part.from(), name);
+    return isIn(HIDDEN, directory) || isIn(MACHINES, directory) && resolve(path.substring(0, name)).equals(resolve(directory));
   }
 
   static boolean isSystemScript(String path) {

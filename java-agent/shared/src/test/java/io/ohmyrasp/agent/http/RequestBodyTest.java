@@ -12,6 +12,8 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -142,6 +144,78 @@ class RequestBodyTest {
     assertFalse(body.truncated());
   }
 
+  private static String form(String... parts) {
+    StringBuilder out = new StringBuilder();
+    for (String part : parts) out.append("--XyZ\r\nContent-Disposition: form-data; ").append(part).append("\r\n");
+    return out.append("--XyZ--\r\n").toString();
+  }
+
+  /** Reads {@code text} in pieces of {@code size} bytes and returns the values recorded. */
+  private static Map<String, List<String>> multipart(String text, int size) {
+    byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+    RequestBody body = request("multipart/form-data; boundary=XyZ", null, bytes.length);
+    for (int at = 0; at < bytes.length; at += size) read(bytes, at, Math.min(size, bytes.length - at));
+    assertTrue(body.done());
+    return body.snapshot().values().parameters();
+  }
+
+  @Test
+  void aMultipartBodyGivesTheNamesAndValuesOfItsParts() {
+    String text = form("name=\"to\"\r\n\r\n../webapps", "name=\"file\"; filename=\"shell.jsp\"\r\nContent-Type: image/png\r\n\r\n<% run(); %>");
+    for (int size : new int[] {1, 2, 7, 64, 4096}) {
+      Map<String, List<String>> values = multipart(text, size);
+      assertEquals(Collections.singletonList("../webapps"), values.get("to"), "read " + size + " at a time");
+      assertTrue(values.get("file").containsAll(Arrays.asList("shell.jsp", "image/png", "<% run(); %>")), values.toString());
+      leaveRequest();
+    }
+  }
+
+  @Test
+  void aLargeFileDoesNotHideThePartsBehindIt() {
+    char[] data = new char[3 * RequestBody.MAX_UNITS];
+    Arrays.fill(data, 'x');
+    for (int i = 0; i < data.length; i += 50) data[i] = '\n';
+    String text = form("name=\"a\"; filename=\"a.png\"\r\n\r\n" + new String(data), "name=\"b\"; filename=\"b.jsp\"\r\n\r\nend");
+    for (int size : new int[] {1000, 8192, text.length()}) {
+      Map<String, List<String>> values = multipart(text, size);
+      assertTrue(values.get("b").containsAll(Arrays.asList("b.jsp", "end")), values.keySet().toString());
+      assertEquals(PartsFilter.CONTENT_KEPT - 1, values.get("a").get(values.get("a").size() - 1).length());
+      leaveRequest();
+    }
+  }
+
+  @Test
+  void aLineOfDashesInAFileIsContent() {
+    String sql = "-- a comment\n--\n--- another\nselect 1;\n--x\nname without end";
+    assertTrue(multipart(form("name=\"f\"\r\n\r\n" + sql, "name=\"g\"\r\n\r\nv"), 3).get("f").contains(sql));
+  }
+
+  /** Servers differ in which boundary they take, in how they read the header, and in what they decode. */
+  @Test
+  void aPartIsSeenHoweverItsNameIsWritten() {
+    for (String name : new String[] {"filename=shell.jsp", "filename = \"shell.jsp\"", "FileName=\"shell.jsp\"", "filename=\"a.txt\"; filename=\"shell.jsp\"",
+        "\r\n filename=\"shell.jsp\"", "filename=\"shell.jsp", "filename=\"=?UTF-8?B?c2hlbGwuanNw?=\"", "filename=\"=?utf-8?Q?shell=2Ejsp?=\""}) {
+      byte[] bytes = form("name=\"f\"; " + name + "\r\n\r\nx").getBytes(StandardCharsets.UTF_8);
+      RequestBody body = request("multipart/form-data; boundary=other; boundary=XyZ", null, bytes.length);
+      read(bytes, 0, bytes.length);
+      String values = body.snapshot().values().parameters().get("f").toString();
+      assertTrue(values.contains("shell.jsp"), name + " gave " + values);
+      leaveRequest();
+    }
+  }
+
+  @Test
+  void aBodyThatIsNotTextKeepsItsBeginning() {
+    byte[] bytes = new byte[RequestBody.MAX_BINARY * 2];
+    byte[] command = "touch /tmp/x".getBytes(StandardCharsets.UTF_8);
+    Arrays.fill(bytes, (byte) 0xAC);
+    System.arraycopy(command, 0, bytes, 500, command.length);
+    RequestBody body = request("application/octet-stream", null, bytes.length);
+    read(bytes, 0, bytes.length);
+    assertTrue(body.snapshot().text().contains("touch /tmp/x"));
+    assertEquals(RequestBody.MAX_BINARY, body.snapshot().text().length());
+  }
+
   @Test
   void aReadInsideARecordedReadIsNotRecordedAgain() {
     RequestBody body = request("text/plain", null, -1);
@@ -174,16 +248,7 @@ class RequestBodyTest {
   }
 
   @Test
-  void binaryAndEncodedBodiesAreNotRecorded() {
-    RequestBody binary = request("application/octet-stream", null, 4);
-    assertFalse(read(new byte[] {1, 2, 3, 4}, 0, 4));
-    assertTrue(binary.done());
-    assertNull(binary.snapshot());
-    RequestBodyCapture.dispatchExited(true);
-    RequestBody multipart = request("multipart/form-data; boundary=x", null, 4);
-    assertFalse(read("--x\n".getBytes(StandardCharsets.UTF_8), 0, 4));
-    assertNull(multipart.snapshot());
-    RequestBodyCapture.dispatchExited(true);
+  void aCompressedBodyIsNotRecorded() {
     RequestBody gzip = request(new FakeRequest("application/json", null, 4, "gzip"));
     assertFalse(read(new byte[] {0x1f, (byte) 0x8b, 8, 0}, 0, 4));
     assertNull(gzip.snapshot());

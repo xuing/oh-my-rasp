@@ -224,6 +224,14 @@ public final class ServletDispatchScope<R, C> {
     }
   }
 
+  /** What was known of the request in each dispatch, from the present one out to the one that the request came in with. */
+  public java.util.List<R> requests() {
+    java.util.List<R> known = new java.util.ArrayList<R>();
+    known.add(request.get());
+    for (Saved<R, C> frame = active.get(); frame != null && frame.parent != null; frame = frame.parent) known.add(frame.request);
+    return known;
+  }
+
   /** Whether this thread is inside a servlet dispatch: false before the outermost entry and after its exit. */
   public boolean inRequest() {
     return active.get() != null;

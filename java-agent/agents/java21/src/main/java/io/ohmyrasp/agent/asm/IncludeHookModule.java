@@ -4,67 +4,34 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 /**
- * Instruments servlet container {@code RequestDispatcher.include/forward} implementations (Tomcat,
- * Jetty, Undertow) and JSTL {@code ImportSupport} for {@code include_userinput} and
- * {@code include_protocol}.
+ * A program hands a request on to another page of its own, or includes one, by asking for it by its path. Every server
+ * answers the same standard method, and only there is the path still as the program wrote it.
  */
 final class IncludeHookModule implements HookModule {
   @Override
   public boolean matchesClass(String className) {
-    return isServletDispatcher(className)
-        || "org/apache/taglibs/standard/tag/common/core/ImportSupport".equals(className);
-  }
-
-  private static boolean isServletDispatcher(String className) {
-    return "org/apache/catalina/core/ApplicationDispatcher".equals(className)
-        || "org/eclipse/jetty/server/Dispatcher".equals(className)
-        || "org/eclipse/jetty/ee8/nested/Dispatcher".equals(className)
-        || "org/eclipse/jetty/ee9/nested/Dispatcher".equals(className)
-        || "org/eclipse/jetty/ee10/servlet/Dispatcher".equals(className)
-        || "org/eclipse/jetty/ee11/servlet/Dispatcher".equals(className)
-        || "io/undertow/servlet/spec/RequestDispatcherImpl".equals(className);
+    return false;
   }
 
   @Override
-  public MethodVisitor visitMethod(
-      String className,
-      MethodVisitor methodVisitor,
-      int access,
-      String methodName,
-      String descriptor) {
-    if ((access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_STATIC)) != 0) {
-      return methodVisitor;
-    }
-    if (isServletDispatcher(className)
-        && ("include".equals(methodName) || "forward".equals(methodName))
-        && isServletDispatchDescriptor(descriptor)) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          loadThis();
-          push(methodName);
-          invokeHook("beforeDispatcherInclude", "(Ljava/lang/Object;Ljava/lang/String;)V");
-        }
-      };
-    }
-    if ("org/apache/taglibs/standard/tag/common/core/ImportSupport".equals(className)
-        && "setUrl".equals(methodName)
-        && "(Ljava/lang/String;)V".equals(descriptor)) {
-      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
-        @Override
-        protected void onMethodEnter() {
-          loadArg(0);
-          push("");
-          push("jstl.import");
-          invokeHook("beforeInclude", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
-        }
-      };
-    }
-    return methodVisitor;
+  public boolean matchesMethod(MethodMatchContext context) {
+    return asksForPage(context.methodName(), context.descriptor());
   }
 
-  private static boolean isServletDispatchDescriptor(String descriptor) {
-    return "(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;)V".equals(descriptor)
-        || "(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;)V".equals(descriptor);
+  private static boolean asksForPage(String name, String descriptor) {
+    return name.equals("getRequestDispatcher")
+        && (descriptor.equals("(Ljava/lang/String;)Ljakarta/servlet/RequestDispatcher;") || descriptor.equals("(Ljava/lang/String;)Ljavax/servlet/RequestDispatcher;"));
+  }
+
+  @Override
+  public MethodVisitor visitMethod(String className, MethodVisitor methodVisitor, int access, String methodName, String descriptor) {
+    if ((access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_STATIC)) != 0) return methodVisitor;
+    return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+      @Override
+      protected void onMethodEnter() {
+        loadArg(0);
+        invokeHook("beforeForward", "(Ljava/lang/String;)V");
+      }
+    };
   }
 }

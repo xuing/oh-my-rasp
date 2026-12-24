@@ -104,6 +104,7 @@ final class NetworkHooks {
   static void captureHttpRedirect(Object connection, URL to, URL from) {
     if (HookEmission.detectionDisabled() || !HttpTransportObservation.isHttp(from) || !HttpTransportObservation.isHttp(to)) return;
     Operations.redirect(from, to.getHost(), OhMyRaspHooks.currentRequest());
+    Operations.sentOn(connection, from);
   }
 
   static void beginHttpRoute(Object client, URL url, Proxy proxy) {

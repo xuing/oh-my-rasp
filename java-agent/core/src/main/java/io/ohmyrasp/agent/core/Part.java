@@ -2,8 +2,6 @@ package io.ohmyrasp.agent.core;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 
 /**
  * A stretch of an operation's text with one author.
@@ -13,32 +11,29 @@ import java.util.Set;
  */
 public record Part(Author author, int from, int to, String known, String place) {
 
-  private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
-      "x-forwarded-host", "x-forwarded-server", "x-real-ip", "x-original-host", "x-original-url");
-
   /** Shorter common stretches happen by chance. */
   private static final int COMMON = 6;
 
   /**
-   * Splits {@code text} by author. Every character belongs to the longest known text that covers it, because a long
+   * Splits {@code text}, which is text number {@code index} of the operation, by author. Every character belongs to the longest known text that covers it, because a long
    * match is a better explanation than a short one. When the program and someone else explain a character equally well,
    * the program wrote it: a request that says {@code sh} did not write the {@code sh} in the program's own code.
-   *
-   * @param stretches whether a stretch counts that is only part of what the author sent. It costs more, so it is for
-   *     operations that are rare.
    */
-  static List<Part> split(String text, Observation seen, Iterable<String> literals, boolean stretches) {
+  static List<Part> split(String text, int index, Observation seen, Iterable<String> literals) {
+    Operation operation = seen.operation();
+    boolean stretches = operation.isRare();
     var known = new Part[text.length()];
+    var pairs = new Pairs(text);
     if (seen.request() instanceof Request request) {
-      for (Request.Input input : request.inputs()) cover(known, text, input.text(), Author.OUTSIDE, input.place(), stretches);
+      for (Request.Input input : request.inputs()) cover(known, text, pairs, input.text(), Author.OUTSIDE, input.place(), stretches);
     }
     Author rest = Author.UNKNOWN;
     if (seen.content() instanceof Content content) {
-      if (content.text() != null) cover(known, text, content.text(), content.author(), null, stretches);
+      if (content.text() != null) cover(known, text, pairs, content.text(), content.author(), null, stretches);
       // Content that cannot be shown cannot be searched either. What nobody else wrote came out of it.
       else rest = content.author();
     }
-    for (String literal : literals) cover(known, text, literal, Author.PROGRAM, null, false);
+    for (String literal : literals) if (operation.mayComeFrom(index, literal)) cover(known, text, pairs, literal, Author.PROGRAM, null, false);
 
     var parts = new ArrayList<Part>();
     for (int from = 0, to; from < text.length(); from = to) {
@@ -52,7 +47,7 @@ public record Part(Author author, int from, int to, String known, String place) 
     return parts;
   }
 
-  private static void cover(Part[] known, String text, String source, Author author, String place, boolean stretches) {
+  private static void cover(Part[] known, String text, Pairs pairs, String source, Author author, String place, boolean stretches) {
     int size = source.length();
     if (size < 2) return;
     if (size >= text.length()) {
@@ -60,7 +55,7 @@ public record Part(Author author, int from, int to, String known, String place) 
         mark(known, new Part(author, 0, text.length(), source, place));
         return;
       }
-    } else {
+    } else if (pairs.mayHold(source)) {
       boolean word = isWord(source);
       for (int at = text.indexOf(source); at >= 0; at = text.indexOf(source, at + 1)) {
         if (!word || edge(text, at - 1) && edge(text, at + size)) mark(known, new Part(author, at, at + size, source, place));
@@ -100,6 +95,31 @@ public record Part(Author author, int from, int to, String known, String place) 
     }
   }
 
+  /** Which pairs of characters stand side by side in a text. Almost everything that is not in the text fails this, and it takes no time. */
+  private static final class Pairs {
+    private final long[] bits = new long[64];
+
+    Pairs(String text) {
+      for (int i = 1; i < text.length(); i++) {
+        int pair = pair(text, i);
+        bits[pair >> 6] |= 1L << pair;
+      }
+    }
+
+    boolean mayHold(String text) {
+      return holds(text, 1) && holds(text, text.length() - 1) && holds(text, (text.length() + 1) / 2);
+    }
+
+    private boolean holds(String text, int at) {
+      int pair = pair(text, at);
+      return (bits[pair >> 6] & 1L << pair) != 0;
+    }
+
+    private static int pair(String text, int at) {
+      return (text.charAt(at - 1) * 67 + text.charAt(at)) & 4095;
+    }
+  }
+
   private int size() {
     return to - from;
   }
@@ -127,12 +147,9 @@ public record Part(Author author, int from, int to, String known, String place) 
     return true;
   }
 
-  /**
-   * Whether the text stood where every request names the server it was sent to, the page it came from, or its own address.
-   * The client did not choose a place for the program by saying so.
-   */
+  /** Whether every request says this somewhere, so that the client chose nothing by it. */
   boolean isReturnAddress() {
-    return place != null && place.startsWith("header ") && RETURN_ADDRESSES.contains(place.substring(7).toLowerCase(Locale.ROOT));
+    return Request.Input.isReturnAddress(place);
   }
 
   boolean touches(int from, int to) {

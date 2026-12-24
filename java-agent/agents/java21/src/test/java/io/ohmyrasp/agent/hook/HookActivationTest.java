@@ -39,7 +39,7 @@ import org.objectweb.asm.Type;
 final class HookActivationTest {
   /** Public static methods of OhMyRaspHooks the injected code never calls: the agent's own callers use them. */
   private static final Set<String> AGENT_INTERNAL =
-      Set.of("installPolicy", "currentRequest", "blockingEnabled", "isDangerousDeserialization");
+      Set.of("installPolicy", "currentRequest", "blockingEnabled", "isDangerousDeserialization", "isRefused");
 
   @AfterEach
   void hooksOnAgain() {
@@ -62,7 +62,8 @@ final class HookActivationTest {
    * The callees of the inventory that need no activation check, as {@code owner.name}, each with its reason. Keep
    * it minimal: a method is here only when it touches no agent state and changes no application value.
    */
-  private static final Map<String, String> INERT_WITHOUT_GUARD = Map.of();
+  private static final Map<String, String> INERT_WITHOUT_GUARD =
+      Map.of("OhMyRaspHooks.isRefused", "compares what the entry returned with a constant");
 
   /**
    * Scope exits that take the token their entry returned and do nothing for null, instead of asking the activation:
@@ -71,7 +72,7 @@ final class HookActivationTest {
    */
   private static final Set<String> TOKEN_EXITS = Set.of(
       "AttachmentFileRead.endRead", "AttachmentFileRead.endReference", "HostDirectory.visited", "HostReadPath.endFacade",
-      "OhMyRaspHooks.afterParameterAccess", "OhMyRaspHooks.afterParameterAccessExceptionally",
+      "OhMyRaspHooks.afterParameterAccess", "OhMyRaspHooks.afterParameterAccessExceptionally", "OhMyRaspHooks.exitRequest",
       "HttpTransportObservation.exitAcquisition", "JavacClassOutput.exit", "JmxWriteScope.exit", "LookupRoute.exit", "MultipartFilename.exit",
       "MyBatisSqlTrace.exitStatement", "PlotWrite.finished", "ProcessLaunch.exit", "SpringProcessInit.exitInit", "SpringProcessInit.exitParse",
       "JettyMappedDispatch.leave", "TomcatDispatchUri.leave", "WebFluxRequestScope.exit", "XmlRpcReadScope.exit");

@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.core.Content;
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -61,6 +62,7 @@ final class Live implements Observation {
     if (literals == null) {
       literals = new ArrayList<>();
       for (Code code : new LinkedHashSet<>(callStack().code())) literals.addAll(code.literals());
+      literals.addAll(Settings.places(ServedRequest.object()));
     }
     return literals;
   }

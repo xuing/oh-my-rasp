@@ -59,27 +59,44 @@ public record UseFile(String path, Use use, boolean served, String content) impl
       return part.covers(0, content.length()) ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
     }
     if (use == Use.WRITE && Places.isSystemScript(path) && Places.choosesFile(path, part)) return Choice.WRITE_RUNNABLE;
+    if (choosesPrivate(part)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
     String piece = path.substring(part.from(), part.to());
-    // Whoever writes a path from its root chooses the directory too. Programs do pass whole paths back and forth, so
-    // this counts only where no file of the program can be.
-    // A page called /sys is no reason not to look into /sys.
-    boolean page = "path".equals(part.place()) && !Places.hasDirectories(piece);
-    if (part.from() == 0 && !page && Places.isAbsolute(piece) && Places.isPrivate(piece)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
     if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part.known(), piece)))) return null;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
+  }
+
+  /**
+   * The code of a program that writes pages holds the end of the file's name. Every server for pages has words such as
+   * {@code org.apache.jsp} and {@code *.jsp} in its code, and they say nothing about this file.
+   */
+  @Override
+  public boolean mayComeFrom(int index, String literal) {
+    return index != 1 || Places.name(path).endsWith(Places.name(literal));
+  }
+
+  /**
+   * Whether the part decides on something private. What an application hides from its clients is open to its own scripts.
+   */
+  private boolean choosesPrivate(Part part) {
+    String piece = path.substring(part.from(), part.to());
+    // A page called /sys is no reason not to look into /sys.
+    if ("path".equals(part.place()) && !Places.hasDirectories(piece)) return false;
+    if (part.author() == Author.CONTENT && !Places.isMachines(path)) return false;
+    // Whoever writes a path from its root chooses the directory too. Programs do pass whole paths back and forth, so
+    // this counts only where no file of the program can be.
+    return Places.namesPrivate(path, part) || part.from() == 0 && Places.isAbsolute(piece) && Places.isPrivate(piece);
   }
 
   /** A program reads files all the time. Only one that is private, or a path that climbs, can be somebody else's choice. */
   @Override
   public boolean isHarmless(Request request) {
     if (changes() || Places.isPrivate(path) || Places.climbs(path)) return false;
-    if (request != null) for (Request.Input input : request.inputs()) if (Places.climbs(input.text())) return false;
-    return true;
+    return request == null || !request.climbs();
   }
 
   @Override
   public boolean isRare() {
-    return false;
+    return Places.isMachines(path) || Places.climbs(path);
   }
 
   /** Whether the server runs something in this stretch of a page instead of sending it to the client. */

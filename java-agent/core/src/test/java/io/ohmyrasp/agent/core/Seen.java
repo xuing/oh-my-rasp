@@ -150,6 +150,12 @@ final class Seen {
     return this;
   }
 
+  /** The program sent the request to itself. */
+  Seen byItself() {
+    caller = Request.Caller.ITSELF;
+    return this;
+  }
+
   /** The code on the stack contains these strings. */
   Seen writes(String... strings) {
     literals.addAll(List.of(strings));

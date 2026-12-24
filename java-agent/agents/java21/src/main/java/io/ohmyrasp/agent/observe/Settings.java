@@ -1,0 +1,111 @@
+package io.ohmyrasp.agent.observe;
+
+import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * The places that the program was told to use: web addresses and paths in its environment, its properties and its
+ * configuration files. They are the program's own words, as much as the strings in its code. A login through another
+ * server sends the address of that server along, and the program goes where its configuration says.
+ *
+ * <p>Only places count. A configuration is full of short words such as {@code id}, and one of them must not take the
+ * blame for a command that a request sent.
+ */
+final class Settings {
+  private static final List<String> FILES = List.of(".properties", ".yml", ".yaml", ".xml", ".json", ".conf", ".toml", ".ini", ".env", ".cfg");
+  private static final int LARGEST = 1 << 18;
+  private static final int MOST_FILES = 256;
+  private static final long FRESH = 60_000;
+  private static final long STARTED = System.currentTimeMillis();
+
+  /** Configuration files that the program opened by itself, not for a request. */
+  private static final Set<String> READ = ConcurrentHashMap.newKeySet();
+  private static volatile Settings last;
+
+  private final Object application;
+  private final long at = System.currentTimeMillis();
+  private final Set<String> places = new LinkedHashSet<>();
+
+  private Settings(Object application) {
+    this.application = application;
+    for (String value : System.getenv().values()) addPlaces(value, places);
+    for (String name : System.getProperties().stringPropertyNames()) addPlaces(System.getProperty(name), places);
+    for (String file : READ) addPlaces(textOf(file), places);
+    addSpring(application);
+  }
+
+  /** The program opens {@code file}, and no request asked for it. */
+  static void opened(String file) {
+    if (READ.size() < MOST_FILES && isConfiguration(file)) READ.add(file);
+  }
+
+  /** @param request the servlet request that is being served, or null */
+  static Set<String> places(Object request) {
+    Object application = Ask.of(request, "getServletContext");
+    Settings known = last;
+    if (known == null || known.application != application || System.currentTimeMillis() - known.at > FRESH) last = known = new Settings(application);
+    return known.places;
+  }
+
+  private static boolean isConfiguration(String file) {
+    String name = file.toLowerCase(Locale.ROOT);
+    for (String suffix : FILES) if (name.endsWith(suffix)) return true;
+    return false;
+  }
+
+  /** What the file says, or nothing when somebody may have changed it since the program started. */
+  private static String textOf(String name) {
+    File file = new File(name);
+    if (file.length() > LARGEST || file.lastModified() > STARTED) return "";
+    boolean entered = AgentOwnIo.enter();
+    try {
+      return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+    } catch (IOException | RuntimeException unreadable) {
+      return "";
+    } finally {
+      AgentOwnIo.exit(entered);
+    }
+  }
+
+  /** Spring keeps what it read from every kind of source in one object, with the references between them resolved. */
+  private void addSpring(Object application) {
+    Object environment = Ask.of(Ask.with(application, "getAttribute", "org.springframework.web.context.WebApplicationContext.ROOT"), "getEnvironment");
+    if (!(Ask.of(environment, "getPropertySources") instanceof Iterable<?> sources)) return;
+    for (Object source : sources) {
+      if (!(Ask.of(source, "getPropertyNames") instanceof String[] names)) continue;
+      for (String name : names) if (Ask.with(environment, "getProperty", name) instanceof String value) addPlaces(value, places);
+    }
+  }
+
+  /** Adds each web address in {@code text}, and each path that goes from the root through more than one directory. */
+  static void addPlaces(String written, Set<String> places) {
+    // Some kinds of files write a colon or a slash with a backslash in front.
+    String text = written.replace("\\:", ":").replace("\\/", "/");
+    int from = 0;
+    for (int at = 0; at <= text.length(); at++) {
+      if (at < text.length() && !isBetweenValues(text, at)) continue;
+      String value = text.substring(from, at);
+      if (isPlace(value)) places.add(value);
+      from = at + 1;
+    }
+  }
+
+  private static boolean isPlace(String value) {
+    return value.indexOf("://") > 0 || value.startsWith("/") && value.indexOf('/', 1) > 0;
+  }
+
+  private static boolean isBetweenValues(String text, int at) {
+    char c = text.charAt(at);
+    // A colon stands between two paths, and inside a web address.
+    if (c == ':') return text.startsWith("/", at + 1) && !text.startsWith("//", at + 1);
+    return c <= ' ' || "\"'<>=,;[]{}()|".indexOf(c) >= 0;
+  }
+}
