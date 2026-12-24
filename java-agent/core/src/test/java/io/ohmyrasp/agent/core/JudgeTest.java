@@ -535,6 +535,8 @@ class JudgeTest {
       start("/opt/tools/pdf-converter", "in.doc").sends("query tool", "pdf-converter").isAllowed();
       startWith("LD_LIBRARY_PATH=/opt/db/libs", "/opt/db/bin/mysqld").sends("query kind", "db").isAllowed();
       loadLibrary("/tmp/jansi-2.4/libjansi.so").sends("query place", "tmp").isAllowed();
+      start("/home/ci/tools/git", "status").sends("body", "<home>/home/ci/tools-old/svn</home>").isAllowed();
+      start("/home/ci/tools/git", "status").sends("body", "<home>/home/ci/tools</home>").isBlocked(Choice.START_PROGRAM);
       // A request that brings the arguments too did choose it.
       start("id", "-a").sends("query cmd", "id -a").isBlocked(Choice.START_PROGRAM);
       start("sh", "-c", "id -a").sends("query cmd", "id -a").isBlocked(Choice.RUN_SCRIPT);
@@ -552,6 +554,10 @@ class JudgeTest {
       connect("http://169.254.169.254/latest").sends("header host", "169.254.169.254").isBlocked(Choice.CONNECT_INSIDE);
       connect("tcp://127.0.0.1:9200").sends("header host", "127.0.0.1:9200").sends("form host", "127.0.0.1").isBlocked(Choice.CONNECT_INSIDE);
       connect("http://localhost:9200/_shutdown").sends("query url", "localhost:9200/_shutdown").isBlocked(Choice.CONNECT_INSIDE);
+      // Two files on one disk begin alike.
+      connect("file:/home/ci/.m2/woodstox.jar").sends("body", "<url>file:///home/ci/plugins/</url>").isAllowed();
+      connect("file:/home/ci/.m2/woodstox.jar").sends("body", "<url>file:/home/ci/plugins/</url>").isAllowed();
+      connect("gopher://192.0.2.7:6379/_INFO").sends("body", "<url>gopher://192.0.2.7:6379/_INFO</url>").isBlocked(Choice.CONNECT_INSIDE);
     }
 
     @Test

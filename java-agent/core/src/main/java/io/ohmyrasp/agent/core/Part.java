@@ -115,6 +115,19 @@ public record Part(Author author, int from, int to, String known, String place) 
   }
 
   /**
+   * Whether the author wrote a longer path that only begins like the one in {@code text}. Two files on one disk share
+   * their first directories.
+   */
+  boolean isOfAnotherPath(String text) {
+    if (known == null) return false;
+    String piece = text.substring(from, to);
+    for (int at = known.indexOf(piece); at >= 0; at = known.indexOf(piece, at + 1)) {
+      if (separate(known, at + piece.length())) return false;
+    }
+    return true;
+  }
+
+  /**
    * Whether the text stood where every request names the server it was sent to, the page it came from, or its own address.
    * The client did not choose a place for the program by saying so.
    */

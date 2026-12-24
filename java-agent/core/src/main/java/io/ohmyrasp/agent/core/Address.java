@@ -10,10 +10,14 @@ public final class Address {
 
   private Address() {}
 
-  /** Whether {@code part} makes the program speak a protocol that does not ask a server for a document. */
+  /**
+   * Whether {@code part} makes the program speak a protocol that does not ask a server for a document. It has to say with
+   * whom, or about which file. The name of a protocol alone turns up in many texts.
+   */
   static boolean choosesProtocol(String url, Part part) {
     int scheme = url.indexOf(':');
-    return scheme > 1 && part.covers(0, scheme + 2) && !isOrdinary(url);
+    if (scheme <= 1 || isOrdinary(url) || !part.covers(0, scheme + 1)) return false;
+    return host(url).isEmpty() ? Places.choosesFile(url, part) : choosesHost(url, part);
   }
 
   /**

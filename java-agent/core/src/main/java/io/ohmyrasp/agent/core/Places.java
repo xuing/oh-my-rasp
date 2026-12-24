@@ -96,7 +96,7 @@ final class Places {
     int name = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
     if (part.covers(name, path.length())) return true;
     String piece = path.substring(part.from(), part.to());
-    return part.from() == 0 && isAbsolute(piece) && hasDirectories(piece);
+    return part.from() == 0 && isAbsolute(piece) && hasDirectories(piece) && !part.isOfAnotherPath(path);
   }
 
   /** The last name of the path. */
