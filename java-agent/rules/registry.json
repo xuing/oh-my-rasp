@@ -1,18 +1,6 @@
 {
   "rules": [
     {
-      "canonical_id": "archive_traversal",
-      "hook": "archive",
-      "title": "Archive entry written outside its folder",
-      "aliases": [
-        "archive_entry_traversal_write",
-        "java8_archive_entry_traversal_write",
-        "java11_archive_entry_traversal_write",
-        "java17_archive_entry_traversal_write"
-      ],
-      "default_policy": false
-    },
-    {
       "canonical_id": "base64_avx512_tail_underflow",
       "hook": "base64",
       "title": "Base64 input that corrupts memory",
@@ -24,76 +12,39 @@
       "default_policy": true
     },
     {
-      "canonical_id": "classloader_remote",
-      "hook": "classloader",
-      "title": "Class loaded from a remote address",
+      "canonical_id": "change_settings",
+      "hook": "jdbc",
+      "title": "Setting of the framework changed",
       "aliases": [
-        "classloader_remote_codebase",
-        "java8_classloader_remote_codebase",
-        "java11_classloader_remote_codebase",
-        "java17_classloader_remote_codebase"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "command_common",
-      "hook": "command",
-      "title": "Known attack command",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "command_config_injection",
-      "hook": "command",
-      "title": "Command injected through RocketMQ settings",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "command_config_listener",
-      "hook": "command",
-      "title": "Command started by a Solr listener",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "command_dnslog",
-      "hook": "command",
-      "title": "Command contacting a callback domain",
-      "aliases": [
-        "java8_command_dnslog",
-        "java11_command_dnslog",
-        "java17_command_dnslog"
+        "jdbc_mysql_deserialization",
+        "java8_jdbc_mysql_deserialization",
+        "java11_jdbc_mysql_deserialization",
+        "java17_jdbc_mysql_deserialization"
       ],
       "default_policy": true
     },
     {
-      "canonical_id": "command_error",
+      "canonical_id": "command_grammar",
       "hook": "command",
-      "title": "Command with broken shell syntax",
+      "title": "Command changed from outside",
       "aliases": [
+        "command_userinput",
+        "command_execution_shell_meta",
+        "java8_command_execution_shell_meta",
+        "java11_command_execution_shell_meta",
+        "java17_command_execution_shell_meta",
+        "command_common",
+        "command_error",
         "java8_command_error",
         "java11_command_error",
-        "java17_command_error"
-      ],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "command_execution_exploit_primitive",
-      "hook": "command",
-      "title": "Command started by an exploit",
-      "aliases": [
+        "java17_command_error",
+        "command_config_injection",
+        "command_execution_exploit_primitive",
         "java8_command_execution_exploit_primitive",
         "java11_command_execution_exploit_primitive",
-        "java17_command_execution_exploit_primitive"
+        "java17_command_execution_exploit_primitive",
+        "webshell_ld_preload"
       ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "command_reflect",
-      "hook": "command",
-      "title": "Command started through reflection",
-      "aliases": [],
       "default_policy": true
     },
     {
@@ -104,36 +55,84 @@
       "default_policy": false
     },
     {
-      "canonical_id": "command_spring_remote_init",
-      "hook": "command",
-      "title": "Command started by a remote Spring file",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "command_userinput",
-      "hook": "command",
-      "title": "Shell command changed by request input",
+      "canonical_id": "connect_inside",
+      "hook": "ssrf",
+      "title": "Connection back to this machine",
       "aliases": [
-        "command_execution_shell_meta",
-        "java8_command_execution_shell_meta",
-        "java11_command_execution_shell_meta",
-        "java17_command_execution_shell_meta"
+        "ssrf_aws",
+        "ssrf_cloud_metadata",
+        "java8_ssrf_cloud_metadata",
+        "java11_ssrf_cloud_metadata",
+        "java17_ssrf_cloud_metadata",
+        "ssrf_loopback_admin",
+        "java8_ssrf_loopback_admin",
+        "java11_ssrf_loopback_admin",
+        "java17_ssrf_loopback_admin",
+        "ssrf_obfuscate",
+        "java8_ssrf_obfuscate",
+        "java11_ssrf_obfuscate",
+        "java17_ssrf_obfuscate",
+        "ssrf_protocol",
+        "java8_ssrf_protocol",
+        "java11_ssrf_protocol",
+        "java17_ssrf_protocol"
       ],
       "default_policy": true
     },
     {
-      "canonical_id": "deleteFile_userinput",
-      "hook": "deletefile",
-      "title": "Request chooses a file to delete",
-      "aliases": [],
+      "canonical_id": "connect_private",
+      "hook": "ssrf",
+      "title": "Connection into the private network",
+      "aliases": [
+        "ssrf_userinput",
+        "ssrf_request_parameter_url",
+        "java8_ssrf_request_parameter_url",
+        "java11_ssrf_request_parameter_url",
+        "java17_ssrf_request_parameter_url"
+      ],
       "default_policy": true
     },
     {
-      "canonical_id": "deserialization_blacklist",
+      "canonical_id": "create_type",
       "hook": "deserialization",
-      "title": "Dangerous class deserialized",
-      "aliases": [],
+      "title": "Type that only attacks create",
+      "aliases": [
+        "deserialization_blacklist",
+        "deserialization_gadget",
+        "deserialization_gadget_class",
+        "java8_deserialization_gadget_class",
+        "java11_deserialization_gadget_class",
+        "java17_deserialization_gadget_class",
+        "deserialization_polymorphic_type",
+        "deserialization_protocol_class",
+        "java8_deserialization_protocol_class",
+        "java11_deserialization_protocol_class",
+        "java17_deserialization_protocol_class",
+        "deserialization_hessian_type",
+        "java8_deserialization_hessian_type",
+        "java11_deserialization_hessian_type",
+        "java17_deserialization_hessian_type",
+        "deserialization_signed_object",
+        "xml_decoder_runtime",
+        "xml_decoder_runtime_execution",
+        "java8_xml_decoder_runtime_execution",
+        "java11_xml_decoder_runtime_execution",
+        "java17_xml_decoder_runtime_execution",
+        "xml_decoder_webshell",
+        "xml_decoder_script_file_write",
+        "java8_xml_decoder_script_file_write",
+        "java11_xml_decoder_script_file_write",
+        "java17_xml_decoder_script_file_write"
+      ],
+      "default_policy": true
+    },
+    {
+      "canonical_id": "deploy",
+      "hook": "fileupload",
+      "title": "Application deployed by a stranger",
+      "aliases": [
+        "fileUpload_java_archive"
+      ],
       "default_policy": true
     },
     {
@@ -141,46 +140,6 @@
       "hook": "deserialization",
       "title": "Dangerous class in a cluster message",
       "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "deserialization_fastjson_resource_url",
-      "hook": "deserialization",
-      "title": "Fastjson type that points to a URL",
-      "aliases": [
-        "java8_deserialization_fastjson_resource_url",
-        "java11_deserialization_fastjson_resource_url",
-        "java17_deserialization_fastjson_resource_url"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "deserialization_gadget",
-      "hook": "deserialization",
-      "title": "Gadget chain class deserialized",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "deserialization_gadget_class",
-      "hook": "deserialization",
-      "title": "Listed class deserialized",
-      "aliases": [
-        "java8_deserialization_gadget_class",
-        "java11_deserialization_gadget_class",
-        "java17_deserialization_gadget_class"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "deserialization_hessian_type",
-      "hook": "deserialization",
-      "title": "Dangerous class in Hessian data",
-      "aliases": [
-        "java8_deserialization_hessian_type",
-        "java11_deserialization_hessian_type",
-        "java17_deserialization_hessian_type"
-      ],
       "default_policy": false
     },
     {
@@ -209,24 +168,6 @@
       "hook": "deserialization",
       "title": "Dangerous class in a log message",
       "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "deserialization_polymorphic_type",
-      "hook": "deserialization",
-      "title": "Dangerous class named in JSON, XML or YAML",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "deserialization_protocol_class",
-      "hook": "deserialization",
-      "title": "Invalid exception class from an ActiveMQ client",
-      "aliases": [
-        "java8_deserialization_protocol_class",
-        "java11_deserialization_protocol_class",
-        "java17_deserialization_protocol_class"
-      ],
       "default_policy": false
     },
     {
@@ -270,13 +211,6 @@
       "default_policy": false
     },
     {
-      "canonical_id": "deserialization_signed_object",
-      "hook": "deserialization",
-      "title": "Signed object wrapper in a remote call",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
       "canonical_id": "deserialization_webflow_state",
       "hook": "deserialization",
       "title": "Dangerous class in Web Flow state",
@@ -291,60 +225,9 @@
       "default_policy": false
     },
     {
-      "canonical_id": "directory_reflect",
-      "hook": "directory",
-      "title": "Directory listed through reflection",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "directory_unwanted",
-      "hook": "directory",
-      "title": "System directory listed",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "directory_userinput",
-      "hook": "directory",
-      "title": "Request chooses a directory to list",
-      "aliases": [
-        "java8_directory_userinput",
-        "java11_directory_userinput",
-        "java17_directory_userinput"
-      ],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "dns_blacklist",
-      "hook": "dns",
-      "title": "Lookup of a callback domain",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "el_runtime",
-      "hook": "el",
-      "title": "Code execution in a Java EL expression",
-      "aliases": [
-        "el_runtime_execution",
-        "java8_el_runtime_execution",
-        "java11_el_runtime_execution",
-        "java17_el_runtime_execution"
-      ],
-      "default_policy": false
-    },
-    {
       "canonical_id": "eval_regex",
       "hook": "eval",
       "title": "Evaluated code matches a pattern",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "expression_runtime",
-      "hook": "expression",
-      "title": "Code execution in an expression",
       "aliases": [],
       "default_policy": false
     },
@@ -356,204 +239,10 @@
       "default_policy": false
     },
     {
-      "canonical_id": "file_sensitive_read",
-      "hook": "readfile",
-      "title": "Protected file read",
-      "aliases": [
-        "java8_file_sensitive_read",
-        "java11_file_sensitive_read",
-        "java17_file_sensitive_read"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "fileUpload_java_archive",
-      "hook": "fileupload",
-      "title": "Java archive uploaded",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "fileUpload_multipart_exe",
-      "hook": "fileupload",
-      "title": "Windows program uploaded",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "fileUpload_multipart_expression",
-      "hook": "fileupload",
-      "title": "Expression in an uploaded file's name",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "fileUpload_multipart_html",
-      "hook": "fileupload",
-      "title": "HTML or JavaScript file uploaded",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "fileUpload_multipart_script",
-      "hook": "fileupload",
-      "title": "Server script uploaded",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "fileUpload_path_traversal",
-      "hook": "fileupload",
-      "title": "Uploaded file name leaves its folder",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
       "canonical_id": "fileUpload_semantic_decision",
       "hook": "fileupload",
       "title": "Upload judged by the decision model",
       "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "fileUpload_webdav",
-      "hook": "webdav",
-      "title": "WebDAV move creates a server script",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "include_protocol",
-      "hook": "include",
-      "title": "File included from another protocol",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "include_userinput",
-      "hook": "include",
-      "title": "Request chooses an included file",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "java_compile_runtime",
-      "hook": "java_compile",
-      "title": "Compiled source runs commands",
-      "aliases": [
-        "java_compile_runtime_execution",
-        "java8_java_compile_runtime_execution",
-        "java11_java_compile_runtime_execution",
-        "java17_java_compile_runtime_execution"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "javascript_runtime",
-      "hook": "javascript",
-      "title": "Code execution in JavaScript",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "jdbc_derby_code_loading",
-      "hook": "jdbc",
-      "title": "Derby connection that loads code",
-      "aliases": [
-        "java8_jdbc_derby_code_loading",
-        "java11_jdbc_derby_code_loading",
-        "java17_jdbc_derby_code_loading"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "jdbc_h2_init",
-      "hook": "jdbc",
-      "title": "H2 connection that runs code",
-      "aliases": [
-        "jdbc_h2_code_execution",
-        "java8_jdbc_h2_code_execution",
-        "java11_jdbc_h2_code_execution",
-        "java17_jdbc_h2_code_execution"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "jdbc_mysql_deserialization",
-      "hook": "jdbc",
-      "title": "MySQL connection that deserializes data",
-      "aliases": [
-        "java8_jdbc_mysql_deserialization",
-        "java11_jdbc_mysql_deserialization",
-        "java17_jdbc_mysql_deserialization"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "jexl_runtime",
-      "hook": "jexl",
-      "title": "Code execution in a JEXL expression",
-      "aliases": [
-        "jexl_runtime_execution",
-        "java8_jexl_runtime_execution",
-        "java11_jexl_runtime_execution",
-        "java17_jexl_runtime_execution"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "jiffle_runtime",
-      "hook": "jiffle",
-      "title": "Code execution in a Jiffle script",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "jmx_file_write",
-      "hook": "jmx",
-      "title": "Management call writes a server script",
-      "aliases": [
-        "jmx_script_file_write",
-        "java8_jmx_script_file_write",
-        "java11_jmx_script_file_write",
-        "java17_jmx_script_file_write"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "jmx_remote_config",
-      "hook": "jmx",
-      "title": "Management call loads remote configuration",
-      "aliases": [
-        "jmx_remote_config_source",
-        "java8_jmx_remote_config_source",
-        "java11_jmx_remote_config_source",
-        "java17_jmx_remote_config_source"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "jndi_disable_all",
-      "hook": "jndi",
-      "title": "JNDI lookup of a remote address",
-      "aliases": [
-        "jndi_remote_lookup",
-        "java8_jndi_remote_lookup",
-        "java11_jndi_remote_lookup",
-        "java17_jndi_remote_lookup"
-      ],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "jndi_jaas_config",
-      "hook": "jndi",
-      "title": "JNDI lookup by a login module",
-      "aliases": [
-        "jaas_jndi_remote_provider",
-        "java8_jaas_jndi_remote_provider",
-        "java11_jaas_jndi_remote_provider",
-        "java17_jaas_jndi_remote_provider"
-      ],
       "default_policy": false
     },
     {
@@ -564,39 +253,129 @@
       "default_policy": false
     },
     {
-      "canonical_id": "link_webshell",
-      "hook": "link",
-      "title": "Link turns a file into a server script",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "loadLibrary_unc",
-      "hook": "loadlibrary",
-      "title": "Native library loaded from a network share",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "ognl_blacklist",
-      "hook": "ognl",
-      "title": "Dangerous class in an OGNL expression",
-      "aliases": [],
+      "canonical_id": "known_attack",
+      "hook": "command",
+      "title": "Something only attackers do",
+      "aliases": [
+        "command_dnslog",
+        "java8_command_dnslog",
+        "java11_command_dnslog",
+        "java17_command_dnslog",
+        "dns_blacklist",
+        "ssrf_common",
+        "java8_ssrf_common",
+        "java11_ssrf_common",
+        "java17_ssrf_common"
+      ],
       "default_policy": true
     },
     {
-      "canonical_id": "ognl_length_limit",
-      "hook": "ognl",
-      "title": "Very long OGNL expression",
-      "aliases": [],
+      "canonical_id": "load_code",
+      "hook": "classloader",
+      "title": "Code loaded from a place chosen outside",
+      "aliases": [
+        "classloader_remote",
+        "classloader_remote_codebase",
+        "java8_classloader_remote_codebase",
+        "java11_classloader_remote_codebase",
+        "java17_classloader_remote_codebase",
+        "jndi_disable_all",
+        "jndi_remote_lookup",
+        "java8_jndi_remote_lookup",
+        "java11_jndi_remote_lookup",
+        "java17_jndi_remote_lookup",
+        "jndi_jaas_config",
+        "jaas_jndi_remote_provider",
+        "java8_jaas_jndi_remote_provider",
+        "java11_jaas_jndi_remote_provider",
+        "java17_jaas_jndi_remote_provider",
+        "spring_remote_config",
+        "loadLibrary_unc",
+        "jdbc_derby_code_loading",
+        "java8_jdbc_derby_code_loading",
+        "java11_jdbc_derby_code_loading",
+        "java17_jdbc_derby_code_loading",
+        "jdbc_h2_init",
+        "jdbc_h2_code_execution",
+        "java8_jdbc_h2_code_execution",
+        "java11_jdbc_h2_code_execution",
+        "java17_jdbc_h2_code_execution",
+        "sql_derby_code_execution",
+        "java8_sql_derby_code_execution",
+        "java11_sql_derby_code_execution",
+        "java17_sql_derby_code_execution",
+        "sql_h2_code_execution",
+        "java8_sql_h2_code_execution",
+        "java11_sql_h2_code_execution",
+        "java17_sql_h2_code_execution",
+        "jmx_remote_config",
+        "jmx_remote_config_source",
+        "java8_jmx_remote_config_source",
+        "java11_jmx_remote_config_source",
+        "java17_jmx_remote_config_source",
+        "deserialization_fastjson_resource_url",
+        "java8_deserialization_fastjson_resource_url",
+        "java11_deserialization_fastjson_resource_url",
+        "java17_deserialization_fastjson_resource_url"
+      ],
       "default_policy": true
     },
     {
-      "canonical_id": "ognl_runtime",
-      "hook": "ognl",
-      "title": "Code execution in an OGNL expression",
-      "aliases": [],
-      "default_policy": false
+      "canonical_id": "query_grammar",
+      "hook": "sql",
+      "title": "Query changed from outside",
+      "aliases": [
+        "sql_userinput",
+        "sql_policy",
+        "sql_identifier_injection",
+        "java8_sql_identifier_injection",
+        "java11_sql_identifier_injection",
+        "java17_sql_identifier_injection",
+        "sql_statement_injection",
+        "java8_sql_statement_injection",
+        "java11_sql_statement_injection",
+        "java17_sql_statement_injection"
+      ],
+      "default_policy": true
+    },
+    {
+      "canonical_id": "read_elsewhere",
+      "hook": "directory",
+      "title": "Read outside the chosen folder",
+      "aliases": [
+        "readFile_userinput",
+        "readFile_userinput_http",
+        "directory_userinput",
+        "java8_directory_userinput",
+        "java11_directory_userinput",
+        "java17_directory_userinput",
+        "directory_reflect",
+        "include_userinput",
+        "include_protocol",
+        "xxe_protocol",
+        "xxe_external_entity_protocol",
+        "java8_xxe_external_entity_protocol",
+        "java11_xxe_external_entity_protocol",
+        "java17_xxe_external_entity_protocol"
+      ],
+      "default_policy": true
+    },
+    {
+      "canonical_id": "read_private",
+      "hook": "readfile",
+      "title": "Private file read",
+      "aliases": [
+        "readFile_unwanted",
+        "file_sensitive_read",
+        "java8_file_sensitive_read",
+        "java11_file_sensitive_read",
+        "java17_file_sensitive_read",
+        "readFile_userinput_unwanted",
+        "readFile_outsideWebroot",
+        "xxe_file",
+        "directory_unwanted"
+      ],
+      "default_policy": true
     },
     {
       "canonical_id": "readFile_argument_expansion",
@@ -606,51 +385,9 @@
       "default_policy": false
     },
     {
-      "canonical_id": "readFile_outsideWebroot",
-      "hook": "readfile",
-      "title": "File read from a system directory",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
       "canonical_id": "readFile_semantic_decision",
       "hook": "readfile",
       "title": "File read judged by the decision model",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "readFile_unwanted",
-      "hook": "readfile",
-      "title": "Sensitive file read",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "readFile_userinput",
-      "hook": "readfile",
-      "title": "Request chooses a protected file to read",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "readFile_userinput_http",
-      "hook": "readfile",
-      "title": "Request makes a file read open a URL",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "readFile_userinput_unwanted",
-      "hook": "readfile",
-      "title": "Request makes a file read use a file URL",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "rename_webshell",
-      "hook": "rename",
-      "title": "Rename turns a file into a server script",
       "aliases": [],
       "default_policy": false
     },
@@ -1104,41 +841,11 @@
       "default_policy": false
     },
     {
-      "canonical_id": "script_runtime",
-      "hook": "script",
-      "title": "Code execution in a script",
-      "aliases": [
-        "script_engine_runtime_execution",
-        "java8_script_engine_runtime_execution",
-        "java11_script_engine_runtime_execution",
-        "java17_script_engine_runtime_execution"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "spel_runtime",
-      "hook": "spel",
-      "title": "Code execution in a Spring expression",
+      "canonical_id": "run_script",
+      "hook": "command",
+      "title": "Whole script handed in",
       "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "spring_remote_config",
-      "hook": "spring",
-      "title": "Spring configuration loaded from a remote address",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "sql_derby_code_execution",
-      "hook": "sql",
-      "title": "Derby SQL that loads code",
-      "aliases": [
-        "java8_sql_derby_code_execution",
-        "java11_sql_derby_code_execution",
-        "java17_sql_derby_code_execution"
-      ],
-      "default_policy": false
+      "default_policy": true
     },
     {
       "canonical_id": "sql_exception",
@@ -1146,35 +853,6 @@
       "title": "Database error that suggests SQL injection",
       "aliases": [],
       "default_policy": false
-    },
-    {
-      "canonical_id": "sql_h2_code_execution",
-      "hook": "sql",
-      "title": "H2 SQL that runs code",
-      "aliases": [
-        "java8_sql_h2_code_execution",
-        "java11_sql_h2_code_execution",
-        "java17_sql_h2_code_execution"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "sql_identifier_injection",
-      "hook": "sql",
-      "title": "SQL in a column or table name",
-      "aliases": [
-        "java8_sql_identifier_injection",
-        "java11_sql_identifier_injection",
-        "java17_sql_identifier_injection"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "sql_policy",
-      "hook": "sql",
-      "title": "SQL with injection features",
-      "aliases": [],
-      "default_policy": true
     },
     {
       "canonical_id": "sql_regex",
@@ -1191,80 +869,6 @@
       "default_policy": false
     },
     {
-      "canonical_id": "sql_statement_injection",
-      "hook": "sql",
-      "title": "Injected SQL statement",
-      "aliases": [
-        "java8_sql_statement_injection",
-        "java11_sql_statement_injection",
-        "java17_sql_statement_injection"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "sql_userinput",
-      "hook": "sql",
-      "title": "SQL changed by request input",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "ssrf_aws",
-      "hook": "ssrf",
-      "title": "Request to cloud metadata",
-      "aliases": [
-        "ssrf_cloud_metadata",
-        "java8_ssrf_cloud_metadata",
-        "java11_ssrf_cloud_metadata",
-        "java17_ssrf_cloud_metadata"
-      ],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "ssrf_common",
-      "hook": "ssrf",
-      "title": "Request to a callback domain",
-      "aliases": [
-        "java8_ssrf_common",
-        "java11_ssrf_common",
-        "java17_ssrf_common"
-      ],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "ssrf_loopback_admin",
-      "hook": "ssrf",
-      "title": "Request to a local administration page",
-      "aliases": [
-        "java8_ssrf_loopback_admin",
-        "java11_ssrf_loopback_admin",
-        "java17_ssrf_loopback_admin"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "ssrf_obfuscate",
-      "hook": "ssrf",
-      "title": "Request to a disguised address",
-      "aliases": [
-        "java8_ssrf_obfuscate",
-        "java11_ssrf_obfuscate",
-        "java17_ssrf_obfuscate"
-      ],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "ssrf_protocol",
-      "hook": "ssrf",
-      "title": "Request over a dangerous protocol",
-      "aliases": [
-        "java8_ssrf_protocol",
-        "java11_ssrf_protocol",
-        "java17_ssrf_protocol"
-      ],
-      "default_policy": true
-    },
-    {
       "canonical_id": "ssrf_semantic_decision",
       "hook": "ssrf",
       "title": "Outgoing request judged by the decision model",
@@ -1272,71 +876,57 @@
       "default_policy": false
     },
     {
-      "canonical_id": "ssrf_userinput",
-      "hook": "ssrf",
-      "title": "Request chooses an internal address",
+      "canonical_id": "start_program",
+      "hook": "command",
+      "title": "Program chosen from outside",
       "aliases": [
-        "ssrf_request_parameter_url",
-        "java8_ssrf_request_parameter_url",
-        "java11_ssrf_request_parameter_url",
-        "java17_ssrf_request_parameter_url"
+        "command_reflect",
+        "command_config_listener",
+        "command_spring_remote_init",
+        "webshell_command",
+        "webshell_callable"
       ],
       "default_policy": true
     },
     {
-      "canonical_id": "template_runtime",
-      "hook": "template",
-      "title": "Code execution in a template",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "webshell_callable",
-      "hook": "webshell",
-      "title": "Request chooses a function that runs commands",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "webshell_command",
-      "hook": "webshell",
-      "title": "Request chooses the command to run",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "webshell_eval",
-      "hook": "webshell",
-      "title": "Request chooses the code to evaluate",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "webshell_file_put_contents",
-      "hook": "webshell",
-      "title": "Request content written to a server script",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "webshell_ld_preload",
-      "hook": "webshell",
-      "title": "Command started with an injected library",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "writeFile_config_path",
-      "hook": "writefile",
-      "title": "RocketMQ settings written to an unsafe path",
-      "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "writeFile_generated_script",
-      "hook": "writefile",
-      "title": "Generated script that runs commands",
+      "canonical_id": "write_code",
+      "hook": "expression",
+      "title": "Code written by a request",
       "aliases": [
+        "expression_runtime",
+        "el_runtime",
+        "el_runtime_execution",
+        "java8_el_runtime_execution",
+        "java11_el_runtime_execution",
+        "java17_el_runtime_execution",
+        "jexl_runtime",
+        "jexl_runtime_execution",
+        "java8_jexl_runtime_execution",
+        "java11_jexl_runtime_execution",
+        "java17_jexl_runtime_execution",
+        "jiffle_runtime",
+        "javascript_runtime",
+        "ognl_runtime",
+        "ognl_blacklist",
+        "ognl_length_limit",
+        "spel_runtime",
+        "template_runtime",
+        "xpath_runtime",
+        "java8_xpath_runtime",
+        "java11_xpath_runtime",
+        "java17_xpath_runtime",
+        "script_runtime",
+        "script_engine_runtime_execution",
+        "java8_script_engine_runtime_execution",
+        "java11_script_engine_runtime_execution",
+        "java17_script_engine_runtime_execution",
+        "java_compile_runtime",
+        "java_compile_runtime_execution",
+        "java8_java_compile_runtime_execution",
+        "java11_java_compile_runtime_execution",
+        "java17_java_compile_runtime_execution",
+        "webshell_eval",
+        "writeFile_generated_script",
         "file_generated_plot_script_command",
         "java8_file_generated_plot_script_command",
         "java11_file_generated_plot_script_command",
@@ -1345,31 +935,49 @@
         "java11_writeFile_generated_script",
         "java17_writeFile_generated_script"
       ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "writeFile_NTFS",
-      "hook": "writefile",
-      "title": "Write to a hidden Windows file stream",
-      "aliases": [],
       "default_policy": true
     },
     {
-      "canonical_id": "writeFile_reflect",
-      "hook": "writefile",
-      "title": "JSP file written through reflection",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "writeFile_script",
-      "hook": "writefile",
-      "title": "Server script written",
+      "canonical_id": "write_elsewhere",
+      "hook": "archive",
+      "title": "Change outside the chosen folder",
       "aliases": [
+        "archive_traversal",
+        "archive_entry_traversal_write",
+        "java8_archive_entry_traversal_write",
+        "java11_archive_entry_traversal_write",
+        "java17_archive_entry_traversal_write",
+        "deleteFile_userinput",
+        "fileUpload_path_traversal",
+        "jmx_file_write",
+        "jmx_script_file_write",
+        "java8_jmx_script_file_write",
+        "java11_jmx_script_file_write",
+        "java17_jmx_script_file_write",
+        "writeFile_config_path"
+      ],
+      "default_policy": true
+    },
+    {
+      "canonical_id": "write_runnable",
+      "hook": "writefile",
+      "title": "File that the server will run",
+      "aliases": [
+        "writeFile_script",
         "file_script_write",
         "java8_file_script_write",
         "java11_file_script_write",
-        "java17_file_script_write"
+        "java17_file_script_write",
+        "writeFile_reflect",
+        "writeFile_NTFS",
+        "link_webshell",
+        "rename_webshell",
+        "fileUpload_webdav",
+        "fileUpload_multipart_script",
+        "fileUpload_multipart_exe",
+        "fileUpload_multipart_html",
+        "fileUpload_multipart_expression",
+        "webshell_file_put_contents"
       ],
       "default_policy": true
     },
@@ -1378,41 +986,6 @@
       "hook": "writefile",
       "title": "File write judged by the decision model",
       "aliases": [],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "xml_decoder_runtime",
-      "hook": "deserialization",
-      "title": "Command started by an XMLDecoder document",
-      "aliases": [
-        "xml_decoder_runtime_execution",
-        "java8_xml_decoder_runtime_execution",
-        "java11_xml_decoder_runtime_execution",
-        "java17_xml_decoder_runtime_execution"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "xml_decoder_webshell",
-      "hook": "deserialization",
-      "title": "Server script written by an XMLDecoder document",
-      "aliases": [
-        "xml_decoder_script_file_write",
-        "java8_xml_decoder_script_file_write",
-        "java11_xml_decoder_script_file_write",
-        "java17_xml_decoder_script_file_write"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "xpath_runtime",
-      "hook": "xpath",
-      "title": "Code execution in an XPath expression",
-      "aliases": [
-        "java8_xpath_runtime",
-        "java11_xpath_runtime",
-        "java17_xpath_runtime"
-      ],
       "default_policy": false
     },
     {
@@ -1427,25 +1000,6 @@
       "hook": "request",
       "title": "Script in request input",
       "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "xxe_file",
-      "hook": "xxe",
-      "title": "XML reads a sensitive file",
-      "aliases": [],
-      "default_policy": true
-    },
-    {
-      "canonical_id": "xxe_protocol",
-      "hook": "xxe",
-      "title": "XML loads a remote address",
-      "aliases": [
-        "xxe_external_entity_protocol",
-        "java8_xxe_external_entity_protocol",
-        "java11_xxe_external_entity_protocol",
-        "java17_xxe_external_entity_protocol"
-      ],
       "default_policy": true
     },
     {

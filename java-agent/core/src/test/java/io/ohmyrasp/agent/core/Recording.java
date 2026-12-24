@@ -1,0 +1,177 @@
+package io.ohmyrasp.agent.core;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.ZipException;
+
+/** What the recorder wrote while a program ran, one operation a line, read back as observations. */
+final class Recording {
+  private Recording() {}
+
+  /** Calls {@code each} for every operation with the verdict it got when it was recorded. */
+  static void read(Path file, BiConsumer<Observation.Known, String> each) throws IOException {
+    try (var lines = new BufferedReader(new InputStreamReader(open(file), StandardCharsets.UTF_8), 1 << 16)) {
+      for (String line; (line = lines.readLine()) != null; ) {
+        if (!line.endsWith("}")) return; // the process was killed while it wrote
+        var json = (Map<?, ?>) new Json(line).value();
+        each.accept(observation(json), (String) json.get("verdict"));
+      }
+    } catch (EOFException | ZipException killed) {
+      return;
+    }
+  }
+
+  private static InputStream open(Path file) throws IOException {
+    var in = new BufferedInputStream(Files.newInputStream(file), 1 << 16);
+    in.mark(2);
+    boolean packed = in.read() == 0x1f && in.read() == 0x8b;
+    in.reset();
+    return packed ? new GZIPInputStream(in, 1 << 16) : in;
+  }
+
+  private static Observation.Known observation(Map<?, ?> json) {
+    var stack = new ArrayList<Frame>();
+    var silent = new HashSet<String>();
+    Frame reached = null;
+    for (Object call : (List<?>) json.get("stack")) {
+      String text = (String) call;
+      // Older recordings mark a class that does not hold the name, and leave out what stood between.
+      boolean marked = text.startsWith("!");
+      int space = text.indexOf(' ');
+      int dot = text.lastIndexOf('.');
+      Frame.Kind kind = switch (text.substring(marked ? 1 : 0, space)) {
+        case "jdk" -> Frame.Kind.PLATFORM;
+        case "file" -> Frame.Kind.PROGRAM;
+        default -> Frame.Kind.GENERATED;
+      };
+      var frame = new Frame(text.substring(space + 1, dot), text.substring(dot + 1), kind);
+      if (marked && reached != null) {
+        stack.add(new Frame("java.lang.reflect.Method", "invoke", Frame.Kind.PLATFORM));
+        silent.add(Observation.Known.call(reached, frame));
+      } else if (kind == Frame.Kind.PLATFORM) {
+        reached = frame;
+      }
+      stack.add(frame);
+    }
+    silent.addAll(texts(json.get("silent")));
+    return new Observation.Known(operation(json), stack, silent, request((Map<?, ?>) json.get("request")),
+        content((Map<?, ?>) json.get("content")), texts(json.get("literals")));
+  }
+
+  private static Operation operation(Map<?, ?> json) {
+    List<String> texts = texts(json.get("texts"));
+    String text = texts.isEmpty() ? "" : texts.getFirst();
+    String detail = (String) json.get("detail");
+    return switch ((String) json.get("operation")) {
+      case "Start" -> {
+        int arguments = Integer.parseInt(detail);
+        yield new Start(texts.subList(0, arguments), texts.subList(arguments, texts.size()));
+      }
+      case "UseFile" -> new UseFile(text, UseFile.Use.valueOf(detail.split(" ")[0]), !detail.endsWith(" UNSERVED"));
+      case "Connect" -> new Connect(text, detail);
+      case "Load" -> new Load(text, "LIBRARY".equals(detail));
+      case "Include" -> {
+        boolean definition = detail.startsWith("DEFINITION ");
+        String base = definition ? detail.substring(11) : detail;
+        yield new Include(text, base.equals("null") ? null : base, definition);
+      }
+      case "Query" -> new Query(text, Language.valueOf(detail));
+      case "Evaluate" -> new Evaluate(text, Language.valueOf(detail));
+      case "Database" -> new Database(text);
+      case "Create" -> new Create(text);
+      case "Assign" -> new Assign(text);
+      case String other -> throw new IllegalArgumentException(other);
+    };
+  }
+
+  private static Request request(Map<?, ?> json) {
+    if (json == null) return null;
+    var inputs = new ArrayList<Request.Input>();
+    for (Object input : (List<?>) json.get("inputs")) inputs.add(new Request.Input(texts(input).get(0), texts(input).get(1)));
+    return new Request.Known(inputs, Request.Caller.valueOf((String) json.get("caller")), (Boolean) json.get("distant"));
+  }
+
+  private static Content content(Map<?, ?> json) {
+    return json == null ? null : new Content(Content.Kind.valueOf((String) json.get("kind")), (String) json.get("text"), (Boolean) json.get("outside"));
+  }
+
+  private static List<String> texts(Object list) {
+    if (list == null) return List.of();
+    var texts = new ArrayList<String>();
+    for (Object each : (List<?>) list) texts.add((String) each);
+    return texts;
+  }
+
+  /** As much of JSON as the recorder writes. */
+  private static final class Json {
+    private final String text;
+    private int at;
+
+    Json(String text) {
+      this.text = text;
+    }
+
+    Object value() {
+      char c = text.charAt(at);
+      if (c == '"') return string();
+      if (c == '{') {
+        var map = new LinkedHashMap<String, Object>();
+        for (at++; text.charAt(at) != '}'; ) {
+          if (text.charAt(at) == ',') at++;
+          String name = string();
+          at++; // the colon
+          map.put(name, value());
+        }
+        at++;
+        return map;
+      }
+      if (c == '[') {
+        var list = new ArrayList<>();
+        for (at++; text.charAt(at) != ']'; ) {
+          if (text.charAt(at) == ',') at++;
+          list.add(value());
+        }
+        at++;
+        return list;
+      }
+      int from = at;
+      while (at < text.length() && Character.isLetter(text.charAt(at))) at++;
+      String word = text.substring(from, at);
+      return word.equals("null") ? null : Boolean.valueOf(word);
+    }
+
+    private String string() {
+      int from = ++at;
+      while (text.charAt(at) != '"' && text.charAt(at) != '\\') at++;
+      if (text.charAt(at) == '"') return text.substring(from, at++);
+      var result = new StringBuilder(text.substring(from, at));
+      for (; text.charAt(at) != '"'; at++) {
+        char c = text.charAt(at);
+        if (c != '\\') {
+          result.append(c);
+        } else if (text.charAt(++at) == 'u') {
+          result.append((char) Integer.parseInt(text, at + 1, at + 5, 16));
+          at += 4;
+        } else {
+          result.append(text.charAt(at));
+        }
+      }
+      at++;
+      return result.toString();
+    }
+  }
+}

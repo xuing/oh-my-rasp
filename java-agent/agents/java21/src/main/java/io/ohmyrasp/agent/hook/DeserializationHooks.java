@@ -3,6 +3,7 @@ package io.ohmyrasp.agent.hook;
 import io.ohmyrasp.agent.detect.DeserializationDetector;
 import io.ohmyrasp.agent.jmx.JmxAttributeDisplay;
 import io.ohmyrasp.agent.model.Detection;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.rules.RuleIds;
 import java.io.ObjectInputStream;
 import java.lang.reflect.Method;
@@ -163,18 +164,7 @@ final class DeserializationHooks {
   }
 
   static void beforeServletObjectRead(ObjectInputStream stream) {
-    if (HookEmission.detectionDisabled()
-        || !HookEmission.policy().selectsAlgorithm("deserialization_http_object_stream")) {
-      return;
-    }
-    long started = System.nanoTime();
-    String source = ServletObjectStreams.source(stream);
-    if (source != null) {
-      HookEmission.emitTimed(DeserializationDetector.detectHttpObjectStreamDeserialization(
-          source, OhMyRaspHooks.currentRequest()), ORD_DESER_HTTP_STREAM, started);
-    } else {
-      HookEmission.recordRuleTiming(ORD_DESER_HTTP_STREAM, false, started);
-    }
+    if (!HookEmission.detectionDisabled() && ServletObjectStreams.source(stream) != null) Operations.rebuildWhatItSent();
   }
 
   static void beforeSessionDeserialization(String sessionId, String mechanism) {
@@ -208,18 +198,7 @@ final class DeserializationHooks {
   }
 
   static void beforeFastjsonClassResource(String resource) {
-    if (HookEmission.detectionDisabled()) {
-      return;
-    }
-    long started = System.nanoTime();
-    try {
-      HookEmission.emitTimed(DeserializationDetector.detectFastjsonClassResource(
-          resource, OhMyRaspHooks.currentRequest()), ORD_DESER_FASTJSON, started);
-    } catch (OhMyRaspBlockException blocked) {
-      throw blocked;
-    } catch (Throwable throwable) {
-      HookEmission.quiet("beforeFastjsonClassResource", throwable);
-    }
+    Operations.find(resource);
   }
 
   static void beforeOpenWireThrowable(Class<?> selected) {

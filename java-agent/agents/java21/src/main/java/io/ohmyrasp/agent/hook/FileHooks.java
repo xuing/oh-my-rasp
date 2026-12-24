@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.detect.FileAccessDetector;
 import io.ohmyrasp.agent.detect.FileUploadDetector;
 import io.ohmyrasp.agent.detect.HostFileMutationDetector;
@@ -17,6 +18,7 @@ import io.ohmyrasp.agent.http.MultipartFilename;
 import io.ohmyrasp.agent.jmx.JmxWriteScope;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
@@ -143,48 +145,7 @@ final class FileHooks {
   }
 
   private static void inspectFileRead(String path, HostReadPath.OpenPolicy links, String operation) {
-    if (HookEmission.detectionDisabled()) {
-      return;
-    }
-    long started = System.nanoTime();
-    try {
-      if (AttachmentFileRead.selected(path)) {
-        Object origin = AttachmentFileRead.origin();
-        RequestContext request = origin instanceof RequestContext source ? source : RequestContext.empty();
-        HookEmission.emitTimed(Optional.of(Detection.log("ssrf", "ssrf_protocol", 95,
-            "External attachment reference opened a host file", request,
-            Map.of("scheme", "file", "mechanism", "cxf-aegis-xop", "path", path,
-                "decision_basis", "attachment_file_open"))),
-            ATTACHMENT_REPEAT,
-            request.active() && request == OhMyRaspHooks.currentRequest(),
-            ORD_SSRF_PROTOCOL, started);
-      } else {
-        var finding = FileAccessDetector.detectFileRead(
-            path, OhMyRaspHooks.currentRequest(), XML_PARSER_STACK, HookEmission.policy().loaded(), links);
-        if (finding.isPresent()) {
-          Detection observed = finding.get();
-          String basis = observed.details().getOrDefault("decision_basis", "");
-          if (operation != null) {
-            var details = new LinkedHashMap<>(observed.details());
-            details.put("file_operation", operation);
-            observed = new Detection(observed.timestamp(), observed.hook(), observed.algorithm(), observed.action(),
-                observed.confidence(), observed.message(), observed.request(), details);
-          }
-          HookEmission.emitTimed(Optional.of(observed), new ReadObservation(path, basis),
-              ORD_READFILE_UNWANTED, started);
-        } else {
-          HookEmission.recordRuleTiming(ORD_READFILE_UNWANTED, false, started);
-          if (SemanticHooks.isActive()) {
-            SemanticHooks.probeReadFile(
-                operation != null ? operation : "File.read", path, OhMyRaspHooks.currentRequest());
-          }
-        }
-      }
-    } catch (OhMyRaspBlockException blocked) {
-      throw blocked;
-    } catch (Throwable throwable) {
-      HookEmission.quiet("beforeFileRead", throwable);
-    }
+    Operations.read(path);
   }
 
   static void beforeFileReadObject(Object file) {
@@ -274,17 +235,7 @@ final class FileHooks {
     if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
     if (attempt == null) return;
     try {
-      if (!attempt.hasDirective() || HookEmission.detectionDisabled()) return;
-      long started = System.nanoTime();
-      HookEmission.emitTimed(
-          Optional.of(Detection.log(
-              "writeFile",
-              "writeFile_generated_script",
-              91,
-              "A plot directive reached its open output stream",
-              OhMyRaspHooks.currentRequest(),
-              Map.of("path", attempt.path(), "decision_basis", "plot_stream_write"))),
-          ORD_WRITEFILE_GENERATED_SCRIPT, started);
+      Operations.generate(attempt.path(), attempt.directive());
     } catch (RuntimeException | Error failure) {
       PlotWrite.cancelled(attempt);
       throw failure;
@@ -292,20 +243,7 @@ final class FileHooks {
   }
 
   static void beforeWindowsStreamWrite(String path, int writeAccess) {
-    if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
-    if (writeAccess == 0 || File.separatorChar != '\\') return;
-    WindowsDataStream stream = WindowsDataStream.parse(path);
-    if (stream == null || HookEmission.detectionDisabled()) return;
-    long started = System.nanoTime();
-    try {
-      HookEmission.emitTimed(HostFileMutationDetector.detectWindowsStreamWrite(stream, OhMyRaspHooks.currentRequest(),
-          stream.name().isEmpty() ? HookSupport.stackTraceClassNames() : List.of(),
-          HookEmission.policy().selectsAlgorithm("writeFile_NTFS")), ORD_WRITEFILE_NTFS, started);
-    } catch (OhMyRaspBlockException blocked) {
-      throw blocked;
-    } catch (Throwable failure) {
-      HookEmission.quiet("beforeWindowsStreamWrite", failure);
-    }
+    if (writeAccess != 0 && File.separatorChar == '\\') Operations.write(path);
   }
 
   static void beforeFileWriteObject(Object file) {
@@ -728,75 +666,17 @@ final class FileHooks {
 
   static void beforeGeneratedLine(String line, GeneratedLineWrite output) {
     if (output == null || HookEmission.detectionDisabled()) return;
-    long started = System.nanoTime();
-    try {
-      String content = output.append(line);
-      if (content != null) {
-        HookEmission.emitTimed(
-            HostFileMutationDetector.detectGeneratedScriptFileWrite(
-                output.path, content, OhMyRaspHooks.currentRequest()),
-            new GeneratedObservation(output), ORD_WRITEFILE_GENERATED_SCRIPT, started);
-      }
-    } catch (OhMyRaspBlockException denied) {
-      throw denied;
-    } catch (Throwable failure) {
-      HookEmission.quiet("beforeGeneratedLine", failure);
-    }
+    Operations.generate(output.path, output.append(line));
   }
 
   static void beforeEncodedScriptWrite(byte[] bytes, Object target, String text, Charset charset) {
-    if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
-    // The immediately following Files.write(byte[]) observes a complete small UTF-8 input itself.
-    if (text == null || HookEmission.detectionDisabled()
-        || (charset == StandardCharsets.UTF_8 && bytes.length <= 8192)
-        || !HostFileSystem.contains(target)) return;
-    long started = System.nanoTime();
-    try {
-      String path = HookSupport.pathFrom(target);
-      RequestContext request = OhMyRaspHooks.currentRequest();
-      var typed = HostFileMutationDetector.detectGeneratedScriptFileWrite(path, text, request);
-      if (typed.isEmpty()) {
-        typed = HostFileMutationDetector.detectWebshellFileWriteFromHook(path, text, request);
-      }
-      if (typed.isEmpty()) {
-        HookEmission.recordRuleTiming(ORD_WRITEFILE_GENERATED_SCRIPT, false, started);
-        return;
-      }
-      String rawContent = HookSupport.contentFrom(bytes);
-      var raw = HostFileMutationDetector.detectGeneratedScriptFileWrite(path, rawContent, request);
-      if (raw.isEmpty()) {
-        raw = HostFileMutationDetector.detectWebshellFileWriteFromHook(path, rawContent, request);
-      }
-      if (raw.isEmpty() || !raw.get().details().equals(typed.get().details())) {
-        HookEmission.emitTimed(typed, ORD_WRITEFILE_GENERATED_SCRIPT, started);
-      }
-    } catch (OhMyRaspBlockException denied) {
-      throw denied;
-    } catch (Throwable failure) {
-      HookEmission.quiet("beforeEncodedScriptWrite", failure);
-    }
+    Operations.generate(target, text);
   }
 
   static void beforeGeneratedScriptFileWrite(Object path, Object content) {
-    if (AgentOwnIo.active()) return; // the agent's own I/O: before any application state
-    if (HookEmission.detectionDisabled() || !HostFileSystem.contains(path)) {
-      return;
-    }
-    long started = System.nanoTime();
-    try {
-      String pathText = HookSupport.pathFrom(path);
-      String contentText = HookSupport.contentFrom(content);
-      RequestContext request = OhMyRaspHooks.currentRequest();
-      var finding = HostFileMutationDetector.detectGeneratedScriptFileWrite(pathText, contentText, request);
-      if (finding.isEmpty()) {
-        finding = HostFileMutationDetector.detectWebshellFileWriteFromHook(pathText, contentText, request);
-      }
-      HookEmission.emitTimed(finding, ORD_WRITEFILE_GENERATED_SCRIPT, started);
-    } catch (OhMyRaspBlockException blocked) {
-      throw blocked;
-    } catch (Throwable throwable) {
-      HookEmission.quiet("beforeGeneratedScriptFileWrite", throwable);
-    }
+    String name = String.valueOf(path);
+    if (HookEmission.detectionDisabled() || !UseFile.isScript(name) && !UseFile.isRunnable(name)) return;
+    Operations.generate(path, HookSupport.contentFrom(content));
   }
 
   static void beforePortablePathDelete(Object value) {
@@ -809,7 +689,7 @@ final class FileHooks {
   }
 
   static void beforeSecureDelete(int directoryFd, SecureDirectoryStream<Path> directory, Path path, int flags) {
-    inspectDelete(path, directory, directoryFd, flags != 0, "descriptor_relative_unlink");
+    Operations.delete(path);
   }
 
   private static void inspectDelete(

@@ -1,0 +1,251 @@
+package io.ohmyrasp.agent.observe;
+
+import io.ohmyrasp.agent.core.Assign;
+import io.ohmyrasp.agent.core.Author;
+import io.ohmyrasp.agent.core.Connect;
+import io.ohmyrasp.agent.core.Content;
+import io.ohmyrasp.agent.core.Create;
+import io.ohmyrasp.agent.core.Database;
+import io.ohmyrasp.agent.core.Evaluate;
+import io.ohmyrasp.agent.core.Include;
+import io.ohmyrasp.agent.core.Language;
+import io.ohmyrasp.agent.core.Load;
+import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Query;
+import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.core.UseFile;
+import io.ohmyrasp.agent.core.Verdict;
+import io.ohmyrasp.agent.detect.DeserializationDetector;
+import io.ohmyrasp.agent.file.HostFileSystem;
+import io.ohmyrasp.agent.hook.Findings;
+import io.ohmyrasp.agent.hook.HookSupport;
+import io.ohmyrasp.agent.hook.OhMyRaspHooks;
+import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.runtime.OwnRights;
+import java.net.URL;
+import java.net.URLConnection;
+import java.security.PrivilegedAction;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * What the hooks saw, as operations. Every method says in one or two lines which operation its arguments mean, has it
+ * judged and reported, and throws when the operation must not happen.
+ */
+public final class Operations {
+  /** Engines that are there to run code. Any other engine only computes values. */
+  private static final Set<String> SCRIPTS = Set.of("groovy", "javascript", "python", "jython", "ruby", "jruby", "beanshell", "bsh", "scala", "jshell");
+
+  private Operations() {}
+
+  private static boolean off() {
+    return Findings.areOff();
+  }
+
+  private static void judge(Operation operation) {
+    judge(operation, null);
+  }
+
+  private static void judge(Operation operation, Content content) {
+    judge(operation, content, OhMyRaspHooks.currentRequest());
+  }
+
+  private static void judge(Operation operation, Content content, RequestContext request) {
+    OwnRights.run(new PrivilegedAction<Void>() {
+      @Override
+      public Void run() {
+        long started = System.nanoTime();
+        try {
+          Live seen = new Live(operation, request, content);
+          Verdict verdict = Checkpoint.judge(seen);
+          Findings.report(operation, verdict, verdict.author() == Author.CONTENT ? seen.content() : null, request, started);
+        } catch (Throwable failure) {
+          Findings.failed(operation.getClass().getSimpleName(), failure);
+        }
+        return null;
+      }
+    });
+  }
+
+  public static void start(String[] argv) {
+    if (!off()) judge(new Start(List.of(argv), List.of()));
+  }
+
+  public static void environment(Map<?, ?> variables) {
+    if (off() || variables == null) return;
+    for (Map.Entry<?, ?> variable : variables.entrySet()) {
+      String name = String.valueOf(variable.getKey());
+      String value = String.valueOf(variable.getValue());
+      if (Start.runsCode(name) && !value.equals(System.getenv(name))) judge(new Start(List.of(), List.of(name + '=' + value)));
+    }
+  }
+
+  public static void sql(Object receiver, String text) {
+    if (off() || text == null) return;
+    String driver = receiver == null ? "" : receiver.getClass().getName();
+    judge(new Query(text, driver.contains("mysql") || driver.contains("mariadb") ? Language.SQL_BACKSLASH : Language.SQL));
+  }
+
+  public static void database(String url) {
+    if (!off() && url != null) judge(new Database(url));
+  }
+
+  public static void read(Object path) {
+    file(path, UseFile.Use.READ);
+  }
+
+  public static void write(Object path) {
+    file(path, UseFile.Use.WRITE);
+  }
+
+  public static void delete(Object path) {
+    file(path, UseFile.Use.DELETE);
+  }
+
+  public static void list(Object path) {
+    file(path, UseFile.Use.LIST);
+  }
+
+  private static void file(Object path, UseFile.Use use) {
+    // A path may belong to a file system of its own, inside an archive or in memory. That is not a file of this machine.
+    if (off() || path == null || !HostFileSystem.contains(path)) return;
+    String member = use == UseFile.Use.WRITE ? HookSupport.ARCHIVE_ENTRY.pending() : null;
+    String name = path.toString();
+    boolean served = use != UseFile.Use.WRITE || !UseFile.isRunnable(name) || WebRoots.serve(name, OhMyRaspHooks.currentServletRequest());
+    judge(new UseFile(name, use, served), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
+  }
+
+  public static void connect(Object url) {
+    connect(url, null);
+  }
+
+  /** @param address the address that the host of {@code url} turned out to have, or null */
+  public static void connect(Object url, String address) {
+    if (!off()) connect(url, address, OhMyRaspHooks.currentRequest());
+  }
+
+  /** @param request the request that asked for it, which another thread may be serving */
+  public static void connect(Object url, String address, RequestContext request) {
+    if (off() || url == null) return;
+    String text = url instanceof URLConnection connection ? connection.getURL().toString() : url.toString();
+    judge(new Connect(text, address), null, request);
+  }
+
+  public static void resolve(String host) {
+    if (!off() && host != null) judge(new Connect("dns://" + host, null));
+  }
+
+  /** The server at {@code from} told the program to go on to {@code to}. Who chose the first chose the second. */
+  public static void redirect(Object from, String host, RequestContext request) {
+    if (!off() && from != null && host != null) judge(new Connect(from.toString(), host), null, request);
+  }
+
+  /** A library replaces the variable called {@code name}, which stood in a text, by what the name says to look up. */
+  public static void substitute(String name) {
+    if (!off() && name != null && name.indexOf(':') > 0) Contents.begin(Content.Kind.EXPRESSION, name);
+  }
+
+  public static void load(Object from) {
+    if (!off() && from != null) judge(new Load(from.toString(), false));
+  }
+
+  public static void library(String path) {
+    if (!off() && path != null) judge(new Load(path, true));
+  }
+
+  public static void configuration(Object locations) {
+    if (off() || locations == null) return;
+    for (String location : HookSupport.springConfigLocations(locations)) judge(new Load(location, false));
+  }
+
+  /** An XML parser is about to open {@code target}, which a document names. The document itself is called {@code [xml]}. */
+  public static void entity(URL target, String name, Object source) {
+    if (off() || target == null || "[xml]".equals(name)) return;
+    include(target.toExternalForm(), HookSupport.invokeString(source, "getBaseSystemId").orElse(null), "[dtd]".equals(name));
+  }
+
+  public static void attachment(Object location) {
+    if (!off() && location != null) include(location.toString(), null, false);
+  }
+
+  private static void include(String location, String base, boolean definition) {
+    RequestContext request = OhMyRaspHooks.currentRequest();
+    judge(new Include(location, base, definition), new Content(Content.Kind.DOCUMENT, null, Inputs.sentReferences(request)));
+  }
+
+  public static void evaluate(String engine, Object text) {
+    if (off() || text == null) return;
+    if (text instanceof String expression) judge(new Evaluate(expression, Language.EXPRESSION));
+    Contents.begin(SCRIPTS.contains(engine) ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
+  }
+
+  /** The program writes {@code text} to {@code file}, which matters when the file is code for this server or for another program. */
+  public static void generate(Object file, String text) {
+    if (off() || file == null || text == null || text.isBlank()) return;
+    String path = file.toString();
+    if (UseFile.isRunnable(path)) {
+      judge(new UseFile(path, UseFile.Use.WRITE, WebRoots.serve(path, OhMyRaspHooks.currentServletRequest()), text));
+    } else if (UseFile.isScript(path) && !isUpload(text)) {
+      judge(new Evaluate(text, Language.EXPRESSION));
+    }
+  }
+
+  /** A file that the request brought as a whole is an upload. Only text that ends up inside the program's own script can change what it does. */
+  private static boolean isUpload(String text) {
+    RequestContext request = OhMyRaspHooks.currentRequest();
+    return request.active() && Inputs.of(request).brought(text.trim());
+  }
+
+  public static void compile(Object source) {
+    if (off() || source == null) return;
+    String text = HookSupport.javaSourceText(source);
+    if (text != null && !text.isEmpty()) judge(new Evaluate(text, Language.EXPRESSION));
+  }
+
+  public static void compileAll(Object sources) {
+    if (off() || sources == null) return;
+    for (String text : HookSupport.javaSourceTexts(sources)) judge(new Evaluate(text, Language.EXPRESSION));
+  }
+
+  /** Objects are read from a stream that the request brought. */
+  public static void rebuildWhatItSent() {
+    if (!off()) Contents.begin(Content.Kind.OBJECTS, null);
+  }
+
+  /** Data named a type, and a library looks for the class file of that name. */
+  public static void find(String resource) {
+    if (!off() && resource != null) judge(new Load(resource, false), new Content(Content.Kind.OBJECTS, null, false));
+  }
+
+  /** Data named a type to create. */
+  public static void create(String type) {
+    if (off() || type == null || !DeserializationDetector.isDangerousDeserializationType(type)) return;
+    judge(new Create(type), new Content(Content.Kind.OBJECTS, null, false));
+  }
+
+  public static void createInsteadOf(Class<?> expected, Class<?> type) {
+    if (off() || type == null || expected.isAssignableFrom(type)) return;
+    judge(new Create(type.getName()), new Content(Content.Kind.OBJECTS, null, false));
+  }
+
+  /** Arguments given to the management interface: the address of a configuration, or the file to write a report to. */
+  public static void manage(List<String> arguments) {
+    if (off()) return;
+    for (String argument : arguments) {
+      for (String word : argument.split("[\\s,]+")) {
+        String value = word.substring(word.indexOf('=') + 1);
+        if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("ldap") || value.startsWith("rmi://")) judge(new Load(value, false));
+        else if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) judge(new UseFile(value, UseFile.Use.WRITE, true));
+      }
+    }
+  }
+
+  /** The names of a form's fields may be paths into the program's objects. */
+  public static void request(RequestContext request) {
+    if (off() || !request.active()) return;
+    for (String name : request.inputParameters().keySet()) {
+      if (name.indexOf('.') >= 0 || name.indexOf('[') >= 0) judge(new Assign(name), null, request);
+    }
+  }
+}

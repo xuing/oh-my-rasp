@@ -27,14 +27,14 @@ public record Part(Author author, int from, int to, String known, String place) 
     if (seen.request() instanceof Request request) {
       for (Request.Input input : request.inputs()) cover(known, text, input.text(), Author.OUTSIDE, input.place(), stretches);
     }
-    if (seen.content() instanceof Content content && content.text() != null) {
-      cover(known, text, content.text(), Author.CONTENT, null, stretches);
+    Author rest = Author.UNKNOWN;
+    if (seen.content() instanceof Content content) {
+      if (content.text() != null) cover(known, text, content.text(), content.author(), null, stretches);
+      // Content that cannot be shown cannot be searched either. What nobody else wrote came out of it.
+      else rest = content.author();
     }
     for (String literal : literals) cover(known, text, literal, Author.PROGRAM, null, false);
 
-    // Bytes that rebuild objects cannot be searched for the text. What nobody else wrote came out of them.
-    Author rest = seen.content() instanceof Content content && content.kind() == Content.Kind.OBJECTS && content.text() == null
-        ? Author.CONTENT : Author.UNKNOWN;
     var parts = new ArrayList<Part>();
     for (int from = 0, to; from < text.length(); from = to) {
       to = from + 1;

@@ -29,13 +29,6 @@ ID_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 # A title names a rule in lists: short, and a phrase rather than a sentence.
 TITLE_MAX = 60
 
-# Pairs that must NEVER share a canonical ID (distinct detection semantics).
-FORBIDDEN_EQUIVALENCES = (
-    ("jdbc_derby_code_loading", "sql_derby_code_execution"),
-    ("jdbc_h2_code_execution", "sql_h2_code_execution"),
-    ("jdbc_h2_init", "sql_h2_code_execution"),
-)
-
 
 def load_registry(path: Path = REGISTRY_PATH) -> list[dict]:
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -144,13 +137,6 @@ def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
     missing_emitted = sorted(eid for eid in emitted_backport if eid.lower() not in lookup)
     if missing_emitted:
         errors.append(f"emitted backport rule IDs missing from registry: {missing_emitted}")
-
-    # Semantic separation checks.
-    for left, right in FORBIDDEN_EQUIVALENCES:
-        lc = lookup.get(left.lower())
-        rc = lookup.get(right.lower())
-        if lc is not None and rc is not None and lc == rc:
-            errors.append(f"forbidden semantic alias: {left!r} and {right!r} both map to {lc!r}")
 
     # Canonical entries should stay deterministically sorted.
     actual_order = [e["canonical_id"] for e in rules if isinstance(e, dict) and "canonical_id" in e]

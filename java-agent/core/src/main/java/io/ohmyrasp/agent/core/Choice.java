@@ -10,16 +10,21 @@ package io.ohmyrasp.agent.core;
 public enum Choice {
   START_PROGRAM(Content.MAY_NOT, "which program starts"),
   COMMAND_GRAMMAR(Content.MAY_NOT, "the grammar of a command, or an option that runs code"),
+  RUN_SCRIPT(Content.MAY_NOT, "a whole script that runs"),
   LOAD_CODE(Content.MAY_NOT, "where code is loaded from"),
   CREATE_TYPE(Content.MAY_NOT, "a type that is only useful for an attack"),
   WRITE_RUNNABLE(Content.MAY_NOT, "a file that this server will run"),
+  DEPLOY(Content.MAY_NOT, "an application that this server will run"),
   WRITE_ELSEWHERE(Content.MAY_NOT, "a change outside the directory the program chose"),
   CHANGE_SETTINGS(Content.MAY_NOT, "a setting of the framework itself"),
   READ_PRIVATE(Content.MAY_NOT, "a file that belongs to the operating system or keeps secrets"),
   READ_ELSEWHERE(Content.MAY, "a read outside the directory the program chose"),
-  CONNECT_INSIDE(Content.MAY, "a connection to this machine or its private network, or over another protocol"),
+  CONNECT_INSIDE(Content.MAY, "a connection to this machine, to what its hoster keeps for it, or over another protocol"),
+  CONNECT_PRIVATE(Content.MAY, "a connection into the private network, where the client cannot go itself"),
   WRITE_CODE(Content.MAY, "what a piece of code does"),
-  QUERY_GRAMMAR(Content.MAY, "the grammar of a query");
+  QUERY_GRAMMAR(Content.MAY, "the grammar of a query"),
+  /** Refused whoever decided it. */
+  KNOWN_ATTACK(Content.MAY_NOT, "something that only attackers do");
 
   private enum Content { MAY, MAY_NOT }
 

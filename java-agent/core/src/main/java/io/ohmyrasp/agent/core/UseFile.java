@@ -1,51 +1,74 @@
 package io.ohmyrasp.agent.core;
 
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Uses a file.
  *
  * @param path what the program passed, before anything normalised it
+ * @param served false when the servers in this process are known not to serve the place, so that nobody can ask for the file
+ * @param content what is written to a page that the server runs, or null when it was not seen
  */
-public record UseFile(String path, Use use) implements Operation {
+public record UseFile(String path, Use use, boolean served, String content) implements Operation {
+  public UseFile(String path, Use use, boolean served) {
+    this(path, use, served, null);
+  }
+
   public enum Use { READ, LIST, WRITE, DELETE }
 
-  /** Files that a Java server compiles and runs when somebody asks for them. */
-  private static final List<String> SERVER_SCRIPTS = List.of(".jsp", ".jspx", ".jspf", ".jspa", ".jsw", ".jsv", ".jtml", ".war", ".ear");
+  /** Whether a Java server that serves the file runs it. */
+  public static boolean isRunnable(String path) {
+    return Places.runnableSuffix(path) != null;
+  }
 
-  /** Files that the operating system runs, or that let somebody in: names, and directories, which end with a slash. */
-  private static final List<String> SYSTEM_SCRIPTS = List.of(
-      "/etc/crontab", "/etc/cron.d/", "/etc/cron.hourly/", "/etc/cron.daily/", "/etc/cron.weekly/", "/etc/cron.monthly/", "/var/spool/cron/",
-      "/etc/init.d/", "/etc/rc.d/", "/etc/rc.local", "/etc/profile", "/etc/profile.d/", "/etc/ld.so.preload", "/etc/systemd/",
-      "/.ssh/authorized_keys", "/.bashrc", "/.bash_profile", "/.profile", "/.zshrc", "/start menu/programs/startup/");
+  /** Whether the file is a script that another program is going to run. */
+  public static boolean isScript(String path) {
+    return Places.isScript(path);
+  }
 
-  /** Places that belong to the operating system or keep an application's secrets. A program that serves files does not mean these. */
-  private static final List<String> PRIVATE = List.of(
-      "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/.ssh/", "/.aws/", "/.kube/", "/.docker/",
-      "/windows/", "/winnt/", "/users/administrator/", "/web-inf/", "/meta-inf/", "/boot-inf/");
-
-  /** The path, and once more its suffix when that makes a server run the file: a program often gives an upload a new name and keeps the suffix. */
+  /**
+   * The path. For a page that the server runs, once more its suffix, because a program often gives an upload a new name
+   * and keeps the suffix, and the code of the page.
+   */
   @Override
   public List<String> texts() {
-    String suffix = use == Use.WRITE ? scriptSuffix() : null;
-    return suffix == null ? List.of(path) : List.of(path, suffix);
+    if (!isPage()) return List.of(path);
+    String suffix = Places.runnableSuffix(path);
+    return content == null ? List.of(path, suffix) : List.of(path, suffix, content);
+  }
+
+  private boolean isPage() {
+    return use == Use.WRITE && served && isRunnable(path);
   }
 
   @Override
   public Choice whole() {
+    if (isPage() || use == Use.WRITE && Places.isSystemScript(path)) return Choice.WRITE_RUNNABLE;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
   }
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    if (index == 1) return Choice.WRITE_RUNNABLE;
-    if (use == Use.WRITE && part.to() == path.length() && holds(SYSTEM_SCRIPTS)) return Choice.WRITE_RUNNABLE;
+    if (index == 1) return Places.isApplication(path) ? Choice.DEPLOY : Choice.WRITE_RUNNABLE;
+    if (index == 2) {
+      if (!isCode(content.substring(part.from(), part.to()))) return null;
+      return part.covers(0, content.length()) ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
+    }
+    if (use == Use.WRITE && part.to() == path.length() && Places.isSystemScript(path)) return Choice.WRITE_RUNNABLE;
     String piece = path.substring(part.from(), part.to());
     // Whoever writes a path from its root chooses the directory too. Programs do pass whole paths back and forth, so
     // this counts only where no file of the program can be.
-    if (part.from() == 0 && isAbsolute(piece) && holds(PRIVATE)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
-    return climbs(piece) || part.known() != null && climbs(around(part.known(), piece)) ? whole() : null;
+    if (part.from() == 0 && Places.isAbsolute(piece) && Places.isPrivate(path)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
+    if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part.known(), piece)))) return null;
+    return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
+  }
+
+  /** A program reads files all the time. Only one that is private, or a path that climbs, can be somebody else's choice. */
+  @Override
+  public boolean isHarmless(Request request) {
+    if (changes() || Places.isPrivate(path) || Places.climbs(path)) return false;
+    if (request != null) for (Request.Input input : request.inputs()) if (Places.climbs(input.text())) return false;
+    return true;
   }
 
   @Override
@@ -53,34 +76,13 @@ public record UseFile(String path, Use use) implements Operation {
     return false;
   }
 
+  /** Whether the server runs something in this stretch of a page instead of sending it to the client. */
+  private static boolean isCode(String page) {
+    return page.contains("<%") || page.contains("<jsp:") || page.contains("${") || page.contains("#{");
+  }
+
   private boolean changes() {
     return use == Use.WRITE || use == Use.DELETE;
-  }
-
-  /** The suffix, as the path has it, that makes a Java server run the file, or null. */
-  private String scriptSuffix() {
-    String clean = clean(path);
-    for (String suffix : SERVER_SCRIPTS) {
-      if (!clean.endsWith(suffix)) continue;
-      int at = path.toLowerCase(Locale.ROOT).lastIndexOf(suffix);
-      return at < 0 ? suffix : path.substring(at, at + suffix.length());
-    }
-    return null;
-  }
-
-  /** Whether a path goes above the place it starts from. */
-  private static boolean climbs(String path) {
-    int depth = 0;
-    int from = 0;
-    for (int at = 0; at <= path.length(); at++) {
-      if (at < path.length() && path.charAt(at) != '/' && path.charAt(at) != '\\') continue;
-      int size = at - from;
-      if (size == 2 && path.startsWith("..", from)) depth--;
-      else if (size > 0 && !(size == 1 && path.charAt(from) == '.')) depth++;
-      if (depth < 0) return true;
-      from = at + 1;
-    }
-    return false;
   }
 
   /** The whole path that {@code piece} is a piece of, in the text it was found in. */
@@ -95,24 +97,5 @@ public record UseFile(String path, Use use) implements Operation {
 
   private static boolean inPath(char c) {
     return !Character.isWhitespace(c) && "\"'<>|,;&?=()#".indexOf(c) < 0;
-  }
-
-  private static boolean isAbsolute(String path) {
-    return path.startsWith("/") || path.startsWith("\\") || path.startsWith("file:") || path.length() > 2 && path.charAt(1) == ':';
-  }
-
-  private boolean holds(List<String> places) {
-    String clean = clean(path);
-    for (String place : places) if (place.endsWith("/") ? clean.contains(place) : clean.endsWith(place)) return true;
-    return false;
-  }
-
-  /** The path as the operating system reads it: one kind of separator, one case, and without what it ignores. */
-  private static String clean(String path) {
-    String clean = path.replace('\\', '/').toLowerCase(Locale.ROOT);
-    while (clean.contains("//")) clean = clean.replace("//", "/");
-    int end = clean.length();
-    while (end > 0 && (clean.charAt(end - 1) == '.' || clean.charAt(end - 1) == ' ' || clean.charAt(end - 1) == '/')) end--;
-    return clean.substring(0, end);
   }
 }

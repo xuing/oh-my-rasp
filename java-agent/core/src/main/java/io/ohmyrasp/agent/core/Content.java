@@ -4,8 +4,13 @@ package io.ohmyrasp.agent.core;
  * Content that is being interpreted or rebuilt right now.
  *
  * @param text what is being interpreted, or null when it cannot be shown
+ * @param outside whether the request being served brought it. Then whatever it decides, the request decides.
  */
-public record Content(Kind kind, String text) {
+public record Content(Kind kind, String text, boolean outside) {
+  Author author() {
+    return outside ? Author.OUTSIDE : Author.CONTENT;
+  }
+
   public enum Kind {
     /** A programming language. Running code is what it is for. */
     SCRIPT,

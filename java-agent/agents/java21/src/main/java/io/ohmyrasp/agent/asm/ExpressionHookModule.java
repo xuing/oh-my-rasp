@@ -21,7 +21,13 @@ final class ExpressionHookModule implements HookModule {
         || isElImplementation(className)
         || isXPathImplementation(className)
         || isGenericExpressionImplementation(className)
-        || isScriptEngineImplementation(className);
+        || isScriptEngineImplementation(className)
+        || isSubstitutor(className);
+  }
+
+  /** Log4j, Commons Text and Commons Lang each have one, and products carry copies under names of their own. */
+  private static boolean isSubstitutor(String className) {
+    return className.endsWith("/StrSubstitutor") || className.endsWith("/StringSubstitutor");
   }
 
   /** Struts 2.3 to 6.x name it com.opensymphony.xwork2.ognl.OgnlUtil; Struts 7 moved it to org.apache.struts2.ognl. */
@@ -40,6 +46,17 @@ final class ExpressionHookModule implements HookModule {
       String descriptor) {
     if ((access & org.objectweb.asm.Opcodes.ACC_ABSTRACT) != 0) {
       return methodVisitor;
+    }
+    if (isSubstitutor(className) && methodName.equals("resolveVariable")) {
+      int name = firstStringArgument(descriptor);
+      if (name < 0) return methodVisitor;
+      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+        @Override
+        protected void onMethodEnter() {
+          loadArg(name);
+          invokeHook("beforeVariableLookup", "(Ljava/lang/String;)V");
+        }
+      };
     }
     if (className.equals("freemarker/core/Environment") && methodName.equals("process")) {
       return new EntryAdvice(methodVisitor, access, methodName, descriptor) {

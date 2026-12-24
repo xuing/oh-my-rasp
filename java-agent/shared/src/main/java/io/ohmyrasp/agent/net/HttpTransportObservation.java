@@ -90,6 +90,12 @@ public final class HttpTransportObservation {
     SUBMITTED_TARGETS.put(multi, new WeakReference<URI>(uri));
   }
 
+  /** Where the exchange was sent first, or null. */
+  public static URI submittedTarget(Object multi) {
+    WeakReference<URI> ref = SUBMITTED_TARGETS.get(multi);
+    return ref == null ? null : ref.get();
+  }
+
   public static boolean changedOrigin(Object multi, URI uri) {
     WeakReference<URI> ref = SUBMITTED_TARGETS.get(multi);
     URI first = ref == null ? null : ref.get();

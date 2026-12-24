@@ -2,9 +2,7 @@ package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Judge;
 import io.ohmyrasp.agent.core.Observation;
-import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Verdict;
-import io.ohmyrasp.agent.model.RequestContext;
 import java.lang.instrument.Instrumentation;
 import java.util.function.BiConsumer;
 
@@ -24,9 +22,7 @@ public final class Checkpoint {
     }
   }
 
-  /** Judges {@code operation}, which the current thread is about to do while it serves {@code request}. */
-  public static Verdict judge(Operation operation, RequestContext request) {
-    Observation seen = new Live(operation, request);
+  static Verdict judge(Observation seen) {
     Verdict verdict = Judge.judge(seen);
     BiConsumer<Observation, Verdict> watching = witness;
     if (watching != null) watching.accept(seen, verdict);

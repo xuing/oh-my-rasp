@@ -21,6 +21,15 @@ public record Connect(String url, String address) implements Operation {
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    return Address.leadsInside(url, address, part) ? Choice.CONNECT_INSIDE : null;
+    if (Address.choosesProtocol(url, part)) return Choice.CONNECT_INSIDE;
+    if (!Address.choosesHost(url, part)) return null;
+    String destination = Address.destination(url, address);
+    if (Address.isInside(Address.host(url)) || Address.isInside(destination)) return Choice.CONNECT_INSIDE;
+    return Address.isPrivate(destination) ? Choice.CONNECT_PRIVATE : null;
+  }
+
+  @Override
+  public boolean isKnownAttack() {
+    return KnownAttack.isCallback(Address.host(url));
   }
 }

@@ -1,1 +1,2 @@
 Premain-Class: Recorder
+Boot-Class-Path: recorder.jar

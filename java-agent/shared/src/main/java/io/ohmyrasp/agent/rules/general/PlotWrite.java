@@ -32,7 +32,7 @@ public final class PlotWrite {
   private final boolean concurrent;
   private String tail;
   private final PlotLine line;
-  private boolean directive;
+  private String directive;
 
   private PlotWrite(Stream stream) {
     this.stream = stream;
@@ -93,10 +93,10 @@ public final class PlotWrite {
         int count = Math.min(WINDOW, end - offset);
         int previous = write.tail.length();
         String text = write.tail + write.line.code(buffer, offset, count);
-        if (!write.directive) {
+        if (write.directive == null) {
           Matcher matcher = DIRECTIVE.matcher(text);
           while (matcher.find()) {
-            if (matcher.end() > previous) { write.directive = true; break; }
+            if (matcher.end() > previous) { write.directive = matcher.group(); break; }
           }
         }
         int lastBreak = Math.max(text.lastIndexOf('\r'), text.lastIndexOf('\n'));
@@ -112,7 +112,9 @@ public final class PlotWrite {
   }
 
   public String path() { return stream.path; }
-  public boolean hasDirective() { return directive; }
+  public boolean hasDirective() { return directive != null; }
+  /** The directive that starts a program, or null. */
+  public String directive() { return directive; }
 
   /** The guard stopped the call before the JDK wrote anything. */
   public static void cancelled(PlotWrite write) {

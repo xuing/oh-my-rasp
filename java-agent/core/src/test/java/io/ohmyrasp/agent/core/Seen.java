@@ -3,24 +3,28 @@ package io.ohmyrasp.agent.core;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Builds an observation the way one would describe it, and checks what the judge makes of it. */
 final class Seen {
   private final Operation operation;
   private final List<Frame> stack = new ArrayList<>();
+  private final Set<String> silent = new HashSet<>();
   private final List<Request.Input> inputs = new ArrayList<>();
   private final List<String> literals = new ArrayList<>();
   private Content content;
   private boolean serving;
-  private String user;
+  private boolean distant = true;
+  private Request.Caller caller = Request.Caller.NOT_KNOWN;
 
   private Seen(Operation operation) {
     this.operation = operation;
   }
 
   static Seen start(String... argv) {
-    return new Seen(new Start(List.of(argv)));
+    return new Seen(new Start(List.of(argv), List.of()));
   }
 
   static Seen sql(String text) {
@@ -32,11 +36,23 @@ final class Seen {
   }
 
   static Seen read(String path) {
-    return new Seen(new UseFile(path, UseFile.Use.READ));
+    return new Seen(new UseFile(path, UseFile.Use.READ, true));
   }
 
   static Seen write(String path) {
-    return new Seen(new UseFile(path, UseFile.Use.WRITE));
+    return new Seen(new UseFile(path, UseFile.Use.WRITE, true));
+  }
+
+  static Seen write(String path, String content) {
+    return new Seen(new UseFile(path, UseFile.Use.WRITE, true, content));
+  }
+
+  static Seen writeUnserved(String path) {
+    return new Seen(new UseFile(path, UseFile.Use.WRITE, false));
+  }
+
+  static Seen list(String path) {
+    return new Seen(new UseFile(path, UseFile.Use.LIST, true));
   }
 
   static Seen connect(String url) {
@@ -52,7 +68,27 @@ final class Seen {
   }
 
   static Seen load(String from) {
-    return new Seen(new Load(from));
+    return new Seen(new Load(from, false));
+  }
+
+  static Seen startWith(String setting, String... argv) {
+    return new Seen(new Start(List.of(argv), List.of(setting)));
+  }
+
+  static Seen loadLibrary(String from) {
+    return new Seen(new Load(from, true));
+  }
+
+  static Seen include(String location, String base) {
+    return new Seen(new Include(location, base, false));
+  }
+
+  static Seen definition(String location) {
+    return new Seen(new Include(location, null, true));
+  }
+
+  static Seen database(String url) {
+    return new Seen(new Database(url));
   }
 
   static Seen assign(String path) {
@@ -71,8 +107,21 @@ final class Seen {
     return this;
   }
 
-  Seen as(String user) {
-    this.user = user;
+  /** The client is in the same private network as this server. */
+  Seen fromNearby() {
+    distant = false;
+    return this;
+  }
+
+  /** The program's login let the client in. */
+  Seen byUser() {
+    caller = Request.Caller.LET_IN;
+    return this;
+  }
+
+  /** The program has a login, and the client did not pass it. */
+  Seen byStranger() {
+    caller = Request.Caller.STRANGER;
     return this;
   }
 
@@ -83,29 +132,53 @@ final class Seen {
   }
 
   Seen interprets(Content.Kind kind, String text) {
-    content = new Content(kind, text);
+    content = new Content(kind, text, false);
     return this;
   }
 
-  /** The calls that led here, innermost first: {@code jdk}, {@code file} or {@code made} and the call. {@code !} marks a class that does not name what it called. */
+  /** The request brought a document that is being read, and the parser does not show it. */
+  Seen readsWhatItSent() {
+    serving = true;
+    content = new Content(Content.Kind.DOCUMENT, null, true);
+    return this;
+  }
+
+  /**
+   * The calls that led here, innermost first: {@code jdk}, {@code file} or {@code made} and the call. {@code !} marks code
+   * that called by reflection and does not hold the name of what it called.
+   */
   Seen through(String... calls) {
+    Frame reached = null;
     for (String call : calls) {
-      String[] words = call.split(" ");
-      boolean names = !words[0].startsWith("!");
-      Frame.Kind kind = switch (names ? words[0] : words[0].substring(1)) {
+      boolean holds = !call.startsWith("!");
+      String[] words = (holds ? call : call.substring(1)).split(" ");
+      Frame.Kind kind = switch (words[0]) {
         case "jdk" -> Frame.Kind.PLATFORM;
         case "file" -> Frame.Kind.PROGRAM;
         case "made" -> Frame.Kind.GENERATED;
         default -> throw new IllegalArgumentException(call);
       };
       int method = words[1].lastIndexOf('.');
-      stack.add(new Frame(words[1].substring(0, method), words[1].substring(method + 1), kind, names));
+      var frame = new Frame(words[1].substring(0, method), words[1].substring(method + 1), kind);
+      if (!holds) {
+        stack.add(new Frame("java.lang.reflect.Method", "invoke", Frame.Kind.PLATFORM));
+        silent.add(Observation.Known.call(reached, frame));
+      } else if (kind == Frame.Kind.PLATFORM) {
+        reached = frame;
+      }
+      stack.add(frame);
     }
     return this;
   }
 
   Verdict judged() {
-    return Judge.judge(new Observation.Known(operation, stack, serving ? new Request(inputs, user) : null, content, literals));
+    Content interpreted = content == null || content.text() == null ? content : new Content(content.kind(), content.text(), isSent(content.text()));
+    return Judge.judge(new Observation.Known(operation, stack, silent, serving ? new Request.Known(inputs, caller, distant) : null, interpreted, literals));
+  }
+
+  private boolean isSent(String text) {
+    for (Request.Input input : inputs) if (input.text().contains(text)) return true;
+    return false;
   }
 
   void isBlocked(Choice choice) {

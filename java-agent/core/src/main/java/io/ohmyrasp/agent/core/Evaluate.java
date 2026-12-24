@@ -40,6 +40,11 @@ public record Evaluate(String text, Language language) implements Operation {
     return null;
   }
 
+  @Override
+  public boolean isKnownAttack() {
+    return KnownAttack.isChartThatStartsAProgram(text);
+  }
+
   private boolean isComparison(int equals) {
     return equals > 0 && "=!<>~".indexOf(text.charAt(equals - 1)) >= 0
         || equals + 1 < text.length() && "=~".indexOf(text.charAt(equals + 1)) >= 0;

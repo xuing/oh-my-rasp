@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.loading.ClassDefinitionOrigin;
 import io.ohmyrasp.agent.loading.CodebaseUrls;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.naming.LookupRoute;
 import io.ohmyrasp.agent.net.HttpTransportObservation;
 import io.ohmyrasp.agent.rules.RuleIds;
@@ -51,10 +52,7 @@ final class NetworkHooks {
     RequestContext request = OhMyRaspHooks.currentRequest();
     if (request.active()) {
       HTTP_SUBMISSIONS.capture(exchange, request);
-      if (uri != null && NetworkDestinationDetector.requestSuppliesHttpUrl(
-          uri, HttpTransportObservation.address(uri), uri.getHost(), request)) {
-        HttpTransportObservation.selectedSubmission(exchange, uri);
-      }
+      if (uri != null) HttpTransportObservation.selectedSubmission(exchange, uri);
     }
   }
 
@@ -80,29 +78,13 @@ final class NetworkHooks {
   }
 
   private static void inspectHttpExchange(Object exchange, URI uri, String peer) {
-    long started = System.nanoTime();
-    try {
-      // The request that submitted the exchange, else the one this thread serves (as on the backports).
-      RequestContext current = OhMyRaspHooks.currentRequest();
-      RequestContext origin = HTTP_SUBMISSIONS.origin(exchange);
-      RequestContext request = origin == null ? current : origin;
-      var finding = NetworkDestinationDetector.classifyHttpTransport(
-          uri, request, HookEmission.policy().loaded(), peer, HttpTransportObservation.changedOrigin(exchange, uri));
-      if (finding.isEmpty()) {
-        HookEmission.recordRuleTiming(ORD_SSRF_COMMON, false, started);
-        if (SemanticHooks.isActive()) {
-          SemanticHooks.probeSsrf(
-              "HTTP.exchange", uri.toString(), request, request.active() && request == current);
-        }
-        return;
-      }
-      var observed = transportEvidence(finding.get(), peer == null ? "http_exchange_acquire" : "http_resolved_route", peer);
-      HookEmission.emitTimed(Optional.of(observed), null, request.active() && request == current,
-          ORD_SSRF_COMMON, started);
-    } catch (OhMyRaspBlockException blocked) {
-      throw blocked;
-    } catch (Throwable failure) {
-      HookEmission.quiet("beforeHttpExchange", failure);
+    // The request that submitted the exchange, else the one this thread serves.
+    RequestContext origin = HTTP_SUBMISSIONS.origin(exchange);
+    RequestContext request = origin == null ? OhMyRaspHooks.currentRequest() : origin;
+    if (HttpTransportObservation.changedOrigin(exchange, uri)) {
+      Operations.redirect(HttpTransportObservation.submittedTarget(exchange), uri.getHost(), request);
+    } else {
+      Operations.connect(uri, peer, request);
     }
   }
 
@@ -120,10 +102,7 @@ final class NetworkHooks {
 
   static void captureHttpRedirect(Object connection, URL to, URL from) {
     if (HookEmission.detectionDisabled() || !HttpTransportObservation.isHttp(from) || !HttpTransportObservation.isHttp(to)) return;
-    String source = HttpTransportObservation.address(from);
-    boolean supplied = NetworkDestinationDetector.requestSuppliesHttpUrl(
-        HttpTransportObservation.comparisonUri(from, source), source, from.getHost(), OhMyRaspHooks.currentRequest());
-    HttpTransportObservation.selectedRedirect(connection, from, to, supplied);
+    Operations.redirect(from, to.getHost(), OhMyRaspHooks.currentRequest());
   }
 
   static void beginHttpRoute(Object client, URL url, Proxy proxy) {
@@ -133,17 +112,11 @@ final class NetworkHooks {
   static void beforeHttpDial(Object client, SocketAddress destination) {
     if (HookEmission.detectionDisabled()) return;
     URL url = HttpTransportObservation.dialTarget(client, destination);
-    if (url != null) {
-      inspectHttpTransport(client, url, false, HttpTransportObservation.peer(client, url),
-          "http_direct_connect", HttpTransportObservation.dialingRedirect(url));
-    }
+    if (url != null) Operations.connect(url, HttpTransportObservation.peer(client, url));
   }
 
   static void beforeHttpWrite(Object client, Object connection, URL url) {
-    if (HookEmission.detectionDisabled()) return;
-    String peer = HttpTransportObservation.peer(client, url);
-    inspectHttpTransport(peer == null ? connection : client, url, true, peer, "http_request_write",
-        HttpTransportObservation.redirected(connection, url));
+    if (url != null && !HookEmission.detectionDisabled()) Operations.connect(url, HttpTransportObservation.peer(client, url));
   }
 
   static void beforeHttpTransport(Object connection, URL url, boolean write) {
@@ -200,18 +173,7 @@ final class NetworkHooks {
   }
 
   static void beforeDnsLookup(String host) {
-    if (HookEmission.detectionDisabled()) {
-      return;
-    }
-    long started = System.nanoTime();
-    try {
-      HookEmission.emitTimed(NetworkDestinationDetector.detectDns(host, OhMyRaspHooks.currentRequest()),
-          ORD_DNS_BLACKLIST, started);
-    } catch (OhMyRaspBlockException blocked) {
-      throw blocked;
-    } catch (Throwable throwable) {
-      HookEmission.quiet("beforeDnsLookup", throwable);
-    }
+    Operations.resolve(host);
   }
 
   static void beforeJndiLookup(Object name) {
@@ -225,42 +187,7 @@ final class NetworkHooks {
   }
 
   static void onJndiRoute(String url, String operation) {
-    if (operation == null || HookEmission.detectionDisabled()) return;
-    long started = System.nanoTime();
-    try {
-      RequestContext request = OhMyRaspHooks.currentRequest();
-      if (LookupRoute.isStartupLocalJavaNamespaceFallback(url, operation, request.active())) return;
-      if (LookupRoute.LOGIN_LOOKUP.equals(operation)) {
-        var policy = HookEmission.policy();
-        boolean policySelectsGeneral =
-            policy.loaded()
-                && policy.selectsAlgorithm("jndi_disable_all")
-                && AgentRuntime.get().isAlgorithmEnabled("jndi_disable_all");
-        boolean deferToGeneralPolicy = policySelectsGeneral && !policy.selectsAlgorithm("jndi_jaas_config");
-        if (!deferToGeneralPolicy && request.active() && AgentRuntime.get().isAlgorithmEnabled("jndi_jaas_config")) {
-          HookEmission.emitTimed(RemoteResourceDetector.detectJndi(url, request, operation),
-              ORD_JNDI_JAAS_CONFIG, started);
-          if (!policySelectsGeneral) return;
-        }
-        // A managed policy may enforce the general naming rule independently.
-        operation = "InitialContext.lookup";
-      }
-      var jndiFinding = RemoteResourceDetector.detectJndi(url, request, operation);
-      if (jndiFinding.isPresent()
-          && "jmx_connector_lookup".equals(jndiFinding.get().details().get("decision_basis"))
-          && LookupRoute.isLocalJmxRegistry(url) && HookEmission.defaultBackground(request)) {
-        HookEmission.recordRuleTiming(ORD_JNDI_DISABLE_ALL, false, started);
-        return;
-      }
-      HookEmission.emitTimed(jndiFinding, ORD_JNDI_DISABLE_ALL, started);
-      if (jndiFinding.isEmpty() && SemanticHooks.isActive()) {
-        SemanticHooks.probeJndi(operation, url, request);
-      }
-    } catch (OhMyRaspBlockException blocked) {
-      throw blocked;
-    } catch (Throwable failure) {
-      HookEmission.quiet("onJndiRoute", failure);
-    }
+    if (operation != null) Operations.load(url);
   }
 
   static void onClassResourceRead(URLConnection connection, Object resource) {
@@ -270,7 +197,7 @@ final class NetworkHooks {
   static void beforeClassDefinition(URL origin, Object handler, Object resource) {
     if (HookEmission.detectionDisabled()) return;
     String selected = ClassDefinitionOrigin.selected(resource, origin, handler);
-    if (selected != null) onClassDefinitionSource(selected);
+    if (selected != null) Operations.load(selected);
   }
 
   static void onClassDefinitionSource(String source) {

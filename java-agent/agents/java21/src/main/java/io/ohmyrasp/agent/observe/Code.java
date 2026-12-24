@@ -2,8 +2,11 @@ package io.ohmyrasp.agent.observe;
 
 import io.ohmyrasp.agent.core.Frame;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import java.io.File;
+import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
@@ -12,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.ZipFile;
 
 /**
  * What the code of one class says: the strings it contains, the names it spells, and whether a file of the program holds
@@ -21,7 +25,8 @@ final class Code {
   private static final ClassValue<Code> OF = new ClassValue<>() {
     @Override
     protected Code computeValue(Class<?> type) {
-      return new Code(type);
+      Class<?> writer = writerOf(type);
+      return writer == null ? new Code(type) : of(writer);
     }
   };
 
@@ -37,6 +42,7 @@ final class Code {
   final Frame.Kind kind;
   private final Map<String, Boolean> spells = new ConcurrentHashMap<>(4);
   private volatile List<String> literals;
+  private volatile Boolean script;
 
   private Code(Class<?> type) {
     this.type = type;
@@ -69,10 +75,57 @@ final class Code {
     return pool != null;
   }
 
-  /** The code of {@code type}. A class the platform makes for a lambda speaks for the class the lambda is written in. */
+  /** The code of a class that has a call in progress. The virtual machine crashes when we read a class that was never used. */
   static Code of(Class<?> type) {
-    if (type.isHidden() && type.getName().contains("$$Lambda")) type = type.getNestHost();
     return OF.get(type);
+  }
+
+  /**
+   * The class in which a lambda is written, if {@code type} is what the platform made for a lambda, or null. That is the
+   * class to ask for the strings and the names. The nest host is another one, which may never have been used.
+   */
+  private static Class<?> writerOf(Class<?> type) {
+    String name = type.getName();
+    int made = name.indexOf("$$Lambda");
+    // Only the platform can put a slash into the name of a class.
+    if (made <= 0 || name.indexOf('/', made) < 0) return null;
+    boolean entered = AgentOwnIo.enter();
+    try {
+      return Class.forName(name.substring(0, made), false, type.getClassLoader());
+    } catch (ClassNotFoundException | LinkageError unnamed) {
+      return null;
+    } finally {
+      AgentOwnIo.exit(entered);
+    }
+  }
+
+  /** What the compiled scripts of a programming language are, as far as their engine keeps them apart by type. */
+  private static final Set<String> SCRIPTS = Set.of("groovy.lang.GroovyObject", "clojure.lang.IFn", "org.python.core.PyRunnable",
+      "org.mozilla.javascript.Script", "org.mozilla.javascript.Callable", "org.openjdk.nashorn.internal.scripts.JS", "jdk.nashorn.internal.scripts.JS",
+      "kotlin.script.templates.standard.ScriptTemplateWithArgs", "kotlin.script.templates.standard.ScriptTemplateWithBindings");
+
+  /** Interpreters of programming languages that run a script without making a class of it. */
+  private static final List<String> INTERPRETERS = List.of("org.python.core.", "org.jruby.", "bsh.", "org.mozilla.javascript.Interpreter",
+      "com.oracle.truffle.", "org.luaj.vm2.", "REPL.$JShell$", "$line");
+
+  /** Whether a script in a programming language is at work here: this class was made from one, or runs one. */
+  boolean isScript() {
+    Boolean known = script;
+    if (known == null) {
+      String name = type.getName();
+      boolean found = kind == Frame.Kind.GENERATED && isScript(type);
+      for (String interpreter : INTERPRETERS) found |= name.startsWith(interpreter);
+      script = known = found;
+    }
+    return known;
+  }
+
+  private static boolean isScript(Class<?> type) {
+    for (Class<?> at = type; at != null; at = at.getSuperclass()) {
+      if (SCRIPTS.contains(at.getName())) return true;
+      for (Class<?> each : at.getInterfaces()) if (isScript(each)) return true;
+    }
+    return false;
   }
 
   /**
@@ -129,7 +182,7 @@ final class Code {
 
   private List<String> readLiterals() {
     var found = new ArrayList<String>();
-    if (pool == null || kind == Frame.Kind.PLATFORM) return found;
+    if (pool == null) return found;
     try {
       Object entries = pool.invoke(type);
       int count = entries == null ? 0 : (int) size.invoke(entries);
@@ -159,13 +212,28 @@ final class Code {
     CodeSource source = domain == null ? null : domain.getCodeSource();
     URL location = source == null ? null : source.getLocation();
     if (location != null && location.getProtocol().startsWith("http")) return Frame.Kind.GENERATED;
+    String file = type.getName().replace('.', '/') + ".class";
     boolean entered = AgentOwnIo.enter();
     try {
-      return loader.getResource(type.getName().replace('.', '/') + ".class") != null ? Frame.Kind.PROGRAM : Frame.Kind.GENERATED;
+      return loader.getResource(file) != null || holds(location, file) ? Frame.Kind.PROGRAM : Frame.Kind.GENERATED;
     } catch (RuntimeException | LinkageError unanswered) {
       return Frame.Kind.PROGRAM;
     } finally {
       AgentOwnIo.exit(entered);
+    }
+  }
+
+  /** Whether the archive or directory the class says it is from holds it. A loader that was closed finds nothing any more. */
+  private static boolean holds(URL location, String file) {
+    if (location == null || !location.getProtocol().equals("file")) return false;
+    try {
+      File place = new File(location.toURI());
+      if (place.isDirectory()) return new File(place, file).isFile();
+      try (var archive = new ZipFile(place)) {
+        return archive.getEntry(file) != null;
+      }
+    } catch (IOException | URISyntaxException unreadable) {
+      return false;
     }
   }
 }

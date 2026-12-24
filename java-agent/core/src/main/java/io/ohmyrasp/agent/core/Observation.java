@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.core;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * One operation that is about to happen, with everything we know about where it came from. The agent builds it from a
@@ -13,6 +14,12 @@ public interface Observation {
   /** The calls that led here, innermost first. */
   List<Frame> stack();
 
+  /**
+   * Whether the code of {@code caller} holds the name of the method {@code called} as text, together with its class.
+   * Code that calls a method by reflection needs that text, unless something else told it the name.
+   */
+  boolean holdsNameOf(Frame called, Frame caller);
+
   /** The request being served, or null. */
   Request request();
 
@@ -22,7 +29,20 @@ public interface Observation {
   /** The strings written in the code that is on the stack. */
   Iterable<String> literals();
 
-  /** An observation whose facts are all known already. */
-  record Known(Operation operation, List<Frame> stack, Request request, Content content, List<String> literals)
-      implements Observation {}
+  /**
+   * An observation whose facts are all known already.
+   *
+   * @param silent the calls whose caller does not hold the name, each as {@link #call} writes it
+   */
+  record Known(Operation operation, List<Frame> stack, Set<String> silent, Request request, Content content, List<String> literals)
+      implements Observation {
+    @Override
+    public boolean holdsNameOf(Frame called, Frame caller) {
+      return !silent.contains(call(called, caller));
+    }
+
+    public static String call(Frame called, Frame caller) {
+      return caller.type() + " > " + called;
+    }
+  }
 }

@@ -198,6 +198,7 @@ final class RequestHooks {
     long reqStarted = System.nanoTime();
     // The alert-only findings of the chain are their own log events; the first other finding decides the
     // request. All of them go through the same emission path, which decides log or block by scope and control.
+    io.ohmyrasp.agent.observe.Operations.request(request);
     List<Detection> entryChain = DETECTORS.detectRequestEntryChain(request);
     if (entryChain.isEmpty()) {
       emitRequestFinding(Optional.empty(), ORD_REQUEST_PATH_CONFUSION, reqStarted);

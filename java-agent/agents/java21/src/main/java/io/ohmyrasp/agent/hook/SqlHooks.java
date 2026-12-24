@@ -4,6 +4,7 @@ import io.ohmyrasp.agent.detect.Base64DecodeDetector;
 import io.ohmyrasp.agent.detect.JdbcDetector;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.sql.MyBatisSqlTrace;
@@ -52,47 +53,13 @@ final class SqlHooks {
   }
 
   private static void inspectSql(Object jdbcReceiver, String query) {
-    if (HookEmission.detectionDisabled()) {
-      return;
+    if (HookEmission.detectionDisabled()) return;
+    if (query != null && !query.isBlank() && HookEmission.policy().sqlExceptionSelected()) {
+      LAST_SQL.set(query);
+      String server = jdbcReceiver == null ? "" : inferServerFromClassName(jdbcReceiver.getClass().getName());
+      if (!server.isEmpty()) LAST_DB_SERVER.set(server);
     }
-    long started = System.nanoTime();
-    try {
-      var policy = HookEmission.policy();
-      if (policy.sqlExceptionSelected() && query != null && !query.isBlank()) {
-        LAST_SQL.set(query);
-        if (jdbcReceiver != null) {
-          String server = inferServerFromClassName(jdbcReceiver.getClass().getName());
-          if (!server.isEmpty()) {
-            LAST_DB_SERVER.set(server);
-          }
-        }
-      }
-      RequestContext request = OhMyRaspHooks.currentRequest();
-      String reason = MyBatisSqlTrace.controlAtJdbc(query, jdbcReceiver);
-      if (reason != null && AgentRuntime.get().isAlgorithmEnabled("sql_identifier_injection")) {
-        var redacted = request.rewritten("", Map.of(), Map.of());
-        var finding = Detection.log("sql", "sql_identifier_injection", 95,
-            "A raw mapper substitution introduced SQL control at JDBC", redacted,
-            Map.of("source", "MyBatis", "reason", reason, "decision_basis", "mapper_substitution_at_jdbc"));
-        HookEmission.emitTimed(Optional.of(finding), new SqlObservation(query),
-            ORD_SQL_IDENTIFIER, started);
-        // A managed policy may independently select the existing JDBC classifier.
-        if (!policy.loaded()) return;
-      }
-      var sqlFinding = JdbcDetector.detectSql(query, request, jdbcReceiver);
-      if (sqlFinding.isEmpty() && policy.sqlRegexSelected()) {
-        sqlFinding = JdbcDetector.detectSqlRegex(query, policy.compiledPatternsFor("sql_regex"), request);
-      }
-      HookEmission.emitTimed(sqlFinding,
-          new SqlObservation(query), ORD_SQL_USERINPUT, started);
-      if (sqlFinding.isEmpty() && SemanticHooks.isActive()) {
-        SemanticHooks.probeSql("Jdbc.execute", query, request);
-      }
-    } catch (OhMyRaspBlockException blocked) {
-      throw blocked;
-    } catch (Throwable throwable) {
-      HookEmission.quiet("beforeSql", throwable);
-    }
+    Operations.sql(jdbcReceiver, query);
   }
 
   static void beforeBase64Decode(byte[] src, int sp, int sl, boolean isURL, boolean isMIME) {

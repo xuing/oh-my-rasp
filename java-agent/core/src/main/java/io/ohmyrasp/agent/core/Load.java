@@ -2,8 +2,12 @@ package io.ohmyrasp.agent.core;
 
 import java.util.List;
 
-/** Loads code, or an object that brings its own code, from a location. */
-public record Load(String from) implements Operation {
+/**
+ * Loads code, or an object that brings its own code, from a location.
+ *
+ * @param library whether it is a native library, which runs wherever it is
+ */
+public record Load(String from, boolean library) implements Operation {
 
   @Override
   public List<String> texts() {
@@ -12,11 +16,16 @@ public record Load(String from) implements Operation {
 
   @Override
   public Choice whole() {
-    return Address.isRemote(from) ? Choice.LOAD_CODE : null;
+    return library || Address.isRemote(from) ? Choice.LOAD_CODE : null;
   }
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    return Address.isRemote(from) && Address.choosesHost(from, part) ? Choice.LOAD_CODE : null;
+    return library || Address.isRemote(from) && Address.choosesHost(from, part) ? Choice.LOAD_CODE : null;
+  }
+
+  @Override
+  public boolean isKnownAttack() {
+    return !library && KnownAttack.namesCallback(from);
   }
 }

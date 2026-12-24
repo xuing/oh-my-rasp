@@ -1,0 +1,73 @@
+package io.ohmyrasp.agent.core;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/** Opens a database by its URL. A driver reads options from the URL, and some of them name code or open files. */
+public record Database(String url) implements Operation {
+  /** Options that make a driver rebuild objects a server sends, send it local files, or load native code. */
+  private static final List<String> SWITCHES = List.of(
+      "autodeserialize", "allowloadlocalinfile", "allowurlinlocalinfile", "enable_load_extension", "startmaster", "startslave");
+
+  /** Options whose value is a script, a command or a file that names code. */
+  private static final List<String> SCRIPTS = List.of("init", "model", "browser", "openbrowsercommand", "krbjaasfile", "initfile", "derby.database.classpath");
+
+  @Override
+  public List<String> texts() {
+    return List.of(url);
+  }
+
+  @Override
+  public Choice whole() {
+    return decidedBy(0, new Part(Author.CONTENT, 0, url.length(), null, null));
+  }
+
+  @Override
+  public Choice decidedBy(int index, Part part) {
+    String lower = url.toLowerCase(Locale.ROOT);
+    // A driver may take the database itself from another place.
+    int remote = lower.indexOf(":resource:");
+    if (remote >= 0 && Address.isRemote(url.substring(remote + 10)) && part.touches(remote, url.length())) return Choice.LOAD_CODE;
+    for (int equals = url.indexOf('='); equals >= 0; equals = url.indexOf('=', equals + 1)) {
+      int from = equals;
+      while (from > 0 && isName(url.charAt(from - 1))) from--;
+      int to = equals + 1;
+      while (to < url.length() && "&;,)".indexOf(url.charAt(to)) < 0) to++;
+      if (!part.touches(from, to)) continue;
+      String name = lower.substring(from, equals);
+      String value = url.substring(equals + 1, to);
+      if (SWITCHES.contains(name) && !value.equalsIgnoreCase("false")) return Choice.CHANGE_SETTINGS;
+      if (SCRIPTS.contains(name) && !value.isEmpty() || namesAnUnexpectedType(name, value) || name.contains("jndi") && value.indexOf(':') > 0) {
+        return Choice.LOAD_CODE;
+      }
+    }
+    return null;
+  }
+
+  /** A driver is told to rebuild objects and to run the query whose answer it rebuilds, or to run a script from elsewhere. */
+  @Override
+  public boolean isKnownAttack() {
+    String lower = url.toLowerCase(Locale.ROOT);
+    if (lower.contains("autodeserialize=true") && (lower.contains("statusdiffinterceptor") || lower.contains("detectcustomcollations=true"))) return true;
+    int script = lower.indexOf("runscript");
+    return script >= 0 && Pattern.compile("['\"]?(?:https?|ftp)://").matcher(lower.substring(script)).find() || KnownAttack.isCallback(Address.host(url));
+  }
+
+  /**
+   * Whether the value is the name of a class that is not of the kind the option asks for. A socket factory is called a
+   * factory; an application context in its place is an attack.
+   */
+  private static boolean namesAnUnexpectedType(String option, String value) {
+    int dot = value.lastIndexOf('.');
+    if (dot <= 0 || dot + 1 == value.length() || !Character.isUpperCase(value.charAt(dot + 1))) return false;
+    for (int i = 0; i < value.length(); i++) if (value.charAt(i) != '.' && !Character.isJavaIdentifierPart(value.charAt(i))) return false;
+    int word = value.length() - 1;
+    while (word > dot + 1 && !Character.isUpperCase(value.charAt(word))) word--;
+    return !option.contains(value.substring(word).toLowerCase(Locale.ROOT));
+  }
+
+  private static boolean isName(char c) {
+    return Part.isWordCharacter(c) || c == '.' || c == '-';
+  }
+}

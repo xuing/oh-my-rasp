@@ -2,14 +2,32 @@ package io.ohmyrasp.agent.core;
 
 import io.ohmyrasp.agent.core.Tokens.Kind;
 import io.ohmyrasp.agent.core.Tokens.Token;
+import java.util.ArrayList;
 import java.util.List;
 
-/** Starts a program. */
-public record Start(List<String> argv) implements Operation {
+/**
+ * Starts a program.
+ *
+ * @param settings the variables set for it that can make it run other code, each as {@code NAME=value}
+ */
+public record Start(List<String> argv, List<String> settings) implements Operation {
+  /** Variables that make a program load a library, run a file or take more options. */
+  private static final List<String> VARIABLES = List.of(
+      "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV", "PROMPT_COMMAND", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
+      "JDK_JAVA_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "NODE_OPTIONS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS",
+      "GIT_EXTERNAL_DIFF", "PAGER", "EDITOR", "PATH");
+
+  /** Whether the variable can make a program run other code. */
+  public static boolean runsCode(String variable) {
+    return VARIABLES.contains(variable);
+  }
 
   @Override
   public List<String> texts() {
-    return argv;
+    if (settings.isEmpty()) return argv;
+    var texts = new ArrayList<>(argv);
+    texts.addAll(settings);
+    return texts;
   }
 
   @Override
@@ -19,15 +37,23 @@ public record Start(List<String> argv) implements Operation {
 
   @Override
   public Choice decidedBy(int index, Part part) {
+    if (index >= argv.size()) return Choice.COMMAND_GRAMMAR;
     CommandLine line = CommandLine.of(argv);
     String argument = argv.get(index);
     if (index == line.program()) return Choice.START_PROGRAM;
     if (line.isScript(index)) {
+      if (part.covers(0, argument.length())) return Choice.RUN_SCRIPT;
       if (line.language().isShell()) return inShell(argument, line.language(), part, index == line.script());
       return Tokens.of(argument, line.language()).fillsInValues(part) ? null : Choice.START_PROGRAM;
     }
     // An argument that the program meant as a value becomes an option when it starts with a dash.
     return part.from() == 0 && index > line.program() && line.runsCode(argument) ? Choice.COMMAND_GRAMMAR : null;
+  }
+
+  @Override
+  public boolean isKnownAttack() {
+    for (String argument : argv) if (KnownAttack.isReverseShell(argument) || KnownAttack.namesCallback(argument)) return true;
+    return false;
   }
 
   private static Choice inShell(String script, Language language, Part part, boolean startsCommand) {

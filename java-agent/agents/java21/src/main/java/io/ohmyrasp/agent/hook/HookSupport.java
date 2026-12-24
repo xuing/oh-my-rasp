@@ -19,8 +19,8 @@ import java.util.function.Function;
  * Shared reflection, stack inspection, value extraction, and archive-entry bookkeeping used by
  * the package-private hook delegates behind {@link OhMyRaspHooks}.
  */
-final class HookSupport {
-  static final ArchiveEntryContext ARCHIVE_ENTRY = new ArchiveEntryContext();
+public final class HookSupport {
+  public static final ArchiveEntryContext ARCHIVE_ENTRY = new ArchiveEntryContext();
 
   private static final StackWalker STACK_WALKER =
       StackWalker.getInstance(
@@ -62,7 +62,7 @@ final class HookSupport {
     return List.of(String.valueOf(value));
   }
 
-  static List<String> springConfigLocations(Object value) {
+  public static List<String> springConfigLocations(Object value) {
     var sources = new ArrayList<String>();
     for (String item : toStringList(value)) {
       if (item == null || item.isBlank()) {
@@ -78,11 +78,11 @@ final class HookSupport {
     return sources;
   }
 
-  static Optional<String> invokeString(Object target, String methodName) {
+  public static Optional<String> invokeString(Object target, String methodName) {
     return target == null ? Optional.empty() : invokeString(target.getClass(), target, methodName);
   }
 
-  static Optional<String> invokeString(Class<?> api, Object target, String methodName) {
+  public static Optional<String> invokeString(Class<?> api, Object target, String methodName) {
     try {
       Method method = accessibleMethod(api, methodName);
       Object value = method == null ? null : method.invoke(target);
@@ -165,7 +165,7 @@ final class HookSupport {
     return String.valueOf(expression);
   }
 
-  static List<String> javaSourceTexts(Object units) {
+  public static List<String> javaSourceTexts(Object units) {
     if (units == null) {
       return List.of();
     }
@@ -183,7 +183,7 @@ final class HookSupport {
     return source.isBlank() ? List.of() : List.of(source);
   }
 
-  static String javaSourceText(Object unit) {
+  public static String javaSourceText(Object unit) {
     if (unit == null) {
       return "";
     }

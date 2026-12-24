@@ -4,20 +4,31 @@ import java.util.List;
 import java.util.Locale;
 
 /** What a URL says about where it leads. */
-final class Address {
+public final class Address {
   /** Schemes that ask a server for a document, which is what a program that fetches a URL expects. */
   private static final List<String> EXPECTED = List.of("http", "https", "ws", "wss");
 
   private Address() {}
 
-  /** Whether {@code part} makes the connection lead to this machine or its network, or speak another protocol. */
-  static boolean leadsInside(String url, String address, Part part) {
+  /** Whether {@code part} makes the program speak a protocol that does not ask a server for a document. */
+  static boolean choosesProtocol(String url, Part part) {
     int scheme = url.indexOf(':');
-    if (scheme > 1 && part.from() < scheme && !EXPECTED.contains(url.substring(0, scheme).toLowerCase(Locale.ROOT))) return true;
-    if (!choosesHost(url, part)) return false;
+    return scheme > 1 && part.from() < scheme && !isOrdinary(url);
+  }
+
+  /**
+   * Where the connection goes: the address that the host resolved to, or the host itself while that is not known. A single
+   * word stays a word, because only the network's own list of names knows it, so it says no more than which service is meant.
+   */
+  static String destination(String url, String resolved) {
     String host = host(url);
-    // A single word names a service that the program knows. An address says where to go.
-    return isInside(host) || address != null && host.indexOf('.') > 0 && isInside(address);
+    return resolved != null && host.indexOf('.') > 0 ? resolved : host;
+  }
+
+  /** Whether the location is fetched the way documents are. */
+  static boolean isOrdinary(String url) {
+    int scheme = url.indexOf(':');
+    return scheme > 0 && EXPECTED.contains(url.substring(0, scheme).toLowerCase(Locale.ROOT));
   }
 
   /** Whether the location is on another machine. */
@@ -60,7 +71,7 @@ final class Address {
   }
 
   /** Whether the host is this machine, or an address that only this machine or its hoster answers. */
-  static boolean isInside(String host) {
+  public static boolean isInside(String host) {
     String name = host.toLowerCase(Locale.ROOT);
     if (name.startsWith("[")) name = name.substring(1, name.length() - (name.endsWith("]") ? 1 : 0));
     if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
@@ -74,6 +85,18 @@ final class Address {
     if (number < 0) return false;
     int first = (int) (number >>> 24);
     return first == 0 || first == 127 || number >>> 16 == 0xA9FE || number == 0x646464C8L;
+  }
+
+  /** Whether the address belongs to a private network. */
+  public static boolean isPrivate(String host) {
+    String name = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
+    if (name.indexOf(':') >= 0) {
+      int last = name.lastIndexOf(':');
+      return name.regionMatches(true, 0, "fc", 0, 2) || name.regionMatches(true, 0, "fd", 0, 2)
+          || name.startsWith("::") && isPrivate(name.substring(last + 1));
+    }
+    long number = number(name);
+    return number >= 0 && (number >>> 24 == 10 || number >>> 20 == 0xAC1 || number >>> 16 == 0xC0A8 || number >>> 22 == 0x191);
   }
 
   /** An IPv4 address in any of the ways a resolver accepts, as a number, or -1. */

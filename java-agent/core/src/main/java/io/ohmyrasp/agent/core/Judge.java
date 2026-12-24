@@ -10,6 +10,7 @@ public final class Judge {
   private Judge() {}
 
   public static Verdict judge(Observation seen) {
+    if (seen.operation().isHarmless(seen.request())) return Verdict.NOTHING;
     // The strings in the program's code are expensive to collect. They can only take decisions away from the others,
     // so they are not needed when nobody else decided anything.
     Verdict verdict = look(seen, List.of());
@@ -18,11 +19,31 @@ public final class Judge {
 
     // Nobody's text was found. The operation itself may still have been chosen by data.
     Choice whole = seen.operation().whole();
-    if (whole != null && whole.when(Author.CONTENT) == Action.BLOCK && nobodyNames(seen.stack())) {
+    if (whole != null && whole.when(Author.CONTENT) == Action.BLOCK && nobodyNames(seen)) {
       String text = String.join(" ", seen.operation().texts());
-      return stronger(verdict, whole, new Part(Author.CONTENT, 0, text.length(), null, null), text, seen);
+      verdict = stronger(verdict, whole, new Part(Author.CONTENT, 0, text.length(), null, null), text, seen);
+      if (verdict.action() == Action.BLOCK) return verdict;
+    }
+    if (seen.operation().isKnownAttack()) {
+      String text = String.join(" ", seen.operation().texts());
+      return new Verdict(Action.BLOCK, Choice.KNOWN_ATTACK, Author.UNKNOWN, text, 0, text.length(), null);
+    }
+    // The program writes a page that the server runs, for somebody it did not let in, and its code says nothing about
+    // pages. The name may have been sent in a form that we cannot read, so somebody should look at it.
+    if (whole == Choice.WRITE_RUNNABLE && verdict.action() == Action.ALLOW
+        && seen.request() instanceof Request request && request.caller() != Request.Caller.LET_IN && !isInCode(seen)) {
+      String path = seen.operation().texts().getFirst();
+      return new Verdict(Action.RECORD, whole, Author.UNKNOWN, path, 0, path.length(), null);
     }
     return verdict;
+  }
+
+  /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */
+  private static boolean isInCode(Observation seen) {
+    List<String> texts = seen.operation().texts();
+    String telling = texts.get(texts.size() > 1 ? 1 : 0);
+    for (String literal : seen.literals()) if (literal.contains(telling)) return true;
+    return false;
   }
 
   private static Verdict look(Observation seen, Iterable<String> literals) {
@@ -41,32 +62,60 @@ public final class Judge {
 
   private static Verdict stronger(Verdict before, Choice choice, Part part, String text, Observation seen) {
     Action action = choice.when(part.author());
-    if (action == Action.BLOCK && isScriptFeature(seen, part.author())) action = Action.RECORD;
+    if (action == Action.BLOCK) action = asUsual(choice, part, text, seen);
     return action.compareTo(before.action()) <= 0 ? before
         : new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
   }
 
-  /**
-   * Running code is what a script engine is for. A product that offers one to the people it let in, or that runs its
-   * own scripts, does what it was built to do. A stranger's request has no business there.
-   */
-  private static boolean isScriptFeature(Observation seen, Author author) {
-    return seen.content() instanceof Content content && content.kind() == Content.Kind.SCRIPT
-        && (author == Author.CONTENT || seen.request() == null || seen.request().user() != null);
+  /** What is an attack when a stranger does it, and the ordinary use of a product when others do. */
+  private static Action asUsual(Choice choice, Part part, String text, Observation seen) {
+    Request request = seen.request();
+    Request.Caller caller = request == null ? Request.Caller.LET_IN : request.caller();
+    boolean letIn = caller == Request.Caller.LET_IN;
+    // Running code is what a script engine is for. A product that runs its own scripts, or offers an engine to the
+    // people it let in, does what it was built to do. A stranger's request has no business there.
+    if (seen.content() instanceof Content content && content.kind() == Content.Kind.SCRIPT) {
+      if (part.author() == Author.CONTENT) return request == null ? Action.ALLOW : Action.RECORD;
+      if (letIn && content.outside()) return Action.RECORD;
+    }
+    return switch (choice) {
+      // A client in the same network could go there itself.
+      case CONNECT_PRIVATE -> letIn ? Action.RECORD : request.isDistant() ? Action.BLOCK : Action.ALLOW;
+      case RUN_SCRIPT, DEPLOY -> letIn && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
+      // Many products have a console for statements and a login of their own that we cannot read.
+      case QUERY_GRAMMAR -> caller != Request.Caller.STRANGER && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
+      // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.
+      case WRITE_ELSEWHERE -> part.author() == Author.CONTENT && seen.content() == null && !Places.isPrivate(text) ? Action.ALLOW : Action.BLOCK;
+      default -> Action.BLOCK;
+    };
   }
 
   /**
    * Whether no code names the platform method that is about to run. Code that calls a method holds the method's name.
-   * When the nearest code does not, the name came from data: from an expression, a script or an object stream. This
-   * needs no list of engines, and it holds for one that nobody has heard of.
+   * Code that was told by data which method to call does not. When the nearest code is of that kind, the name came out
+   * of an expression, a script or an object stream. This needs no list of engines, and it holds for one that nobody
+   * has heard of.
    */
-  static boolean nobodyNames(List<Frame> stack) {
-    boolean missing = false;
-    for (Frame frame : stack) {
+  public static boolean nobodyNames(Observation seen) {
+    Frame reached = null; // the platform's method that the next frame called
+    boolean handed = false; // through something that calls what it is handed
+    boolean unnamed = false; // and the code that handed it over does not hold its name
+    for (Frame frame : seen.stack()) {
+      if (reached != null && Platform.callsWhatItIsHanded(frame)) {
+        handed = true;
+        continue;
+      }
+      if (Platform.isProxy(frame)) continue;
       if (frame.kind() == Frame.Kind.GENERATED) return true;
-      if (!frame.names()) missing = true;
-      else if (missing || frame.kind() == Frame.Kind.PROGRAM) return false;
+      boolean platform = frame.kind() == Frame.Kind.PLATFORM;
+      boolean itsOwnAffair = platform && !unnamed && !Platform.runsData(frame);
+      if (reached != null && handed && !itsOwnAffair && !seen.holdsNameOf(reached, frame)) unnamed = true;
+      else if (unnamed || !platform) return false;
+      else {
+        reached = frame;
+        handed = false;
+      }
     }
-    return missing;
+    return unnamed;
   }
 }

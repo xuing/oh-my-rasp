@@ -1,0 +1,127 @@
+package io.ohmyrasp.agent.hook;
+
+import io.ohmyrasp.agent.core.Action;
+import io.ohmyrasp.agent.core.Choice;
+import io.ohmyrasp.agent.core.Connect;
+import io.ohmyrasp.agent.core.Content;
+import io.ohmyrasp.agent.core.Create;
+import io.ohmyrasp.agent.core.Evaluate;
+import io.ohmyrasp.agent.core.Include;
+import io.ohmyrasp.agent.core.Load;
+import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Query;
+import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.core.UseFile;
+import io.ohmyrasp.agent.core.Verdict;
+import io.ohmyrasp.agent.http.BodyEvidence;
+import io.ohmyrasp.agent.model.Detection;
+import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.rules.RuleIds;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+/** Tells the rest of the agent what became of an operation. The rule of a finding is named after what was decided. */
+public final class Findings {
+  private static final String[] RULES = new String[Choice.values().length];
+  private static final int[] ORDINALS = new int[RULES.length];
+
+  static {
+    for (Choice choice : Choice.values()) {
+      RULES[choice.ordinal()] = choice.name().toLowerCase(Locale.ROOT);
+      ORDINALS[choice.ordinal()] = RuleIds.ordinalOf(RULES[choice.ordinal()]);
+    }
+  }
+
+  private Findings() {}
+
+  /** Whether nothing is to be looked at now: detection is off, or the agent itself is at work. */
+  public static boolean areOff() {
+    return HookEmission.detectionDisabled();
+  }
+
+  /**
+   * Reports what was found in {@code operation}.
+   *
+   * @param content what was being interpreted, or null
+   * @throws OhMyRaspBlockException when the operation must not happen
+   */
+  public static void report(Operation operation, Verdict verdict, Content content, RequestContext request, long started) {
+    if (verdict.action() == Action.ALLOW) {
+      Choice usual = operation.whole();
+      if (usual != null) HookEmission.recordRuleTiming(ORDINALS[usual.ordinal()], false, started);
+      if (operation instanceof Query query) match("sql_regex", query.text(), request, started);
+      if (operation instanceof Evaluate evaluate) match("eval_regex", evaluate.text(), request, started);
+      if (SemanticHooks.isActive()) ask(operation, request);
+      return;
+    }
+    Map<String, String> details = new LinkedHashMap<>();
+    details.put("decision_basis", basis(verdict, content));
+    if (verdict.place() != null) details.put(BodyEvidence.PARAMETER, name(verdict.place()));
+    details.put(operand(operation), String.join(" ", operation.texts()));
+    details.put("decided", verdict.part());
+    int rule = verdict.choice().ordinal();
+    Detection finding = Detection.log(RuleIds.hookOf(RULES[rule]), RULES[rule], 95, verdict.explain(), request, details);
+    if (verdict.action() == Action.RECORD) HookEmission.emitAdvisoryLog(finding);
+    else HookEmission.emitTimed(Optional.of(finding), ORDINALS[rule], started);
+  }
+
+  /** Who decided: the request, a known attack, or the kind of content. */
+  private static String basis(Verdict verdict, Content content) {
+    return switch (verdict.author()) {
+      case OUTSIDE -> "request";
+      case UNKNOWN, PROGRAM -> "known_attack";
+      case CONTENT -> content == null ? "reflection" : content.kind().name().toLowerCase(Locale.ROOT);
+    };
+  }
+
+  /** The name of the field alone, of a place such as {@code parameter id}. */
+  private static String name(String place) {
+    int space = place.indexOf(' ');
+    return space < 0 ? place : place.substring(space + 1);
+  }
+
+  private static String operand(Operation operation) {
+    if (operation instanceof Start) return "command";
+    if (operation instanceof Query) return "query";
+    if (operation instanceof UseFile) return "path";
+    if (operation instanceof Create) return "className";
+    if (operation instanceof Evaluate) return "expression";
+    return "url";
+  }
+
+  /** Customers can name patterns that they never want to see in a query or in code. */
+  private static void match(String rule, String text, RequestContext request, long started) {
+    for (Pattern pattern : HookEmission.policy().compiledPatternsFor(rule)) {
+      if (!pattern.matcher(text).find()) continue;
+      HookEmission.emitTimed(Optional.of(Detection.log(RuleIds.hookOf(rule), rule, 70, "The text matches a pattern of the policy", request,
+          Map.of(rule.equals("sql_regex") ? "query" : "expression", text, "regex", pattern.pattern(), "decision_basis", "policy_regex"))),
+          RuleIds.ordinalOf(rule), started);
+      return;
+    }
+  }
+
+  /** Customers can add rules of their own and ask a model about what the rules let pass. */
+  private static void ask(Operation operation, RequestContext request) {
+    String text = String.join(" ", operation.texts());
+    if (operation instanceof Start) SemanticHooks.probeCommand("ProcessImpl.start", text, request);
+    else if (operation instanceof Query) SemanticHooks.probeSql("Jdbc.execute", text, request);
+    else if (operation instanceof Connect) SemanticHooks.probeSsrf("URL.openConnection", text, request);
+    else if (operation instanceof Load) SemanticHooks.probeJndi("Context.lookup", text, request);
+    else if (operation instanceof Evaluate) SemanticHooks.probeExpression("Expression.evaluate", text, request);
+    else if (operation instanceof Include) SemanticHooks.probeXxe("XmlEntity.open", text, request);
+    else if (operation instanceof Create) SemanticHooks.probeDeserialization("ObjectInputStream.resolveClass", text, request);
+    else if (operation instanceof UseFile file) {
+      if (file.use() == UseFile.Use.READ) SemanticHooks.probeReadFile("File.read", text, request);
+      else if (file.use() == UseFile.Use.WRITE) SemanticHooks.probeWriteFile("File.write", text, request);
+    }
+  }
+
+  /** A hook of ours failed. The program goes on as if it were not there. */
+  public static void failed(String hook, Throwable failure) {
+    if (failure instanceof OhMyRaspBlockException blocked) throw blocked;
+    HookEmission.quiet(hook, failure);
+  }
+}

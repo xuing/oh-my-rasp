@@ -54,6 +54,16 @@ public final class BootstrapAgent {
    * Code the transformer already injected stays in the classes it rewrote; it does nothing.
    */
   public static void start(String agentArgs, Instrumentation instrumentation, java.io.File agentJar) {
+    io.ohmyrasp.agent.runtime.OwnRights.run(new java.security.PrivilegedAction<Void>() {
+      @Override
+      public Void run() {
+        startWithOwnRights(agentArgs, instrumentation, agentJar);
+        return null;
+      }
+    });
+  }
+
+  private static void startWithOwnRights(String agentArgs, Instrumentation instrumentation, java.io.File agentJar) {
     claim();
     boolean committed = false;
     try {

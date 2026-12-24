@@ -41,6 +41,12 @@ public final class ArchiveEntryContext extends ThreadLocal<ArchiveEntryContext.M
     if (member != null && member.owner == reader) remove();
   }
 
+  /** The member that was read last and not written yet, or null. */
+  public String pending() {
+    Member member = get();
+    return member == null || member.owner != null && (member.owner.closed || member.owner.get() == null) ? null : member.name;
+  }
+
   public String take() {
     Member member = get();
     if (member == null) return null;

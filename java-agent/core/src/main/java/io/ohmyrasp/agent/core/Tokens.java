@@ -128,6 +128,15 @@ record Tokens(String text, Language language, List<Token> list) {
     return text(list.getFirst());
   }
 
+  /** Whether {@code words} stand next to each other from token number {@code at} on. */
+  boolean has(List<String> words, int at) {
+    if (at + words.size() > list.size()) return false;
+    for (int i = 0; i < words.size(); i++) {
+      if (list.get(at + i).kind != Kind.WORD || !is(list.get(at + i), words.get(i))) return false;
+    }
+    return true;
+  }
+
   boolean is(Token token, String word) {
     return token.to - token.from == word.length() && text.regionMatches(true, token.from, word, 0, word.length());
   }

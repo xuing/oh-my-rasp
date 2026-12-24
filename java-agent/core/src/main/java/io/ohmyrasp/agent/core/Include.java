@@ -1,0 +1,40 @@
+package io.ohmyrasp.agent.core;
+
+import java.util.List;
+
+/**
+ * Opens something because a document refers to it: an external entity, a type definition, an attachment, an import.
+ *
+ * @param location where the reference leads
+ * @param base where the document itself is, or null when it came without a place
+ * @param definition whether it is the document's type definition. Ordinary documents name theirs by its public address.
+ */
+public record Include(String location, String base, boolean definition) implements Operation {
+
+  @Override
+  public List<String> texts() {
+    return List.of(location);
+  }
+
+  /** Every reference was named by a document, so this says nothing. */
+  @Override
+  public Choice whole() {
+    return null;
+  }
+
+  @Override
+  public Choice decidedBy(int index, Part part) {
+    if (isBeside()) return null;
+    boolean remote = Address.isRemote(location);
+    if (!remote && Places.isPrivate(location)) return Choice.READ_PRIVATE;
+    if (definition && remote && Address.isOrdinary(location) && !Address.isInside(Address.host(location))) return null;
+    return Choice.READ_ELSEWHERE;
+  }
+
+  /** Whether the reference stays beside the document, as the parts of a document do that was split into files. */
+  private boolean isBeside() {
+    if (base == null) return false;
+    int end = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\')) + 1;
+    return end > 0 && location.startsWith(base.substring(0, end)) && !Places.climbs(location.substring(end));
+  }
+}
