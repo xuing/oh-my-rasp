@@ -52,7 +52,7 @@ import org.objectweb.asm.Type;
 public final class EntryGenerator {
   /** The entry classes, one per kind of agent JAR; the build packs each into its own JARs only. */
   static final String[] ENTRIES = {
-    "UniversalEntry", "PrimaryEntry", "Java17Entry", "Java11Entry", "Java8Entry"
+    "UniversalEntry", "PrimaryEntry", "Java17Entry", "Java11Entry", "Java8Entry", "OneEntry"
   };
 
   static final String PACKAGE = "io/ohmyrasp/agent/launch/";

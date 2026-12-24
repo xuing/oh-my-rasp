@@ -106,7 +106,9 @@ public final class AgentLauncher {
     for (int i = 0; i < lineEntries.length; i++) {
       available[i] = artifact != null && holds(artifact, lineEntries[i]);
     }
-    int chosen = choose(featureVersion(System.getProperty("java.specification.version")), available);
+    int feature = featureVersion(System.getProperty("java.specification.version"));
+    // The one agent JAR holds the primary lowered to Java 8 bytecode: its entry starts it from Java 8 on.
+    int chosen = entry.getName().endsWith(".OneEntry") && feature >= 8 && available[0] ? 0 : choose(feature, available);
     if (chosen < 0) {
       report(err, "{\"event\":\"ohmyrasp-agent-skipped\",\"reason\":\"unsupported-java\","
           + "\"java_version\":\"" + javaVersion + "\","

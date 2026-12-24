@@ -55,16 +55,25 @@ object PreloadClassRefs {
     }
 }
 
-val preloadModule = name
+// :agents:all lists the lowered primary: it names the classes directory the lowering wrote and the task that
+// wrote it, and the list then also holds the stand-in classes the lowering added (under io/ohmyrasp/agent/lowered/).
+val loweredClasses = if (extra.has("preloadLoweredClasses")) {
+    @Suppress("UNCHECKED_CAST")
+    extra["preloadLoweredClasses"] as Provider<Directory>
+} else null
+val preloadModule = if (loweredClasses != null) "java21" else name
 // The class the launcher starts: the system class loader defines it before the line appends its JAR to the
 // bootstrap search, so loading it again there would define a second, unused copy.
-val entryClass = if (name == "java21") "io/ohmyrasp/agent/OhMyRaspAgent.class"
+val entryClass = if (preloadModule == "java21") "io/ohmyrasp/agent/OhMyRaspAgent.class"
     else "io/ohmyrasp/agent/$name/OhMyRaspJava${name.removePrefix("java")}Agent.class"
 // The primary line uses a part of :shared; the backports use all of it.
-val reachableSharedOnly = name == "java21"
+val reachableSharedOnly = preloadModule == "java21"
 val preloadDir = layout.buildDirectory.dir("generated/preload-index")
-val runtimeJars = configurations.named("runtimeClasspath").map { classpath -> classpath.filter { it.name.endsWith(".jar") } }
-val ownClasses = extensions.getByType<SourceSetContainer>().named("main").map { it.java.destinationDirectory }
+val runtimeJars = configurations.named(if (loweredClasses != null) "oneRuntime" else "runtimeClasspath")
+    .map { classpath -> classpath.filter { it.name.endsWith(".jar") } }
+val ownClasses = loweredClasses?.let { provider { it } }
+    ?: extensions.getByType<SourceSetContainer>().named("main").map { it.java.destinationDirectory }
+val ownClassesTask = if (loweredClasses != null) extra["preloadLoweredBy"] as String else "compileJava"
 
 val generatePreloadIndex = tasks.register("generatePreloadIndex") {
     group = "build"
@@ -78,7 +87,7 @@ val generatePreloadIndex = tasks.register("generatePreloadIndex") {
     inputs.files(jarsOnClasspath).withPropertyName("runtimeJars")
     inputs.dir(own).withPropertyName("ownClasses")
     outputs.dir(output)
-    dependsOn(tasks.named("compileJava"))
+    dependsOn(tasks.named(ownClassesTask))
     doLast {
         val asmPrefix = "org/objectweb/asm/"
         fun ours(path: String) = path.startsWith("io/ohmyrasp/agent/") && !path.startsWith("io/ohmyrasp/agent/launch/") &&
@@ -147,6 +156,8 @@ val generatePreloadIndex = tasks.register("generatePreloadIndex") {
     }
 }
 
-extensions.getByType<SourceSetContainer>().named("main") {
-    output.dir(mapOf("builtBy" to generatePreloadIndex), preloadDir)
+if (loweredClasses == null) {
+    extensions.getByType<SourceSetContainer>().named("main") {
+        output.dir(mapOf("builtBy" to generatePreloadIndex), preloadDir)
+    }
 }

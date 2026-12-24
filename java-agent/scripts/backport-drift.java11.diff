@@ -6,8 +6,8 @@
 @@
 +import java.io.ByteArrayInputStream
 @@
--val otherLauncherEntries = listOf("UniversalEntry", "PrimaryEntry", "Java17Entry", "Java11Entry", "Java<N>Entry")
-+val otherLauncherEntries = listOf("UniversalEntry", "PrimaryEntry", "Java17Entry", "Java<N>Entry", "Java8Entry")
+-val otherLauncherEntries = listOf("UniversalEntry", "PrimaryEntry", "Java17Entry", "Java11Entry", "Java<N>Entry", "OneEntry")
++val otherLauncherEntries = listOf("UniversalEntry", "PrimaryEntry", "Java17Entry", "Java<N>Entry", "Java8Entry", "OneEntry")
 @@
 -    options.release.set(8)
 +    options.release.set(11)
