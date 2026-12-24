@@ -63,6 +63,19 @@ final class Seen {
     return new Seen(new Connect(url, address));
   }
 
+  /** A server at {@code from} told the program to go on to {@code to}. */
+  static Seen redirect(String from, String to) {
+    return new Seen(new Connect(from, to, true));
+  }
+
+  static Seen resolve(String host) {
+    return new Seen(new Resolve(host));
+  }
+
+  static Seen template(String text) {
+    return new Seen(new Evaluate(text, Language.TEMPLATE));
+  }
+
   static Seen evaluate(String text) {
     return new Seen(new Evaluate(text, Language.EXPRESSION));
   }

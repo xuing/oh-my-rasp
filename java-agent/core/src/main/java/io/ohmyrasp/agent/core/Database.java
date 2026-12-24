@@ -28,13 +28,14 @@ public record Database(String url) implements Operation {
     String lower = url.toLowerCase(Locale.ROOT);
     // A driver may take the database itself from another place.
     int remote = lower.indexOf(":resource:");
-    if (remote >= 0 && Address.isRemote(url.substring(remote + 10)) && part.touches(remote, url.length())) return Choice.LOAD_CODE;
+    if (remote >= 0 && Address.isRemote(url.substring(remote + 10)) && part.touches(remote + 10, url.length()) && !part.isWordOf(url)) return Choice.LOAD_CODE;
     for (int equals = url.indexOf('='); equals >= 0; equals = url.indexOf('=', equals + 1)) {
       int from = equals;
       while (from > 0 && isName(url.charAt(from - 1))) from--;
       int to = equals + 1;
       while (to < url.length() && "&;,)".indexOf(url.charAt(to)) < 0) to++;
-      if (!part.touches(from, to)) continue;
+      // Who writes an option gives it its name. Where the program did, the whole value counts, but not a word such as "true".
+      if (!part.covers(from, equals + 1) && (!part.covers(equals + 1, to) || part.isWordOf(url))) continue;
       String name = lower.substring(from, equals);
       String value = url.substring(equals + 1, to);
       if (SWITCHES.contains(name) && !value.equalsIgnoreCase("false")) return Choice.CHANGE_SETTINGS;

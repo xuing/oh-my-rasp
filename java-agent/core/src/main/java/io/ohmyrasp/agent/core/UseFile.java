@@ -49,16 +49,22 @@ public record UseFile(String path, Use use, boolean served, String content) impl
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    if (index == 1) return Places.isApplication(path) ? Choice.DEPLOY : Choice.WRITE_RUNNABLE;
+    if (index == 1) {
+      // The page that the request asked for may end the same way. It counts only when it names the file.
+      if (("path".equals(part.place()) || part.isReturnAddress()) && !part.known().contains(Places.name(path))) return null;
+      return Places.isApplication(path) ? Choice.DEPLOY : Choice.WRITE_RUNNABLE;
+    }
     if (index == 2) {
       if (!isCode(content.substring(part.from(), part.to()))) return null;
       return part.covers(0, content.length()) ? Choice.RUN_SCRIPT : Choice.WRITE_CODE;
     }
-    if (use == Use.WRITE && part.to() == path.length() && Places.isSystemScript(path)) return Choice.WRITE_RUNNABLE;
+    if (use == Use.WRITE && Places.isSystemScript(path) && Places.choosesFile(path, part)) return Choice.WRITE_RUNNABLE;
     String piece = path.substring(part.from(), part.to());
     // Whoever writes a path from its root chooses the directory too. Programs do pass whole paths back and forth, so
     // this counts only where no file of the program can be.
-    if (part.from() == 0 && Places.isAbsolute(piece) && Places.isPrivate(path)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
+    // A page called /sys is no reason not to look into /sys.
+    boolean page = "path".equals(part.place()) && !Places.hasDirectories(piece);
+    if (part.from() == 0 && !page && Places.isAbsolute(piece) && Places.isPrivate(piece)) return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_PRIVATE;
     if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part.known(), piece)))) return null;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
   }

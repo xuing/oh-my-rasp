@@ -6,13 +6,21 @@ import java.util.List;
 /** A text cut into the tokens of its language. White space separates tokens and is not one. */
 record Tokens(String text, Language language, List<Token> list) {
 
-  enum Kind { WORD, NUMBER, LITERAL, COMMENT, SYMBOL }
+  enum Kind {
+    WORD, NUMBER, LITERAL, COMMENT, SYMBOL,
+    /** What a template says to its reader. No engine runs it. */
+    TEXT
+  }
 
   /** @param closed whether a literal or comment ends inside the text */
   record Token(Kind kind, int from, int to, boolean closed) {}
 
   static Tokens of(String text, Language language) {
     var list = new ArrayList<Token>();
+    if (language == Language.TEMPLATE) {
+      template(text, list);
+      return new Tokens(text, language, list);
+    }
     int at = 0;
     while (at < text.length()) {
       char c = text.charAt(at);
@@ -25,6 +33,49 @@ record Tokens(String text, Language language, List<Token> list) {
       at = next.to;
     }
     return new Tokens(text, language, list);
+  }
+
+  /** Cuts a template. Its engine runs what follows a dollar or a hash sign; everything else is text for the reader. */
+  private static void template(String text, List<Token> list) {
+    int said = 0;
+    for (int at = 0; at < text.length(); ) {
+      int code = at + 1;
+      boolean sign = "$#".indexOf(text.charAt(at)) >= 0;
+      while (sign && code < text.length() && "!@".indexOf(text.charAt(code)) >= 0) code++;
+      boolean braces = sign && code < text.length() && text.charAt(code) == '{';
+      if (braces) code++;
+      if (!sign || code >= text.length() || !braces && !Character.isLetter(text.charAt(code))) {
+        at++;
+        continue;
+      }
+      if (at > said) list.add(new Token(Kind.TEXT, said, at, true));
+      at = said = code(text, code, braces, list);
+    }
+    if (said < text.length()) list.add(new Token(Kind.TEXT, said, text.length(), true));
+  }
+
+  /** Adds the tokens of the code that starts at {@code at} and returns where it ends: at its brace, or after a chain of names and calls. */
+  private static int code(String text, int at, boolean braces, List<Token> list) {
+    int depth = 0;
+    for (boolean name = !braces; at < text.length(); ) {
+      char c = text.charAt(at);
+      if (depth == 0 && braces && c == '}') return at + 1;
+      if (Character.isWhitespace(c)) {
+        int next = at;
+        while (next < text.length() && Character.isWhitespace(text.charAt(next))) next++;
+        if (depth == 0 && !braces && (next == text.length() || text.charAt(next) != '(')) return at;
+        at = next;
+        continue;
+      }
+      if (depth == 0 && !braces && !name && ".([".indexOf(c) < 0) return at;
+      Token token = next(text, at, Language.EXPRESSION);
+      if ("([{".indexOf(c) >= 0) depth++;
+      else if (")]}".indexOf(c) >= 0) depth--;
+      name = c == '.';
+      list.add(token);
+      at = token.to;
+    }
+    return at;
   }
 
   private static Token next(String text, int from, Language language) {
@@ -71,12 +122,19 @@ record Tokens(String text, Language language, List<Token> list) {
     for (Token token : list) {
       if (token.to <= from) continue;
       return switch (token.kind) {
-        case WORD, NUMBER -> token.from <= from && to <= token.to;
+        case WORD, NUMBER, TEXT -> token.from <= from && to <= token.to;
         case LITERAL -> token.from < from && to < token.to + (token.closed ? 0 : 1);
-        case COMMENT, SYMBOL -> false;
+        case COMMENT -> isInsideComment(token, from, to);
+        case SYMBOL -> false;
       };
     }
     return false;
+  }
+
+  /** Whether the stretch only adds to what a comment says. MySQL runs a comment that starts with an exclamation mark. */
+  private boolean isInsideComment(Token comment, int from, int to) {
+    boolean block = text.startsWith("/*", comment.from);
+    return from >= comment.from + 2 && !text.startsWith("/*!", comment.from) && to <= comment.to - (block && comment.closed ? 2 : 0);
   }
 
   /** Whether the part only fills in values: it stays inside one token, or lists whole values. */
@@ -87,15 +145,18 @@ record Tokens(String text, Language language, List<Token> list) {
     for (Token token : list) {
       if (token.to <= part.from()) continue;
       if (token.from >= part.to()) break;
-      if (!part.covers(token.from, token.to)) return false;
+      // A path such as /insert may begin where the program's comment ends.
+      if (token.kind == Kind.COMMENT && token.closed && part.from() == token.to - 1) continue;
+      // The program may go on with a name or a number that the part began.
+      boolean value = token.kind == Kind.WORD || token.kind == Kind.NUMBER;
+      if (!value && !part.covers(token.from, token.to)) return false;
       switch (token.kind) {
         case COMMENT -> {
           return false;
         }
-        case LITERAL, NUMBER -> {}
-        case WORD -> {
-          // Two words in a row are a clause, unless the second one only says how to sort.
-          if (before != null && before.kind == Kind.WORD && !isSortOrder(token)) return false;
+        // Two values in a row are a clause, unless the second one only says how to sort.
+        case WORD, NUMBER, LITERAL, TEXT -> {
+          if (before != null && before.kind != Kind.SYMBOL && !isSortOrder(token)) return false;
         }
         case SYMBOL -> {
           char c = text.charAt(token.from);

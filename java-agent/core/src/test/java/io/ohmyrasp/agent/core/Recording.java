@@ -82,7 +82,13 @@ final class Recording {
         yield new Start(texts.subList(0, arguments), texts.subList(arguments, texts.size()));
       }
       case "UseFile" -> new UseFile(text, UseFile.Use.valueOf(detail.split(" ")[0]), !detail.endsWith(" UNSERVED"));
-      case "Connect" -> new Connect(text, detail);
+      case "Connect" -> {
+        boolean redirected = detail != null && detail.startsWith("REDIRECTED ");
+        String address = redirected ? detail.substring(11) : detail;
+        yield text.startsWith("dns://") ? new Resolve(text.substring(6)) : new Connect(text, "null".equals(address) ? null : address, redirected);
+      }
+      case "Resolve" -> new Resolve(text);
+      case "Serve" -> new Serve(text, detail == null ? Serve.By.CLIENT : Serve.By.valueOf(detail));
       case "Load" -> new Load(text, "LIBRARY".equals(detail));
       case "Include" -> {
         boolean definition = detail.startsWith("DEFINITION ");

@@ -6,7 +6,7 @@ import java.util.List;
  * Something a Java program is about to do to the world outside its own memory. The list is short and closed, because the
  * platform offers no other ways. Each operation says which texts it consists of and what a part of such a text decides.
  */
-public sealed interface Operation permits Start, Query, Evaluate, UseFile, Connect, Load, Include, Database, Create, Assign, Serve {
+public sealed interface Operation permits Start, Query, Evaluate, UseFile, Connect, Load, Include, Database, Create, Assign, Serve, Resolve {
 
   /** The texts that say what to do. */
   List<String> texts();

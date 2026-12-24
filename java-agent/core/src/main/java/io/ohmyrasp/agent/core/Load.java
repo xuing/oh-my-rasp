@@ -21,7 +21,7 @@ public record Load(String from, boolean library) implements Operation {
 
   @Override
   public Choice decidedBy(int index, Part part) {
-    return library || Address.isRemote(from) && Address.choosesHost(from, part) ? Choice.LOAD_CODE : null;
+    return (library ? Places.choosesFile(from, part) : Address.isRemote(from) && Address.choosesHost(from, part)) ? Choice.LOAD_CODE : null;
   }
 
   @Override

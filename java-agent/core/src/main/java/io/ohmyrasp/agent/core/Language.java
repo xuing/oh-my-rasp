@@ -14,6 +14,8 @@ public enum Language {
   XPATH("'\"", false, false, new String[0], false, "-"),
   /** Expression languages, templates' expressions and scripts. */
   EXPRESSION("'\"`", false, true, new String[] {"//"}, true, "$"),
+  /** Text for a reader with expressions in it, each behind a dollar or a hash sign. */
+  TEMPLATE("", false, false, new String[0], false, ""),
   /** A POSIX shell. */
   SHELL("'\"", false, true, new String[0], false, "/.-+:=,@%^~*?[]{}!"),
   /** The command interpreter of Windows. */

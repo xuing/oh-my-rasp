@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -15,25 +16,28 @@ final class Places {
   private static final List<String> SCRIPTS = List.of(
       ".sh", ".bash", ".ksh", ".bat", ".cmd", ".ps1", ".py", ".pl", ".rb", ".php", ".js", ".lua", ".r", ".gnuplot", ".gp", ".plt", ".plot");
 
-  /** Files that the operating system runs, or that let somebody in: names, and directories, which end with a slash. */
+  /**
+   * Files that the operating system runs, or that let somebody in. A directory ends with a slash. Two stars stand for any
+   * place; everything else counts from the root of the disk.
+   */
   private static final List<String> SYSTEM_SCRIPTS = List.of(
       "/etc/crontab", "/etc/cron.d/", "/etc/cron.hourly/", "/etc/cron.daily/", "/etc/cron.weekly/", "/etc/cron.monthly/", "/var/spool/cron/",
       "/etc/init.d/", "/etc/rc.d/", "/etc/rc.local", "/etc/profile", "/etc/profile.d/", "/etc/ld.so.preload", "/etc/systemd/",
-      "/.ssh/authorized_keys", "/.bashrc", "/.bash_profile", "/.profile", "/.zshrc", "/start menu/programs/startup/");
+      "**/.ssh/authorized_keys", "**/.bashrc", "**/.bash_profile", "**/.profile", "**/.zshrc", "**/start menu/programs/startup/");
 
   /** Places that belong to the operating system or keep an application's secrets. A program that serves files does not mean these. */
   private static final List<String> PRIVATE = List.of(
-      "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/.ssh/", "/.aws/", "/.kube/", "/.docker/",
-      "/windows/", "/winnt/", "/users/administrator/", "/web-inf/", "/meta-inf/", "/boot-inf/");
+      "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/windows/", "/winnt/", "/users/administrator/",
+      "**/.ssh/", "**/.aws/", "**/.kube/", "**/.docker/", "**/web-inf/", "**/meta-inf/", "**/boot-inf/");
 
   private Places() {}
 
   static boolean isPrivate(String path) {
-    return holds(PRIVATE, path);
+    return isIn(PRIVATE, path);
   }
 
   static boolean isSystemScript(String path) {
-    return holds(SYSTEM_SCRIPTS, path);
+    return isIn(SYSTEM_SCRIPTS, path);
   }
 
   /** The suffix, as the path has it, that makes a Java server run the file, or null. */
@@ -82,10 +86,60 @@ final class Places {
     return false;
   }
 
-  private static boolean holds(List<String> places, String path) {
-    String clean = clean(path);
-    for (String place : places) if (place.endsWith("/") ? (clean + '/').contains(place) : clean.endsWith(place)) return true;
+  /**
+   * Whether the part decides which file the path leads to. It is the whole path, writes it from the root through more than
+   * one directory, or gives the file its name.
+   */
+  static boolean choosesFile(String path, Part part) {
+    if (part.covers(0, path.length())) return true;
+    if (part.isWordOf(path)) return false;
+    int name = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
+    if (part.covers(name, path.length())) return true;
+    String piece = path.substring(part.from(), part.to());
+    return part.from() == 0 && isAbsolute(piece) && hasDirectories(piece);
+  }
+
+  /** The last name of the path. */
+  static String name(String path) {
+    return path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+  }
+
+  /** Whether the path goes through more than one directory. */
+  static boolean hasDirectories(String path) {
+    return resolve(path).indexOf('/', 1) > 0;
+  }
+
+  private static boolean isIn(List<String> places, String path) {
+    String clean = resolve(path);
+    for (String place : places) {
+      boolean anywhere = place.startsWith("**");
+      String name = anywhere ? place.substring(2) : place;
+      boolean directory = name.endsWith("/");
+      String here = directory ? clean + '/' : clean;
+      if (anywhere ? directory ? here.contains(name) : here.endsWith(name) : directory ? here.startsWith(name) : here.equals(name)) return true;
+    }
     return false;
+  }
+
+  /**
+   * Where the path leads: without the steps up and down. A path that climbs out of where it starts is taken to reach the
+   * root, because that is what the climbing is for. Another relative path keeps a dot in front, so it is under no root.
+   */
+  private static String resolve(String path) {
+    String clean = clean(path);
+    if (clean.startsWith("file:")) clean = clean.substring(5);
+    if (clean.startsWith("//")) clean = clean.substring(1);
+    if (clean.length() > 1 && clean.charAt(1) == ':') clean = clean.substring(2);
+    else if (clean.length() > 2 && clean.charAt(0) == '/' && clean.charAt(2) == ':') clean = clean.substring(3);
+    boolean root = clean.startsWith("/");
+    var names = new ArrayList<String>();
+    for (String name : clean.split("/")) {
+      if (name.isEmpty() || name.equals(".")) continue;
+      if (!name.equals("..")) names.add(name);
+      else if (names.isEmpty()) root = true;
+      else names.removeLast();
+    }
+    return (root ? "/" : "./") + String.join("/", names);
   }
 
   /** The path as the operating system reads it: one kind of separator, one case, and without what it ignores. */

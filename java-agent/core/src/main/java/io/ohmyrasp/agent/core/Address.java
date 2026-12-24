@@ -13,7 +13,7 @@ public final class Address {
   /** Whether {@code part} makes the program speak a protocol that does not ask a server for a document. */
   static boolean choosesProtocol(String url, Part part) {
     int scheme = url.indexOf(':');
-    return scheme > 1 && part.from() < scheme && !isOrdinary(url);
+    return scheme > 1 && part.covers(0, scheme + 2) && !isOrdinary(url);
   }
 
   /**
@@ -40,9 +40,27 @@ public final class Address {
         || clean.regionMatches(true, 0, "file://", 0, 7) && !host(clean).isEmpty() && !host(clean).equals("localhost");
   }
 
+  /**
+   * Whether the part decides which machine a URL leads to: it writes all of the host. A word may be a host's name by chance,
+   * and a request that says {@code localhost:3000} did not ask for {@code localhost:9200}.
+   */
   static boolean choosesHost(String url, Part part) {
+    String host = host(url);
     int from = hostStart(url);
-    return part.from() < from + host(url).length() && from < part.to();
+    int to = from + host.length();
+    if (host.isEmpty() || !part.covers(from, to) || part.isWordOf(url) && !isInside(host)) return false;
+    if (part.known() == null) return true;
+    int at = part.known().indexOf(url.substring(part.from(), part.to()));
+    String port = at < 0 ? "" : port(part.known(), at + to - part.from());
+    return port.isEmpty() || port.equals(port(url, to));
+  }
+
+  /** The port that follows a host which ends at {@code end}, or nothing. */
+  private static String port(String text, int end) {
+    if (end >= text.length() || text.charAt(end) != ':') return "";
+    int to = end + 1;
+    while (to < text.length() && Character.isDigit(text.charAt(to))) to++;
+    return text.substring(end + 1, to);
   }
 
   static String host(String url) {
@@ -84,7 +102,18 @@ public final class Address {
     long number = number(name);
     if (number < 0) return false;
     int first = (int) (number >>> 24);
-    return first == 0 || first == 127 || number >>> 16 == 0xA9FE || number == 0x646464C8L;
+    return first == 0 || first == 127 || isHosters(name);
+  }
+
+  /** Whether the host is an address and not a name. */
+  public static boolean isNumeric(String host) {
+    return host.startsWith("[") || number(host) >= 0;
+  }
+
+  /** Whether hosters answer this address with what they keep for the machine. */
+  static boolean isHosters(String host) {
+    long number = number(host);
+    return number >>> 16 == 0xA9FE || number == 0x646464C8L || host.equalsIgnoreCase("metadata.google.internal");
   }
 
   /** Whether the address belongs to a private network. */

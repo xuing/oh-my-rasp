@@ -173,7 +173,8 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       case io.ohmyrasp.agent.core.UseFile file -> file.use().name() + (file.served() ? "" : " UNSERVED");
       case io.ohmyrasp.agent.core.Query query -> query.language().name();
       case io.ohmyrasp.agent.core.Evaluate evaluate -> evaluate.language().name();
-      case io.ohmyrasp.agent.core.Connect connect -> connect.address();
+      case io.ohmyrasp.agent.core.Connect connect -> (connect.redirected() ? "REDIRECTED " : "") + connect.address();
+      case io.ohmyrasp.agent.core.Serve serve -> serve.by().name();
       case io.ohmyrasp.agent.core.Load load -> load.library() ? "LIBRARY" : null;
       case io.ohmyrasp.agent.core.Include include -> (include.definition() ? "DEFINITION " : "") + include.base();
       case io.ohmyrasp.agent.core.Start start -> String.valueOf(start.argv().size());

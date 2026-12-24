@@ -8,12 +8,14 @@ import io.ohmyrasp.agent.log.JsonEventLogger;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.jmx.JmxDispatch;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Lookups;
 import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.rules.general.PlotWrite;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import java.io.ObjectInputStream;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.SocketAddress;
@@ -229,6 +231,8 @@ public final class OhMyRaspHooks {
   public static void beforeHttpTransport(Object connection, URL url, boolean write) { if (inactive()) return; NetworkHooks.beforeHttpTransport(connection, url, write); }
   public static void beforeUrlOpen(Object url) { if (inactive()) return; Operations.connect(url); }
   public static void beforeDnsLookup(String host) { if (inactive()) return; NetworkHooks.beforeDnsLookup(host); }
+  public static void afterDnsLookup(InetAddress[] found, String host) { if (inactive()) return; Lookups.found(host, found); }
+  public static void beforeConnect(SocketAddress target) { if (inactive()) return; Operations.open(target); }
   public static void beforeJndiLookup(Object name) { if (inactive()) return; Operations.load(name); }
   public static void beforeJndiProviderLookup(String url, Object provider, String op) { if (inactive()) return; Operations.load(url); }
   public static void onJndiRoute(String url, String op) { if (inactive()) return; NetworkHooks.onJndiRoute(url, op); }

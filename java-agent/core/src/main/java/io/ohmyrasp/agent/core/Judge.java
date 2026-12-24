@@ -79,9 +79,11 @@ public final class Judge {
       if (letIn && content.outside()) return Action.RECORD;
     }
     return switch (choice) {
-      // A client in the same network could go there itself.
-      case CONNECT_PRIVATE -> letIn ? Action.RECORD : request.isDistant() ? Action.BLOCK : Action.ALLOW;
-      case RUN_SCRIPT, DEPLOY -> letIn && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
+      // A client in the same network could go there itself. One from outside may know a name in it, such as the place where
+      // the whole company logs in, but it does not know the numbers.
+      case CONNECT_PRIVATE -> letIn ? Action.RECORD : !request.isDistant() ? Action.ALLOW
+          : seen.operation() instanceof Connect connect && connect.isByName() ? Action.RECORD : Action.BLOCK;
+      case RUN_SCRIPT, WRITE_CODE, DEPLOY -> letIn && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
       // Many products have a console for statements and a login of their own that we cannot read.
       case QUERY_GRAMMAR -> caller != Request.Caller.STRANGER && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
       // A configuration file may name a class that writes a file, and a program cleans up through all kinds of helpers.

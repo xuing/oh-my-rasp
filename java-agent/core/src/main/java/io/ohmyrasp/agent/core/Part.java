@@ -2,6 +2,8 @@ package io.ohmyrasp.agent.core;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * A stretch of an operation's text with one author.
@@ -10,6 +12,9 @@ import java.util.List;
  * @param place where that text came from, or null
  */
 public record Part(Author author, int from, int to, String known, String place) {
+
+  private static final Set<String> RETURN_ADDRESSES = Set.of("host", ":authority", "origin", "referer", "forwarded", "x-forwarded-for",
+      "x-forwarded-host", "x-forwarded-server", "x-real-ip", "x-original-host", "x-original-url");
 
   /** Shorter common stretches happen by chance. */
   private static final int COMMON = 6;
@@ -75,17 +80,46 @@ public record Part(Author author, int from, int to, String known, String place) 
     }
   }
 
+  /** Return addresses explain only what nothing else does. Otherwise a client could hide its choice behind one. */
   private static void mark(Part[] known, Part part) {
+    boolean weak = part.isReturnAddress();
+    Part last = null;
+    boolean better = false;
     for (int i = part.from; i < part.to; i++) {
       Part before = known[i];
-      if (before == null || part.size() > before.size() || part.size() == before.size() && part.author == Author.PROGRAM) {
+      if (before == null) {
         known[i] = part;
+        continue;
       }
+      if (before != last) {
+        last = before;
+        boolean longer = part.size() > before.size() || part.size() == before.size() && part.author == Author.PROGRAM;
+        better = weak == before.isReturnAddress() ? longer : !weak;
+      }
+      if (better) known[i] = part;
     }
   }
 
   private int size() {
     return to - from;
+  }
+
+  /**
+   * Whether this is a single word of {@code text}. Programs and requests share their words, so one that turns up in both
+   * says nothing about who wrote what stands around it.
+   */
+  boolean isWordOf(String text) {
+    if (known == null || text.charAt(from) == '-') return false;
+    for (int i = from; i < to; i++) if (!isWordCharacter(text.charAt(i)) && text.charAt(i) != '-') return false;
+    return true;
+  }
+
+  /**
+   * Whether the text stood where every request names the server it was sent to, the page it came from, or its own address.
+   * The client did not choose a place for the program by saying so.
+   */
+  boolean isReturnAddress() {
+    return place != null && place.startsWith("header ") && RETURN_ADDRESSES.contains(place.substring(7).toLowerCase(Locale.ROOT));
   }
 
   boolean touches(int from, int to) {
@@ -98,10 +132,12 @@ public record Part(Author author, int from, int to, String known, String place) 
 
   /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */
   private static boolean standsIn(String source, String text) {
+    // A server takes a.jsp/ for a.jsp, so a suffix may stand before a slash.
+    boolean suffix = text.charAt(0) == '.';
     for (int at = source.indexOf(text); at >= 0; at = source.indexOf(text, at + 1)) {
       int end = at + text.length();
       if ((!isWordCharacter(text.charAt(0)) || separate(source, at - 1))
-          && (!isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end))) return true;
+          && (!isWordCharacter(text.charAt(text.length() - 1)) || separate(source, end) || suffix && source.charAt(end) == '/')) return true;
     }
     return false;
   }

@@ -5,9 +5,15 @@ import java.util.List;
 /**
  * Opens a URL.
  *
- * @param address the address its host resolved to, or null while that is not known
+ * @param address the address its host resolved to, or the host that a server there sent the program on to, or null while
+ *     neither is known
+ * @param redirected whether {@code address} is where a server sent the program on to
  */
-public record Connect(String url, String address) implements Operation {
+public record Connect(String url, String address, boolean redirected) implements Operation {
+
+  public Connect(String url, String address) {
+    this(url, address, false);
+  }
 
   @Override
   public List<String> texts() {
@@ -24,8 +30,15 @@ public record Connect(String url, String address) implements Operation {
     if (Address.choosesProtocol(url, part)) return Choice.CONNECT_INSIDE;
     if (!Address.choosesHost(url, part)) return null;
     String destination = Address.destination(url, address);
+    // A program that goes where the request was sent to calls itself.
+    if (part.isReturnAddress() && !Address.isHosters(destination)) return null;
     if (Address.isInside(Address.host(url)) || Address.isInside(destination)) return Choice.CONNECT_INSIDE;
     return Address.isPrivate(destination) ? Choice.CONNECT_PRIVATE : null;
+  }
+
+  /** Whether the URL gives the place a name, so that the owner of the name says where it leads. */
+  boolean isByName() {
+    return !redirected && !Address.isNumeric(Address.host(url));
   }
 
   @Override

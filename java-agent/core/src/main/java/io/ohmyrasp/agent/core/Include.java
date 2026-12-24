@@ -26,6 +26,7 @@ public record Include(String location, String base, boolean definition) implemen
   public Choice decidedBy(int index, Part part) {
     if (isBeside()) return null;
     boolean remote = Address.isRemote(location);
+    if (!(remote ? Address.choosesHost(location, part) : Places.choosesFile(location, part))) return null;
     if (!remote && Places.isPrivate(location)) return Choice.READ_PRIVATE;
     if (definition && remote && Address.isOrdinary(location) && !Address.isInside(Address.host(location))) return null;
     return Choice.READ_ELSEWHERE;

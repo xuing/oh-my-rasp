@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.core.Address;
 import io.ohmyrasp.agent.core.Assign;
 import io.ohmyrasp.agent.core.Author;
 import io.ohmyrasp.agent.core.Connect;
@@ -12,6 +13,7 @@ import io.ohmyrasp.agent.core.Language;
 import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
+import io.ohmyrasp.agent.core.Resolve;
 import io.ohmyrasp.agent.core.Serve;
 import io.ohmyrasp.agent.core.Start;
 import io.ohmyrasp.agent.core.UseFile;
@@ -23,6 +25,8 @@ import io.ohmyrasp.agent.hook.HookSupport;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.runtime.OwnRights;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.net.URL;
 import java.net.URLConnection;
 import java.security.PrivilegedAction;
@@ -37,6 +41,9 @@ import java.util.Set;
 public final class Operations {
   /** Engines that are there to run code. Any other engine only computes values. */
   private static final Set<String> SCRIPTS = Set.of("groovy", "javascript", "python", "jython", "ruby", "jruby", "beanshell", "bsh", "scala", "jshell");
+
+  /** Engines that are given text with expressions in it. Any other is given only the expression. */
+  private static final Set<String> TEMPLATES = Set.of("template", "el");
 
   private Operations() {}
 
@@ -133,13 +140,32 @@ public final class Operations {
     judge(new Connect(text, address), null, request);
   }
 
+  /** The program opens a connection. What it is going to say on it is not known. */
+  public static void open(SocketAddress target) {
+    // Nobody from outside is there, or an HTTP client told us the whole URL just before.
+    if (off() || !(target instanceof InetSocketAddress socket) || Lookups.wasJudged(target)) return;
+    RequestContext request = OhMyRaspHooks.currentRequest();
+    if (!request.active()) return;
+    String host = Lookups.nameOf(socket);
+    String address = socket.getAddress() == null ? null : socket.getAddress().getHostAddress();
+    judge(new Connect("tcp://" + inUrl(host) + ':' + socket.getPort(), address), null, request);
+    // A library may have looked up another way of writing the address than the one in the request.
+    if (address != null && !address.equals(host) && Address.isNumeric(inUrl(host))) {
+      judge(new Connect("tcp://" + inUrl(address) + ':' + socket.getPort(), address), null, request);
+    }
+  }
+
+  private static String inUrl(String host) {
+    return host.indexOf(':') >= 0 && !host.startsWith("[") ? '[' + host + ']' : host;
+  }
+
   public static void resolve(String host) {
-    if (!off() && host != null) judge(new Connect("dns://" + host, null));
+    if (!off() && host != null) judge(new Resolve(host));
   }
 
   /** The server at {@code from} told the program to go on to {@code to}. Who chose the first chose the second. */
   public static void redirect(Object from, String host, RequestContext request) {
-    if (!off() && from != null && host != null) judge(new Connect(from.toString(), host), null, request);
+    if (!off() && from != null && host != null) judge(new Connect(from.toString(), host, true), null, request);
   }
 
   /** A library replaces the variable called {@code name}, which stood in a text, by what the name says to look up. */
@@ -177,7 +203,7 @@ public final class Operations {
 
   public static void evaluate(String engine, Object text) {
     if (off() || text == null) return;
-    if (text instanceof String expression) judge(new Evaluate(expression, Language.EXPRESSION));
+    if (text instanceof String expression) judge(new Evaluate(expression, TEMPLATES.contains(engine) ? Language.TEMPLATE : Language.EXPRESSION));
     Contents.begin(SCRIPTS.contains(engine) ? Content.Kind.SCRIPT : Content.Kind.EXPRESSION, text);
   }
 

@@ -8,6 +8,7 @@ import io.ohmyrasp.agent.loading.ClassDefinitionOrigin;
 import io.ohmyrasp.agent.loading.CodebaseUrls;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Lookups;
 import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.naming.LookupRoute;
 import io.ohmyrasp.agent.net.HttpTransportObservation;
@@ -112,7 +113,9 @@ final class NetworkHooks {
   static void beforeHttpDial(Object client, SocketAddress destination) {
     if (HookEmission.detectionDisabled()) return;
     URL url = HttpTransportObservation.dialTarget(client, destination);
-    if (url != null) Operations.connect(url, HttpTransportObservation.peer(client, url));
+    if (url == null) return;
+    Operations.connect(url, HttpTransportObservation.peer(client, url));
+    Lookups.judged(destination);
   }
 
   static void beforeHttpWrite(Object client, Object connection, URL url) {
