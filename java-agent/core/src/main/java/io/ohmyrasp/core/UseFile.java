@@ -3,8 +3,14 @@ package io.ohmyrasp.core;
 import java.util.List;
 import java.util.Locale;
 
-/** What a path says about the place it leads to. */
-final class Place {
+/**
+ * Uses a file.
+ *
+ * @param path what the program passed, before anything normalised it
+ */
+public record UseFile(String path, Use use) implements Operation {
+  public enum Use { READ, LIST, WRITE, DELETE }
+
   /** Files that a Java server compiles and runs when somebody asks for them. */
   private static final List<String> SERVER_SCRIPTS = List.of(".jsp", ".jspx", ".jspf", ".jspa", ".jsw", ".jsv", ".jtml", ".war", ".ear");
 
@@ -19,12 +25,36 @@ final class Place {
       "/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/", "/var/spool/", "/var/run/secrets/", "/.ssh/", "/.aws/", "/.kube/", "/.docker/",
       "/windows/", "/winnt/", "/users/administrator/", "/web-inf/", "/meta-inf/", "/boot-inf/");
 
-  private Place() {}
+  /** The path, and once more its suffix when that makes a server run the file: a program often gives an upload a new name and keeps the suffix. */
+  @Override
+  public List<String> texts() {
+    String suffix = use == Use.WRITE ? scriptSuffix() : null;
+    return suffix == null ? List.of(path) : List.of(path, suffix);
+  }
 
-  /** The suffix, as the path has it, that makes a Java server run a file about to be written, or null. */
-  static String scriptSuffix(Operation.File file) {
-    if (file.use() != Operation.Use.WRITE) return null;
-    String path = file.path();
+  @Override
+  public Choice whole() {
+    return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
+  }
+
+  @Override
+  public Choice decidedBy(int index, Part part) {
+    if (index == 1) return Choice.WRITE_RUNNABLE;
+    if (use == Use.WRITE && part.to() == path.length() && holds(SYSTEM_SCRIPTS)) return Choice.WRITE_RUNNABLE;
+    return leavesBy(part) ? whole() : null;
+  }
+
+  @Override
+  public boolean isRare() {
+    return false;
+  }
+
+  private boolean changes() {
+    return use == Use.WRITE || use == Use.DELETE;
+  }
+
+  /** The suffix, as the path has it, that makes a Java server run the file, or null. */
+  private String scriptSuffix() {
     String clean = clean(path);
     for (String suffix : SERVER_SCRIPTS) {
       if (!clean.endsWith(suffix)) continue;
@@ -34,22 +64,17 @@ final class Place {
     return null;
   }
 
-  /** Whether the operating system runs a file of that name by itself, or lets somebody in because of it. */
-  static boolean runsBySystem(String path) {
-    return holds(clean(path), SYSTEM_SCRIPTS);
-  }
-
-  /** Whether {@code part} makes {@code path} leave the directory that the rest of the path gives. */
-  static boolean leaves(String path, Part part) {
+  /** Whether {@code part} makes the path leave the directory that the rest of the path gives. */
+  private boolean leavesBy(Part part) {
     String piece = path.substring(part.from(), part.to());
     if (climbs(piece) || part.known() != null && climbs(around(part.known(), piece))) return true;
     // Whoever writes a path from its root chooses the directory too. Programs do pass whole paths back and forth, so
     // this counts only where no file of the program can be.
-    return part.from() == 0 && isAbsolute(piece) && holds(clean(path), PRIVATE);
+    return part.from() == 0 && isAbsolute(piece) && holds(PRIVATE);
   }
 
   /** Whether a path goes above the place it starts from. */
-  static boolean climbs(String path) {
+  private static boolean climbs(String path) {
     int depth = 0;
     int from = 0;
     for (int at = 0; at <= path.length(); at++) {
@@ -81,7 +106,8 @@ final class Place {
     return path.startsWith("/") || path.startsWith("\\") || path.startsWith("file:") || path.length() > 2 && path.charAt(1) == ':';
   }
 
-  private static boolean holds(String clean, List<String> places) {
+  private boolean holds(List<String> places) {
+    String clean = clean(path);
     for (String place : places) if (place.endsWith("/") ? clean.contains(place) : clean.endsWith(place)) return true;
     return false;
   }

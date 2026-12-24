@@ -11,14 +11,13 @@ final class Address {
   private Address() {}
 
   /** Whether {@code part} makes the connection lead to this machine or its network, or speak another protocol. */
-  static boolean leadsInside(Operation.Connect connect, Part part) {
-    String url = connect.url();
+  static boolean leadsInside(String url, String address, Part part) {
     int scheme = url.indexOf(':');
     if (scheme > 1 && part.from() < scheme && !EXPECTED.contains(url.substring(0, scheme).toLowerCase(Locale.ROOT))) return true;
     if (!choosesHost(url, part)) return false;
     String host = host(url);
     // A single word names a service that the program knows. An address says where to go.
-    return isInside(host) || connect.address() != null && host.indexOf('.') > 0 && isInside(connect.address());
+    return isInside(host) || address != null && host.indexOf('.') > 0 && isInside(address);
   }
 
   /** Whether the location is on another machine. */

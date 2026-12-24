@@ -79,11 +79,57 @@ record Tokens(String text, Language language, List<Token> list) {
     return false;
   }
 
+  /** Whether the part only fills in values: it stays inside one token, or lists whole values. */
+  boolean fillsInValues(Part part) {
+    if (insideOne(part.from(), part.to())) return true;
+    int depth = 0;
+    Token before = null;
+    for (Token token : list) {
+      if (token.to <= part.from()) continue;
+      if (token.from >= part.to()) break;
+      if (!part.covers(token.from, token.to)) return false;
+      switch (token.kind) {
+        case COMMENT -> {
+          return false;
+        }
+        case LITERAL, NUMBER -> {}
+        case WORD -> {
+          // Two words in a row are a clause, unless the second one only says how to sort.
+          if (before != null && before.kind == Kind.WORD && !isSortOrder(token)) return false;
+        }
+        case SYMBOL -> {
+          char c = text.charAt(token.from);
+          if (c == '(') {
+            // A word before a parenthesis makes a call.
+            if (before == null || before.kind == Kind.WORD) return false;
+            depth++;
+          } else if (c == ')') {
+            if (--depth < 0) return false;
+          } else if (",.+-*/%".indexOf(c) < 0) {
+            return false;
+          }
+        }
+      }
+      before = token;
+    }
+    return depth == 0;
+  }
+
+  private boolean isSortOrder(Token word) {
+    return is(word, "asc") || is(word, "desc") || is(word, "nulls") || is(word, "first") || is(word, "last");
+  }
+
+  String text(Token token) {
+    return text.substring(token.from, token.to);
+  }
+
+  /** The text of the first token. */
+  String first() {
+    return text(list.getFirst());
+  }
+
   boolean is(Token token, String word) {
     return token.to - token.from == word.length() && text.regionMatches(true, token.from, word, 0, word.length());
   }
 
-  boolean isSymbol(Token token, char symbol) {
-    return token.kind == Kind.SYMBOL && text.charAt(token.from) == symbol;
-  }
 }

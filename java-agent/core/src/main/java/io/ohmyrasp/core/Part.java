@@ -9,7 +9,7 @@ import java.util.List;
  * @param known the author's text that this stretch was found in, or null when the author is unknown
  * @param place where that text came from, or null
  */
-record Part(Author author, int from, int to, String known, String place) {
+public record Part(Author author, int from, int to, String known, String place) {
 
   /** Shorter common stretches happen by chance. */
   private static final int COMMON = 6;
@@ -83,6 +83,14 @@ record Part(Author author, int from, int to, String known, String place) {
 
   private int size() {
     return to - from;
+  }
+
+  boolean touches(int from, int to) {
+    return from < this.to && this.from < to;
+  }
+
+  boolean covers(int from, int to) {
+    return this.from <= from && to <= this.to;
   }
 
   /** Whether {@code text} occurs in {@code source} as something of its own, not as a piece of a longer word or path. */

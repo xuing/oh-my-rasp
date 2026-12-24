@@ -17,9 +17,9 @@ public final class Judge {
     if (verdict.action() == Action.BLOCK) return verdict;
 
     // Nobody's text was found. The operation itself may still have been chosen by data.
-    Choice whole = Splitter.whole(seen.operation());
+    Choice whole = seen.operation().whole();
     if (whole.when(Author.CONTENT) == Action.BLOCK && nobodyNames(seen.stack())) {
-      String text = String.join(" ", Splitter.texts(seen.operation()));
+      String text = String.join(" ", seen.operation().texts());
       return stronger(verdict, whole, new Part(Author.CONTENT, 0, text.length(), null, null), text, seen);
     }
     return verdict;
@@ -28,11 +28,12 @@ public final class Judge {
   private static Verdict look(Observation seen, Iterable<String> literals) {
     Verdict strongest = Verdict.NOTHING;
     Operation operation = seen.operation();
-    List<String> texts = Splitter.texts(operation);
+    List<String> texts = operation.texts();
     for (int i = 0; i < texts.size(); i++) {
       String text = texts.get(i);
-      for (Part part : Part.split(text, seen, literals, !(operation instanceof Operation.Query))) {
-        for (Choice choice : Splitter.choices(operation, i, part)) strongest = stronger(strongest, choice, part, text, seen);
+      for (Part part : Part.split(text, seen, literals, operation.isRare())) {
+        Choice choice = operation.decidedBy(i, part);
+        if (choice != null) strongest = stronger(strongest, choice, part, text, seen);
       }
     }
     return strongest;

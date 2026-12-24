@@ -20,43 +20,43 @@ final class Seen {
   }
 
   static Seen start(String... argv) {
-    return new Seen(new Operation.Start(List.of(argv)));
+    return new Seen(new Start(List.of(argv)));
   }
 
   static Seen sql(String text) {
-    return new Seen(new Operation.Query(text, Language.SQL));
+    return new Seen(new Query(text, Language.SQL));
   }
 
   static Seen query(Language language, String text) {
-    return new Seen(new Operation.Query(text, language));
+    return new Seen(new Query(text, language));
   }
 
   static Seen read(String path) {
-    return new Seen(new Operation.File(path, Operation.Use.READ));
+    return new Seen(new UseFile(path, UseFile.Use.READ));
   }
 
   static Seen write(String path) {
-    return new Seen(new Operation.File(path, Operation.Use.WRITE));
+    return new Seen(new UseFile(path, UseFile.Use.WRITE));
   }
 
   static Seen connect(String url) {
-    return new Seen(new Operation.Connect(url, null));
+    return new Seen(new Connect(url, null));
   }
 
   static Seen connect(String url, String address) {
-    return new Seen(new Operation.Connect(url, address));
+    return new Seen(new Connect(url, address));
   }
 
   static Seen evaluate(String text) {
-    return new Seen(new Operation.Evaluate(text, Language.EXPRESSION));
+    return new Seen(new Evaluate(text, Language.EXPRESSION));
   }
 
   static Seen load(String from) {
-    return new Seen(new Operation.Load(from));
+    return new Seen(new Load(from));
   }
 
   static Seen assign(String path) {
-    return new Seen(new Operation.Assign(path));
+    return new Seen(new Assign(path));
   }
 
   /** The request being served sends {@code value} as {@code name}. */
