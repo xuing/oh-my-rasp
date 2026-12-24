@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.file;
 
+import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.hook.HookActivation;
 import java.io.File;
 import java.lang.reflect.Method;
@@ -54,23 +55,21 @@ public final class JavacClassOutput {
     }
   }
 
-  private static boolean compilerCaller() throws ReflectiveOperationException {
-    Method module = StackTraceElement.class.getMethod("getModuleName");
+  private static boolean compilerCaller() {
     StackTraceElement[] stack = new Throwable().getStackTrace();
     for (int i = 0; i + 3 < stack.length; i++) {
       if ("java.nio.file.Files".equals(stack[i].getClassName()) && "newOutputStream".equals(stack[i].getMethodName())) {
-        return frame(module, stack[i + 1], FILE, "openOutputStream")
-            && frame(module, stack[i + 2], "com.sun.tools.javac.jvm.ClassWriter", "writeClass")
-            && frame(module, stack[i + 3], "com.sun.tools.javac.main.JavaCompiler", "genCode");
+        return frame(stack[i + 1], FILE, "openOutputStream")
+            && frame(stack[i + 2], "com.sun.tools.javac.jvm.ClassWriter", "writeClass")
+            && frame(stack[i + 3], "com.sun.tools.javac.main.JavaCompiler", "genCode");
       }
     }
     return false;
   }
 
-  private static boolean frame(Method module, StackTraceElement frame, String owner, String name)
-      throws ReflectiveOperationException {
+  private static boolean frame(StackTraceElement frame, String owner, String name) {
     return owner.equals(frame.getClassName()) && name.equals(frame.getMethodName())
-        && "jdk.compiler".equals(module.invoke(frame));
+        && Platform.get().platformCompilerFrame(frame);
   }
 
   // The bootstrap agent cannot link javax.tools directly. Use the exported API only on
@@ -82,12 +81,7 @@ public final class JavacClassOutput {
         || !"com.sun.tools.javac.file.PathFileObject$DirectoryFileObject".equals(file.getClass().getName())) {
       return false;
     }
-    Method getModule = Class.class.getMethod("getModule");
-    Object module = getModule.invoke(type);
-    if (module != getModule.invoke(file.getClass())
-        || !"jdk.compiler".equals(module.getClass().getMethod("getName").invoke(module))
-        || module.getClass().getMethod("getLayer").invoke(module)
-            != Class.forName("java.lang.ModuleLayer").getMethod("boot").invoke(null)) return false;
+    if (!Platform.get().platformCompiler(type) || !Platform.get().platformCompiler(file.getClass())) return false;
     ClassLoader loader = type.getClassLoader();
     Class<?> api = Class.forName("javax.tools.StandardJavaFileManager", false, loader);
     Class<?> location = Class.forName("javax.tools.JavaFileManager$Location", false, loader);

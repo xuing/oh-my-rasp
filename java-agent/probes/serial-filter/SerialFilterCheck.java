@@ -1,11 +1,28 @@
 import io.ohmyrasp.playground.EvilSerialized;
 import java.io.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BinaryOperator;
 
 /** Receipt for the selected application filter, the JDK rejection, and an inert marker's data. */
 public final class SerialFilterCheck {
-  private record Report(String message) implements Serializable {}
+  private static final class Report implements Serializable {
+    private static final long serialVersionUID = 1L;
+    private final String message;
+    Report(String message) { this.message = message; }
+    @Override public boolean equals(Object other) {
+      return other instanceof Report && ((Report) other).message.equals(message);
+    }
+    @Override public int hashCode() { return message.hashCode(); }
+  }
+
+  private static final AtomicInteger CALLS = new AtomicInteger();
+  /** The application's own filter: it rejects a report and allows every other class. */
+  static final ObjectInputFilter APPLICATION = info -> {
+    if (info.serialClass() == Report.class) {
+      CALLS.incrementAndGet();
+      return ObjectInputFilter.Status.REJECTED;
+    }
+    return ObjectInputFilter.Status.ALLOWED;
+  };
 
   private static boolean read(Object value, ObjectInputFilter filter) throws Exception {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -26,22 +43,24 @@ public final class SerialFilterCheck {
   private static boolean sameContents(Object expected, Object actual) {
     if (expected == null || actual == null) return expected == actual;
     if (expected.getClass() != actual.getClass()) return false;
-    if (expected instanceof Object[] original) {
-      Object[] received = (Object[]) actual;
+    if (expected instanceof Object[]) {
+      Object[] original = (Object[]) expected, received = (Object[]) actual;
       if (original.length != received.length) return false;
       for (int i = 0; i < original.length; i++) {
         if (!sameContents(original[i], received[i])) return false;
       }
       return true;
     }
-    if (expected instanceof EvilSerialized marker) return marker.marker().equals(((EvilSerialized) actual).marker());
+    if (expected instanceof EvilSerialized) {
+      return ((EvilSerialized) expected).marker().equals(((EvilSerialized) actual).marker());
+    }
     return expected.equals(actual);
   }
 
   private static void checkRead(String label, Object value, ObjectInputFilter filter,
       String mode, boolean expected) throws Exception {
     try (HttpTransportCheck.Scope scope = mode.equals("bare") ? null
-        : new HttpTransportCheck.Scope("main", "weekly", "/reports/" + label)) {
+        : new HttpTransportCheck.Scope("weekly", "/reports/" + label)) {
       if (read(value, filter) != expected) throw new AssertionError(label);
     }
   }
@@ -95,32 +114,17 @@ public final class SerialFilterCheck {
 
   public static void main(String[] args) throws Exception {
     String setup = args[0], mode = args[1];
-    AtomicInteger calls = new AtomicInteger();
-    ObjectInputFilter application = info -> {
-      if (info.serialClass() == Report.class) {
-        calls.incrementAndGet();
-        return ObjectInputFilter.Status.REJECTED;
-      }
-      return ObjectInputFilter.Status.ALLOWED;
-    };
     if (setup.equals("startup")) {
       if (ObjectInputFilter.Config.getSerialFilter() == null) throw new AssertionError("startup filter");
-      BinaryOperator<ObjectInputFilter> factory = (previous, next) -> next;
-      ObjectInputFilter.Config.setSerialFilterFactory(factory);
-      if (ObjectInputFilter.Config.getSerialFilterFactory() != factory) throw new AssertionError("startup factory");
     } else if (setup.equals("global")) {
-      ObjectInputFilter.Config.setSerialFilter(application);
-      if (ObjectInputFilter.Config.getSerialFilter() != application) throw new AssertionError("global filter identity");
-    } else if (setup.equals("factory")) {
-      BinaryOperator<ObjectInputFilter> factory = (current, next) -> next == null ? application : next;
-      ObjectInputFilter.Config.setSerialFilterFactory(factory);
-      if (ObjectInputFilter.Config.getSerialFilterFactory() != factory) throw new AssertionError("factory identity");
+      ObjectInputFilter.Config.setSerialFilter(APPLICATION);
+      if (ObjectInputFilter.Config.getSerialFilter() != APPLICATION) throw new AssertionError("global filter identity");
     }
     if (setup.equals("plain") && args.length > 2) checkC3p0(mode);
     boolean custom = !setup.equals("plain");
-    ObjectInputFilter stream = setup.equals("stream") ? application : null;
+    ObjectInputFilter stream = setup.equals("stream") ? APPLICATION : null;
     checkRead("ordinary", new Report("weekly"), stream, mode, !custom);
-    if (calls.get() != (custom && !setup.equals("startup") ? 1 : 0)) throw new AssertionError("application decision");
+    if (CALLS.get() != (custom && !setup.equals("startup") ? 1 : 0)) throw new AssertionError("application decision");
     if (setup.equals("stream")) checkArrays(mode);
     checkRead("marker", new EvilSerialized("weekly"), stream, mode, !mode.equals("block"));
   }

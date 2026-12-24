@@ -13,9 +13,9 @@ import java.nio.file.StandardOpenOption;
 public class LinkedReadCheck {
   interface Read { void run() throws Exception; }
 
-  private static void check(String track, String mode, String label, String source, boolean policy, Read read) throws Exception {
+  private static void check(String mode, String label, String source, boolean policy, Read read) throws Exception {
     boolean blocked = false;
-    try (HttpTransportCheck.Scope ignored = track.equals("off") ? null : new HttpTransportCheck.Scope(track, source)) {
+    try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope(source)) {
       read.run();
     } catch (Exception failure) {
       if (!HttpTransportCheck.blocked(failure)) throw failure;
@@ -26,8 +26,8 @@ public class LinkedReadCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    String track = args[0], mode = args[1];
-    int rounds = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    String mode = args[0];
+    int rounds = args.length > 1 ? Integer.parseInt(args[1]) : 1;
     Path root = Files.createTempDirectory("linked-report");
     Path hosts = Paths.get("/etc/hosts");
     Path link = Files.createSymbolicLink(root.resolve("report.txt"), hosts);
@@ -41,38 +41,38 @@ public class LinkedReadCheck {
     Path preview = Files.createSymbolicLink(root.resolve("preview.txt"), template);
     try {
       for (int r = 0; r < rounds; r++) {
-        check(track, mode, "regular-csv", ordinary.toString(), false, () -> {
+        check(mode, "regular-csv", ordinary.toString(), false, () -> {
           if (Files.readAllBytes(ordinary)[0] != 42) throw new AssertionError();
         });
-        check(track, mode, "linked-json", document.toString(), false, () -> {
+        check(mode, "linked-json", document.toString(), false, () -> {
           if (Files.readAllBytes(document)[0] != 42) throw new AssertionError();
         });
-        check(track, mode, "fixed-link", "weekly", false, () -> {
+        check(mode, "fixed-link", "weekly", false, () -> {
           try (FileChannel ignored = FileChannel.open(link)) { }
         });
-        check(track, mode, "selected-channel", link.toString(), true, () -> {
+        check(mode, "selected-channel", link.toString(), true, () -> {
           try (FileChannel ignored = FileChannel.open(link)) { }
         });
-        check(track, mode, "selected-stream", link.toString(), true, () -> {
+        check(mode, "selected-stream", link.toString(), true, () -> {
           try (FileInputStream ignored = new FileInputStream(link.toString())) { }
         });
-        check(track, mode, "selected-random-access", link.toString(), true, () -> {
+        check(mode, "selected-random-access", link.toString(), true, () -> {
           try (RandomAccessFile ignored = new RandomAccessFile(link.toFile(), "r")) { }
         });
-        check(track, mode, "parent-link", reported.toString(), true, () -> {
+        check(mode, "parent-link", reported.toString(), true, () -> {
           try (FileChannel ignored = FileChannel.open(reported, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) { }
         });
-        check(track, mode, "no-follow", link.toString(), false, () -> {
+        check(mode, "no-follow", link.toString(), false, () -> {
           try (FileChannel ignored = FileChannel.open(link, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             throw new AssertionError("opened a final symlink");
           } catch (IOException expected) {
             if (HttpTransportCheck.blocked(expected)) throw expected;
           }
         });
-        check(track, mode, "deployment-file", preview.toString(), track.equals("main"), () -> {
+        check(mode, "deployment-file", preview.toString(), true, () -> {
           if (Files.readAllBytes(preview)[0] != 42) throw new AssertionError();
         });
-        check(track, mode, "missing-target", missing.toString(), false, () -> {
+        check(mode, "missing-target", missing.toString(), false, () -> {
           try (FileChannel ignored = FileChannel.open(missing)) { throw new AssertionError("opened missing target"); }
           catch (NoSuchFileException expected) { }
         });

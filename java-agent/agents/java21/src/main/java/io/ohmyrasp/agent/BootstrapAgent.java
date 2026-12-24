@@ -21,7 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class BootstrapAgent {
-  /** The module whose preload list this line reads (META-INF/ohmyrasp/preload/&lt;module&gt;.txt, written by the build). */
+  /** Names the agent's preload list (META-INF/ohmyrasp/preload/java21.txt, written by the build) and its start event. */
   static final String MODULE = "java21";
 
   // The one committed start this JVM makes, whichever entry calls start: NONE until one claims it,
@@ -38,7 +38,7 @@ public final class BootstrapAgent {
   private BootstrapAgent() {}
 
   /**
-   * Starts the primary line. {@code agentJar} is the JAR the entry class appended to the bootstrap search.
+   * Starts the agent. {@code agentJar} is the JAR the entry class appended to the bootstrap search.
    *
    * <p>One start per JVM: a second call, concurrent or later, from any entry, throws and touches nothing.
    *
@@ -98,7 +98,7 @@ public final class BootstrapAgent {
   private static void claim() {
     synchronized (LIFECYCLE) {
       if (state != NONE) {
-        throw new IllegalStateException("the primary line was already "
+        throw new IllegalStateException("the agent was already "
             + (state == STARTING ? "being started" : "started")
             + " in this JVM: this start does nothing");
       }
@@ -241,6 +241,7 @@ public final class BootstrapAgent {
     initialize(OhMyRaspHooks.class);
     initialize(RequestContext.class);
     initialize(DetectionMode.class);
+    io.ohmyrasp.agent.hook.DeserializationGuard.install();
     // Then every other class of ours that a hook or the transformer can use, from the JAR's list. The classes
     // above came first because they read the settings AgentRuntime resolved from the agent arguments.
     Preload.load(preload, agentJar, BootstrapAgent.class.getClassLoader());

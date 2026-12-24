@@ -95,7 +95,7 @@ final class FileAccessDetectorTest {
     assertTrue(result.isEmpty());
   }
 
-  /** Outside a request the protected host files of the backport rule decide, on every line. */
+  /** Outside a request only a read of a protected host file is reported. */
   @ParameterizedTest
   @ValueSource(strings = {"/etc/passwd", "/etc/shadow", "/proc/self/environ", "/root/.ssh/id_rsa"})
   void detectsProtectedHostFileReadOutsideARequest(String path) {

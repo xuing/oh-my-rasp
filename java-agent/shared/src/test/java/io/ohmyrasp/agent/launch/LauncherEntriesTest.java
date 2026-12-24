@@ -28,15 +28,13 @@ import org.objectweb.asm.Type;
 
 /** The generated entry classes, as the build packs them (EntryGenerator, shared/src/entryGenerator). */
 class LauncherEntriesTest {
-  private static final String[] ENTRIES = {
-    "UniversalEntry", "PrimaryEntry", "Java17Entry", "Java11Entry", "Java8Entry"
-  };
+  private static final String[] ENTRIES = {"AgentEntry"};
   private static final String PACKAGE = "io/ohmyrasp/agent/launch/";
 
   @TempDir File temp;
 
   @BeforeEach
-  void resetFakeLine() {
+  void resetFakeAgent() {
     OhMyRaspAgent.starts = 0;
   }
 
@@ -95,20 +93,19 @@ class LauncherEntriesTest {
   }
 
   @Test
-  void eachEntryStartsTheLineItsJarHoldsThroughTheLauncher() throws Exception {
+  void theEntryStartsTheAgentThroughTheLauncher() throws Exception {
     for (String entry : ENTRIES) {
-      // A JAR-like directory: the entry, the launcher and the primary line's entry class. The launcher
-      // finds the primary line there and loads it by name through the system class loader (the fake).
+      // A JAR-like directory: the entry and the launcher. The launcher loads the agent class by name
+      // through the system class loader (the fake in this test tree).
       File jar = new File(temp, entry);
       copy(PACKAGE + entry, jar);
       copy(PACKAGE + "AgentLauncher", jar);
-      copy("io/ohmyrasp/agent/OhMyRaspAgent", jar);
       // Parent null: this entry and launcher are their own classes, so each loop gets a fresh state.
       URLClassLoader loader = new URLClassLoader(new URL[] {jar.toURI().toURL()}, null);
       try {
         int before = OhMyRaspAgent.starts;
         String output = premain(loader.loadClass(PACKAGE.replace('/', '.') + entry));
-        assertEquals(before + 1, OhMyRaspAgent.starts, entry + " did not start the line: " + output);
+        assertEquals(before + 1, OhMyRaspAgent.starts, entry + " did not start the agent: " + output);
         assertEquals("", output, entry);
       } finally {
         loader.close();

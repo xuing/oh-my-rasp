@@ -18,7 +18,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * The shared MySQL rule ({@link MysqlDeserializationUrl}) against the drivers' own URL parsers: Connector/J 8.0.33 and
+ * The MySQL rule ({@link MysqlDeserializationUrl}) against the drivers' own URL parsers: Connector/J 8.0.33 and
  * 5.1.49 (the last of the lines that deserialize) and MariaDB Connector/J, each loaded in a class loader of its own
  * from the paths build.gradle.kts passes.
  *
@@ -90,7 +90,7 @@ final class MysqlDeserializationUrlDriverTest {
   /**
    * Readings the rule makes on purpose where both drivers read the URL differently, each with its reason: keys are
    * compared ignoring case; {@code 1} counts as on; either line's interceptor key counts with either line's class
-   * name; the mariadb scheme is covered as the backports covered it, though MariaDB has no autoDeserialize.
+   * name; the mariadb scheme is covered, though MariaDB has no autoDeserialize.
    */
   private static final Map<String, String> OVER_READ = Map.of(
       "jdbc:mysql://" + DB + "/app?autodeserialize=true&queryinterceptors=" + SSD, "keys ignore case",
@@ -138,8 +138,8 @@ final class MysqlDeserializationUrlDriverTest {
     Class<?> connectionUrl = Class.forName("com.mysql.cj.conf.ConnectionUrl", true, connectorJ8);
     assertTrue((Boolean) connectionUrl.getMethod("acceptsUrl", String.class).invoke(null, url));
     assertEquals("autoDeserialize+ServerStatusDiffInterceptor", MysqlDeserializationUrl.trigger(url));
-    assertEquals("driver=mysql host=" + DB + " options=autoDeserialize+ServerStatusDiffInterceptor",
-        MysqlDeserializationUrl.evidence(url));
+    assertEquals("mysql", MysqlDeserializationUrl.driver(url));
+    assertEquals(DB, MysqlDeserializationUrl.host(url));
   }
 
   @Test
@@ -148,9 +148,8 @@ final class MysqlDeserializationUrlDriverTest {
     all.addAll(BENIGN);
     all.addAll(OVER_READ.keySet());
     for (String url : all) {
-      String evidence = MysqlDeserializationUrl.evidence(url);
-      assertFalse(evidence.contains("Sentinel") || evidence.contains("Pw"), evidence + " <- " + url);
       String host = MysqlDeserializationUrl.host(url);
+      assertFalse(host.contains("Sentinel") || host.contains("Pw"), host + " <- " + url);
       String expected = url.startsWith("jdbc:mariadb:") ? mariadbHost(url) : connectorJ8Host(url);
       if (expected != null && !expected.contains("Sentinel") && !expected.equals("Pw")) {
         assertEquals(expected, host.startsWith("[") ? host.substring(0, host.indexOf(']') + 1)

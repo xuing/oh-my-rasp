@@ -1,4 +1,4 @@
-# The advisories the universal package `ohmyrasp` lists as `fixes` in its Beefile.
+# The advisories the `ohmyrasp` package lists as `fixes` in its Beefile.
 #
 # shirudo's backend reads `fixes` (at most 16 IDs per upatch) to show which loaded upatch covers an
 # advisory a node is exposed to. The list means: the agent blocks the tested exploit path of that
@@ -12,8 +12,8 @@
 # A script that only shows a legacy-JDK or setup/license boundary is not evidence and is refused.
 #
 # `replayed` is the UTC date, and `replayed_with` the JAR, of the last run of the entry's scripts by
-# deploy/shirudo/replay-fixes.sh against the universal JAR. The scripts' wording shows what they assert;
-# only a replay shows that the universal JAR passes them. Update both after each replay.
+# deploy/shirudo/replay-fixes.sh against the agent JAR. The scripts' wording shows what they assert;
+# only a replay shows that the agent JAR passes them. Update both after each replay.
 #
 # To add an advisory, add an entry here and run: python3 deploy/shirudo/gen-readmes.py
 

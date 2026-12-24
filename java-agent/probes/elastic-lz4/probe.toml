@@ -1,8 +1,8 @@
 isolated = true
 
 [applies]
-lines = ["java25"]
-why = "the fixture compiles against Elasticsearch 8 libraries and does not compile on JDK 8 or 11; CI runs the isolated step against the java21 primary JAR on JDK 25"
+min_jdk = 17
+why = "the fixture runs against Elasticsearch 8 libraries, whose classes need Java 17"
 
 [[fixture]]
 flag = "--jar-dir"

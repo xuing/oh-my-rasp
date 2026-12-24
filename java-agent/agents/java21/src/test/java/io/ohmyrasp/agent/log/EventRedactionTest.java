@@ -16,14 +16,14 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * Verifies unified {@link io.ohmyrasp.agent.redact.EventRedactor} scrubbing on the primary
- * {@link JsonEventLogger} output: Referer URL credentials, rule messages without a request body,
+ * What {@link io.ohmyrasp.agent.redact.EventRedactor} removes from the output of
+ * {@link JsonEventLogger}: Referer URL credentials, rule messages without a request body,
  * SQL literal passwords, JNDI URL credentials, and OS command secrets.
  */
 final class EventRedactionTest {
 
   @Test
-  void primaryJsonEventRedactsRefererUriMessageSqlJndiAndCommandSecrets() {
+  void theJsonEventRedactsRefererUriMessageSqlJndiAndCommandSecrets() {
     ByteArrayOutputStream stdout = new ByteArrayOutputStream();
     ByteArrayOutputStream stderr = new ByteArrayOutputStream();
     JsonEventLogger logger =
@@ -90,7 +90,7 @@ final class EventRedactionTest {
           "msg_pass",
           "msg_sql_pw",
         }) {
-      assertFalse(json.contains(secret), "secret leaked into primary JSON event: " + secret + "\n" + json);
+      assertFalse(json.contains(secret), "secret leaked into the JSON event: " + secret + "\n" + json);
     }
 
     // Investigation structure remains intact.
@@ -104,7 +104,7 @@ final class EventRedactionTest {
   }
 
   @Test
-  void primaryRedactsLongSqlBeforeTruncationPercentEncodedQueryUrlsAndPreservesFilePaths() {
+  void redactsLongSqlBeforeTruncationPercentEncodedQueryUrlsAndPreservesFilePaths() {
     ByteArrayOutputStream stdout = new ByteArrayOutputStream();
     ByteArrayOutputStream stderr = new ByteArrayOutputStream();
     JsonEventLogger logger =

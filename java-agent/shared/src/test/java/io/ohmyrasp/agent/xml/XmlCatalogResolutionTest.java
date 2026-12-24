@@ -139,9 +139,9 @@ final class XmlCatalogResolutionTest {
     assertTrue(XmlCatalogResolution.defaultCatalogPolicy(ControlSnapshot.startup(StartupSettings.Mode.BLOCK)));
     assertFalse(XmlCatalogResolution.defaultCatalogPolicy(null));
     assertFalse(XmlCatalogResolution.defaultCatalogPolicy(new ControlSnapshot(
-        StartupSettings.Mode.BLOCK, false, true, true, Collections.singletonMap("xxe_protocol", true), 1, null, null)));
+        StartupSettings.Mode.BLOCK, true, Collections.singletonMap("xxe_protocol", true), null, null, null, 1L)));
     assertFalse(XmlCatalogResolution.defaultCatalogPolicy(new ControlSnapshot(
-        StartupSettings.Mode.BLOCK, false, true, true, Collections.<String, Boolean>emptyMap(), 1, "{}", null)));
+        StartupSettings.Mode.BLOCK, true, null, "{}", null, null, 1L)));
   }
 
   @Test

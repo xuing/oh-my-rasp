@@ -6,32 +6,29 @@ import io.ohmyrasp.agent.rules.OutsideRequest;
 public final class BackgroundObservation {
   private BackgroundObservation() {}
 
-  public static boolean eligible(ControlSnapshot control, boolean request, String action,
+  /** Whether a finding, which the caller knows was made outside a request, has a shape builds and servers produce. */
+  public static boolean eligible(ControlSnapshot control, String action,
       String algorithm, String basis, String operand, int argc) {
-    if (request || !"log".equals(action) || control == null || !control.usesDefaultRules()) {
+    if (!"log".equals(action) || control == null || !control.usesDefaultRules()) {
       return false;
     }
-    String family = OutsideRequest.family(algorithm);
-    if (OutsideRequest.scope(family, basis) != OutsideRequest.REQUEST_ONLY) return false;
-    if ("writeFile_script".equals(family) || "file_script_write".equals(family)) {
+    if (OutsideRequest.scope(algorithm, basis) != OutsideRequest.REQUEST_ONLY) return false;
+    if ("writeFile_script".equals(algorithm)) {
       return "deployment_artifact".equals(basis) || "source_webroot".equals(basis);
     }
-    if ("java_compile_runtime".equals(family) || "java_compile_runtime_execution".equals(family)) {
+    if ("java_compile_runtime".equals(algorithm)) {
       return basis == null;
     }
     if (operand == null) return false;
-    if ("local_entity".equals(basis) && ("xxe_protocol".equals(family) || "xxe_external_entity_protocol".equals(family))) {
-      // Backports record the entity name and the system ID together.
-      String id = "xxe_protocol".equals(family) ? operand : operand.substring(operand.indexOf(' ') + 1);
-      return id.startsWith("file:/") && !id.startsWith("file://") && id.indexOf('%') < 0
-          && id.indexOf('?') < 0 && id.indexOf('#') < 0 && id.indexOf('\\') < 0 && !id.contains("/../")
-          && (id.endsWith(".dtd") || id.endsWith(".xsd"));
+    if ("local_entity".equals(basis) && "xxe_protocol".equals(algorithm)) {
+      return operand.startsWith("file:/") && !operand.startsWith("file://") && operand.indexOf('%') < 0
+          && operand.indexOf('?') < 0 && operand.indexOf('#') < 0 && operand.indexOf('\\') < 0
+          && !operand.contains("/../") && (operand.endsWith(".dtd") || operand.endsWith(".xsd"));
     }
-    if ("jmx_connector_lookup".equals(basis) && ("jndi_remote_lookup".equals(family) || "jndi_disable_all".equals(family))) {
+    if ("jmx_connector_lookup".equals(basis) && "jndi_disable_all".equals(algorithm)) {
       return io.ohmyrasp.agent.naming.LookupRoute.isLocalJmxRegistry(operand);
     }
-    if ("script_evaluation".equals(basis) && ("command_execution_exploit_primitive".equals(family)
-        || "script_runtime".equals(family))) {
+    if ("script_evaluation".equals(basis) && "script_runtime".equals(algorithm)) {
       String cmd = operand.startsWith("/usr/bin/") ? operand.substring(9) : operand;
       return (argc == 2 && "git --version".equals(cmd))
           || (argc == 3 && "git branch --show-current".equals(cmd))

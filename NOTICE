@@ -10,9 +10,9 @@ Third-party components bundled in the distributed agent JAR
 
 The OhMyRASP Java agent JAR shades (relocates and embeds) the following
 third-party libraries. Their classes are relocated under
-`io.ohmyrasp.agent.shaded.*` to avoid conflicting with the instrumented
-application's own dependencies, but the original license terms continue to
-apply to that code.
+`io.ohmyrasp.agent.shaded.*` and `io.ohmyrasp.agent.lowered.*` to avoid
+conflicting with the instrumented application's own dependencies, but the
+original license terms continue to apply to that code.
 
   ASM — a Java bytecode manipulation and analysis framework
     Modules:   org.ow2.asm:asm, org.ow2.asm:asm-commons (relocated to
@@ -25,6 +25,34 @@ apply to that code.
     modification, are permitted provided that the conditions of the
     BSD-3-Clause license are met. The full license text is available at
     https://asm.ow2.io/license.html
+
+  JvmDowngrader — API stand-in classes used by the lowered agent
+    Modules:   xyz.wagyourtail.jvmdowngrader:jvmdowngrader 2.0.1 (the stand-in
+               classes the agent calls, relocated to io.ohmyrasp.agent.lowered)
+    Copyright: (C) 2024 William Gray
+    License:   LGPL-2.1 (the project is offered under LGPL-2.1 or a commercial
+               licence; OhMyRASP uses it under LGPL-2.1)
+    Home:      https://github.com/unimined/JvmDowngrader
+
+    The agent is written for Java 21. The build lowers its class files to
+    Java 8 with JvmDowngrader, which replaces calls to library methods newer
+    than Java 8 with stand-in classes from its own library and copies those
+    classes into the agent JAR. The tool itself is not distributed.
+
+    What the LGPL-2.1 asks of a distributor of the agent JAR, and how this
+    project meets it:
+      - Say that the library is used and that the LGPL covers it: this file,
+        and META-INF/NOTICE inside the JAR.
+      - Ship a copy of the licence: java-agent/licenses/LGPL-2.1.txt, packed
+        into the JAR as META-INF/licenses/LGPL-2.1.txt.
+      - Let the recipient modify the library and rebuild the combined work
+        (section 6): the stand-in classes are unmodified apart from their
+        package name, their source is the upstream repository at tag 2.0.1,
+        and the complete source and build of the agent are in this repository
+        (java-agent/agents/all/build.gradle.kts runs the lowering).
+    The stand-in classes stay under the LGPL-2.1; the rest of the JAR stays
+    under the Apache License 2.0. Anyone who redistributes the JAR must keep
+    both notices and the licence text with it.
 
 ------------------------------------------------------------------------------
 Third-party services in the control plane and console

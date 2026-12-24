@@ -91,25 +91,23 @@ final class ModuleCacheTest {
   }
 
   @Test void onlyTheConstructorOpeningTheFileChecksThePath() throws Exception {
-    for (final boolean backport : new boolean[] {true, false}) {
-      final int[] calls = new int[1];
-      new ClassReader("java.io.FileOutputStream").accept(new ClassVisitor(Opcodes.ASM9) {
-        @Override public MethodVisitor visitMethod(int access, String name, final String desc,
-            String signature, String[] exceptions) {
-          if (!name.equals("<init>")) return null;
-          MethodVisitor sink = new MethodVisitor(Opcodes.ASM9) {
-            @Override public void visitMethodInsn(int op, String owner, String method, String descriptor, boolean itf) {
-              if ("fixture/Hooks".equals(owner)) {
-                assertEquals("(Ljava/io/File;Z)V", desc);
-                assertEquals(backport ? "beforeFileWrite" : "beforeFileWriteObject", method);
-                calls[0]++;
-              }
+    final int[] calls = new int[1];
+    new ClassReader("java.io.FileOutputStream").accept(new ClassVisitor(Opcodes.ASM9) {
+      @Override public MethodVisitor visitMethod(int access, String name, final String desc,
+          String signature, String[] exceptions) {
+        if (!name.equals("<init>")) return null;
+        MethodVisitor sink = new MethodVisitor(Opcodes.ASM9) {
+          @Override public void visitMethodInsn(int op, String owner, String method, String descriptor, boolean itf) {
+            if ("fixture/Hooks".equals(owner)) {
+              assertEquals("(Ljava/io/File;Z)V", desc);
+              assertEquals("beforeFileWriteObject", method);
+              calls[0]++;
             }
-          };
-          return StreamReadVisitor.outputConstructor(sink, access, desc, "fixture/Hooks", backport);
-        }
-      }, ClassReader.EXPAND_FRAMES);
-      assertEquals(1, calls[0]);
-    }
+          }
+        };
+        return StreamReadVisitor.outputConstructor(sink, access, desc, "fixture/Hooks");
+      }
+    }, ClassReader.EXPAND_FRAMES);
+    assertEquals(1, calls[0]);
   }
 }

@@ -68,12 +68,10 @@ class GatesTest(unittest.TestCase):
                 p.startswith(directory + "/") or directory + "/" == p[:len(directory) + 1] for p in g.paths)]
             self.assertTrue(covered, f"no gate lists a path under {directory}/ (for example {sample})")
 
-    def test_probe_sweep_covers_the_line_jars_and_the_universal_jar(self):
-        commands = gates.BY_ID["agent-probes"].commands
-        self.assertEqual(len(commands), 2)
-        self.assertNotIn("--artifact", commands[0])
-        self.assertIn("--artifact all", commands[1])
-        self.assertEqual(commands[0].replace("check-agent.sh ", "check-agent.sh --artifact all "), commands[1])
+    def test_the_probe_sweep_covers_every_jdk_of_the_ci_matrix(self):
+        rows = re.findall(r'^ +- line: (\S+)$', (WORKFLOWS / "agent.yml").read_text(), re.M)
+        self.assertEqual(gates.BY_ID["agent-probes"].commands,
+                         (f"java-agent/scripts/check-agent.sh --line {','.join(rows)} all",))
 
     def test_ratchet_command_is_augmented_with_a_valid_base_ref(self):
         command = "python3 scripts/ratchet_baseline.py --check"
@@ -100,16 +98,14 @@ class GatesTest(unittest.TestCase):
             return [gate.id for gate, _ in gates.select(paths, slow)]
         self.assertEqual(ids(["README.md"]), ["docs"])
         self.assertEqual(ids(["daemon/src/main.rs"]), ["docs", "daemon"])
-        self.assertEqual(ids(["java-agent/agents/java11/src/main/java/X.java"]),
-                         ["docs", "agent-parity", "agent-backports", "packaged-readers", "agent-tooling"])
-        self.assertEqual(ids(["java-agent/shared/src/main/java/X.java"]),
-                         ["docs", "agent-primary", "agent-backports", "packaged-readers", "agent-tooling"])
+        for module in ("agents/java21", "shared"):
+            self.assertEqual(ids([f"java-agent/{module}/src/main/java/X.java"]),
+                             ["docs", "agent", "packaged-readers", "agent-tooling"])
         self.assertIn("packaged-readers", ids(["scripts/coverage-dashboard/ArchivedClassifiers.java"]))
         self.assertNotIn("packaged-readers", ids(["scripts/coverage-dashboard/dashboard.css"]))
         self.assertIn("agent-probes", ids(["java-agent/shared/src/main/java/X.java"], slow=True))
-        # The agent-daemon contract examples are read by the agent tests on every line and by the daemon tests.
-        self.assertEqual(ids(["java-agent/contracts/agent-daemon/control/mode-block.json"]),
-                         ["docs", "agent-primary", "agent-backports", "daemon"])
+        # The agent-daemon contract examples are read by the agent's tests and by the daemon's tests.
+        self.assertEqual(ids(["java-agent/contracts/agent-daemon/control/mode-block.json"]), ["docs", "agent", "daemon"])
         self.assertEqual(ids(["java-agent/probes/file-read/check.py"]), ["docs", "probe-registry", "probe:file-read"])
         # The library list and the recorded hook maps are inputs of the hook-targets probe and of a generated doc.
         for path in ("java-agent/probes/hook-targets/libraries.toml", "java-agent/probes/hook-targets/recorded/primary.txt"):

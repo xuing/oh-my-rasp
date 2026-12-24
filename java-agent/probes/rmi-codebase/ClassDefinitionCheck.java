@@ -42,7 +42,7 @@ public final class ClassDefinitionCheck {
     if (blocked != deny) throw new AssertionError("wrong definition decision for " + name);
   }
 
-  static void check(String track, String mode) throws Exception {
+  static void check(String mode) throws Exception {
     AtomicInteger reads = new AtomicInteger();
     HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     byte[] archive = reportArchive();
@@ -103,7 +103,7 @@ public final class ClassDefinitionCheck {
         checkDefinition(loader, "fixture.reports.Delegated", "block".equals(mode));
       }
       URL member = new URL("jar:" + new URL(origin, "/selected.jar") + "!/weekly.txt");
-      try (HttpTransportCheck.Scope selected = new HttpTransportCheck.Scope(track, member.toString())) {
+      try (HttpTransportCheck.Scope selected = new HttpTransportCheck.Scope(member.toString())) {
         URLConnection configured = member.openConnection();
         boolean blocked = false;
         try (InputStream in = configured.getInputStream()) {

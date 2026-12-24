@@ -3,13 +3,13 @@ package io.ohmyrasp.agent.rules;
 import java.util.Locale;
 
 /**
- * Whether a finding blocks when nothing ties it to an HTTP request, the same on every agent line.
+ * Whether a finding blocks when nothing ties it to an HTTP request.
  *
  * <p><b>Inside a request.</b> A finding is inside a request when it carries request evidence: the thread serves an
  * HTTP request, or the hook carries the request that started the operation onto the thread doing it (an HTTP client
  * exchange submitted during a request, a directory walk a request selected, an XML attachment read for a request),
- * or the hook holds the HTTP request itself (the Spark and YARN submission checks, the DataEase filter). Both engines
- * decide with that one definition: a finding with request evidence blocks in block mode wherever it runs.
+ * or the hook holds the HTTP request itself (the Spark and YARN submission checks, the DataEase filter). A finding
+ * with request evidence blocks in block mode wherever it runs.
  *
  * <p><b>Outside a request</b> a finding falls in one of these classes, by what shows the attack ({@link #scope}):
  *
@@ -25,17 +25,16 @@ import java.util.Locale;
  *   <li>{@link #REQUEST_ONLY}: blocks only with request evidence and logs outside a request whatever the setting says.
  *       Kinds: the JDK's JMX RMI connector resolving its own registry for a client's
  *       {@code service:jmx:rmi:///jndi/rmi://...} URL ({@code jmx_connector_lookup}), the protocol's own plumbing
- *       rather than an attacker-chosen name; the primary's {@code ssrf_protocol}, {@code ssrf_obfuscate} and {@code ssrf_userinput}, rules
- *       defined against a request that the backports do not have and that only logged outside one before this
- *       setting existed ({@code ssrf_obfuscate} reports any URL {@code java.net.URI} cannot parse, a JAR path with a
- *       space included); a connection to the cloud metadata address made by a cloud provider's own credential or
- *       metadata client ({@link #scopeHere}); build-tool compilations and general-purpose script-engine process
- *       launches, which ordinary programs perform outside a request; individual file-write findings whose decision
- *       basis names a build artifact or a source directory; and XML entity findings except one naming a protected
- *       host file.
- *   <li>{@link #ALERT_ONLY}: recorded inside and outside a request and never blocks on its own. On the primary line
- *       an explicit policy rule selecting the finding with {@code block} is the operator's opt-in and still blocks;
- *       legacy and force flags do not.
+ *       rather than an attacker-chosen name; {@code ssrf_protocol}, {@code ssrf_obfuscate} and
+ *       {@code ssrf_userinput}, rules defined against a request ({@code ssrf_obfuscate} reports any URL
+ *       {@code java.net.URI} cannot parse, a JAR path with a space included); a connection to the cloud metadata
+ *       address made by a cloud provider's own credential or metadata client ({@link #scopeHere}); build-tool
+ *       compilations and general-purpose script-engine process launches, which ordinary programs perform outside a
+ *       request; individual file-write findings whose decision basis names a build artifact or a source directory;
+ *       and XML entity findings except one naming a protected host file.
+ *   <li>{@link #ALERT_ONLY}: recorded inside and outside a request and never blocks on its own. An explicit policy
+ *       rule selecting the finding with {@code block} is the operator's opt-in and still blocks; legacy and force
+ *       flags do not.
  * </ul>
  *
  * <p><b>Trust boundary of the cloud client allowance.</b> The client is recognised by a frame of a listed class on
@@ -44,13 +43,17 @@ import java.util.Locale;
  * path. It cannot do so for a finding with request evidence: that blocks whatever the stack holds.
  *
  * <p>The setting is the control document's top-level {@value #CONTROL_KEY} member (the host's), the policy's
- * {@code config.hardening.outside_request} (the cloud's), and at start-up the system property {@value #PROPERTY}, the
- * environment variable {@value #ENVIRONMENT} or the baked {@value #CONTROL_KEY} of
- * {@code META-INF/ohmyrasp-shirudo.properties}, resolved like {@code mode}; the primary line (Java 21 and 25) also reads
- * the agent argument {@value #CONTROL_KEY} first, the backport lines read no agent argument.
+ * {@code config.hardening.outside_request} (the cloud's), and at start-up the agent argument {@value #CONTROL_KEY},
+ * the system property {@value #PROPERTY}, the environment variable {@value #ENVIRONMENT} or the baked
+ * {@value #CONTROL_KEY} of {@code META-INF/ohmyrasp-shirudo.properties}, resolved like {@code mode}.
  * docs/detection.md has the table of every family this classifies, with the reason for each.
  *
- * <p>Java 8 source with no lambdas: the backport lines read it from their hooks.
+ * <p><b>Rule names.</b> The agent asks with the ids it writes. Two sources hold other names of the same rules: a
+ * custom rule's id is the operator's own word, and the offline replay feeds back events that older agents recorded.
+ * {@link #family} takes the {@code java8_}, {@code java11_} or {@code java17_} prefix of such a name off, and the
+ * tables below list the names that then remain.
+ *
+ * <p>Java 8 source with no lambdas: this module is not lowered, and hooks call this class.
  */
 public final class OutsideRequest {
   /** The member of the control document, the policy's hardening section, the agent argument and the baked property. */
@@ -72,14 +75,15 @@ public final class OutsideRequest {
   public static final int ALERT_ONLY = 3;
 
   /**
-   * Rule ids (primary) and families (backport, without the line prefix) whose every finding is intrinsic. Each is
-   * an exploit primitive by its shape, or a product exploit chain the engine recognises by its own frames.
+   * Rules whose every finding is intrinsic. Each is an exploit primitive by its shape, or a product exploit chain the
+   * engine recognises by its own frames.
    */
   private static final String[] INTRINSIC_RULES = {
     "base64_avx512_tail_underflow",
     // A JNDI lookup whose name is a remote naming URL: the URL context resolves a remote reference and its factory.
     "jndi_disable_all",
     "jndi_jaas_config",
+    // The two rules above in events of older agents.
     "jndi_remote_lookup",
     "jaas_jndi_remote_provider",
     // Spring dispatched an initializer from HTTP-backed XML to ProcessBuilder.start.
@@ -90,13 +94,10 @@ public final class OutsideRequest {
     "request_jwt_verification_failure",
   };
 
-  /** Rule id or family prefixes whose every finding is intrinsic: a listed type chosen by a decoder. */
+  /** Rule id prefixes whose every finding is intrinsic: a listed type chosen by a decoder. */
   private static final String[] INTRINSIC_PREFIXES = {"deserialization_"};
 
-  /**
-   * Primary rule ids whose every finding is request-only: defined against a request, with no backport counterpart,
-   * and logged outside a request before {@code outside_request} existed.
-   */
+  /** Rules whose every finding is request-only. Each comes with what reaches it outside a request. */
   private static final String[] REQUEST_ONLY_RULES = {
     // A protocol (ftp:, ldap:, gopher:...) or a URL java.net.URI cannot parse (a file or JAR location with a space,
     // which class loading opens at start-up).
@@ -105,11 +106,11 @@ public final class OutsideRequest {
     // Request input selecting an internal destination; outside a request only a redirect or a managed policy's
     // destination-only candidate reaches it.
     "ssrf_userinput",
-    // Build tools compile sources outside a request.
+    // Build tools compile sources outside a request. The second name is the one in events of older agents.
     "java_compile_runtime",
     "java_compile_runtime_execution",
     // Programs fetch remote schemas and DTDs themselves outside a request; a protected host file is the exception
-    // by basis below.
+    // by basis below. The second name is the one in events of older agents.
     "xxe_protocol",
     "xxe_external_entity_protocol",
   };
@@ -120,7 +121,7 @@ public final class OutsideRequest {
     "request_default_credential",
   };
 
-  /** Rule ids and families whose finding is a connection to the cloud metadata address. */
+  /** Rules whose finding is a connection to the cloud metadata address; events of older agents have the second name. */
   private static final String[] CLOUD_METADATA_RULES = {"ssrf_aws", "ssrf_cloud_metadata"};
 
   /**
@@ -176,22 +177,21 @@ public final class OutsideRequest {
   private static final Object[][] BASES = {
     // An XML attachment reference (CXF XOP) that opened a host file: no MTOM document names a file.
     {"attachment_file_open", Integer.valueOf(INTRINSIC)},
-    // A process started under a deserializer: the gadget chain ran.
+    // Spring's initializer started a process from HTTP-backed XML.
+    {"remote_bean_init_dispatch", Integer.valueOf(INTRINSIC)},
+    // In events of older agents: a process started under a deserializer, where the gadget chain ran, and
+    // exploit-shaped process arguments.
     {"object_deserialization", Integer.valueOf(INTRINSIC)},
     {"xml_deserialization", Integer.valueOf(INTRINSIC)},
-    // Spring's initializer on the backports' command family.
-    {"remote_bean_init_dispatch", Integer.valueOf(INTRINSIC)},
-    // Exploit-shaped process arguments on the backports' command family.
     {"command_arguments", Integer.valueOf(INTRINSIC)},
     // Shell operators in the program RocketMQ's filter-server manager launches (CVE-2023-33246).
     {"configuration_launcher", Integer.valueOf(INTRINSIC)},
     // A process started under an expression language (OGNL, SpEL, MVEL, JEXL, EL, a template engine, XPath, Jiffle):
     // expression injection reaching the process API. It often runs where no servlet request is tracked (a Struts
-    // filter, WebFlux, Netty), so it blocks there too. A general-purpose script engine (Groovy, JavaScript,
-    // javax.script: script_evaluation), a database Java routine (database_stack) and an XXL-JOB executor's shell job
-    // (scheduled_script) start processes on purpose as well: those follow the setting.
+    // filter, WebFlux, Netty), so it blocks there too.
     {"expression_evaluation", Integer.valueOf(INTRINSIC)},
-    // A general-purpose script engine starting an ordinary process: build tools do this themselves outside a request.
+    // A general-purpose script engine (Groovy, JavaScript, javax.script) starting an ordinary process: build tools do
+    // this themselves outside a request.
     // A server that runs its clients' scripts (ScriptService) is the attack surface itself, so its script_service
     // basis is absent here and stays context.
     {"script_evaluation", Integer.valueOf(REQUEST_ONLY)},
@@ -212,9 +212,9 @@ public final class OutsideRequest {
   private OutsideRequest() {}
 
   /**
-   * The class of a finding of {@code rule} (a primary rule id, or a backport family without the line prefix) made on
-   * {@code basis} (its {@code decision_basis}, or null): {@link #CONTEXT}, {@link #INTRINSIC}, {@link #REQUEST_ONLY}
-   * or {@link #ALERT_ONLY}.
+   * The class of a finding of {@code rule} (as {@link #family} returns it) made on {@code basis} (its
+   * {@code decision_basis}, or null): {@link #CONTEXT}, {@link #INTRINSIC}, {@link #REQUEST_ONLY} or
+   * {@link #ALERT_ONLY}.
    */
   public static int scope(String rule, String basis) {
     if (basis != null) {
@@ -299,7 +299,7 @@ public final class OutsideRequest {
     return scope == CONTEXT && outsideRequestBlocks;
   }
 
-  /** {@code rule} without a backport line prefix ({@code java8_}, {@code java11_}, {@code java17_}). */
+  /** {@code rule} without a {@code java8_}, {@code java11_} or {@code java17_} prefix; see the class comment. */
   public static String family(String rule) {
     if (rule == null || !rule.startsWith("java")) {
       return rule;
@@ -333,27 +333,6 @@ public final class OutsideRequest {
       return Boolean.FALSE;
     }
     return null;
-  }
-
-  private static final String[] POLICY_PATH = {"config", "hardening", CONTROL_KEY};
-
-  /**
-   * Whether the cloud's policy permits blocking outside a request: false when its {@code config.hardening} sets
-   * {@value #CONTROL_KEY} to {@code log}, true otherwise (absent, null, {@code block}, a value nobody accepts, a
-   * policy that is not a JSON object, or no policy). Blocking outside a request needs both this and the host's
-   * setting, as blocking a hardening finding needs both the top-level {@code mode} and the policy's
-   * {@code hardening.mode}: withdrawing the policy withdraws its setting with it.
-   */
-  public static boolean policyPermitsBlocking(String policy) {
-    if (policy == null) {
-      return true;
-    }
-    try {
-      Object value = io.ohmyrasp.agent.util.ControlDocument.valueAt(policy, POLICY_PATH);
-      return !(value instanceof String) || !Boolean.FALSE.equals(parse((String) value));
-    } catch (IllegalArgumentException malformed) {
-      return true;
-    }
   }
 
   private static boolean contains(String[] values, String value) {

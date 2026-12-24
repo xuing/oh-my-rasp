@@ -8,16 +8,16 @@ This guide covers two ways to run OhMyRASP: downloading pre-built release artifa
 
 ### Option A: Pre-built releases
 
-Download immutable release artifacts from [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases). Each release ships the artifacts listed in the [Release Runbook](runbooks/release.md) (the universal and per-line standard Java agent JARs, the universal and per-line standalone shirudo upatch JARs and the bundle, the Rust host daemon tarball, the Helm chart archive, and checksums) plus GHCR container images (`ghcr.io/<namespace>/control-api:<version>`, the API with the web console) and an OCI Helm chart (`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`).
+Download immutable release artifacts from [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases). Each release ships the artifacts listed in the [Release Runbook](runbooks/release.md) (the Java agent JAR, the standalone shirudo upatch JAR and its bundle, the Rust host daemon tarball, the Helm chart archive, and checksums) plus GHCR container images (`ghcr.io/<namespace>/control-api:<version>`, the API with the web console) and an OCI Helm chart (`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`).
 
-Start with the universal agent JAR, `ohmyrasp-agent-all.jar`: it runs on Java 8 to 25 and starts the agent line that fits the JVM. To pin one line instead, pick the standard agent JAR that matches your JDK: `ohmyrasp-agent-java21.jar` (JDK 21 and JDK 25), `ohmyrasp-agent-java17.jar` (JDK 17), `ohmyrasp-agent-java11.jar` (JDK 11), `ohmyrasp-agent-java8.jar` (JDK 8). For shirudo, install the universal upatch `ohmyrasp` (`ohmyrasp.jar`); the per-line shirudo upatch JARs follow the same pattern (`ohmyrasp-{java21,java17,java11,java8}.jar`).
+The agent JAR is `ohmyrasp-agent-all.jar`: one file for Java 8 and every later version. For shirudo, install the `ohmyrasp` package (`ohmyrasp.jar`), which is the same agent with its settings baked in.
 
 Verify checksums and GitHub provenance attestations after downloading:
 
 ```bash
 VERSION="<version>"   # the release you downloaded, without the leading v
 sha256sum -c SHA256SUMS.txt
-gh attestation verify ohmyrasp-agent-java21.jar -R xuing/oh-my-rasp
+gh attestation verify ohmyrasp-agent-all.jar -R xuing/oh-my-rasp
 gh attestation verify "ohmyrasp-shirudo-upatches-${VERSION}.tar.gz" -R xuing/oh-my-rasp
 gh attestation verify ohmyrasp-daemon-linux-amd64.tar.gz -R xuing/oh-my-rasp
 gh attestation verify "ohmyrasp-control-${VERSION}.tgz" -R xuing/oh-my-rasp
@@ -170,39 +170,9 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
   gradle --no-daemon :agents:all:agentAllJar
 ```
 
-Output: `java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar`, the universal JAR for any supported Java. For a JAR that holds only the Java 21 and later line (JDK 21 and JDK 25), build `:agents:java21:agentJava21Jar` instead (`java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar`).
+Output: `java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar`, the JAR to attach on any supported Java.
 
-> **Note:** Always use the shaded fat JAR produced by `agentAllJar` or `agentJava{8,11,17,21}Jar`. The thin JAR (`ohmyrasp-agent-java21-thin.jar`) produced by the plain `jar` task lacks relocated ASM dependencies.
-
-#### Per-line agents (Java 8 / 11 / 17 / 21+)
-
-Run these from `java-agent/` with `GRADLE_IMAGE` set as above.
-
-```bash
-# Java 8:
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java8:agentJava8Jar
-# Output: java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar
-
-# Java 11:
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java11:agentJava11Jar
-# Output: java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar
-
-# Java 17:
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java17:agentJava17Jar
-# Output: java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar
-
-# Java 21+ (JDK 21 and JDK 25):
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java21:agentJava21Jar
-# Output: java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar
-```
+> **Note:** Always attach the JAR that `agentAllJar` builds. The plain `jar` task of `agents/java21` packs Java 21 classes without the ASM library the agent needs, so its JAR cannot run as an agent.
 
 ### Attach the agent: standalone mode
 
@@ -223,7 +193,7 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 ### Attach the agent: daemonless shirudo mode
 
-For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the universal shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agents:all:shirudoUpatchJar`): every JVM on the host gets the line that fits its Java version. Hosts pinned to one Java version can use the per-line upatch JARs (`ohmyrasp-{java8,java11,java17,java21}.jar`) built via `:agents:java{8,11,17,21}:shirudoUpatchJar`. They embed signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `control=none`, `log=stderr`, `latency_sample=0`), start zero background threads by default (no control poller, and no file-writer thread unless `log` is overridden to a file at start-up), and install via `shirudo bpm install` or `-javaagent:/run/shirudo-java/<name>.jar`. See [Shirudo Java Upatches](../deploy/shirudo/README.md).
+For immutable, daemonless deployments without `/tmp/ohmyrasp-control.json` or `/tmp/ohmyrasp-events.jsonl`, install the shirudo upatch `ohmyrasp` (`ohmyrasp.jar`, built by `:agents:all:shirudoUpatchJar`): it protects every JVM on the host from Java 8 on. The JAR embeds signed `META-INF/ohmyrasp-shirudo.properties` (`standalone=true`, `lock_config=true`, `mode=block`, `outside_request=block`, `control=none`, `log=stderr`, `latency_sample=0`), starts zero background threads by default (no control poller, and no file-writer thread unless `log` is overridden to a file at start-up), and installs via `shirudo bpm install` or `-javaagent:/run/shirudo-java/ohmyrasp.jar`. See [Shirudo Java Upatches](../deploy/shirudo/README.md).
 
 ### Attach the agent: connected to the control plane
 

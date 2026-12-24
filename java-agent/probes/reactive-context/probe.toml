@@ -1,6 +1,6 @@
 [applies]
-family = "primary"
-why = "WebFlux request attribution is implemented on the primary agent"
+min_jdk = 17
+why = "the Spring Boot 4 libraries it is checked with need Java 17"
 
 [[fixture]]
 flag = "--libs"

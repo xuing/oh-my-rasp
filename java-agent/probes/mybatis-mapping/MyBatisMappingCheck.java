@@ -54,7 +54,7 @@ public class MyBatisMappingCheck {
       new PreparedStatementHandler(null, ms, parameters, RowBounds.DEFAULT, null, bound).prepare(connection, null);
     } catch (RuntimeException failure) {
       for (Throwable t = failure; t != null; t = t.getCause()) {
-        if (t.getClass().getSimpleName().endsWith("RaspBlockException")) blocked = true;
+        if (t.getClass().getSimpleName().equals("OhMyRaspBlockException")) blocked = true;
       }
       if (!blocked) throw failure;
     }

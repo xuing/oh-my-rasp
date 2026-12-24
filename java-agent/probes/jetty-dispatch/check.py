@@ -1,4 +1,4 @@
-"""Check scoped Jetty servlet observations and explicit wrapper admission on packaged agents."""
+"""Check scoped Jetty servlet observations and explicit wrapper admission with the packaged agent."""
 import argparse
 import json
 import os

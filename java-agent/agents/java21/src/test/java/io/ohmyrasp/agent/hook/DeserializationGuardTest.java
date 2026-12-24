@@ -9,6 +9,7 @@ import com.mchange.v2.c3p0.WrapperConnectionPoolDataSource;
 import com.mchange.v2.c3p0.impl.DbAuth;
 import com.mchange.v2.c3p0.impl.DefaultConnectionTester;
 import com.mchange.v2.c3p0.impl.PoolBackedDataSourceBase;
+import io.ohmyrasp.agent.platform.Jdk9SerialFilter;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -29,7 +30,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Unit coverage for serial-filter decisions. The packaged probe exercises filter selection in fresh JVMs.
+ * Unit coverage for serial-filter decisions, through the filter the platform weaves in on Java 9 and later. The packaged probe exercises filter selection in fresh JVMs.
  */
 final class DeserializationGuardTest {
 
@@ -38,6 +39,8 @@ final class DeserializationGuardTest {
 
   @BeforeEach
   void clean() {
+    // What the start does: the code the platform weaves into ObjectInputStream asks this decision.
+    DeserializationGuard.install();
     System.clearProperty("ohmyrasp.block");
     System.clearProperty("ohmyrasp.force_block");
     // Ensure no active request leaks in from another test in the same JVM.
@@ -56,8 +59,8 @@ final class DeserializationGuardTest {
   void benignClassIsUndecidedEvenInBlockMode() {
     System.setProperty("ohmyrasp.block", "true");
 
-    assertEquals(Status.UNDECIDED, DeserializationGuard.check("java.util.ArrayList"));
-    assertEquals(Status.UNDECIDED, DeserializationGuard.check("java.lang.String"));
+    assertFalse(DeserializationGuard.rejects("java.util.ArrayList"));
+    assertFalse(DeserializationGuard.rejects("java.lang.String"));
   }
 
   @Test
@@ -69,7 +72,7 @@ final class DeserializationGuardTest {
       for (Object value : values) out.writeObject(value);
     }
     try (var in = new ObjectInputStream(new ByteArrayInputStream(buffer.toByteArray()))) {
-      in.setObjectInputFilter(DeserializationGuard.filterOrGuard(null));
+      in.setObjectInputFilter(Jdk9SerialFilter.filterOrGuard(null));
       for (Object value : values) assertEquals(value, in.readObject());
     }
   }
@@ -79,7 +82,7 @@ final class DeserializationGuardTest {
     System.setProperty("ohmyrasp.block", "true");
     for (Class<?> type : List.of(ComboPooledDataSource.class, WrapperConnectionPoolDataSource.class,
         PoolBackedDataSourceBase.class)) {
-      assertEquals(Status.REJECTED, DeserializationGuard.check(new FakeFilterInfo(type)), type.getName());
+      assertTrue(DeserializationGuard.INSTANCE.rejects(type, null), type.getName());
     }
   }
 
@@ -95,7 +98,7 @@ final class DeserializationGuardTest {
       out.writeObject(numbers);
     }
     try (var in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
-      in.setObjectInputFilter(DeserializationGuard.filterOrGuard(null));
+      in.setObjectInputFilter(Jdk9SerialFilter.filterOrGuard(null));
       assertEquals("items: 7", ((GStringImpl) in.readObject()).toString());
       TreeSet<?> restored = (TreeSet<?>) in.readObject();
       assertEquals(NumberAwareComparator.class, restored.comparator().getClass());
@@ -107,7 +110,7 @@ final class DeserializationGuardTest {
   void listedGroovyInvocationAdaptersRetainTheirTypePolicy() {
     System.setProperty("ohmyrasp.block", "true");
     for (Class<?> adapter : List.of(ConvertedClosure.class, MethodClosure.class)) {
-      assertEquals(Status.REJECTED, DeserializationGuard.check(new FakeFilterInfo(adapter)));
+      assertTrue(DeserializationGuard.INSTANCE.rejects(adapter, null));
     }
   }
 
@@ -116,7 +119,7 @@ final class DeserializationGuardTest {
     System.setProperty("ohmyrasp.block", "true");
 
     assertTrue(OhMyRaspHooks.isDangerousDeserialization(DANGEROUS_GADGET));
-    assertEquals(Status.REJECTED, DeserializationGuard.check(DANGEROUS_GADGET));
+    assertTrue(DeserializationGuard.rejects(DANGEROUS_GADGET));
   }
 
   @Test
@@ -124,15 +127,15 @@ final class DeserializationGuardTest {
     // Monitor/legacy safety: without blocking enabled the guard observes but
     // never enforces, so nothing is rejected at the serial-filter level.
     assertFalse(OhMyRaspHooks.blockingEnabled());
-    assertEquals(Status.UNDECIDED, DeserializationGuard.check(DANGEROUS_GADGET));
+    assertFalse(DeserializationGuard.rejects(DANGEROUS_GADGET));
   }
 
   @Test
   void nullAndBlankClassNamesAreUndecided() {
     System.setProperty("ohmyrasp.block", "true");
 
-    assertEquals(Status.UNDECIDED, DeserializationGuard.check((String) null));
-    assertEquals(Status.UNDECIDED, DeserializationGuard.check("   "));
+    assertFalse(DeserializationGuard.rejects((String) null));
+    assertFalse(DeserializationGuard.rejects("   "));
   }
 
   @Test
@@ -169,7 +172,7 @@ final class DeserializationGuardTest {
           return Status.ALLOWED;
         };
 
-    Status status = DeserializationGuard.checkInput(previous, new FakeFilterInfo(java.util.ArrayList.class));
+    Status status = Jdk9SerialFilter.checkInput(previous, new FakeFilterInfo(java.util.ArrayList.class), null);
 
     assertEquals(1, delegated.get(), "pre-existing filter must be consulted on UNDECIDED");
     assertEquals(Status.ALLOWED, status, "delegated filter's decision must be honored");
@@ -185,7 +188,7 @@ final class DeserializationGuardTest {
           return Status.ALLOWED;
         };
 
-    Status status = DeserializationGuard.checkInput(previous, new FakeFilterInfo(java.lang.Runtime.class));
+    Status status = Jdk9SerialFilter.checkInput(previous, new FakeFilterInfo(java.lang.Runtime.class), null);
 
     assertEquals(Status.REJECTED, status);
     assertEquals(0, delegated.get(), "a dangerous gadget must be rejected without delegating");
@@ -193,8 +196,8 @@ final class DeserializationGuardTest {
 
   @Test
   void nullPreviousFilterCollapsesToUndecided() {
-    assertEquals(Status.UNDECIDED, DeserializationGuard.checkInput(
-        DeserializationGuard.filterOrGuard(null), new FakeFilterInfo(java.util.ArrayList.class)));
+    assertEquals(Status.UNDECIDED, Jdk9SerialFilter.checkInput(
+        Jdk9SerialFilter.filterOrGuard(null), new FakeFilterInfo(java.util.ArrayList.class), null));
   }
 
   @Test
@@ -205,7 +208,7 @@ final class DeserializationGuardTest {
           {"name":"Observe deserialization","hook":"deserialization","algorithm":"deserialization_blacklist",
            "action":"log","severity":"high","expression":"algorithm == \\"deserialization_blacklist\\""}]}
         """), "agent-one");
-    assertEquals(Status.UNDECIDED, DeserializationGuard.check(DANGEROUS_GADGET));
+    assertFalse(DeserializationGuard.rejects(DANGEROUS_GADGET));
   }
 
   /** Minimal {@link FilterInfo} that only carries a serial class. */

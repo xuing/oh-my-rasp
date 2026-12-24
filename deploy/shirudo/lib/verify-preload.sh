@@ -1,8 +1,8 @@
 #!/bin/sh
-# Verify that a built OhMyRASP agent/upatch JAR carries non-empty preload lists
-# (META-INF/ohmyrasp/preload/<module>.txt) for each line it can start, and that every
-# listed class exists inside the JAR. Mirrors Gradle's verifyPreloadLists task so
-# standalone Shirudo package builds enforce the same invariant before staging.
+# Verify that a built OhMyRASP agent JAR carries a non-empty preload list
+# (META-INF/ohmyrasp/preload/<module>.txt) for each module named, and that every listed
+# class exists inside the JAR. The Gradle task :agents:all:verifyAgentAllJars checks the same;
+# this script lets a package build enforce it on the JAR it is about to stage.
 #
 # Usage: deploy/shirudo/lib/verify-preload.sh <jar-path> <module> [module...]
 
@@ -34,7 +34,7 @@ with zipfile.ZipFile(jar_path, "r") as zf:
         list_entry = f"META-INF/ohmyrasp/preload/{module}.txt"
         if list_entry not in entries or entries[list_entry].is_dir():
             print(
-                f"verify-preload: {jar_path} can start {module} and has no {list_entry}",
+                f"verify-preload: {jar_path} has no {list_entry}",
                 file=sys.stderr,
             )
             sys.exit(1)

@@ -3,7 +3,7 @@ package io.ohmyrasp.agent.rules.request;
 import java.util.List;
 import java.util.Map;
 
-/** Request fields available to admission rules on every agent line. */
+/** The fields of a request that the request rules read. */
 public interface HttpRequestView {
   boolean active();
   String method();

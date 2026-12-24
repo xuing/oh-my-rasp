@@ -3,10 +3,7 @@ package io.ohmyrasp.agent.sql;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/**
- * Shared JDBC URL and SQL code-execution / code-loading rules for Derby and H2, used by both the
- * primary and backport Java agents. Plain Java 8 with zero {@code invokedynamic}.
- */
+/** Rules on the JDBC URLs and SQL statements that make Derby or H2 load or run code. */
 public final class JdbcCodeLoadingRules {
   private static final Pattern H2_CODE_CONTAINER =
       Pattern.compile("(?is)\\bcreate\\s+(?:alias|trigger)\\b");

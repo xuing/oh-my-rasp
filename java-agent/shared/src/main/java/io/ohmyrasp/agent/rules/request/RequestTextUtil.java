@@ -15,10 +15,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Plain Java 8 string, JSON, path, URL-decoding, and deserialization type helpers shared across
- * request-entry and request-body classifiers. Zero {@code invokedynamic}.
- */
+/** Text, JSON, path, decoding and type-name helpers of the request rules. */
 public final class RequestTextUtil {
   private static final Pattern XML_DECIMAL_ENTITY = Pattern.compile("&#(\\d{1,7});");
   private static final Pattern XML_HEX_ENTITY = Pattern.compile("(?i)&#x([0-9a-f]{1,6});");

@@ -1,4 +1,4 @@
-"""Verify servlet-entry enforcement and ordinary callback delivery against packaged agents."""
+"""Verify servlet-entry enforcement and ordinary callback delivery with the packaged agent."""
 import argparse
 import json
 import os
@@ -9,8 +9,7 @@ import sys
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
 sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
-from servlet_fixture import APIS, api_jar
+from servlet_fixture import APIS, api_jar  # noqa: E402
 
 
 def check_deferred(work, cp, namespace, agent, mode):
@@ -28,7 +27,7 @@ def check_deferred(work, cp, namespace, agent, mode):
     expected = "block" if mode == "block" else "log"
     if actions != [expected] * 12:
         raise SystemExit(f"unexpected {namespace} {mode} declarative actions: {actions}")
-    if not any(e.get("algorithm", "").endswith("request_default_credential") and e.get("action") == "log" for e in events):
+    if not any(e.get("algorithm") == "request_default_credential" and e.get("action") == "log" for e in events):
         raise SystemExit(f"missing {namespace} credential advisory")
 
 
@@ -38,9 +37,7 @@ def main():
     parser.add_argument("--api-dir", type=Path, required=True)
     args = parser.parse_args()
     agent = args.agent.resolve(strict=True)
-    track = agent_track.track(agent)
-    fixture_name = "BackportServletAdmissionCheck" if track else "ServletAdmissionCheck"
-    source = Path(__file__).with_name(fixture_name + ".java")
+    source = Path(__file__).with_name("ServletAdmissionCheck.java")
     for namespace in APIS:
         with tempfile.TemporaryDirectory() as work:
             api = api_jar(namespace, Path(work), args.api_dir)
@@ -57,20 +54,8 @@ def main():
                 log = Path(work) / f"{mode}.jsonl"
                 subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.control=none",
                                 "-Dohmyrasp.standalone=true", f"-Dohmyrasp.mode={mode}", f"-Dohmyrasp.log={log}",
-                                "-Dohmyrasp.log.sync=true", "-cp", cp, fixture_name, mode, *([str(track)] if track else [])], check=True)
+                                "-Dohmyrasp.log.sync=true", "-cp", cp, "ServletAdmissionCheck", mode], check=True)
                 events = [e for line in log.read_text().splitlines() if (e := json.loads(line)).get("algorithm")]
-                if track:
-                    action = "block" if mode == "block" else "log"
-                    reads = [e for e in events if e.get("algorithm") == f"java{track}_file_sensitive_read"]
-                    if (len(reads) != 1 or reads[0]["action"] != action
-                            or reads[0]["details"].get("decision_basis") != "request_selected_hosts"):
-                        raise SystemExit(f"unexpected query-only file receipts: {reads}")
-                    events = [e for e in events if e not in reads]
-                    if not events or any(e.get("algorithm") != f"java{track}_request_internal_identity"
-                                         or e["action"] != action or "/admin/reports" not in e["details"]["request"]
-                                         for e in events):
-                        raise SystemExit(f"unexpected {namespace} Java {track} {mode} receipts: {events}")
-                    continue
                 response_events = events[:2]
                 expected_rules = ["response_dataLeak", "xss_echo"]
                 evidence = [{"kind": "Bank Card"}, {"decision_basis": "verbatim_request_markup"}]

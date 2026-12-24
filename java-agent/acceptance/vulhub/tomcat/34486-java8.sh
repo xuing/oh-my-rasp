@@ -14,9 +14,10 @@ protected_http_port="${OHMYRASP_VULHUB_TOMCAT_34486_PROTECTED_HTTP_PORT:-19081}"
 protected_tribes_port="${OHMYRASP_VULHUB_TOMCAT_34486_PROTECTED_TRIBES_PORT:-19401}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/events.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
 source acceptance/lib/attack-tools.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 ysoserial_dir="${OHMYRASP_YSOSERIAL_DIR:-/tmp/ohmyrasp-ysoserial}"
 baseline_dir="logs/vulhub-tomcat-9.0.116-34486-java8-baseline"
 protected_dir="logs/vulhub-tomcat-9.0.116-34486-java8-protected"
@@ -132,46 +133,19 @@ wait_for_marker() {
 
 wait_for_agent_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 8 startup event for Tomcat CVE-2026-34486 protected container" >&2
-  exit 1
-}
-
-block_count() {
-  grep -Ec '"hook":"ObjectInputStream.resolveClass".*"algorithm":"java8_deserialization_gadget_class".*"action":"block"' \
-    "$protected_log" 2>/dev/null || true
-}
-
-wait_for_deserialization_block() {
-  local previous="$1"
-  local count
-  for attempt in $(seq 1 30); do
-    count="$(block_count)"
-    if (( count > previous )); then
-      printf 'deserialization_block_attempt=%s count=%s\n' "$attempt" "$count" \
-        >> "${protected_dir}/attempts.log"
-      return
-    fi
-    sleep 1
-  done
-  cat "$protected_log" >&2 || true
-  echo "missing java8_deserialization_gadget_class block event for Tomcat CVE-2026-34486" >&2
+  echo "missing agent start event for Tomcat CVE-2026-34486 protected container" >&2
   exit 1
 }
 
 assert_protected_startup_quiet() {
-  if ! grep -Fq '"deserialization_hook":"installed"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "missing Java 8 deserialization hook startup marker in protected Tomcat CVE-2026-34486 container" >&2
-    exit 1
-  fi
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected Tomcat CVE-2026-34486 produced a detection before Tribes payload traffic" >&2
     exit 1
@@ -195,9 +169,9 @@ run_protected() {
   docker run -d --name "$protected_name" \
     -p "${protected_http_port}:8080" \
     -p "${protected_tribes_port}:4000" \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
     "$image" >/dev/null
 
   wait_for_agent_startup
@@ -205,11 +179,9 @@ run_protected() {
   assert_protected_startup_quiet
 
   docker exec "$protected_name" rm -f "$marker"
-  receipt_offset=$(wc -c < "$protected_log")
-  previous_count="$(block_count)"
   send_payload "$protected_tribes_port" "${protected_dir}/poc.out"
-  wait_for_deserialization_block "$previous_count"
-  python3 scripts/evidence/check_functor_block.py "$protected_log" "$receipt_offset" org.apache.commons.collections.functors
+  ohmyrasp_expect_block "$protected_log" "Tomcat CVE-2026-34486" \
+    deserialization_blacklist deserialization_cluster_message
   sleep 2
   if docker exec "$protected_name" test -f "$marker"; then
     cat "$protected_log" >&2 || true
@@ -218,7 +190,7 @@ run_protected() {
   fi
 }
 
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "$baseline_dir" "$protected_dir" "$payload_dir"
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

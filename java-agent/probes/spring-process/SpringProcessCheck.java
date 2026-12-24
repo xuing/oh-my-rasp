@@ -82,21 +82,21 @@ public final class SpringProcessCheck {
       context.refresh();
       if (!context.getBean("weekly", Weekly.class).ready) throw new AssertionError("report did not initialize");
       RootBeanDefinition merged = (RootBeanDefinition) factory.getMergedBeanDefinition("weekly");
-      checkBinding(factory, merged, true, args[1]);
+      checkBinding(factory, merged, true, args[0]);
       RootBeanDefinition inherited = new RootBeanDefinition(merged);
       inherited.overrideFrom(new org.springframework.beans.factory.support.GenericBeanDefinition());
-      checkBinding(factory, inherited, true, args[1]);
+      checkBinding(factory, inherited, true, args[0]);
       RootBeanDefinition localMethod = new RootBeanDefinition();
       localMethod.setInitMethodName("start");
       localMethod.setResource(url);
-      checkBinding(factory, localMethod, false, args[1]);
+      checkBinding(factory, localMethod, false, args[0]);
       RootBeanDefinition changed = new RootBeanDefinition(merged);
       changed.setInitMethodName(null);
       changed.setInitMethodName("start");
-      checkBinding(factory, changed, false, args[1]);
+      checkBinding(factory, changed, false, args[0]);
       RootBeanDefinition overridden = new RootBeanDefinition(merged);
       overridden.overrideFrom(localMethod);
-      checkBinding(factory, overridden, false, args[1]);
+      checkBinding(factory, overridden, false, args[0]);
     } finally { server.stop(0); }
   }
 }

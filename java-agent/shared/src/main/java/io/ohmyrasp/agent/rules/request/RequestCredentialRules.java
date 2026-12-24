@@ -27,10 +27,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
-/**
- * Shared credential, client-state, bean-pollution, setup-reset, script-PUT, and multipart
- * filename-override request rules. Plain Java 8 with zero {@code invokedynamic}.
- */
+/** Request rules on credentials, client-side state, bean binding, setup reset, script PUT and multipart file names. */
 public final class RequestCredentialRules {
   private static final Pattern DEFAULT_CREDENTIAL_CONTROL_PATH =
       Pattern.compile(
@@ -144,17 +141,7 @@ public final class RequestCredentialRules {
               "request_serialized_client_state",
               92,
               "Client-side state parameter carries a Java serialized object stream",
-              "state",
-              abbreviate(
-                  "uri="
-                      + request.uri()
-                      + " parameter="
-                      + entry.getKey()
-                      + " encoding="
-                      + payload.encoding
-                      + " valueLength="
-                      + (value == null ? 0 : value.length()),
-                  1200), "parameter", entry.getKey(), "encoding", payload.encoding,
+              "parameter", entry.getKey(), "encoding", payload.encoding,
               "valueLength", String.valueOf(value.length()), "payloadLength", String.valueOf(payload.length));
         }
       }
@@ -170,16 +157,6 @@ public final class RequestCredentialRules {
       this.username = username;
       this.usernameSource = usernameSource;
     }
-  }
-
-  public static RequestRuleMatch defaultCredential(HttpRequestView request) {
-    if (request == null || !request.active()) return null;
-    DefaultCredential match = defaultCredential(request.uri(), request.parameters(), request.headerValue("authorization"));
-    if (match == null) return null;
-    return new RequestRuleMatch("request_default_credential", 88,
-        "Request uses a known default administrative credential on a control path", "credential",
-        abbreviate("uri=" + request.uri() + " credentialId=" + match.credentialId + " mechanism=" + match.mechanism
-            + " usernameSource=" + match.usernameSource, 1200));
   }
 
   public static DefaultCredential defaultCredential(String uri, Map<String, List<String>> parameters, String authorization) {
@@ -258,16 +235,6 @@ public final class RequestCredentialRules {
     return username != null && password != null && bypass != null ? new EmptyCredential(username, password, bypass) : null;
   }
 
-  public static RequestRuleMatch emptyCredentialBypass(HttpRequestView request) {
-    if (request == null || !request.active()) return null;
-    EmptyCredential match = emptyCredential(request.uri(), request.parameters());
-    if (match == null) return null;
-    return new RequestRuleMatch("request_empty_credential_bypass", 90,
-        "Request attempts control access with empty credentials and a bypass flag", "credential",
-        abbreviate("uri=" + request.uri() + " usernameParameter=" + match.usernameParameter
-            + " passwordParameter=" + match.passwordParameter + " bypassParameter=" + match.bypassParameter, 1200));
-  }
-
   public static RequestRuleMatch javaBeanPollution(HttpRequestView request) {
     if (request == null || !request.active() || request.parameters().isEmpty()) {
       return null;
@@ -278,8 +245,7 @@ public final class RequestCredentialRules {
             "request_java_bean_pollution",
             95,
             "Request parameter attempts to bind Java classloader metadata",
-            "parameter",
-            abbreviate(name, 1200), "parameter", abbreviate(name, 300));
+            "parameter", abbreviate(name, 300));
       }
     }
     return null;
@@ -332,8 +298,6 @@ public final class RequestCredentialRules {
             "request_setup_state_reset",
             90,
             "Request parameter attempts to reset application setup completion state",
-            "parameter",
-            abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " value=" + resetValue, 1200),
             "parameter", abbreviate(entry.getKey(), 300), "value", resetValue);
       }
     }
@@ -388,8 +352,6 @@ public final class RequestCredentialRules {
             "request_server_side_script_put",
             90,
             "HTTP PUT targets a server-side script path",
-            "path",
-            abbreviate(normalized, 1200),
             "path", abbreviate(normalized, 300));
       }
     }
@@ -424,18 +386,7 @@ public final class RequestCredentialRules {
               "request_upload_filename_override",
               90,
               "Multipart request overrides upload filename binding with an unsafe path",
-              "parameter",
-              abbreviate(
-                  "uri="
-                      + request.uri()
-                      + " parameter="
-                      + entry.getKey()
-                      + " targetType="
-                      + targetType
-                      + " valueLength="
-                      + (value == null ? 0 : value.length()),
-                  1200),
-            "parameter", entry.getKey(), "targetType", targetType, "valueLength", String.valueOf(value.length()));
+              "parameter", entry.getKey(), "targetType", targetType, "valueLength", String.valueOf(value.length()));
         }
       }
     }

@@ -6,9 +6,9 @@ OhMyRASP treats security precision, recall, runtime overhead, and structural hyg
 
 | Metric | Target predicate | Verification source |
 |---|---|---|
-| False-positive rate | `0` false positives across benign corpora and parity checks | [FpReport.java](../../java-agent/scripts/FpReport.java), [FALSE-POSITIVE-REPORT.md](../../java-agent/docs/FALSE-POSITIVE-REPORT.md), [check-detector-parity.sh](../../java-agent/scripts/check-detector-parity.sh) |
-| Vulnerability recall | `100%` pass on rule cases across active lines and Vulhub fix replays | [RULE-CASES.md](../../java-agent/docs/RULE-CASES.md), [test_rule_cases.py](../../java-agent/scripts/test_rule_cases.py), [replay-fixes.sh](../../deploy/shirudo/replay-fixes.sh) |
-| Runtime performance and footprint | `0` backport `invokedynamic` sites, `0` lazy agent classloads in hooks, valid preloads, non-regressing startup and per-rule latency | [check-dynamic-calls.py](../../java-agent/scripts/check-dynamic-calls.py), [verify-preload.sh](../../deploy/shirudo/lib/verify-preload.sh), [bench-agent-startup.py](../../scripts/bench-agent-startup.py), [RuleTimer.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/telemetry/RuleTimer.java) |
+| False-positive rate | `0` false positives across the benign corpora | [FpReport.java](../../java-agent/scripts/FpReport.java), [FALSE-POSITIVE-REPORT.md](../../java-agent/docs/FALSE-POSITIVE-REPORT.md) |
+| Vulnerability recall | `100%` pass on the rule cases on every tested JDK and on the Vulhub fix replays | [RULE-CASES.md](../../java-agent/docs/RULE-CASES.md), [test_rule_cases.py](../../java-agent/scripts/test_rule_cases.py), [replay-fixes.sh](../../deploy/shirudo/replay-fixes.sh) |
+| Runtime performance and footprint | `0` `invokedynamic` sites in the agent JAR, `0` lazy agent classloads in hooks, valid preloads, non-regressing startup and per-rule latency | [check-dynamic-calls.py](../../java-agent/scripts/check-dynamic-calls.py), [verify-preload.sh](../../deploy/shirudo/lib/verify-preload.sh), [bench-agent-startup.py](../../scripts/bench-agent-startup.py), [RuleTimer.java](../../java-agent/shared/src/main/java/io/ohmyrasp/agent/telemetry/RuleTimer.java) |
 | Architecture and doc integrity | `0` doc drift, `0` drift between the contract and the generated console client, and all shrink-only ratchets within ceiling | [gates.py](../../scripts/gates.py), [check-docs.py](../../scripts/check-docs.py), [ratchet_baseline.py](../../scripts/ratchet_baseline.py), [check-clean.ts](../../console/scripts/check-clean.ts) |
 
 The [nightly quality workflow](../../.github/workflows/quality-nightly.yml) runs the standard verifier and scorecard with benign rule-case selection. The [Spring Boot replay](../../java-agent/acceptance/benign/replay.sh) checks CRUD, search, multipart receipts and rendered reports against an uninstrumented baseline. The same acceptance runner exercises owner creation, lookup, update, search and deletion on the pinned upstream [Spring PetClinic REST image](https://github.com/spring-petclinic/spring-petclinic-rest). Both JSON reports record request counts, latency percentiles and differences from their corresponding baselines.
@@ -24,7 +24,7 @@ The [nightly quality workflow](../../.github/workflows/quality-nightly.yml) runs
    ```bash
    python3 scripts/rasp-loop.py scorecard --mode standard --compare /tmp/rasp-before.json --out /tmp/rasp-after.json
    ```
-4. When a refactor reduces a monolith file size or closes an engine divergence, lock in the win immediately with `python3 scripts/rasp-loop.py ratchet --prune`.
+4. When a refactor reduces a monolith file size, lock in the win immediately with `python3 scripts/rasp-loop.py ratchet --prune`.
 5. Run the calibrated interleaved A/B benchmark whenever changing ASM transformers or hook hot paths.
    ```bash
    python3 scripts/bench-agent-startup.py --jar-a /path/to/baseline.jar --jar-b /path/to/candidate.jar --runs 5

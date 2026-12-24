@@ -2,7 +2,6 @@ package io.ohmyrasp.agent.rules.request;
 
 import static io.ohmyrasp.agent.rules.general.ExpressionSyntax.containsRuntimeExpressionPrimitive;
 import static io.ohmyrasp.agent.rules.general.ExpressionSyntax.looksLikeScriptCommandExecution;
-import static io.ohmyrasp.agent.rules.request.RequestTextUtil.abbreviate;
 import static io.ohmyrasp.agent.rules.request.RequestTextUtil.decodeJavaUnicodeEscapes;
 import static io.ohmyrasp.agent.rules.request.RequestTextUtil.decodeUnicodeEscapes;
 import static io.ohmyrasp.agent.rules.request.RequestTextUtil.decodeXmlCharacterReferences;
@@ -32,10 +31,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Shared expression, JNDI, JSON Patch, STOMP selector, XXE, and plot-command request rules. Plain
- * Java 8 with zero {@code invokedynamic}.
- */
+/** Request rules on expressions, JNDI lookups, JSON Patch, STOMP selectors, XXE and plot commands. */
 public final class RequestExpressionRules {
   private static final Pattern REQUEST_JNDI_LOOKUP =
       Pattern.compile("(?is)\\$\\{[^\\r\\n]{0,512}?jndi\\s*:\\s*([a-z][a-z0-9.+-]{0,20})://");
@@ -223,18 +219,7 @@ public final class RequestExpressionRules {
           "request_expression_header",
           90,
           "Request header carries a runtime expression payload",
-          "header",
-          abbreviate(
-              "uri="
-                  + request.uri()
-                  + " source=header parameter="
-                  + header
-                  + " engine="
-                  + engine
-                  + " expressionLength="
-                  + (value == null ? 0 : value.length()),
-              1200),
-            "source", "header", "parameter", header, "engine", engine, "expressionLength", String.valueOf(value.length()));
+          "source", "header", "parameter", header, "engine", engine, "expressionLength", String.valueOf(value.length()));
     }
     return null;
   }
@@ -257,18 +242,7 @@ public final class RequestExpressionRules {
               "request_jndi_lookup",
               95,
               "Request carries a JNDI lookup payload",
-              "jndi",
-              abbreviate(
-                  "uri="
-                      + request.uri()
-                      + " source=parameter parameter="
-                      + entry.getKey()
-                      + " protocol="
-                      + protocol
-                      + " valueLength="
-                      + (value == null ? 0 : value.length()),
-                  1200),
-            "source", "parameter", "parameter", entry.getKey(), "protocol", protocol, "valueLength", String.valueOf(value.length()));
+              "source", "parameter", "parameter", entry.getKey(), "protocol", protocol, "valueLength", String.valueOf(value.length()));
         }
       }
     }
@@ -280,17 +254,6 @@ public final class RequestExpressionRules {
             "request_jndi_lookup",
             95,
             "Request carries a JNDI lookup payload",
-            "jndi",
-            abbreviate(
-                "uri="
-                    + request.uri()
-                    + " source=header parameter="
-                    + entry.getKey()
-                    + " protocol="
-                    + protocol
-                    + " valueLength="
-                    + (value == null ? 0 : value.length()),
-                1200),
             "source", "header", "parameter", entry.getKey(), "protocol", protocol, "valueLength", String.valueOf(value.length()));
       }
     }
@@ -319,16 +282,7 @@ public final class RequestExpressionRules {
               "request_message_selector_expression",
               92,
               "Request message selector carries a runtime expression",
-              "selector",
-              abbreviate(
-                  "uri="
-                      + request.uri()
-                      + " engine="
-                      + engine
-                      + " selectorLength="
-                      + selector.length(),
-                  1200),
-            "engine", engine, "selectorLength", String.valueOf(selector.length()));
+              "engine", engine, "selectorLength", String.valueOf(selector.length()));
         }
       }
     }
@@ -357,18 +311,7 @@ public final class RequestExpressionRules {
               "request_expression_parameter",
               90,
               "Request parameter carries a runtime expression payload",
-              "parameter",
-              abbreviate(
-                  "uri="
-                      + request.uri()
-                      + " parameter="
-                      + entry.getKey()
-                      + " engine="
-                      + engine
-                      + " expressionLength="
-                      + value.length(),
-                  1200),
-            "parameter", entry.getKey(), "engine", engine, "expressionLength", String.valueOf(value.length()));
+              "parameter", entry.getKey(), "engine", engine, "expressionLength", String.valueOf(value.length()));
         }
       }
     }
@@ -410,17 +353,6 @@ public final class RequestExpressionRules {
             "request_json_patch_expression",
             90,
             "JSON Patch path carries a runtime expression payload",
-            "patch",
-            abbreviate(
-                "uri="
-                    + request.uri()
-                    + " parameter=path engine="
-                    + engine
-                    + " expressionLength="
-                    + field.value.length()
-                    + " bodyLength="
-                    + body.length(),
-                1200),
             "parameter", "path", "engine", engine, "expressionLength", String.valueOf(field.value.length()), "bodyLength", String.valueOf(body.length()));
       }
     }
@@ -438,17 +370,6 @@ public final class RequestExpressionRules {
             "request_expression_parameter_name",
             90,
             "Request parameter name carries a runtime expression payload",
-            "parameter",
-            abbreviate(
-                "uri="
-                    + request.uri()
-                    + " parameter="
-                    + safeExpressionParameterNamePrefix(name)
-                    + " engine="
-                    + engine
-                    + " expressionLength="
-                    + percentDecode(name).length(),
-                1200),
             "parameter", safeExpressionParameterNamePrefix(name), "engine", engine, "expressionLength", String.valueOf(percentDecode(name).length()));
       }
     }
@@ -473,8 +394,6 @@ public final class RequestExpressionRules {
             "request_expression_path",
             90,
             "Request path carries a runtime expression payload",
-            "path",
-            abbreviate("engine=" + engine + " expressionLength=" + variant.length(), 1200),
             "engine", engine, "expressionLength", String.valueOf(variant.length()));
       }
     }
@@ -498,18 +417,7 @@ public final class RequestExpressionRules {
               "request_xxe_payload",
               90,
               "Request parameter carries an external XML entity payload",
-              "xxe",
-              abbreviate(
-                  "uri="
-                      + request.uri()
-                      + " parameter="
-                      + entry.getKey()
-                      + " scheme="
-                      + scheme
-                      + " xmlLength="
-                      + (value == null ? 0 : value.length()),
-                  1200),
-            "parameter", entry.getKey(), "scheme", scheme, "xmlLength", String.valueOf(value.length()));
+              "parameter", entry.getKey(), "scheme", scheme, "xmlLength", String.valueOf(value.length()));
         }
       }
     }
@@ -544,16 +452,7 @@ public final class RequestExpressionRules {
               "request_plot_command_injection",
               90,
               "Request plotting parameter carries an interpreter command directive",
-              "parameter",
-              abbreviate(
-                  "uri="
-                      + request.uri()
-                      + " parameter="
-                      + entry.getKey()
-                      + " valueLength="
-                      + value.length(),
-                  1200),
-            "parameter", entry.getKey(), "valueLength", String.valueOf(value.length()));
+              "parameter", entry.getKey(), "valueLength", String.valueOf(value.length()));
         }
       }
     }
@@ -735,9 +634,7 @@ public final class RequestExpressionRules {
               "request_expression_parameter",
               90,
               "Request parameter carries a runtime expression payload",
-              "parameter",
-              abbreviate("uri=" + request.uri() + " parameter=" + entry.getKey() + " engine=ognl", 1200),
-            "parameter", entry.getKey(), "engine", "ognl", "expressionLength", String.valueOf(value.length()));
+              "parameter", entry.getKey(), "engine", "ognl", "expressionLength", String.valueOf(value.length()));
         }
       }
     }
@@ -801,17 +698,6 @@ public final class RequestExpressionRules {
             "request_expression_parameter",
             90,
             "Request parameter carries a runtime expression payload",
-            "parameter",
-            abbreviate(
-                "uri="
-                    + request.uri()
-                    + " parameter=body."
-                    + field.name
-                    + " engine="
-                    + engine
-                    + " expressionLength="
-                    + field.value.length(),
-                1200),
             "parameter", RequestTextUtil.bodyField(field.name), "engine", engine, "expressionLength", String.valueOf(field.value.length()));
       }
     }
@@ -832,17 +718,6 @@ public final class RequestExpressionRules {
             "request_expression_parameter",
             90,
             "Request parameter carries a runtime expression payload",
-            "parameter",
-            abbreviate(
-                "uri="
-                    + request.uri()
-                    + " parameter=body."
-                    + field.name
-                    + " engine="
-                    + bodyEngine
-                    + " expressionLength="
-                    + field.value.length(),
-                1200),
             "parameter", RequestTextUtil.bodyField(field.name), "engine", bodyEngine, "expressionLength", String.valueOf(field.value.length()));
       }
     }
@@ -945,8 +820,6 @@ public final class RequestExpressionRules {
             "request_expression_parameter",
             90,
             "Request parameter carries a runtime expression payload",
-            "parameter",
-            abbreviate("uri=" + request.uri() + " parameter=body." + name + " engine=" + engine, 1200),
             "parameter", RequestTextUtil.bodyField(name), "engine", engine, "expressionLength", String.valueOf(value.length()));
       }
     }

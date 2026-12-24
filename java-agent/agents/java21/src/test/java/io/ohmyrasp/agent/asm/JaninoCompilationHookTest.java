@@ -16,7 +16,7 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 /**
- * Runs the real janino 3.1.12 with the primary agent's hook on commons-compiler's {@code Cookable}, and
+ * Runs the real janino 3.1.12 with the agent's hook on commons-compiler's {@code Cookable}, and
  * records what the hook is handed. The hook owner is replaced by a recorder, so the count and the text
  * do not depend on what the detector decides.
  */
@@ -127,7 +127,7 @@ final class JaninoCompilationHookTest {
         try {
           byte[] original = classBytes(internal);
           // Every janino class goes through the agent's transformer, so a hook on any of them is in effect.
-          byte[] hooked = new OhMyRaspTransformer().transform(null, null, internal, null, null, original);
+          byte[] hooked = new OhMyRaspTransformer().transform(null, internal, null, null, original);
           return hooked == null ? original : hooked;
         } catch (IOException e) {
           throw new ClassNotFoundException(name, e);

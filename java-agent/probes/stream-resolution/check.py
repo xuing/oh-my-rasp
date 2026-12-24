@@ -9,11 +9,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 from urllib.request import urlopen
-import sys
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
-sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
 
 
 def main():
@@ -44,7 +41,6 @@ def main():
             return
         agent = args.agent.resolve(strict=True)
         src = Path(__file__).parent
-        track = agent_track.track(agent) or "main"
         classpath = [tmp, str(library)]
         if args.collections_dir:
             classpath.append(str(args.collections_dir / "*"))
@@ -55,25 +51,18 @@ def main():
             log = Path(tmp) / f"{mode}.jsonl"
             run = subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true",
                                   "-Dohmyrasp.control=none", f"-Dohmyrasp.mode={mode}", "-Dohmyrasp.log.sync=true",
-                                  f"-Dohmyrasp.log={log}", "-cp", cp, "StreamResolutionCheck", track, mode,
+                                  f"-Dohmyrasp.log={log}", "-cp", cp, "StreamResolutionCheck", mode,
                                   *(["collections"] if args.collections_dir else [])],
                                  capture_output=True, text=True, timeout=45)
             if run.returncode:
                 raise SystemExit(run.stdout + run.stderr)
             rows = [json.loads(line) for line in log.read_text().splitlines()]
-            events = [r for r in rows if r.get("kind") == "detection" or r.get("event") == "ohmyrasp-detection"]
+            events = [r for r in rows if r.get("kind") == "detection"]
             names = Counter(e["details"]["class"] for e in events)
             if names != {"org.apache.commons.beanutils.BeanComparator": 7 if args.collections_dir else 3,
                          "org.apache.xalan.xsltc.trax.TemplatesImpl": 1} or any(
                              (e["action"] == "block") != (mode == "block") for e in events):
-                raise SystemExit(f"incorrect type decisions on {track} in {mode}")
-            if track != "main":
-                for event in events:
-                    proxy = event["details"]["class"].endswith(".TemplatesImpl")
-                    if (event["algorithm"] != f"java{track}_deserialization_gadget_class"
-                            or event["hook"] != ("ObjectInputStream.resolveProxyClass" if proxy else "ObjectInputStream.resolveClass")
-                            or event["details"]["decision_basis"] != ("resolved_proxy_interface" if proxy else "resolved_class")):
-                        raise SystemExit("incorrect resolver evidence")
+                raise SystemExit(f"incorrect type decisions in {mode}")
 
 
 if __name__ == "__main__":

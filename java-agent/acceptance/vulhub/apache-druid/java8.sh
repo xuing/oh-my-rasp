@@ -7,9 +7,9 @@ cd "$(dirname "$0")/../../.."
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_DRUID_IMAGE:-vulhub/apache-druid:0.20.0}"
 baseline_name="${OHMYRASP_VULHUB_DRUID_BASELINE_NAME:-ohmyrasp-vulhub-druid-25646-baseline}"
@@ -91,20 +91,19 @@ send_sampler() {
 
 wait_for_protected_startup() {
   for _ in $(seq 1 180); do
-    if grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log" \
-      && grep -q '"script_hook":"installed"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java 8 startup/script marker in protected Druid container" >&2
+  echo "missing agent start event in protected Druid container" >&2
   exit 1
 }
 
 expect_protected_startup_without_detection() {
   wait_for_protected_startup
-  if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -q '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected Druid container produced a detection before exploit traffic" >&2
     exit 1
@@ -133,7 +132,7 @@ run_baseline_sampler() {
 
 run_protected_sampler() {
   # The JavaScript in the request, the listing of the /etc it names, and the JavaScript when it runs.
-  local rules=(java8_request_dynamic_script_config java8_directory_userinput java8_script_engine_runtime_execution)
+  local rules=(request_dynamic_script_config directory_userinput javascript_runtime)
   local payload="${protected_dir}/sampler-payload.json"
   local status
   local response
@@ -144,7 +143,7 @@ run_protected_sampler() {
     printf 'attempt=%s status=%s\n' "$attempt" "$status" >> "${protected_dir}/attempts.log"
     if grep -q 'uid=0(root)' "$response"; then
       cat "$response" >&2
-      echo "protected Druid returned command output despite Java8 RASP" >&2
+      echo "protected Druid returned command output despite the agent" >&2
       exit 1
     fi
     if ohmyrasp_blocked_by "$protected_log" "${rules[@]}" >/dev/null; then
@@ -173,9 +172,9 @@ docker rm -f "$baseline_name" >/dev/null 2>&1 || true
 
 docker run -d --name "$protected_name" \
   -p "${protected_port}:8888" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 expect_protected_startup_without_detection

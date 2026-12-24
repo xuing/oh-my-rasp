@@ -743,7 +743,6 @@ final class DeserializationDetectorTest {
             .isEmpty());
   }
 
-  /** Outside a request the rule decides as the backport lines do. */
   @Test
   void detectsBackgroundXmlDecoderRuntime() {
     var result =
@@ -757,9 +756,9 @@ final class DeserializationDetectorTest {
     assertEquals("xml_decoder_runtime", result.orElseThrow().algorithm());
   }
 
-  /** Outside a request the script files are the backport rule's, which include archives and class files. */
+  /** Outside a request the script files are those of {@code ScriptFileWrite}, which include archives and class files. */
   @Test
-  void detectsBackgroundXmlDecoderWriterForTheBackportScriptFiles() {
+  void detectsBackgroundXmlDecoderWriterOfAnArchive() {
     var result =
         DeserializationDetector.detectXmlDecoderExpression(
             "java.io.FileOutputStream", "new", List.of("/srv/app/WEB-INF/lib/x.jar"), RequestContext.empty(), xmlDecoderStack());

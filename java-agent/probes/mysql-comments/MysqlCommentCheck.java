@@ -21,11 +21,11 @@ public final class MysqlCommentCheck {
     return new java.io.File(System.getProperty("ohmyrasp.log")).length();
   }
 
-  private static void check(Open open, String track, String mode, String name, String sql,
+  private static void check(Open open, String mode, String name, String sql,
       String requestValue, boolean selected, int value, int columns) throws Exception {
     long startOffset = eventOffset();
     boolean denied = false;
-    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(track, requestValue);
+    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(requestValue);
          Statement statement = open.get();
          ResultSet rows = statement.executeQuery(sql)) {
       if (!rows.next() || rows.getInt(1) != value || rows.getMetaData().getColumnCount() != columns
@@ -43,20 +43,20 @@ public final class MysqlCommentCheck {
     Class.forName("org.mariadb.jdbc.Driver");
     Properties properties = new Properties();
     properties.setProperty("user", "reports");
-    properties.setProperty("localSocket", args[2]);
+    properties.setProperty("localSocket", args[1]);
     try (Connection db = DriverManager.getConnection("jdbc:mariadb://localhost/", properties)) {
       Open direct = db::createStatement;
       Open pool = () -> wrapped(db.createStatement());
-      String track = args[0], mode = args[1];
-      check(direct, track, mode, "hash-notes", "SELECT 7 # report benchmark(0,1)", "weekly", false, 7, 1);
-      check(direct, track, mode, "cr-in-note", "SELECT 7 -- report\r, BENCHMARK(0,1)", "weekly", false, 7, 1);
-      check(direct, track, mode, "arithmetic", "SELECT 9--2", "--2", false, 11, 1);
-      check(direct, track, mode, "quoted-label", "SELECT 7 AS `# weekly`", "# weekly", false, 7, 1);
-      check(direct, track, mode, "request-tag", "SELECT '7' # 'report -- notes'", "# 'report -- notes'", false, 7, 1);
-      check(pool, track, mode, "pool-notes", "SELECT 7 # pool benchmark(0,1)", "weekly", false, 7, 1);
-      check(pool, track, mode, "pool-call", "SELECT 7 # pool's note\n, BENCHMARK(0,1)", "weekly", true, 7, 2);
-      check(direct, track, mode, "actual", "SELECT 7, BENCHMARK(0,1)", "weekly", true, 7, 2);
-      check(direct, track, mode, "after-hash", "SELECT 7 # reviewer's note\n, BENCHMARK(0,1)", "weekly", true, 7, 2);
+      String mode = args[0];
+      check(direct, mode, "hash-notes", "SELECT 7 # report benchmark(0,1)", "weekly", false, 7, 1);
+      check(direct, mode, "cr-in-note", "SELECT 7 -- report\r, BENCHMARK(0,1)", "weekly", false, 7, 1);
+      check(direct, mode, "arithmetic", "SELECT 9--2", "--2", false, 11, 1);
+      check(direct, mode, "quoted-label", "SELECT 7 AS `# weekly`", "# weekly", false, 7, 1);
+      check(direct, mode, "request-tag", "SELECT '7' # 'report -- notes'", "# 'report -- notes'", false, 7, 1);
+      check(pool, mode, "pool-notes", "SELECT 7 # pool benchmark(0,1)", "weekly", false, 7, 1);
+      check(pool, mode, "pool-call", "SELECT 7 # pool's note\n, BENCHMARK(0,1)", "weekly", true, 7, 2);
+      check(direct, mode, "actual", "SELECT 7, BENCHMARK(0,1)", "weekly", true, 7, 2);
+      check(direct, mode, "after-hash", "SELECT 7 # reviewer's note\n, BENCHMARK(0,1)", "weekly", true, 7, 2);
     }
   }
 }

@@ -12,7 +12,10 @@ import sys
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
 sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
+import agent_jvm  # noqa: E402
+
+# The checks that write generated text, and the detections each expects per round. The String ones use Files.writeString.
+GENERATED_WRITES = {"GeneratedOutputCheck": 2, "GeneratedStringCheck": 2, "RenderedWriteCheck": 1, "RenderedStringCheck": 1}
 
 
 def main():
@@ -25,7 +28,6 @@ def main():
     rounds = args.rounds
     agent = args.agent.resolve(strict=True)
     src = Path(__file__).parent
-    track = agent_track.track(agent) or "main"
     with tempfile.TemporaryDirectory(prefix="process-launch-") as tmp:
         if os.name == "nt":
             pwsh = shutil.which("pwsh")
@@ -36,41 +38,36 @@ def main():
                 log = Path(tmp) / f"windows-{mode}.jsonl"
                 run = subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true",
                                       "-Dohmyrasp.control=none", f"-Dohmyrasp.mode={mode}", "-Dohmyrasp.log.sync=true",
-                                      f"-Dohmyrasp.log={log}", "-cp", tmp, "WindowsProcessCheck", track, mode, pwsh, str(rounds)],
+                                      f"-Dohmyrasp.log={log}", "-cp", tmp, "WindowsProcessCheck", mode, pwsh, str(rounds)],
                                      capture_output=True, text=True, timeout=90)
                 if run.returncode:
                     raise SystemExit(run.stdout + run.stderr)
                 events = [e for line in log.read_text().splitlines() if (e := json.loads(line)).get("algorithm")]
-                rule = "command_userinput" if track == "main" else f"java{track}_command_execution_shell_meta"
-                if len(events) != 2 * rounds or any(e["algorithm"] != rule or (e["action"] == "block") != (mode == "block")
+                if len(events) != 2 * rounds or any(e["algorithm"] != "command_userinput"
+                                           or (e["action"] == "block") != (mode == "block")
                                            or e["details"].get("decision_basis") != "request_shell_syntax"
                                            or e["details"].get("process_operation") != "ProcessImpl.start" for e in events):
                     raise SystemExit(f"unexpected Windows launch decisions in {mode}: {events}")
             return
-        version = subprocess.run(["javac", "-version"], text=True, capture_output=True, check=True)
-        checks = ["ProcessLaunchCheck"]
-        if "javac 1.8." not in version.stdout + version.stderr:
+        java = agent_jvm.java_major()
+        curl = shutil.which("curl")
+        if curl is None:
+            parser.error("the process-launch check needs curl for the loopback transfer")
+        checks = ["ProcessLaunchCheck", "GeneratedOutputCheck", "RenderedWriteCheck", "CallbackCommandCheck", "ProcessPolicyCheck"]
+        if java >= 9:  # ProcessBuilder.startPipeline is Java 9
             checks.append("ProcessPipelineCheck")
-        if track == "main":
-            curl = shutil.which("curl")
-            if curl is None:
-                parser.error("the primary process-launch check needs curl for the loopback transfer")
-            checks.extend(["GeneratedOutputCheck", "RenderedWriteCheck", "CallbackCommandCheck"])
-        sources = [COMMON / "HttpTransportCheck.java", *(src / (n + ".java") for n in [*checks, "ProcessPolicyCheck"])]
+        if java >= 11:  # Files.writeString is Java 11
+            checks.extend(["GeneratedStringCheck", "RenderedStringCheck"])
+        sources = [COMMON / "HttpTransportCheck.java", *(src / (n + ".java") for n in checks)]
         subprocess.run(["javac", "-d", tmp, *sources], check=True)
         baseline = subprocess.run(["java", "-cp", tmp, "ProcessLaunchCheck", "list-baseline"],
                                   text=True, capture_output=True, timeout=20, check=True)
         reference_reads = int(baseline.stdout.strip())
-        if track == "main":
-            checks.append("ProcessPolicyCheck")
         for name in checks:
             managed = name == "ProcessPolicyCheck"
             for mode in (["block"] if managed else ["block", "monitor"]):
                 log = Path(tmp) / f"{name}-{mode}.jsonl"
-                rendered = name in ("GeneratedOutputCheck", "RenderedWriteCheck")
-                probe_args = [mode, str(rounds)] if rendered else [track, mode, str(rounds)]
-                if name == "CallbackCommandCheck":
-                    probe_args = [mode, curl, str(rounds)]
+                probe_args = [mode, curl, str(rounds)] if name == "CallbackCommandCheck" else [mode, str(rounds)]
                 run = subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true",
                                       f"-Dohmyrasp.force_block={str(managed).lower()}", f"-Dohmyrasp.mode={mode}",
                                       "-Dohmyrasp.log.sync=true", f"-Dohmyrasp.log={log}", "-cp", tmp,
@@ -82,7 +79,7 @@ def main():
                     if reads != [reference_reads] * rounds:
                         raise SystemExit("agent changed access to the application's command list")
                 rows = [json.loads(line) for line in log.read_text().splitlines()]
-                events = [e for e in rows if e.get("kind") == "detection" or e.get("event") == "ohmyrasp-detection"]
+                events = [e for e in rows if e.get("kind") == "detection"]
                 if name == "CallbackCommandCheck":
                     if len(events) != 2 * rounds or any(
                             e["algorithm"] != "command_dnslog" or e["details"].get("host") != "probe.dnslog.cn"
@@ -90,10 +87,10 @@ def main():
                             or (e["action"] == "block") != (mode == "block") for e in events):
                         raise SystemExit(f"unexpected callback destination decisions in {mode}")
                     continue
-                if name in ("GeneratedOutputCheck", "RenderedWriteCheck"):
-                    if len(events) != 2 * rounds or any(e["algorithm"] != "writeFile_generated_script"
+                if name in GENERATED_WRITES:
+                    if len(events) != GENERATED_WRITES[name] * rounds or any(e["algorithm"] != "writeFile_generated_script"
                                                 or (e["action"] == "block") != (mode == "block") for e in events):
-                        raise SystemExit("unexpected generated-output decisions")
+                        raise SystemExit(f"unexpected generated-output decisions from {name} in {mode}")
                     continue
                 if managed:
                     if Counter((e["algorithm"], e["action"]) for e in events) != {
@@ -104,8 +101,7 @@ def main():
                     expected = ({"ProcessBuilder.startPipeline": 2 * rounds} if name == "ProcessPipelineCheck" else
                                 {"Runtime.exec(String)": rounds, "Runtime.exec(String[])": rounds, "ProcessBuilder.start": 4 * rounds})
                     if name == "ProcessLaunchCheck":
-                        rule = "command_common" if track == "main" else f"java{track}_command_execution_exploit_primitive"
-                        commands = [e["details"].get("command") for e in events if e["algorithm"] == rule]
+                        commands = [e["details"].get("command") for e in events if e["algorithm"] == "command_common"]
                         if commands != ["/bin/sh -c cat '/etc/passwd'"] * rounds:
                             raise SystemExit(f"unexpected literal process decisions in {mode}")
                     if api != expected or any((e["action"] == "block") != (mode == "block") for e in events):

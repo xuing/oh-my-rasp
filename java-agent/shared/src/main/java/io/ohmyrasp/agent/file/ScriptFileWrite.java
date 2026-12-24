@@ -4,11 +4,11 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * The write of a server-side script or executable that every agent line protects: a script, archive or class file
- * in a web root, or behind a {@code ../} segment. {@link #protectedWriteBasis} names which shape matched; outside a
- * request a traversal or deployment-web-root script follows {@code outside_request}, while a deployment artifact and
- * a source directory merely named {@code webapp} only record. The backport lines decide every file write with it;
- * the primary decides with it the writes made outside an HTTP request (inside one it has its own rule).
+ * The protected write of a server-side script or executable: a script, archive or class file in a web root, or
+ * behind a {@code ../} segment. {@link #protectedWriteBasis} names which shape matched; outside a request a traversal
+ * or deployment-web-root script follows {@code outside_request}, while a deployment artifact and a source directory
+ * merely named {@code webapp} only record. It decides every write made outside an HTTP request. Inside one it decides
+ * the writes of deployment artifacts, and the detector has a rule of its own for the other scripts.
  *
  * <p>Benign writes that match the shape are left alone: class files and JARs a deployment puts under
  * {@code WEB-INF/classes} or {@code WEB-INF/lib}, JARs a build tool stores in a local Maven repository, the
@@ -16,8 +16,6 @@ import java.util.regex.Pattern;
  * the classes Jasper writes into a JSP's output directory while it compiles the JSP. Those two Tomcat exemptions rest on
  * the operation itself, observed as it runs, and on the directory it reports ({@link #isContainerDeploymentWrite}). The path these decisions read has its {@code .} and {@code ..} segments
  * resolved, so {@code WEB-INF/classes/../../shell.class} is not a deployment artifact.
- *
- * <p>Java 8 source with no lambdas: the backport lines call it from their hooks.
  */
 public final class ScriptFileWrite {
   private static final Pattern SCRIPT_FILE =

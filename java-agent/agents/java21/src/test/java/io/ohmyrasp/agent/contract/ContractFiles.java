@@ -105,7 +105,7 @@ public final class ContractFiles {
   }
 
   /**
-   * The primary agent's event line with its volatile parts fixed: the timestamp (an ISO-8601
+   * The agent's event line with its volatile parts fixed: the timestamp (an ISO-8601
    * instant), the in-hook latency, and the member order of the {@code headers} and {@code details}
    * objects, which the agent emits in hash order.
    */

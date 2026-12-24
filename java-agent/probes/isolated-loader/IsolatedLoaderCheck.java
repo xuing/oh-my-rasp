@@ -5,7 +5,7 @@ import java.nio.file.Paths;
 /** Define the same instrumentable class in an isolating loader and in an ordinary delegating loader. */
 public final class IsolatedLoaderCheck {
   public static void main(String[] args) throws Exception {
-    if (!System.getProperty("ohmyrasp.agent.state", "").startsWith("installed:")) {
+    if (!"installed".equals(System.getProperty("ohmyrasp.agent.state"))) {
       throw new AssertionError("expected an installed agent");
     }
     byte[] bytes = Files.readAllBytes(Paths.get(args[0]));

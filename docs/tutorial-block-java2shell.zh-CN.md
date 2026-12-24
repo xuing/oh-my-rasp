@@ -69,4 +69,4 @@ Exception in thread "main" io.ohmyrasp.agent.hook.OhMyRaspBlockException: Base64
 
 异常在 `java.util.Base64$Decoder.decode0` 内部抛出，输入根本没有到达原生解码器。调用栈展示了防护的位置。JVM 还会打印一条关于类数据共享的警告，因为 agent 追加了启动类路径。这条警告无害。
 
-防护位于攻击必须穿过的 JDK 方法内部，它不依赖输入的到达方式。这个演示里完全没有 HTTP 请求，而防护依然成立。经由队列、文件或二进制协议到达解码器的输入不经过任何边界防火墙。检查只读取输入的长度、填充和字母表。检测器从不记录输入字节。[检测器参考](detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938)描述了确切的输入形态，[`java-agent/rules/cases/base64_avx512_tail_underflow.toml`](../java-agent/rules/cases/base64_avx512_tail_underflow.toml) 保存着在每条 agent 线路上运行的规则用例。要把 agent 挂到真实应用上，继续阅读[快速上手](getting-started.zh-CN.md)。
+防护位于攻击必须穿过的 JDK 方法内部，它不依赖输入的到达方式。这个演示里完全没有 HTTP 请求，而防护依然成立。经由队列、文件或二进制协议到达解码器的输入不经过任何边界防火墙。检查只读取输入的长度、填充和字母表。检测器从不记录输入字节。[检测器参考](detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938)描述了确切的输入形态，[`java-agent/rules/cases/base64_avx512_tail_underflow.toml`](../java-agent/rules/cases/base64_avx512_tail_underflow.toml) 保存着规则用例，探针在 JDK 8、11、17、21 和 25 上运行它们。要把 agent 挂到真实应用上，继续阅读[快速上手](getting-started.zh-CN.md)。

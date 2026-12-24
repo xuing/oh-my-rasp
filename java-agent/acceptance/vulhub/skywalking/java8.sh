@@ -5,9 +5,10 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_SKYWALKING_IMAGE:-vulhub/skywalking:8.3.0}"
 baseline_network="${OHMYRASP_VULHUB_SKYWALKING_BASELINE_NET:-ohmyrasp-vulhub-skywalking830-baseline-net}"
@@ -140,8 +141,7 @@ wait_for_graphql_status() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log" \
-      && grep -Fq '"sql_identifier_hook":"installed"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
@@ -153,11 +153,11 @@ wait_for_protected_startup() {
 }
 
 detection_count() {
-  grep -Fc '"event":"ohmyrasp-detection"' "$protected_log" 2>/dev/null || true
+  grep -Fc '"kind":"detection"' "$protected_log" 2>/dev/null || true
 }
 
 sql_identifier_block_count() {
-  grep -Ec '"algorithm":"java8_sql_identifier_injection".*"action":"block"' \
+  grep -Ec '"algorithm":"sql_identifier_injection".*"action":"block"' \
     "$protected_log" 2>/dev/null || true
 }
 
@@ -174,7 +174,7 @@ wait_for_sql_identifier_block() {
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing java8_sql_identifier_injection block event for SkyWalking 8.3.0" >&2
+  echo "missing sql_identifier_injection block event for SkyWalking 8.3.0" >&2
   exit 1
 }
 
@@ -227,9 +227,9 @@ run_protected() {
   docker network create "$protected_network" >/dev/null
   docker run -d --name "$protected_oap_name" \
     --network "$protected_network" --network-alias oap \
-    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+    -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
     "$image" bash bin/oap-service.sh >/dev/null
   docker run -d --name "$protected_web_name" \
     --network "$protected_network" \

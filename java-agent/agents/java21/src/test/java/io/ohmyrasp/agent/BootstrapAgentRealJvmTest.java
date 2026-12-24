@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The primary line's start with the JVM's real Instrumentation, in a JVM of its own ({@link RealJvmStartMain}):
+ * The agent's start with the JVM's real Instrumentation, in a JVM of its own ({@link RealJvmStartMain}):
  * classes the transformer really rewrote keep the injected calls when the start then fails, and those calls must do
  * nothing; and a start during JVM shutdown fails without leaving anything behind.
  */

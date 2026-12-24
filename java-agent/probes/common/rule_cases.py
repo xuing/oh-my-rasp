@@ -1,8 +1,7 @@
 """The rule-case schema: load java-agent/rules/cases/*.toml and say what is wrong with them.
 
-One file per rule id (the primary id, or the backport family for a backport-only family) holds
-[[case]] entries. A case names an input, the path that carries it into the agent, and what each
-engine does with it today:
+One file per rule id holds [[case]] entries. A case names an input, the path that carries it into the
+agent, and what the agent does with it today:
 
     [[case]]
     name = "passwd-read-outside-request"    # unique in the file
@@ -43,11 +42,14 @@ engine does with it today:
     body_repeat = 3                          # optional: the body is the string repeated this many times
     attributes = { "javax.servlet.include.request_uri" = "/WEB-INF/web.xml" }
 
-    [case.primary]                           # and [case.backport]
+    [case.primary]                           # what the agent does; the format's name for this table
     effect = "block"                         # block | log | none | unreachable
-    rule = "readFile_unwanted"               # block and log only; a backport rule is the family, unprefixed
-    also = ["request_path_confusion"]        # other rule ids the engine reports for the same input
+    rule = "readFile_unwanted"               # block and log only
+    also = ["request_path_confusion"]        # other rule ids the agent reports for the same input
     why = "..."                              # one sentence; required on an attack whose effect is not block
+
+A [case.backport] table, and a [[backport]] group in uncovered.toml, are left from agents that no longer exist: a
+file may still hold them, and nothing here reads them.
 
 Placeholders in string values: {tmp} is the case's own temporary directory, {port} the driver's
 loopback listener, {classes} the directory holding the class the listener serves.
@@ -63,7 +65,8 @@ from pathlib import Path
 
 CASES = Path(__file__).resolve().parents[2] / "rules" / "cases"
 UNCOVERED = "uncovered.toml"
-ENGINES = ("primary", "backport")
+EXPECTED = "primary"   # the table of a case, and the groups of uncovered.toml, that hold what the agent does
+UNREAD = "backport"    # see the module docstring
 KINDS = ("attack", "benign")
 VIAS = ("sink", "request", "request-sink")
 EFFECTS = ("block", "log", "none", "unreachable")
@@ -94,7 +97,7 @@ OPS = {
     "xpath.evaluate": ({"expression"}, set()),
 }
 CASE_KEYS = {"name", "kind", "via", "op", "args", "completes_with", "properties", "control", "setup", "stubs", "request",
-             "rule_events", *ENGINES}
+             "rule_events", EXPECTED, UNREAD}
 REQUEST_KEYS = {"method", "uri", "query", "params", "headers", "attributes", "body", "body_api", "body_chunk",
                 "body_read", "body_repeat"}
 BODY_READS = ("all", "content-length", "none")
@@ -121,7 +124,7 @@ class Case:
     op: str | None
     args: dict
     request: dict | None
-    expect: dict          # engine -> Expect
+    expect: Expect
     completes_with: tuple[str, ...] = ()
     properties: dict = field(default_factory=dict)
     control: dict = field(default_factory=dict)
@@ -254,13 +257,9 @@ def parse(file: str, text: str) -> tuple[list[Case], list[str]]:
         if not isinstance(completes, list) or not all(isinstance(n, str) and n.isidentifier() for n in completes):
             errors.append(f"{where}: completes_with is a list of exception simple names")
             completes = []
-        expect = {}
-        for engine in ENGINES:
-            value, problems = _expect(f"{where} [{engine}]", kind, raw.get(engine))
-            errors += problems
-            if value:
-                expect[engine] = value
-        if len(expect) == len(ENGINES) and kind in KINDS and via in VIAS:
+        expect, problems = _expect(f"{where} [{EXPECTED}]", kind, raw.get(EXPECTED))
+        errors += problems
+        if expect and kind in KINDS and via in VIAS:
             cases.append(Case(file=file, name=name, kind=kind, via=via, op=op, args=dict(args),
                               request=request, expect=expect, completes_with=tuple(completes),
                               properties=dict(raw.get("properties", {})), control=dict(control),
@@ -287,28 +286,19 @@ def load(directory: Path = CASES) -> list[Case]:
     return cases
 
 
-def load_uncovered(directory: Path = CASES) -> dict[str, dict[str, str]]:
-    """engine -> {rule id: reason} from uncovered.toml ([[primary]] / [[backport]] groups of ids and a reason)."""
-    data = tomllib.loads((directory / UNCOVERED).read_text(encoding="utf-8"))
-    result: dict[str, dict[str, str]] = {engine: {} for engine in ENGINES}
-    for engine in ENGINES:
-        for group in data.get(engine, []):
-            for rule in group["ids"]:
-                if rule in result[engine]:
-                    raise SchemaError(f"{UNCOVERED}: {engine} {rule} is listed twice")
-                result[engine][rule] = group["reason"]
+def load_uncovered(directory: Path = CASES) -> dict[str, str]:
+    """rule id -> reason, from the groups of ids and a reason in uncovered.toml."""
+    result: dict[str, str] = {}
+    for group in tomllib.loads((directory / UNCOVERED).read_text(encoding="utf-8")).get(EXPECTED, []):
+        for rule in group["ids"]:
+            if rule in result:
+                raise SchemaError(f"{UNCOVERED}: {rule} is listed twice")
+            result[rule] = group["reason"]
     return result
 
 
-def covered(cases: list[Case]) -> dict[str, set[str]]:
-    """engine -> the rule ids that some file shows caught (an attack expecting it to block or log) and spared (a benign case)."""
+def covered(cases: list[Case]) -> set[str]:
+    """The rule ids that some file shows caught (an attack expecting it to block or log) and spared (a benign case)."""
     with_benign = {c.file for c in cases if c.kind == "benign"}
-    result: dict[str, set[str]] = {engine: set() for engine in ENGINES}
-    for c in cases:
-        if c.kind != "attack" or c.file not in with_benign:
-            continue
-        for engine in ENGINES:
-            expect = c.expect[engine]
-            if expect.effect in ("block", "log"):
-                result[engine].add(expect.rule)
-    return result
+    return {c.expect.rule for c in cases
+            if c.kind == "attack" and c.file in with_benign and c.expect.effect in ("block", "log")}

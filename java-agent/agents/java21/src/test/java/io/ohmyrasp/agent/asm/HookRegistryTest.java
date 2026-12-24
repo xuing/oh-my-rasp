@@ -10,8 +10,8 @@ final class HookRegistryTest {
 
   @Test
   void recognizesJvmAndMiddlewareHookTargets() {
-    assertTrue(registry.isDirectTarget(io.ohmyrasp.agent.process.ProcessLaunchVisitor.platformHandoff()
-        ? "java/lang/ProcessImpl" : "java/lang/ProcessBuilder"));
+    assertTrue(registry.isDirectTarget("java/lang/ProcessImpl"));
+    assertTrue(registry.isDirectTarget("java/lang/ProcessBuilder"));
     assertTrue(registry.isDirectTarget("java/lang/Runtime"));
     assertTrue(registry.isDirectTarget("java/util/Base64$Decoder"));
     assertTrue(registry.isDirectTarget("java.nio.file.Files"));

@@ -46,7 +46,7 @@ public final class StreamResolutionCheck {
       if (!String.valueOf(rejected.getMessage()).contains("filter status: REJECTED")) throw rejected;
       outcome = "blocked";
     } catch (RuntimeException rejected) {
-      if (!rejected.getClass().getSimpleName().endsWith("RaspBlockException")) throw rejected;
+      if (!rejected.getClass().getSimpleName().equals("OhMyRaspBlockException")) throw rejected;
       outcome = "blocked";
     }
     System.out.println(label + "=" + outcome);
@@ -55,7 +55,7 @@ public final class StreamResolutionCheck {
     return result;
   }
 
-  // Both API lines have the same public functor methods under different package names.
+  // Commons Collections 3 and 4 have the same public functor methods under different package names.
   private static void checkCommonsCollections(String pkg, Object marker, String mode) throws Exception {
     Class<?> equal = Class.forName(pkg + ".EqualPredicate");
     Object predicate = read(equal.getConstructor(Object.class).newInstance("weekly"), "default");
@@ -99,13 +99,13 @@ public final class StreamResolutionCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    String track = args[0], mode = args[1];
+    String mode = args[0];
     Object marker = LISTED.getConstructor().newInstance();
     Object report = REPORT.getConstructor().newInstance();
     Object proxy = Proxy.newProxyInstance(StreamResolutionCheck.class.getClassLoader(),
         new Class<?>[]{TemplatesImpl.class}, new ReportHandler());
-    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(track, "weekly")) {
-      if (args.length > 2) {
+    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("weekly")) {
+      if (args.length > 1) {
         for (String api : new String[]{"org.apache.commons.collections", "org.apache.commons.collections4"}) {
           checkCommonsCollections(api + ".functors", marker, mode);
           checkChain(api, marker, mode);

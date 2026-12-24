@@ -110,13 +110,9 @@ public final class AgentRuntime {
       this.snapshot =
           new ControlSnapshot(
               fromDetectionMode(mode),
-              false,
-              outsideRequestBlocks,
-              policy.permitsOutsideRequestBlock(),
+              outsideRequestBlocks && policy.permitsOutsideRequestBlock(),
               algorithms,
-              revision,
               controlPolicyJson,
-              policyAgentKey,
               this.decisionModel,
               this.declarativeRules,
               generation);
@@ -361,8 +357,6 @@ public final class AgentRuntime {
                 .baked(activeDefaults.toBaked())
                 .sysProps(StartupSettings.systemProperties())
                 .env(StartupSettings.systemEnv())
-                .defaultNonStandaloneLog(StartupSettings.PRIMARY_DEFAULT_LOG)
-                .defaultStandaloneLog(StartupSettings.STANDALONE_DEFAULT_LOG)
                 .build());
     this.standalone = spec.standalone;
     if (spec.agentArgLogTarget != null) {
@@ -789,8 +783,7 @@ public final class AgentRuntime {
         nextKey = controlAgentId;
       }
       SemanticConfig nextDecision =
-          SemanticConfig.resolveManaged(
-              parsed.decisionModel, startUpDecisionModel, true, liveBootstrap);
+          SemanticConfig.resolveManaged(parsed.decisionModel, startUpDecisionModel, liveBootstrap);
       DeclarativeRuleEngine nextDeclarative =
           DeclarativeRuleEngine.mergeControlRules(parsed.customRules, nextPolicy.declarativeRules());
       boolean stateChanged =

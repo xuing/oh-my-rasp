@@ -62,12 +62,12 @@ import javax.servlet.http.HttpServletResponse;
  *
  * The case arrives on stdin as key=hex(UTF-8 value) lines written by check.py. The last stdout line
  * starting with "RULECASE" says whether the handler ran, whether the operation ran, and how each ended:
- * Beside them it reports the line the launcher says it started (system property ohmyrasp.agent.line, which
- * it publishes once a line is installed and nothing reads), and the length of the event file just before
- * the operation and just after it, so that check.py attributes only the events the operation wrote.
- * "blocked" when the agent's block exception is in the cause chain (or, at request entry, the primary
+ * "blocked" when the agent's block exception is in the cause chain (or, at request entry, the agent
  * redirected to its block page and skipped the handler), "ran" when the operation completed or ended
  * with the exception the case declares in completes_with, "error" for any other failure.
+ * Beside them it reports the state the launcher published (system property ohmyrasp.agent.state), and the
+ * length of the event file just before the operation and just after it, so that check.py attributes only
+ * the events the operation wrote.
  */
 public class RuleCaseDriver extends HttpServlet {
   private static final Map<String, String> SPEC = new LinkedHashMap<String, String>();
@@ -111,7 +111,7 @@ public class RuleCaseDriver extends HttpServlet {
     }
     mark("OperationEnd");
     RESULT.put("log_end", String.valueOf(logLength()));
-    RESULT.put("agent_line", System.getProperty("ohmyrasp.agent.line", ""));
+    RESULT.put("agent_state", System.getProperty("ohmyrasp.agent.state", ""));
     StringBuilder line = new StringBuilder("RULECASE");
     for (Map.Entry<String, String> entry : RESULT.entrySet()) {
       line.append('\t').append(entry.getKey()).append('=').append(clean(entry.getValue()));
@@ -863,13 +863,13 @@ public class RuleCaseDriver extends HttpServlet {
   }
 
   /**
-   * The agent's block: its block exception type (Java8RaspBlockException, OhMyRaspBlockException) in the cause
-   * chain. The primary blocks a stream class through the JDK serialization filter, which surfaces as
-   * InvalidClassException "filter status: REJECTED"; the driver installs no filter, so that rejection is the agent's.
+   * The agent's block: its block exception in the cause chain, or, for a class in an object stream, the
+   * InvalidClassException "filter status: REJECTED" of the JDK's serialization filter, which the agent throws itself
+   * on Java 8. The driver installs no filter, so that rejection is the agent's.
    */
   private static boolean blockedBy(Throwable thrown) {
     for (Throwable t = thrown; t != null; t = t.getCause() == t ? null : t.getCause()) {
-      if (t.getClass().getSimpleName().endsWith("RaspBlockException")) return true;
+      if (t.getClass().getSimpleName().equals("OhMyRaspBlockException")) return true;
       if (t instanceof java.io.InvalidClassException && String.valueOf(t.getMessage()).startsWith("filter status: REJECTED")
           && System.getProperty("jdk.serialFilter") == null) return true;
     }

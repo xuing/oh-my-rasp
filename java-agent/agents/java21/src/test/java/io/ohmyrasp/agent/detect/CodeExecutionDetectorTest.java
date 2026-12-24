@@ -242,7 +242,6 @@ final class CodeExecutionDetectorTest {
         "javac", "class Demo { String note = \"ProcessBuilder.start()\"; }", request()).isEmpty());
   }
 
-  /** Outside a request the rule decides as the backport lines do. */
   @Test
   void detectsBackgroundJavaCompilationRuntimeExecution() {
     var result =

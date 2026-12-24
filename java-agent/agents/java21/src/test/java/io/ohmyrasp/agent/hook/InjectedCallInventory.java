@@ -27,7 +27,7 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 /**
- * The agent methods that the primary transformer's injected code calls, taken from transformed bytecode: every class
+ * The agent methods that the transformer's injected code calls, taken from transformed bytecode: every class
  * of the JDK runtime image and of the test class path goes through {@link OhMyRaspTransformer} (the production
  * module chain of {@code HookRegistry.defaults()}), and each call into {@code io/ohmyrasp/agent/} present in the
  * output and absent from the input is one. Library classes that are not on the test class path come from the
@@ -138,7 +138,7 @@ final class InjectedCallInventory {
 
   private void transform(String className, ClassLoader loader, byte[] bytes) {
     classesRead++;
-    byte[] out = transformer.transform(null, loader, className, null, null, bytes);
+    byte[] out = transformer.transform(loader, className, null, null, bytes);
     if (out == null) return;
     Set<String> before = agentCalls(bytes, new HashSet<>());
     Set<String> untokened = new HashSet<>();

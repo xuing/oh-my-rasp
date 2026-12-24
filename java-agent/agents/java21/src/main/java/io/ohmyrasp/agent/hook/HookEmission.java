@@ -54,7 +54,8 @@ final class HookEmission {
   }
 
   static JsonEventLogger events() {
-    if (Thread.currentThread() instanceof Warmup.Worker warmUp) {
+    Warmup.Worker warmUp = Warmup.Worker.current();
+    if (warmUp != null) {
       return warmUp.sink();
     }
     JsonEventLogger replaced = reporter;
@@ -83,14 +84,14 @@ final class HookEmission {
   }
 
   static void recordRuleTiming(int ordinal, boolean blocked, long startedNanos) {
-    if (ordinal < 0 || Thread.currentThread() instanceof Warmup.Worker) {
+    if (ordinal < 0 || Warmup.Worker.current() != null) {
       return;
     }
     RuleTimer.record(ordinal, blocked, Math.max(0L, System.nanoTime() - startedNanos));
   }
 
   static void recordRuleTiming(String algorithm, boolean blocked, long startedNanos) {
-    if (algorithm == null || Thread.currentThread() instanceof Warmup.Worker) {
+    if (algorithm == null || Warmup.Worker.current() != null) {
       return;
     }
     RuleTimer.record(algorithm, blocked, Math.max(0L, System.nanoTime() - startedNanos));
@@ -400,7 +401,7 @@ final class HookEmission {
     };
     String count = details.get("argument_count");
     int argc = count != null && count.length() == 1 ? count.charAt(0) - '0' : -1;
-    return BackgroundObservation.eligible(control, false, event.action(), event.algorithm(), basis, value, argc);
+    return BackgroundObservation.eligible(control, event.action(), event.algorithm(), basis, value, argc);
   }
 
   private static boolean record(Detection reportable, long started, long ruleEvaluationUs) {

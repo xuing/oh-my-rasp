@@ -12,7 +12,7 @@ protected_port="${OHMYRASP_VULHUB_ACTIVEMQ517_PROTECTED_PORT:-18272}"
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-activemq-5.17.3-java11-baseline"
 protected_dir="logs/vulhub-activemq-5.17.3-java11-protected"
 protected_log="${protected_dir}/events.jsonl"
@@ -20,7 +20,7 @@ protected_log="${protected_dir}/events.jsonl"
 # password that was changed gets as far as the vulnerable operation, and that is what this script is about.
 console_password="ohmyrasp-changed-password"
 
-ohmyrasp_build :agents:java11:agentJava11Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -42,9 +42,9 @@ docker run -d --name "$baseline_name" -p "${baseline_port}:8161" \
 
 docker run -d --name "$protected_name" -p "${protected_port}:8161" \
   -v "$(pwd)/${baseline_dir}/jetty-realm.properties:/opt/activemq/conf/jetty-realm.properties:ro" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java11.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true" \
+  -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 jolokia() {
@@ -288,10 +288,10 @@ run_log4j2_set_config_chain() {
   fi
 
   ohmyrasp_expect_block "$protected_log" "ActiveMQ 5.17.3 Log4j2 setConfigText" \
-    java11_file_script_write java11_jmx_script_file_write
+    writeFile_script jmx_file_write
   if docker exec "$container" sh -c 'test -e /opt/activemq/webapps/admin/shell.jsp'; then
     docker exec "$container" sh -c 'sed -n "1,20p" /opt/activemq/webapps/admin/shell.jsp' >&2 || true
-    echo "${prefix} ActiveMQ Log4j2 setConfigText created shell.jsp despite Java11 RASP" >&2
+    echo "${prefix} ActiveMQ Log4j2 setConfigText created shell.jsp despite the agent" >&2
     exit 1
   fi
 }
@@ -340,12 +340,12 @@ curl -fsS -u "admin:${console_password}" -H 'Origin: http://127.0.0.1:8161' \
   "http://127.0.0.1:${protected_port}/api/jolokia/version" \
   > "${protected_dir}/jolokia-version.json"
 
-if ! grep -q '"event":"ohmyrasp-java11-agent-start"' "$protected_log"; then
+if ! ohmyrasp_agent_started "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 11 startup event in ActiveMQ 5.17.3 protected container" >&2
+  echo "missing agent start event in ActiveMQ 5.17.3 protected container" >&2
   exit 1
 fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "ActiveMQ 5.17.3 protected startup produced a detection before the exploit request" >&2
   exit 1
@@ -362,16 +362,16 @@ if ! grep -q '"status":200' "${baseline_dir}/jfr-copyTo.json"; then
 fi
 
 run_jfr_copy_chain "$protected_port" "$protected_dir" protected
-if ! grep -q 'Java11RaspBlockException' "${protected_dir}/jfr-copyTo.json"; then
-  cat "${protected_dir}/jfr-copyTo.json" >&2 || true
-  echo "protected ActiveMQ 5.17.3 JFR copyTo was not blocked by Java11 RASP" >&2
+# Both attacks are blocked by the same rule, so the answer tells them apart: the agent redirects to its block page.
+if ! grep -qx 302 "${protected_dir}/jfr-copyTo.http_status"; then
+  cat "$protected_log" >&2 || true
+  cat "${protected_dir}/jfr-copyTo.http_status" "${protected_dir}/jfr-copyTo.json" >&2 || true
+  echo "protected ActiveMQ 5.17.3 JFR copyTo was not blocked by the agent" >&2
   exit 1
 fi
 if docker exec "$protected_name" sh -c 'test -e /opt/activemq/webapps/admin/shelljfr.jsp'; then
-  echo "protected ActiveMQ 5.17.3 JFR copyTo created shelljfr.jsp despite Java11 RASP" >&2
+  echo "protected ActiveMQ 5.17.3 JFR copyTo created shelljfr.jsp despite the agent" >&2
   exit 1
 fi
-
-ohmyrasp_expect_block "$protected_log" "ActiveMQ 5.17.3" java11_file_script_write java11_jmx_script_file_write
 
 echo "vulhub ActiveMQ 5.17.3 Java11 acceptance passed"

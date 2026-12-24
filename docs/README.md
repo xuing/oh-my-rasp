@@ -19,7 +19,7 @@ Current system documentation, operational runbooks, development ledgers, and gen
 | Subsystem contracts (agent, control plane, daemon, quality loop) | [Subsystem Contracts](subsystems/README.md) |
 | Runtime detection pipeline & limits | [Detection](detection.md) |
 | Optional semantic decision model, off by default | [Decision model](decision-model.md) |
-| Java agent (`java-agent/`), hooks & JDK tracks | [Agent](agent.md) |
+| Java agent (`java-agent/`): build, hooks & settings | [Agent](agent.md) |
 | React control-plane frontend (`console/`) | [Console](console.md) |
 | Go control-plane REST API (`api/`) | [API Reference](api-reference.md) |
 
@@ -38,7 +38,7 @@ Current system documentation, operational runbooks, development ledgers, and gen
 
 | Document | Description |
 |---|---|
-| [Algorithm Coverage](development/algorithm-coverage.md) | Durable detector ledger across JDK 25 and backport tracks. |
+| [Algorithm Coverage](development/algorithm-coverage.md) | Durable detector ledger: what each algorithm covers and the scripts that show it. |
 | [Vulhub Coverage](development/vulhub-coverage.md) | CVE-level baseline exploitation and protected-mode acceptance checklist. |
 
 ## Generated docs
@@ -50,7 +50,7 @@ Do not edit generated files by hand; regenerate them from source and verify with
 | [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) | `python3 java-agent/scripts/gen-detection-coverage.py` |
 | [HOOK-TARGETS.md](../java-agent/docs/HOOK-TARGETS.md) | `python3 java-agent/scripts/gen-hook-targets.py` |
 | [FALSE-POSITIVE-REPORT.md](../java-agent/docs/FALSE-POSITIVE-REPORT.md) | `bash java-agent/scripts/run-fp-report.sh` |
-| [Shirudo top-level README](../deploy/shirudo/README.md) & per-track READMEs (`ohmyrasp/README.md` and `ohmyrasp-{java8,java11,java17,java21,java25}/README.md`) | `python3 deploy/shirudo/gen-readmes.py` |
+| [Shirudo top-level README](../deploy/shirudo/README.md) & [package README](../deploy/shirudo/ohmyrasp/README.md) | `python3 deploy/shirudo/gen-readmes.py` |
 
 ## Maintaining documentation
 

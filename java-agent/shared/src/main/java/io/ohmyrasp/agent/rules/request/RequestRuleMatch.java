@@ -4,20 +4,14 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Shared request-rule finding emitted by {@link SharedRequestEvaluator} (plain Java 8, zero
- * {@code invokedynamic}).
- */
+/** What a request rule found: its rule id, the confidence and sentence of its event, and the details it adds. */
 public final class RequestRuleMatch {
   public final Map<String, String> evidence;
   public final String family;
   public final int confidence;
   public final String message;
-  public final String detailKey;
-  public final String detailValue;
 
-  public RequestRuleMatch(
-      String family, int confidence, String message, String detailKey, String detailValue, String... fields) {
+  public RequestRuleMatch(String family, int confidence, String message, String... fields) {
     if (fields.length == 0) {
       evidence = Collections.emptyMap();
     } else {
@@ -28,7 +22,5 @@ public final class RequestRuleMatch {
     this.family = family;
     this.confidence = confidence;
     this.message = message;
-    this.detailKey = detailKey;
-    this.detailValue = detailValue == null ? "" : detailValue;
   }
 }

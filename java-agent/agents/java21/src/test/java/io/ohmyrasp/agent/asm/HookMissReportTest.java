@@ -33,7 +33,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
 /**
- * The hook-miss report of the primary transformer, on synthetic classes that a real module claims by name: one
+ * The hook-miss report of the transformer, on synthetic classes that a real module claims by name: one
  * line for a class whose hooked method changed its signature, none when it matches, none for a class no module
  * expects, at most {@link HookMisses#LIMIT} lines and then one suppressed line, and a transform that succeeds
  * whatever the report throws.
@@ -135,7 +135,7 @@ final class HookMissReportTest {
     String stream = "org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream";
     start("RequestBodyHookModule " + stream + " report read()I\n");
 
-    new OhMyRaspTransformer(HookRegistry.defaults()).transform(null, null, stream, null, null,
+    new OhMyRaspTransformer(HookRegistry.defaults()).transform(null, stream, null, null,
         classWithSuper(stream, "javax/servlet/ServletInputStream", "read()I"));
 
     assertEquals(List.of(), lines);
@@ -206,11 +206,11 @@ final class HookMissReportTest {
   }
 
   private static byte[] transformWith(HookRegistry registry, byte[] input) {
-    return new OhMyRaspTransformer(registry).transform(null, APPLICATION, HANDLER, null, null, input);
+    return new OhMyRaspTransformer(registry).transform(APPLICATION, HANDLER, null, null, input);
   }
 
   private static byte[] transformWithSuper(String name, String superName, String... methods) {
-    return new OhMyRaspTransformer(HookRegistry.defaults()).transform(null, APPLICATION, name, null, null,
+    return new OhMyRaspTransformer(HookRegistry.defaults()).transform(APPLICATION, name, null, null,
         classWithSuper(name, superName, methods));
   }
 
@@ -417,7 +417,7 @@ final class HookMissReportTest {
   }
 
   static byte[] transform(String name, byte[] bytes, ProtectionDomain domain) {
-    return new OhMyRaspTransformer(HookRegistry.defaults()).transform(null, APPLICATION, name, null, domain, bytes);
+    return new OhMyRaspTransformer(HookRegistry.defaults()).transform(APPLICATION, name, null, domain, bytes);
   }
 
   static ProtectionDomain domain(URL location) {

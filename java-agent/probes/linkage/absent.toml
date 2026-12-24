@@ -1,0 +1,3 @@
+# Names the agent JAR holds a reference to and that are meant not to resolve on some JDKs.
+# `from` and `to` are the Java feature versions the entry holds for, both inclusive, both optional.
+# Every entry says why the reference is there and what keeps it from being reached.

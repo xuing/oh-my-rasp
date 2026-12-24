@@ -8,11 +8,6 @@ import re
 import subprocess
 import tempfile
 import zipfile
-import sys
-
-COMMON = Path(__file__).resolve().parent.parent / "common"
-sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
 
 
 def main():
@@ -21,7 +16,6 @@ def main():
     parser.add_argument("--jar-dir", required=True, type=Path)
     args = parser.parse_args()
     agent = args.agent.resolve(strict=True)
-    track = agent_track.track(agent) or "main"
     versions = set()
     for pattern in ("activemq-client-*.jar", "activemq-openwire-legacy-*.jar"):
         lib, = args.jar_dir.glob(pattern)
@@ -46,9 +40,8 @@ def main():
                 raise SystemExit(p.stdout + p.stderr)
             lines = [] if mode == "off" and not log.exists() else log.read_text().splitlines()
             events = [e for line in lines if (e := json.loads(line)).get("algorithm")]
-            rule = "deserialization_protocol_class" if track == "main" else f"java{track}_deserialization_protocol_class"
             if len(events) != (0 if mode == "off" else 1) or any(
-                    e["algorithm"] != rule or (e["action"] == "block") != (mode == "block")
+                    e["algorithm"] != "deserialization_protocol_class" or (e["action"] == "block") != (mode == "block")
                     or e["details"].get("class") != "org.apache.activemq.openwire.v42.BaseDataStreamMarshaller$ReportValue"
                     or e["details"].get("decision_basis") != "non_throwable_constructor"
                     or "private report text" in str(e) for e in events):

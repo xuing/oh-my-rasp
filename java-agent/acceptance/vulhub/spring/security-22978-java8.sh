@@ -5,9 +5,10 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_SPRING_SECURITY_22978_IMAGE:-vulhub/spring-security:5.6.3}"
 baseline_name="${OHMYRASP_VULHUB_SPRING_SECURITY_22978_BASELINE_NAME:-ohmyrasp-vulhub-spring22978-baseline}"
@@ -46,17 +47,12 @@ wait_for_home() {
 }
 
 expect_protected_startup_without_detection() {
-  if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+  if ! ohmyrasp_agent_started "$protected_log"; then
     sed -n '1,120p' "$protected_log" >&2 || true
-    echo "missing Java 8 startup event in protected Spring Security container" >&2
+    echo "missing agent start event in protected Spring Security container" >&2
     exit 1
   fi
-  if ! grep -q '"request_hook":"installed"' "$protected_log"; then
-    sed -n '1,120p' "$protected_log" >&2
-    echo "missing Java 8 request hook startup marker in protected Spring Security container" >&2
-    exit 1
-  fi
-  if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -q '"kind":"detection"' "$protected_log"; then
     sed -n '1,160p' "$protected_log" >&2
     echo "protected Spring Security container produced a detection before exploit traffic" >&2
     exit 1
@@ -125,9 +121,9 @@ docker run -d --name "$baseline_name" \
 
 docker run -d --name "$protected_name" \
   -p "${protected_port}:8080" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for_home "$baseline_name" "$baseline_port" "${baseline_dir}/home.response"
@@ -142,15 +138,9 @@ assert_forbidden_admin "$protected_port" "${protected_dir}/admin-index.response"
 assert_protected_block "$protected_port" "%0a" "${protected_dir}/admin-lf.response"
 assert_protected_block "$protected_port" "%0d" "${protected_dir}/admin-cr.response"
 
-if ! grep -q '"algorithm":"java8_request_path_confusion".*"action":"block".*/admin/%0atest' "$protected_log"; then
-  sed -n '1,220p' "$protected_log" >&2
-  echo "missing java8_request_path_confusion block event for Spring Security CVE-2022-22978 LF path" >&2
-  exit 1
-fi
-if ! grep -q '"algorithm":"java8_request_path_confusion".*"action":"block".*/admin/%0dtest' "$protected_log"; then
-  sed -n '1,220p' "$protected_log" >&2
-  echo "missing java8_request_path_confusion block event for Spring Security CVE-2022-22978 CR path" >&2
-  exit 1
-fi
+OHMYRASP_EVENT_TEXT=/admin/%0atest ohmyrasp_expect_block "$protected_log" \
+  "Spring Security CVE-2022-22978, line feed" request_path_confusion
+OHMYRASP_EVENT_TEXT=/admin/%0dtest ohmyrasp_expect_block "$protected_log" \
+  "Spring Security CVE-2022-22978, carriage return" request_path_confusion
 
 echo "vulhub Spring Security CVE-2022-22978 Java8 acceptance passed"

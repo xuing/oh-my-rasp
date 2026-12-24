@@ -13,7 +13,7 @@ import java.util.Set;
 /**
  * What an event shows of a finding made on a request whose body the agent recorded, or whose parameters the
  * container parsed from a body, or of an operation carried from such a request: built from an allow-list, never
- * by taking body text out of what a rule wrote. Both engines build it the same way:
+ * by taking body text out of what a rule wrote. It shows:
  * <ul>
  * <li>the rule id, category, action and hook as the rule set them, and a fixed message made from the rule id
  *     ({@link #fixedMessage});</li>
@@ -57,19 +57,20 @@ public final class BodyEvidence {
 
   /**
    * The one input field a finding matched, as {name, value} cut, or null. {@code fields} are the request's
-   * inputs (name to values: a String, a String[] or a collection of them); {@code parameter} the field a request
-   * rule named, or null; {@code operands} the finding's other detail values. A named field is that field, with
-   * the first of its values an operand contains (else no value). Otherwise the field whose value of two
-   * or more characters an operand contains, ignoring case, the longest such value first; else the first field
-   * whose name of eight or more characters, with a character other than a letter, digit, '_' or '-', an operand
-   * contains (the request input matching of the primary's {@code hasParameterIn}). Null when none.
+   * inputs, name to values; {@code parameter} the field a request rule named, or null; {@code operands} the
+   * finding's other detail values. A named field is that field, with the first of its values an operand contains
+   * (else no value). Otherwise the field whose value of two or more characters an operand contains, ignoring case,
+   * the longest such value first; else the first field whose name of eight or more characters, with a character
+   * other than a letter, digit, '_' or '-', an operand contains (the request input matching of
+   * {@code RequestContext.hasParameterIn}). Null when none.
    */
-  public static String[] matched(Map<?, ?> fields, String parameter, Collection<String> operands) {
+  public static String[] matched(Map<String, List<String>> fields, String parameter, Collection<String> operands) {
     String[] lowered = lowered(operands);
     if (parameter != null) {
       String chosen = null;
-      if (fields != null) {
-        for (String value : values(fields.get(parameter))) {
+      List<String> values = fields == null ? null : fields.get(parameter);
+      if (values != null) {
+        for (String value : values) {
           // The marker is a value the rule withheld in the request it reports on.
           if (value != null && value.length() >= 2 && !Redaction.MARKER.equals(value) && within(value, lowered)) {
             chosen = value;
@@ -82,21 +83,20 @@ public final class BodyEvidence {
     if (fields == null || lowered.length == 0) return null;
     String bestName = null;
     String bestValue = null;
-    for (Map.Entry<?, ?> field : fields.entrySet()) {
-      for (String value : values(field.getValue())) {
+    for (Map.Entry<String, List<String>> field : fields.entrySet()) {
+      for (String value : field.getValue()) {
         if (value == null || value.length() < 2 || (bestValue != null && value.length() <= bestValue.length())) continue;
         if (within(value, lowered)) {
-          bestName = String.valueOf(field.getKey());
+          bestName = field.getKey();
           bestValue = value;
         }
       }
     }
     if (bestValue != null) return new String[] {shownName(bestName), shown(bestName, bestValue)};
-    for (Map.Entry<?, ?> field : fields.entrySet()) {
-      String name = String.valueOf(field.getKey());
+    for (Map.Entry<String, List<String>> field : fields.entrySet()) {
+      String name = field.getKey();
       if (InputCorrelation.isSignificantParameterName(name) && within(name, lowered)) {
-        List<String> values = values(field.getValue());
-        String first = values.isEmpty() ? null : values.get(0);
+        String first = field.getValue().isEmpty() ? null : field.getValue().get(0);
         return new String[] {shownName(name), shown(name, first)};
       }
     }
@@ -185,20 +185,5 @@ public final class BodyEvidence {
       if (InputCorrelation.matchesToken(operand, text)) return true;
     }
     return false;
-  }
-
-  /** The values of one input field, whatever the map holds for it. */
-  @SuppressWarnings("unchecked")
-  private static List<String> values(Object held) {
-    if (held == null) return Collections.<String>emptyList();
-    if (held instanceof String) return Collections.singletonList((String) held);
-    if (held instanceof String[]) return Arrays.asList((String[]) held);
-    if (held instanceof List<?>) {
-      for (Object item : (List<?>) held) {
-        if (item != null && !(item instanceof String)) return Collections.<String>emptyList();
-      }
-      return (List<String>) held;
-    }
-    return Collections.singletonList(String.valueOf(held));
   }
 }

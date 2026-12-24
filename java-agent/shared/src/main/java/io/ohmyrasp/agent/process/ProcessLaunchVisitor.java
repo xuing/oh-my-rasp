@@ -37,8 +37,6 @@ public final class ProcessLaunchVisitor {
     }
   }
 
-  public static boolean platformHandoff() { return PLATFORM_HANDOFF; }
-
   public static boolean matches(String owner) {
     return "java/lang/Runtime".equals(owner) || "java/lang/ProcessBuilder".equals(owner)
         || (PLATFORM_HANDOFF && "java/lang/ProcessImpl".equals(owner)) || SpringProcessVisitor.matches(owner);

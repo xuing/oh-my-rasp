@@ -1,5 +1,5 @@
 [applies]
-lines = ["java17", "java17-on-21", "java21", "java25"]
+min_jdk = 17
 why = "Jetty 12 servlet distributions require Java 17 or newer"
 
 [[fixture]]

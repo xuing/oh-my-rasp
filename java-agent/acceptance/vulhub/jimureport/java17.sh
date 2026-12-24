@@ -16,13 +16,13 @@ protected_port="${OHMYRASP_VULHUB_JIMUREPORT_PROTECTED_PORT:-18621}"
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-jimureport-1.6.0-java17-baseline"
 protected_dir="logs/vulhub-jimureport-1.6.0-java17-protected"
 protected_log="${protected_dir}/events.jsonl"
 payload='{"sql":"select '\''result:<#assign ex=\"freemarker.template.utility.Execute\"?new()> ${ex(\"cat /etc/passwd\")}'\''"}'
 
-ohmyrasp_build :agents:java17:agentJava17Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -61,14 +61,14 @@ docker run -d --name "$baseline_name" --network "$network" -p "${baseline_port}:
   "$image" >/dev/null
 
 docker run -d --name "$protected_name" --network "$network" -p "${protected_port}:8085" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java17.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
   -e MYSQL_HOST="$protected_db" \
   -e MYSQL_PORT=3306 \
   -e MYSQL_DB=jimureport \
   -e MYSQL_USER=root \
   -e MYSQL_PASSWORD=root \
-  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java17.block=true" \
+  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for() {
@@ -99,12 +99,12 @@ post_ssti() {
 wait_for "$baseline_name" "$baseline_port"
 wait_for "$protected_name" "$protected_port"
 
-if ! grep -q '"event":"ohmyrasp-java17-agent-start"' "$protected_log"; then
+if ! ohmyrasp_agent_started "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 17 startup event in JimuReport protected container" >&2
+  echo "missing agent start event in JimuReport protected container" >&2
   exit 1
 fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "JimuReport protected startup produced a detection before the exploit request" >&2
   exit 1
@@ -120,11 +120,11 @@ fi
 protected_status="$(post_ssti "$protected_port" "${protected_dir}/ssti.response")"
 if grep -q 'root:.*:0:0:' "${protected_dir}/ssti.response"; then
   cat "${protected_dir}/ssti.response" >&2
-  echo "protected JimuReport leaked /etc/passwd despite Java17 RASP; status=${protected_status}" >&2
+  echo "protected JimuReport leaked /etc/passwd despite the agent; status=${protected_status}" >&2
   exit 1
 fi
 ohmyrasp_expect_block "$protected_log" "JimuReport CVE-2023-4450" \
-  java17_request_template_parameter java17_command_execution_exploit_primitive
+  request_template_parameter template_runtime
 wait_for "$protected_name" "$protected_port"  # and the application still serves
 
 echo "vulhub JimuReport 1.6.0 CVE-2023-4450 Java17 acceptance passed"

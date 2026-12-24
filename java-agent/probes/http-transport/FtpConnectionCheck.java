@@ -11,7 +11,7 @@ import java.net.URLStreamHandler;
 /** Checks whether constructing, configuring or connecting an FTP URL actually reaches a listener. */
 public class FtpConnectionCheck {
   public static void main(String[] args) throws Exception {
-    boolean block = "block".equals(args[1]);
+    boolean block = "block".equals(args[0]);
     // Startup constructs handlers to inspect capabilities and never connects them.
     new URL("ftp://startup.invalid/catalog.csv").openConnection().getUseCaches();
     if ("1.8".equals(System.getProperty("java.specification.version"))) {
@@ -20,7 +20,7 @@ public class FtpConnectionCheck {
       jar.setDefaultUseCaches(jar.getDefaultUseCaches());
     }
     try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
-         HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(args[0], "weekly")) {
+         HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("weekly")) {
       String base = "ftp://127.0.0.1:" + server.getLocalPort();
       URL resource = new URL(base + "/catalog.csv");
       resource.openConnection().setUseCaches(false);

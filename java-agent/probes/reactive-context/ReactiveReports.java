@@ -128,7 +128,8 @@ public class ReactiveReports {
     var adapter = new HttpWebHandlerAdapter(this::handle);
     DisposableServer server = HttpServer.create().host("127.0.0.1").port(0).runOn(loops, false)
         .handle(new ReactorHttpHandlerAdapter(adapter)).bindNow();
-    try (HttpClient client = HttpClient.newHttpClient()) {
+    try {
+      HttpClient client = HttpClient.newHttpClient(); // Closeable only from Java 21; its threads are daemons.
       int port = server.port();
       var alpha = get(client, port, "/a?label=alpha");
       var beta = get(client, port, "/b?label=beta");

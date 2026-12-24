@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.junit.jupiter.api.Test;
 
-/** The credentials of a URL in an event detail, on every agent line: what goes, and the evidence that stays. */
+/** The credentials of a URL in an event detail: what goes, and the evidence that stays. */
 final class RedactionTest {
   private static final String M = Redaction.MARKER;
 

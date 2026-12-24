@@ -77,7 +77,7 @@ final class JavaBeansHookModuleTest {
       input.transferTo(output);
       original = output.toByteArray();
     }
-    byte[] transformed = new OhMyRaspTransformer().transform(null, null, className, null, null, original);
+    byte[] transformed = new OhMyRaspTransformer().transform(null, className, null, null, original);
     assertNotNull(transformed, className + " is not rewritten");
     return transformed;
   }

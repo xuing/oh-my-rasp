@@ -200,7 +200,7 @@ final class ProcessDetectorTest {
     assertEquals("configuration_launcher", result.orElseThrow().details().get("decision_basis"));
   }
 
-  /** The broker's own filter-server start has no shell operator: nothing to report, as on the backports. */
+  /** The broker's own filter-server start has no shell operator: nothing to report. */
   @Test
   void aRocketMqFilterServerStartWithoutShellOperatorsIsNotReported() {
     var result =

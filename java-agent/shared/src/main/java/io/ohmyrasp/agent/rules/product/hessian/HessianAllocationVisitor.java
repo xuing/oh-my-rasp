@@ -1,7 +1,5 @@
 package io.ohmyrasp.agent.rules.product.hessian;
 
-import java.lang.instrument.ClassFileTransformer;
-import java.security.ProtectionDomain;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 
@@ -84,27 +82,5 @@ public final class HessianAllocationVisitor {
         accept(delegate);
       }
     };
-  }
-
-  public abstract static class Transformer implements ClassFileTransformer {
-    private final String hooks;
-    protected Transformer(Class<?> hooks) { this.hooks = Type.getInternalName(hooks); }
-    @Override public byte[] transform(ClassLoader loader, final String owner, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
-      if (!matches(owner) || bytes == null || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) return null;
-      try {
-        ClassReader reader = new ClassReader(bytes);
-        ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-        reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
-          @Override public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions);
-            return wrap(owner, mv, access, name, desc, hooks);
-          }
-        }, 0);
-        return writer.toByteArray();
-      } catch (RuntimeException error) {
-        if (Boolean.getBoolean("ohmyrasp.debug")) System.err.println("[OHMYRASP] Hessian transform failed for " + owner + ": " + error);
-        return null;
-      }
-    }
   }
 }

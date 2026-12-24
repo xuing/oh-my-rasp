@@ -1,4 +1,4 @@
-import io.ohmyrasp.agent.java11.Java11DeserializationTransformer;
+import io.ohmyrasp.agent.asm.OhMyRaspTransformer;
 import io.ohmyrasp.agent.shaded.asm.ClassReader;
 import io.ohmyrasp.agent.shaded.asm.Opcodes;
 import io.ohmyrasp.agent.shaded.asm.Type;
@@ -40,7 +40,7 @@ public final class OpenWireLayoutCheck {
           if (!(use instanceof TypeInsnNode) || use.getOpcode() != Opcodes.CHECKCAST
               || !"java/lang/Throwable".equals(((TypeInsnNode) use).desc)) continue;
           AbstractInsnNode hook = insn.getPrevious();
-          if (!call(hook, Opcodes.INVOKESTATIC, "io/ohmyrasp/agent/java11/Java11RaspHooks",
+          if (!call(hook, Opcodes.INVOKESTATIC, "io/ohmyrasp/agent/hook/OhMyRaspHooks",
                     "beforeOpenWireThrowable", "(Ljava/lang/Class;)V")
               || !call(hook.getPrevious(), Opcodes.INVOKEVIRTUAL, "java/lang/reflect/Constructor",
                        "getDeclaringClass", "()Ljava/lang/Class;"))
@@ -53,7 +53,7 @@ public final class OpenWireLayoutCheck {
   }
 
   public static void main(String[] paths) throws Exception {
-    Java11DeserializationTransformer agent = new Java11DeserializationTransformer();
+    OhMyRaspTransformer agent = new OhMyRaspTransformer();
     if (paths.length == 0) throw new IllegalArgumentException("provide the OpenWire artifact paths");
     for (String path : paths) {
       int count = 0;

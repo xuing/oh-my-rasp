@@ -518,7 +518,8 @@ final class RequestHooks {
     int pos = buffer.position();
     buffer.duplicate().get(copy);
     if (pos != buffer.position()) {
-      buffer.position(pos);
+      // On Buffer: Java 8 has no ByteBuffer.position(int) returning ByteBuffer.
+      ((java.nio.Buffer) buffer).position(pos);
     }
     acc.buffer.append(new String(copy, java.nio.charset.StandardCharsets.UTF_8));
   }

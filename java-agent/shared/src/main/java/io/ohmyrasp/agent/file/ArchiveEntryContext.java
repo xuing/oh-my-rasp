@@ -20,8 +20,6 @@ public final class ArchiveEntryContext extends ThreadLocal<ArchiveEntryContext.M
     Member(String name, Reader owner) { this.name = name; this.owner = owner; }
   }
 
-  public void observe(String name) { observe(null, name); }
-
   public void observe(Object owner, String name) {
     if (!EscapingPath.mayEscape(name)) { remove(); return; }
     Reader reader = null;

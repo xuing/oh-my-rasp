@@ -8,7 +8,7 @@ public class CallbackCommandCheck {
 
   private static void run(String mode, String curl) throws Exception {
     String example = "curl http://probe.dnslog.cn/a";
-    ProcessLaunchCheck.check("main", mode, "print-example", "weekly", false,
+    ProcessLaunchCheck.check(mode, "print-example", "weekly", false,
         () -> ProcessLaunchCheck.exited(new ProcessBuilder("/usr/bin/printf", "%s", example).start(), example));
     try (HttpTransportCheck.Fixture proxy = new HttpTransportCheck.Fixture()) {
       transfer(mode, curl, proxy, "lookalike", "http://notdnslog.cn/report", false);
@@ -21,7 +21,7 @@ public class CallbackCommandCheck {
   private static void transfer(String mode, String curl, HttpTransportCheck.Fixture proxy,
       String label, String url, boolean policy) throws Exception {
     int before = proxy.receipts.get();
-    boolean denied = ProcessLaunchCheck.check("main", mode, label, "weekly", policy, () -> {
+    boolean denied = ProcessLaunchCheck.check(mode, label, "weekly", policy, () -> {
       ProcessBuilder builder = new ProcessBuilder(curl, "-q", url);
       Map<String, String> env = builder.environment();
       env.clear();

@@ -23,8 +23,7 @@ final class RuleIdsTest {
 
     assertEquals("command_common", RuleIds.canonical("command_common"));
     assertEquals("command_common", RuleIds.canonical("COMMAND_COMMON"));
-    // command_execution_exploit_primitive is a multi-category backport umbrella rule and must NOT
-    // alias directly onto command_common (specific basis mapping lives in DecisionCore).
+    // command_execution_exploit_primitive covers several kinds of command, so it is not an alias of command_common.
     assertEquals(
         "command_execution_exploit_primitive",
         RuleIds.canonical("  command_execution_exploit_primitive  "));
@@ -39,7 +38,7 @@ final class RuleIdsTest {
         RuleIds.canonical("java17_command_execution_exploit_primitive"));
     assertNotEquals(cmdCommon, RuleIds.ordinalOf("java8_command_execution_exploit_primitive"));
 
-    // True 1-to-1 backport aliases still map to their primary canonical ID.
+    // An alias that names exactly one rule resolves to it.
     int cmdUser = RuleIds.ordinalOf("command_userinput");
     assertEquals("command_userinput", RuleIds.canonical("java8_command_execution_shell_meta"));
     assertEquals("command_userinput", RuleIds.canonical("JAVA17_COMMAND_EXECUTION_SHELL_META"));

@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.platform.Jdk9SerialFilter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -51,7 +52,7 @@ final class HookActivationTest {
   void everyPublicEntryChecksTheActivationFirst() throws Exception {
     List<String> unguarded = new ArrayList<>();
     unguarded.addAll(unguardedEntries(OhMyRaspHooks.class, AGENT_INTERNAL));
-    unguarded.addAll(unguardedEntries(DeserializationGuard.class, Set.of()));
+    unguarded.addAll(unguardedEntries(DeserializationGuard.class, Set.of("install")));
     assertEquals(List.of(), unguarded,
         "these public entries do not begin with HookActivation.inactive(), so injected calls to them would act "
             + "before a start commits and after a failed one");
@@ -76,7 +77,7 @@ final class HookActivationTest {
       "JettyMappedDispatch.leave", "TomcatDispatchUri.leave", "WebFluxRequestScope.exit", "XmlRpcReadScope.exit");
 
   /**
-   * Every agent method that the code the primary transformer injects calls, taken from transformed bytecode (see
+   * Every agent method that the code the transformer injects calls, taken from transformed bytecode (see
    * {@link InjectedCallInventory}), is inert while the hooks are off: it begins with {@code HookActivation.inactive()},
    * or it is a scope exit of {@link #TOKEN_EXITS} that begins by testing its token, or it is in {@link
    * #INERT_WITHOUT_GUARD} with its reason. And wherever the transformed bytecode calls a token exit, it passes a local
@@ -200,16 +201,17 @@ final class HookActivationTest {
     assertSame(value, OhMyRaspHooks.jmxAttributeDisplayReceiver(value));
     assertFalse(OhMyRaspHooks.enforceElasticLz4Bounds());
     // The serial filter: no guard is installed, and the application's own filter alone decides.
-    assertNull(DeserializationGuard.filterOrGuard(null));
+    assertNull(Jdk9SerialFilter.filterOrGuard(null));
     ObjectInputFilter rejectAll = info -> ObjectInputFilter.Status.REJECTED;
-    assertSame(rejectAll, DeserializationGuard.filterOrGuard(rejectAll));
-    assertEquals(ObjectInputFilter.Status.REJECTED, DeserializationGuard.checkInput(rejectAll, null, null));
+    assertSame(rejectAll, Jdk9SerialFilter.filterOrGuard(rejectAll));
+    assertEquals(ObjectInputFilter.Status.REJECTED, Jdk9SerialFilter.checkInput(rejectAll, null, null));
     ObjectInputFilter allowAll = info -> ObjectInputFilter.Status.ALLOWED;
-    assertEquals(ObjectInputFilter.Status.ALLOWED, DeserializationGuard.checkInput(allowAll, null));
+    assertEquals(ObjectInputFilter.Status.ALLOWED, Jdk9SerialFilter.checkInput(allowAll, null, null));
+    assertFalse(DeserializationGuard.INSTANCE.rejects(Runtime.class, null));
   }
 
   /**
-   * The XML-RPC parse scope, through the bytecode the primary transformer injects into the parser (a class of that
+   * The XML-RPC parse scope, through the bytecode the transformer injects into the parser (a class of that
    * name built here, whose getResult calls {@link Midway}): an entry that runs while the hooks are off opens nothing,
    * and its exit closes nothing even when the hooks came on in between; an entry that opened a scope has it closed
    * by its own exit even when the hooks went off in between, also when the method throws.
@@ -299,7 +301,7 @@ final class HookActivationTest {
     }
   }
 
-  /** A class named as the XML-RPC parser, as the primary transformer rewrites it, defined by a loader of its own. */
+  /** A class named as the XML-RPC parser, as the transformer rewrites it, defined by a loader of its own. */
   private static Class<?> transformedXmlRpcParser() {
     String name = "org/apache/xmlrpc/parser/SerializableParser";
     org.objectweb.asm.ClassWriter writer = new org.objectweb.asm.ClassWriter(org.objectweb.asm.ClassWriter.COMPUTE_FRAMES);
@@ -321,8 +323,8 @@ final class HookActivationTest {
     writer.visitEnd();
     ClassLoader parent = HookActivationTest.class.getClassLoader();
     byte[] transformed = new io.ohmyrasp.agent.asm.OhMyRaspTransformer()
-        .transform(null, parent, name, null, null, writer.toByteArray());
-    assertNotNull(transformed, "the primary transformer left the XML-RPC parser alone");
+        .transform(parent, name, null, null, writer.toByteArray());
+    assertNotNull(transformed, "the transformer left the XML-RPC parser alone");
     assertTrue(InjectedCallInventory.agentCalls(transformed, new java.util.HashSet<>())
         .contains("io/ohmyrasp/agent/hook/XmlRpcReadScope.exit (Ljava/lang/Object;)V"));
     return new ClassLoader(parent) {

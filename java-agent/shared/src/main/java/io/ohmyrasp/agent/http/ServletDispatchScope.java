@@ -67,7 +67,7 @@ public final class ServletDispatchScope<R, C> {
     Saved<R, C> frame = active.get();
     if (receiver == null || frame != null && frame.adopting) return null;
     if (frame == null) return receiver;
-    if (frame.access == null) frame.access = new ParameterAccess(frame.requestOwner);
+    if (frame.access == null) frame.access = new ParameterAccess(frame.servletRequest);
     AccessorReceivers.record(frame.access.receivers, receiver);
     frame.access.depth++;
     return receiver;
@@ -141,12 +141,12 @@ public final class ServletDispatchScope<R, C> {
 
   void rememberParameterDenial(RuntimeException block) {
     Saved<R, C> frame = active.get();
-    if (frame == null || frame.requestOwner == null) return;
+    if (frame == null || frame.servletRequest == null) return;
     // Freeze the owner before a ServletRequestWrapper can be rebound to another request.
-    Object root = MultipartFilename.rootRequest(frame.requestOwner);
+    Object root = MultipartFilename.rootRequest(frame.servletRequest);
     Saved<R, C> owner = frame;
     for (Saved<R, C> parent = frame.parent; parent != null; parent = parent.parent) {
-      if (MultipartFilename.rootRequest(parent.requestOwner) == root) owner = parent;
+      if (MultipartFilename.rootRequest(parent.servletRequest) == root) owner = parent;
     }
     if (owner.denials == null) owner.denials = new java.util.IdentityHashMap<Object, RuntimeException>();
     if (!owner.denials.containsKey(root)) owner.denials.put(root, block);
@@ -154,7 +154,7 @@ public final class ServletDispatchScope<R, C> {
 
   RuntimeException currentParameterDenial() {
     Saved<R, C> frame = active.get();
-    return frame == null ? null : parameterDenial(frame.requestOwner);
+    return frame == null ? null : parameterDenial(frame.servletRequest);
   }
 
   RuntimeException parameterDenial(Object receiver) {
@@ -248,15 +248,6 @@ public final class ServletDispatchScope<R, C> {
   }
 
   public void enter(Object servletRequest, boolean genericService) {
-    enter(servletRequest, genericService, servletRequest);
-  }
-
-  /** The container already owns a request before servlet metadata becomes available. */
-  public void enterContainer(Object requestOwner) {
-    enter(null, false, requestOwner);
-  }
-
-  private void enter(Object servletRequest, boolean genericService, Object requestOwner) {
     io.ohmyrasp.agent.file.ModuleCache.take();
     Saved<R, C> parent = active.get();
     Saved<R, C> next =
@@ -268,7 +259,6 @@ public final class ServletDispatchScope<R, C> {
                 request.get(),
                 companion.get(),
                 restoreLater(archiveEntry));
-    next.requestOwner = requestOwner;
     next.genericService = genericService;
     // Share the lazily-attached semantic trace ONLY across the generic Servlet.service -> typed
     // HttpServlet.service overload pair; a nested RequestDispatcher.forward/include re-enters
@@ -304,7 +294,7 @@ public final class ServletDispatchScope<R, C> {
     saved.restoreArchive.run();
   }
 
-  // Anonymous classes, not lambdas: backport hooks run this, and a lambda links at run time.
+  // Anonymous classes, not lambdas: this runs inside hooks, and a lambda links the first time it runs.
   private static <T> Runnable restoreLater(final ThreadLocal<T> slot) {
     final T previous = slot.get();
     if (previous == null) {
@@ -334,7 +324,6 @@ public final class ServletDispatchScope<R, C> {
       if (parts == null) parts = new io.ohmyrasp.agent.util.WeakOwners<Integer>();
       parts.put(value, flags(value) | bits);
     }
-    Object requestOwner;
     ParameterAccess access;
     boolean adopting;
     java.util.IdentityHashMap<Object, RuntimeException> denials;

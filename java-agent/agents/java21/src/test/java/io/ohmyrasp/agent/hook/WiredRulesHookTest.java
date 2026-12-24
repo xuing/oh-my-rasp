@@ -23,7 +23,7 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-/** End-to-end hook and zero-FP tests for all 18 wired primary rules. */
+/** End-to-end hook and zero-FP tests for all 18 wired rules. */
 final class WiredRulesHookTest {
 
   @AfterEach

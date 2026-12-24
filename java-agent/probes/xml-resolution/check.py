@@ -41,11 +41,9 @@ def main():
             if result.returncode:
                 raise SystemExit(result.stdout + result.stderr)
             events = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
-            if not any(e.get("event", "").endswith("-agent-start") for e in events) and (
-                "[OHMYRASP] agent started with ASM transformer" not in result.stdout + result.stderr
-            ):
+            if not any(e.get("event", "").endswith("-agent-start") for e in events):
                 raise SystemExit("agent startup record missing")
-            decisions = [e for e in events if e.get("kind") == "detection" or e.get("event") == "ohmyrasp-detection"]
+            decisions = [e for e in events if e.get("kind") == "detection"]
             if mode == "block":
                 if decisions:
                     raise SystemExit(f"{len(decisions)} detections on ordinary XML inputs")
@@ -57,9 +55,7 @@ def main():
                 for e, destination, basis in zip(decisions, destinations, bases):
                     details = e["details"]
                     identifier = details.get("systemId", details.get("entity", ""))
-                    if not (e["algorithm"] in {"xxe_protocol", "java8_xxe_external_entity_protocol",
-                                               "java11_xxe_external_entity_protocol", "java17_xxe_external_entity_protocol"}
-                            and identifier.endswith(destination) and details.get("decision_basis") == basis
+                    if not (e["algorithm"] == "xxe_protocol" and identifier.endswith(destination) and details.get("decision_basis") == basis
                             and "catalogTicket" not in str(details) and e["action"] != "block"):
                         raise SystemExit("unexpected XML resolution decision")
 

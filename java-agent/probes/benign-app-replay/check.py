@@ -1,7 +1,7 @@
-"""Replay realistic benign multi-endpoint application traffic under packaged agents in BLOCK mode.
+"""Replay realistic benign multi-endpoint application traffic under the packaged agent in BLOCK mode.
 
 Verifies zero false positives, zero application errors, and bounded overhead on both javax.servlet
-and jakarta.servlet across all JDK lines and the universal agent JAR.
+and jakarta.servlet.
 """
 import argparse
 import json

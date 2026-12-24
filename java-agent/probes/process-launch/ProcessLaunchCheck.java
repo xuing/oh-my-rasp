@@ -38,9 +38,9 @@ public class ProcessLaunchCheck {
     return list.reads;
   }
 
-  static boolean check(String track, String mode, String label, String source, boolean policy, Action action) throws Exception {
+  static boolean check(String mode, String label, String source, boolean policy, Action action) throws Exception {
     boolean denied = false;
-    try (HttpTransportCheck.Scope ignored = track.equals("off") ? null : new HttpTransportCheck.Scope(track, source)) {
+    try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope(source)) {
       action.run();
     } catch (Exception failure) {
       if (!HttpTransportCheck.blocked(failure)) throw failure;
@@ -56,8 +56,8 @@ public class ProcessLaunchCheck {
       System.out.println(runCounted());
       return;
     }
-    String track = args[0], mode = args[1];
-    int rounds = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    String mode = args[0];
+    int rounds = args.length > 1 ? Integer.parseInt(args[1]) : 1;
     Path dir = Files.createTempDirectory("launch-receipts");
     try {
       // Record only the operand of the literal file-reader case, without opening the named file.
@@ -65,58 +65,58 @@ public class ProcessLaunchCheck {
       Files.write(recorder, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n".getBytes(StandardCharsets.US_ASCII));
       if (!recorder.toFile().setExecutable(true, true)) throw new IOException("operand recorder is not executable");
       for (int n = 0; n < rounds; n++) {
-        check(track, mode, "ordinary", "weekly", false, ProcessLaunchCheck::ordinary);
+        check(mode, "ordinary", "weekly", false, ProcessLaunchCheck::ordinary);
         String example = "example: cat /etc/passwd";
-        check(track, mode, "print-command-text", "weekly", false,
+        check(mode, "print-command-text", "weekly", false,
             () -> exited(new ProcessBuilder("/usr/bin/printf", "%s", example).start(), example));
-        check(track, mode, "print-positional-data", "weekly", false, () -> exited(
+        check(mode, "print-positional-data", "weekly", false, () -> exited(
             new ProcessBuilder("/bin/sh", "-c", "printf '%s' \"$1\"", "report", example).start(), example));
-        check(track, mode, "quoted-shell-report", "weekly", false, () -> exited(
+        check(mode, "quoted-shell-report", "weekly", false, () -> exited(
             new ProcessBuilder("/bin/sh", "-c", "printf '%s' 'example: cat /etc/passwd'").start(), example));
-        check(track, mode, "shell-comment", "weekly", false, () -> exited(
+        check(mode, "shell-comment", "weekly", false, () -> exited(
             new ProcessBuilder("/bin/sh", "-c", "printf '%s' weekly # example: cat /etc/passwd").start(), "weekly"));
-        check(track, mode, "comment-next-to-command", "weekly", false, () -> exited(
+        check(mode, "comment-next-to-command", "weekly", false, () -> exited(
             new ProcessBuilder("/bin/sh", "-c", "# example: cat /etc/passwd\n/bin/true # cat /etc/passwd").start(), ""));
-        check(track, mode, "comment-only", "weekly", false, () -> exited(
+        check(mode, "comment-only", "weekly", false, () -> exited(
             new ProcessBuilder("/bin/sh", "-c", "# example: cat /etc/passwd").start(), ""));
-        check(track, mode, "shell-other-file", "weekly", false, () -> {
+        check(mode, "shell-other-file", "weekly", false, () -> {
           ProcessBuilder reader = new ProcessBuilder("/bin/sh", "-c", "cat /etc/passwd.example");
           reader.environment().put("PATH", dir.toString());
           exited(reader.start(), "/etc/passwd.example\n");
         });
-        check(track, mode, "shell-file-operand", "weekly", true, () -> {
+        check(mode, "shell-file-operand", "weekly", true, () -> {
           ProcessBuilder reader = new ProcessBuilder("/bin/sh", "-c", "cat '/etc/passwd'");
           reader.environment().put("PATH", dir.toString());
           exited(reader.start(), "/etc/passwd\n");
         });
-        check(track, mode, "spelling-report", "weekly", false, SpellingReport::format);
-        check(track, mode, "empty-runtime", PROGRAM, false, () -> {
+        check(mode, "spelling-report", "weekly", false, SpellingReport::format);
+        check(mode, "empty-runtime", PROGRAM, false, () -> {
           try {
             Runtime.getRuntime().exec("");
             throw new AssertionError("empty command accepted");
           } catch (IllegalArgumentException expected) { }
         });
-        check(track, mode, "reflective-caller", "weekly", false, () -> ProcessLaunchCheck.class.getMethod("ordinary").invoke(null));
-        check(track, mode, "reflective-api", "weekly", false, () -> {
+        check(mode, "reflective-caller", "weekly", false, () -> ProcessLaunchCheck.class.getMethod("ordinary").invoke(null));
+        check(mode, "reflective-api", "weekly", false, () -> {
           ProcessBuilder b = new ProcessBuilder("/usr/bin/printf", "%s", "weekly");
           exited((Process) ProcessBuilder.class.getMethod("start").invoke(b), "weekly");
         });
-        check(track, mode, "argument-boundaries", "weekly", false, () -> {
+        check(mode, "argument-boundaries", "weekly", false, () -> {
           exited(new ProcessBuilder("/usr/bin/printf", "[%s]", "alpha beta", "gamma").start(), "[alpha beta][gamma]");
           exited(new ProcessBuilder("/usr/bin/printf", "[%s]", "alpha", "beta gamma").start(), "[alpha][beta gamma]");
         });
-        check(track, mode, "fixed-program", "weekly", false, () -> exited(new ProcessBuilder(CONTROL).start(), ""));
+        check(mode, "fixed-program", "weekly", false, () -> exited(new ProcessBuilder(CONTROL).start(), ""));
         String reportProgram = "printf weekly; printf ready";
-        check(track, mode, "syntax-check", reportProgram, false, () -> exited(
+        check(mode, "syntax-check", reportProgram, false, () -> exited(
             new ProcessBuilder("/bin/sh", "-n", "-c", reportProgram).start(), ""));
-        check(track, mode, "execution-restored", reportProgram, true, () -> exited(
+        check(mode, "execution-restored", reportProgram, true, () -> exited(
             new ProcessBuilder("/bin/sh", "-n", "+n", "-c", reportProgram).start(), "weeklyready"));
-        check(track, mode, "runtime-string", PROGRAM, true,
+        check(mode, "runtime-string", PROGRAM, true,
             () -> exited(Runtime.getRuntime().exec("/bin/sh -c " + PROGRAM), ""));
-        check(track, mode, "runtime-array", PROGRAM, true, () -> exited(Runtime.getRuntime().exec(CONTROL), ""));
-        check(track, mode, "builder", PROGRAM, true, () -> exited(new ProcessBuilder(CONTROL).start(), ""));
-        check(track, mode, "mutable-list", "weekly", false, () -> System.out.println("reads," + runCounted()));
-        check(track, mode, "invalid-argument", PROGRAM, false, () -> {
+        check(mode, "runtime-array", PROGRAM, true, () -> exited(Runtime.getRuntime().exec(CONTROL), ""));
+        check(mode, "builder", PROGRAM, true, () -> exited(new ProcessBuilder(CONTROL).start(), ""));
+        check(mode, "mutable-list", "weekly", false, () -> System.out.println("reads," + runCounted()));
+        check(mode, "invalid-argument", PROGRAM, false, () -> {
           try {
             new ProcessBuilder(CONTROL[0], CONTROL[1], PROGRAM, "invalid\u0000arg").start();
             throw new AssertionError("invalid argument accepted");
@@ -124,7 +124,7 @@ public class ProcessLaunchCheck {
         });
         Path output = dir.resolve("existing-report");
         Files.write(output, "previous".getBytes(StandardCharsets.UTF_8));
-        boolean blocked = check(track, mode, "redirect", PROGRAM, true, () -> exited(new ProcessBuilder(CONTROL).redirectOutput(output.toFile()).start(), ""));
+        boolean blocked = check(mode, "redirect", PROGRAM, true, () -> exited(new ProcessBuilder(CONTROL).redirectOutput(output.toFile()).start(), ""));
         String receipt = new String(Files.readAllBytes(output), StandardCharsets.UTF_8);
         System.out.println("redirect," + receipt.equals("previous"));
         if (receipt.equals("previous") != blocked) throw new AssertionError("redirect changed");

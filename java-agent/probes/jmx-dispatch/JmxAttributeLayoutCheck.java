@@ -1,10 +1,10 @@
+import io.ohmyrasp.agent.asm.OhMyRaspTransformer;
 import io.ohmyrasp.agent.shaded.asm.ClassReader;
 import io.ohmyrasp.agent.shaded.asm.Opcodes;
 import io.ohmyrasp.agent.shaded.asm.tree.*;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.instrument.ClassFileTransformer;
-import java.security.ProtectionDomain;
 import javax.management.BadAttributeValueExpException;
 
 /** Inspect the installed JDK reader through the packaged transformer, without creating a legacy stream. */
@@ -45,18 +45,11 @@ public final class JmxAttributeLayoutCheck {
       for (int n; (n = in.read(buffer)) != -1;) original.write(buffer, 0, n);
     }
     byte[] bytes = original.toByteArray();
-    String track = args[0];
-    String prefix = "io.ohmyrasp.agent.java" + track + ".Java" + track;
-    boolean primary = "main".equals(track);
-    String name = primary ? "io.ohmyrasp.agent.asm.OhMyRaspTransformer" : prefix + "DeserializationTransformer";
-    ClassFileTransformer transformer = (ClassFileTransformer)Class.forName(name).getConstructor().newInstance();
-    byte[] result = primary ? (byte[])transformer.getClass().getMethod("transform", Class.forName("java.lang.Module"),
-        ClassLoader.class, String.class, Class.class, ProtectionDomain.class, byte[].class)
-        .invoke(transformer, null, null, OWNER, null, null, bytes)
-        : transformer.transform(null, OWNER, null, null, bytes);
-    String hooks = primary ? "io.ohmyrasp.agent.hook.OhMyRaspHooks" : prefix + "RaspHooks";
+    ClassFileTransformer transformer = new OhMyRaspTransformer();
+    // Java 8 calls this overload. Later JDKs reach it through the one that also names the module.
+    byte[] result = transformer.transform(null, OWNER, null, null, bytes);
     int sites = displayCalls(bytes, null);
-    if (result == null || displayCalls(result, hooks.replace('.', '/')) != sites) throw new AssertionError("JMX reader changed");
+    if (result == null || displayCalls(result, "io/ohmyrasp/agent/hook/OhMyRaspHooks") != sites) throw new AssertionError("JMX reader changed");
     System.out.println("Guarded legacy display calls in this JDK reader: " + sites);
   }
 }

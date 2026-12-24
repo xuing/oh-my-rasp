@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.asm;
 
+import io.ohmyrasp.agent.platform.Platform;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -16,31 +17,9 @@ final class ObjectInputStreamHookModule implements HookModule {
       int access,
       String methodName,
       String descriptor) {
-    if ("filterCheck".equals(methodName) && "(Ljava/lang/Class;I)V".equals(descriptor)) {
-      return new MethodVisitor(Opcodes.ASM9, methodVisitor) {
-        private static final String GUARD = "io/ohmyrasp/agent/hook/DeserializationGuard";
-        private static final String FILTER = "Ljava/io/ObjectInputFilter;";
-        private static final String CHECK = "(Ljava/io/ObjectInputFilter$FilterInfo;)Ljava/io/ObjectInputFilter$Status;";
-
-        @Override public void visitFieldInsn(int opcode, String owner, String name, String desc) {
-          super.visitFieldInsn(opcode, owner, name, desc);
-          if (opcode == Opcodes.GETFIELD && className.equals(owner) && "serialFilter".equals(name) && FILTER.equals(desc)) {
-            super.visitMethodInsn(Opcodes.INVOKESTATIC, GUARD, "filterOrGuard", "(" + FILTER + ")" + FILTER, false);
-          }
-        }
-
-        @Override public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
-          if (opcode == Opcodes.INVOKEINTERFACE && "java/io/ObjectInputFilter".equals(owner)
-              && "checkInput".equals(name) && CHECK.equals(desc)) {
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            super.visitMethodInsn(Opcodes.INVOKESTATIC, GUARD, name,
-                "(" + FILTER + "Ljava/io/ObjectInputFilter$FilterInfo;Ljava/io/ObjectInputStream;)Ljava/io/ObjectInputFilter$Status;", false);
-          } else {
-            super.visitMethodInsn(opcode, owner, name, desc, itf);
-          }
-        }
-      };
-    }
+    // Where the stream checks a class differs between JDKs; the platform weaves that part.
+    MethodVisitor classCheck = Platform.get().serialClassCheck(methodVisitor, methodName, descriptor);
+    if (classCheck != methodVisitor) return classCheck;
     if (methodName.equals("<init>") && descriptor.equals("(Ljava/io/InputStream;)V")) {
       return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
         @Override protected void onMethodEnter() {}

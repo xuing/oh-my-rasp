@@ -33,20 +33,15 @@ public class HttpTransportCheck {
     public Map<String, String[]> getParameterMap() { return Collections.singletonMap("endpoint", new String[]{endpoint}); }
   }
 
+  /** A request whose {@code endpoint} parameter has the given value, entered on this thread until close. */
   public static final class Scope implements AutoCloseable {
     private final Class<?> hooks;
-    private final boolean modern;
-    Scope(String track, String endpoint) throws Exception { this(track, endpoint, "/reports"); }
-    Scope(String track, String endpoint, String uri) throws Exception {
-      modern = track.equals("main");
-      hooks = Class.forName(modern ? "io.ohmyrasp.agent.hook.OhMyRaspHooks"
-          : "io.ohmyrasp.agent.java" + track + ".Java" + track + "RaspHooks");
-      if (modern) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, new Request(endpoint, uri), null);
-      else hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, new Request(endpoint, uri));
+    Scope(String endpoint) throws Exception { this(endpoint, "/reports"); }
+    Scope(String endpoint, String uri) throws Exception {
+      hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
+      hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, new Request(endpoint, uri), null);
     }
-    @Override public void close() throws Exception {
-      hooks.getMethod(modern ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
-    }
+    @Override public void close() throws Exception { hooks.getMethod("exitHttpRequest").invoke(null); }
   }
 
   static final class Fixture implements AutoCloseable {
@@ -77,7 +72,7 @@ public class HttpTransportCheck {
 
   static boolean blocked(Throwable error) {
     for (Throwable t = error; t != null; t = t.getCause()) {
-      if (t.getClass().getSimpleName().endsWith("RaspBlockException")) return true;
+      if (t.getClass().getSimpleName().equals("OhMyRaspBlockException")) return true;
     }
     return false;
   }
@@ -109,10 +104,10 @@ public class HttpTransportCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    boolean monitor = args[1].equals("monitor");
+    boolean monitor = args[0].equals("monitor");
     try (Fixture fixture = new Fixture()) {
       URL target = new URL(fixture.destination);
-      try (Scope scope = new Scope(args[0], fixture.destination)) {
+      try (Scope scope = new Scope(fixture.destination)) {
         HttpURLConnection unused = (HttpURLConnection) target.openConnection(Proxy.NO_PROXY);
         unused.setRequestProperty("X-Report", "weekly");
         unused.disconnect();
@@ -126,7 +121,7 @@ public class HttpTransportCheck {
       // Proxy explicitly points to this fixture. No lookup or forwarding to this hostname is needed.
       URL origin = new URL("http://reports.example.invalid/next?from=fixture-private-ticket");
       boolean denied = false;
-      try (Scope scope = new Scope(args[0], origin.toString())) {
+      try (Scope scope = new Scope(origin.toString())) {
         try {
           if (!read(origin.openConnection(fixture.proxy())).equals("weekly")) throw new AssertionError("report body");
         } catch (Exception e) {
@@ -139,20 +134,20 @@ public class HttpTransportCheck {
       }
       String resolver = "http://169.254.169.253/weekly-fixture";
       String printer = "http://[fe80::a%25FloorA]/weekly-fixture";
-      checkProxyRead(fixture, args[0], "weekly", resolver, false);
-      checkProxyRead(fixture, args[0], resolver, resolver, !monitor);
-      checkProxyRead(fixture, args[0], printer.replace("FloorA", "floora"), printer, false);
-      checkProxyRead(fixture, args[0], printer.replace("fe80::a", "FE80:0:0:0:0:0:0:A"), printer, !monitor);
-      checkProxyRead(fixture, args[0], "weekly", "http://169.254.169.254/weekly-fixture", !monitor);
+      checkProxyRead(fixture, "weekly", resolver, false);
+      checkProxyRead(fixture, resolver, resolver, !monitor);
+      checkProxyRead(fixture, printer.replace("FloorA", "floora"), printer, false);
+      checkProxyRead(fixture, printer.replace("fe80::a", "FE80:0:0:0:0:0:0:A"), printer, !monitor);
+      checkProxyRead(fixture, "weekly", "http://169.254.169.254/weekly-fixture", !monitor);
     }
   }
 
   // The explicit proxy serves the fixed fixture response and never forwards the logical target.
-  private static void checkProxyRead(Fixture fixture, String track, String supplied, String target,
+  private static void checkProxyRead(Fixture fixture, String supplied, String target,
       boolean expectBlock) throws Exception {
     int before = fixture.receipts.get();
     boolean denied = false;
-    try (Scope scope = new Scope(track, supplied)) {
+    try (Scope scope = new Scope(supplied)) {
       HttpURLConnection connection = (HttpURLConnection) new URL(target).openConnection(fixture.proxy());
       connection.setInstanceFollowRedirects(false);
       try {

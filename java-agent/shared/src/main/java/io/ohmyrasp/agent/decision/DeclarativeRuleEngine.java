@@ -8,7 +8,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Shared zero-allocation-when-inactive declarative rule engine loaded atomically inside
+ * Zero-allocation-when-inactive declarative rule engine loaded atomically inside
  * {@link ControlSnapshot}.
  *
  * <p>Hooks guard evaluation with {@link #hasHook(int)} (a single volatile read + bitwise AND).
@@ -67,30 +67,22 @@ public final class DeclarativeRuleEngine {
     this.wrapperHooks = wrapperMask;
   }
 
-  public static DeclarativeRuleEngine of(List<DeclarativeRule> rules) {
-    if (rules == null || rules.isEmpty()) {
-      return EMPTY;
-    }
-    return new DeclarativeRuleEngine(rules);
+  /** The declarative rules carried inside a cloud {@code policy} JSON string, the first of each rule ID. */
+  public static DeclarativeRuleEngine fromPolicy(String rawPolicyJson) {
+    return mergeLists(
+        Collections.<DeclarativeRule>emptyList(), parsePolicyDeclarativeRules(rawPolicyJson));
   }
 
   /**
-   * Merges explicit {@code custom_rules} from {@code control.json} with any declarative rules
-   * carried inside a cloud {@code policy} JSON string. Explicit {@code custom_rules} take
-   * precedence when the same rule ID appears in both.
+   * Merges explicit {@code custom_rules} from {@code control.json} with the rules of the installed
+   * policy. Explicit {@code custom_rules} take precedence when the same rule ID appears in both.
    */
-  public static DeclarativeRuleEngine fromControlAndPolicy(
-      List<DeclarativeRule> controlRules, String rawPolicyJson) {
-    return mergeLists(controlRules, parsePolicyDeclarativeRules(rawPolicyJson));
-  }
-
   public static DeclarativeRuleEngine mergeControlRules(List<DeclarativeRule> controlRules, DeclarativeRuleEngine policy) {
     if (controlRules == null || controlRules.isEmpty()) return policy;
     return mergeLists(controlRules, policy.rules());
   }
 
   private static DeclarativeRuleEngine mergeLists(List<DeclarativeRule> controlRules, List<DeclarativeRule> policyRules) {
-    if (controlRules == null) controlRules = Collections.emptyList();
     if (controlRules.isEmpty() && policyRules.isEmpty()) return EMPTY;
     List<DeclarativeRule> merged = new ArrayList<DeclarativeRule>();
     Set<String> seen = new HashSet<String>();
@@ -113,10 +105,6 @@ public final class DeclarativeRuleEngine {
     return hookIndex >= 0 && hookIndex < HOOK_SLOTS && (hookMask & (1 << hookIndex)) != 0;
   }
 
-  public int size() {
-    return allRules.size();
-  }
-
   public boolean needsWrapperUri(int hookIndex) {
     return hasHook(hookIndex) && (wrapperHooks & (1 << hookIndex)) != 0;
   }
@@ -130,14 +118,10 @@ public final class DeclarativeRuleEngine {
   }
 
   /**
-   * Evaluates declarative rules registered for {@code hookIndex} against {@code ctx}, respecting
-   * {@code control.isAlgorithmEnabled(rule.id)}. Returns the first matching rule or {@code null}.
+   * Evaluates declarative rules registered for {@code hookIndex}, respecting
+   * {@code control.isAlgorithmEnabled(rule.id)}: a rule on the container's URI against {@code container}, any other
+   * against {@code wrapper}. Returns the first matching rule or {@code null}.
    */
-  public DeclarativeRule.Match evaluate(
-      int hookIndex, DeclarativeRule.Context ctx, ControlSnapshot control) {
-    return evaluate(hookIndex, ctx, null, control);
-  }
-
   public DeclarativeRule.Match evaluate(int hookIndex, DeclarativeRule.Context wrapper,
       DeclarativeRule.Context container, ControlSnapshot control) {
     if (!hasHook(hookIndex)) {
@@ -272,7 +256,6 @@ public final class DeclarativeRuleEngine {
     return new DeclarativeRule(
         id,
         hookIndex,
-        DeclarativeRule.canonicalHookName(hookIndex),
         action,
         confidence,
         message,

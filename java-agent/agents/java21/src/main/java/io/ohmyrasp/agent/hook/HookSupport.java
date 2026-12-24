@@ -1,8 +1,8 @@
 package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.file.ArchiveEntryContext;
+import io.ohmyrasp.agent.platform.Platform;
 import java.io.File;
-import java.lang.StackWalker.StackFrame;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -22,18 +22,11 @@ import java.util.function.Function;
 public final class HookSupport {
   public static final ArchiveEntryContext ARCHIVE_ENTRY = new ArchiveEntryContext();
 
-  private static final StackWalker STACK_WALKER =
-      StackWalker.getInstance(
-          Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_REFLECT_FRAMES));
-
   // The bounds of the XMLDecoder argument traversal, the backports' numbers: nesting below the
   // arguments array, and elements taken from any array or Iterable (a null, a skipped value or a
   // nested container counts as one), so an endless Iterable of empty values ends too.
   private static final int JAVA_BEANS_ARGUMENT_DEPTH = 3;
   private static final int JAVA_BEANS_ARGUMENT_ITEMS = 64;
-
-  private static final Function<Stream<StackFrame>, Boolean> XML_STACK = HookSupport::containsXmlParser;
-  private static final Function<Stream<StackFrame>, List<String>> STACK_NAMES = HookSupport::classNames;
 
   private HookSupport() {}
 
@@ -234,7 +227,7 @@ public final class HookSupport {
   }
 
   private static boolean callable(Class<?> type) {
-    return Modifier.isPublic(type.getModifiers()) && type.getModule().isExported(type.getPackageName());
+    return Modifier.isPublic(type.getModifiers()) && Platform.get().exported(type);
   }
 
   static String pathFrom(Object value) {
@@ -288,36 +281,44 @@ public final class HookSupport {
     return String.valueOf(value);
   }
 
+  /** Stops at the first XML parser frame. Not a lambda: hooks call it inside JDK classes. */
+  private static final class XmlParserFrames implements Platform.FrameNames {
+    boolean found;
+
+    @Override public boolean frame(String name) {
+      found = name.startsWith("com.sun.org.apache.xerces") || name.contains(".xerces.");
+      return !found;
+    }
+  }
+
   static boolean isXmlParserStack() {
     try {
-      return STACK_WALKER.walk(XML_STACK);
+      var frames = new XmlParserFrames();
+      Platform.get().callerNames(frames);
+      return frames.found;
     } catch (Throwable ignored) {
       return false;
     }
   }
 
+  /** Takes the innermost 48 frames and stops the walk there. */
+  private static final class InnerFrames implements Platform.FrameNames {
+    final ArrayList<String> names = new ArrayList<>();
+
+    @Override public boolean frame(String name) {
+      names.add(name);
+      return names.size() < 48;
+    }
+  }
+
   static List<String> stackTraceClassNames() {
     try {
-      return STACK_WALKER.walk(STACK_NAMES);
+      var frames = new InnerFrames();
+      Platform.get().callerNames(frames);
+      return List.copyOf(frames.names);
     } catch (Throwable ignored) {
       return Collections.emptyList();
     }
-  }
-
-  private static boolean containsXmlParser(Stream<StackFrame> frames) {
-    var it = frames.iterator();
-    while (it.hasNext()) {
-      String name = it.next().getClassName();
-      if (name.startsWith("com.sun.org.apache.xerces") || name.contains(".xerces.")) return true;
-    }
-    return false;
-  }
-
-  private static List<String> classNames(Stream<StackFrame> frames) {
-    var names = new ArrayList<String>();
-    var it = frames.iterator();
-    while (names.size() < 48 && it.hasNext()) names.add(it.next().getClassName());
-    return List.copyOf(names);
   }
 
   static boolean stackLooksCxfAegisAttachment(List<String> classNames) {

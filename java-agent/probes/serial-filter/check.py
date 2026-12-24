@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Verify stream filter selection and JDK rejection receipts with the packaged primary agent."""
+"""Verify stream filter selection and JDK rejection receipts with the packaged agent."""
 import argparse
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from collections import Counter
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
+sys.path.insert(0, str(COMMON))
+import agent_jvm  # noqa: E402
 
 
 def main():
@@ -19,17 +22,23 @@ def main():
     jar = args.agent.resolve(strict=True)
     src = Path(__file__).parent
     marker = src.parents[1] / "playgrounds/jakarta/src/main/java/io/ohmyrasp/playground/EvilSerialized.java"
+    # Each setup and the program that makes it. An application filter factory is an API of Java 17: before that
+    # there is no factory setup, and the startup filter is checked without a factory beside it.
+    programs = dict.fromkeys(("plain", "global", "stream", "startup"), "SerialFilterCheck")
+    if agent_jvm.java_major() >= 17:
+        programs.update(dict.fromkeys(("startup", "factory"), "SerialFilterFactoryCheck"))
     with tempfile.TemporaryDirectory(prefix="serial-filter-") as work:
-        subprocess.run(["javac", "-d", work, src / "SerialFilterCheck.java", COMMON / "HttpTransportCheck.java", marker], check=True)
+        subprocess.run(["javac", "-d", work, *(src / (name + ".java") for name in sorted(set(programs.values()))),
+                        COMMON / "HttpTransportCheck.java", marker], check=True)
         for mode in ("block", "monitor"):
-            for setup in ("plain", "global", "stream", "factory", "startup"):
+            for setup, program in programs.items():
                 log = Path(work) / f"{setup}-{mode}.jsonl"
                 startup = ["-Djdk.serialFilter=!SerialFilterCheck$Report;*"] if setup == "startup" else []
                 c3p0 = args.c3p0_dir if setup == "plain" else None
                 classpath = os.pathsep.join((work, str(c3p0 / "*"))) if c3p0 else work
                 run = subprocess.run(["java", "-Xverify:all", *startup, f"-javaagent:{jar}", "-Dohmyrasp.standalone=true",
                                       "-Dohmyrasp.control=none", f"-Dohmyrasp.mode={mode}", "-Dohmyrasp.log.sync=true",
-                                      f"-Dohmyrasp.log={log}", "-cp", classpath, "SerialFilterCheck", setup, mode,
+                                      f"-Dohmyrasp.log={log}", "-cp", classpath, program, setup, mode,
                                       *(["c3p0"] if c3p0 else [])],
                                      capture_output=True, text=True, timeout=30)
                 if run.returncode:

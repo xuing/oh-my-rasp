@@ -1,4 +1,4 @@
-name: ohmyrasp-java17-agent
+name: ohmyrasp-playground-java17
 
 x-extra-hosts: &extra-hosts
   - "host.docker.internal:host-gateway"
@@ -7,7 +7,7 @@ services:
   tomcat11-java17-baseline:
     build:
       context: ..
-      dockerfile: docker/Dockerfile.java17
+      dockerfile: docker/Dockerfile
       pull: true
       args:
         TOMCAT_IMAGE: tomcat:11.0-jdk17-temurin
@@ -32,9 +32,9 @@ services:
       OHMYRASP_HOSTNAME: tomcat11-java17-protected
       OHMYRASP_LOG: /opt/ohmyrasp/logs/events.jsonl
       CATALINA_OPTS: >-
-        -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar
-        -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl
-        -Dohmyrasp.java17.block=true
+        -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar
+        -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl
+        -Dohmyrasp.block=true
         -Dohmyrasp.debug=${OHMYRASP_AGENT_DEBUG:-false}
     volumes:
       - ../logs/tomcat11-java17-protected:/opt/ohmyrasp/logs
@@ -43,7 +43,7 @@ services:
   tomcat10-java17-baseline:
     build:
       context: ..
-      dockerfile: docker/Dockerfile.java17
+      dockerfile: docker/Dockerfile
       pull: true
       args:
         TOMCAT_IMAGE: tomcat:10.1-jdk17-temurin
@@ -68,9 +68,9 @@ services:
       OHMYRASP_HOSTNAME: tomcat10-java17-protected
       OHMYRASP_LOG: /opt/ohmyrasp/logs/events.jsonl
       CATALINA_OPTS: >-
-        -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar
-        -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl
-        -Dohmyrasp.java17.block=true
+        -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar
+        -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl
+        -Dohmyrasp.block=true
         -Dohmyrasp.debug=${OHMYRASP_AGENT_DEBUG:-false}
     volumes:
       - ../logs/tomcat10-java17-protected:/opt/ohmyrasp/logs
@@ -79,7 +79,7 @@ services:
   tomcat9-java17-baseline:
     build:
       context: ..
-      dockerfile: docker/Dockerfile.java17
+      dockerfile: docker/Dockerfile
       pull: true
       args:
         TOMCAT_IMAGE: tomcat:9.0-jdk17-temurin
@@ -104,9 +104,9 @@ services:
       OHMYRASP_HOSTNAME: tomcat9-java17-protected
       OHMYRASP_LOG: /opt/ohmyrasp/logs/events.jsonl
       CATALINA_OPTS: >-
-        -javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar
-        -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl
-        -Dohmyrasp.java17.block=true
+        -javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar
+        -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl
+        -Dohmyrasp.block=true
         -Dohmyrasp.debug=${OHMYRASP_AGENT_DEBUG:-false}
     volumes:
       - ../logs/tomcat9-java17-protected:/opt/ohmyrasp/logs
