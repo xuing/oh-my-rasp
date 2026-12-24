@@ -16,6 +16,7 @@ import io.ohmyrasp.agent.http.ServletSubmitRole;
 import io.ohmyrasp.agent.http.TomcatDispatchUri;
 import io.ohmyrasp.agent.model.Detection;
 import io.ohmyrasp.agent.model.RequestContext;
+import io.ohmyrasp.agent.observe.Operations;
 import io.ohmyrasp.agent.policy.AgentPolicy;
 import io.ohmyrasp.agent.rules.RuleIds;
 import io.ohmyrasp.agent.rules.product.spark.SparkSubmitRole;
@@ -104,7 +105,35 @@ final class RequestHooks {
     }
   }
 
+  /** What {@link #enterRequest} returns when the request was refused and has its answer. */
+  static final Object REFUSED = new Object();
+
+  /**
+   * A server calls a valve, a filter or a servlet. The first of them on this thread is where the request comes in.
+   *
+   * @return what {@link #exitRequest} needs, or null when the request is in already
+   */
+  static Object enterRequest(Object request, Object response) {
+    if (request == null || DISPATCH.inRequest()) return null;
+    try {
+      enter(request, response, true, true);
+      return request;
+    } catch (OhMyRaspBlockException blocked) {
+      if (blocked.redirected()) return REFUSED;
+      throw blocked;
+    }
+  }
+
+  static void exitRequest(Object entered) {
+    if (entered != null) exitHttpRequest();
+  }
+
   static void enterHttpRequest(Object request, Object response, boolean genericService) {
+    enter(request, response, genericService, false);
+  }
+
+  /** @param early whether no filter has run yet. A filter may still say how the parameters are encoded, so nobody may read them. */
+  private static void enter(Object request, Object response, boolean genericService, boolean early) {
     boolean outermost = !DISPATCH.inRequest();
     ArrayDeque<Set<List<Object>>> emitted = EMITTED_REQUEST_FINDINGS.get();
     if (outermost) {
@@ -117,7 +146,7 @@ final class RequestHooks {
     DISPATCH.enter(request, genericService);
     RequestBodyCapture.dispatchEntered();
     try {
-      inspectHttpRequest(request, response);
+      inspectHttpRequest(request, response, early);
       DISPATCH.enteredApplication();
       RequestBodyCapture.applicationEntered(outermost, request, !HookEmission.detectionDisabled());
     } catch (RuntimeException | Error failure) {
@@ -141,7 +170,7 @@ final class RequestHooks {
     }
   }
 
-  private static void inspectHttpRequest(Object request, Object response) {
+  private static void inspectHttpRequest(Object request, Object response, boolean early) {
     if (HookEmission.detectionDisabled()) {
       return;
     }
@@ -150,21 +179,29 @@ final class RequestHooks {
     // the rare attack path. Sampled inside sampleHookLatency.
     long started = System.nanoTime();
     try {
-      RequestContext context = buildRequestContext(request);
+      RequestContext context = buildRequestContext(request, early);
       REQUEST.set(context);
       RESPONSE.set(response);
+      // A later dispatch is the program's own doing. So is one that another thread takes up again.
+      if (DISPATCH.outermost() && (context.dispatcherType() == null || context.dispatcherType().equals("REQUEST"))) {
+        Operations.enter(context, includedPage(request));
+      }
       inspectRequest(context);
-      long includeStarted = System.nanoTime();
-      HookEmission.emitTimed(
-          FileAccessDetector.detectServletIncludeAttributes(
-              readServletIncludeAttributes(request), context, HookSupport.stackTraceClassNames()),
-          ORD_REQUEST_FORGED_INCLUDE, includeStarted);
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {
       HookEmission.quiet("enterHttpRequest", throwable);
     }
     HookEmission.events().sampleHookLatency("http_request", HookEmission.elapsedMicros(started));
+  }
+
+  /** The page that this request says is being included, or null. */
+  private static String includedPage(Object request) {
+    Map<String, String> attributes = readServletIncludeAttributes(request);
+    if (attributes.isEmpty()) return null;
+    String page = "";
+    for (String value : attributes.values()) if (value.length() > page.length()) page = value;
+    return page;
   }
 
   /** Drops the closed dispatch's emission frame; the base frame of the thread always stays. */
@@ -198,7 +235,7 @@ final class RequestHooks {
     long reqStarted = System.nanoTime();
     // The alert-only findings of the chain are their own log events; the first other finding decides the
     // request. All of them go through the same emission path, which decides log or block by scope and control.
-    io.ohmyrasp.agent.observe.Operations.request(request);
+    Operations.request(request);
     List<Detection> entryChain = DETECTORS.detectRequestEntryChain(request);
     if (entryChain.isEmpty()) {
       emitRequestFinding(Optional.empty(), ORD_REQUEST_PATH_CONFUSION, reqStarted);
@@ -899,7 +936,7 @@ final class RequestHooks {
     return observed;
   }
 
-  private static RequestContext buildRequestContext(Object request) throws ReflectiveOperationException {
+  private static RequestContext buildRequestContext(Object request, boolean early) throws ReflectiveOperationException {
     if (request == null) {
       return RequestContext.empty();
     }
@@ -914,14 +951,16 @@ final class RequestHooks {
     String query = HookSupport.invokeString(ServletContracts.of(request), request, "getQueryString").orElse("");
     Map<String, String> headers = readHeaders(request);
     boolean form = formContent(method, headers.get("content-type"));
-    boolean unread = form && DISPATCH.formUnread(request);
+    // Whoever asks first makes the container parse the parameters, with the encoding it knows by then, and gets the error
+    // when it cannot. That is up to the program. Until it has asked, we read the address ourselves.
+    boolean unread = early || DISPATCH.formUnread(request);
     Map<String, List<String>> parameters = unread ? ServletQueryParameters.parse(query) : readParameterMap(request, query);
     RequestContext context = new RequestContext(method, uri, query, parameters, headers)
         .withRemoteAddr(HookSupport.invokeString(ServletContracts.of(request), request, "getRemoteAddr").orElse(""))
         .withDispatch(HookSupport.invokeString(ServletContracts.of(request), request, "getDispatcherType").orElse(null),
             DISPATCH.outermost());
     if (classificationUri != null) context = context.withServletUris(nativeUri, wrapper, state.generation());
-    if (unread) return context.withBodyParametersPending(request);
+    if (unread && form) return context.withBodyParametersPending(request);
     return form && parsedFromBody(parameters, query) ? context.withFormBody() : context;
   }
 

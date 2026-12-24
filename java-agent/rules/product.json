@@ -14,7 +14,6 @@
     "request_default_jwt_secret": "The request's bearer token (JWT) is signed with a well-known default secret, so anyone could have made it.",
     "request_dynamic_script_config": "A request changes the application's configuration to hold a script that runs code or commands.",
     "request_empty_credential_bypass": "A request to an administration page sends an empty user name and password together with a parameter known to skip the login.",
-    "request_forged_include_attribute": "An include made by the Liferay portal itself does not count.",
     "request_internal_identity": "A request to a sensitive path presents the user agent that Nacos servers use among themselves, a known way around Nacos's login.",
     "request_jwt_verification_failure": "In DataEase, a request goes on to the application although the check of its login token (JWT) failed.",
     "request_remote_content_stream": "A request gives Apache Solr a file or remote address to read its content from, or turns that feature on.",

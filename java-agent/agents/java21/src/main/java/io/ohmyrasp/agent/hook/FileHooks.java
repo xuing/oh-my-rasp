@@ -353,22 +353,10 @@ final class FileHooks {
   private static final java.util.concurrent.ConcurrentHashMap<Class<?>, java.lang.reflect.Field> DISPATCHER_PATH_FIELDS =
       new java.util.concurrent.ConcurrentHashMap<>();
 
-  static void beforeDispatcherInclude(Object dispatcher, String function) {
-    if (HookEmission.detectionDisabled() || dispatcher == null || !RequestHooks.dispatch().inRequest()) {
-      return;
-    }
-    long started = System.nanoTime();
+  static void beforeDispatcherInclude(Object dispatcher) {
+    if (HookEmission.detectionDisabled() || dispatcher == null || !RequestHooks.dispatch().inRequest()) return;
     try {
-      String target = dispatcherTarget(dispatcher);
-      if (target == null || target.isBlank()) {
-        return;
-      }
-      var request = OhMyRaspHooks.currentRequest();
-      boolean explicitInclude = HookEmission.policy().selectsAlgorithm("include_userinput");
-      HookEmission.emitTimed(
-          FileAccessDetector.detectInclude(target, target, function, request, explicitInclude),
-          ORD_READFILE_UNWANTED,
-          started);
+      Operations.forward(dispatcherTarget(dispatcher));
     } catch (OhMyRaspBlockException blocked) {
       throw blocked;
     } catch (Throwable throwable) {

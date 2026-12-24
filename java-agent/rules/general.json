@@ -1,5 +1,6 @@
 {
   "primary": {
+    "mislead_check": "The path of a request is written so that a login takes it for one page and the server opens another, or a request makes the application hand it on to a page that the server hides.",
     "start_program": "The application is about to start a program that a request chose, or that content such as a template or a serialized object chose. Only the application itself should choose which programs run.",
     "command_grammar": "Text from outside becomes part of the grammar of a command: it adds a second command, an option that runs code, or an environment variable that loads a library.",
     "run_script": "A request hands in a complete shell script or program text, and the application is about to run it. People the application let in may use such a feature, so for them it is only recorded.",
@@ -32,15 +33,11 @@
     "request_expression_parameter": "A parameter or body field holds an expression that would run code if the application evaluated it.",
     "request_expression_parameter_name": "The name of a request parameter holds an expression that would run code if the application evaluated it.",
     "request_expression_path": "The request path holds an expression that would run code if the application evaluated it.",
-    "request_forged_include_attribute": "A request from a client carries the attributes that Java web servers set for their own internal includes, and they point to a protected file. This is how the Ghostcat flaw works.",
-    "request_internal_forward": "A request parameter asks the application to forward to an administration or other internal page.",
-    "request_internal_resource": "The request path, once decoded, leads to a file the web server must not serve, such as one under WEB-INF.",
     "request_java_bean_pollution": "The name of a request parameter leads to the application's class loader, as in the Spring4Shell attack.",
     "request_jndi_lookup": "A parameter or header holds a JNDI lookup of a remote address, such as the ${jndi:ldap://...} text of Log4Shell.",
     "request_json_patch_expression": "The path in a JSON Patch request holds an expression that would run code if the application evaluated it.",
     "request_message_selector_expression": "The filter of a message subscription (a STOMP selector) holds an expression that would run code if the application evaluated it.",
     "request_ogc_filter_sql_injection": "A filter sent to a map service, such as GeoServer, holds SQL syntax that could change the database query.",
-    "request_path_confusion": "The request path is written so that two parts of the application can read it differently, for example with encoded slashes or dots, which can get around access checks.",
     "request_plot_command_injection": "A parameter of a plotting page, such as the one OpenTSDB passes to Gnuplot, holds an instruction that runs a command.",
     "request_scanner": "The request's user agent names a known scanner, such as sqlmap or Nikto. Checked only when the policy has a rule for it.",
     "request_semantic_decision": "The optional decision model judged a suspicious request, from its path, parameters and headers, to be an attack.",

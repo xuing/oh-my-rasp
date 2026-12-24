@@ -23,6 +23,7 @@ public enum Choice {
   CONNECT_PRIVATE(Content.MAY, "a connection into the private network, where the client cannot go itself"),
   WRITE_CODE(Content.MAY, "what a piece of code does"),
   QUERY_GRAMMAR(Content.MAY, "the grammar of a query"),
+  MISLEAD_CHECK(Content.MAY, "a page other than the one that a login takes it for"),
   /** Refused whoever decided it. */
   KNOWN_ATTACK(Content.MAY_NOT, "something that only attackers do");
 

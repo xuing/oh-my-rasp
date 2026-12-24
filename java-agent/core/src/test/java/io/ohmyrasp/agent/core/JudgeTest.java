@@ -5,12 +5,15 @@ import static io.ohmyrasp.agent.core.Seen.connect;
 import static io.ohmyrasp.agent.core.Seen.database;
 import static io.ohmyrasp.agent.core.Seen.definition;
 import static io.ohmyrasp.agent.core.Seen.evaluate;
+import static io.ohmyrasp.agent.core.Seen.forgedInclude;
+import static io.ohmyrasp.agent.core.Seen.forward;
 import static io.ohmyrasp.agent.core.Seen.include;
 import static io.ohmyrasp.agent.core.Seen.list;
 import static io.ohmyrasp.agent.core.Seen.load;
 import static io.ohmyrasp.agent.core.Seen.loadLibrary;
 import static io.ohmyrasp.agent.core.Seen.query;
 import static io.ohmyrasp.agent.core.Seen.read;
+import static io.ohmyrasp.agent.core.Seen.serve;
 import static io.ohmyrasp.agent.core.Seen.sql;
 import static io.ohmyrasp.agent.core.Seen.start;
 import static io.ohmyrasp.agent.core.Seen.startWith;
@@ -229,6 +232,42 @@ class JudgeTest {
       write("/opt/oa/webapps/ROOT/x.jsp").isAllowed();
       // Its own code says that it makes pages.
       write("/opt/oa/webapps/ROOT/form_7.jsp").sends("form id", "7").writes("/form_", ".jsp").isAllowed();
+    }
+  }
+
+  @Nested
+  @DisplayName("Requests for a page")
+  class Paths {
+
+    @Test
+    void theClientMayNotShowTheLoginAnotherPage() {
+      for (String path : new String[] {
+          "/xxx/..;/admin/", "/./admin", "/geo/../dataease/api", "/console/css/%252e%252e%252fconsole.portal", "/%2e/WEB-INF/web.xml",
+          "/setup/setup-s/%u002e%u002e/%u002e%u002e/log.jsp", "/theme/META-INF/%c0%ae%c0%ae/%c0%ae%c0%ae/x", "/%2F%2F..%2F..%2Fetc%2Fpasswd",
+          "/static/..%5c..%5cwindows/win.ini", "/permit/%0aany", "/.%00/WEB-INF/web.xml", "/app/rest/users;.js", "/actuator/env;a=b.css"}) {
+        serve(path).isBlocked(Choice.MISLEAD_CHECK);
+      }
+    }
+
+    @Test
+    void ordinaryPathsMayBeAsked() {
+      for (String path : new String[] {
+          "/", "", "/index.jsp;jsessionid=0A1B2C.node0", "//admin", "/@scope%2Fname", "/job/a%20b/lastBuild/", "/compare/v1..v2", "/a/...", "/.well-known/x",
+          "/files/50%25%20off.pdf", "/route/13.38,52.51;13.39,52.52", "/caf%C3%A9/%E4%B8%AD.html", "/a%3Bb.js", "/100%"}) {
+        serve(path).isAllowed();
+      }
+    }
+
+    @Test
+    void theClientMayNotChooseAHiddenPageForTheProgram() {
+      forward("/app/rest/users;.jsp").sends("query jsp", "/app/rest/users;.jsp").isBlocked(Choice.MISLEAD_CHECK);
+      forward("/WEB-INF/web.xml").sends("query page", "/WEB-INF/web.xml").isBlocked(Choice.MISLEAD_CHECK);
+      forward("/pages/../WEB-INF/web.xml").sends("query page", "../WEB-INF/web.xml").writes("/pages/").isBlocked(Choice.MISLEAD_CHECK);
+      forgedInclude("/WEB-INF/web.xml").isBlocked(Choice.KNOWN_ATTACK);
+      // The program names its own hidden pages, and the client one of them.
+      forward("/WEB-INF/views/home.jsp").sends("path", "/home").writes("/WEB-INF/views/", ".jsp").isAllowed();
+      forward("/common/header.jsp").sends("query page", "/common/header.jsp").isAllowed();
+      forward("/shop/cart;jsessionid=0A1B2C.node0").sends("path", "/shop/cart;jsessionid=0A1B2C.node0").isAllowed();
     }
   }
 

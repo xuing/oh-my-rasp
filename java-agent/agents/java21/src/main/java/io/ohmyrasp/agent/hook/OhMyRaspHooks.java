@@ -75,6 +75,9 @@ public final class OhMyRaspHooks {
   public static void afterParameterAccess(Object token) { if (token == null) return; RequestHooks.afterParameterAccess(token); }
   public static void afterParameterAccess(Object token, Object result) { if (token == null) return; RequestHooks.afterParameterAccess(token, result); }
   public static void afterParameterAccessExceptionally(Object token) { if (token == null) return; RequestHooks.afterParameterAccessExceptionally(token); }
+  public static Object enterRequest(Object request, Object response) { if (inactive()) return null; return RequestHooks.enterRequest(request, response); }
+  public static boolean isRefused(Object entered) { return entered == RequestHooks.REFUSED; }
+  public static void exitRequest(Object entered) { RequestHooks.exitRequest(entered); }
   public static void exitHttpRequest() { if (inactive()) return; RequestHooks.exitHttpRequest(); }
   public static Object enterBodyRead(Object source) { if (inactive()) return null; return RequestHooks.enterBodyRead(source); }
   public static Object enterBodyRead(Object source, Buffer buffer) { if (inactive()) return null; return RequestHooks.enterBodyRead(source, buffer); }
@@ -265,7 +268,7 @@ public final class OhMyRaspHooks {
   public static void beforeDirectoryList(Object file, List<String> stackClassNames) { if (inactive()) return; FileHooks.beforeDirectoryList(file, stackClassNames); }
   public static void afterFileList(String[] entries, String path) { if (inactive()) return; Operations.list(entries == null ? null : path); }
   public static void afterDirectoryOpen(DirectoryStream<?> opened, Path path, boolean relativeApi) { if (inactive()) return; Operations.list(opened == null ? null : path); }
-  public static void beforeDispatcherInclude(Object dispatcher, String fnc) { if (inactive()) return; FileHooks.beforeDispatcherInclude(dispatcher, fnc); }
+  public static void beforeDispatcherInclude(Object dispatcher, String fnc) { if (inactive()) return; FileHooks.beforeDispatcherInclude(dispatcher); }
   public static void beforeInclude(String url, String realPath, String fnc) { if (inactive()) return; Operations.read(realPath == null || realPath.isEmpty() ? url : realPath); }
   public static void afterMultipartAccess(Object source, Object result, boolean iterator) { if (inactive()) return; FileHooks.afterMultipartAccess(source, result, iterator); }
   public static void afterMultipartLookup(Object result, Object request, int kind, boolean bulk) { if (inactive()) return; FileHooks.afterMultipartLookup(result, request, kind, bulk); }

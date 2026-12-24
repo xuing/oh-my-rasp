@@ -12,6 +12,7 @@ import io.ohmyrasp.agent.core.Language;
 import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Operation;
 import io.ohmyrasp.agent.core.Query;
+import io.ohmyrasp.agent.core.Serve;
 import io.ohmyrasp.agent.core.Start;
 import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
@@ -239,6 +240,22 @@ public final class Operations {
         else if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) judge(new UseFile(value, UseFile.Use.WRITE, true));
       }
     }
+  }
+
+  /**
+   * A request comes in. None of the program's code has seen it yet.
+   *
+   * @param included the page of which the request says that this server is including it, or null
+   */
+  public static void enter(RequestContext request, String included) {
+    if (off() || !request.active()) return;
+    judge(new Serve(request.uri(), Serve.By.CLIENT), null, request);
+    if (included != null) judge(new Serve(included, Serve.By.FORGED), null, request);
+  }
+
+  /** The program hands the request on to another page of its own. */
+  public static void forward(String page) {
+    if (!off() && page != null) judge(new Serve(page, Serve.By.PROGRAM));
   }
 
   /** The names of a form's fields may be paths into the program's objects. */

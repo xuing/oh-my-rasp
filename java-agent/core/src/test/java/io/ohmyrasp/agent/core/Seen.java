@@ -87,6 +87,18 @@ final class Seen {
     return new Seen(new Include(location, null, true));
   }
 
+  static Seen serve(String path) {
+    return new Seen(new Serve(path, Serve.By.CLIENT)).sends("path", path);
+  }
+
+  static Seen forgedInclude(String path) {
+    return new Seen(new Serve(path, Serve.By.FORGED));
+  }
+
+  static Seen forward(String path) {
+    return new Seen(new Serve(path, Serve.By.PROGRAM));
+  }
+
   static Seen database(String url) {
     return new Seen(new Database(url));
   }

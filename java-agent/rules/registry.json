@@ -265,7 +265,11 @@
         "ssrf_common",
         "java8_ssrf_common",
         "java11_ssrf_common",
-        "java17_ssrf_common"
+        "java17_ssrf_common",
+        "request_forged_include_attribute",
+        "java8_request_forged_include_attribute",
+        "java11_request_forged_include_attribute",
+        "java17_request_forged_include_attribute"
       ],
       "default_policy": true
     },
@@ -317,6 +321,23 @@
         "java8_deserialization_fastjson_resource_url",
         "java11_deserialization_fastjson_resource_url",
         "java17_deserialization_fastjson_resource_url"
+      ],
+      "default_policy": true
+    },
+    {
+      "canonical_id": "mislead_check",
+      "hook": "request",
+      "title": "Path that misleads a login",
+      "aliases": [
+        "request_path_confusion",
+        "java8_request_path_confusion",
+        "java11_request_path_confusion",
+        "java17_request_path_confusion",
+        "request_internal_forward",
+        "java8_request_internal_forward",
+        "java11_request_internal_forward",
+        "java17_request_internal_forward",
+        "request_internal_resource"
       ],
       "default_policy": true
     },
@@ -502,28 +523,6 @@
       "default_policy": false
     },
     {
-      "canonical_id": "request_forged_include_attribute",
-      "hook": "request",
-      "title": "Forged include of a protected file",
-      "aliases": [
-        "java8_request_forged_include_attribute",
-        "java11_request_forged_include_attribute",
-        "java17_request_forged_include_attribute"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "request_internal_forward",
-      "hook": "request",
-      "title": "Request forwards to an internal page",
-      "aliases": [
-        "java8_request_internal_forward",
-        "java11_request_internal_forward",
-        "java17_request_internal_forward"
-      ],
-      "default_policy": false
-    },
-    {
       "canonical_id": "request_internal_identity",
       "hook": "request",
       "title": "Request poses as an internal service",
@@ -532,13 +531,6 @@
         "java11_request_internal_identity",
         "java17_request_internal_identity"
       ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "request_internal_resource",
-      "hook": "request",
-      "title": "Request for a protected application file",
-      "aliases": [],
       "default_policy": false
     },
     {
@@ -604,17 +596,6 @@
         "java8_request_ogc_filter_sql_injection",
         "java11_request_ogc_filter_sql_injection",
         "java17_request_ogc_filter_sql_injection"
-      ],
-      "default_policy": false
-    },
-    {
-      "canonical_id": "request_path_confusion",
-      "hook": "request",
-      "title": "Ambiguous request path",
-      "aliases": [
-        "java8_request_path_confusion",
-        "java11_request_path_confusion",
-        "java17_request_path_confusion"
       ],
       "default_policy": false
     },
