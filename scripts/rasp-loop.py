@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import ratchet_baseline as rb  # noqa: E402
+from cve_loop import report_lines  # noqa: E402
 
 
 def run_cmd(cmd: list[str], env: dict[str, str] | None = None, cwd: Path = ROOT) -> tuple[int, str, float]:
@@ -105,7 +106,7 @@ def run_scorecard(
         fast_gates.extend(["daemon", "console", "deploy", "api"])
 
     rc, out, secs = run_cmd(["python3", "scripts/gates.py", "run", "-j", "3", *fast_gates], env=env)
-    steps.append({"name": "gates", "ok": rc == 0, "seconds": secs, "gates": fast_gates, "tail": out.splitlines()[-15:]})
+    steps.append({"name": "gates", "ok": rc == 0, "seconds": secs, "gates": fast_gates, "tail": report_lines(out, 15)})
 
     # 2. Ratchet metrics snapshot
     baseline = json.loads(rb.RATCHETS_FILE.read_text(encoding="utf-8"))
@@ -136,29 +137,29 @@ def run_scorecard(
             "fp_source": fp_source,
             "fp_inputs": fp_inputs,
             "fp_count": fp_count,
-            "tail": out_p.splitlines()[-10:],
+            "tail": report_lines(out_p, 10),
         })
 
         rc_b, out_b, secs_b = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", "java8,java11,java17"], env=env)
-        steps.append({"name": "agent-backports-invokedynamic", "ok": rc_b == 0, "seconds": secs_b, "tail": out_b.splitlines()[-10:]})
+        steps.append({"name": "agent-backports-invokedynamic", "ok": rc_b == 0, "seconds": secs_b, "tail": report_lines(out_b, 10)})
 
         lines = "java21,java8" if mode == "standard" else "java8,java11,java17,java17-on-21,java21,java25"
         case_args = ["--benign-only"] if benign_only else []
         rc_rc, out_rc, secs_rc = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "rule-cases", *case_args], env=env)
-        steps.append({"name": "benign-rule-cases" if benign_only else "rule-cases-recall", "ok": rc_rc == 0, "seconds": secs_rc, "lines": lines, "tail": out_rc.splitlines()[-10:]})
+        steps.append({"name": "benign-rule-cases" if benign_only else "rule-cases-recall", "ok": rc_rc == 0, "seconds": secs_rc, "lines": lines, "tail": report_lines(out_rc, 10)})
 
         rc_br, out_br, secs_br = run_cmd(["bash", "java-agent/scripts/check-agent.sh", "--line", lines, "benign-app-replay"], env=env)
-        steps.append({"name": "benign-app-replay", "ok": rc_br == 0, "seconds": secs_br, "lines": lines, "tail": out_br.splitlines()[-10:]})
+        steps.append({"name": "benign-app-replay", "ok": rc_br == 0, "seconds": secs_br, "lines": lines, "tail": report_lines(out_br, 10)})
 
     # 4. Full real-container runtime + Vulhub replay (full mode)
     if mode == "full":
         rc_rb, out_rb, secs_rb = run_cmd(["bash", "java-agent/acceptance/runtime/request-body.sh"], env=env)
-        steps.append({"name": "runtime-request-body", "ok": rc_rb == 0, "seconds": secs_rb, "tail": out_rb.splitlines()[-10:]})
+        steps.append({"name": "runtime-request-body", "ok": rc_rb == 0, "seconds": secs_rb, "tail": report_lines(out_rb, 10)})
 
         if vulhub_root and Path(vulhub_root).is_dir():
             replay_env = {**env, "OHMYRASP_VULHUB_ROOT": vulhub_root}
             rc_vh, out_vh, secs_vh = run_cmd(["bash", "deploy/shirudo/replay-fixes.sh"], env=replay_env)
-            steps.append({"name": "vulhub-replay-12", "ok": rc_vh == 0, "seconds": secs_vh, "tail": out_vh.splitlines()[-15:]})
+            steps.append({"name": "vulhub-replay-12", "ok": rc_vh == 0, "seconds": secs_vh, "tail": report_lines(out_vh, 15)})
         else:
             steps.append({"name": "vulhub-replay-12", "ok": False, "skipped": True, "reason": "OHMYRASP_VULHUB_ROOT not set or missing"})
 
