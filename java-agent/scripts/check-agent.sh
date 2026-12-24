@@ -97,10 +97,17 @@ copy_probe_updates() {
   (cd "$updates" && find . -type f | sed 's|^\./|Probe wrote java-agent/|')
 }
 trap copy_probe_updates EXIT
+# The JDK's operating-system login asks for the name of the user it runs as. The image names its own users only, and
+# a CI host's user id is not among them.
+docker run --rm "$image" cat /etc/passwd >"$state/passwd"
+if ! cut -d: -f3 "$state/passwd" | grep -qx "$uid"; then
+  echo "probe:x:$uid:$(id -g):probe:/tmp:/bin/sh" >>"$state/passwd"
+fi
 container=(docker run --rm -i --read-only --tmpfs /tmp:rw,exec -u "$uid:$(id -g)"
   -e GRADLE_USER_HOME=/state/gradle -e PYTHONDONTWRITEBYTECODE=1 -e PROBE_UPDATE_ROOT=/probe-updates
   -e "CACHE_RELATIVE=$cache_relative" -e "TEST_FILTER=$tests" -e "LINES=$lines" -e "PROBE=$probe" -e "ARTIFACT=$artifact"
-  -v "$root:/workspace:ro" -v "$state:/state" -v "$updates:/probe-updates" -w /workspace)
+  -v "$root:/workspace:ro" -v "$state:/state" -v "$updates:/probe-updates"
+  -v "$state/passwd:/etc/passwd:ro" -w /workspace)
 
 "${container[@]}" "$image" bash -s -- "$@" <<'CONTAINER'
 set -euo pipefail
