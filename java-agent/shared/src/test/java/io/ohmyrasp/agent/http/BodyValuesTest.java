@@ -82,7 +82,7 @@ class BodyValuesTest {
   @Test
   void theNumberOfItemsIsBounded() {
     StringBuilder many = new StringBuilder("[");
-    for (int i = 0; i < 2000; i++) many.append(i == 0 ? "" : ",").append("\"v").append(i).append('"');
+    for (int i = 0; i < BodyValues.MAX_ITEMS + 10; i++) many.append(i == 0 ? "" : ",").append("\"v").append(i).append('"');
     BodyValues values = BodyValues.json(many.append(']').toString());
     assertEquals(BodyValues.MAX_ITEMS, all(values).size());
     assertTrue(values.cut());

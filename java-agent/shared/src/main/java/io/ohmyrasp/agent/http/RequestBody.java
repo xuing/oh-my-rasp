@@ -3,7 +3,9 @@ package io.ohmyrasp.agent.http;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Records what one request's body read calls returned to the application, on the thread that serves the
@@ -21,8 +23,8 @@ import java.util.Locale;
  * cleared.
  * Bytes (from the servlet input stream) or characters (from a container reader that does not read through the
  * stream) are kept up to {@link #MAX_UNITS}; past it nothing more is recorded and {@link #truncated} is set.
- * A body whose content type is not text (multipart, octet-stream, images, any type not listed in
- * {@link #kindOf}) or that is content-encoded is not recorded at all.
+ * Of a multipart body only the headers and the beginning of each part are kept ({@link PartsFilter}). Of a body that is
+ * not text the beginning is kept, because a command or a path stands in it as it is. A compressed body is not recorded.
  *
  * <p>The body is complete when the bytes recorded reach the request's Content-Length, when a read returns end
  * of stream, or when the cap is reached; recording stops then, so a wrapper that re-serves a body it already
@@ -33,8 +35,10 @@ import java.util.Locale;
  * state always gets one. That bounds the work a request's body causes on its thread (see docs/agent.md).
  */
 public final class RequestBody {
-  /** The cap: bytes on the stream path, characters on the reader path. */
-  public static final int MAX_UNITS = 8192;
+  /** The cap: bytes on the stream path, characters on the reader path. A client can hide what it sent only behind more than this. */
+  public static final int MAX_UNITS = 1 << 20;
+  /** How much is kept of a body that is not text. */
+  static final int MAX_BINARY = 1 << 16;
   /** The states before the body completes that get a snapshot (and a decision) of their own. */
   public static final int MAX_STATES = 16;
   /**
@@ -45,6 +49,9 @@ public final class RequestBody {
   private static final int FIRST_CAPACITY = 1024;
   /** A buffer this size or smaller is kept, zeroed, for the thread's next request; a larger one is dropped. */
   static final int KEPT_CAPACITY = FIRST_CAPACITY;
+  /** The memory that all requests together may take for buffers beyond their first. Without it a client could exhaust the program's. */
+  private static final long BUDGET = Math.max(1L << 24, Runtime.getRuntime().maxMemory() >> 5);
+  private static final AtomicLong TAKEN = new AtomicLong();
 
   static final int UNKNOWN = 0;
   static final int NONE = 1;
@@ -52,6 +59,8 @@ public final class RequestBody {
   public static final int FORM = 3;
   static final int TEXT = 4;
   static final int AUTO = 5;
+  static final int MULTIPART = 6;
+  static final int BINARY = 7;
 
   // Thread confinement: every field is read and written by the thread that serves the request.
   private boolean active;
@@ -90,6 +99,12 @@ public final class RequestBody {
 
   private byte[] bytes;
   private int byteCount;
+  // The bytes the program got, which are more than the bytes kept when the parts of a multipart body are cut.
+  private long received;
+  private PartsFilter parts;
+  private final byte[] single = new byte[1];
+  // What this recorder has taken of the budget.
+  private long taken;
   private char[] chars;
   private int charCount;
   private boolean charMode;
@@ -144,6 +159,8 @@ public final class RequestBody {
     contentLength = -1;
     bytesPerChar = -1;
     byteCount = 0;
+    received = 0;
+    parts = null;
     charCount = 0;
     charMode = false;
     charBytes = 0;
@@ -163,6 +180,8 @@ public final class RequestBody {
       java.util.Arrays.fill(chars, 0, Math.min(charCount, chars.length), '\0');
       if (chars.length > KEPT_CAPACITY) chars = null;
     }
+    if (taken > 0) TAKEN.addAndGet(-taken);
+    taken = 0;
   }
 
   /** Whether a request is being recorded (the outermost dispatch entered with detection on). */
@@ -241,26 +260,37 @@ public final class RequestBody {
   boolean recordByte(int value) {
     if (value < 0) return ended();
     if (!own() || !admit(false)) return false;
-    if (byteCount >= MAX_UNITS) return cap();
-    ensureBytes(1);
-    bytes[byteCount++] = (byte) value;
-    version++;
-    return afterBytes();
+    single[0] = (byte) value;
+    return keep(single, 0, 1);
   }
 
   boolean recordBytes(byte[] source, int offset, int count) {
     if (count < 0) return ended();
     if (count == 0 || source == null || offset < 0 || offset > source.length - count) return false;
     if (!own() || !admit(false)) return false;
-    int take = Math.min(count, MAX_UNITS - byteCount);
-    if (take > 0) {
-      ensureBytes(take);
-      System.arraycopy(source, offset, bytes, byteCount, take);
-      byteCount += take;
-      version++;
+    return keep(source, offset, count);
+  }
+
+  private boolean keep(byte[] source, int offset, int count) {
+    int cap = kind == BINARY ? MAX_BINARY : MAX_UNITS;
+    int end = offset + count;
+    received += count;
+    version++;
+    for (int at = offset; at < end; ) {
+      int take = Math.min(end - at, cap - byteCount);
+      if (take <= 0) return cap();
+      // A cut part takes less room than was asked for.
+      if (parts != null) take = Math.min(take, FIRST_CAPACITY);
+      if (!ensureBytes(take)) return cap();
+      if (parts != null) {
+        byteCount = parts.read(source, at, take, bytes, byteCount);
+      } else {
+        System.arraycopy(source, at, bytes, byteCount, take);
+        byteCount += take;
+      }
+      at += take;
     }
-    if (take < count) return cap();
-    return afterBytes();
+    return contentLength >= 0 && received >= contentLength && finish();
   }
 
   /**
@@ -275,26 +305,19 @@ public final class RequestBody {
     if (count < 0) return ended();
     if (count == 0 || buffer == null || start < 0 || start > buffer.capacity() - count) return false;
     if (!own() || !admit(false)) return false;
-    int take = Math.min(count, MAX_UNITS - byteCount);
-    if (take > 0) {
-      ensureBytes(take);
-      ByteBuffer view = buffer.duplicate();
-      view.limit(view.capacity());
-      view.position(start);
-      view.get(bytes, byteCount, take);
-      byteCount += take;
-      version++;
-    }
-    if (take < count) return cap();
-    return afterBytes();
+    ByteBuffer view = buffer.duplicate();
+    view.limit(view.capacity());
+    view.position(start);
+    byte[] read = new byte[count];
+    view.get(read);
+    return keep(read, 0, count);
   }
 
   boolean recordChar(int value) {
     if (value < 0) return ended();
     if (!own() || !admit(true)) return false;
     closeLine();
-    if (charCount >= MAX_UNITS) return cap();
-    ensureChars(1);
+    if (charCount >= MAX_UNITS || !ensureChars(1)) return cap();
     chars[charCount++] = (char) value;
     countCharBytes(chars, charCount - 1, 1);
     version++;
@@ -308,7 +331,7 @@ public final class RequestBody {
     closeLine();
     int take = Math.min(count, MAX_UNITS - charCount);
     if (take > 0) {
-      ensureChars(take);
+      if (!ensureChars(take)) return cap();
       System.arraycopy(source, offset, chars, charCount, take);
       countCharBytes(chars, charCount, take);
       charCount += take;
@@ -328,7 +351,7 @@ public final class RequestBody {
     closeLine();
     int take = Math.min(count, MAX_UNITS - charCount);
     if (take > 0) {
-      ensureChars(take);
+      if (!ensureChars(take)) return cap();
       CharBuffer view = buffer.duplicate();
       view.limit(view.capacity());
       view.position(start);
@@ -353,7 +376,7 @@ public final class RequestBody {
     int count = line.length();
     int take = Math.min(count, MAX_UNITS - charCount);
     if (take > 0) {
-      ensureChars(take);
+      if (!ensureChars(take)) return cap();
       line.getChars(0, take, chars, charCount);
       countCharBytes(chars, charCount, take);
       charCount += take;
@@ -368,8 +391,7 @@ public final class RequestBody {
   private void closeLine() {
     if (!lineOpen) return;
     lineOpen = false;
-    if (charCount >= MAX_UNITS) return;
-    ensureChars(1);
+    if (charCount >= MAX_UNITS || !ensureChars(1)) return;
     chars[charCount++] = '\n';
     countCharBytes(chars, charCount - 1, 1);
     version++;
@@ -412,7 +434,7 @@ public final class RequestBody {
     return truncated;
   }
 
-  /** Whether recording has stopped: the body completed, reached the cap, or is not text. */
+  /** Whether recording has stopped: the body completed or reached the cap. */
   public boolean done() {
     return done;
   }
@@ -427,7 +449,10 @@ public final class RequestBody {
     RequestBodySnapshot current = snapshot;
     if (current != null && (current.version() == version || (!done && builds >= MAX_STATES))) return current;
     if (!done) builds++;
-    String text = charMode ? new String(chars, 0, charCount) : BodyText.decode(bytes, byteCount, encoding, done && !truncated);
+    String text = charMode ? new String(chars, 0, charCount)
+        : kind == BINARY ? new String(bytes, 0, byteCount, StandardCharsets.ISO_8859_1)
+        : kind == MULTIPART ? new String(bytes, 0, byteCount, BodyText.charset(encoding))
+        : BodyText.decode(bytes, byteCount, encoding, done && !truncated);
     current = new RequestBodySnapshot(text, kind, version, truncated);
     snapshot = current;
     return current;
@@ -446,14 +471,9 @@ public final class RequestBody {
         recompute();
         return false;
       }
+      if (kind == MULTIPART && !characters) parts = new PartsFilter();
     }
     return charMode == characters;
-  }
-
-  private boolean afterBytes() {
-    if (byteCount >= MAX_UNITS) return cap();
-    if (contentLength >= 0 && byteCount >= contentLength) return finish();
-    return false;
   }
 
   private boolean afterChars() {
@@ -464,8 +484,8 @@ public final class RequestBody {
   }
 
   private boolean cap() {
-    // Truncated unless Content-Length says the cap holds the whole body.
-    truncated = !(contentLength >= 0 && (charMode ? charBytes : byteCount) >= contentLength);
+    // Truncated, unless Content-Length says that the characters recorded are the whole body.
+    truncated = !(charMode && contentLength >= 0 && charBytes >= contentLength);
     return finish();
   }
 
@@ -497,28 +517,45 @@ public final class RequestBody {
     }
   }
 
-  private void ensureBytes(int more) {
+  /** Makes room for {@code more} bytes. False when the requests together have taken all they may. */
+  private boolean ensureBytes(int more) {
     int needed = byteCount + more;
-    if (bytes != null && bytes.length >= needed) return;
+    if (bytes != null && bytes.length >= needed) return true;
     int size = Math.min(MAX_UNITS, Math.max(needed, bytes == null ? FIRST_CAPACITY : bytes.length * 2));
+    if (!takeOfBudget(size)) return false;
     byte[] grown = new byte[size];
     if (bytes != null) {
       System.arraycopy(bytes, 0, grown, 0, byteCount);
       java.util.Arrays.fill(bytes, 0, byteCount, (byte) 0); // the old copy is garbage now: leave nothing in it
     }
     bytes = grown;
+    return true;
   }
 
-  private void ensureChars(int more) {
+  private boolean takeOfBudget(long size) {
+    if (size <= KEPT_CAPACITY) return true;
+    long more = size - taken;
+    if (more <= 0) return true;
+    if (TAKEN.addAndGet(more) > BUDGET) {
+      TAKEN.addAndGet(-more);
+      return false;
+    }
+    taken = size;
+    return true;
+  }
+
+  private boolean ensureChars(int more) {
     int needed = charCount + more;
-    if (chars != null && chars.length >= needed) return;
+    if (chars != null && chars.length >= needed) return true;
     int size = Math.min(MAX_UNITS, Math.max(needed, chars == null ? FIRST_CAPACITY : chars.length * 2));
+    if (!takeOfBudget(2L * size)) return false;
     char[] grown = new char[size];
     if (chars != null) {
       System.arraycopy(chars, 0, grown, 0, charCount);
       java.util.Arrays.fill(chars, 0, charCount, '\0');
     }
     chars = grown;
+    return true;
   }
 
   /** Content type, encoding, length and content coding of the request, through its public servlet methods. */
@@ -563,8 +600,8 @@ public final class RequestBody {
   }
 
   /**
-   * How a body of this content type is recorded and read: JSON, a form, other text, or not at all. A request
-   * that names no content type is recorded, and read as JSON when it looks like JSON.
+   * How a body of this content type is recorded and read. A request that names no content type is read as JSON when it
+   * looks like JSON.
    */
   static int kindOf(String contentType) {
     if (contentType == null) return AUTO;
@@ -575,9 +612,10 @@ public final class RequestBody {
     if (type.isEmpty()) return AUTO;
     if (type.contains("json")) return JSON;
     if (type.equals("application/x-www-form-urlencoded")) return FORM;
+    if (type.startsWith("multipart/")) return MULTIPART;
     if (type.startsWith("text/") || type.contains("xml") || type.contains("javascript") || type.contains("yaml")
         || type.contains("graphql")) return TEXT;
-    return NONE;
+    return BINARY;
   }
 
   private static String charsetParameter(String contentType) {

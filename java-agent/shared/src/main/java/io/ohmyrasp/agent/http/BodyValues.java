@@ -5,22 +5,23 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
  * The values a recorded request body offers for matching against a sink argument, by content type:
  * a JSON document gives every key (as a name) and every string leaf, unescaped; a form body
- * ({@code application/x-www-form-urlencoded}) gives its decoded names and values; any other text gives
- * itself, trimmed, as one value. {@link #parameters()} pairs each value with the name it was found under
+ * ({@code application/x-www-form-urlencoded}) gives its decoded names and values; a multipart body gives what the headers
+ * of its parts say and their contents; any other text gives itself, trimmed, as one value. {@link #parameters()} pairs each value with the name it was found under
  * (a JSON leaf with the nearest member key, "" at the top level), so a body can stand where request
  * parameters are consulted; a value repeated under the same name is kept once. Bounded: at most {@link #MAX_ITEMS} names and values together, each cut to
  * {@link #MAX_VALUE_CHARS} characters, and JSON containers nested at most {@link #MAX_DEPTH} deep (the
  * scan stops at a deeper one and keeps what it found before).
  */
 public final class BodyValues {
-  public static final int MAX_ITEMS = 512;
-  public static final int MAX_VALUE_CHARS = 4096;
+  public static final int MAX_ITEMS = 1 << 12;
+  public static final int MAX_VALUE_CHARS = 1 << 16;
   public static final int MAX_DEPTH = 64;
 
   public static final BodyValues EMPTY = new BodyValues(Collections.<String, List<String>>emptyMap(), false);
@@ -62,6 +63,91 @@ public final class BodyValues {
       if (out.full()) break;
     }
     return out.build();
+  }
+
+  /**
+   * The values of a multipart body: what the headers of each part say, such as the name of a file, and its content, each
+   * under the name of the field. A part starts where {@link PartsFilter} says it does.
+   */
+  public static BodyValues multipart(String text) {
+    if (text == null || text.isEmpty()) return EMPTY;
+    Builder out = new Builder();
+    for (int part = nextPart(text, 0); part >= 0 && !out.full(); ) {
+      int headers = text.indexOf('\n', part) + 1;
+      int content = headers;
+      while (content < text.length() && !isLineEnd(text, content)) {
+        int end = text.indexOf('\n', content);
+        content = end < 0 ? text.length() : end + 1;
+      }
+      part = nextPart(text, content);
+      List<String[]> said = headerValues(text.substring(headers, content));
+      String field = "";
+      for (String[] each : said) if (each[0].equals("name")) field = each[1];
+      out.name(field);
+      for (String[] each : said) if (!each[1].equals(field) && !each[1].equals("form-data")) out.value(field, each[1]);
+      int from = text.indexOf('\n', content) + 1;
+      if (from > 0) out.value(field, content(text.substring(from, part < 0 ? text.length() : part), part < 0));
+    }
+    return out.build();
+  }
+
+  /** Where the next line starts that begins with two dashes and is followed by a header, or -1. */
+  private static int nextPart(String text, int from) {
+    for (int line = from; line < text.length(); line = text.indexOf('\n', line) + 1) {
+      if (text.startsWith("--", line)) {
+        int header = text.indexOf('\n', line) + 1;
+        int at = header;
+        while (header > 0 && at < text.length() && (Character.isLetterOrDigit(text.charAt(at)) || text.charAt(at) == '-' || text.charAt(at) == '_')) at++;
+        if (at > header && at < text.length() && text.charAt(at) == ':') return line;
+      }
+      if (text.indexOf('\n', line) < 0) return -1;
+    }
+    return -1;
+  }
+
+  /** The content of a part without the line break behind it, and without the line that ends the whole body. */
+  private static String content(String text, boolean last) {
+    int end = last ? text.lastIndexOf("\n--") + 1 : text.length();
+    if (end == 0) end = text.length();
+    if (end > 0 && text.charAt(end - 1) == '\n') end--;
+    if (end > 0 && text.charAt(end - 1) == '\r') end--;
+    return text.substring(0, end);
+  }
+
+  private static boolean isLineEnd(String text, int at) {
+    return text.charAt(at) == '\n' || text.startsWith("\r\n", at);
+  }
+
+  /** The value of each header, and of each parameter in it with its name in lower case. */
+  private static List<String[]> headerValues(String headers) {
+    List<String[]> said = new ArrayList<String[]>();
+    for (String line : headers.split("\r?\n")) {
+      boolean more = !line.isEmpty() && line.charAt(0) <= ' ';
+      String value = line.substring(more ? 0 : line.indexOf(':') + 1).trim();
+      for (int from = 0, at = 0; at <= value.length(); at++) {
+        char c = at < value.length() ? value.charAt(at) : ';';
+        if (c == '"') {
+          at++;
+          while (at < value.length() && value.charAt(at) != '"') at += value.charAt(at) == '\\' ? 2 : 1;
+          at = Math.min(at, value.length() - 1);
+        } else if (c == ';') {
+          String each = value.substring(from, at).trim();
+          int equals = each.indexOf('=');
+          String name = each.substring(0, Math.max(0, equals)).trim().toLowerCase(Locale.ROOT);
+          String written = unquote(each.substring(equals + 1).trim());
+          said.add(new String[] {name, written});
+          String decoded = EncodedWord.decode(written);
+          if (decoded != null) said.add(new String[] {name, decoded});
+          from = at + 1;
+        }
+      }
+    }
+    return said;
+  }
+
+  private static String unquote(String value) {
+    if (value.length() < 2 || value.charAt(0) != '"' || value.charAt(value.length() - 1) != '"') return value;
+    return value.substring(1, value.length() - 1).replace("\\\"", "\"");
   }
 
   /**

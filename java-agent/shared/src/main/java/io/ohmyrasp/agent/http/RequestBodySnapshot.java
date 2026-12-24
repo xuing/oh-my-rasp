@@ -30,6 +30,9 @@ public final class RequestBodySnapshot {
   /** How this body is read: JSON, a form, other text or automatic; see {@link RequestBody}. */
   public int kind() { return kind; }
 
+  /** Whether the body is one text, and not a list of parts or bytes that mean something else. */
+  public boolean isText() { return kind != RequestBody.MULTIPART && kind != RequestBody.BINARY; }
+
   /** How many records into the request this state was taken; a later state has a larger number. */
   public int version() { return version; }
 
@@ -51,7 +54,9 @@ public final class RequestBodySnapshot {
     switch (kind) {
       case RequestBody.JSON: return BodyValues.json(text);
       case RequestBody.FORM: return BodyValues.form(text);
-      case RequestBody.TEXT: return BodyValues.text(text);
+      case RequestBody.MULTIPART: return BodyValues.multipart(text);
+      case RequestBody.TEXT:
+      case RequestBody.BINARY: return BodyValues.text(text);
       case RequestBody.AUTO: {
         String trimmed = text.trim();
         return trimmed.startsWith("{") || trimmed.startsWith("[") ? BodyValues.json(trimmed) : BodyValues.text(trimmed);
