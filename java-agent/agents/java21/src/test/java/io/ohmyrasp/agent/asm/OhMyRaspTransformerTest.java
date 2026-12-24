@@ -21,8 +21,7 @@ final class OhMyRaspTransformerTest {
     String pojo = "com/example/PlainPojo";
     byte[] input = HookMissReportTest.classWith(pojo, "getName()Ljava/lang/String;", "getCount()I");
     byte[] out =
-        transformer.transform(
-            null, OhMyRaspTransformerTest.class.getClassLoader(), pojo, null, null, input);
+        transformer.transform(OhMyRaspTransformerTest.class.getClassLoader(), pojo, null, null, input);
     assertNull(out, "plain POJO with no matching hooks or callsites must return null");
   }
 
@@ -34,8 +33,7 @@ final class OhMyRaspTransformerTest {
             handler, "prepare(Ljava/sql/Connection;Ljava/lang/Integer;)Ljava/sql/Statement;");
 
     byte[] out =
-        transformer.transform(
-            null, OhMyRaspTransformerTest.class.getClassLoader(), handler, null, null, input);
+        transformer.transform(OhMyRaspTransformerTest.class.getClassLoader(), handler, null, null, input);
 
     assertNotNull(out, "direct hook target must return non-null modified bytecode");
     assertTrue(countAgentCalls(out) > 0, "expected injected agent calls");
@@ -46,12 +44,11 @@ final class OhMyRaspTransformerTest {
     String stream = "com/example/CustomServletInputStream";
     byte[] input = HookMissReportTest.classWithSuper(stream, "javax/servlet/ServletInputStream", "read()I");
 
-    byte[] hidden = transformer.transform(null, null, stream, null, null, input);
+    byte[] hidden = transformer.transform(null, stream, null, null, input);
     assertNull(hidden, "loader that cannot see agent must not modify request-body stream");
 
     byte[] visible =
-        transformer.transform(
-            null, OhMyRaspTransformerTest.class.getClassLoader(), stream, null, null, input);
+        transformer.transform(OhMyRaspTransformerTest.class.getClassLoader(), stream, null, null, input);
     assertNotNull(visible, "request-body stream on visible loader must return modified bytecode");
     assertTrue(countAgentCalls(visible) > 0, "expected request-body hook calls");
   }
@@ -63,16 +60,14 @@ final class OhMyRaspTransformerTest {
         HookMissReportTest.classWith(
             jdbcImpl, new String[] {"java/sql/Statement"}, "executeQuery(Ljava/lang/String;)Ljava/sql/ResultSet;");
     byte[] jdbcOut =
-        transformer.transform(
-            null, OhMyRaspTransformerTest.class.getClassLoader(), jdbcImpl, null, null, jdbcInput);
+        transformer.transform(OhMyRaspTransformerTest.class.getClassLoader(), jdbcImpl, null, null, jdbcInput);
     assertNotNull(jdbcOut, "JDBC Statement implementation must return modified bytecode");
     assertTrue(countAgentCalls(jdbcOut) > 0, "expected SQL hook calls on JDBC implementation");
 
     String sqlCaller = "com/example/SqlCaller";
     byte[] callsiteInput = sqlCallerClass(sqlCaller);
     byte[] callsiteOut =
-        transformer.transform(
-            null, OhMyRaspTransformerTest.class.getClassLoader(), sqlCaller, null, null, callsiteInput);
+        transformer.transform(OhMyRaspTransformerTest.class.getClassLoader(), sqlCaller, null, null, callsiteInput);
     assertNotNull(callsiteOut, "SQL callsite class must return modified bytecode");
     assertTrue(countAgentCalls(callsiteOut) > 0, "expected beforeSql callsite injection");
   }
@@ -82,8 +77,7 @@ final class OhMyRaspTransformerTest {
     String part = "com/example/CustomPart";
     byte[] partInput = HookMissReportTest.classWith(part, "getSubmittedFileName()Ljava/lang/String;");
     byte[] partOut =
-        transformer.transform(
-            null, OhMyRaspTransformerTest.class.getClassLoader(), part, null, null, partInput);
+        transformer.transform(OhMyRaspTransformerTest.class.getClassLoader(), part, null, null, partInput);
     assertNotNull(partOut, "multipart specific getter class must return modified bytecode");
     assertTrue(countAgentCalls(partOut) > 0, "expected multipart filename hook calls");
 
@@ -91,7 +85,6 @@ final class OhMyRaspTransformerTest {
     byte[] controllerInput = multipartCallerClass(controller);
     byte[] controllerOut =
         transformer.transform(
-            null,
             OhMyRaspTransformerTest.class.getClassLoader(),
             controller,
             null,

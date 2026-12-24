@@ -135,7 +135,7 @@ final class HookMissReportTest {
     String stream = "org/springframework/web/util/ContentCachingRequestWrapper$ContentCachingInputStream";
     start("RequestBodyHookModule " + stream + " report read()I\n");
 
-    new OhMyRaspTransformer(HookRegistry.defaults()).transform(null, null, stream, null, null,
+    new OhMyRaspTransformer(HookRegistry.defaults()).transform(null, stream, null, null,
         classWithSuper(stream, "javax/servlet/ServletInputStream", "read()I"));
 
     assertEquals(List.of(), lines);
@@ -206,11 +206,11 @@ final class HookMissReportTest {
   }
 
   private static byte[] transformWith(HookRegistry registry, byte[] input) {
-    return new OhMyRaspTransformer(registry).transform(null, APPLICATION, HANDLER, null, null, input);
+    return new OhMyRaspTransformer(registry).transform(APPLICATION, HANDLER, null, null, input);
   }
 
   private static byte[] transformWithSuper(String name, String superName, String... methods) {
-    return new OhMyRaspTransformer(HookRegistry.defaults()).transform(null, APPLICATION, name, null, null,
+    return new OhMyRaspTransformer(HookRegistry.defaults()).transform(APPLICATION, name, null, null,
         classWithSuper(name, superName, methods));
   }
 
@@ -417,7 +417,7 @@ final class HookMissReportTest {
   }
 
   static byte[] transform(String name, byte[] bytes, ProtectionDomain domain) {
-    return new OhMyRaspTransformer(HookRegistry.defaults()).transform(null, APPLICATION, name, null, domain, bytes);
+    return new OhMyRaspTransformer(HookRegistry.defaults()).transform(APPLICATION, name, null, domain, bytes);
   }
 
   static ProtectionDomain domain(URL location) {

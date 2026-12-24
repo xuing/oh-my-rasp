@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.asm;
 
+import io.ohmyrasp.agent.platform.Platform;
 import java.io.IOException;
 import java.io.InputStream;
 import org.objectweb.asm.ClassReader;
@@ -12,9 +13,7 @@ final class JavaCompilationHookModule implements HookModule {
   // Inspect the platform image, even on late attach. A caller must retain its eager check if
   // the provider's API does not provably hand non-null units to javac's copying adapter.
   private static JavacTaskInputs platformInputs() {
-    Module compiler = ModuleLayer.boot().findModule("jdk.compiler").orElse(null);
-    if (compiler == null) return null;
-    try (InputStream bytes = compiler.getResourceAsStream(JavacTaskInputs.TOOL + ".class")) {
+    try (InputStream bytes = Platform.get().platformCompilerClass(JavacTaskInputs.TOOL)) {
       return bytes == null ? null : new JavacTaskInputs(new ClassReader(bytes));
     } catch (IOException | RuntimeException | LinkageError unavailable) {
       return null;

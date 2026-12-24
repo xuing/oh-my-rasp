@@ -1,9 +1,9 @@
 package io.ohmyrasp.agent.hook;
 
 import io.ohmyrasp.agent.log.JsonEventLogger;
+import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentRuntime;
 import io.ohmyrasp.agent.runtime.DetectionMode;
-import java.io.ObjectInputFilter;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -26,8 +26,7 @@ import java.util.Map;
  * buffer read, {@link OhMyRaspHooks#enterBodyRead(Object, java.nio.Buffer)} with
  * {@link OhMyRaspHooks#exitBodyRead(int, Object, java.nio.ByteBuffer)}),
  * the receiver-aware JDBC entry ({@link OhMyRaspHooks#beforeSql(Object, String)}) inside and outside a request,
- * and the deserialization filter wrapper ({@link DeserializationGuard#filterOrGuard},
- * {@link DeserializationGuard#checkInput(ObjectInputFilter, ObjectInputFilter.FilterInfo, java.io.ObjectInputStream)}).
+ * and the decision at the deserialization class check ({@link DeserializationGuard#rejects(Class, java.io.ObjectInputStream)}).
  *
  * <p>No side effect on the application or anything outside the agent: it runs on a thread of its own, which ends
  * with it, so no thread-local the hooks set survives it; the hooks act for that thread alone before the start
@@ -68,8 +67,8 @@ public final class Warmup {
     Worker worker = null;
     try {
       worker = new Worker(steps);
-      worker.start();
-      worker.join(joinMillis);
+      worker.thread.start();
+      worker.thread.join(joinMillis);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } catch (Throwable ignored) {
@@ -80,24 +79,36 @@ public final class Warmup {
       }
       HookActivation.endWarmUp();
     }
-    return worker != null && !worker.isAlive() ? worker.completed : 0;
+    return worker != null && !worker.thread.isAlive() ? worker.completed : 0;
   }
 
   /**
-   * The warm-up's thread: a daemon that inherits no thread-local of the thread that starts it (the application's
-   * own, when an agent attaches late), and whose logger is the one that writes nothing.
+   * What the warm-up's thread runs. The thread is a daemon that inherits no thread-local of the thread that starts
+   * it (the application's own, when an agent attaches late), and its logger is the one that writes nothing. The
+   * worker is also the thread's uncaught-exception handler: that is how a hook tells that it runs on the warm-up's
+   * thread ({@link #current}), a mark the JVM keeps per thread and no thread the warm-up might start inherits.
    */
-  static final class Worker extends Thread {
+  static final class Worker implements Runnable, Thread.UncaughtExceptionHandler {
     private final Steps steps;
     private final JsonEventLogger sink = JsonEventLogger.discarding();
+    final Thread thread;
     private volatile boolean cancelled;
     private volatile int completed;
 
     Worker(Steps steps) {
-      super(null, null, "ohmyrasp-warmup", 0, false);
       this.steps = steps;
-      setDaemon(true);
+      thread = Platform.get().isolatedThread(this, "ohmyrasp-warmup");
+      thread.setDaemon(true);
+      thread.setUncaughtExceptionHandler(this);
     }
+
+    /** The worker whose thread is running this code, or null on every other thread. */
+    static Worker current() {
+      return Thread.currentThread().getUncaughtExceptionHandler() instanceof Worker worker ? worker : null;
+    }
+
+    /** Nothing reaches it ({@link #run} lets nothing out), and the warm-up reports nowhere. */
+    @Override public void uncaughtException(Thread thread, Throwable failure) {}
 
     /** The logger that writes nothing, for the hooks this thread runs. */
     JsonEventLogger sink() {
@@ -180,9 +191,8 @@ public final class Warmup {
       }
       case 2 -> OhMyRaspHooks.beforeSql(Statement.INSTANCE, "SELECT id, name FROM items WHERE id = 1");
       case 3 -> {
-        ObjectInputFilter filter = DeserializationGuard.filterOrGuard(null);
-        DeserializationGuard.checkInput(filter, new FilterInfo(String.class), null);
-        DeserializationGuard.checkInput(filter, new FilterInfo(Integer.class), null);
+        DeserializationGuard.INSTANCE.rejects(String.class, null);
+        DeserializationGuard.INSTANCE.rejects(Integer.class, null);
       }
       default -> { }
     }
@@ -194,35 +204,6 @@ public final class Warmup {
   /** A JDBC receiver for the receiver-aware SQL entry: an object of no driver, as an unknown driver's would be. */
   static final class Statement {
     static final Statement INSTANCE = new Statement();
-  }
-
-  /** What the JDK's serial filter passes to a filter, for one class. */
-  private static final class FilterInfo implements ObjectInputFilter.FilterInfo {
-    private final Class<?> serialClass;
-
-    FilterInfo(Class<?> serialClass) {
-      this.serialClass = serialClass;
-    }
-
-    @Override public Class<?> serialClass() {
-      return serialClass;
-    }
-
-    @Override public long arrayLength() {
-      return -1;
-    }
-
-    @Override public long depth() {
-      return 1;
-    }
-
-    @Override public long references() {
-      return 1;
-    }
-
-    @Override public long streamBytes() {
-      return 64;
-    }
   }
 
   /**

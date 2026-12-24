@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.file;
 
+import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.hook.HookActivation;
 import io.ohmyrasp.agent.xml.SystemArchiveOrigins;
 import java.io.FileOutputStream;
@@ -202,23 +203,8 @@ public final class ModuleCache {
   }
 
   // A VM class reference is required. Never resolve a caller just by its name.
-  private static Class<?>[] frames() throws ReflectiveOperationException {
+  private static Class<?>[] frames() {
     Class<?>[] classes = ContainerDeployment.callerClasses();
-    if (classes != null) return classes;
-    Class<?> walker = Class.forName("java.lang.StackWalker");
-    Class<?> option = Class.forName("java.lang.StackWalker$Option");
-    Object instance = walker.getMethod("getInstance", option).invoke(null, option.getField("RETAIN_CLASS_REFERENCE").get(null));
-    final Method type = Class.forName("java.lang.StackWalker$StackFrame").getMethod("getDeclaringClass");
-    final ArrayList<Class<?>> callers = new ArrayList<Class<?>>();
-    walker.getMethod("forEach", Consumer.class).invoke(instance, new Consumer<Object>() {
-      @Override public void accept(Object frame) {
-        try {
-          if (callers.size() < 32) callers.add((Class<?>) type.invoke(frame));
-        } catch (ReflectiveOperationException failure) {
-          throw new IllegalStateException(failure);
-        }
-      }
-    });
-    return callers.toArray(new Class<?>[callers.size()]);
+    return classes != null ? classes : Platform.get().callerClasses(32);
   }
 }

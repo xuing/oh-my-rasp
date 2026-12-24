@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.platform.Jdk9SerialFilter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -51,7 +52,7 @@ final class HookActivationTest {
   void everyPublicEntryChecksTheActivationFirst() throws Exception {
     List<String> unguarded = new ArrayList<>();
     unguarded.addAll(unguardedEntries(OhMyRaspHooks.class, AGENT_INTERNAL));
-    unguarded.addAll(unguardedEntries(DeserializationGuard.class, Set.of()));
+    unguarded.addAll(unguardedEntries(DeserializationGuard.class, Set.of("install")));
     assertEquals(List.of(), unguarded,
         "these public entries do not begin with HookActivation.inactive(), so injected calls to them would act "
             + "before a start commits and after a failed one");
@@ -200,12 +201,13 @@ final class HookActivationTest {
     assertSame(value, OhMyRaspHooks.jmxAttributeDisplayReceiver(value));
     assertFalse(OhMyRaspHooks.enforceElasticLz4Bounds());
     // The serial filter: no guard is installed, and the application's own filter alone decides.
-    assertNull(DeserializationGuard.filterOrGuard(null));
+    assertNull(Jdk9SerialFilter.filterOrGuard(null));
     ObjectInputFilter rejectAll = info -> ObjectInputFilter.Status.REJECTED;
-    assertSame(rejectAll, DeserializationGuard.filterOrGuard(rejectAll));
-    assertEquals(ObjectInputFilter.Status.REJECTED, DeserializationGuard.checkInput(rejectAll, null, null));
+    assertSame(rejectAll, Jdk9SerialFilter.filterOrGuard(rejectAll));
+    assertEquals(ObjectInputFilter.Status.REJECTED, Jdk9SerialFilter.checkInput(rejectAll, null, null));
     ObjectInputFilter allowAll = info -> ObjectInputFilter.Status.ALLOWED;
-    assertEquals(ObjectInputFilter.Status.ALLOWED, DeserializationGuard.checkInput(allowAll, null));
+    assertEquals(ObjectInputFilter.Status.ALLOWED, Jdk9SerialFilter.checkInput(allowAll, null, null));
+    assertFalse(DeserializationGuard.INSTANCE.rejects(Runtime.class, null));
   }
 
   /**
@@ -321,7 +323,7 @@ final class HookActivationTest {
     writer.visitEnd();
     ClassLoader parent = HookActivationTest.class.getClassLoader();
     byte[] transformed = new io.ohmyrasp.agent.asm.OhMyRaspTransformer()
-        .transform(null, parent, name, null, null, writer.toByteArray());
+        .transform(parent, name, null, null, writer.toByteArray());
     assertNotNull(transformed, "the primary transformer left the XML-RPC parser alone");
     assertTrue(InjectedCallInventory.agentCalls(transformed, new java.util.HashSet<>())
         .contains("io/ohmyrasp/agent/hook/XmlRpcReadScope.exit (Ljava/lang/Object;)V"));

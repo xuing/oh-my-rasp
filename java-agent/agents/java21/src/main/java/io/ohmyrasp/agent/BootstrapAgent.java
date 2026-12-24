@@ -230,6 +230,7 @@ public final class BootstrapAgent {
     initialize(OhMyRaspHooks.class);
     initialize(RequestContext.class);
     initialize(DetectionMode.class);
+    io.ohmyrasp.agent.hook.DeserializationGuard.install();
     // Then every other class of ours that a hook or the transformer can use, from the JAR's list. The classes
     // above came first because they read the settings AgentRuntime resolved from the agent arguments.
     Preload.load(preload, agentJar, BootstrapAgent.class.getClassLoader());

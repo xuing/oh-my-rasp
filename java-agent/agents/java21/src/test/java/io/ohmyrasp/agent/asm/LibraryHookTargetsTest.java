@@ -129,7 +129,7 @@ final class LibraryHookTargetsTest {
     cw.visitEnd();
 
     byte[] raw = cw.toByteArray();
-    byte[] transformed = new OhMyRaspTransformer().transform(null, null, name, null, null, raw);
+    byte[] transformed = new OhMyRaspTransformer().transform(null, name, null, null, raw);
     assertNotNull(transformed);
     List<String> after = calls(transformed, "getSimpleCountSql", desc, TRACE);
     assertTrue(after.contains("appendPiece"), after.toString());
@@ -144,7 +144,7 @@ final class LibraryHookTargetsTest {
   }
 
   private static byte[] transformOrNull(String internalName) throws IOException {
-    return new OhMyRaspTransformer().transform(null, null, internalName, null, null, classBytes(internalName));
+    return new OhMyRaspTransformer().transform(null, internalName, null, null, classBytes(internalName));
   }
 
   /** One entry per call into the agent's hook class in the method, with the constant and local loaded just before it. */

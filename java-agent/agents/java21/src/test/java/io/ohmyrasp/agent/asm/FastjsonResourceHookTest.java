@@ -19,7 +19,6 @@ final class FastjsonResourceHookTest {
         new OhMyRaspTransformer()
             .transform(
                 null,
-                null,
                 "com/alibaba/fastjson/parser/ParserConfig",
                 null,
                 null,

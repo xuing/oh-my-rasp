@@ -17,8 +17,8 @@ final class AgentReachTest {
     IsolatingLoader isolated = new IsolatingLoader();
     ClassLoader ordinary = new ClassLoader(AgentReachTest.class.getClassLoader()) {};
 
-    assertNull(transformer.transform(null, isolated, "org/jaxen/BaseXPath", null, null, original));
-    assertNotNull(transformer.transform(null, ordinary, "org/jaxen/BaseXPath", null, null, original));
+    assertNull(transformer.transform(isolated, "org/jaxen/BaseXPath", null, null, original));
+    assertNotNull(transformer.transform(ordinary, "org/jaxen/BaseXPath", null, null, original));
 
     Class<?> type = isolated.define(original);
     type.getConstructor(String.class).newInstance("/catalog/book");

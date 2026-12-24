@@ -17,8 +17,22 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
 }
 
+// The platform package (io.ohmyrasp.agent.platform) has one implementation per JDK range. The one for Java 9 and
+// later is this source set: compiled for Java 9, so it calls StackWalker, Module and ObjectInputFilter directly, and
+// packaged as it is (the lowering in :agents:all never sees it). It is loaded only on Java 9 and later.
+val jdk9: SourceSet by sourceSets.creating
+// What the Java 8 implementation compiles against and --release 8 does not offer: stand-ins for sun.misc classes
+// of JDK 8. Compile-only; they are in no JAR.
+val jdk8Api: SourceSet by sourceSets.creating
+dependencies {
+    compileOnly(jdk8Api.output)
+    "jdk9Implementation"("org.ow2.asm:asm:9.11.1")
+}
+
 tasks.withType<JavaCompile>().configureEach {
-    options.release.set(8)
+    options.release.set(if (name == "compileJdk9Java") 9 else 8)
+    // From release 9 javac links string concatenation through invokedynamic, which a hook must never do.
+    if (name == "compileJdk9Java") options.compilerArgs.add("-XDstringConcat=inline")
 }
 
 tasks.jar {
@@ -46,6 +60,22 @@ val generateLauncherEntries = tasks.register<JavaExec>("generateLauncherEntries"
 }
 sourceSets.main {
     output.dir(mapOf("builtBy" to generateLauncherEntries), launcherEntriesDir)
+}
+// The Java 9 implementation compiles against the main classes and then joins the main output like the entries do.
+val mainClasses = sourceSets.main.get().java.destinationDirectory
+jdk9.compileClasspath += files(mainClasses)
+tasks.named<JavaCompile>("compileJdk9Java") { dependsOn(tasks.compileJava) }
+sourceSets.main {
+    output.dir(mapOf("builtBy" to tasks.named("compileJdk9Java")), jdk9.java.destinationDirectory)
+}
+// For tests of other modules that call the Java 9 implementation directly: their compile classpath is this
+// module's main classes directory, which does not hold it.
+val jdk9Classes = configurations.create("jdk9Classes") {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+artifacts {
+    add(jdk9Classes.name, jdk9.java.destinationDirectory) { builtBy(tasks.named("compileJdk9Java")) }
 }
 
 // Tomcat's own request-body classes, one Tomcat line each (the versions probes/hook-targets/libraries.toml records

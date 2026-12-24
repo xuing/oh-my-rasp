@@ -138,7 +138,7 @@ final class InjectedCallInventory {
 
   private void transform(String className, ClassLoader loader, byte[] bytes) {
     classesRead++;
-    byte[] out = transformer.transform(null, loader, className, null, null, bytes);
+    byte[] out = transformer.transform(loader, className, null, null, bytes);
     if (out == null) return;
     Set<String> before = agentCalls(bytes, new HashSet<>());
     Set<String> untokened = new HashSet<>();

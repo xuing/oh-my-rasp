@@ -127,7 +127,7 @@ final class JaninoCompilationHookTest {
         try {
           byte[] original = classBytes(internal);
           // Every janino class goes through the agent's transformer, so a hook on any of them is in effect.
-          byte[] hooked = new OhMyRaspTransformer().transform(null, null, internal, null, null, original);
+          byte[] hooked = new OhMyRaspTransformer().transform(null, internal, null, null, original);
           return hooked == null ? original : hooked;
         } catch (IOException e) {
           throw new ClassNotFoundException(name, e);

@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.util.WeakOwners;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -27,18 +28,8 @@ public final class JavacSourceReads {
   private static final ClassValue<Boolean> PLATFORM = new ClassValue<Boolean>() {
     @Override protected Boolean computeValue(Class<?> wrapper) {
       try {
-        Method getModule;
-        try {
-          getModule = Class.class.getMethod("getModule");
-        } catch (NoSuchMethodException java8) {
-          Class<?> provider = Class.forName("javax.tools.ToolProvider", false, null);
-          return wrapper.getClassLoader() == provider.getMethod("getSystemToolClassLoader").invoke(null);
-        }
-        Object module = getModule.invoke(wrapper);
-        Class<?> layer = Class.forName("java.lang.ModuleLayer", false, null);
-        return "jdk.compiler".equals(module.getClass().getMethod("getName").invoke(module))
-            && module.getClass().getMethod("getLayer").invoke(module) == layer.getMethod("boot").invoke(null);
-      } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) { return false; }
+        return Platform.get().platformCompiler(wrapper);
+      } catch (RuntimeException | LinkageError unavailable) { return false; }
     }
   };
   private final WeakOwners<Binding> bound = new WeakOwners<Binding>();

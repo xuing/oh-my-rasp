@@ -30,7 +30,7 @@ public final class OhMyRaspAgent {
     "io.ohmyrasp.agent.BootstrapAgent",
     "io.ohmyrasp.agent.hook.HookActivation",
     "io.ohmyrasp.agent.hook.OhMyRaspHooks",
-    "io.ohmyrasp.agent.hook.DeserializationGuard",
+    "io.ohmyrasp.agent.platform.Platform",
     "io.ohmyrasp.agent.hook.GeneratedLineWrite",
     "io.ohmyrasp.agent.hook.OhMyRaspBlockException",
     "io.ohmyrasp.agent.file.HostDirectory",

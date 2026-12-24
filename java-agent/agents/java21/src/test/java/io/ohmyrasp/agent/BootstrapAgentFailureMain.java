@@ -90,7 +90,7 @@ public final class BootstrapAgentFailureMain {
                     if (loadsAMiss) {
                       for (ClassFileTransformer transformer : List.copyOf(registered)) {
                         try {
-                          transformer.transform(null, application, HANDLER, null, null, changedHandler());
+                          transformer.transform(application, HANDLER, null, null, changedHandler());
                         } catch (Exception e) {
                           throw new IllegalStateException(e);
                         }

@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.util;
 
+import io.ohmyrasp.agent.platform.Platform;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -65,6 +66,8 @@ public final class Preload {
   /** Loads and initialises each name through {@code loader} (null for the bootstrap loader); throws on the first failure. */
   public static void load(List<String> names, File agentJar, ClassLoader loader) {
     for (int i = 0; i < names.size(); i++) {
+      // The list names both platform implementations; the one for another JDK range cannot load here.
+      if (!Platform.runs(names.get(i))) continue;
       try {
         Class.forName(names.get(i), true, loader);
       } catch (ClassNotFoundException | LinkageError failure) {

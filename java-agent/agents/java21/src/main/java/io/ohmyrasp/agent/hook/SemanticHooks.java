@@ -302,7 +302,7 @@ final class SemanticHooks {
       boolean mayRedirect) {
     if (AgentOwnIo.active()
         || !state.detectionEnabled()
-        || Thread.currentThread() instanceof Warmup.Worker) {
+        || Warmup.Worker.current() != null) {
       return false;
     }
     long started = System.nanoTime();
@@ -397,7 +397,7 @@ final class SemanticHooks {
     }
     if (AgentOwnIo.active()
         || SemanticBrokerClient.inEvaluation()
-        || Thread.currentThread() instanceof Warmup.Worker) {
+        || Warmup.Worker.current() != null) {
       return;
     }
     if (!state.detectionEnabled() || !state.isAlgorithmEnabled(ruleId)) {

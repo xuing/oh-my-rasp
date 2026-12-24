@@ -28,7 +28,7 @@ final class Base64HookTest {
     byte[] original = classBytes(Base64.Decoder.class);
     byte[] transformed =
         new OhMyRaspTransformer()
-            .transform(null, null, "java/util/Base64$Decoder", null, null, original);
+            .transform(null, "java/util/Base64$Decoder", null, null, original);
 
     assertNotNull(transformed);
     AtomicInteger hookCalls = new AtomicInteger();

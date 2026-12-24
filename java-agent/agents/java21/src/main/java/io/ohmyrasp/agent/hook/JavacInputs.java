@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.hook;
 
+import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.http.RequestBodyCapture;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.redact.EventRedactor;
@@ -56,8 +57,7 @@ public final class JavacInputs {
         || !AgentRuntime.get().isAlgorithmEnabled("java_compile_runtime")) return units;
     Class<?> type = compiler.getClass();
     // Only the platform JavacTool consumes our adapter. Other providers receive the original input.
-    if ("com.sun.tools.javac.api.JavacTool".equals(type.getName()) && "jdk.compiler".equals(type.getModule().getName())
-        && type.getModule().getLayer() == ModuleLayer.boot()) return JavacUnitTraversal.checking(units, JAVAC_UNIT);
+    if ("com.sun.tools.javac.api.JavacTool".equals(type.getName()) && Platform.get().platformCompiler(type)) return JavacUnitTraversal.checking(units, JAVAC_UNIT);
     ExpressionHooks.beforeJavaCompilationUnits("javac", units);
     return units;
   }
