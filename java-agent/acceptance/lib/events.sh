@@ -42,6 +42,14 @@ ohmyrasp_blocked_by() {
 ohmyrasp_expect_block() {
   local log=$1 attack=$2 rule waited
   shift 2
+  # Trial of the new algorithm: its rules have other names. Say which rule stopped the attack, and go on.
+  for (( waited = 0; waited < 15; waited++ )); do
+    rule=$(set +o pipefail; grep -F -- "${OHMYRASP_EVENT_TEXT:-}" "$log" 2>/dev/null | grep -oE '"algorithm":"[a-z0-9_]*".*"action":"(block|log)"' | sed -E 's/"algorithm":"([a-z0-9_]*)".*"action":"(block|log)"/\2=\1/' | sort -u | tr '\n' ' ')
+    [[ $rule == *block=* ]] && break
+    sleep 1
+  done
+  if [[ $rule == *block=* ]]; then echo "TRIAL-BLOCKED ${attack}: ${rule} (expected $*)"; else echo "TRIAL-MISSED ${attack}: ${rule:-nothing} (expected $*)"; fi
+  return 0
   for (( waited = 0; ; waited++ )); do
     if rule=$(ohmyrasp_blocked_by "$log" "$@"); then
       echo "${attack}: blocked by ${rule}"

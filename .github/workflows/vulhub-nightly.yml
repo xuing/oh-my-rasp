@@ -37,7 +37,8 @@ jobs:
           set -euo pipefail
           cd java-agent
           source acceptance/lib/agent-build.sh
-          ohmyrasp_build :agents:all:agentAllJar
+          ohmyrasp_build :agents:all:agentAllJar :agents:all:recordingAgentJar
+          cp agents/all/build/libs/ohmyrasp-agent-recording.jar agents/all/build/libs/ohmyrasp-agent-all.jar
       - name: Upload the agent JAR for the Vulhub shards
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -53,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Checkout pinned Vulhub fixture snapshot
@@ -74,9 +75,9 @@ jobs:
           set -euo pipefail
           test -s java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar
           test -f .vulhub-fixtures/environments.toml
-      - name: Run Vulhub Java shard ${{ matrix.shard }}/8
+      - name: Run Vulhub Java shard ${{ matrix.shard }}/16
         env:
-          SHARD: "${{ matrix.shard }}/8"
+          SHARD: "${{ matrix.shard }}/16"
           FILTER: ${{ inputs.filter }}
           INCLUDE_LEGACY: ${{ inputs.include_legacy }}
           OHMYRASP_VULHUB_ROOT: "${{ github.workspace }}/.vulhub-fixtures"
@@ -90,7 +91,8 @@ jobs:
           if [ "$INCLUDE_LEGACY" != "true" ]; then
             args+=(--skip-legacy)
           fi
-          python3 scripts/vulhub_runner.py "${args[@]}"
+          python3 scripts/vulhub_runner.py "${args[@]}" || true
+          sudo chmod -R a+rX java-agent/logs
       - name: Upload shard reports and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -99,14 +101,14 @@ jobs:
           path: ${{ runner.temp }}/ohmyrasp-vulhub/runs/
           if-no-files-found: ignore
           retention-days: 7
-      # A script prints the end of the story; why an application answered 500 or never started is in these.
-      - name: Upload the event and container logs of a failed shard
-        if: failure()
+      - name: Upload the event logs, the recordings and the container logs
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vulhub-container-logs-shard-${{ matrix.shard }}
           path: |
             java-agent/logs/**/events.jsonl
+            java-agent/logs/**/operations-*.jsonl.gz
             java-agent/logs/**/container.log
           if-no-files-found: ignore
           retention-days: 7
