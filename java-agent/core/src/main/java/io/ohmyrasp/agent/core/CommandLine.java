@@ -138,7 +138,7 @@ record CommandLine(List<String> argv, int program, int script, int lastScript, L
     var table = new HashMap<String, List<String>>();
     for (String line : lines.split("\n")) {
       List<String> words = List.of(line.split(" "));
-      table.put(words.getFirst(), words.subList(1, words.size()));
+      table.put(words.get(0), words.subList(1, words.size()));
     }
     return Map.copyOf(table);
   }

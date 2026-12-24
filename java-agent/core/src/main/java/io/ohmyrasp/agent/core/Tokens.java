@@ -186,7 +186,7 @@ record Tokens(String text, Language language, List<Token> list) {
 
   /** The text of the first token. */
   String first() {
-    return text(list.getFirst());
+    return text(list.get(0));
   }
 
   /** Whether {@code words} stand next to each other from token number {@code at} on. */

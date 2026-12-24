@@ -67,6 +67,21 @@ public abstract class Platform {
   /** The classes of the calling thread's frames, innermost first and at most {@code limit}, as the VM holds them. */
   public abstract Class<?>[] callerClasses(int limit);
 
+  /** Receives one frame; returns false to stop the walk. */
+  public interface Frames {
+    /** @param type the class called {@code className}, or null where the platform does not tell it: only for its own */
+    boolean frame(Class<?> type, String className, String method);
+  }
+
+  /**
+   * Walks the calling thread's stack from the caller of this method outwards, with every frame the platform can show:
+   * reflection, and the classes it makes for lambdas and method handles.
+   */
+  public abstract void callers(Frames frames);
+
+  /** Whether {@code type} belongs to the Java platform itself, and neither to the program nor to a library. */
+  public abstract boolean platformClass(Class<?> type);
+
   // ---- Threads ----
 
   /**

@@ -32,7 +32,7 @@ public final class Judge {
     // pages. The name may have been sent in a form that we cannot read, so somebody should look at it.
     if (whole == Choice.WRITE_RUNNABLE && verdict.action() == Action.ALLOW
         && seen.request() instanceof Request request && request.caller() != Request.Caller.LET_IN && !isInCode(seen)) {
-      String path = seen.operation().texts().getFirst();
+      String path = seen.operation().texts().get(0);
       return new Verdict(Action.RECORD, whole, Author.UNKNOWN, path, 0, path.length(), null);
     }
     return verdict;

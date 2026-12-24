@@ -10,13 +10,11 @@ import java.security.PrivilegedAction;
  * A thread started here keeps our permissions as well.
  */
 public final class OwnRights {
-  // Later versions of Java have no security manager.
-  private static final boolean POSSIBLE = Runtime.version().feature() < 24;
-
   private OwnRights() {}
 
   @SuppressWarnings("removal")
   public static <T> T run(PrivilegedAction<T> work) {
-    return POSSIBLE && System.getSecurityManager() != null ? AccessController.doPrivileged(work) : work.run();
+    // Where Java has no security manager any more, this only calls the work.
+    return AccessController.doPrivileged(work);
   }
 }

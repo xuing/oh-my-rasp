@@ -137,7 +137,7 @@ final class Places {
       if (name.isEmpty() || name.equals(".")) continue;
       if (!name.equals("..")) names.add(name);
       else if (names.isEmpty()) root = true;
-      else names.removeLast();
+      else names.remove(names.size() - 1);
     }
     return (root ? "/" : "./") + String.join("/", names);
   }

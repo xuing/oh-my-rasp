@@ -21,6 +21,8 @@ final class Jdk9Platform extends Platform {
   private static final StackWalker NAMES = StackWalker.getInstance(
       EnumSet.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_REFLECT_FRAMES));
   private static final StackWalker CLASSES = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+  private static final StackWalker FRAMES = StackWalker.getInstance(
+      EnumSet.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
 
   @Override String ownClasses() {
     return "io.ohmyrasp.agent.platform.Jdk9";
@@ -74,6 +76,36 @@ final class Jdk9Platform extends Platform {
     ClassWalk walk = new ClassWalk(limit);
     CLASSES.forEach(walk);
     return walk.count == limit ? walk.found : java.util.Arrays.copyOf(walk.found, walk.count);
+  }
+
+  /** One walk: hands each frame to the caller until it says stop. */
+  private static final class FrameWalk implements Function<Stream<StackWalker.StackFrame>, Void> {
+    private final Frames visitor;
+
+    FrameWalk(Frames visitor) {
+      this.visitor = visitor;
+    }
+
+    @Override public Void apply(Stream<StackWalker.StackFrame> frames) {
+      java.util.Iterator<StackWalker.StackFrame> it = frames.iterator();
+      boolean own = true;
+      while (it.hasNext()) {
+        StackWalker.StackFrame frame = it.next();
+        if (own && frame.getDeclaringClass() == Jdk9Platform.class) continue;
+        own = false;
+        if (!visitor.frame(frame.getDeclaringClass(), frame.getClassName(), frame.getMethodName())) break;
+      }
+      return null;
+    }
+  }
+
+  @Override public void callers(Frames visitor) {
+    FRAMES.walk(new FrameWalk(visitor));
+  }
+
+  @Override public boolean platformClass(Class<?> type) {
+    ClassLoader loader = type.getClassLoader();
+    return loader == null || loader == ClassLoader.getPlatformClassLoader();
   }
 
   @Override public Thread isolatedThread(Runnable task, String name) {

@@ -65,6 +65,35 @@ final class Jdk8Platform extends Platform {
     return callers;
   }
 
+  @Override public void callers(Platform.Frames visitor) {
+    Class<?>[] known = classes.classes();
+    int next = 0;
+    while (next < known.length && (known[next] == Frames.class || known[next] == Jdk8Platform.class)) next++;
+    Throwable here = new Throwable();
+    JavaLangAccess access = frames;
+    StackTraceElement[] all = access == null ? here.getStackTrace() : null;
+    int depth = access == null ? all.length : access.getStackTraceDepth(here);
+    boolean own = true;
+    for (int i = 0; i < depth; i++) {
+      StackTraceElement frame = access == null ? all[i] : access.getStackTraceElement(here, i);
+      String name = frame.getClassName();
+      if (own && SELF.equals(name)) continue;
+      own = false;
+      // The VM leaves native methods and what reflection is made of out of the list of classes.
+      Class<?> type = next < known.length && known[next].getName().equals(name) ? known[next] : null;
+      if (type != null && !frame.isNativeMethod()) next++;
+      if (!visitor.frame(type, name, frame.getMethodName())) return;
+    }
+  }
+
+  @Override public boolean platformClass(Class<?> type) {
+    ClassLoader loader = type.getClassLoader();
+    return loader == null || loader == EXTENSIONS;
+  }
+
+  /** The loader of the JDK's extension directory: the one above the loader of the class path. */
+  private static final ClassLoader EXTENSIONS = sun.misc.Launcher.getLauncher().getClassLoader().getParent();
+
   @Override public Thread isolatedThread(Runnable task, String name) {
     Thread thread = new Thread(null, task, name);
     // Java 8 always copies the creator's inheritable thread-locals; drop the copy before the thread starts.
