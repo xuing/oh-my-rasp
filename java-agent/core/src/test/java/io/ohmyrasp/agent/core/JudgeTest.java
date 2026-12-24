@@ -228,6 +228,16 @@ class JudgeTest {
     }
 
     @Test
+    void theCodeOfAServerForPagesSaysNothingAboutTheFile() {
+      // ActiveMQ's management page takes a configuration for its log. ServletHolder is on the stack of every request to Jetty.
+      Seen log = write("/opt/activemq/data/../webapps/admin/shell.jsp").sends("parameter arguments", "<File fileName=\"${sys:activemq.data}/../webapps/admin/shell.jsp\"/>")
+          .byUser().writes("jsp", "org.apache.catalina.jsp_classpath", "org.apache.jsp", "*.jsp", "/index.jsp");
+      log.isBlocked(Choice.WRITE_RUNNABLE);
+      write("/srv/shop/pages/news-7.jsp").sends("form title", "news.jsp").byUser().writes(".jsp").isAllowed();
+      write("/srv/shop/pages/index.jsp").sends("form page", "index.jsp").byUser().writes("/pages/index.jsp").isAllowed();
+    }
+
+    @Test
     void aPageWrittenForAStrangerIsWorthALook() {
       Seen page = write("/opt/oa/webapps/ROOT/x.jsp").sends("body", "dGVzdA==");
       page.isRecorded(Choice.WRITE_RUNNABLE);

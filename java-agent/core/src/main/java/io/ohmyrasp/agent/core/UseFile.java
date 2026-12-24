@@ -66,6 +66,15 @@ public record UseFile(String path, Use use, boolean served, String content) impl
   }
 
   /**
+   * The code of a program that writes pages holds the end of the file's name. Every server for pages has words such as
+   * {@code org.apache.jsp} and {@code *.jsp} in its code, and they say nothing about this file.
+   */
+  @Override
+  public boolean mayComeFrom(int index, String literal) {
+    return index != 1 || Places.name(path).endsWith(Places.name(literal));
+  }
+
+  /**
    * Whether the part decides on something private. What an application hides from its clients is open to its own scripts.
    */
   private boolean choosesPrivate(Part part) {

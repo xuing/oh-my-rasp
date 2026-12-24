@@ -45,4 +45,10 @@ public record Connect(String url, String address, boolean redirected) implements
   public boolean isKnownAttack() {
     return KnownAttack.isCallback(Address.host(url));
   }
+
+  /** Outside a request nobody can send the program to a place that its client could not reach. */
+  @Override
+  public boolean isHarmless(Request request) {
+    return request == null && !isKnownAttack();
+  }
 }

@@ -38,11 +38,11 @@ public final class Judge {
     return verdict;
   }
 
-  /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. A server's code is full of patterns such as {@code *.jsp}. */
+  /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */
   private static boolean isInCode(Observation seen) {
     List<String> texts = seen.operation().texts();
-    String telling = texts.get(texts.size() > 1 ? 1 : 0);
-    for (String literal : seen.literals()) if (literal.endsWith(telling) && literal.indexOf('*') < 0) return true;
+    int telling = texts.size() > 1 ? 1 : 0;
+    for (String literal : seen.literals()) if (literal.endsWith(texts.get(telling)) && seen.operation().mayComeFrom(telling, literal)) return true;
     return false;
   }
 
@@ -52,7 +52,7 @@ public final class Judge {
     List<String> texts = operation.texts();
     for (int i = 0; i < texts.size(); i++) {
       String text = texts.get(i);
-      for (Part part : Part.split(text, seen, literals, operation.isRare())) {
+      for (Part part : Part.split(text, i, seen, literals)) {
         Choice choice = operation.decidedBy(i, part);
         if (choice != null) strongest = stronger(strongest, choice, part, text, seen);
       }

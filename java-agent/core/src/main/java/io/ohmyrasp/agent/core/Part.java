@@ -15,14 +15,13 @@ public record Part(Author author, int from, int to, String known, String place) 
   private static final int COMMON = 6;
 
   /**
-   * Splits {@code text} by author. Every character belongs to the longest known text that covers it, because a long
+   * Splits {@code text}, which is text number {@code index} of the operation, by author. Every character belongs to the longest known text that covers it, because a long
    * match is a better explanation than a short one. When the program and someone else explain a character equally well,
    * the program wrote it: a request that says {@code sh} did not write the {@code sh} in the program's own code.
-   *
-   * @param stretches whether a stretch counts that is only part of what the author sent. It costs more, so it is for
-   *     operations that are rare.
    */
-  static List<Part> split(String text, Observation seen, Iterable<String> literals, boolean stretches) {
+  static List<Part> split(String text, int index, Observation seen, Iterable<String> literals) {
+    Operation operation = seen.operation();
+    boolean stretches = operation.isRare();
     var known = new Part[text.length()];
     var pairs = new Pairs(text);
     if (seen.request() instanceof Request request) {
@@ -34,7 +33,7 @@ public record Part(Author author, int from, int to, String known, String place) 
       // Content that cannot be shown cannot be searched either. What nobody else wrote came out of it.
       else rest = content.author();
     }
-    for (String literal : literals) cover(known, text, pairs, literal, Author.PROGRAM, null, false);
+    for (String literal : literals) if (operation.mayComeFrom(index, literal)) cover(known, text, pairs, literal, Author.PROGRAM, null, false);
 
     var parts = new ArrayList<Part>();
     for (int from = 0, to; from < text.length(); from = to) {
