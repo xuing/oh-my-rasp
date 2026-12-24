@@ -1,0 +1,33 @@
+import org.apache.catalina.Context;
+import org.apache.catalina.startup.Tomcat;
+import org.apache.tomcat.util.descriptor.web.FilterDef;
+import org.apache.tomcat.util.descriptor.web.FilterMap;
+
+/** The application on Tomcat 9, 10.1 and 11. */
+public final class TomcatServer {
+    public static void main(String[] args) throws Exception {
+        Tomcat server = new Tomcat();
+        server.setBaseDir(System.getProperty("user.dir"));
+        server.setPort(0);
+        server.getConnector().setProperty("address", "127.0.0.1");
+        server.getConnector().setUseBodyEncodingForURI(true);
+        Context context = server.addContext("", System.getProperty("user.dir"));
+        FilterDef filter = new FilterDef();
+        filter.setFilterName("gate");
+        filter.setFilter(new App.Gate());
+        context.addFilterDef(filter);
+        FilterMap everywhere = new FilterMap();
+        everywhere.setFilterName("gate");
+        everywhere.addURLPattern("/*");
+        context.addFilterMap(everywhere);
+        Tomcat.addServlet(context, "page", new App.Page());
+        context.addServletMappingDecoded("/page/*", "page");
+        context.addServletMappingDecoded("/", "page"); // no filter sees a path that no servlet serves
+        Tomcat.addServlet(context, "raw", new App.Raw());
+        context.addServletMappingDecoded("/raw", "raw");
+        Tomcat.addServlet(context, "forward", new App.Forward());
+        context.addServletMappingDecoded("/forward", "forward");
+        server.start();
+        App.serve(server.getConnector().getLocalPort());
+    }
+}

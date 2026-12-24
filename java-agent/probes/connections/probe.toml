@@ -1,0 +1,9 @@
+[[fixture]]
+flag = "--clients"
+path = "build/connections-probe"
+gradle = ":stageConnectionsProbe"
+
+[[fixture]]
+flag = "--server"
+path = "build/entrances-probe/tomcat9"
+gradle = ":stageEntrancesProbe"

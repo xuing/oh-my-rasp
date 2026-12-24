@@ -94,6 +94,35 @@ tasks.register<Sync>("stageJettyDispatchProbe") {
     jettyDispatchFixtures.forEach { (edition, runtime) -> from(runtime) { into(edition) } }
 }
 
+// One release of every server line that applications still run on, each with its own class path. A line keeps to its own
+// releases: the next one has another servlet package or needs a later Java. The versions stand apart from the names
+// because Dependabot would move all lines of a library to the newest one.
+tasks.register<Sync>("stageEntrancesProbe") {
+    val servers = mapOf(
+        "tomcat9" to ("org.apache.tomcat.embed:tomcat-embed-core" to "9.0.125"),
+        "tomcat10" to ("org.apache.tomcat.embed:tomcat-embed-core" to "10.1.63"),
+        "tomcat11" to ("org.apache.tomcat.embed:tomcat-embed-core" to "11.0.30"),
+        "jetty9" to ("org.eclipse.jetty:jetty-servlet" to "9.4.58.v20250814"),
+        "jetty12" to ("org.eclipse.jetty.ee10:jetty-ee10-servlet" to "12.0.42"),
+        "undertow2.2" to ("io.undertow:undertow-servlet" to "2.2.41.Final"),
+        "undertow2.3" to ("io.undertow:undertow-servlet" to "2.3.27.Final"),
+    )
+    for ((server, library) in servers) {
+        val (name, version) = library
+        into(server) { from(rootProject.configurations.detachedConfiguration(rootProject.dependencies.create("$name:$version"))) }
+    }
+    into(layout.buildDirectory.dir("entrances-probe"))
+}
+
+// The HTTP clients that applications fetch a URL with. They run beside the Tomcat 9 of stageEntrancesProbe.
+tasks.register<Sync>("stageConnectionsProbe") {
+    val clients = listOf("commons-httpclient:commons-httpclient:3.1", "org.apache.httpcomponents:httpclient:4.5.14",
+        "org.apache.httpcomponents.client5:httpclient5:5.5", "com.squareup.okhttp3:okhttp:4.12.0")
+        .map { rootProject.dependencies.create(it) }
+    from(rootProject.configurations.detachedConfiguration(*clients.toTypedArray()))
+    into(layout.buildDirectory.dir("connections-probe"))
+}
+
 // A real transport codec for the isolated release check; it is outside the agent classpaths.
 tasks.register<Sync>("stageElasticLz4Probe") {
     val release = rootProject.dependencies.create("org.elasticsearch:elasticsearch:8.19.23")
