@@ -26,7 +26,7 @@ jobs:
       - name: Verify packaged agents on normal operations
         run: python3 scripts/cve_loop.py verify --mode standard --benign-only --json-out verifier.json
       - name: Check sanitized exporter responses with the feedback importer
-        run: python3 scripts/check-case-export-contract.py
+        run: scripts/with-test-services.sh python3 scripts/check-case-export-contract.py
       - name: Run application replay
         run: java-agent/acceptance/benign/replay.sh
       - name: Generate quality scorecard
