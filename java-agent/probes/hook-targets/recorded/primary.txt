@@ -1,11 +1,10 @@
-# Hook map of the primary agent (agents/java21: the java21 and java25 runtimes).
+# Hook map of the agent.
 # The libraries and versions are those of libraries.toml.
-# Generated; never edit by hand. Regenerate with `java-agent/scripts/check-agent.sh --line java21 hook-targets --update` and review the diff.
+# Generated; never edit by hand. Regenerate with `java-agent/scripts/check-agent.sh hook-targets --update` and review the diff.
 # One row per method that an agent unit rewrites to call back into the agent:
 #   library version class method descriptor -> agent owner.method [xN] @ unit[,unit]
 # xN is how many calls to that agent method the unit adds to the method (absent for one). A class under
-# META-INF/versions/N/ of a multi-release JAR carries that prefix. A `# chain:` line is a backport
-# transformer that adds something different after the transformers before it than on the original class.
+# META-INF/versions/N/ of a multi-release JAR carries that prefix.
 # The unit (shared visitors) is the call-site rewriting that applies to any class, not a hook on a named target.
 # units (37): ArchiveHookModule ArgumentParserHookModule Base64HookModule ClassLoaderHookModule ContainerDeploymentHookModule ElasticLz4HookModule ExpressionHookModule FileHookModule HessianHookModule HttpInvokerHookModule IncludeHookModule JavaBeansHookModule JavaCompilationHookModule JmxHookModule JndiHookModule JwtHookModule MultipartUploadHookModule NativeLibraryHookModule NetworkHookModule ObjectInputStreamHookModule OpenWireHookModule PolymorphicDeserializationHookModule ProcessHookModule RequestBodyHookModule ResponseHookModule RmiRegistryHookModule ServletHookModule ServletParameterHookModule SessionHookModule SparkSubmitHookModule SpringConfigHookModule SqlHookModule WebFluxHookModule XmlAttachmentHookModule XmlRpcHookModule XxeHookModule YarnSubmitHookModule
 # libraries: 227, classes: 132149 (multi-release entries: 35), unreadable by the agent's ASM: 0

@@ -6,7 +6,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Binary names and families used by the backport type classifiers. Java names are case-sensitive. */
+/** The class names, alone and by family, that the serialized-type rules match. Java names are case-sensitive. */
 public final class StreamTypeNames {
   private StreamTypeNames() {}
 

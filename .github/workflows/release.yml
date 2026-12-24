@@ -20,14 +20,11 @@ jobs:
   control:
     uses: ./.github/workflows/control.yml
 
-  build-agents:
+  build-agent:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check detector false-positive-suppression parity
-        working-directory: java-agent
-        run: bash scripts/check-detector-parity.sh
-      - name: Build, test, and verify Java agents and shirudo upatch JARs
+      - name: Build, test, and verify the Java agent and its standalone JAR
         run: |
           set -euo pipefail
           gradle_image="$(awk '$1 == "FROM" && $2 ~ /^gradle:/ { print $2; exit }' java-agent/Dockerfile)"
@@ -39,17 +36,9 @@ jobs:
             -w /workspace \
             "$gradle_image" \
             gradle --no-daemon --no-problems-report clean check \
-            :agents:java8:agentJava8Jar \
-            :agents:java11:agentJava11Jar \
-            :agents:java17:agentJava17Jar \
-            :agents:java21:agentJava21Jar \
             :agents:all:agentAllJar \
-            :agents:all:shirudoUpatchJar \
-            :agents:java8:shirudoUpatchJar \
-            :agents:java11:shirudoUpatchJar \
-            :agents:java17:shirudoUpatchJar \
-            :agents:java21:shirudoUpatchJar
-      - name: Stage and validate shirudo upatch packages
+            :agents:all:shirudoUpatchJar
+      - name: Stage and validate the shirudo upatch package
         run: |
           set -euo pipefail
           ./deploy/shirudo/stage-jars.sh
@@ -57,24 +46,12 @@ jobs:
           mkdir -p dist
           tar -chzf dist/ohmyrasp-shirudo-upatches.tar.gz -C deploy/shirudo \
             README.md verify-shirudo-upatch.sh \
-            ohmyrasp/Beefile ohmyrasp/README.md ohmyrasp/build.sh ohmyrasp/ohmyrasp.jar \
-            ohmyrasp-java8/Beefile ohmyrasp-java8/README.md ohmyrasp-java8/build.sh ohmyrasp-java8/ohmyrasp-java8.jar \
-            ohmyrasp-java11/Beefile ohmyrasp-java11/README.md ohmyrasp-java11/build.sh ohmyrasp-java11/ohmyrasp-java11.jar \
-            ohmyrasp-java17/Beefile ohmyrasp-java17/README.md ohmyrasp-java17/build.sh ohmyrasp-java17/ohmyrasp-java17.jar \
-            ohmyrasp-java21/Beefile ohmyrasp-java21/README.md ohmyrasp-java21/build.sh ohmyrasp-java21/ohmyrasp-java21.jar
+            ohmyrasp/Beefile ohmyrasp/README.md ohmyrasp/build.sh ohmyrasp/ohmyrasp.jar
       - name: Upload Java agent release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-agents
+          name: release-agent
           path: |
-            java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar
-            java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar
-            java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar
-            java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar
-            java-agent/agents/java8/build/libs/ohmyrasp-java8.jar
-            java-agent/agents/java11/build/libs/ohmyrasp-java11.jar
-            java-agent/agents/java17/build/libs/ohmyrasp-java17.jar
-            java-agent/agents/java21/build/libs/ohmyrasp-java21.jar
             java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar
             java-agent/agents/all/build/libs/ohmyrasp.jar
             dist/ohmyrasp-shirudo-upatches.tar.gz
@@ -233,7 +210,7 @@ jobs:
   github-release:
     needs:
       - release
-      - build-agents
+      - build-agent
       - build-daemon
     runs-on: ubuntu-latest
     permissions:
@@ -286,7 +263,7 @@ jobs:
           VERSION: ${{ needs.release.outputs.version }}
           REF: v${{ needs.release.outputs.version }}
           DIST_DIR: dist
-          EXPECTED_ASSETS: 14
+          EXPECTED_ASSETS: 6
           IMAGE_NAMESPACE: ${{ needs.release.outputs.namespace }}
           REGISTRY: ghcr.io
           EVENT_NAME: ${{ github.event_name }}

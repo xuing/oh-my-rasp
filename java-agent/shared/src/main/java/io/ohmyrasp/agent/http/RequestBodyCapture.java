@@ -5,11 +5,11 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 
 /**
- * The request-body hooks of every agent line: which thread serves a request, and what its body read calls
+ * The request-body hooks: which thread serves a request, and what its body read calls
  * returned (see {@link RequestBody}). {@link RequestBodyVisitor} injects {@link #enter} at the start of each
  * read method of a servlet input stream (or container reader), an exit call with the read's result at each
- * return and {@link #abort} where the read throws; the engines call the lifetime methods from their servlet entry
- * and exit.
+ * return and {@link #abort} where the read throws; the servlet hooks call the lifetime methods where a dispatch
+ * enters and leaves.
  *
  * <p>Costs on an application thread: a read on a thread that serves no request is one thread-local read and a
  * branch in {@link #enter} and in its exit; one past the cap or after the body completed adds a counter.
@@ -33,7 +33,7 @@ public final class RequestBodyCapture {
 
   private RequestBodyCapture() {}
 
-  // ---- lifetime, from the engines' servlet entry and exit ------------------------------------------------------
+  // ---- lifetime, from the servlet hooks' entry and exit --------------------------------------------------------
 
   private static final ThreadLocal<ServletDispatchScope<?, ?>> DENIAL_SCOPE =
       new ThreadLocal<ServletDispatchScope<?, ?>>();
@@ -199,18 +199,12 @@ public final class RequestBodyCapture {
   }
 
   /**
-   * The engine blocked the request on its body: from now until the request ends, every read of the stream the
-   * request's body was recorded from throws {@code block}, and {@link #denial} returns it to the engine's hooks.
+   * The request was blocked on its body: from now until it ends, every read of the stream its body was recorded from
+   * throws {@code block}.
    */
   public static void deny(RuntimeException block) {
     RequestBody body = CURRENT.get();
     if (body != null && body.active() && body.denial == null) body.denial = block;
-  }
-
-  /** The block the current request's body was denied with, or null. */
-  public static RuntimeException denial() {
-    RequestBody body = CURRENT.get();
-    return body == null ? null : body.denial;
   }
 
   /** A read that holds no claim returned. */

@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""Generate Shirudo Java upatch READMEs from the Java agent source and tests.
+"""Generate the READMEs of the shirudo Java upatch package from the Java agent source and tests.
 
 Writes:
   - deploy/shirudo/README.md
   - deploy/shirudo/ohmyrasp/README.md
   - the `fixes` line of deploy/shirudo/ohmyrasp/Beefile, from deploy/shirudo/fixes.toml
-  - deploy/shirudo/ohmyrasp-java8/README.md
-  - deploy/shirudo/ohmyrasp-java11/README.md
-  - deploy/shirudo/ohmyrasp-java17/README.md
-  - deploy/shirudo/ohmyrasp-java21/README.md
 
 Usage:
-  python3 deploy/shirudo/gen-readmes.py          # regenerate the top-level and per-package READMEs
+  python3 deploy/shirudo/gen-readmes.py          # regenerate the three
   python3 deploy/shirudo/gen-readmes.py --check  # exit non-zero if any file is stale, or an advisory in
                                                  # fixes.toml lacks the evidence fixes_check.py asks for
 """
@@ -31,81 +27,20 @@ FP_REPORT = JAVA_AGENT / "docs" / "FALSE-POSITIVE-REPORT.md"
 sys.path.insert(0, str(SCRIPTS_DIR))
 import acceptance_scripts  # noqa: E402
 import detector_entry_points  # noqa: E402
-import rule_catalogue  # noqa: E402
 import fixes_check  # noqa: E402  (deploy/shirudo/, which is on sys.path as this script's directory)
 
-UNIVERSAL_PKG = "ohmyrasp"
-PACKAGE_ORDER = (UNIVERSAL_PKG, "ohmyrasp-java8", "ohmyrasp-java11", "ohmyrasp-java17", "ohmyrasp-java21")
+PACKAGE = "ohmyrasp"
+JAR = f"{PACKAGE}.jar"
+OPTION = f"-javaagent:/run/shirudo-java/{JAR}"  # what shirudo adds to JAVA_TOOL_OPTIONS
 JAVA8_OPTIONS_LIMIT = 1024  # bytes of JAVA_TOOL_OPTIONS an OpenJDK 8 reads (JDK-8288483)
 REPO_URL = "https://github.com/xuing/oh-my-rasp"
 
-JDK_ORDER = ["java7-legacy", "java8", "java11", "java17", "java21", "java6-legacy"]
-
-BACKPORT_TRACKS = [
-    {
-        "track": "java8",
-        "pkg": "ohmyrasp-java8",
-        "num": "8",
-        "starts_on": "Java 8 only",
-        "target_jvms": "Java 8",
-        "classfile": "<= 52",
-        "block_exception": "Java8RaspBlockException",
-        "vulhub_jdk": "java8",
-    },
-    {
-        "track": "java11",
-        "pkg": "ohmyrasp-java11",
-        "num": "11",
-        "starts_on": "Java 11 and later",
-        "target_jvms": "Java 11",
-        "classfile": "<= 55",
-        "block_exception": "Java11RaspBlockException",
-        "vulhub_jdk": "java11",
-    },
-    {
-        "track": "java17",
-        "pkg": "ohmyrasp-java17",
-        "num": "17",
-        "starts_on": "Java 17 and later",
-        "target_jvms": "Java 17 and Java 21",
-        "classfile": "<= 61",
-        "block_exception": "Java17RaspBlockException",
-        "vulhub_jdk": "java17",
-    },
-]
-
-# Category mappings for backport transformers (stem after Java{8,11,17} and before Transformer)
-TRANSFORMER_CATEGORY = {
-    "Process": "Command Execution & RCE",
-    "SparkRest": "Command Execution & RCE",
-    "YarnRest": "Command Execution & RCE",
-    "ElasticLz4": "Elasticsearch LZ4 Transport (CVE-2026-82303)",
-    "Base64": "OpenJDK Base64 AVX-512 Guard (CVE-2026-114938)",
-    "Jdbc": "SQL Injection & JDBC",
-    "Jndi": "JNDI, Deserialization & XML/XXE",
-    "Deserialization": "JNDI, Deserialization & XML/XXE",
-    "Fastjson": "JNDI, Deserialization & XML/XXE",
-    "Hessian": "JNDI, Deserialization & XML/XXE",
-    "JavaBeans": "JNDI, Deserialization & XML/XXE",
-    "Xxe": "JNDI, Deserialization & XML/XXE",
-    "Servlet": "HTTP Request, Path Confusion, Auth & SSRF",
-    "Jwt": "HTTP Request, Path Confusion, Auth & SSRF",
-    "Url": "HTTP Request, Path Confusion, Auth & SSRF",
-    "File": "File I/O, Uploads & Archive Traversal",
-    "MultipartUpload": "File I/O, Uploads & Archive Traversal",
-    "Archive": "File I/O, Uploads & Archive Traversal",
-    "ScriptEngine": "Expression Engines, Scripting, ClassLoading & JMX",
-    "Jexl": "Expression Engines, Scripting, ClassLoading & JMX",
-    "El": "Expression Engines, Scripting, ClassLoading & JMX",
-    "JavaCompilation": "Expression Engines, Scripting, ClassLoading & JMX",
-    "ClassLoader": "Expression Engines, Scripting, ClassLoading & JMX",
-    "Jmx": "Expression Engines, Scripting, ClassLoading & JMX",
-}
-
-# Category mappings for java21 HookModules (stem before HookModule)
+# The category of each hook module (its class name without HookModule)
 MODULE_CATEGORY = {
     "Process": "Command Execution & RCE",
     "ArgumentParser": "Command Execution & RCE",
+    "SparkSubmit": "Command Execution & RCE",
+    "YarnSubmit": "Command Execution & RCE",
     "ElasticLz4": "Elasticsearch LZ4 Transport (CVE-2026-82303)",
     "Base64": "OpenJDK Base64 AVX-512 Guard (CVE-2026-114938)",
     "Sql": "SQL Injection & JDBC",
@@ -124,14 +59,20 @@ MODULE_CATEGORY = {
     "Servlet": "HTTP Request, Path Confusion, Auth & SSRF",
     "Jwt": "HTTP Request, Path Confusion, Auth & SSRF",
     "Network": "HTTP Request, Path Confusion, Auth & SSRF",
+    "RequestBody": "HTTP Request, Path Confusion, Auth & SSRF",
+    "Response": "HTTP Request, Path Confusion, Auth & SSRF",
+    "ServletParameter": "HTTP Request, Path Confusion, Auth & SSRF",
+    "WebFlux": "HTTP Request, Path Confusion, Auth & SSRF",
     "File": "File I/O, Uploads & Archive Traversal",
     "MultipartUpload": "File I/O, Uploads & Archive Traversal",
     "Archive": "File I/O, Uploads & Archive Traversal",
     "ContainerDeployment": "File I/O, Uploads & Archive Traversal",
+    "Include": "File I/O, Uploads & Archive Traversal",
     "Expression": "Expression Engines, Scripting, ClassLoading & JMX",
     "JavaCompilation": "Expression Engines, Scripting, ClassLoading & JMX",
     "ClassLoader": "Expression Engines, Scripting, ClassLoading & JMX",
     "Jmx": "Expression Engines, Scripting, ClassLoading & JMX",
+    "NativeLibrary": "Expression Engines, Scripting, ClassLoading & JMX",
     "SpringConfig": "Expression Engines, Scripting, ClassLoading & JMX",
 }
 
@@ -179,105 +120,23 @@ CATEGORY_DESCRIPTIONS = {
 CATEGORY_ORDER = list(CATEGORY_DESCRIPTIONS.keys())
 
 
-def parse_beefile(pkg: str) -> dict[str, str]:
-    text = (SHIRUDO_DIR / pkg / "Beefile").read_text(encoding="utf-8")
-    section = ""
-    out: dict[str, str] = {}
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        if line.startswith("["):
-            section = line.strip("[]").strip()
-            continue
-        if "=" in line:
-            k, v = [part.strip() for part in line.split("=", 1)]
-            out[f"{section}.{k}"] = v.strip('"\'')
-    return {
-        "name": out["package.name"],
-        "source": out["upatches.source"],
-        "tree_id": out["upatches.tree.id"],
-    }
+def hook_modules() -> dict[str, list[str]]:
+    """The hook modules HookRegistry installs, by category."""
+    registry = (JAVA_AGENT / "agents" / "java21" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
+                / "asm" / "HookRegistry.java").read_text(encoding="utf-8")
+    grouped: dict[str, list[str]] = {category: [] for category in CATEGORY_ORDER}
+    for module in sorted(set(re.findall(r"new ([A-Za-z0-9]+HookModule)\(", registry))):
+        grouped[MODULE_CATEGORY.get(module.removesuffix("HookModule"), "Other / Newly Added")].append(module)
+    return {category: modules for category, modules in grouped.items() if modules}
 
 
-def extract_backport(track_info: dict[str, str]) -> dict[str, object]:
-    track = track_info["track"]
-    num = track_info["num"]
-    src_dir = JAVA_AGENT / "agents" / track / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / track
-    agent_text = (src_dir / f"OhMyRaspJava{num}Agent.java").read_text(encoding="utf-8")
-    gradle_text = (JAVA_AGENT / "agents" / track / "build.gradle.kts").read_text(encoding="utf-8")
+def vulhub_script_count() -> int:
+    """Vulhub scripts that run the exploit on a JVM the agent supports.
 
-    transformers = re.findall(rf"new (Java{num}[A-Za-z0-9]+Transformer)\(", agent_text)
-    seen: list[str] = []
-    for t in transformers:
-        if t not in seen:
-            seen.append(t)
-    # The ids the shared backport decisions emit with this line's prefix (rule_catalogue reads them).
-    algorithms = sorted(n for n in rule_catalogue.backport_findings()[track] if n.startswith(f"{track}_"))
-    baked_keys = sorted(set(re.findall(r"^(standalone|lock_config|mode|control|log|latency_sample)=", gradle_text, re.M)))
-
-    grouped: dict[str, list[str]] = {cat: [] for cat in CATEGORY_ORDER}
-    for t in seen:
-        stem = t[len(f"Java{num}") : -len("Transformer")]
-        cat = TRANSFORMER_CATEGORY.get(stem, "Other / Newly Added")
-        grouped[cat].append(t)
-
-    return {
-        **track_info,
-        "beefile": parse_beefile(track_info["pkg"]),
-        "transformers": seen,
-        "algorithms": algorithms,
-        "grouped": {k: v for k, v in grouped.items() if v},
-        "baked_keys": baked_keys,
-    }
-
-
-def extract_java21() -> dict[str, object]:
-    src_dir = JAVA_AGENT / "agents" / "java21" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
-    reg_text = (src_dir / "asm" / "HookRegistry.java").read_text(encoding="utf-8")
-    gradle_text = (JAVA_AGENT / "agents" / "java21" / "build.gradle.kts").read_text(encoding="utf-8")
-
-    modules = sorted(set(re.findall(r"new ([A-Za-z0-9]+HookModule)\(", reg_text)))
-    capabilities = detector_entry_points.capabilities()
-    baked_keys = sorted(set(re.findall(r"^(standalone|lock_config|mode|control|log|latency_sample)=", gradle_text, re.M)))
-
-    grouped: dict[str, list[str]] = {cat: [] for cat in CATEGORY_ORDER}
-    for m in modules:
-        stem = m[: -len("HookModule")]
-        cat = MODULE_CATEGORY.get(stem, "Other / Newly Added")
-        grouped[cat].append(m)
-
-    return {
-        "track": "java21",
-        "pkg": "ohmyrasp-java21",
-        "starts_on": "Java 21 and later",
-        "target_jvms": "Java 21 and Java 25",
-        "classfile": "<= 65",
-        "block_exception": "OhMyRaspBlockException",
-        "modules": modules,
-        "capabilities": capabilities,
-        "grouped": {k: v for k, v in grouped.items() if v},
-        "baked_keys": baked_keys,
-    }
-
-
-def extract_vulhub_counts() -> dict[str, int]:
-    """Vulhub scripts that run the exploit on a JVM an agent line supports, by JDK line.
-
-    A legacy-JVM script (Java 6 or 7, where the agent skips and the JVM runs unprotected) or a setup/licence
-    boundary script shows no block, so no count here includes one (acceptance_scripts.is_boundary).
+    A legacy-JVM script (Java 6 or 7, where the agent does not start and the JVM runs unprotected) or a setup/licence
+    boundary script shows no block, so the count leaves both out (acceptance_scripts.is_boundary).
     """
-    counts: dict[str, int] = {}
-    total = 0
-    for script in acceptance_scripts.vulhub_scripts():
-        if acceptance_scripts.is_boundary(script):
-            continue
-        total += 1
-        stem = acceptance_scripts.legacy_stem(script)
-        jdk = next((j for j in JDK_ORDER if stem.endswith("-" + j)), "other")
-        counts[jdk] = counts.get(jdk, 0) + 1
-    counts["total"] = total
-    return counts
+    return sum(not acceptance_scripts.is_boundary(script) for script in acceptance_scripts.vulhub_scripts())
 
 
 def extract_fp_summary() -> tuple[int, int, int, str]:
@@ -292,47 +151,20 @@ def extract_fp_summary() -> tuple[int, int, int, str]:
     return int(m.group(1)), int(m.group(2)), cats, m.group(3)
 
 
-def option(jar: str) -> str:
-    return f"-javaagent:/run/shirudo-java/{jar}"
-
-
-def java8_options_bytes() -> tuple[int, int]:
-    """(bytes of JAVA_TOOL_OPTIONS when every OhMyRASP package is loaded, bytes of the longest single option)."""
-    options = [option(f"{pkg}.jar") for pkg in PACKAGE_ORDER]
-    return len(" ".join(options)), max(len(o) for o in options)
-
-
-def start_lines(backports: list[dict[str, object]]) -> list[tuple[str, str]]:
-    """(JVM, the first thing the line writes to stderr), read from the line's source so the README cannot drift."""
-    rows: list[tuple[str, str]] = []
-    for b in backports:
-        track, num = str(b["track"]), str(b["num"])
-        src = JAVA_AGENT / "agents" / track / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / track
-        text = (src / f"OhMyRaspJava{num}Agent.java").read_text(encoding="utf-8")
-        event = f"ohmyrasp-java{num}-agent-start"
-        if event not in text:
-            raise SystemExit(f"gen-readmes: {track} no longer writes the `{event}` start event; update the start lines")
-        rows.append((f"Java {num}", f'{{"event":"{event}","mode":"premain", ...}}'))
-    primary = (JAVA_AGENT / "agents" / "java21" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
-               / "BootstrapAgent.java").read_text(encoding="utf-8")
-    marker = "[OHMYRASP] agent started with ASM transformer, standalone="
-    if marker not in primary:
-        raise SystemExit("gen-readmes: the primary line no longer writes its start line; update the start lines")
-    rows.append(("Java 21 and 25", "[OHMYRASP] agent started with ASM transformer, standalone=true, mode=block, args="))
-    return rows
-
-
-def render_active_section(w, rows: list[tuple[str, str]], level: str) -> None:
-    w(f"{level} Check that it is active")
+def render_active_section(w) -> None:
+    source = (JAVA_AGENT / "agents" / "java21" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent"
+              / "BootstrapAgent.java").read_text(encoding="utf-8")
+    start = "[OHMYRASP] agent started with ASM transformer, standalone="
+    if start not in source:
+        raise SystemExit("gen-readmes: the agent no longer writes this start line; update render_active_section")
+    w("## Check that it is active")
     w("")
-    w("A protected JVM writes one line to its standard error when it starts, before the application runs. "
-      "The line names the Java line that started. The Java 21 and later line also shows the baked mode, "
-      "`block` here and `monitor` in a monitor build:")
+    w("A protected JVM writes one line to its standard error when it starts, before the application runs. It shows the "
+      "baked mode, `block` here and `monitor` in a monitor build:")
     w("")
-    w("| JVM | First line on stderr |")
-    w("|---|---|")
-    for jvm, line in rows:
-        w(f"| {jvm} | `{line}` |")
+    w("```text")
+    w(f"{start}true, mode=block")
+    w("```")
     w("")
     w("JVMs that start a Java agent with an appended bootstrap path may also print "
       "`OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap "
@@ -346,111 +178,67 @@ def render_active_section(w, rows: list[tuple[str, str]], level: str) -> None:
       "grep JAVA_TOOL_OPTIONS` that the manager now names the agent, then restart the JVM.")
     w("")
     w("To see whether a running JVM has the agent, look for the start line in its log, or ask the JVM: "
-      "`jcmd <pid> VM.system_properties | grep ohmyrasp.agent.line` prints `ohmyrasp.agent.line=<line>`, one of "
-      "`primary`, `java17`, `java11` and `java8`, when a line started, and prints nothing when none did.")
+      "`jcmd <pid> VM.system_properties | grep ohmyrasp.agent.state` prints `ohmyrasp.agent.state=installed` when "
+      "the agent runs in it, `failed` when the agent could not start, and nothing when the JVM was started without it.")
     w("")
-    w("A JVM whose line is not started says why in one JSON line instead:")
+    w("When the agent does not start, one JSON line on standard error says why, and the application starts all the same:")
     w("")
-    w("- `{\"event\":\"ohmyrasp-agent-skipped\",\"reason\":\"unsupported-java\", ...}`: this JAR holds no line that "
-      "fits the JVM's Java version (a per-line JAR on a Java it does not cover, or any JAR on Java 9 or 10). "
-      "This JAR protects nothing; the JVM and the application start.")
-    w("- `{\"event\":\"ohmyrasp-agent-skipped\",\"reason\":\"already-active\", ...}`: another OhMyRASP JAR started a "
-      "line first. The JVM is protected.")
-    w("- `{\"event\":\"ohmyrasp-agent-start-failed\", ...}`: the line threw while starting. Protection is inactive "
-      "or incomplete, and the JVM still starts.")
+    w("- `{\"event\":\"ohmyrasp-agent-skipped\",\"reason\":\"unsupported-java\", ...}`: the JVM is Java 7 or older. "
+      "It runs without protection.")
+    w("- `{\"event\":\"ohmyrasp-agent-skipped\",\"reason\":\"already-active\", ...}`: the JVM was given the agent more "
+      "than once, and an earlier copy runs. The JVM is protected.")
+    w("- `{\"event\":\"ohmyrasp-agent-start-failed\", ...}`: the agent threw while starting. Protection is inactive "
+      "or incomplete.")
     w("")
-    w("Detections are JSON objects, one per line, on the JVM's standard error "
-      "(`\"event\":\"ohmyrasp-detection\"`, with the hook, the rule in `algorithm`, and `action`: `block` or "
-      "`monitor`). Nothing is written to a file. Read them where the JVM's stderr goes: `journalctl -u <unit>` for a "
-      "systemd unit, `docker logs <container>` for a container.")
+    w("Detections are JSON objects on the JVM's standard error, one per line after the prefix `[OHMYRASP]` "
+      "(`\"kind\":\"detection\"`, with the hook, the rule in `algorithm`, and `action`: `block`, or `log` when the "
+      "operation ran). Nothing is written to a file. Read them where the JVM's stderr goes: `journalctl -u <unit>` for "
+      "a systemd unit, `docker logs <container>` for a container.")
     w("")
 
 
-def render_top_readme(
-    backports: list[dict[str, object]],
-    java21: dict[str, object],
-    primary_packages: list[dict[str, str]],
-    universal: dict[str, str],
-    vulhub: dict[str, int],
-    fp: tuple[int, int, int, str],
-) -> str:
+def render_top_readme(modules: dict[str, list[str]], vulhub: int, fp: tuple[int, int, int, str]) -> str:
     fp_inputs, fp_hits, fp_cats, fp_rate = fp
-    all_bytes, _ = java8_options_bytes()
     lines: list[str] = []
     w = lines.append
 
-    w("# OhMyRASP Shirudo Java Upatch Packages")
+    w("# OhMyRASP Shirudo Java Upatch Package")
     w("")
     w("> **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources and test suites.")
     w("> Re-run after changing hooks, transformers, or detectors; `--check` fails CI when stale.")
     w("")
-    w("Packages OhMyRASP's standalone, daemonless Java runtime self-protection agent as")
-    w("[shirudo](https://github.com/shirudo-dev/shirudo) Java upatches (`.bee` packages and")
-    w("signed `.upatch` artifacts).")
+    w("Packages OhMyRASP's standalone, daemonless Java runtime self-protection agent as a")
+    w("[shirudo](https://github.com/shirudo-dev/shirudo) Java upatch (a `.bee` package and")
+    w("a signed `.upatch` artifact).")
     w("")
-    w("Pre-built staged JARs and the full `deploy/shirudo/` bundle")
+    w("The pre-built JAR and the `deploy/shirudo/` bundle")
     w("(`ohmyrasp-shirudo-upatches-<version>.tar.gz`) are published on")
     w("[GitHub Releases](https://github.com/xuing/oh-my-rasp/releases), ready to sign")
     w("with `shirudo bpm build`.")
     w("")
     w("## Quick start")
     w("")
-    w(f"Install one package, `{UNIVERSAL_PKG}`. Every JVM on the host, from Java 8 to Java 25, gets the agent line "
-      "that fits its Java version:")
+    w(f"Install the `{PACKAGE}` package. It protects every JVM on the host from Java 8 on:")
     w("")
     w("```sh")
-    w(f"sudo shirudo bpm install <repository>/{UNIVERSAL_PKG}")
+    w(f"sudo shirudo bpm install <repository>/{PACKAGE}")
     w("```")
     w("")
-    w(f"`{UNIVERSAL_PKG}.jar` holds every line and a launcher. When a JVM loads it through `JAVA_TOOL_OPTIONS`, the "
-      "launcher reads the JVM's Java version and starts the first line, in the order primary (Java 21 and later), "
-      "Java 17, Java 11, Java 8, whose range contains it. The launcher never stops the JVM: a JVM that fits no line "
-      "(Java 9 and 10 have none) writes one `ohmyrasp-agent-skipped` JSON line to stderr and the application starts "
-      "without protection. A host with Java 8, 11, 17 and 21 applications needs no per-version setup, and installing "
-      "the package stops none of them from starting.")
+    w(f"`{JAR}` is one agent for Java 8 and every later version, so a host with Java 8, 11, 17 and 21 applications "
+      "needs no per-version setup. The agent never stops a JVM from starting: when the agent cannot start, one JSON "
+      "line on stderr says why and the application runs without protection.")
     w("")
-    w(f"A second OhMyRASP package on the same host is harmless. One line starts per JVM, the first JAR in "
-      f"`JAVA_TOOL_OPTIONS` wins (shirudo lists the agents in name order, so `{UNIVERSAL_PKG}` comes before "
-      f"`ohmyrasp-java8`), and each later JAR writes `\"reason\":\"already-active\"` and does nothing more.")
+    w("A JVM that is given the agent more than once runs it once. The first copy the JVM reads starts, with its own "
+      "settings, and each later one writes `\"reason\":\"already-active\"` and does nothing more. The JVM reads "
+      "`JAVA_TOOL_OPTIONS` before its command line, so this package takes the place of an OhMyRASP agent that the "
+      "command line names.")
     w("")
-    w("## Packages")
+    w("## What the package contains")
     w("")
-    w("| Package | Starts on | Upatch / JAR | Instrumentation | Detection Scope | Vulhub Replay |")
-    w("|---|---|---|---|---|---|")
-    w(
-        f"| `{universal['name']}` | Java 8 to 25, the line that fits | `{universal['source']}` | "
-        f"every line below | every line below | {vulhub['total']} Vulhub scripts on supported JVMs |"
-    )
-    for b in backports:
-        bf = b["beefile"]
-        assert isinstance(bf, dict)
-        vcount = vulhub.get(str(b["vulhub_jdk"]), 0)
-        note = f"{vcount} ({b['vulhub_jdk']})"
-        if b["track"] == "java17":
-            note = f"{vcount} (java17) + {vulhub.get('java21', 0)} (java21)"
-        w(
-            f"| `{bf['name']}` | {b['starts_on']} (classfile `{b['classfile']}`) | "
-            f"`{bf['source']}` | {len(b['transformers'])} ASM transformers | "
-            f"{len(b['algorithms'])} algorithms | {note} |"
-        )
-    for bf in primary_packages:
-        w(
-            f"| `{bf['name']}` | {java21['starts_on']} (classfile `{java21['classfile']}`) | "
-            f"`{bf['source']}` | {len(java21['modules'])} ASM hook modules | "
-            f"{len(java21['capabilities'])} `detect*` capabilities | {vulhub['total']} Vulhub scripts on supported JVMs |"
-        )
-    w("")
-    w("## Which package to install")
-    w("")
-    w(f"- **`{UNIVERSAL_PKG}`** is the default for any host, and the only choice for a host with more than one Java "
-      "version. A JVM gets the line that fits it, so a Java 21 JVM gets the primary line and a Java 17 JVM the "
-      "Java 17 line.")
-    w("- **A per-line package** is for a host pinned to one Java version, or for an operator who wants only one line's "
-      "JAR to sign. It holds that line only and starts it on every Java the line supports: `ohmyrasp-java11` starts "
-      "the Java 11 line on a Java 17 or 21 JVM too, where `ohmyrasp` would start the Java 17 or the primary line. On a "
-      "Java the line does not support it writes the `ohmyrasp-agent-skipped` line and the JVM starts unprotected. "
-      "`ohmyrasp-java21` covers Java 21 and later (including Java 25).")
-    w("- **Mixed installs** are safe. Each JVM starts one line, whichever JAR comes first and fits.")
+    w(f"The agent installs **{sum(map(len, modules.values()))}** ASM hook modules and has "
+      f"**{len(detector_entry_points.capabilities())}** `detect*` capabilities, which "
+      "[DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. "
+      f"**{vulhub}** Vulhub acceptance scripts run the exploit on a supported JVM.")
     w("")
     w(
         f"Benign-traffic precision across the curated engine corpus: **{fp_hits} / {fp_inputs}** "
@@ -458,10 +246,10 @@ def render_top_readme(
         "[FALSE-POSITIVE-REPORT.md](../../java-agent/docs/FALSE-POSITIVE-REPORT.md))."
     )
     w("")
-    render_active_section(w, start_lines(backports), "##")
-    w("## Advisories the universal package lists")
+    render_active_section(w)
+    w("## Advisories the package lists")
     w("")
-    w(f"`{UNIVERSAL_PKG}/Beefile` sets `fixes` in its `[upatches.tree]` entry, which shirudo's backend reads to show "
+    w(f"`{PACKAGE}/Beefile` sets `fixes` in its `[upatches.tree]` entry, which shirudo's backend reads to show "
       "which loaded upatch covers an advisory a node is exposed to. "
       "The list means that the agent blocks the tested exploit path of that advisory inside the JVM; it does not "
       "patch the vulnerable library. It describes the block build: a monitor build only observes, so `build.sh --mode "
@@ -469,86 +257,74 @@ def render_top_readme(
       "and the Beefile agree. "
       "It is written from [fixes.toml](fixes.toml), which names for each advisory the Vulhub acceptance script that "
       "shows it, and `gen-readmes.py --check` fails when the list, the script or the evidence ledger disagree. "
-      "`replay-fixes.sh` runs those scripts against the universal JAR; `fixes.toml` records the date of the last "
+      "`replay-fixes.sh` runs those scripts against the agent JAR; `fixes.toml` records the date of the last "
       "replay of each entry. "
-      f"The per-line packages list none. See [{UNIVERSAL_PKG}/README.md]({UNIVERSAL_PKG}/README.md) for the list.")
+      f"See [{PACKAGE}/README.md]({PACKAGE}/README.md) for the list.")
     w("")
     w("## Security Protections Included")
     w("")
-    w("Each package injects ASM bytecode hooks at JVM class-load / retransform time across the following attack surfaces:")
+    w("The agent injects ASM bytecode hooks at JVM class-load / retransform time across the following attack surfaces:")
     w("")
-    w("| Security Category | What It Inspects & Blocks | Java 8 / 11 / 17 Transformers | JDK 21/25 Hook Modules |")
-    w("|---|---|---|---|")
-    sample_bp = backports[0]["grouped"]
-    assert isinstance(sample_bp, dict)
-    java21_grp = java21["grouped"]
-    assert isinstance(java21_grp, dict)
-    for cat in CATEGORY_ORDER:
-        bp_items = sample_bp.get(cat, [])
-        j21_items = java21_grp.get(cat, [])
-        if not bp_items and not j21_items:
-            continue
-        bp_str = ", ".join(f"`{t.replace('Java8', 'Java*')}`" for t in bp_items) if bp_items else "-"
-        j21_str = ", ".join(f"`{m}`" for m in j21_items) if j21_items else "-"
-        w(f"| **{cat}** | {CATEGORY_DESCRIPTIONS[cat]} | {bp_str} | {j21_str} |")
+    w("| Security Category | What It Inspects & Blocks | Hook Modules |")
+    w("|---|---|---|")
+    for category, names in modules.items():
+        w(f"| **{category}** | {CATEGORY_DESCRIPTIONS[category]} | {', '.join(f'`{name}`' for name in names)} |")
     w("")
-    w("### Blocking Semantics Across Tracks")
+    w("### Blocking Semantics")
     w("")
-    w(f"- **`{UNIVERSAL_PKG}`** blocks as the line it starts does: the Java 8, 11 and 17 lines on those JVMs, the primary line on Java 21 and later.")
-    w("- **`ohmyrasp-java8`, `ohmyrasp-java11`, `ohmyrasp-java17`**: With baked-in `mode=block`, exploit-grade sink detections (command execution, sensitive file reads/script writes, remote JNDI, deserialization gadgets, SQLi/JDBC, XXE, SSRF, Base64 CVE-2026-114938, and servlet path/JWT/cookie checks) throw `Java*RaspBlockException` both inside HTTP requests and in standalone JVMs.")
-    w("- **`ohmyrasp-java21`** uses the evidence available at the hook and the active policy to decide whether to block.")
-    w("- **Every track** decides a finding outside an HTTP request (a scheduled job, a consumer, start-up code) the same way: one whose argument is the exploit itself blocks, a cloud provider's own credential client reading instance metadata is logged, the rest (a remote class, a remote DTD, the metadata address included) blocks as inside a request. "
-      f"`{UNIVERSAL_PKG}` bakes `outside_request` (`--outside-request log` at build time records those last findings and lets the operation run). [Outside an HTTP request](../../docs/detection.md#outside-an-http-request)")
+    w("- In block mode the agent blocks a finding when the evidence at the hook shows an attack, and logs one that only "
+      "shows that an operation happened. A blocked call throws `OhMyRaspBlockException`; a request blocked at the "
+      "servlet entry ends before application code runs.")
+    w("- A finding outside an HTTP request (a scheduled job, a consumer, start-up code) is decided by what shows the "
+      "attack: one whose argument is the exploit itself blocks, a cloud provider's own credential client reading "
+      "instance metadata is logged, the rest (a remote class, a remote DTD, the metadata address included) blocks as "
+      "inside a request. "
+      f"`{PACKAGE}` bakes `outside_request` (`--outside-request log` at build time records those last findings and lets the operation run). [Outside an HTTP request](../../docs/detection.md#outside-an-http-request)")
     w("")
     w("## Standalone Profile (`META-INF/ohmyrasp-shirudo.properties`)")
     w("")
-    w("Each shirudo upatch JAR, the universal one included, embeds `META-INF/ohmyrasp-shirudo.properties` so it runs without a host daemon, control file, or spool rotation:")
+    w(f"`{JAR}` embeds `META-INF/ohmyrasp-shirudo.properties` so it runs without a host daemon, control file, or spool rotation:")
     w("")
     w("- `standalone=true`: turns control-file polling off, whatever control path is set.")
-    w("- `lock_config=true`: `standalone`, `mode` and `control` come only from this baked file; `OHMYRASP_MODE=off` and `OHMYRASP_CONTROL` are ignored, and a baked file without `control` polls no control file, not even the default `/tmp/ohmyrasp-control.json`. A locked JAR that is not standalone polls a baked control path, the default one included. `log` and `latency_sample` stay overridable, except that external overrides of `log` to `none`, `off`, or `disabled` are ignored so alerts cannot be silenced. Every package reads the file only from its own JAR; a same-named file on the application class path is ignored. When two OhMyRASP JARs hold the same line, that line's classes and the baked file it reads come from the first of them on the class path.")
+    w("- `lock_config=true`: `standalone`, `mode`, `outside_request` and `control` come only from this baked file; `OHMYRASP_MODE=off` and `OHMYRASP_CONTROL` are ignored, and a baked file without `control` polls no control file, not even the default `/tmp/ohmyrasp-control.json`. A locked JAR that is not standalone polls a baked control path, the default one included. `log` and `latency_sample` stay overridable, except that external overrides of `log` to `none`, `off`, or `disabled` are ignored so alerts cannot be silenced. The agent reads the file only from its own JAR; a same-named file on the application class path is ignored.")
     w("- `mode=block`: enables blocking immediately at JVM startup (use `--mode monitor` when building for observe-only rollout).")
+    w("- `outside_request=block`: a finding outside an HTTP request blocks as inside one (see [Blocking Semantics](#blocking-semantics)).")
     w("- `control=none`: starts zero background control-poller threads.")
     w("- `log=stderr`: writes structured JSON detection events directly to `stderr` with zero file-writer threads and no `/tmp/ohmyrasp-events.jsonl`, unless a log override names a file at start-up.")
     w("- `latency_sample=0`: suppresses benign `hook_latency` telemetry lines.")
     w("")
     w("## Build")
     w("")
-    w("Build and sign all `.bee` packages into the current working directory:")
+    w("Build and sign the `.bee` package into the current working directory:")
     w("")
     w("```sh")
-    w('./deploy/shirudo/build-all.sh "<version>" --keys-dir "<keys>"')
+    w(f'./deploy/shirudo/{PACKAGE}/build.sh "<version>" --keys-dir "<keys>"')
     w("```")
     w("")
-    w(f"Build a single package (for example `{UNIVERSAL_PKG}`):")
+    w("Stage only the JAR without invoking `shirudo bpm build` (for example before verification or smoke tests without operator keys):")
     w("")
     w("```sh")
-    w(f'./deploy/shirudo/{UNIVERSAL_PKG}/build.sh "<version>" --keys-dir "<keys>"')
+    w(f"./deploy/shirudo/{PACKAGE}/build.sh --jar-only")
     w("```")
     w("")
-    w("Stage only the `.jar` artifacts without invoking `shirudo bpm build` (for example before verification or smoke tests without operator keys):")
-    w("")
-    w("```sh")
-    w("./deploy/shirudo/build-all.sh --jar-only")
-    w("```")
-    w("")
-    w("Both `build.sh` and `build-all.sh` accept `--mode block|monitor` (default: `block`) and honor `SHIRUDO_BIN` when `shirudo` is not on `PATH`. If `gradle` is not installed locally, the build scripts run the Gradle Docker image that `java-agent/Dockerfile` pins, under the caller's UID/GID.")
+    w("`build.sh` accepts `--mode block|monitor` and `--outside-request block|log` (both default to `block`) and honors `SHIRUDO_BIN` when `shirudo` is not on `PATH`. If `gradle` is not installed locally, it runs the Gradle Docker image that `java-agent/Dockerfile` pins, under the caller's UID/GID.")
     w("")
     w("## Load, Unload, and How `shirudo` Attaches the Agent")
     w("")
     w("Install a built `.bee` package (or load a signed `.upatch` directly) on a shirudo target:")
     w("")
     w("```sh")
-    w(f"sudo shirudo bpm install <repository>/{UNIVERSAL_PKG}")
+    w(f"sudo shirudo bpm install <repository>/{PACKAGE}")
     w("# or load a standalone signed artifact:")
-    w(f"sudo shirudo upatch load {UNIVERSAL_PKG}.upatch")
+    w(f"sudo shirudo upatch load {PACKAGE}.upatch")
     w("```")
     w("")
     w("Unload on the target:")
     w("")
     w("```sh")
-    w(f"sudo shirudo bpm uninstall {UNIVERSAL_PKG}")
+    w(f"sudo shirudo bpm uninstall {PACKAGE}")
     w("# or unload a standalone signed artifact:")
-    w(f"sudo shirudo upatch unload {UNIVERSAL_PKG}.unload.upatch")
+    w(f"sudo shirudo upatch unload {PACKAGE}.unload.upatch")
     w("```")
     w("")
     w("When a Java upatch `<name>` is loaded, `shirudo`:")
@@ -560,7 +336,7 @@ def render_top_readme(
     w("")
     w("## Java 8 `JAVA_TOOL_OPTIONS` Limit")
     w("")
-    w(f"OpenJDK 8 does not honor a `JAVA_TOOL_OPTIONS` of **{JAVA8_OPTIONS_LIMIT} bytes** or more, or more than **64 options**, and reports no error (JDK-8288483). shirudo's documentation says the trailing options are dropped; the control run in `smoke-test.sh` saw Temurin 8 ignore the whole variable at {JAVA8_OPTIONS_LIMIT} bytes, so every agent was lost. Package and upatch names are deliberately kept short (`{UNIVERSAL_PKG}`, producing `{option(UNIVERSAL_PKG + '.jar')}`, {len(option(UNIVERSAL_PKG + '.jar'))} bytes). With every OhMyRASP package loaded the `-javaagent` options take {all_bytes} bytes of the {JAVA8_OPTIONS_LIMIT}, which leaves the rest for what other `environment.d` files set. `ohmyrasp-java8.jar` omits `Boot-Class-Path` so `appendToBootstrapClassLoaderSearch` loads the sealed `/run/shirudo-java/ohmyrasp-java8.jar` path directly. `{UNIVERSAL_PKG}.jar` omits it for the same reason, and each line appends the JAR it was started from.")
+    w(f"OpenJDK 8 does not honor a `JAVA_TOOL_OPTIONS` of **{JAVA8_OPTIONS_LIMIT} bytes** or more, or more than **64 options**, and reports no error (JDK-8288483). shirudo's documentation says the trailing options are dropped; the control run in `smoke-test.sh` saw Temurin 8 ignore the whole variable at {JAVA8_OPTIONS_LIMIT} bytes, so the agent was lost. The package name is deliberately kept short: `{OPTION}` takes {len(OPTION)} bytes, which leaves the rest for other upatches and for what other `environment.d` files set. `{JAR}` omits `Boot-Class-Path`: the agent appends the JAR it was started from, the sealed `/run/shirudo-java/{JAR}`, to the bootstrap search itself.")
     w("")
     w("## Containers and System Services")
     w("")
@@ -580,7 +356,7 @@ def render_top_readme(
     w("")
     w("## Verification and Smoke Tests")
     w("")
-    w("Validate Beefile syntax/limits, staged JAR manifests/properties, the `fixes` list and README freshness:")
+    w("Validate Beefile syntax/limits, the staged JAR's manifest and properties, the `fixes` list and README freshness:")
     w("")
     w("```sh")
     w("python3 deploy/shirudo/gen-readmes.py --check")
@@ -588,7 +364,7 @@ def render_top_readme(
     w("./deploy/shirudo/verify-shirudo-upatch.sh")
     w("```")
     w("")
-    w("Run the real-JVM Docker integration suite across Temurin 8, 11, 17, 21, and 25, including a host that loads every package at once:")
+    w("Run the real-JVM Docker integration suite across Temurin 8, 11, 17, 21, and 25, including a JVM that is given the agent twice:")
     w("")
     w("```sh")
     w("./deploy/shirudo/smoke-test.sh")
@@ -596,243 +372,51 @@ def render_top_readme(
     return "\n".join(lines) + "\n"
 
 
-def render_backport_readme(b: dict[str, object], vulhub: dict[str, int]) -> str:
-    bf = b["beefile"]
-    assert isinstance(bf, dict)
-    pkg = bf["name"]
-    jar = bf["source"]
-    lines: list[str] = []
-    w = lines.append
-
-    w(f"# {pkg}")
-    w("")
-    w("> **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources.")
-    w("")
-    w(
-        f"The `{pkg}` package installs the `{pkg}` Java upatch: a standalone, "
-        f"daemonless OhMyRASP runtime self-protection agent targeting **{b['target_jvms']}** "
-        f"JVMs (classfile version `{b['classfile']}`). It covers **{len(b['transformers'])} ASM "
-        f"transformer families** and **{len(b['algorithms'])} detection algorithms**, validated "
-        f"against **{vulhub.get(str(b['vulhub_jdk']), 0)}** Vulhub scripts that run the exploit on `{b['vulhub_jdk']}`"
-        + (
-            f" plus **{vulhub.get('java21', 0)}** on `java21`."
-            if b["track"] == "java17"
-            else "."
-        )
-    )
-    w("")
-    w(
-        f"This package is for hosts pinned to one Java version; the universal package "
-        f"[`{UNIVERSAL_PKG}`](../{UNIVERSAL_PKG}/README.md) starts the line that fits each JVM of a mixed host. "
-        f"It starts its line on **{b['starts_on']}**; on any other Java it writes one `ohmyrasp-agent-skipped` JSON line to "
-        "stderr and the JVM starts without this agent."
-    )
-    w("")
-    w("## Security Coverage")
-    w("")
-    w("| Category | Protection Scope | ASM Transformers |")
-    w("|---|---|---|")
-    grouped = b["grouped"]
-    assert isinstance(grouped, dict)
-    for cat in CATEGORY_ORDER:
-        items = grouped.get(cat, [])
-        if not items:
-            continue
-        t_list = ", ".join(f"`{t}`" for t in items)
-        w(f"| **{cat}** | {CATEGORY_DESCRIPTIONS[cat]} | {t_list} |")
-    w("")
-    w("<details><summary>All detection algorithm IDs (" + str(len(b["algorithms"])) + ")</summary>")
-    w("")
-    for algo in b["algorithms"]:
-        w(f"- `{algo}`")
-    w("")
-    w("</details>")
-    w("")
-    w("## Runtime Behavior")
-    w("")
-    w(
-        "- **Standalone and daemonless**: Built with `standalone=true`, `lock_config=true`, "
-        "`control=none` and `log=stderr`. No control-file poller is started, and "
-        "`/tmp/ohmyrasp-control.json` or `OHMYRASP_MODE=off` is ignored. The baked settings "
-        "are read only from this JAR: a same-named `META-INF/ohmyrasp-shirudo.properties` "
-        "elsewhere on the class path is ignored. The runtime starts while the agent loads, "
-        "before any hook is installed, and no background event-writer thread is started "
-        "unless a log override names a file at start-up."
-    )
-    w(
-        f"- **Blocking enforcement**: Built with `mode=block`; exploit detections throw "
-        f"`{b['block_exception']}` immediately at the sink (including standalone non-HTTP "
-        "calls such as malicious `InitialContext.lookup`, `/etc/passwd` reads, `Statement` "
-        "SQLi, deserialization gadgets, and CVE-2026-114938 Base64 tail-underflow)."
-    )
-    w(
-        "- **Logging**: Emits structured JSON detection events directly to `stderr` "
-        "(`log=stderr`, `latency_sample=0`) with no `/tmp/ohmyrasp-events.jsonl` file output "
-        "and no `hook_latency` telemetry."
-    )
-    w("")
-    w("## Deployment and Limits")
-    w("")
-    w(
-        f"- `shirudo` seals the signed JAR at `/run/shirudo-java/{jar}` and appends "
-        f"`-javaagent:/run/shirudo-java/{jar}` to `JAVA_TOOL_OPTIONS` in `/run/environment.d/shirudo.conf`."
-    )
-    if b["track"] == "java8":
-        w(
-            "- **Java 8 `JAVA_TOOL_OPTIONS` limit**: OpenJDK 8 truncates `JAVA_TOOL_OPTIONS` at "
-            "1024 bytes and 64 options (JDK-8288483); keep agents few and options short. This JAR "
-            "also omits `Boot-Class-Path` so `appendToBootstrapClassLoaderSearch` loads the sealed "
-            "`/run/shirudo-java/` path cleanly."
-        )
-    w(
-        f"- Only JVMs started by a systemd user manager after load inherit `/run/environment.d/shirudo.conf`; "
-        f"system services and containers must pass `-javaagent:/run/shirudo-java/{jar}` explicitly."
-    )
-    w(
-        "- A Java agent is an application-level mitigation inside the JVM, not a kernel security "
-        "boundary against `root` or the JVM-launching user."
-    )
-    w("- The signed `.upatch` artifact must stay under shirudo's 16 MiB limit.")
-    return "\n".join(lines) + "\n"
-
-
-def render_primary_readme(java21: dict[str, object], bf: dict[str, str], vulhub: dict[str, int]) -> str:
-    pkg = bf["name"]
-    jar = bf["source"]
-    lines: list[str] = []
-    w = lines.append
-
-    w(f"# {pkg}")
-    w("")
-    w("> **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources.")
-    w("")
-    w(
-        f"The `{pkg}` package installs the `{pkg}` Java upatch: a standalone, daemonless "
-        f"OhMyRASP runtime self-protection agent targeting **{java21['target_jvms']}** JVMs "
-        f"(classfile version `{java21['classfile']}`). It registers **{len(java21['modules'])} "
-        f"ASM hook modules** and **{len(java21['capabilities'])} detector capabilities**, "
-        f"backed by **{vulhub['total']}** end-to-end Vulhub acceptance scripts that run the exploit on a supported JVM."
-    )
-    w("")
-    w(
-        f"This package is for hosts pinned to one Java version; the universal package "
-        f"[`{UNIVERSAL_PKG}`](../{UNIVERSAL_PKG}/README.md) starts the line that fits each JVM of a mixed host. "
-        f"It starts its line on **{java21['starts_on']}**; on any other Java it writes one `ohmyrasp-agent-skipped` JSON line to "
-        "stderr and the JVM starts without this agent."
-    )
-    w("")
-    w("## Security Coverage")
-    w("")
-    w("| Category | Protection Scope | ASM Hook Modules |")
-    w("|---|---|---|")
-    grouped = java21["grouped"]
-    assert isinstance(grouped, dict)
-    for cat in CATEGORY_ORDER:
-        items = grouped.get(cat, [])
-        if not items:
-            continue
-        m_list = ", ".join(f"`{m}`" for m in items)
-        w(f"| **{cat}** | {CATEGORY_DESCRIPTIONS[cat]} | {m_list} |")
-    w("")
-    w("<details><summary>All detector capabilities (" + str(len(java21["capabilities"])) + ")</summary>")
-    w("")
-    for cap in java21["capabilities"]:
-        w(f"- `detect{cap}`")
-    w("")
-    w("</details>")
-    w("")
-    w("## Runtime Behavior")
-    w("")
-    w(
-        "- **Standalone and daemonless**: Built with `standalone=true`, `lock_config=true`, "
-        "`control=none` and `log=stderr`. No control-file poller is started, and "
-        "`/tmp/ohmyrasp-control.json` or `OHMYRASP_MODE=off` is ignored. "
-        "No background event-writer thread is started unless a log override names a file "
-        "at start-up."
-    )
-    w(
-        "- **Blocking enforcement** uses `mode=block`. A finding outside an HTTP request is decided as on the Java 8, "
-        "11 and 17 tracks: it blocks as one inside a request does, except one that only shows an operation happened, "
-        "which is logged. Monitor decisions emit structured events to `stderr`. "
-        "[Outside an HTTP request](../../../docs/detection.md#outside-an-http-request)"
-    )
-    w(
-        "- **Logging**: Emits structured JSON detection events directly to `stderr` "
-        "(`log=stderr`, `latency_sample=0`) with no `/tmp/ohmyrasp-events.jsonl` file output "
-        "and no `hook_latency` telemetry."
-    )
-    w("")
-    w("## Deployment and Limits")
-    w("")
-    w(
-        f"- `shirudo` seals the signed JAR at `/run/shirudo-java/{jar}` and appends "
-        f"`-javaagent:/run/shirudo-java/{jar}` to `JAVA_TOOL_OPTIONS` in `/run/environment.d/shirudo.conf`."
-    )
-    w(
-        f"- Only JVMs started by a systemd user manager after load inherit `/run/environment.d/shirudo.conf`; "
-        f"system services and containers must pass `-javaagent:/run/shirudo-java/{jar}` explicitly."
-    )
-    w(
-        "- A Java agent is an application-level mitigation inside the JVM, not a kernel security "
-        "boundary against `root` or the JVM-launching user."
-    )
-    w("- The signed `.upatch` artifact must stay under shirudo's 16 MiB limit.")
-    return "\n".join(lines) + "\n"
-
-
-def render_universal_readme(
-    bf: dict[str, str],
-    backports: list[dict[str, object]],
-    java21: dict[str, object],
-    vulhub: dict[str, int],
-) -> str:
-    pkg = bf["name"]
-    jar = bf["source"]
+def render_package_readme(vulhub: int) -> str:
     entries = fixes_check.load()
     lines: list[str] = []
     w = lines.append
 
-    w(f"# {pkg}")
+    w(f"# {PACKAGE}")
     w("")
     w("> **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources.")
     w("")
     w(
-        f"OhMyRASP runtime self-protection for every Java on the host. The `{pkg}` package installs one Java upatch, "
-        f"`{jar}`, a standalone, daemonless agent that holds all four OhMyRASP agent lines. Each JVM that starts "
-        "with `-javaagent` on it, Java 8 to Java 25, runs the line that fits its Java version: the Java 8, 11 or 17 "
-        "line, or the primary line on Java 21 and later. It hooks the JVM's own sinks (process execution, JNDI, "
-        "deserialization, SQL, file writes, XXE, SSRF, expression engines) and blocks exploit-grade calls inside the "
-        f"JVM, backed by **{vulhub['total']}** end-to-end Vulhub acceptance scripts that run the exploit on a supported JVM."
+        f"OhMyRASP runtime self-protection for every Java on the host. The `{PACKAGE}` package installs one Java upatch, "
+        f"`{JAR}`, a standalone, daemonless agent for Java 8 and every later version. It hooks the JVM's own sinks "
+        "(process execution, JNDI, deserialization, SQL, file writes, XXE, SSRF, expression engines) and blocks "
+        f"exploit-grade calls inside the JVM, backed by **{vulhub}** end-to-end Vulhub acceptance scripts that run the "
+        "exploit on a supported JVM."
     )
     w("")
     w("## Install and uninstall")
     w("")
     w("```sh")
-    w(f"sudo shirudo bpm install <repository>/{pkg}")
-    w(f"sudo shirudo bpm uninstall {pkg}")
+    w(f"sudo shirudo bpm install <repository>/{PACKAGE}")
+    w(f"sudo shirudo bpm uninstall {PACKAGE}")
     w("```")
     w("")
-    w(f"The upatch is also loadable on its own (`shirudo upatch load {pkg}.upatch`, `shirudo upatch unload "
-      f"{pkg}.unload.upatch`). shirudo seals the JAR at `/run/shirudo-java/{jar}` and adds "
-      f"`{option(jar)}` to the `JAVA_TOOL_OPTIONS` of the JVMs that systemd user managers start. "
+    w(f"The upatch is also loadable on its own (`shirudo upatch load {PACKAGE}.upatch`, `shirudo upatch unload "
+      f"{PACKAGE}.unload.upatch`). shirudo seals the JAR at `/run/shirudo-java/{JAR}` and adds "
+      f"`{OPTION}` to the `JAVA_TOOL_OPTIONS` of the JVMs that systemd user managers start. "
       "A JVM that is already running has to restart to pick the change up. System services and containers do not "
       f"inherit it: pass the same `-javaagent` in their own unit or `JAVA_TOOL_OPTIONS`.")
     w("")
-    w("The agent never stops a JVM from starting. A JVM that fits no line (Java 9 or 10) writes one "
-      "`ohmyrasp-agent-skipped` JSON line to stderr and starts without protection. Another OhMyRASP package on the "
-      "same host is harmless: one line starts per JVM and the other JAR writes `\"reason\":\"already-active\"`.")
+    w("The agent never stops a JVM from starting. When the agent cannot start, one JSON line on stderr says why and the "
+      "application runs without protection. A JVM that is given the agent more than once runs it once: each later copy "
+      "writes `\"reason\":\"already-active\"`.")
     w("")
-    render_active_section(w, start_lines(backports), "##")
+    render_active_section(w)
     w("## Monitor and block builds")
     w("")
     w("The mode is baked into the JAR when it is built, and no control file or environment variable changes it at run "
       "time. A package built with `build.sh --mode block` (the default) blocks exploit-grade calls; one built with "
-      "`build.sh --mode monitor` writes the same events with `monitor` as the action and blocks nothing. Start with "
+      "`build.sh --mode monitor` writes the same events with `log` as the action and blocks nothing. Start with "
       "a monitor build to observe a host, then install the block build. A monitor build lists no `fixes` (see below), "
       "and its `build.sh` says so when it builds.")
     w("")
     w("```sh")
-    w(f"./deploy/shirudo/{pkg}/build.sh --mode monitor \"<version>\" --keys-dir \"<keys>\"")
+    w(f"./deploy/shirudo/{PACKAGE}/build.sh --mode monitor \"<version>\" --keys-dir \"<keys>\"")
     w("```")
     w("")
     w("## Advisories listed in `fixes`")
@@ -842,7 +426,7 @@ def render_universal_readme(
       "library. A monitor build only observes, so it is packaged from a Beefile without `fixes`.")
     w("")
     w("Each advisory is backed by a Vulhub acceptance script that exploits an unprotected container and then sends the "
-      "same request to a protected one. `deploy/shirudo/replay-fixes.sh` runs the scripts against the universal JAR; "
+      "same request to a protected one. `deploy/shirudo/replay-fixes.sh` runs the scripts against the agent JAR; "
       "this table gives the date of the last replay of each entry and the JAR it ran against.")
     w("")
     w("| Advisory | Acceptance script (under `java-agent/`) | Last replayed |")
@@ -854,14 +438,14 @@ def render_universal_readme(
     w("")
     w("- A Java agent is an application-level mitigation inside the JVM, not a kernel security boundary against "
       "`root` or the JVM-launching user.")
-    w(f"- OpenJDK 8 reads at most {JAVA8_OPTIONS_LIMIT} bytes of `JAVA_TOOL_OPTIONS`; the short package name keeps the "
-      f"option at {len(option(jar))} bytes.")
+    w(f"- OpenJDK 8 ignores a `JAVA_TOOL_OPTIONS` of {JAVA8_OPTIONS_LIMIT} bytes or more without an error; the short "
+      f"package name keeps this option at {len(OPTION)} bytes.")
     w("- The signed `.upatch` artifact must stay under shirudo's 16 MiB limit.")
     w("")
     w("## Documentation")
     w("")
-    w(f"- [Shirudo packages: which to install, build, verify]({REPO_URL}/blob/main/deploy/shirudo/README.md)")
-    w(f"- [Which JAR to attach, and what the launcher does]({REPO_URL}/blob/main/docs/agent.md#which-jar-to-attach)")
+    w(f"- [Shirudo package: build, verify, how shirudo loads it]({REPO_URL}/blob/main/deploy/shirudo/README.md)")
+    w(f"- [The Java agent: how it starts, modes and settings]({REPO_URL}/blob/main/docs/agent.md)")
     w(f"- [Detection coverage and policies]({REPO_URL}/blob/main/docs/detection.md)")
     w(f"- [Releases]({REPO_URL}/releases)")
     return "\n".join(lines) + "\n"
@@ -872,25 +456,16 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="Fail if any generated README is stale")
     args = parser.parse_args()
 
-    backports = [extract_backport(t) for t in BACKPORT_TRACKS]
-    java21 = extract_java21()
-    primary_packages = [parse_beefile("ohmyrasp-java21")]
-    universal = parse_beefile(UNIVERSAL_PKG)
-    vulhub = extract_vulhub_counts()
-    fp = extract_fp_summary()
+    vulhub = vulhub_script_count()
 
-    # The universal Beefile's `fixes` line comes from fixes.toml, and every entry must hold (see fixes_check.py).
+    # The Beefile's `fixes` line comes from fixes.toml, and every entry must hold (see fixes_check.py).
     beefile = fixes_check.BEEFILE
     current_beefile = beefile.read_text(encoding="utf-8")
     outputs: dict[pathlib.Path, str] = {
         beefile: fixes_check.render_beefile(current_beefile),
-        SHIRUDO_DIR / "README.md": render_top_readme(backports, java21, primary_packages, universal, vulhub, fp),
-        SHIRUDO_DIR / UNIVERSAL_PKG / "README.md": render_universal_readme(universal, backports, java21, vulhub),
+        SHIRUDO_DIR / "README.md": render_top_readme(hook_modules(), vulhub, extract_fp_summary()),
+        SHIRUDO_DIR / PACKAGE / "README.md": render_package_readme(vulhub),
     }
-    for bf in primary_packages:
-        outputs[SHIRUDO_DIR / bf["name"] / "README.md"] = render_primary_readme(java21, bf, vulhub)
-    for b in backports:
-        outputs[SHIRUDO_DIR / str(b["pkg"]) / "README.md"] = render_backport_readme(b, vulhub)
 
     stale: list[pathlib.Path] = []
     for path, content in outputs.items():
@@ -918,7 +493,6 @@ def main() -> int:
     if args.check:
         print(f"OK readmes: {len(outputs)} files up-to-date")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

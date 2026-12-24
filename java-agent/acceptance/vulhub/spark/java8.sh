@@ -5,9 +5,10 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_SPARK_IMAGE:-vulhub/spark:2.3.1}"
 jar_image="${OHMYRASP_VULHUB_SPARK_JAR_IMAGE:-python:3-alpine}"
@@ -128,7 +129,7 @@ start_cluster() {
   local worker_ui_port="$4"
   local dir="$5"
   local protected="$6"
-  local agent_opts="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true -Dohmyrasp.spark.submitRole=submitter"
+  local agent_opts="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true -Dohmyrasp.spark.submitRole=submitter"
 
   cleanup_prefix "$prefix"
   docker network create "${prefix}-net" >/dev/null
@@ -137,7 +138,7 @@ start_cluster() {
   if [[ "$protected" == "true" ]]; then
     docker run -d --name "${prefix}-master" --network "${prefix}-net" \
       -p "${master_ui_port}:8080" -p "${rest_port}:6066" \
-      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+      -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
       -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
       -e "SPARK_MASTER_OPTS=${agent_opts}" \
       "$image" >/dev/null
@@ -159,14 +160,14 @@ start_cluster() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
     sleep 1
   done
   cat "$protected_log" >&2 || true
-  echo "missing Java8 agent startup event for Spark master" >&2
+  echo "missing agent start event for Spark master" >&2
   exit 1
 }
 
@@ -199,7 +200,7 @@ run_protected() {
   local status
   master_ip="$(start_cluster "$protected_prefix" "$protected_master_ui_port" "$protected_rest_port" "$protected_worker_ui_port" "$protected_dir" true)"
   wait_for_protected_startup
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "Spark protected master produced a detection before exploit traffic" >&2
     exit 1
@@ -214,7 +215,7 @@ run_protected() {
       echo "protected Spark still executed the submitted application marker command" >&2
       exit 1
     fi
-    if grep -Eq '"algorithm":"java8_request_remote_job_submission".*"action":"block".*"decision_basis":"required_submit_role_denied"' "$protected_log"; then
+    if grep -Eq '"algorithm":"request_remote_job_submission".*"action":"block".*"decision_basis":"required_submit_role_denied"' "$protected_log"; then
       copy_artifacts "$protected_prefix" "$protected_dir"
       cleanup_prefix "$protected_prefix"
       return
@@ -223,7 +224,7 @@ run_protected() {
   done
   cat "$protected_log" >&2 || true
   cat "${protected_dir}/submit.response" >&2 || true
-  echo "missing java8_request_remote_job_submission block event for Spark REST submission" >&2
+  echo "missing request_remote_job_submission block event for Spark REST submission" >&2
   exit 1
 }
 

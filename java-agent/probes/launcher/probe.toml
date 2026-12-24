@@ -1,36 +1,6 @@
-# The launcher is checked against every agent JAR at once: the universal pair and each
-# per-line JAR, whichever JAR the run substitutes as the one under test.
-
-[applies]
-lines = ["java8", "java11", "java17", "java17-on-21", "java21", "java25"]
-why = "it checks how the launcher chooses among several lines; it is rewritten for the one JAR when the other lines are deleted"
-
-[[fixture]]
-flag = "--all-jar"
-path = "agents/all/build/libs/ohmyrasp-agent-all.jar"
-gradle = ":agents:all:agentAllJar"
+# The launcher is checked with the agent JAR under test and with the standalone JAR.
 
 [[fixture]]
 flag = "--shirudo-jar"
 path = "agents/all/build/libs/ohmyrasp.jar"
 gradle = ":agents:all:shirudoUpatchJar"
-
-[[fixture]]
-flag = "--line-jar"
-path = "agents/java8/build/libs/ohmyrasp-agent-java8.jar"
-gradle = ":agents:java8:agentJava8Jar"
-
-[[fixture]]
-flag = "--line-jar"
-path = "agents/java11/build/libs/ohmyrasp-agent-java11.jar"
-gradle = ":agents:java11:agentJava11Jar"
-
-[[fixture]]
-flag = "--line-jar"
-path = "agents/java17/build/libs/ohmyrasp-agent-java17.jar"
-gradle = ":agents:java17:agentJava17Jar"
-
-[[fixture]]
-flag = "--line-jar"
-path = "agents/java21/build/libs/ohmyrasp-agent-java21.jar"
-gradle = ":agents:java21:agentJava21Jar"

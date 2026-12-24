@@ -8,7 +8,7 @@ import java.lang.reflect.Proxy;
 public class RmiCodebaseCheck {
   public static void main(String[] args) throws Exception {
     String annotation = "https://reports.invalid/catalog/";
-    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(args[0], "weekly")) {
+    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("weekly")) {
       ClassLoader local = RmiCodebaseCheck.class.getClassLoader();
       if (RMIClassLoader.loadClass(annotation, RmiCodebaseCheck.class.getName(), local) != RmiCodebaseCheck.class)
         throw new AssertionError("wrong local class");
@@ -31,7 +31,7 @@ public class RmiCodebaseCheck {
         if (localLoader.loadClass("java.lang.String") != String.class) throw new AssertionError("wrong parent class");
       }
       if (displayCalls[0] != 0) throw new AssertionError("agent formatted a local classpath element");
-      ClassDefinitionCheck.check(args[0], args[1]);
+      ClassDefinitionCheck.check(args[0]);
     }
   }
 }

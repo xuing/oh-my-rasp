@@ -5,23 +5,23 @@ import io.ohmyrasp.agent.rules.RuleIds;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Map;
 import java.util.Properties;
 
 /**
- * Unified startup configuration resolver shared by the primary (JDK 21/25) and backport
- * (JDK 8/11/17) Java agents.
+ * Reads the agent's start-up settings.
  *
  * <p>Precedence (each source parsed independently; invalid values fall through to the next source):
  *
  * <ol>
- *   <li>{@code -javaagent} {@code agentArgs} (primary line only; {@code null} on backports)
- *   <li>line-specific system property (backport {@code ohmyrasp.java<N>.log} for {@code log} only)
- *   <li>generic system property ({@code ohmyrasp.*})
+ *   <li>{@code -javaagent} {@code agentArgs}
+ *   <li>system property ({@code ohmyrasp.*})
  *   <li>environment variable ({@code OHMYRASP_*})
  *   <li>baked {@code META-INF/ohmyrasp-shirudo.properties}
- *   <li>line-specific fallback default
+ *   <li>the default
  * </ol>
+ *
+ * <p>{@link #resolve} answers for the control state. The event logger settles its own target
+ * ({@link #resolveLogTarget}) and sample rate, so of those two {@link Spec} holds only what the agent arguments say.
  *
  * <p>When baked {@code lock_config=true}:
  * <ul>
@@ -37,11 +37,10 @@ import java.util.Properties;
  */
 public final class StartupSettings {
   public static final String DEFAULT_CONTROL = "/tmp/ohmyrasp-control.json";
-  public static final String PRIMARY_DEFAULT_LOG = "/tmp/ohmyrasp-events.jsonl";
+  public static final String DEFAULT_LOG = "/tmp/ohmyrasp-events.jsonl";
   public static final String STANDALONE_DEFAULT_LOG = "stderr";
   public static final long DEFAULT_POLL_MILLIS = 2000L;
   public static final long MIN_POLL_MILLIS = 200L;
-  public static final int DEFAULT_LATENCY_SAMPLE = 10;
 
   private StartupSettings() {}
 
@@ -70,16 +69,6 @@ public final class StartupSettings {
         return BLOCK;
       }
       return null;
-    }
-
-    public String token() {
-      if (this == OFF) {
-        return "off";
-      }
-      if (this == MONITOR) {
-        return "monitor";
-      }
-      return "block";
     }
   }
 
@@ -136,48 +125,23 @@ public final class StartupSettings {
     };
   }
 
-  public static Lookup lookupOf(final Map<String, String> map) {
-    if (map == null) {
-      return EMPTY_LOOKUP;
-    }
-    return new Lookup() {
-      @Override
-      public String get(String key) {
-        return map.get(key);
-      }
-    };
-  }
-
   /** Baked Shirudo upatch properties (raw string values so each key parses independently). */
   public static final class Baked {
-    private static final Baked ABSENT = new Baked(false, null, null, null, null, null, null, null);
+    private static final Baked ABSENT = new Baked(null, null, null, null, null);
 
-    public final boolean present;
     public final String standalone;
     public final String lockConfig;
     public final String mode;
     public final String outsideRequest;
     public final String control;
-    public final String log;
-    public final String latencySample;
 
-    public Baked(
-        boolean present,
-        String standalone,
-        String lockConfig,
-        String mode,
-        String outsideRequest,
-        String control,
-        String log,
-        String latencySample) {
-      this.present = present;
+    private Baked(
+        String standalone, String lockConfig, String mode, String outsideRequest, String control) {
       this.standalone = trimToNull(standalone);
       this.lockConfig = trimToNull(lockConfig);
       this.mode = trimToNull(mode);
       this.outsideRequest = trimToNull(outsideRequest);
       this.control = trimToNull(control);
-      this.log = trimToNull(log);
-      this.latencySample = trimToNull(latencySample);
     }
 
     public static Baked absent() {
@@ -189,14 +153,11 @@ public final class StartupSettings {
         return ABSENT;
       }
       return new Baked(
-          true,
           props.getProperty("standalone"),
           props.getProperty("lock_config"),
           props.getProperty("mode"),
           props.getProperty(OutsideRequest.CONTROL_KEY),
-          props.getProperty("control"),
-          props.getProperty("log"),
-          props.getProperty("latency_sample"));
+          props.getProperty("control"));
     }
   }
 
@@ -206,19 +167,12 @@ public final class StartupSettings {
     public final Baked baked;
     public final Lookup sysProps;
     public final Lookup env;
-    public final String lineLogProperty;
-    public final String defaultNonStandaloneLog;
-    public final String defaultStandaloneLog;
 
     private Request(Builder builder) {
       this.agentArgs = builder.agentArgs;
       this.baked = builder.baked == null ? Baked.absent() : builder.baked;
       this.sysProps = builder.sysProps == null ? EMPTY_LOOKUP : builder.sysProps;
       this.env = builder.env == null ? EMPTY_LOOKUP : builder.env;
-      this.lineLogProperty = trimToNull(builder.lineLogProperty);
-      this.defaultNonStandaloneLog = builder.defaultNonStandaloneLog;
-      this.defaultStandaloneLog =
-          builder.defaultStandaloneLog == null ? STANDALONE_DEFAULT_LOG : builder.defaultStandaloneLog;
     }
 
     public static Builder builder() {
@@ -230,13 +184,10 @@ public final class StartupSettings {
       private Baked baked = Baked.absent();
       private Lookup sysProps = SYSTEM_PROPERTIES;
       private Lookup env = SYSTEM_ENV;
-      private String lineLogProperty;
-      private String defaultNonStandaloneLog;
-      private String defaultStandaloneLog = STANDALONE_DEFAULT_LOG;
 
       private Builder() {}
 
-      /** Primary-only {@code -javaagent} argument string (pass {@code null} on backports). */
+      /** The {@code -javaagent} argument string, or {@code null} without one. */
       public Builder agentArgs(String agentArgs) {
         this.agentArgs = agentArgs;
         return this;
@@ -247,11 +198,6 @@ public final class StartupSettings {
         return this;
       }
 
-      public Builder baked(Properties props) {
-        this.baked = Baked.fromProperties(props);
-        return this;
-      }
-
       public Builder sysProps(Lookup sysProps) {
         this.sysProps = sysProps;
         return this;
@@ -259,21 +205,6 @@ public final class StartupSettings {
 
       public Builder env(Lookup env) {
         this.env = env;
-        return this;
-      }
-
-      public Builder lineLogProperty(String lineLogProperty) {
-        this.lineLogProperty = lineLogProperty;
-        return this;
-      }
-
-      public Builder defaultNonStandaloneLog(String defaultNonStandaloneLog) {
-        this.defaultNonStandaloneLog = defaultNonStandaloneLog;
-        return this;
-      }
-
-      public Builder defaultStandaloneLog(String defaultStandaloneLog) {
-        this.defaultStandaloneLog = defaultStandaloneLog;
         return this;
       }
 
@@ -292,8 +223,6 @@ public final class StartupSettings {
     public final Path controlPath;
     public final boolean controlDisabled;
     public final long controlPollMillis;
-    public final String logTarget;
-    public final int latencySample;
     public final String agentArgLogTarget;
     public final Integer agentArgLatencySample;
 
@@ -305,8 +234,6 @@ public final class StartupSettings {
         Path controlPath,
         boolean controlDisabled,
         long controlPollMillis,
-        String logTarget,
-        int latencySample,
         String agentArgLogTarget,
         Integer agentArgLatencySample) {
       this.standalone = standalone;
@@ -316,8 +243,6 @@ public final class StartupSettings {
       this.controlPath = controlPath;
       this.controlDisabled = controlDisabled;
       this.controlPollMillis = controlPollMillis;
-      this.logTarget = logTarget;
-      this.latencySample = latencySample;
       this.agentArgLogTarget = agentArgLogTarget;
       this.agentArgLatencySample = agentArgLatencySample;
     }
@@ -390,32 +315,6 @@ public final class StartupSettings {
 
     long controlPollMillis = resolvePollIntervalMillis(args, sys, env);
 
-    String rawArgLog = trimToNull(argValue(args, "log"));
-    String lineLog = request.lineLogProperty == null ? null : sys.get(request.lineLogProperty);
-    String logTarget =
-        resolveLogTarget(
-            lockConfig,
-            baked.log,
-            rawArgLog,
-            lineLog,
-            sys.get("ohmyrasp.log"),
-            env.get("OHMYRASP_LOG"),
-            standalone,
-            request.defaultNonStandaloneLog,
-            request.defaultStandaloneLog);
-
-    Integer rawArgLatency = parseInteger(argValue(args, "latency_sample"));
-    Integer chosenSample =
-        firstNonNull4(
-            parseSampleRate(argValue(args, "latency_sample")),
-            parseSampleRate(sys.get("ohmyrasp.latency_sample")),
-            parseSampleRate(env.get("OHMYRASP_LATENCY_SAMPLE")),
-            parseSampleRate(baked.latencySample));
-    int latencySample =
-        chosenSample != null
-            ? chosenSample.intValue()
-            : (standalone ? 0 : DEFAULT_LATENCY_SAMPLE);
-
     return new Spec(
         standalone,
         lockConfig,
@@ -424,10 +323,8 @@ public final class StartupSettings {
         controlPath,
         controlDisabled,
         controlPollMillis,
-        logTarget,
-        latencySample,
-        rawArgLog,
-        rawArgLatency);
+        trimToNull(argValue(args, "log")),
+        parseInteger(argValue(args, "latency_sample")));
   }
 
   /** Resolves the log target, rejecting external silencing tokens when {@code lockConfig} is true. */
@@ -435,17 +332,10 @@ public final class StartupSettings {
       boolean lockConfig,
       String bakedLog,
       String agentArgLog,
-      String lineSysLog,
       String sysLog,
       String envLog,
-      boolean standalone,
-      String defaultNonStandaloneLog,
-      String defaultStandaloneLog) {
+      boolean standalone) {
     String configured = allowedLogOverride(agentArgLog, lockConfig);
-    if (configured != null) {
-      return configured;
-    }
-    configured = allowedLogOverride(lineSysLog, lockConfig);
     if (configured != null) {
       return configured;
     }
@@ -461,7 +351,7 @@ public final class StartupSettings {
     if (baked != null) {
       return baked;
     }
-    return standalone ? defaultStandaloneLog : defaultNonStandaloneLog;
+    return standalone ? STANDALONE_DEFAULT_LOG : DEFAULT_LOG;
   }
 
   /** First valid poll interval (ms) across agentArgs, sysprop, env, floored at {@value #MIN_POLL_MILLIS} ms. */
@@ -510,7 +400,7 @@ public final class StartupSettings {
         || normalized.equals("disabled");
   }
 
-  /** Parses {@code key=value} items from a {@code ,}/{@code ;}-delimited primary {@code agentArgs} string. */
+  /** Parses {@code key=value} items from a {@code ,}/{@code ;}-delimited {@code agentArgs} string. */
   public static String argValue(String agentArgs, String key) {
     String trimmedArgs = trimToNull(agentArgs);
     if (trimmedArgs == null || key == null) {
@@ -554,12 +444,6 @@ public final class StartupSettings {
       return Boolean.FALSE;
     }
     return null;
-  }
-
-  /** Non-negative sample rate, or {@code null} for blank or non-numeric input. */
-  public static Integer parseSampleRate(String value) {
-    Integer parsed = parseInteger(value);
-    return parsed == null ? null : Integer.valueOf(Math.max(0, parsed.intValue()));
   }
 
   private static String validControl(String value) {

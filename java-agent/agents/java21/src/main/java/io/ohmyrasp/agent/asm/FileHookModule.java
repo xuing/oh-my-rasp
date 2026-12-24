@@ -34,7 +34,7 @@ final class FileHookModule implements HookModule {
       return UnixReadVisitor.method(methodVisitor, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks");
     }
     if (StreamReadVisitor.matches(className)) {
-      return StreamReadVisitor.wrap(className, methodVisitor, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks", false);
+      return StreamReadVisitor.wrap(className, methodVisitor, methodName, descriptor, "io/ohmyrasp/agent/hook/OhMyRaspHooks");
     }
     if (PlotWriteVisitor.OWNER.equals(className)) {
       methodVisitor = PlotWriteVisitor.wrap(methodVisitor, access, methodName, descriptor,
@@ -45,7 +45,7 @@ final class FileHookModule implements HookModule {
     }
     if (className.equals("java/io/FileOutputStream") && methodName.equals("<init>")) {
       return StreamReadVisitor.outputConstructor(methodVisitor, access, descriptor,
-          "io/ohmyrasp/agent/hook/OhMyRaspHooks", false);
+          "io/ohmyrasp/agent/hook/OhMyRaspHooks");
     }
     if (className.equals("java/io/File")) {
       return fileMethod(methodVisitor, access, methodName, descriptor);
@@ -136,7 +136,7 @@ final class FileHookModule implements HookModule {
         || methodName.equals("newInputStream")
         || methodName.equals("lines")) {
       return io.ohmyrasp.agent.file.FacadeReadVisitor.wrap(methodVisitor, access, methodName, descriptor,
-          org.objectweb.asm.Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks"), false);
+          org.objectweb.asm.Type.getObjectType("io/ohmyrasp/agent/hook/OhMyRaspHooks"));
     }
     if (methodName.startsWith("write")
         || methodName.equals("newOutputStream")

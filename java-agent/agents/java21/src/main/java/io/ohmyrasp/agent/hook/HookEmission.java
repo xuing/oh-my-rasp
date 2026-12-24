@@ -401,7 +401,7 @@ final class HookEmission {
     };
     String count = details.get("argument_count");
     int argc = count != null && count.length() == 1 ? count.charAt(0) - '0' : -1;
-    return BackgroundObservation.eligible(control, false, event.action(), event.algorithm(), basis, value, argc);
+    return BackgroundObservation.eligible(control, event.action(), event.algorithm(), basis, value, argc);
   }
 
   private static boolean record(Detection reportable, long started, long ruleEvaluationUs) {

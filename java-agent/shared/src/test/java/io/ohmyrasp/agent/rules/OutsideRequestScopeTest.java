@@ -8,13 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 /**
- * The block-scope classes both engines decide with (docs/detection.md, "Outside an HTTP request", has the table):
- * which findings block outside a request whatever {@code outside_request} says, which follow it, and which block only
- * inside a request.
+ * The block-scope classes (docs/detection.md, "Outside an HTTP request", has the table): which findings block outside
+ * a request whatever {@code outside_request} says, which follow it, and which block only inside a request. A rule in
+ * events of older agents has the class of the rule that reports the same operation now.
  */
 final class OutsideRequestScopeTest {
   @Test
-  void anExploitShapedArgumentIsIntrinsicOnBothEngines() {
+  void anExploitShapedArgumentIsIntrinsic() {
     String[][] intrinsic = {
       {"base64_avx512_tail_underflow", null},
       {"jndi_disable_all", "url_scheme_selection"},
@@ -39,7 +39,7 @@ final class OutsideRequestScopeTest {
       {"command_config_injection", "configuration_launcher"},
       {"command_execution_shell_meta", "configuration_launcher"},
       {"request_jwt_verification_failure", "rejected_token_dispatch"},
-      // The CXF XOP attachment that opened a host file: ssrf_protocol on the primary, a file read on the backports.
+      // The CXF XOP attachment that opened a host file; older agents recorded it as a file read.
       {"ssrf_protocol", "attachment_file_open"},
       {"file_sensitive_read", "attachment_file_open"},
     };
@@ -49,11 +49,11 @@ final class OutsideRequestScopeTest {
   }
 
   /**
-   * A remote class, a remote Spring configuration, a remote DTD or entity is request-only, while the cloud metadata address follows the
-   * setting, as the backports blocked them on main: a queued message or a worker can choose each of them.
+   * A remote class, a remote Spring configuration and the cloud metadata address follow the setting: a queued message
+   * or a worker can choose each of them.
    */
   @Test
-  void aRemoteResourceAndTheMetadataAddressFollowTheSettingOnBothEngines() {
+  void aRemoteResourceAndTheMetadataAddressFollowTheSetting() {
     String[][] context = {
       {"ssrf_aws", null},
       {"ssrf_aws", "http_transport_acquire"},
@@ -68,9 +68,9 @@ final class OutsideRequestScopeTest {
     }
   }
 
-  /** The primary's request-defined SSRF rules, which have no backport counterpart, log outside a request. */
+  /** The SSRF rules defined against a request log outside one. */
   @Test
-  void thePrimarysRequestDefinedSsrfRulesAreRequestOnly() {
+  void theRequestDefinedSsrfRulesAreRequestOnly() {
     String[][] requestOnly = {
       {"ssrf_protocol", null},
       {"ssrf_obfuscate", null},
@@ -181,7 +181,7 @@ final class OutsideRequestScopeTest {
   }
 
   @Test
-  void theFamilyIsTheRuleWithoutTheLinePrefix() {
+  void theFamilyIsTheRuleWithoutTheJavaVersionPrefixOfOlderAgents() {
     assertEquals("jndi_remote_lookup", OutsideRequest.family("java8_jndi_remote_lookup"));
     assertEquals("file_sensitive_read", OutsideRequest.family("java11_file_sensitive_read"));
     assertEquals("ssrf_cloud_metadata", OutsideRequest.family("java17_ssrf_cloud_metadata"));

@@ -6,11 +6,6 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import sys
-
-COMMON = Path(__file__).resolve().parent.parent / "common"
-sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
 
 
 def main():
@@ -22,8 +17,6 @@ def main():
     jars = sorted(args.jar_dir.glob("*.jar"), key=lambda path: (not path.name.startswith("javax.servlet-api-"), path.name))
     if not jars:
         parser.error("no YARN fixture libraries found")
-    track = agent_track.track(agent)
-    prefix = f"java{track}_" if track else ""
     with tempfile.TemporaryDirectory(prefix="yarn-submit-") as tmp:
         cp = os.pathsep.join((tmp, *map(str, jars)))
         source = Path(__file__).with_name("YarnReleaseSubmitCheck.java")
@@ -38,8 +31,8 @@ def main():
             if run.returncode:
                 raise SystemExit(run.stdout + run.stderr)
             rows = [json.loads(line) for line in log.read_text().splitlines()]
-            events = [e for e in rows if e.get("kind") == "detection" or e.get("event") == "ohmyrasp-detection"]
-            if len(events) != 2 or any(e["algorithm"] != prefix + "request_remote_job_submission"
+            events = [e for e in rows if e.get("kind") == "detection"]
+            if len(events) != 2 or any(e["algorithm"] != "request_remote_job_submission"
                     or e["details"].get("decision_basis") != "required_submit_role_denied"
                     or (e["action"] == "block") != (mode == "block") or "reports.Weekly" in json.dumps(e)
                     for e in events):

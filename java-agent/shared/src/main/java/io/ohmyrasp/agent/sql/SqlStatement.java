@@ -618,9 +618,8 @@ public final class SqlStatement {
   }
 
   private static boolean isSqlHook(StackTraceElement frame) {
-    return frame.getClassName().startsWith("io.ohmyrasp.agent.")
-        && frame.getClassName().endsWith("RaspHooks")
-        && ("beforeSql".equals(frame.getMethodName()) || "beforeSqlStatement".equals(frame.getMethodName()));
+    return "io.ohmyrasp.agent.hook.OhMyRaspHooks".equals(frame.getClassName())
+        && "beforeSql".equals(frame.getMethodName());
   }
 
   static boolean directH2ConsoleCaller(StackTraceElement[] stack) {
@@ -685,7 +684,7 @@ public final class SqlStatement {
   /** Check syntax contributed by an observed raw substitution, at its actual JDBC offsets. */
   String mapperControl(BitSet supplied) {
     if (mysqlView == null) return scanMapperControl(supplied, null);
-    // Anonymous classes, not lambdas: backport hooks run this, and a lambda links at run time.
+    // Anonymous classes, not lambdas: hooks run this, and a lambda links the first time it runs.
     final Map<Integer, String> alternate = new HashMap<Integer, String>();
     mysqlView.scanMapperControl(supplied, new BiPredicate<Integer, String>() {
       public boolean test(Integer offset, String reason) {

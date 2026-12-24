@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Replay the Vulhub acceptance script of every advisory in deploy/shirudo/fixes.toml against the universal
-# agent JAR, and print one result line per advisory.
+# Replay the Vulhub acceptance script of every advisory in deploy/shirudo/fixes.toml against the agent JAR,
+# and print one result line per advisory.
 #
 #   OHMYRASP_VULHUB_ROOT=<vulhub checkout> deploy/shirudo/replay-fixes.sh [--only <ID>]... [--jar <path>]
 #
 # This is a manual step, not CI: the scripts start the `vulhub/*` images (they need Docker and network to
 # pull them) and some read a Vulhub checkout. The scripts' wording shows what they assert; only this run shows
-# that the universal JAR passes them. After a run that changes agent code, set `replayed` (and `replayed_with`)
+# that the agent JAR passes them. After a run that changes agent code, set `replayed` (and `replayed_with`)
 # of each entry in fixes.toml to the date and JAR of this run, then run gen-readmes.py.
 #
 # The JAR is built through java-agent/acceptance/lib/agent-build.sh (the Gradle image java-agent/Dockerfile
 # pins, run as the caller; OHMYRASP_GRADLE_HOME and OHMYRASP_SKIP_AGENT_BUILD apply) and handed to each
-# script through OHMYRASP_AGENT_JAR, which the acceptance scripts honour in place of their own per-line JAR.
+# script through OHMYRASP_AGENT_JAR, which the acceptance scripts mount instead of building a JAR of their own.
 # Logs go to java-agent/logs/replay-fixes/ (override with OHMYRASP_REPLAY_LOGS).
 #
 # Exit status: 0 when every selected advisory passes, 1 when one fails, 2 for a usage or setup error.

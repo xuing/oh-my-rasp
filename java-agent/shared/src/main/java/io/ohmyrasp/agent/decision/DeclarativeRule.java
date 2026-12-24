@@ -11,7 +11,7 @@ import java.util.regex.PatternSyntaxException;
 
 /**
  * Immutable hot-updatable declarative rule model evaluated on hook misses without rebuilding or
- * redeploying agent JARs.
+ * redeploying the agent JAR.
  *
  * <p>Plain Java 8 with zero {@code invokedynamic}.
  */
@@ -44,48 +44,30 @@ public final class DeclarativeRule {
 
   public final String id;
   public final int hookIndex;
-  public final String hookName;
   public final int action;
   public final int confidence;
   public final String message;
   public final boolean outsideRequest;
   public final Condition[] conditions;
-  public final boolean needsStack;
   public final boolean needsUri;
   public final boolean containerUri;
   private final java.util.concurrent.atomic.AtomicLong missingUri;
 
-  public DeclarativeRule(
-      String id,
-      int hookIndex,
-      String hookName,
-      int action,
-      int confidence,
-      String message,
-      boolean outsideRequest,
-      Condition[] conditions) {
-    this(id, hookIndex, hookName, action, confidence, message, outsideRequest, conditions, false);
-  }
-
-  DeclarativeRule(String id, int hookIndex, String hookName, int action, int confidence,
+  DeclarativeRule(String id, int hookIndex, int action, int confidence,
       String message, boolean outsideRequest, Condition[] conditions, boolean containerUri) {
     this.containerUri = containerUri;
     this.missingUri = new java.util.concurrent.atomic.AtomicLong();
     this.id = id;
     this.hookIndex = hookIndex;
-    this.hookName = hookName;
     this.action = action;
     this.confidence = confidence;
     this.message = message;
     this.outsideRequest = outsideRequest;
     this.conditions = conditions;
-    boolean stack = false;
     boolean uri = false;
     for (Condition condition : conditions) {
-      stack |= condition.field == FIELD_STACK;
       uri |= condition.usesUri(hookIndex == SemanticConfig.HOOK_REQUEST);
     }
-    this.needsStack = stack;
     this.needsUri = uri;
   }
 
@@ -465,7 +447,6 @@ public final class DeclarativeRule {
   public static final class Match {
     public final DeclarativeRule rule;
     public final String ruleId;
-    public final String hookName;
     public final boolean blocksByRule;
     public final boolean outsideRequest;
     public final int confidence;
@@ -474,7 +455,6 @@ public final class DeclarativeRule {
     public Match(DeclarativeRule rule) {
       this.rule = rule;
       this.ruleId = rule.id;
-      this.hookName = rule.hookName;
       this.blocksByRule = rule.blocksByRule();
       this.outsideRequest = rule.outsideRequest;
       this.confidence = rule.confidence;

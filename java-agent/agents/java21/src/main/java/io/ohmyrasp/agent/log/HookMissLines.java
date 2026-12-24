@@ -6,7 +6,7 @@ import io.ohmyrasp.agent.hookmiss.HookMisses;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 
 /**
- * The primary agent's hook-miss writer: each diagnostic is one {@code "kind":"diagnostic"} line through
+ * The agent's hook-miss writer: each diagnostic is one {@code "kind":"diagnostic"} line through
  * {@link JsonEventLogger#recordDiagnostic}, a path of its own that never uses the detections' queue or batches,
  * and which the daemon classifies by its {@code kind} and never uploads as an attack.
  */
@@ -18,7 +18,7 @@ public final class HookMissLines implements HookMissSink {
   }
 
   /**
-   * Turns the report on with the primary table, before the transformer is added, held: what a class loaded during
+   * Turns the report on with the shipped table, before the transformer is added, held: what a class loaded during
    * the start reports is queued and written only after {@link HookMisses#release}, which the start calls once it
    * has committed ({@link HookMisses#stop} drops it when the start fails). A table that cannot be read leaves the
    * report off and the agent starts as before: the diagnostic must not cost the protection.

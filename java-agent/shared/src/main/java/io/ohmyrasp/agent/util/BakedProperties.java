@@ -17,7 +17,7 @@ import java.util.zip.ZipEntry;
 
 /**
  * The baked shirudo settings, META-INF/ohmyrasp-shirudo.properties, read from the agent's own JAR file or class
- * directory, on every line. The file is opened directly: a jar: URL built from the JAR's path breaks when a
+ * directory. The file is opened directly: a jar: URL built from the JAR's path breaks when a
  * directory name ends in "!", and a class-relative lookup would search the application class path first.
  *
  * <p>A JAR without the file is a general agent JAR and has no baked settings. A JAR whose manifest says

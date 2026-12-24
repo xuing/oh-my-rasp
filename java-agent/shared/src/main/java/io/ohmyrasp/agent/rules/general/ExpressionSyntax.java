@@ -3,10 +3,7 @@ package io.ohmyrasp.agent.rules.general;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/**
- * Runtime execution indicators shared by expression, XPath, script, and template configuration
- * detectors across all agent lines. Plain Java 8 with zero {@code invokedynamic}.
- */
+/** The signs of runtime execution that the expression, XPath, script and template configuration rules look for. */
 public final class ExpressionSyntax {
   private static final Pattern SCRIPT_LITERAL_EXECUTE =
       Pattern.compile("(?is)['\"][^'\"]{1,120}['\"]\\s*\\.\\s*execute\\s*\\(");

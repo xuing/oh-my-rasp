@@ -33,7 +33,7 @@ What each check covers, and the live suite against a running stack: [docs/consol
 
 ## Java agent
 
-[java-agent/AGENTS.md](java-agent/AGENTS.md) has the rules that are easy to break and the command that checks one agent line.
+[java-agent/AGENTS.md](java-agent/AGENTS.md) has the rules that are easy to break and the command that checks the agent on one JDK.
 
 ## Pull request expectations
 

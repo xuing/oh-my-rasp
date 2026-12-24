@@ -60,7 +60,7 @@ public final class SerialFilterCheck {
   private static void checkRead(String label, Object value, ObjectInputFilter filter,
       String mode, boolean expected) throws Exception {
     try (HttpTransportCheck.Scope scope = mode.equals("bare") ? null
-        : new HttpTransportCheck.Scope("main", "weekly", "/reports/" + label)) {
+        : new HttpTransportCheck.Scope("weekly", "/reports/" + label)) {
       if (read(value, filter) != expected) throw new AssertionError(label);
     }
   }

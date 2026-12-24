@@ -8,16 +8,16 @@
 
 ### 方式 A：使用预构建 Release 制品
 
-从 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载不可变的发布制品。每个版本都会发布[发布手册](runbooks/release.md)中列出的全部资产（通用与按线路拆分的标准 Java Agent JAR、通用与按线路拆分的独立 shirudo upatch JAR 及打包制品、Rust 宿主机守护进程压缩包、Helm chart 压缩包和校验和文件），同时发布 GHCR 容器镜像（`ghcr.io/<namespace>/control-api:<version>`，含 API 与 Web 控制台）以及 OCI Helm chart（`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`）。
+从 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载不可变的发布制品。每个版本都会发布[发布手册](runbooks/release.md)中列出的全部资产（Java Agent JAR、独立 shirudo upatch JAR 及其打包制品、Rust 宿主机守护进程压缩包、Helm chart 压缩包和校验和文件），同时发布 GHCR 容器镜像（`ghcr.io/<namespace>/control-api:<version>`，含 API 与 Web 控制台）以及 OCI Helm chart（`oci://ghcr.io/<namespace>/charts/ohmyrasp-control`）。
 
-首选通用 Agent JAR `ohmyrasp-agent-all.jar`：它可在 Java 8 以及从 Java 11 起的各版本上运行，并自动启动最匹配当前 JVM 的线路。如需固定某一条线路，请选择与目标 JDK 对应的标准 Agent JAR：`ohmyrasp-agent-java21.jar`（JDK 21 与 JDK 25）、`ohmyrasp-agent-java17.jar`（JDK 17）、`ohmyrasp-agent-java11.jar`（JDK 11）、`ohmyrasp-agent-java8.jar`（JDK 8）。对于 shirudo，首选通用 upatch `ohmyrasp`（`ohmyrasp.jar`）；按线路拆分的 shirudo upatch JAR 命名规律相同（`ohmyrasp-{java21,java17,java11,java8}.jar`）。
+Agent JAR 是 `ohmyrasp-agent-all.jar`：同一个文件适用于 Java 8 及之后的所有版本。对于 shirudo，请安装 `ohmyrasp` 包（`ohmyrasp.jar`），它是同一个 Agent，配置已烘焙在 JAR 内。
 
 下载后校验哈希值与 GitHub 构建证明：
 
 ```bash
 VERSION="<version>"   # 下载的 Release 版本号，不含开头的 v
 sha256sum -c SHA256SUMS.txt
-gh attestation verify ohmyrasp-agent-java21.jar -R xuing/oh-my-rasp
+gh attestation verify ohmyrasp-agent-all.jar -R xuing/oh-my-rasp
 gh attestation verify "ohmyrasp-shirudo-upatches-${VERSION}.tar.gz" -R xuing/oh-my-rasp
 gh attestation verify ohmyrasp-daemon-linux-amd64.tar.gz -R xuing/oh-my-rasp
 gh attestation verify "ohmyrasp-control-${VERSION}.tgz" -R xuing/oh-my-rasp
@@ -169,39 +169,9 @@ docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
   gradle --no-daemon :agents:all:agentAllJar
 ```
 
-产物为 `java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar`，即适用于所有受支持 Java 版本的通用 JAR。如需只包含 Java 21 及更高版本线路（JDK 21 与 JDK 25）的 JAR，请改跑 `:agents:java21:agentJava21Jar`（产物 `java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar`）。
+产物为 `java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar`，可挂载到任一受支持的 Java 版本。
 
-> **注意：** 请始终使用 `agentAllJar` 或 `agentJava{8,11,17,21}Jar` 产出的 shade 胖包。普通 `jar` 任务产出的瘦包（`ohmyrasp-agent-java21-thin.jar`）缺少重定位后的 ASM 依赖。
-
-#### 按线路拆分构建（Java 8 / 11 / 17 / 21+）
-
-在 `java-agent/` 目录下执行，并按上面方式设置好 `GRADLE_IMAGE`。
-
-```bash
-# Java 8：
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java8:agentJava8Jar
-# 产物：java-agent/agents/java8/build/libs/ohmyrasp-agent-java8.jar
-
-# Java 11：
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java11:agentJava11Jar
-# 产物：java-agent/agents/java11/build/libs/ohmyrasp-agent-java11.jar
-
-# Java 17：
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java17:agentJava17Jar
-# 产物：java-agent/agents/java17/build/libs/ohmyrasp-agent-java17.jar
-
-# Java 21+（JDK 21 与 JDK 25）：
-docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle-home \
-  -v "$PWD":/workspace -w /workspace "$GRADLE_IMAGE" \
-  gradle --no-daemon :agents:java21:agentJava21Jar
-# 产物：java-agent/agents/java21/build/libs/ohmyrasp-agent-java21.jar
-```
+> **注意：** 请始终挂载 `agentAllJar` 构建的 JAR。`agents/java21` 的普通 `jar` 任务打包的是 Java 21 类文件，且不含 Agent 所需的 ASM 库，不能作为 Agent 运行。
 
 ### 挂载 Agent：独立模式
 
@@ -222,7 +192,7 @@ echo '{"mode":"block"}' > /tmp/ohmyrasp-control.json
 
 ### 挂载 Agent：无守护进程 shirudo 模式
 
-如需不依赖 `/tmp/ohmyrasp-control.json` 或 `/tmp/ohmyrasp-events.jsonl` 的不可变、无守护进程部署，请安装通用 shirudo upatch `ohmyrasp`（`ohmyrasp.jar`，由 `:agents:all:shirudoUpatchJar` 构建）：主机上每个 JVM 都会启动匹配自身 Java 版本的线路。固定单一 Java 版本的主机也可以使用 `:agents:java{8,11,17,21}:shirudoUpatchJar` 构建的单线路 upatch JAR（`ohmyrasp-{java8,java11,java17,java21}.jar`）。这些包内置已签名的 `META-INF/ohmyrasp-shirudo.properties`（`standalone=true`、`lock_config=true`、`mode=block`、`control=none`、`log=stderr`、`latency_sample=0`），默认不启动控制文件轮询线程和日志写盘线程（除非启动时将 `log` 覆盖为文件），可通过 `shirudo bpm install` 或 `-javaagent:/run/shirudo-java/<name>.jar` 安装。详见 [Shirudo Java Upatches](../deploy/shirudo/README.md)（英文）。
+如需不依赖 `/tmp/ohmyrasp-control.json` 或 `/tmp/ohmyrasp-events.jsonl` 的不可变、无守护进程部署，请安装 shirudo upatch `ohmyrasp`（`ohmyrasp.jar`，由 `:agents:all:shirudoUpatchJar` 构建）：它保护主机上 Java 8 及更高版本的每个 JVM。JAR 内置已签名的 `META-INF/ohmyrasp-shirudo.properties`（`standalone=true`、`lock_config=true`、`mode=block`、`outside_request=block`、`control=none`、`log=stderr`、`latency_sample=0`），默认不启动控制文件轮询线程和日志写盘线程（除非启动时将 `log` 覆盖为文件），可通过 `shirudo bpm install` 或 `-javaagent:/run/shirudo-java/ohmyrasp.jar` 安装。详见 [Shirudo Java Upatches](../deploy/shirudo/README.md)（英文）。
 
 ### 挂载 Agent：接入控制平面
 

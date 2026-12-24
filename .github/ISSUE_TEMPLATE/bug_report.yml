@@ -50,7 +50,7 @@ body:
         - "JDK 11"
         - "JDK 17"
         - "JDK 21"
-        - "JDK 25 (primary)"
+        - "JDK 25"
         - other
     validations:
       required: false

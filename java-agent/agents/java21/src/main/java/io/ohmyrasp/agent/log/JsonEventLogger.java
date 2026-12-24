@@ -780,16 +780,7 @@ public final class JsonEventLogger {
       boolean standalone) {
     boolean lockConfig = defaults != null && defaults.lockConfig();
     String bakedLog = defaults == null ? null : defaults.log();
-    return StartupSettings.resolveLogTarget(
-        lockConfig,
-        bakedLog,
-        argLog,
-        null,
-        sysLog,
-        envLog,
-        standalone,
-        StartupSettings.PRIMARY_DEFAULT_LOG,
-        StartupSettings.STANDALONE_DEFAULT_LOG);
+    return StartupSettings.resolveLogTarget(lockConfig, bakedLog, argLog, sysLog, envLog, standalone);
   }
 
   /**

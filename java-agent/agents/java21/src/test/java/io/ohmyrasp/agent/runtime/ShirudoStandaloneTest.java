@@ -583,7 +583,7 @@ final class ShirudoStandaloneTest {
   }
 
   @Test
-  void startupSettingsResolverMatchesPrimaryAgentArgsAndPollIntervalPrecedence() {
+  void startupSettingsResolverMatchesAgentArgsAndPollIntervalPrecedence() {
     System.setProperty("ohmyrasp.mode", "monitor");
     System.setProperty("ohmyrasp.outside_request", "block");
     System.setProperty("ohmyrasp.control.poll_ms", "750");

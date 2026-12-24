@@ -15,7 +15,7 @@ import java.util.jar.JarOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** What a line's start accepts as its preload list, before it loads anything. */
+/** What the agent's start accepts as its preload list, before it loads anything. */
 final class PreloadTest {
   @TempDir Path work;
 

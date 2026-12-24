@@ -12,7 +12,7 @@ protected_port="${OHMYRASP_VULHUB_HUGEGRAPH_PROTECTED_PORT:-18421}"
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java11/build/libs/ohmyrasp-agent-java11.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-hugegraph-1.2.0-java11-baseline"
 protected_dir="logs/vulhub-hugegraph-1.2.0-java11-protected"
 protected_log="${protected_dir}/events.jsonl"
@@ -20,7 +20,7 @@ success_file="/tmp/ohmyrasp-hugegraph-success"
 payload_file="${baseline_dir}/gremlin-processbuilder.json"
 ready_file="${baseline_dir}/gremlin-ready.json"
 
-ohmyrasp_build :agents:java11:agentJava11Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -70,9 +70,9 @@ docker run -d --name "$baseline_name" -p "${baseline_port}:8080" \
   "$image" >/dev/null
 
 docker run -d --name "$protected_name" -p "${protected_port}:8080" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java11.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java11.jar -Dohmyrasp.java11.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java11.block=true" \
+  -e JAVA_TOOL_OPTIONS="-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for() {
@@ -109,12 +109,12 @@ post_gremlin() {
 wait_for "$baseline_name" "$baseline_port"
 wait_for "$protected_name" "$protected_port"
 
-if ! grep -q '"event":"ohmyrasp-java11-agent-start"' "$protected_log"; then
+if ! ohmyrasp_agent_started "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 11 startup event in HugeGraph protected container" >&2
+  echo "missing agent start event in HugeGraph protected container" >&2
   exit 1
 fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "HugeGraph protected startup produced a detection before the exploit request" >&2
   exit 1
@@ -134,9 +134,9 @@ if [[ "$protected_status" != "500" ]]; then
   exit 1
 fi
 if docker exec "$protected_name" test -e "$success_file"; then
-  echo "protected HugeGraph created ${success_file} despite Java11 RASP" >&2
+  echo "protected HugeGraph created ${success_file} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "HugeGraph CVE-2024-27348" java11_command_execution_exploit_primitive
+ohmyrasp_expect_block "$protected_log" "HugeGraph CVE-2024-27348" script_runtime command_common
 
 echo "vulhub HugeGraph 1.2.0 CVE-2024-27348 Java11 acceptance passed"

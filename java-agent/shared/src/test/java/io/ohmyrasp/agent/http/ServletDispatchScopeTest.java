@@ -28,7 +28,7 @@ final class ServletDispatchScopeTest {
     try {
       assertSame(outer, scope.beginParameterAccess(outer));
       assertSame(delegate, scope.beginParameterAccess(delegate));
-      scope.enterContainer(inner);
+      scope.enter(inner);
       try {
         assertSame(inner, scope.beginParameterAccess(inner));
         assertEquals(Collections.singletonList(inner), scope.endParameterAccess(true, null, null).receivers);
@@ -48,7 +48,7 @@ final class ServletDispatchScopeTest {
     Object entry = new Object();
     Object wrapper = new Object();
     java.util.Map<?, ?> fields = Collections.singletonMap("title", "weekly");
-    scope.enterContainer(entry);
+    scope.enter(entry);
     try {
       scope.beginParameterAccess(wrapper);
       scope.beginParameterAccess(entry);

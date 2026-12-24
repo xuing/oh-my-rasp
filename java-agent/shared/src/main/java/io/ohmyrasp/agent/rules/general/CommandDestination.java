@@ -14,8 +14,7 @@ import java.util.regex.Pattern;
 
 /**
  * Reads literal network operands from direct process launches ({@code curl}, {@code wget},
- * {@code ping}, {@code nslookup}, {@code dig}) without executing or resolving anything. Shared
- * across primary and backport agents. Plain Java 8 with zero {@code invokedynamic}.
+ * {@code ping}, {@code nslookup}, {@code dig}) without executing or resolving anything.
  */
 public final class CommandDestination {
   private static final Set<String> CURL_VALUES =

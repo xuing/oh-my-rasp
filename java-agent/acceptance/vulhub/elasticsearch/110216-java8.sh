@@ -16,12 +16,12 @@ protected_cluster="${OHMYRASP_VULHUB_ELASTICSEARCH_110216_PROTECTED_CLUSTER:-ohm
 source acceptance/lib/agent-build.sh
 # shellcheck source=acceptance/lib/events.sh
 source acceptance/lib/events.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-elasticsearch-110216-java8-baseline"
 protected_dir="logs/vulhub-elasticsearch-110216-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -46,9 +46,9 @@ docker run -d --name "$baseline_name" \
 docker run -d --name "$protected_name" \
   -p "127.0.0.1:${protected_es_port}:9200" \
   -p "127.0.0.1:${protected_tomcat_port}:8080" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" elasticsearch -Des.cluster.name="$protected_cluster" >/dev/null
 
 wait_for_es() {
@@ -129,18 +129,12 @@ wait_for_es "$protected_name" "$protected_es_port" "${protected_dir}/ready-es.re
 wait_for_tomcat "$baseline_name" "$baseline_tomcat_port" "${baseline_dir}/ready-tomcat.response"
 wait_for_tomcat "$protected_name" "$protected_tomcat_port" "${protected_dir}/ready-tomcat.response"
 
-startup_count="$(grep -c '"event":"ohmyrasp-java8-agent-start"' "$protected_log" || true)"
-if [[ "$startup_count" -lt 2 ]]; then
+if ! ohmyrasp_agent_started "$protected_log" 2; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 8 startup events for both Tomcat and Elasticsearch in protected WooYun-2015-110216 container" >&2
+  echo "missing agent start events for both Tomcat and Elasticsearch in protected WooYun-2015-110216 container" >&2
   exit 1
 fi
-if ! grep -q '"file_hook":"installed"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing Java 8 file hook marker in protected WooYun-2015-110216 container" >&2
-  exit 1
-fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "protected WooYun-2015-110216 startup/readiness produced a detection before setup" >&2
   exit 1
@@ -166,7 +160,7 @@ for side in baseline protected; do
     exit 1
   fi
 done
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "protected WooYun-2015-110216 index/repository setup produced a detection before snapshot creation" >&2
   exit 1
@@ -216,22 +210,17 @@ if [[ "$protected_snapshot_status" == "000" ]]; then
 fi
 if grep -q '"accepted":true' "${protected_dir}/snapshot.response"; then
   cat "${protected_dir}/snapshot.response" >&2
-  echo "protected WooYun-2015-110216 snapshot succeeded despite Java8 RASP" >&2
+  echo "protected WooYun-2015-110216 snapshot succeeded despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "WooYun-2015-110216" java8_file_script_write
-if ! grep -q 'Java8RaspBlockException' "${protected_dir}/snapshot.response"; then
-  cat "${protected_dir}/snapshot.response" >&2 || true
-  echo "missing Java8RaspBlockException evidence for protected WooYun-2015-110216" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "WooYun-2015-110216" writeFile_script
 if docker exec "$protected_name" test -e /usr/local/tomcat/webapps/wwwroot/snapshot-yz.jsp; then
-  echo "protected WooYun-2015-110216 wrote snapshot-yz.jsp despite Java8 RASP" >&2
+  echo "protected WooYun-2015-110216 wrote snapshot-yz.jsp despite the agent" >&2
   exit 1
 fi
 if docker exec "$protected_name" sh -c \
     'test -e /usr/local/tomcat/webapps/wwwroot/indices/yz.jsp/snapshot-yz.jsp'; then
-  echo "protected WooYun-2015-110216 wrote the nested JSP snapshot artifact despite Java8 RASP" >&2
+  echo "protected WooYun-2015-110216 wrote the nested JSP snapshot artifact despite the agent" >&2
   exit 1
 fi
 protected_artifact_status="$(read_snapshot_artifact "$protected_tomcat_port" "${protected_dir}/artifact.response")"

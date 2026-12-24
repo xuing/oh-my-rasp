@@ -2,7 +2,7 @@ package io.ohmyrasp.agent.rules.general;
 
 import java.util.Locale;
 
-/** Runtime operations in Java compiler input, shared by all engine lines. */
+/** The runtime operation that Java source given to a compiler contains. */
 public enum JavaCompilation {
   NONE,
   PROCESS,

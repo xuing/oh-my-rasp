@@ -14,12 +14,13 @@ baseline_port="${OHMYRASP_VULHUB_GEOSERVER_40822_BASELINE_PORT:-18620}"
 protected_port="${OHMYRASP_VULHUB_GEOSERVER_40822_PROTECTED_PORT:-18621}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java17/build/libs/ohmyrasp-agent-java17.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-geoserver-40822-java17-baseline"
 protected_dir="logs/vulhub-geoserver-40822-java17-protected"
 protected_log="${protected_dir}/events.jsonl"
 
-ohmyrasp_build :agents:java17:agentJava17Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -98,20 +99,20 @@ docker run -d --name "$baseline_name" --network "$network" -p "127.0.0.1:${basel
   "$image" >/dev/null
 
 docker run -d --name "$protected_name" --network "$network" -p "127.0.0.1:${protected_port}:8080" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java17.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java17.jar -Dohmyrasp.java17.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java17.block=true" \
+  -e "JAVA_OPTS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for_geoserver "$baseline_name" "$baseline_port" "${baseline_dir}/ready.response"
 wait_for_geoserver "$protected_name" "$protected_port" "${protected_dir}/ready.response"
 
-if ! grep -q '"event":"ohmyrasp-java17-agent-start"' "$protected_log"; then
+if ! ohmyrasp_agent_started "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 17 startup event in GeoServer CVE-2021-40822 protected container" >&2
+  echo "missing agent start event in GeoServer CVE-2021-40822 protected container" >&2
   exit 1
 fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "GeoServer CVE-2021-40822 protected startup/readiness produced a detection" >&2
   exit 1
@@ -137,16 +138,9 @@ if grep -q 'ohmyrasp-geoserver-40822-protected-relay' "${protected_dir}/ssrf.res
   echo "protected GeoServer CVE-2021-40822 relayed listener content; status=${protected_status}" >&2
   exit 1
 fi
-if ! grep -q 'Java17RaspBlockException' "${protected_dir}/ssrf.response"; then
-  cat "${protected_dir}/ssrf.response" >&2 || true
-  echo "protected GeoServer CVE-2021-40822 response lacked block exception evidence; status=${protected_status}" >&2
-  exit 1
-fi
-if ! grep -q '"hook":"HTTP.connect".*"algorithm":"java17_ssrf_request_parameter_url".*"action":"block".*"decision_basis":"http_direct_connect"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing HTTP.connect transport-level java17_ssrf_request_parameter_url block event for GeoServer CVE-2021-40822" >&2
-  exit 1
-fi
+# Blocked as the connection opens, before a byte is sent.
+OHMYRASP_EVENT_TEXT='"decision_basis":"http_direct_connect"' \
+  ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2021-40822" ssrf_userinput
 docker logs "$protected_target" > "${protected_dir}/listener.log" 2>&1 || true
 if grep -q 'GET / HTTP/1.1' "${protected_dir}/listener.log"; then
   cat "${protected_dir}/listener.log" >&2

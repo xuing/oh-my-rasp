@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The telemetry and lifecycle lines of the primary agent, written by the real {@link JsonEventLogger}
+ * The telemetry and lifecycle lines of the agent, written by the real {@link JsonEventLogger}
  * and {@link RuleTimer}, against {@code contracts/agent-daemon/events/primary/}.
  */
 final class TelemetryContractTest {
@@ -38,7 +38,7 @@ final class TelemetryContractTest {
   }
 
   @Test
-  void primaryLifecycleStartMatchesGoldenContract() {
+  void lifecycleStartMatchesGoldenContract() {
     String raw =
         JsonEventLogger.lifecycleStartJson(
             "java21", "21.0.0", "Example Vendor", "block", "block");

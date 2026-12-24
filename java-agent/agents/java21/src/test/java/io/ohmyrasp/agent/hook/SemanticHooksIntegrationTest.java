@@ -50,7 +50,7 @@ final class SemanticHooksIntegrationTest {
   }
 
   @Test
-  void primarySqlHookBlocksAboveBlockThresholdLogsInMiddleBandAndAllowsBelowLogThreshold(
+  void sqlHookBlocksAboveBlockThresholdLogsInMiddleBandAndAllowsBelowLogThreshold(
       @TempDir Path dir) throws Exception {
     FakeDecisionBroker broker = new FakeDecisionBroker();
     AtomicReference<Double> probability = broker.probability;
@@ -194,7 +194,7 @@ final class SemanticHooksIntegrationTest {
           "second sink on same HTTP request must carry preceding sql breadcrumb: " + cmdSent);
       assertTrue(cmdSent.contains("\"uri\":\"/api/workflow\""), cmdSent);
       assertFalse(cmdSent.contains("203.0.113.7"), "the scorer is not told who sent the request: " + cmdSent);
-      // The first twelve in the request's order, credentials redacted: Java8DecisionModelTest has the same.
+      // The first twelve in the request's order, credentials redacted.
       assertTrue(cmdSent.contains("\"headers\":{\"x-api-version\":\"2026-12\","
           + "\"authorization\":\"Bearer [redacted]\",\"cookie\":\"[redacted]\",\"x-3\":\"3\",\"x-4\":\"4\",\"x-5\":\"5\","
           + "\"x-6\":\"6\",\"x-7\":\"7\",\"x-8\":\"8\",\"x-9\":\"9\",\"x-10\":\"10\",\"x-11\":\"11\"}"), cmdSent);

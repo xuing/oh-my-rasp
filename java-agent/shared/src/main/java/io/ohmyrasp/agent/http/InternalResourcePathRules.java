@@ -7,10 +7,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Single-source-of-truth classification for protected webapp internal resource confusion
- * (Jetty CVE-2021-28164 / CVE-2021-28169 / CVE-2021-34429 and equivalent encoded/ambiguous
- * WEB-INF / META-INF access paths). Shared verbatim by the primary JDK 25 engine and all
- * Java 8/11/17 backport lines to eliminate primary/backport rule drift.
+ * Finds a request that reaches WEB-INF or META-INF through an encoded or ambiguous path: Jetty
+ * CVE-2021-28164, CVE-2021-28169 and CVE-2021-34429, and paths like theirs.
  */
 public final class InternalResourcePathRules {
   public static final Pattern PROTECTED_WEBAPP_RESOURCE =
@@ -27,13 +25,11 @@ public final class InternalResourcePathRules {
     public final String component;
     public final String resource;
     public final String variant;
-    public final String matchedNormalized;
 
-    Match(String component, String resource, String variant, String matchedNormalized) {
+    Match(String component, String resource, String variant) {
       this.component = component;
       this.resource = resource;
       this.variant = variant;
-      this.matchedNormalized = matchedNormalized;
     }
   }
 
@@ -67,8 +63,7 @@ public final class InternalResourcePathRules {
           return new Match(
               component,
               rawMatcher.group(1).toUpperCase(Locale.ROOT),
-              protectedResourceAmbiguityVariant(value, prefix),
-              raw);
+              protectedResourceAmbiguityVariant(value, prefix));
         }
         continue;
       }
@@ -84,8 +79,7 @@ public final class InternalResourcePathRules {
           return new Match(
               component,
               decodedMatcher.group(1).toUpperCase(Locale.ROOT),
-              decodingVariant(value, variant),
-              normalized);
+              decodingVariant(value, variant));
         }
       }
     }

@@ -66,7 +66,7 @@ body:
     attributes:
       label: Agent jar and version
       description: >
-        e.g. `ohmyrasp-agent-all.jar`, `ohmyrasp-agent-java21.jar`, `ohmyrasp-agent-java17.jar`. The
+        `ohmyrasp-agent-all.jar`, or `ohmyrasp.jar` for a shirudo install. The
         manifest version is printed at agent startup in the NDJSON events
         file.
       placeholder: "ohmyrasp-agent-all.jar"
@@ -92,7 +92,7 @@ body:
         - "JDK 11"
         - "JDK 17"
         - "JDK 21"
-        - "JDK 25 (primary)"
+        - "JDK 25"
         - other
     validations:
       required: true

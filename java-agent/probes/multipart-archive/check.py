@@ -12,8 +12,7 @@ import sys
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
 sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
-from servlet_fixture import APIS, api_jar
+from servlet_fixture import APIS, api_jar  # noqa: E402
 
 
 def main():
@@ -26,7 +25,6 @@ def main():
         parser.error("--rounds must be positive")
     agent = args.agent.resolve(strict=True)
     source = Path(__file__).parent
-    track = agent_track.track(agent) or "main"
     with tempfile.TemporaryDirectory(prefix="multipart-check-") as tmp:
         for namespace in APIS:
             classes = Path(tmp) / namespace
@@ -44,12 +42,11 @@ def main():
                     log = classes / (probe + "-" + mode + ".jsonl")
                     run = subprocess.run(["java", "-Xverify:all", f"-javaagent:{agent}", "-Dohmyrasp.standalone=true",
                                           f"-Dohmyrasp.mode={mode}", "-Dohmyrasp.log.sync=true", f"-Dohmyrasp.log={log}",
-                                          "-cp", cp, probe, track, mode, str(args.rounds)],
+                                          "-cp", cp, probe, mode, str(args.rounds)],
                                          text=True, capture_output=True, timeout=55)
                     if run.returncode:
                         raise SystemExit(run.stdout + run.stderr)
-                    events = [e for line in log.read_text().splitlines() if (e := json.loads(line)).get("kind") == "detection"
-                              or e.get("event") == "ohmyrasp-detection"]
+                    events = [e for line in log.read_text().splitlines() if (e := json.loads(line)).get("kind") == "detection"]
                     if (Counter(e["details"].get("archive_policy_sha256") for e in events) != counts
                             or any(e["algorithm"] != "fileUpload_java_archive"
                                    or e["details"].get("multipart_source") != "active_request_lookup"

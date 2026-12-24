@@ -1,30 +1,27 @@
 #!/bin/sh
-# Real-JVM Docker smoke test for all OhMyRASP shirudo Java upatch JARs.
-# Tests Temurin 8, 11, 17, 21, and 25 with:
-#   - read-only mounted /run/shirudo-java/<jar>
-#   - JAVA_TOOL_OPTIONS=-javaagent:/run/shirudo-java/<jar> (no agentArgs), the way shirudo sets it
-#   - hostile /tmp/ohmyrasp-control.json containing {"mode":"off"}
-#   - zero control/writer background threads
-#   - benign file read succeeds
-#   - InitialContext.lookup("ldap://127.0.0.1:1389/a") and FileInputStream("/etc/passwd") throw *BlockException
-#   - stderr contains detection JSON and NO "hook_latency"
+# Real-JVM Docker smoke test for the OhMyRASP shirudo Java upatch JAR, on Temurin 8, 11, 17, 21 and 25:
+#   - the JAR is mounted read-only under /run/shirudo-java/ and named in JAVA_TOOL_OPTIONS without agent
+#     arguments, the way shirudo sets it
+#   - a hostile /tmp/ohmyrasp-control.json containing {"mode":"off"} changes nothing
+#   - the agent starts: ohmyrasp.agent.state is "installed", and no control or writer thread runs
+#   - a benign file read succeeds
+#   - InitialContext.lookup("ldap://127.0.0.1:1389/a"), FileInputStream("/etc/passwd") and a Base64
+#     tail-underflow input throw a BlockException, although no HTTP request is served
+#   - stderr contains a detection with "action":"block" for each of the three, and NO "hook_latency"
 #   - /tmp/ohmyrasp-events.jsonl does NOT exist
-#   - exactly one agent line starts, and it is the line the JAR (or the Java) selects
-# Cases:
-#   - the universal ohmyrasp.jar alone on every JDK
-#   - each per-line JAR on the JDKs it covers
-#   - a mixed host: every per-line JAR and the universal JAR in one JAVA_TOOL_OPTIONS, in the name order
-#     shirudo writes them, on every JDK. The JVM starts, one line starts, and every option reached the JVM:
-#     one launcher line per JAR, so a JAR the JVM dropped would leave fewer lines.
-#   - a control for that count: a JAVA_TOOL_OPTIONS of 1024 bytes or more on Java 8 loses its agents without
-#     an error (observed: the whole variable is ignored), so a count that falls short would show it.
+# Cases on each JDK:
+#   - package: the JAR alone
+#   - twice: the same JAR under two names. The first copy starts; the second is refused as "already-active", and
+#     its line shows that both options reached the JVM.
+# A control on Java 8: with a JAVA_TOOL_OPTIONS of 1024 bytes the JVM starts without the agent and without an
+# error, which is the limit the README warns about.
 
 set -eu
 
 filter=""
 
 usage() {
-	echo "usage: $0 [--target <image-or-track>]" >&2
+	echo "usage: $0 [--target <image-or-case>]" >&2
 }
 
 while [ $# -gt 0 ]; do
@@ -51,8 +48,14 @@ while [ $# -gt 0 ]; do
 done
 
 root=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+jar="$root/ohmyrasp/ohmyrasp.jar"
+if [ ! -f "$jar" ]; then
+	echo "FAIL: missing $jar (run ./deploy/shirudo/ohmyrasp/build.sh --jar-only first)" >&2
+	exit 1
+fi
 tmp_dir=$(mktemp -d)
 trap 'rm -rf "$tmp_dir"' EXIT
+ran=0
 
 cat > "$tmp_dir/Probe.java" <<'JAVA'
 import java.io.ByteArrayOutputStream;
@@ -60,24 +63,26 @@ import java.io.FileInputStream;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.regex.Pattern;
 import javax.naming.InitialContext;
 
 public final class Probe {
-  private static final Pattern FORBIDDEN_THREAD =
-      Pattern.compile("ohmyrasp-.*-(control|writer|poller)|ohmyrasp-(control|event)-(poller|writer).*");
+  private static final Pattern FORBIDDEN_THREAD = Pattern.compile("ohmyrasp-(control-poller|event-writer).*");
 
   public static void main(String[] args) throws Exception {
-    boolean primary = args.length > 0 && "primary".equals(args[0]);
     checkNoDaemonThreads();
     checkBenignRead();
-    checkJndi(primary);
-    checkFileRead(primary);
-    if (primary) {
-      checkBlockedBase64();
+    expectBlock("InitialContext.lookup", () -> new InitialContext().lookup("ldap://127.0.0.1:1389/a"));
+    expectBlock("FileInputStream(/etc/passwd)", () -> new FileInputStream("/etc/passwd"));
+    StringBuilder underflow = new StringBuilder(67);
+    for (int i = 0; i < 65; i++) {
+      underflow.append('A');
     }
+    underflow.append("==");
+    expectBlock("Base64 tail underflow", () -> Base64.getDecoder().decode(underflow.toString()));
     checkNoDaemonThreads();
-    System.out.println("AGENT_LINE=" + System.getProperty("ohmyrasp.agent.line"));
+    System.out.println("AGENT_STATE=" + System.getProperty("ohmyrasp.agent.state"));
     System.out.println("PROBE_OK");
   }
 
@@ -112,109 +117,46 @@ public final class Probe {
     }
   }
 
-  private static void checkJndi(boolean primary) {
+  private static void expectBlock(String what, Callable<?> call) {
     try {
-      new InitialContext().lookup("ldap://127.0.0.1:1389/a");
-      throw new AssertionError("Expected exception for InitialContext.lookup");
-    } catch (Throwable t) {
-      if (primary) {
-        return;
-      }
-      if (!isBlockException(t)) {
-        throw new AssertionError("Expected *BlockException for JNDI lookup, got " + t.getClass().getName(), t);
-      }
-    }
-  }
-
-  private static void checkFileRead(boolean primary) {
-    FileInputStream in = null;
-    try {
-      in = new FileInputStream("/etc/passwd");
-      if (!primary) {
-        throw new AssertionError("Expected BlockException for FileInputStream(/etc/passwd)");
-      }
-    } catch (Throwable t) {
-      if (!primary && !isBlockException(t)) {
-        throw new AssertionError("Expected *BlockException for /etc/passwd, got " + t.getClass().getName(), t);
-      }
-    } finally {
-      if (in != null) {
-        try {
-          in.close();
-        } catch (Throwable ignored) {
+      call.call();
+    } catch (Throwable thrown) {
+      for (Throwable t = thrown; t != null; t = t.getCause()) {
+        if (t.getClass().getName().endsWith("BlockException")) {
+          return;
         }
       }
+      throw new AssertionError("Expected *BlockException for " + what + ", got " + thrown, thrown);
     }
-  }
-
-  private static void checkBlockedBase64() {
-    StringBuilder sb = new StringBuilder(67);
-    for (int i = 0; i < 65; i++) {
-      sb.append('A');
-    }
-    sb.append("==");
-    try {
-      Base64.getDecoder().decode(sb.toString());
-      throw new AssertionError("Expected OhMyRaspBlockException for Base64 tail-underflow payload");
-    } catch (Throwable t) {
-      if (!isBlockException(t)) {
-        throw new AssertionError("Expected *BlockException for Base64 payload, got " + t.getClass().getName(), t);
-      }
-    }
-  }
-
-  private static boolean isBlockException(Throwable t) {
-    Throwable cur = t;
-    while (cur != null) {
-      if (cur.getClass().getName().endsWith("BlockException")) {
-        return true;
-      }
-      cur = cur.getCause();
-    }
-    return false;
+    throw new AssertionError("Expected *BlockException for " + what + ", but the call returned");
   }
 }
 JAVA
 
-# run_case <image> <label> <probe-mode> <expected-line> <package>...
-#   The packages are mounted read-only and named in JAVA_TOOL_OPTIONS in the order given, as shirudo does
-#   for the upatches it loads (name order). <probe-mode> is "backport" or "primary": what the line that
-#   starts must do. <expected-line> is the line that must start (the value of ohmyrasp.agent.line).
+# selected <image> <case>: whether --target asks for this case.
+selected() {
+	case "$1:$2" in
+	*"$filter"*) ran=$((ran + 1)) ;;
+	*) return 1 ;;
+	esac
+}
+
+# run_case <image> <case> <jar-name>...
+#   The package's JAR is mounted under each name, and JAVA_TOOL_OPTIONS names them in the order given.
 run_case() {
 	image=$1
 	label=$2
-	probe_mode=$3
-	expected_line=$4
-	shift 4
-
-	if [ -n "$filter" ]; then
-		case "$image:$label" in
-		*"$filter"*) ;;
-		*) return 0 ;;
-		esac
-	fi
+	shift 2
+	selected "$image" "$label" || return 0
 
 	mounts=""
 	options=""
-	count=0
-	for pkg in "$@"; do
-		jar_path="$root/$pkg/$pkg.jar"
-		if [ ! -f "$jar_path" ]; then
-			echo "FAIL: missing $jar_path (run ./deploy/shirudo/build-all.sh --jar-only first)" >&2
-			exit 1
-		fi
-		mounts="$mounts -v $jar_path:/run/shirudo-java/$pkg.jar:ro"
-		options="${options:+$options }-javaagent:/run/shirudo-java/$pkg.jar"
-		count=$((count + 1))
+	for name in "$@"; do
+		mounts="$mounts -v $jar:/run/shirudo-java/$name:ro"
+		options="${options:+$options }-javaagent:/run/shirudo-java/$name"
 	done
-	# OpenJDK 8 reads at most 1024 bytes of JAVA_TOOL_OPTIONS and drops the rest without an error.
-	options_bytes=$(printf %s "$options" | wc -c)
-	if [ "$options_bytes" -ge 1024 ]; then
-		echo "FAIL: JAVA_TOOL_OPTIONS for $label is $options_bytes bytes; OpenJDK 8 keeps only 1024" >&2
-		exit 1
-	fi
 
-	echo "==> smoke-testing $image with $label ($count package(s), JAVA_TOOL_OPTIONS $options_bytes bytes)"
+	echo "==> smoke-testing $image, case $label"
 	stdout_file="$tmp_dir/${image##*:}-${label}.out"
 	stderr_file="$tmp_dir/${image##*:}-${label}.err"
 
@@ -229,7 +171,7 @@ run_case() {
 			mkdir -p /tmp/probe
 			env -u JAVA_TOOL_OPTIONS javac -d /tmp/probe /tmp/Probe.java
 			export JAVA_TOOL_OPTIONS="'"$options"'"
-			java -cp /tmp/probe Probe "'"$probe_mode"'"
+			java -cp /tmp/probe Probe
 			if [ -e /tmp/ohmyrasp-events.jsonl ]; then
 				echo "FAIL: /tmp/ohmyrasp-events.jsonl must not exist" >&2
 				exit 1
@@ -241,34 +183,35 @@ run_case() {
 		exit 1
 	fi
 
-	if ! grep -qx "PROBE_OK" "$stdout_file"; then
-		echo "FAIL: missing PROBE_OK for $image ($label)" >&2
-		cat "$stdout_file" >&2
-		cat "$stderr_file" >&2
-		exit 1
-	fi
-	if ! grep -qx "AGENT_LINE=$expected_line" "$stdout_file"; then
-		echo "FAIL: $image ($label) expected line $expected_line, the JVM reports: $(grep '^AGENT_LINE=' "$stdout_file")" >&2
-		cat "$stderr_file" >&2
-		exit 1
-	fi
+	for expected in "AGENT_STATE=installed" "PROBE_OK"; do
+		if ! grep -qx "$expected" "$stdout_file"; then
+			echo "FAIL: missing $expected for $image ($label)" >&2
+			cat "$stdout_file" >&2
+			cat "$stderr_file" >&2
+			exit 1
+		fi
+	done
 
-	python3 - "$stderr_file" "$image" "$label" "$probe_mode" "$count" <<'PY'
+	python3 - "$stderr_file" "$image ($label)" "$#" <<'PY'
 import json
 import sys
 
-stderr_path, image, label, probe_mode, packages = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
+stderr_path, case, jars = sys.argv[1], sys.argv[2], int(sys.argv[3])
 with open(stderr_path, "r", encoding="utf-8", errors="replace") as fh:
     text = fh.read()
 
-if "hook_latency" in text:
-    print(f"FAIL: {image} ({label}) emitted hook_latency on stderr:\n{text}", file=sys.stderr)
+
+def fail(message):
+    print(f"FAIL: {case} {message}; stderr:\n{text}", file=sys.stderr)
     sys.exit(1)
 
+
+if "hook_latency" in text:
+    fail("emitted hook_latency")
+
+starts = []
+refused = []
 detections = []
-starts = []    # the one line that started writes one of these
-skipped = []   # a JAR that started nothing: another line was active, or none fits
-failed = []
 for raw in text.splitlines():
     line = raw.strip()
     if line.startswith("[OHMYRASP] agent started"):
@@ -282,114 +225,55 @@ for raw in text.splitlines():
         obj = json.loads(line)
     except json.JSONDecodeError:
         continue
-    event = obj.get("event")
-    if event == "ohmyrasp-detection" or obj.get("kind") == "detection":
+    if obj.get("kind") == "detection":
         detections.append(obj)
-    elif event and event.startswith("ohmyrasp-java") and event.endswith("-agent-start"):
-        starts.append(line)
-    elif event == "ohmyrasp-agent-skipped":
-        skipped.append(obj)
-    elif event == "ohmyrasp-agent-start-failed":
-        failed.append(obj)
+    elif obj.get("event") == "ohmyrasp-agent-skipped":
+        refused.append(obj.get("reason"))
+    elif obj.get("event") == "ohmyrasp-agent-start-failed":
+        fail("the agent failed to start")
 
-if failed:
-    print(f"FAIL: {image} ({label}) a line failed to start: {failed}", file=sys.stderr)
-    sys.exit(1)
 if len(starts) != 1:
-    print(f"FAIL: {image} ({label}) expected exactly one agent line to start, got {len(starts)}:\n{text}", file=sys.stderr)
-    sys.exit(1)
-# Every JAR in JAVA_TOOL_OPTIONS reached its launcher: the one that started, and one skip line for each of
-# the others. A JAR the JVM dropped (OpenJDK 8 past 1024 bytes) would leave fewer lines.
-if len(starts) + len(skipped) != packages:
-    print(f"FAIL: {image} ({label}) {packages} package(s) in JAVA_TOOL_OPTIONS but {len(starts)} start and "
-          f"{len(skipped)} skip line(s):\n{text}", file=sys.stderr)
-    sys.exit(1)
+    fail(f"expected exactly one start line, got {len(starts)}")
+# One line for every JAR in JAVA_TOOL_OPTIONS: an option that never reached the JVM would leave fewer.
+if refused != ["already-active"] * (jars - 1):
+    fail(f"expected {jars - 1} refused as already-active, got {refused}")
+blocked = {d.get("hook") for d in detections if d.get("action") == "block"}
+missing = {"jndi", "readFile", "base64"} - blocked
+if missing:
+    fail(f"has no block event for {', '.join(sorted(missing))}")
 
-if len(detections) < 2:
-    print(f"FAIL: {image} ({label}) expected >= 2 detection JSON events on stderr, got {len(detections)}:\n{text}", file=sys.stderr)
-    sys.exit(1)
-
-hooks = " ".join(str(d.get("hook", "")).lower() for d in detections)
-if "jndi" not in hooks and "initialcontext" not in hooks:
-    print(f"FAIL: {image} ({label}) missing JNDI detection event on stderr: {detections}", file=sys.stderr)
-    sys.exit(1)
-if probe_mode == "primary":
-    if "base64" not in hooks:
-        print(f"FAIL: {image} ({label}) missing base64 detection event on stderr: {detections}", file=sys.stderr)
-        sys.exit(1)
-    if not any(d.get("hook") == "base64" and d.get("action") == "block" for d in detections):
-        print(f"FAIL: {image} ({label}) base64 detection was not recorded with action=block: {detections}", file=sys.stderr)
-        sys.exit(1)
-else:
-    if "file" not in hooks:
-        print(f"FAIL: {image} ({label}) missing file detection event on stderr: {detections}", file=sys.stderr)
-        sys.exit(1)
-
-print(f"OK smoke: {image} + {label} (start: {starts[0][:90]}; {len(skipped)} skipped, {len(detections)} detection JSON events on stderr)")
+print(f"OK smoke: {case}: {starts[0]}; {len(refused)} refused; {len(detections)} detections, all three attacks blocked")
 PY
 }
 
-# The universal package alone: each JVM gets the line that fits it.
-run_case "eclipse-temurin:8" "ohmyrasp" backport java8 ohmyrasp
-run_case "eclipse-temurin:11" "ohmyrasp" backport java11 ohmyrasp
-run_case "eclipse-temurin:17" "ohmyrasp" backport java17 ohmyrasp
-run_case "eclipse-temurin:21" "ohmyrasp" primary primary ohmyrasp
-run_case "eclipse-temurin:25" "ohmyrasp" primary primary ohmyrasp
-
-# One package per line, on the JDKs it covers.
-run_case "eclipse-temurin:8" "ohmyrasp-java8" backport java8 ohmyrasp-java8
-run_case "eclipse-temurin:11" "ohmyrasp-java11" backport java11 ohmyrasp-java11
-run_case "eclipse-temurin:17" "ohmyrasp-java17" backport java17 ohmyrasp-java17
-run_case "eclipse-temurin:21" "ohmyrasp-java17" backport java17 ohmyrasp-java17
-run_case "eclipse-temurin:21" "ohmyrasp-java21" primary primary ohmyrasp-java21
-run_case "eclipse-temurin:25" "ohmyrasp-java21" primary primary ohmyrasp-java21
-
-# A mixed host: every package at once, in the order shirudo writes them (byte order of the names).
-# `ohmyrasp` comes first, so its launcher picks the line for the JVM and the other four JARs skip.
-all_packages=$(cd "$root" && for d in ohmyrasp ohmyrasp-java8 ohmyrasp-java11 ohmyrasp-java17 ohmyrasp-java21; do echo "$d"; done | LC_ALL=C sort)
-# shellcheck disable=SC2086 # one package name per word
-run_case "eclipse-temurin:8" "mixed" backport java8 $all_packages
-# shellcheck disable=SC2086
-run_case "eclipse-temurin:11" "mixed" backport java11 $all_packages
-# shellcheck disable=SC2086
-run_case "eclipse-temurin:17" "mixed" backport java17 $all_packages
-# shellcheck disable=SC2086
-run_case "eclipse-temurin:21" "mixed" primary primary $all_packages
-# shellcheck disable=SC2086
-run_case "eclipse-temurin:25" "mixed" primary primary $all_packages
-
-# Control: OpenJDK 8 handles a JAVA_TOOL_OPTIONS of 1024 bytes or more without an error (JDK-8288483). Pad the
-# mixed host's options to 1024 bytes: the launcher lines the mixed case counts must be gone.
+# OpenJDK 8 loses a JAVA_TOOL_OPTIONS of 1024 bytes or more without an error (JDK-8288483).
 run_java8_limit_control() {
-	if [ -n "$filter" ]; then
-		case "eclipse-temurin:8:limit" in
-		*"$filter"*) ;;
-		*) return 0 ;;
-		esac
-	fi
-	mounts=""
-	options=""
-	for pkg in "$@"; do
-		mounts="$mounts -v $root/$pkg/$pkg.jar:/run/shirudo-java/$pkg.jar:ro"
-		options="${options:+$options }-javaagent:/run/shirudo-java/$pkg.jar"
-	done
-	short=$(printf %s "$options" | wc -c)
-	pad_bytes=$((1024 - short - 7))
-	pad=$(head -c "$pad_bytes" /dev/zero | tr '\0' x)
-	padded="-Dpad=$pad $options"
+	selected "eclipse-temurin:8" "limit" || return 0
+
+	option="-javaagent:/run/shirudo-java/ohmyrasp.jar"
+	pad_bytes=$((1024 - $(printf %s "$option" | wc -c) - 7))
+	padded="-Dpad=$(head -c "$pad_bytes" /dev/zero | tr '\0' x) $option"
 	padded_bytes=$(printf %s "$padded" | wc -c)
-	echo "==> smoke-testing eclipse-temurin:8 limit control (JAVA_TOOL_OPTIONS $padded_bytes bytes)"
-	# shellcheck disable=SC2086
-	lines=$(docker run --rm $mounts eclipse-temurin:8 sh -c "JAVA_TOOL_OPTIONS='$padded' java -version" 2>&1 \
-		| grep -c '"event":"ohmyrasp' || true)
-	if [ "$padded_bytes" -lt 1024 ] || [ "$lines" -ne 0 ]; then
-		echo "FAIL: Java 8 with a $padded_bytes-byte JAVA_TOOL_OPTIONS wrote $lines OhMyRASP line(s); expected the JVM to lose every agent." >&2
+	echo "==> smoke-testing eclipse-temurin:8, case limit (JAVA_TOOL_OPTIONS of $padded_bytes bytes)"
+	output=$(docker run --rm -v "$jar:/run/shirudo-java/ohmyrasp.jar:ro" eclipse-temurin:8 \
+		sh -c "JAVA_TOOL_OPTIONS='$padded' java -version" 2>&1)
+	if ! printf '%s\n' "$output" | grep -q '^openjdk version' || printf '%s\n' "$output" | grep -q 'agent started'; then
+		echo "FAIL: Java 8 with a $padded_bytes-byte JAVA_TOOL_OPTIONS should start without the agent; it wrote:" >&2
+		printf '%s\n' "$output" >&2
 		echo "      If OpenJDK 8 changed, review the Java 8 limit text in deploy/shirudo/gen-readmes.py." >&2
 		exit 1
 	fi
-	echo "OK smoke: eclipse-temurin:8 limit control ($padded_bytes bytes: $lines of $# OhMyRASP lines reached the JVM)"
+	echo "OK smoke: eclipse-temurin:8 (limit): the JVM started without the agent at $padded_bytes bytes"
 }
-# shellcheck disable=SC2086
-run_java8_limit_control $all_packages
 
+for java in 8 11 17 21 25; do
+	run_case "eclipse-temurin:$java" package ohmyrasp.jar
+	run_case "eclipse-temurin:$java" twice ohmyrasp.jar ohmyrasp-copy.jar
+done
+run_java8_limit_control
+
+if [ "$ran" -eq 0 ]; then
+	echo "FAIL: --target $filter matches no case" >&2
+	exit 2
+fi
 echo "ALL SMOKE TESTS PASSED"

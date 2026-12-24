@@ -5,11 +5,12 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/events.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
 source acceptance/lib/attack-tools.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_RMI_REGISTRY_DIRECT_IMAGE:-vulhub/j2ee:8u111}"
 attack_image="${OHMYRASP_VULHUB_RMI_REGISTRY_DIRECT_ATTACK_IMAGE:-vulhub/j2ee:8u222}"
@@ -66,7 +67,7 @@ wait_for_registry() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 60); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
@@ -75,7 +76,7 @@ wait_for_protected_startup() {
 
   cat "$protected_log" >&2 || true
   docker logs "$protected_name" >&2 || true
-  echo "missing Java8 agent startup event for RMI Registry direct acceptance" >&2
+  echo "missing agent start event for RMI Registry direct acceptance" >&2
   exit 1
 }
 
@@ -108,16 +109,6 @@ wait_for_marker() {
   return 1
 }
 
-wait_for_block_event() {
-  for _ in $(seq 1 20); do
-    if grep -Eq '"algorithm":"java8_deserialization_gadget_class".*"action":"block"' "$protected_log"; then
-      return
-    fi
-    sleep 1
-  done
-  return 1
-}
-
 start_baseline() {
   docker run -d --name "$baseline_name" --network host \
     -e RMIIP=127.0.0.1 \
@@ -127,11 +118,11 @@ start_baseline() {
 
 start_protected() {
   docker run -d --name "$protected_name" --network host \
-    -v "${host_agent_jar}:/tmp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/tmp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/tmp/ohmyrasp-logs" \
     -e RMIIP=127.0.0.1 \
     "$image" \
-    bash -lc 'java -javaagent:/tmp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/tmp/ohmyrasp-logs/events.jsonl -Dohmyrasp.java8.block=true -Djdk.xml.enableTemplatesImplDeserialization=true -Djava.rmi.server.hostname=${RMIIP} -Djava.security.manager -Djava.security.policy=/root/client.policy -cp /root/train-1.0-SNAPSHOT-all.jar train.rmi.Server' \
+    bash -lc 'java -javaagent:/tmp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/tmp/ohmyrasp-logs/events.jsonl -Dohmyrasp.block=true -Djdk.xml.enableTemplatesImplDeserialization=true -Djava.rmi.server.hostname=${RMIIP} -Djava.security.manager -Djava.security.policy=/root/client.policy -cp /root/train-1.0-SNAPSHOT-all.jar train.rmi.Server' \
     >/dev/null
   wait_for_registry "$protected_name" "$protected_dir"
   wait_for_protected_startup
@@ -156,27 +147,20 @@ run_baseline() {
 
 run_protected() {
   start_protected
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected RMI Registry direct container produced a detection before exploit traffic" >&2
     exit 1
   fi
 
   docker exec "$protected_name" rm -f "$success_file"
-  receipt_offset=$(wc -c < "$protected_log")
   run_exploit "$protected_dir"
 
-  if ! wait_for_block_event; then
-    cat "$protected_log" >&2 || true
-    docker logs "$protected_name" >&2 || true
-    cat "${protected_dir}/rmi-registry-direct-client.log" >&2 || true
-    echo "missing java8_deserialization_gadget_class block event for RMI Registry direct exploit" >&2
-    exit 1
-  fi
-  python3 scripts/evidence/check_functor_block.py "$protected_log" "$receipt_offset" org.apache.commons.collections.functors
+  ohmyrasp_expect_block "$protected_log" "RMI Registry direct exploit" \
+    deserialization_blacklist deserialization_rmi_transport
   if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
     cat "$protected_log" >&2 || true
-    echo "protected RMI Registry direct exploit created ${success_file} despite Java8 RASP" >&2
+    echo "protected RMI Registry direct exploit created ${success_file} despite the agent" >&2
     exit 1
   fi
 

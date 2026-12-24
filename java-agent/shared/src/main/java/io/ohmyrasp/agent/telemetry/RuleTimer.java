@@ -68,12 +68,6 @@ public final class RuleTimer {
    * Atomically drains all non-zero counters from the shared timer and formats chunked JSON spool
    * lines with at most {@value #DEFAULT_MAX_RULES_PER_LINE} rules per line.
    */
-  public static List<String> drainAndFormatLines(
-      long windowMs, String timestampJson, int maxRulesPerLine) {
-    return SHARED.drainLines(windowMs, timestampJson, maxRulesPerLine);
-  }
-
-  /** Atomically drains the shared timer using the default 32-rule chunk limit. */
   public static List<String> drainAndFormatLines(long windowMs, String timestampJson) {
     return SHARED.drainLines(windowMs, timestampJson, DEFAULT_MAX_RULES_PER_LINE);
   }

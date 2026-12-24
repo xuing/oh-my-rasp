@@ -1,5 +1,5 @@
-# Local image for running probes on every agent line: the Gradle builder image
-# (JDK 25, Python) plus the other LTS runtimes that lines.toml names.
+# Local image for running the probes: the Gradle builder image (JDK 25, Python)
+# plus the other LTS runtimes that lines.toml names.
 # java-agent/scripts/check-agent.sh builds it; CI installs each JDK with setup-java instead.
 ARG GRADLE_IMAGE
 FROM eclipse-temurin:8 AS jdk8

@@ -1,7 +1,6 @@
 [applies]
-family = "primary"
 min_jdk = 9
-why = "the fixture sets application filters through java.io.ObjectInputFilter, an API of Java 9, and asserts the primary agent's stream-filter receipts, which the backport agents do not give"
+why = "the fixture sets application filters through java.io.ObjectInputFilter, an API of Java 9"
 
 [[fixture]]
 flag = "--c3p0-dir"

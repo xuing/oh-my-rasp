@@ -1,10 +1,5 @@
 package io.ohmyrasp.agent.rules.product.elasticsearch;
 
-import java.lang.instrument.ClassFileTransformer;
-import java.security.ProtectionDomain;
-import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassVisitor;
-import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
@@ -47,21 +42,5 @@ public final class Lz4TransportVisitor {
         }
       }
     };
-  }
-
-  public abstract static class Transformer implements ClassFileTransformer {
-    private final String hooks;
-    protected Transformer(Class<?> hooks) { this.hooks = Type.getInternalName(hooks); }
-    @Override public byte[] transform(ClassLoader loader, String name, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
-      if (!OWNER.equals(name) || bytes == null || io.ohmyrasp.agent.http.RequestBodyVisitor.isOsgiLoader(loader)) return null;
-      ClassReader reader = new ClassReader(bytes);
-      ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
-      reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
-        @Override public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-          return wrap(super.visitMethod(access, name, desc, signature, exceptions), access, name, desc, hooks);
-        }
-      }, 0);
-      return writer.toByteArray();
-    }
   }
 }

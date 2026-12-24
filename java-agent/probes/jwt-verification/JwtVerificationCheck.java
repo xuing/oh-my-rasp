@@ -37,15 +37,12 @@ public class JwtVerificationCheck {
     AtomicInteger receipts = new AtomicInteger();
     SecurityException denied = new SecurityException("offline receiver always denies");
     FilterChain chain = (req, res) -> { receipts.incrementAndGet(); throw denied; };
-    boolean primary = "main".equals(args[1]);
-    Class<?> hooks = Class.forName(primary ? "io.ohmyrasp.agent.hook.OhMyRaspHooks"
-        : "io.ohmyrasp.agent.java" + args[1] + ".Java" + args[1] + "RaspHooks");
-    if (primary) hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, request, null);
-    else hooks.getMethod("beforeHttpRequest", Object.class).invoke(null, request);
+    Class<?> hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
+    hooks.getMethod("enterHttpRequest", Object.class, Object.class).invoke(null, request, null);
     try {
       checkScenarios(mode, filter, request, receipts, denied, chain);
     } finally {
-      hooks.getMethod(primary ? "exitHttpRequest" : "afterHttpRequest").invoke(null);
+      hooks.getMethod("exitHttpRequest").invoke(null);
     }
   }
 
@@ -60,7 +57,7 @@ public class JwtVerificationCheck {
       } catch (RuntimeException failure) {
         if (failure == denied) outcome = "receiver";
         else if (failure instanceof SignatureVerificationException) outcome = "verifier";
-        else if (failure.getClass().getSimpleName().endsWith("RaspBlockException")) outcome = "agent";
+        else if (failure.getClass().getSimpleName().equals("OhMyRaspBlockException")) outcome = "agent";
         else throw failure;
       }
       String expected = "stop".equals(scenario) ? "stopped" : "rethrow".equals(scenario) ? "verifier" :

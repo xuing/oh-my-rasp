@@ -10,10 +10,9 @@ import java.nio.file.Paths;
  */
 public final class OwnWritesCheck {
   public static void main(String[] args) throws Exception {
-    String track = args[0];
-    Path target = Paths.get(args[1]);
+    Path target = Paths.get(args[0]);
     boolean denied = false;
-    try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope(track, "weekly")) {
+    try (HttpTransportCheck.Scope ignored = new HttpTransportCheck.Scope("weekly")) {
       try (FileOutputStream out = new FileOutputStream(target.toFile())) {
         out.write(1);
       }

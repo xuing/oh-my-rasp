@@ -257,7 +257,7 @@ final class HookMissLifecycleTest {
   }
 
   private static void miss(String className, ProtectionDomain domain) {
-    HookMisses.miss(TABLE.forClass(className)[0], "U", plainClass(className), domain, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(TABLE.forClass(className)[0], plainClass(className), domain, HookMisses.NO_AGENT_CALL, null);
   }
 
   private static int workerThreads() {

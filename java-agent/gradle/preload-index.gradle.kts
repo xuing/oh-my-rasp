@@ -1,16 +1,14 @@
-// Applied by the root build to agents/java8, agents/java11, agents/java17 and agents/java21.
+// Applied by agents/all, which sets extra["preloadLoweredClasses"] (the directory the lowering wrote) and
+// extra["preloadLoweredBy"] (the task that wrote it).
 //
-// Writes META-INF/ohmyrasp/preload/<module>.txt into the module's main output: the binary name of every class of
-// this module and of :shared, one per line, and of each ASM class those use, directly or through other ASM classes,
-// under the name the agent JARs relocate it to. The primary line (agents/java21) lists only the :shared classes its
-// own classes reach, directly or through other :shared classes: it does not use the backports' decisions and
-// runtime (io.ohmyrasp.agent.backport), which it would otherwise initialise for nothing. The line's entry class loads and initialises each of them before it
-// registers a transformer (io.ohmyrasp.agent.util.Preload), so no hook and no transformer loads a class of ours
-// for the first time inside an instrumented JDK call, where loading a class can re-enter the hook. Left out: the
-// launcher package (the launcher and the entry classes, loaded before the line starts, one of which per JAR) and
-// the module's entry class (the system class loader defines it before the line appends its JAR to the bootstrap
-// search). The universal JAR carries the three lists and each line reads its own, so a line never loads another
-// line's classes. The rule-cases probe fails when a class of ours loads during an operation.
+// Writes META-INF/ohmyrasp/preload/java21.txt: the binary name of every class of the agent as lowered, the stand-in
+// classes the lowering added (under io/ohmyrasp/agent/lowered/) among them, of each :shared class those reach,
+// directly or through other :shared classes, and of each ASM class those use, under the name the JAR relocates it
+// to. The agent's entry loads and initialises each of them before it registers a transformer
+// (io.ohmyrasp.agent.util.Preload), so no hook and no transformer loads a class of ours for the first time inside
+// an instrumented JDK call, where loading a class can re-enter the hook. Left out: the launcher package (loaded
+// before the agent starts) and the agent's entry class (the system class loader defines it before the agent appends
+// its JAR to the bootstrap search). The rule-cases probe fails when a class of ours loads during an operation.
 import java.util.zip.ZipFile
 
 /**
@@ -55,35 +53,22 @@ object PreloadClassRefs {
     }
 }
 
-// :agents:all lists the lowered primary: it names the classes directory the lowering wrote and the task that
-// wrote it, and the list then also holds the stand-in classes the lowering added (under io/ohmyrasp/agent/lowered/).
-val loweredClasses = if (extra.has("preloadLoweredClasses")) {
-    @Suppress("UNCHECKED_CAST")
-    extra["preloadLoweredClasses"] as Provider<Directory>
-} else null
-val preloadModule = if (loweredClasses != null) "java21" else name
-// The class the launcher starts: the system class loader defines it before the line appends its JAR to the
+@Suppress("UNCHECKED_CAST")
+val loweredClasses = extra["preloadLoweredClasses"] as Provider<Directory>
+// The class the launcher starts: the system class loader defines it before the agent appends its JAR to the
 // bootstrap search, so loading it again there would define a second, unused copy.
-val entryClass = if (preloadModule == "java21") "io/ohmyrasp/agent/OhMyRaspAgent.class"
-    else "io/ohmyrasp/agent/$name/OhMyRaspJava${name.removePrefix("java")}Agent.class"
-// The primary line uses a part of :shared; the backports use all of it.
-val reachableSharedOnly = preloadModule == "java21"
+val entryClass = "io/ohmyrasp/agent/OhMyRaspAgent.class"
 val preloadDir = layout.buildDirectory.dir("generated/preload-index")
-val runtimeJars = configurations.named(if (loweredClasses != null) "oneRuntime" else "runtimeClasspath")
-    .map { classpath -> classpath.filter { it.name.endsWith(".jar") } }
-val ownClasses = loweredClasses?.let { provider { it } }
-    ?: extensions.getByType<SourceSetContainer>().named("main").map { it.java.destinationDirectory }
-val ownClassesTask = if (loweredClasses != null) extra["preloadLoweredBy"] as String else "compileJava"
+val runtimeJars = configurations.named("agentRuntime").map { classpath -> classpath.filter { it.name.endsWith(".jar") } }
+val ownClassesTask = extra["preloadLoweredBy"] as String
 
 val generatePreloadIndex = tasks.register("generatePreloadIndex") {
     group = "build"
-    description = "Lists the classes the line loads before it registers a transformer."
+    description = "Lists the classes the agent loads before it registers a transformer."
     val jarsOnClasspath = runtimeJars
-    val own = ownClasses.flatMap { it }
+    val own = loweredClasses
     val output = preloadDir
-    val module = preloadModule
     val entry = entryClass
-    val reachableShared = reachableSharedOnly
     inputs.files(jarsOnClasspath).withPropertyName("runtimeJars")
     inputs.dir(own).withPropertyName("ownClasses")
     outputs.dir(output)
@@ -120,17 +105,15 @@ val generatePreloadIndex = tasks.register("generatePreloadIndex") {
                 moduleClasses += name
             }
         }
-        if (reachableShared) {
-            // Only the :shared classes the module's classes name, and those they name in turn.
-            val keep = moduleClasses.toMutableSet()
-            val queue = ArrayDeque(moduleClasses)
-            while (queue.isNotEmpty()) {
-                for (ref in PreloadClassRefs.of(classes.getValue(queue.removeFirst()))) {
-                    if (ref in sharedClasses && keep.add(ref)) queue += ref
-                }
+        // Only the :shared classes the agent's classes name, and those they name in turn.
+        val keep = moduleClasses.toMutableSet()
+        val queue = ArrayDeque(moduleClasses)
+        while (queue.isNotEmpty()) {
+            for (ref in PreloadClassRefs.of(classes.getValue(queue.removeFirst()))) {
+                if (ref in sharedClasses && keep.add(ref)) queue += ref
             }
-            classes.keys.retainAll(keep)
         }
+        classes.keys.retainAll(keep)
         // The ASM classes ours use, and what those use in turn.
         val asmUsed = sortedSetOf<String>()
         val pending = ArrayDeque(classes.values.flatMap { PreloadClassRefs.of(it) }.filter { it.startsWith(asmPrefix) })
@@ -150,14 +133,8 @@ val generatePreloadIndex = tasks.register("generatePreloadIndex") {
         val names = sortedSetOf<String>()
         classes.keys.forEach { names += it.replace('/', '.') }
         asmUsed.forEach { names += "io.ohmyrasp.agent.shaded.asm." + it.removePrefix(asmPrefix).replace('/', '.') }
-        val file = output.get().file("META-INF/ohmyrasp/preload/$module.txt").asFile
+        val file = output.get().file("META-INF/ohmyrasp/preload/java21.txt").asFile
         file.parentFile.mkdirs()
         file.writeText(names.joinToString("") { it + "\n" })
-    }
-}
-
-if (loweredClasses == null) {
-    extensions.getByType<SourceSetContainer>().named("main") {
-        output.dir(mapOf("builtBy" to generatePreloadIndex), preloadDir)
     }
 }

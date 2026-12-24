@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 
 public final class RequestContext implements io.ohmyrasp.agent.rules.request.HttpRequestView {
-  /** The body cap, the same on every agent line: see {@link RequestBody#MAX_UNITS}. */
+  /** The body cap: see {@link RequestBody#MAX_UNITS}. */
   private static final int MAX_BODY_CHARS = RequestBody.MAX_UNITS;
   private static final java.util.concurrent.atomic.AtomicReferenceFieldUpdater<RequestContext, Recorded> RECORDED =
       java.util.concurrent.atomic.AtomicReferenceFieldUpdater.newUpdater(RequestContext.class, Recorded.class, "recorded");

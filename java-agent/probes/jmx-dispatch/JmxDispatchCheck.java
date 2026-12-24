@@ -76,7 +76,7 @@ public class JmxDispatchCheck {
     }
   }
 
-  private static void checkAttributeRead(String track, String mode) throws Exception {
+  private static void checkAttributeRead(String mode) throws Exception {
     for (Object value : new Object[]{null, "weekly", Integer.valueOf(7)}) {
       BadAttributeValueExpException original = new BadAttributeValueExpException(value);
       java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
@@ -89,8 +89,7 @@ public class JmxDispatchCheck {
           throw new AssertionError("JMX exception changed during round trip");
       }
     }
-    Class<?> hooks = Class.forName("main".equals(track) ? "io.ohmyrasp.agent.hook.OhMyRaspHooks"
-        : "io.ohmyrasp.agent.java" + track + ".Java" + track + "RaspHooks");
+    Class<?> hooks = Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks");
     java.lang.reflect.Method select = hooks.getMethod("jmxAttributeDisplayReceiver", Object.class);
     Selection report = new Selection();
     Object receiver = select.invoke(null, report);
@@ -103,7 +102,7 @@ public class JmxDispatchCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    String track = args[0], mode = args[1];
+    String mode = args[0];
     boolean observe = "observe".equals(mode);
     MBeanServer server = ManagementFactory.getPlatformMBeanServer();
     ObjectName name = new ObjectName("reports:type=Catalog");
@@ -117,8 +116,8 @@ public class JmxDispatchCheck {
     server.registerMBean(new StandardMBean(reports, ReportsMBean.class), name);
     Selection selection = new Selection();
     String source = "https://catalog.example.invalid/config.xml";
-    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(track, "weekly")) {
-      checkAttributeRead(track, mode);
+    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("weekly")) {
+      checkAttributeRead(mode);
       boolean denied = false;
       try {
         server.invoke(name, "updateSelection", new Object[]{selection}, new String[]{"java.lang.Object"});
@@ -185,7 +184,7 @@ public class JmxDispatchCheck {
         server.invoke(name, "setConfigSource", new Object[]{source}, new String[]{"java.lang.String"});
       } catch (Exception ex) {
         if (!HttpTransportCheck.blocked(ex)) throw ex;
-        if (!observe && !ex.getClass().getSimpleName().endsWith("RaspBlockException"))
+        if (!observe && !ex.getClass().getSimpleName().equals("OhMyRaspBlockException"))
           throw new AssertionError("JMX wrapped the agent's block", ex);
         denied = true;
       }

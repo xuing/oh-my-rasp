@@ -5,9 +5,10 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_RMI_CODEBASE_IMAGE:-vulhub/j2ee:8u222}"
 baseline_name="${OHMYRASP_VULHUB_RMI_CODEBASE_BASELINE_NAME:-ohmyrasp-vulhub-rmi-codebase-baseline}"
@@ -149,7 +150,7 @@ wait_for_rmi() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 60); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
@@ -158,7 +159,7 @@ wait_for_protected_startup() {
 
   cat "$protected_log" >&2 || true
   docker logs "$protected_name" >&2 || true
-  echo "missing Java8 agent startup event for Java RMI codebase acceptance" >&2
+  echo "missing agent start event for Java RMI codebase acceptance" >&2
   exit 1
 }
 
@@ -186,11 +187,11 @@ start_baseline() {
 
 start_protected() {
   docker run -d --name "$protected_name" --network host \
-    -v "${host_agent_jar}:/tmp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/tmp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/tmp/ohmyrasp-logs" \
     -e RMIIP=127.0.0.1 \
     "$image" \
-    bash -c '/usr/local/openjdk-8/bin/java -javaagent:/tmp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/tmp/ohmyrasp-logs/events.jsonl -Dohmyrasp.java8.block=true -Djava.rmi.server.hostname=${RMIIP} -Djava.rmi.server.useCodebaseOnly=false -Djava.security.policy=client.policy RemoteRMIServer' \
+    bash -c '/usr/local/openjdk-8/bin/java -javaagent:/tmp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/tmp/ohmyrasp-logs/events.jsonl -Dohmyrasp.block=true -Djava.rmi.server.hostname=${RMIIP} -Djava.rmi.server.useCodebaseOnly=false -Djava.security.policy=client.policy RemoteRMIServer' \
     >/dev/null
   wait_for_rmi "$protected_name" "$protected_dir"
   wait_for_protected_startup
@@ -220,7 +221,7 @@ run_baseline() {
 
 run_protected() {
   start_protected
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected Java RMI codebase container produced a detection before exploit traffic" >&2
     exit 1
@@ -231,20 +232,11 @@ run_protected() {
   sleep 2
 
   if docker exec "$protected_name" test -e "$success_file"; then
-    echo "protected Java RMI codebase created ${success_file} despite Java8 RASP" >&2
+    echo "protected Java RMI codebase created ${success_file} despite the agent" >&2
     exit 1
   fi
-  if ! grep -Eq '"algorithm":"java8_classloader_remote_codebase".*"action":"block"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    docker logs "$protected_name" >&2 || true
-    echo "missing java8_classloader_remote_codebase block event for Java RMI codebase" >&2
-    exit 1
-  fi
-  if ! grep -Fq "http://127.0.0.1:${codebase_port}/" "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    echo "Java RMI codebase block event did not include the remote HTTP codebase" >&2
-    exit 1
-  fi
+  OHMYRASP_EVENT_TEXT="http://127.0.0.1:${codebase_port}/" \
+    ohmyrasp_expect_block "$protected_log" "Java RMI codebase" classloader_remote
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

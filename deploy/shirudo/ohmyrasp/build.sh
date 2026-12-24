@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build the universal OhMyRASP shirudo upatch jar (every Java line, 8 to 25) and optional .bee package:
+# Build the standalone OhMyRASP agent JAR for shirudo (one JAR for Java 8 and every later version) and, unless
+# --jar-only is given, its signed .bee package:
 #   deploy/shirudo/ohmyrasp/build.sh [--jar-only] [--mode block|monitor] [--outside-request block|log] <version> [bpm build options...]
 # --outside-request log bakes outside_request=log: a finding on a thread that serves no HTTP request is logged and
 # the operation runs; inside a request nothing changes. The default, block, blocks it as inside one.
@@ -91,12 +92,10 @@ start=$PWD
 if command -v gradle >/dev/null 2>&1; then
 	(
 		cd "$java_agent_dir"
-		OHMYRASP_SHIRUDO_MODE="$mode" gradle --no-daemon \
+		gradle --no-daemon \
 			"$gradle_task" \
 			"-PshirudoMode=$mode" \
-			"-PshirudoOutsideRequest=$outside_request" \
-			"-Pohmyrasp.shirudo.mode=$mode" \
-			"-Pohmyrasp.mode=$mode"
+			"-PshirudoOutsideRequest=$outside_request"
 	)
 else
 	# The image is the one java-agent/Dockerfile pins, resolved the way CI does; the build runs as the caller.
@@ -108,7 +107,6 @@ else
 		-u "$(id -u):$(id -g)" \
 		-e HOME=/tmp/gradle-home \
 		-e GRADLE_USER_HOME=/gradle-home \
-		-e "OHMYRASP_SHIRUDO_MODE=$mode" \
 		-v "$gradle_home:/gradle-home" \
 		-v "$java_agent_dir:/workspace" \
 		-w /workspace \
@@ -116,14 +114,12 @@ else
 		gradle --no-daemon --no-problems-report --project-cache-dir /tmp/gradle-proj-pkg \
 		"$gradle_task" \
 		"-PshirudoMode=$mode" \
-		"-PshirudoOutsideRequest=$outside_request" \
-		"-Pohmyrasp.shirudo.mode=$mode" \
-		"-Pohmyrasp.mode=$mode"
+		"-PshirudoOutsideRequest=$outside_request"
 fi
 
 src_jar="$java_agent_dir/agents/all/build/libs/$jar_name"
 [ -f "$src_jar" ] || { echo "missing built jar: $src_jar" >&2; exit 1; }
-"$repo_root/deploy/shirudo/lib/verify-preload.sh" "$src_jar" java21 java17 java11 java8
+"$repo_root/deploy/shirudo/lib/verify-preload.sh" "$src_jar" java21
 cp "$src_jar" "$pkg/$jar_name"
 
 # The `fixes` list of the Beefile says which advisories the loaded agent blocks, which only a block build does.

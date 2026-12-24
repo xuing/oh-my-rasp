@@ -1,8 +1,6 @@
 package io.ohmyrasp.agent.rules.product.rocketmq;
 
 import java.util.List;
-import java.util.function.IntFunction;
-import java.util.function.IntPredicate;
 
 /** Execution boundaries for server launchers that consume mutable configuration. */
 public final class RocketMqFilterServer {
@@ -15,59 +13,34 @@ public final class RocketMqFilterServer {
     return name != null && (OWNER.equals(name) || name.startsWith(OWNER + "$"));
   }
 
-  // Anonymous classes, not lambdas: the backport command decision runs these, and a lambda links at run time.
-  public static boolean directlyCallsProcessApi(final StackTraceElement[] stack) {
-    return directOwner(stack.length, new IntFunction<String>() {
-      public String apply(int i) {
-        return stack[i].getClassName();
-      }
-    }, new IntPredicate() {
-      public boolean test(int i) {
-        return isProcessApi(stack[i]);
-      }
-    }) != null;
-  }
-
-  /** Class-name stack captured inside a process API entry hook, innermost frame first. */
-  public static String directOwner(final List<String> stack) {
+  /**
+   * The filter server manager when it, or its own shell helper for it, is what called the process API; else null.
+   * {@code stack} holds the class names of a stack captured inside a process API entry hook, innermost frame first.
+   */
+  public static String directOwner(List<String> stack) {
     if (stack == null) {
       return null;
     }
-    return directOwner(stack.size(), new IntFunction<String>() {
-      public String apply(int i) {
-        return stack.get(i);
-      }
-    }, new IntPredicate() {
-      public boolean test(int i) {
-        return "java.lang.ProcessImpl".equals(stack.get(i)) || "java.lang.ProcessBuilder".equals(stack.get(i))
-            || "java.lang.Runtime".equals(stack.get(i));
-      }
-    });
-  }
-
-  private static String directOwner(int depth, IntFunction<String> name, IntPredicate processApi) {
-    for (int i = 0; i < depth; i++) {
-      if (processApi.test(i)) {
-        do {
-          i++;
-        } while (i < depth && processApi.test(i));
-        if (i == depth) {
-          return null;
-        }
-        String caller = name.apply(i);
-        if (DELEGATE.equals(caller) && i + 1 < depth) {
-          caller = name.apply(i + 1);
-        }
-        return isOwner(caller) ? caller : null;
-      }
+    int depth = stack.size();
+    int i = 0;
+    while (i < depth && !isProcessApi(stack.get(i))) {
+      i++;
     }
-    return null;
+    while (i < depth && isProcessApi(stack.get(i))) {
+      i++;
+    }
+    if (i == depth) {
+      return null;
+    }
+    String caller = stack.get(i);
+    if (DELEGATE.equals(caller) && i + 1 < depth) {
+      caller = stack.get(i + 1);
+    }
+    return isOwner(caller) ? caller : null;
   }
 
-  private static boolean isProcessApi(StackTraceElement frame) {
-    return ("java.lang.ProcessImpl".equals(frame.getClassName()) && "start".equals(frame.getMethodName()))
-        || ("java.lang.ProcessBuilder".equals(frame.getClassName())
-            && ("start".equals(frame.getMethodName()) || "startPipeline".equals(frame.getMethodName())))
-        || ("java.lang.Runtime".equals(frame.getClassName()) && "exec".equals(frame.getMethodName()));
+  private static boolean isProcessApi(String className) {
+    return "java.lang.ProcessImpl".equals(className) || "java.lang.ProcessBuilder".equals(className)
+        || "java.lang.Runtime".equals(className);
   }
 }

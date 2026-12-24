@@ -185,7 +185,7 @@ final class OhMyRaspHooksRequestBodyTest {
 
   /**
    * A request rule names the one field it decided on, a header included, and not the value: its details withhold
-   * that. Java8RequestBodyTest has the same table.
+   * that.
    */
   @Test
   void aRequestRuleNamesTheFieldItDecidedOnWithoutItsValue() {
@@ -217,7 +217,6 @@ final class OhMyRaspHooksRequestBodyTest {
     assertFalse(recorded.contains("input_value"), recorded);
   }
 
-  /** Java8RequestBodyTest has the same. */
   @Test
   void anUploadIsNamedUntilTheFormItCameWithIsRead() {
     FormRequest request = new FormRequest(Map.of("note", new String[] {"hunter2-Secret"}));

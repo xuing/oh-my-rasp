@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Block scope on the primary, as on the backports (Java8OutsideRequestTest there): a finding with request evidence
+ * Which findings block in block mode: a finding with request evidence
  * blocks wherever it runs; outside a request an intrinsic finding blocks whatever {@code outside_request} says, a
  * request-only finding logs whatever it says, and a context-dependent one follows it (block by default).
  */
@@ -59,9 +59,9 @@ final class OutsideRequestTest {
   }
 
   /**
-   * The cloud metadata address outside a request follows the setting, as the backports decided on main: it blocks by
-   * default and logs under log only. An ftp: URL a job fetches is one of the primary's request-only SSRF rules: it
-   * logs outside a request whatever the setting says. Inside a request both block.
+   * The cloud metadata address outside a request follows the setting: it blocks by default and logs under log only. An
+   * ftp: URL a job fetches falls under a request-only SSRF rule: it logs outside a request whatever the setting says.
+   * Inside a request both block.
    */
   @Test
   void theMetadataAddressFollowsTheSettingAndARequestOnlyRuleLogsOutsideARequest() throws Exception {
@@ -104,7 +104,7 @@ final class OutsideRequestTest {
 
   /**
    * An exchange with no captured origin that runs on a thread serving a request is inside that request: the active
-   * request is the fallback, as on the backports. With log only, the metadata destination still blocks there.
+   * request is the fallback. With log only, the metadata destination still blocks there.
    */
   @Test
   void anExchangeWithoutACapturedOriginOnARequestThreadIsInsideThatRequest() {
@@ -172,7 +172,7 @@ final class OutsideRequestTest {
 
   /**
    * An HTTP client exchange submitted inside a request carries it onto the thread that runs the exchange: the
-   * metadata destination blocks there with log only, as on the backports. Submitted outside a request it logs.
+   * metadata destination blocks there with log only. Submitted outside a request it logs.
    */
   @Test
   void anExchangeSubmittedInsideARequestIsInsideItOnTheThreadThatRunsIt() throws Exception {
@@ -191,7 +191,7 @@ final class OutsideRequestTest {
 
   /**
    * A CXF XOP attachment reference that opens a host file is intrinsic: read on another thread, with no request behind
-   * it and log only, it still blocks, as on the backports.
+   * it and log only, it still blocks.
    */
   @Test
   void anAttachmentThatOpensAHostFileBlocksOutsideARequestWithLogOnly(@TempDir Path dir) throws Exception {

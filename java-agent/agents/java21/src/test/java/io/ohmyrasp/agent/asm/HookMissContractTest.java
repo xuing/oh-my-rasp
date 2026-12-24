@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The hook-miss lines of the primary agent, made by the real transformer and module and written by the real
+ * The hook-miss lines of the agent, made by the real transformer and module and written by the real
  * {@link JsonEventLogger}, against {@code contracts/agent-daemon/events/primary/}. The daemon parses the same
  * files ({@code model.rs}).
  */

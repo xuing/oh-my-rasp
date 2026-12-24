@@ -138,7 +138,7 @@ public final class BenignAppReplay {
         try {
           servlet.service(req, mockResponse());
         } catch (RuntimeException e) {
-          if (!e.getClass().getSimpleName().endsWith("RaspBlockException")) throw e;
+          if (!e.getClass().getSimpleName().equals("OhMyRaspBlockException")) throw e;
         }
         if (markerReached != "log".equals(args[0])) throw new IllegalStateException("unexpected marker decision");
       }
@@ -165,22 +165,12 @@ public final class BenignAppReplay {
   private static void installRule(String pending, String control) throws Exception {
     Files.move(java.nio.file.Paths.get(pending), java.nio.file.Paths.get(control),
         java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-    boolean primary = "primary".equals(System.getProperty("ohmyrasp.agent.line"));
-    Method snapshot;
-    Object runtime = null;
-    if (primary) {
-      Class<?> type = Class.forName("io.ohmyrasp.agent.runtime.AgentRuntime");
-      runtime = type.getMethod("get").invoke(null);
-      snapshot = type.getMethod("declarativeRules");
-    } else {
-      Class<?> type = Class.forName("io.ohmyrasp.agent.backport.RaspRuntime");
-      snapshot = type.getDeclaredMethod("controlSnapshot");
-      snapshot.setAccessible(true);
-    }
+    Class<?> type = Class.forName("io.ohmyrasp.agent.runtime.AgentRuntime");
+    Object runtime = type.getMethod("get").invoke(null);
+    Method snapshot = type.getMethod("declarativeRules");
     long deadline = System.nanoTime() + 10000000000L;
     do {
       Object engine = snapshot.invoke(runtime);
-      if (!primary) engine = engine.getClass().getField("declarativeRules").get(engine);
       if (Boolean.TRUE.equals(engine.getClass().getMethod("isActive").invoke(engine))) return;
       Thread.sleep(30);
     } while (System.nanoTime() < deadline);

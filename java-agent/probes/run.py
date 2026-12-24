@@ -1,39 +1,30 @@
 #!/usr/bin/env python3
-"""Run packaged-agent probes against an agent line.
+"""Run the packaged-agent probes on a Java version.
 
-A probe is a directory here with a check.py that takes an agent JAR and exits
+A probe is a directory here with a check.py that takes the agent JAR and exits
 non-zero when the packaged agent decides differently from what the probe
-expects. probe.toml, when present, says what else the probe needs and where it
-does not apply. lines.toml lists the agent lines (JAR x JDK runtime).
+expects. probe.toml, when present, says what else the probe needs and on which
+Java versions it does not apply. lines.toml lists the Java versions, one line
+each: `--line java8` runs the agent JAR on JDK 8.
 
-  run.py list                         probes and the lines each one runs on
+  run.py list                         probes and the Java versions each one runs on
   run.py plan  --line java21 [probe..] the exact commands `run` would execute
   run.py run   --line java8 [probe..] run them with the java/javac on PATH
   run.py stage [probe..]              download fixtures that probes fetch themselves
   run.py gradle-tasks --line java8,java21 [probe..]
-                                      Gradle tasks that build the JARs and stage fixtures
+                                      Gradle tasks that build the JAR and stage fixtures
   run.py lines probe..                the lines every named probe applies to, comma-separated
 
-`--artifact all` (plan, run, gradle-tasks) runs a line's probes against the universal JAR
-in place of the line's own. A row whose `no_universal` in lines.toml says why it does not
-apply (the universal JAR starts another line on its JDK) is skipped.
-`--any-jdk` with `--artifact all` is refused on a JVM where the universal JAR starts another line than the
-row's: the probes would test that other line. `run --isolated` with a named probe that is not isolated is an error.
-
-Every probe gets the line under test in OHMYRASP_PROBE_TRACK ("8", "11", "17" or "main"),
-the same for both artifacts; probes/common/agent_track.py reads it.
-
-With no probe named, every probe that applies to the line runs. Arguments after
-`--` go to the probe (one probe only). CI and java-agent/scripts/check-agent.sh
-both call this file, so a probe added here needs no other registration.
+With no probe named, every probe that applies to the line runs. `run --isolated` with a
+named probe that is not isolated is an error. Arguments after `--` go to the probe (one
+probe only). CI and java-agent/scripts/check-agent.sh both call this file, so a probe
+added here needs no other registration.
 """
 from __future__ import annotations
 
 import argparse
 import ast
-import dataclasses
 import os
-import re
 import subprocess
 import sys
 import time
@@ -46,24 +37,18 @@ JAVA_AGENT = HERE.parent
 ROOT_PROJECT = "ohmyrasp"  # rootProject.name in settings.gradle.kts; names the root build dir under --build-root
 NOT_PROBES = {"common", "__pycache__"}
 sys.path.insert(0, str(HERE / "common"))
-import agent_track  # noqa: E402
+from agent_jvm import java_major  # noqa: E402
 
 
 @dataclass(frozen=True)
 class Line:
+    """The agent JAR on one Java version."""
     id: str
-    family: str
     jdk: str
     jar: str
     tests: str
     build: tuple[str, ...]
     upatch: str | None = None
-    no_universal: str = ""      # why --artifact all does not apply to this row
-
-    @property
-    def track(self) -> str:
-        """The OHMYRASP_PROBE_TRACK value: the backport line's Java version, or main."""
-        return agent_track.PRIMARY if self.family == "primary" else self.id.removeprefix("java").split("-")[0]
 
 
 @dataclass(frozen=True)
@@ -79,8 +64,7 @@ class Probe:
     id: str
     summary: str
     fixtures: tuple[Fixture, ...] = ()
-    family: str | None = None       # run only on this family
-    lines: tuple[str, ...] = ()     # or only on these lines
+    lines: tuple[str, ...] = ()     # run only on these lines
     min_jdk: int = 0                # or only on this Java and later
     why: str = ""                   # reason for the restriction
     manual: str = ""                # never selected automatically; the text says what it needs
@@ -91,8 +75,6 @@ class Probe:
     def skip_reason(self, line: Line) -> str | None:
         if self.manual:
             return f"manual: {self.manual}"
-        if self.family and self.family != line.family:
-            return f"{self.family} lines only: {self.why}"
         if self.lines and line.id not in self.lines:
             return f"{', '.join(self.lines)} only: {self.why}"
         if int(line.jdk) < self.min_jdk:
@@ -103,27 +85,6 @@ class Probe:
 def load_lines() -> dict[str, Line]:
     rows = tomllib.loads((HERE / "lines.toml").read_text())["line"]
     return {row["id"]: Line(**{**row, "build": tuple(row["build"])}) for row in rows}
-
-
-def load_universal() -> tuple[str, tuple[str, ...]]:
-    """The universal JAR's path and the Gradle tasks that build it."""
-    table = tomllib.loads((HERE / "lines.toml").read_text())["universal"]
-    return table["jar"], tuple(table["build"])
-
-
-def for_artifact(line: Line, artifact: str) -> Line | None:
-    """The line as the run sees it: unchanged for `line`; for `all`, the universal JAR in place of the
-    line's own, or None when lines.toml marks the row not applicable."""
-    if artifact == "line":
-        return line
-    if line.no_universal:
-        return None
-    jar, build = load_universal()
-    return dataclasses.replace(line, jar=jar, build=build, upatch=None)
-
-
-def covered_elsewhere(line: Line) -> str:
-    return f"skip {line.id} with --artifact all: {line.no_universal}"
 
 
 def load_probes() -> dict[str, Probe]:
@@ -139,8 +100,7 @@ def load_probes() -> dict[str, Probe]:
         fixtures = tuple(Fixture(**{**f, "stage": tuple(f.get("stage", ()))}) for f in data.pop("fixture", ()))
         probes[directory.name] = Probe(
             id=directory.name, summary=summary, fixtures=fixtures, script=script,
-            family=applies.get("family"), lines=tuple(applies.get("lines", ())), why=applies.get("why", ""),
-            min_jdk=applies.get("min_jdk", 0),
+            lines=tuple(applies.get("lines", ())), min_jdk=applies.get("min_jdk", 0), why=applies.get("why", ""),
             **data)
     return probes
 
@@ -199,28 +159,11 @@ def require_runnable(probes, line, args, skipped):
         sys.exit(f"cannot run on {line.id}: " + "; ".join(unrunnable))
 
 
-def java_major() -> str:
-    text = subprocess.run(["java", "-version"], capture_output=True, text=True, check=True).stderr
-    version = re.search(r'version "([^"]+)"', text)[1]
-    return version.split(".")[1] if version.startswith("1.") else version.split(".")[0]
-
-
-def universal_mismatch(line: Line, major: int) -> str | None:
-    """Why the universal JAR on Java `major` would not test `line`, or None when it starts that line. The probes
-    are told to test line.track, but the launcher starts the line that fits the JVM it finds."""
-    chosen = agent_track.launcher_choice({track for track, _, _ in agent_track.LAUNCHER}, major)
-    if chosen == line.track:
-        return None
-    starts = f"the {agent_track.LINE_NAMES[chosen]} line" if chosen else "no line"
-    return (f"on Java {major} the universal JAR starts {starts}, not {agent_track.LINE_NAMES[line.track]}; "
-            f"the probes would test a different line than {line.id}")
-
-
 def cmd_list(probes, lines, args):
     width = max(map(len, probes))
     for probe in probes.values():
         on = [line.id for line in lines.values() if probe.skip_reason(line) is None]
-        scope = "all lines" if len(on) == len(lines) else (", ".join(on) or "manual")
+        scope = "all" if len(on) == len(lines) else (", ".join(on) or "manual")
         tags = "".join(f" [{t}]" for t in ("isolated", "windows") if getattr(probe, t))
         print(f"{probe.id:{width}}  {scope:32}  {probe.summary}{tags}")
         restriction = probe.manual or probe.why
@@ -229,34 +172,22 @@ def cmd_list(probes, lines, args):
 
 
 def cmd_plan(probes, lines, args):
-    line = for_artifact(lines[args.line], args.artifact)
-    if line is None:
-        print("# " + covered_elsewhere(lines[args.line]))
-        return
+    line = lines[args.line]
     args.plan_only = True
     chosen, skipped = select(probes, line, args)
     require_runnable(probes, line, args, skipped)
     for probe in chosen:
-        print(" ".join([f"{agent_track.ENVIRONMENT}={line.track}", "python3", *(os.path.relpath(part, JAVA_AGENT) if part.startswith("/") else part
+        print(" ".join(["python3", *(os.path.relpath(part, JAVA_AGENT) if part.startswith("/") else part
                                     for part in command(probe, line, args)[1:])]))
     for probe, reason in skipped:
         print(f"# skip {probe.id}: {reason}")
 
 
 def cmd_run(probes, lines, args):
-    line = for_artifact(lines[args.line], args.artifact)
-    if line is None:
-        print(covered_elsewhere(lines[args.line]))
-        return
-    if not args.any_jdk and java_major() != line.jdk:
-        sys.exit(f"line {line.id} runs on JDK {line.jdk}, but `java` on PATH is JDK {java_major()}. "
-                 "A pass on another runtime says nothing about this line. Use --any-jdk to override.")
-    if args.artifact == "all" and java_major() != line.jdk:
-        # --any-jdk lets a line's probes run on another JDK, where the universal JAR may start another line.
-        mismatch = universal_mismatch(line, int(java_major()))
-        if mismatch:
-            sys.exit(f"cannot run --artifact all on {line.id} with this `java`: {mismatch}. "
-                     "Use the JDK the line runs on, or --artifact line.")
+    line = lines[args.line]
+    if not args.any_jdk and java_major() != int(line.jdk):
+        sys.exit(f"{line.id} runs on JDK {line.jdk}, but `java` on PATH is JDK {java_major()}. "
+                 f"A pass on another Java version says nothing about {line.id}. Use --any-jdk to run anyway.")
     chosen, skipped = select(probes, line, args)
     require_runnable(probes, line, args, skipped)
     in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -272,8 +203,7 @@ def cmd_run(probes, lines, args):
         if in_actions:
             print(f"::group::{probe.id}: {probe.summary}", flush=True)
         start = time.monotonic()
-        code = subprocess.run(command(probe, line, args),
-                              env={**os.environ, agent_track.ENVIRONMENT: line.track}).returncode
+        code = subprocess.run(command(probe, line, args)).returncode
         if in_actions:
             print("::endgroup::", flush=True)
         print(f"{'ok  ' if code == 0 else 'FAIL'} {line.id} {probe.id} {time.monotonic() - start:.1f}s", flush=True)
@@ -312,9 +242,7 @@ def cmd_lines(probes, lines, args):
 def cmd_gradle_tasks(probes, lines, args):
     tasks = []
     for line_id in args.line.split(","):
-        line = for_artifact(lines[line_id], args.artifact)
-        if line is None:
-            continue
+        line = lines[line_id]
         tasks += [*line.build, *(f.gradle for p in select(probes, line, args)[0] for f in p.fixtures if f.gradle)]
     print(" ".join(dict.fromkeys(tasks)))
 
@@ -339,13 +267,11 @@ def main():
             p.add_argument("--line", required=True)
             p.add_argument("--isolated", action="store_true", help="select the probes that need a network-less run")
             p.add_argument("--windows", action="store_true", help="select only the probes that also run on Windows")
-            p.add_argument("--artifact", choices=("line", "all"), default="line",
-                           help="probe the line's own JAR (default) or the universal JAR on the line's JDK")
         if name in ("plan", "run"):
-            p.add_argument("--jar", type=Path, help="agent JAR to use instead of the line's own")
+            p.add_argument("--jar", type=Path, help="agent JAR to probe instead of the built one")
         if name == "run":
             p.add_argument("--keep-going", action="store_true", help="run the remaining probes after a failure")
-            p.add_argument("--any-jdk", action="store_true", help="do not require the line's JDK on PATH")
+            p.add_argument("--any-jdk", action="store_true", help="do not require the line's Java version on PATH")
             p.add_argument("--report", type=Path, help="write line, probe, status as TSV")
     args = parser.parse_args(argv)
     args.probe_args = probe_args
@@ -356,8 +282,6 @@ def main():
             parser.error(f"unknown probe {name}; `run.py list` shows them")
     if probe_args and len(getattr(args, "probes", [])) != 1:
         parser.error("arguments after -- need exactly one probe")
-    if getattr(args, "jar", None) and args.artifact != "line":
-        parser.error("--jar names the JAR itself; it cannot be combined with --artifact all")
     if hasattr(args, "line"):
         for line_id in args.line.split(","):
             if line_id not in lines:

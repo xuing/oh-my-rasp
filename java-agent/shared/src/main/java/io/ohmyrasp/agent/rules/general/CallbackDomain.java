@@ -2,10 +2,7 @@ package io.ohmyrasp.agent.rules.general;
 
 import java.util.regex.Pattern;
 
-/**
- * Out-of-band callback collection domain list shared across DNS, HTTP/SSRF, and direct process
- * destination detectors on every agent line. Plain Java 8 with zero {@code invokedynamic}.
- */
+/** The domains of public services that collect out-of-band callbacks, for the DNS, HTTP and process destination rules. */
 public final class CallbackDomain {
   private static final Pattern DNSLOG_DOMAIN =
       Pattern.compile(

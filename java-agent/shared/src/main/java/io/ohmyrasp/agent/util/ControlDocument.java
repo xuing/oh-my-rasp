@@ -1,14 +1,9 @@
 package io.ohmyrasp.agent.util;
 
-import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.util.Arrays;
 
 /**
  * Checks that a control file is exactly one well-formed JSON object (RFC 8259 grammar: JSON
@@ -19,7 +14,7 @@ import java.util.Arrays;
  * <p>A truncated document, trailing text, a key inside a nested object or array, or a key inside a
  * string value does not count. Containers deeper than {@link #MAX_DEPTH} are rejected, which bounds
  * the recursion; control files are a few levels deep. When a key occurs more than once, the last
- * occurrence wins. Java 8 source with no lambdas: the backport agents call it from their poller.
+ * occurrence wins. Java 8 source with no lambdas, because this module is not lowered.
  */
 public final class ControlDocument {
   /** The deepest container nesting accepted, counting the top-level object. */
@@ -64,114 +59,6 @@ public final class ControlDocument {
       throw new IllegalArgumentException("text after the control object");
     }
     return values;
-  }
-
-  /**
-   * The value at {@code path} in {@code text}, a JSON object: {@code path[0]} a member of the top-level object,
-   * each next name a member of the object the previous one holds. As {@link #topLevelValues} returns it: the string
-   * for a string value, null when a member on the path is absent, is not an object where the path goes on, or holds
-   * JSON null, and {@link #NOT_A_STRING} for any other value at the end of the path. Where a name occurs more than
-   * once in one object, the last occurrence counts, as for the top level.
-   *
-   * @throws IllegalArgumentException when {@code text} is not exactly one well-formed JSON object
-   */
-  public static Object valueAt(String text, String[] path) {
-    if (text == null) {
-      throw new IllegalArgumentException("no JSON document");
-    }
-    ControlDocument document = new ControlDocument(text);
-    document.skipWhitespace();
-    Object value = document.objectAt(path, 0, 1);
-    document.skipWhitespace();
-    if (document.offset != text.length()) {
-      throw new IllegalArgumentException("text after the JSON object");
-    }
-    return value;
-  }
-
-  /** Reads the object at the offset; the value at {@code path[index..]} inside it. */
-  private Object objectAt(String[] path, int index, int depth) {
-    expect('{');
-    Object found = null;
-    skipWhitespace();
-    if (take('}')) {
-      return null;
-    }
-    while (true) {
-      skipWhitespace();
-      String name = string();
-      skipWhitespace();
-      expect(':');
-      skipWhitespace();
-      boolean onPath = index < path.length && name.equals(path[index]);
-      if (onPath && index == path.length - 1) {
-        if (peek() == '"') {
-          found = string();
-        } else {
-          found = text.startsWith("null", offset) ? null : NOT_A_STRING;
-          value(depth);
-        }
-      } else if (onPath && peek() == '{') {
-        if (depth >= MAX_DEPTH) {
-          throw new IllegalArgumentException("JSON document nested too deeply");
-        }
-        found = objectAt(path, index + 1, depth + 1);
-      } else {
-        if (onPath) {
-          found = null;
-        }
-        value(depth);
-      }
-      skipWhitespace();
-      if (take(',')) {
-        continue;
-      }
-      expect('}');
-      return found;
-    }
-  }
-
-  /**
-   * Checks that {@code text} is exactly one well-formed JSON object.
-   *
-   * @throws IllegalArgumentException when it is not
-   */
-  public static void requireObject(String text) {
-    topLevelString(text, "");
-  }
-
-  /**
-   * The text of the control file at {@code path}, read as strict UTF-8. At most {@code maxBytes}
-   * + 1 bytes are read: a longer file is not read to its end.
-   *
-   * <p>The file is opened with {@link FileChannel#open}, which the agents do not wrap as a file
-   * read facade, so the only hooks it reaches are the native channel-open ones.
-   *
-   * @throws IllegalArgumentException when the file holds more than {@code maxBytes} bytes or is
-   *     not UTF-8
-   * @throws IOException when it cannot be opened or read
-   */
-  public static String read(Path path, int maxBytes) throws IOException {
-    FileChannel channel = TrustedControlFiles.openReadNoFollow(path);
-    try {
-      byte[] data = new byte[Math.min(8192, maxBytes + 1)];
-      int length = 0;
-      while (true) {
-        if (length == data.length) {
-          if (length > maxBytes) {
-            throw new IllegalArgumentException("control document larger than its bound");
-          }
-          data = Arrays.copyOf(data, (int) Math.min(2L * data.length, maxBytes + 1L));
-        }
-        int read = channel.read(ByteBuffer.wrap(data, length, data.length - length));
-        if (read < 0) {
-          return decodeUtf8(data, length);
-        }
-        length += read;
-      }
-    } finally {
-      channel.close();
-    }
   }
 
   /**

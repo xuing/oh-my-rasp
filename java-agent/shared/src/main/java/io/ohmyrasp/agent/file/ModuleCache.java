@@ -36,7 +36,6 @@ public final class ModuleCache {
   }
 
   private static final ThreadLocal<ModuleCache> NEXT = new ThreadLocal<ModuleCache>();
-  private static final ThreadLocal<Boolean> INSPECTING = new ThreadLocal<Boolean>();
   private final Object lifetime = HookActivation.lifetime();
   private final WeakReference<JarFile> archive;
   private final WeakReference<Object> stream;
@@ -65,13 +64,7 @@ public final class ModuleCache {
       if (input == null || jar == null || entry == null || jar.getClass() != JarFile.class
           || entry.getClass().getClassLoader() != null || input.getClass().getClassLoader() != null
           || !"java.util.jar.JarFile$JarFileEntry".equals(entry.getClass().getName())) return;
-      String member;
-      INSPECTING.set(Boolean.TRUE);
-      try {
-        member = ((ZipEntry) entry).getName();
-      } finally {
-        INSPECTING.remove();
-      }
+      String member = ((ZipEntry) entry).getName();
       if (!classMember(member)) return;
       Class<?>[] stack = frames();
       int i = after(stack, JarFile.class);
@@ -86,11 +79,6 @@ public final class ModuleCache {
     } catch (Throwable unavailable) {
       // Never affect class loading on incomplete evidence.
     }
-  }
-
-  /** On older lines ZipEntry.getName is itself a hook. Our metadata read must not change its evidence. */
-  public static boolean inspecting() {
-    return INSPECTING.get() != null;
   }
 
   public static ModuleCache take() {

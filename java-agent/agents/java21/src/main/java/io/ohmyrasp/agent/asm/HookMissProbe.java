@@ -83,7 +83,7 @@ final class HookMissProbe {
           }
         }
         if (!AgentCalls.applied(pair, calls)) {
-          HookMisses.miss(pair, pair.unit, classFile, domain, HookMisses.NO_AGENT_CALL, null);
+          HookMisses.miss(pair, classFile, domain, HookMisses.NO_AGENT_CALL, null);
         }
       } catch (Throwable dropped) {
         // The diagnostic never fails a transform.
@@ -95,7 +95,7 @@ final class HookMissProbe {
   void failed(byte[] classFile, ProtectionDomain domain, Throwable failure) {
     for (HookExpectation expectation : expected) {
       try {
-        HookMisses.miss(expectation, expectation.unit, classFile, domain, HookMisses.TRANSFORM_FAILED, failure);
+        HookMisses.miss(expectation, classFile, domain, HookMisses.TRANSFORM_FAILED, failure);
       } catch (Throwable dropped) {
         // The diagnostic never fails a transform.
       }

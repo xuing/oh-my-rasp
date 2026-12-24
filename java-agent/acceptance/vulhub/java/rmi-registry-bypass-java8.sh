@@ -5,11 +5,12 @@ cd "$(dirname "$0")/../../.."
 
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
+source acceptance/lib/events.sh
 # shellcheck source=acceptance/lib/attack-tools.sh
 source acceptance/lib/attack-tools.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 image="${OHMYRASP_VULHUB_RMI_REGISTRY_BYPASS_IMAGE:-vulhub/j2ee:8u111}"
 attack_image="${OHMYRASP_VULHUB_RMI_REGISTRY_BYPASS_ATTACK_IMAGE:-vulhub/j2ee:8u222}"
@@ -136,7 +137,7 @@ wait_for_port() {
 
 wait_for_protected_startup() {
   for attempt in $(seq 1 60); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+    if ohmyrasp_agent_started "$protected_log"; then
       printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
       return
     fi
@@ -145,7 +146,7 @@ wait_for_protected_startup() {
 
   cat "$protected_log" >&2 || true
   docker logs "$protected_name" >&2 || true
-  echo "missing Java8 agent startup event for RMI Registry bypass" >&2
+  echo "missing agent start event for RMI Registry bypass" >&2
   exit 1
 }
 
@@ -183,11 +184,11 @@ start_baseline() {
 
 start_protected() {
   docker run -d --name "$protected_name" --network host \
-    -v "${host_agent_jar}:/tmp/ohmyrasp-agent-java8.jar:ro" \
+    -v "${host_agent_jar}:/tmp/ohmyrasp-agent-all.jar:ro" \
     -v "$(pwd)/${protected_dir}:/tmp/ohmyrasp-logs" \
     -e RMIIP=127.0.0.1 \
     "$image" \
-    bash -lc 'java -javaagent:/tmp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/tmp/ohmyrasp-logs/events.jsonl -Dohmyrasp.java8.block=true -Djdk.xml.enableTemplatesImplDeserialization=true -Djava.rmi.server.hostname=${RMIIP} -Djava.security.manager -Djava.security.policy=/root/client.policy -cp /root/train-1.0-SNAPSHOT-all.jar train.rmi.Server' \
+    bash -lc 'java -javaagent:/tmp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/tmp/ohmyrasp-logs/events.jsonl -Dohmyrasp.block=true -Djdk.xml.enableTemplatesImplDeserialization=true -Djava.rmi.server.hostname=${RMIIP} -Djava.security.manager -Djava.security.policy=/root/client.policy -cp /root/train-1.0-SNAPSHOT-all.jar train.rmi.Server' \
     >/dev/null
   wait_for_port "$protected_name" 1099 "$protected_dir" "registry"
   wait_for_protected_startup
@@ -219,30 +220,23 @@ run_baseline() {
 
 run_protected() {
   start_protected
-  if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+  if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2
     echo "protected RMI Registry bypass container produced a detection before exploit traffic" >&2
     exit 1
   fi
 
   docker exec "$protected_name" rm -f "$success_file"
-  receipt_offset=$(wc -c < "$protected_log")
   start_listener "$protected_dir"
   run_exploit "$protected_dir"
   sleep 3
 
   if docker exec "$protected_name" test -e "$success_file"; then
-    echo "protected RMI Registry bypass created ${success_file} despite Java8 RASP" >&2
+    echo "protected RMI Registry bypass created ${success_file} despite the agent" >&2
     exit 1
   fi
-  if ! grep -Eq '"algorithm":"java8_deserialization_gadget_class".*"action":"block"' "$protected_log"; then
-    cat "$protected_log" >&2 || true
-    docker logs "$protected_name" >&2 || true
-    docker logs "$listener_name" >&2 || true
-    echo "missing java8_deserialization_gadget_class block event for RMI Registry bypass" >&2
-    exit 1
-  fi
-  python3 scripts/evidence/check_functor_block.py "$protected_log" "$receipt_offset" org.apache.commons.collections.functors
+  ohmyrasp_expect_block "$protected_log" "RMI Registry bypass" \
+    deserialization_blacklist deserialization_rmi_transport
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

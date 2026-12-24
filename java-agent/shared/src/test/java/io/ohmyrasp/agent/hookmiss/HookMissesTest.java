@@ -29,7 +29,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-/** The parts of the hook-miss report that do not depend on an agent line. */
+/** The hook-miss report itself: its table, what counts as a call into the agent, its text and its queue. */
 final class HookMissesTest {
   @AfterEach
   void stop() {
@@ -37,21 +37,22 @@ final class HookMissesTest {
   }
 
   @Test
-  void theTableIsReadByClassAndByUnit() {
+  void theTableIsReadByClass() {
     HookExpectations table = HookExpectations.parse("# comment\n\n"
         + "SqlHookModule a/B report m(I)V m(J)V n()V\n"
-        + "Java{N}JdbcTransformer a/B absent m(I)V\n");
+        + "ExpressionHookModule a/B absent m(I)V\n");
 
     assertEquals(2, table.size());
-    assertEquals(2, table.forClass("a/B").length);
+    HookExpectation[] pairs = table.forClass("a/B");
+    assertEquals(2, pairs.length);
     assertNull(table.forClass("a/C"));
-    HookExpectation primary = table.forUnit("SqlHookModule").get("a/B");
-    assertArrayEquals(new String[] {"m(I)V", "m(J)V", "n()V"}, primary.methods);
-    assertArrayEquals(new String[] {"m", "n"}, primary.names);
-    assertFalse(primary.absentIsVersionGap);
-    assertArrayEquals(new String[0], primary.callees[0], "a table written by hand may leave a callee out");
-    assertTrue(table.forUnit("Java{N}JdbcTransformer").get("a/B").absentIsVersionGap);
-    assertNull(table.forUnit("FileHookModule"));
+    assertEquals("SqlHookModule", pairs[0].unit);
+    assertArrayEquals(new String[] {"m(I)V", "m(J)V", "n()V"}, pairs[0].methods);
+    assertArrayEquals(new String[] {"m", "n"}, pairs[0].names);
+    assertFalse(pairs[0].absentIsVersionGap);
+    assertArrayEquals(new String[0], pairs[0].callees[0], "a table written by hand may leave a callee out");
+    assertEquals("ExpressionHookModule", pairs[1].unit);
+    assertTrue(pairs[1].absentIsVersionGap);
   }
 
   @Test
@@ -62,17 +63,8 @@ final class HookMissesTest {
   }
 
   @Test
-  void aBackportTransformerIsNamedWithItsTokenInTheTable() {
-    assertEquals("Java{N}JdbcTransformer", HookExpectations.unitName("Java8JdbcTransformer"));
-    assertEquals("Java{N}JavaBeansTransformer", HookExpectations.unitName("Java17JavaBeansTransformer"));
-    assertEquals("JavaBeansHookModule", HookExpectations.unitName("JavaBeansHookModule"));
-    assertEquals("SqlHookModule", HookExpectations.unitName("SqlHookModule"));
-  }
-
-  @Test
-  void theShippedTablesParse() throws Exception {
+  void theShippedTableParses() throws Exception {
     assertTrue(HookExpectations.load("primary").size() > 0);
-    assertTrue(HookExpectations.load("backport").size() > 0);
   }
 
   @Test
@@ -193,7 +185,7 @@ final class HookMissesTest {
       @Override public void exitOwnIo(boolean entered) {}
     }, true);
 
-    HookMisses.miss(HookMisses.table().forClass("a/B")[0], "U", classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
 
     assertEquals(1, written.size());
     assertTrue(written.get(0).contains("\"m15()V\"],\"found\":[],\"looked_for_omitted\":3,"), written.get(0));
@@ -204,7 +196,7 @@ final class HookMissesTest {
   @Test
   void nothingIsReportedWhileTheReportIsOff() {
     HookExpectations table = HookExpectations.parse("U a/B report m()V\n");
-    HookMisses.miss(table.forClass("a/B")[0], "U", classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(table.forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
     assertNull(HookMisses.table());
   }
 
@@ -219,7 +211,7 @@ final class HookMissesTest {
         null, loader, null);
     WeakReference<ClassLoader> weak = new WeakReference<ClassLoader>(loader);
 
-    HookMisses.miss(HookMisses.table().forClass("a/B")[0], "U", classCalling("a/B", null), domain, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), domain, HookMisses.NO_AGENT_CALL, null);
     assertEquals(1, HookMisses.queued());
     loader = null;
     domain = null;
@@ -252,7 +244,7 @@ final class HookMissesTest {
     for (int i = 0; i < HookMisses.LIMIT + 50; i++) {
       HookExpectation pair = HookMisses.table().forClass("a/B" + i)[0];
       boolean wanted = HookMisses.wants(pair);
-      HookMisses.miss(pair, "U", classCalling("a/B" + i, null), null, HookMisses.NO_AGENT_CALL, null);
+      HookMisses.miss(pair, classCalling("a/B" + i, null), null, HookMisses.NO_AGENT_CALL, null);
       assertEquals(i <= HookMisses.LIMIT, wanted, "once suppression is final, a candidate is not even read: " + i);
     }
 
@@ -265,11 +257,11 @@ final class HookMissesTest {
     HookMisses.start(HookExpectations.parse("U a/B absent m(I)V\n"), recorder(written), true);
     HookExpectation pair = HookMisses.table().forClass("a/B")[0];
 
-    HookMisses.miss(pair, "U", classWith("a/B", "other", "()V"), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(pair, classWith("a/B", "other", "()V"), null, HookMisses.NO_AGENT_CALL, null);
     assertEquals(0, written.size(), "an older release, before the hooked method existed");
     assertTrue(HookMisses.wants(pair), "and the pair is still open");
 
-    HookMisses.miss(pair, "U", classWith("a/B", "m", "(J)V"), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(pair, classWith("a/B", "m", "(J)V"), null, HookMisses.NO_AGENT_CALL, null);
     assertEquals(1, written.size(), "the same method with another descriptor, loaded later, is reported");
   }
 
@@ -287,8 +279,8 @@ final class HookMissesTest {
       @Override public void exitOwnIo(boolean entered) {}
     });
 
-    HookMisses.miss(HookMisses.table().forClass("a/B")[0], "U", classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
-    HookMisses.miss(HookMisses.table().forClass("a/C")[0], "U", classCalling("a/C", null), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(HookMisses.table().forClass("a/B")[0], classCalling("a/B", null), null, HookMisses.NO_AGENT_CALL, null);
+    HookMisses.miss(HookMisses.table().forClass("a/C")[0], classCalling("a/C", null), null, HookMisses.NO_AGENT_CALL, null);
 
     long deadline = System.nanoTime() + 10_000_000_000L;
     while (HookMisses.sinkFailures() < 2 && System.nanoTime() < deadline) {

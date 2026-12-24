@@ -11,12 +11,13 @@ baseline_port="${OHMYRASP_VULHUB_JETTY_34429_BASELINE_PORT:-19135}"
 protected_port="${OHMYRASP_VULHUB_JETTY_34429_PROTECTED_PORT:-19136}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-jetty-34429-java8-baseline"
 protected_dir="logs/vulhub-jetty-34429-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -39,9 +40,9 @@ docker run -d --name "$baseline_name" -p "127.0.0.1:${baseline_port}:8080" \
 
 docker run -d --name "$protected_name" -p "127.0.0.1:${protected_port}:8080" \
   -v "${src_dir}:/opt/jetty/webapps/ROOT:ro" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for() {
@@ -67,13 +68,13 @@ wait_for "$baseline_name" "$baseline_port" "$baseline_dir"
 wait_for "$protected_name" "$protected_port" "$protected_dir"
 
 for attempt in $(seq 1 60); do
-  if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+  if ohmyrasp_agent_started "$protected_log"; then
     printf 'agent_start_attempt=%s\n' "$attempt" >> "${protected_dir}/attempts.log"
     break
   fi
   if [[ "$attempt" == "60" ]]; then
     cat "$protected_log" >&2 || true
-    echo "missing Java8 startup event in protected Jetty 9.4.40 container" >&2
+    echo "missing agent start event in protected Jetty 9.4.40 container" >&2
     exit 1
   fi
   sleep 1
@@ -87,7 +88,7 @@ if [[ "$benign_status" != "200" ]]; then
   echo "benign index.jsp request failed with HTTP ${benign_status}" >&2
   exit 1
 fi
-if grep -Fq '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -Fq '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "Jetty 9.4.40 startup or benign request produced a false detection" >&2
   exit 1
@@ -109,7 +110,6 @@ variants=(
   "nul_dotdot:/a/b/..%00/WEB-INF/web.xml"
 )
 
-expected_blocks=0
 for entry in "${variants[@]}"; do
   tag="${entry%%:*}"
   path="${entry#*:}"
@@ -123,12 +123,9 @@ for entry in "${variants[@]}"; do
     exit 1
   fi
 
-  before_blocks="$(grep -Ec '"algorithm":"java8_request_path_confusion".*"action":"block"' "$protected_log" || true)"
   p_status="$(curl -sS --path-as-is -o "${protected_dir}/${tag}.body" -w "%{http_code}" \
     "http://127.0.0.1:${protected_port}${path}" || true)"
-  after_blocks="$(grep -Ec '"algorithm":"java8_request_path_confusion".*"action":"block"' "$protected_log" || true)"
-  printf 'protected_%s_status=%s blocks_before=%s blocks_after=%s\n' \
-    "$tag" "$p_status" "$before_blocks" "$after_blocks" >> "${protected_dir}/attempts.log"
+  printf 'protected_%s_status=%s\n' "$tag" "$p_status" >> "${protected_dir}/attempts.log"
 
   if grep -Fq "<web-app>" "${protected_dir}/${tag}.body"; then
     cat "$protected_log" >&2 || true
@@ -136,19 +133,15 @@ for entry in "${variants[@]}"; do
     echo "protected Jetty CVE-2021-34429 (${tag}: ${path}) still disclosed WEB-INF/web.xml" >&2
     exit 1
   fi
-  expected_blocks=$((expected_blocks + 1))
-  if (( after_blocks <= before_blocks )); then
-    cat "$protected_log" >&2 || true
-    echo "missing java8_request_path_confusion block event for Jetty CVE-2021-34429 (${tag}: ${path})" >&2
-    exit 1
-  fi
+  OHMYRASP_EVENT_TEXT="$path" ohmyrasp_expect_block "$protected_log" "Jetty CVE-2021-34429 (${tag}: ${path})" \
+    request_internal_resource request_path_confusion
 done
 
 # Post-attack benign request stays healthy with zero extra detections
-blocks_after_attack="$(grep -c '"event":"ohmyrasp-detection"' "$protected_log" || true)"
+blocks_after_attack="$(grep -c '"kind":"detection"' "$protected_log" || true)"
 benign_after_status="$(curl -sS -o "${protected_dir}/benign-after.body" -w "%{http_code}" \
   "http://127.0.0.1:${protected_port}/index.jsp")"
-blocks_after_benign="$(grep -c '"event":"ohmyrasp-detection"' "$protected_log" || true)"
+blocks_after_benign="$(grep -c '"kind":"detection"' "$protected_log" || true)"
 printf 'protected_benign_after_status=%s blocks_before=%s blocks_after=%s\n' \
   "$benign_after_status" "$blocks_after_attack" "$blocks_after_benign" >> "${protected_dir}/attempts.log"
 if [[ "$benign_after_status" != "200" || "$blocks_after_benign" != "$blocks_after_attack" ]]; then
@@ -157,4 +150,4 @@ if [[ "$benign_after_status" != "200" || "$blocks_after_benign" != "$blocks_afte
   exit 1
 fi
 
-echo "vulhub Jetty 9.4.40 CVE-2021-34429 Java8 acceptance passed (${expected_blocks}/3 variants blocked)"
+echo "vulhub Jetty 9.4.40 CVE-2021-34429 Java8 acceptance passed (${#variants[@]} variants blocked)"

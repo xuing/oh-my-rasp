@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 /**
  * The work a request body costs its thread, worst case: bodies of the cap's size built to be expensive, read one
  * byte at a time with a hook that decides after every byte (the pattern that decided every prefix before the
- * state budget), through the primary's whole request chain. Prints one line per body, "BODY-COST name ms
+ * state budget), through the agent's whole request chain. Prints one line per body, "BODY-COST name ms
  * evaluations", which docs/detection.md quotes. Fails when a request's body states cause more rule evaluations than
  * RequestBody.MAX_EVALUATIONS (counted by the recorder, not assumed), and past a time bound far above what was
  * measured, so that a change that makes the work grow with the body's length again shows.

@@ -9,12 +9,12 @@ public final class SqliteIdentifierCheck {
     return new java.io.File(System.getProperty("ohmyrasp.log")).length();
   }
 
-  private static void check(Connection db, String track, String mode, String name, String query,
+  private static void check(Connection db, String mode, String name, String query,
       String label, boolean policy, boolean prepared) throws Exception {
     int before = calls;
     long startOffset = eventOffset();
     boolean denied = false;
-    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(track, label);
+    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope(label);
          Statement stmt = prepared ? db.prepareStatement(query) : db.createStatement()) {
       if (prepared) {
         PreparedStatement ps = (PreparedStatement) stmt;
@@ -53,25 +53,25 @@ public final class SqliteIdentifierCheck {
           protected void xFunc() throws SQLException { result(value_int(0)); }
         });
       }
-      String track = args[0], mode = args[1];
-      check(db, track, mode, "alias", "SELECT 7 AS [benchmark(7) samples]", "benchmark(7) samples", false, false);
-      check(db, track, mode, "sort", "SELECT 7 AS [weekly -- total] ORDER BY [weekly -- total]", "weekly -- total", false, true);
-      check(db, track, mode, "cr-comment", "SELECT 7 AS weekly -- report\r benchmark(7)", "weekly", false, false);
-      check(db, track, mode, "lf-expression", "SELECT -- report\r\n benchmark(7) AS weekly", "weekly", true, true);
-      check(db, track, mode, "named-parameter", "SELECT $benchmark(weekly) AS weekly", "weekly", false, true);
-      check(db, track, mode, "dollar-name", "SELECT weekly$benchmark(7) AS weekly", "weekly", false, false);
+      String mode = args[0];
+      check(db, mode, "alias", "SELECT 7 AS [benchmark(7) samples]", "benchmark(7) samples", false, false);
+      check(db, mode, "sort", "SELECT 7 AS [weekly -- total] ORDER BY [weekly -- total]", "weekly -- total", false, true);
+      check(db, mode, "cr-comment", "SELECT 7 AS weekly -- report\r benchmark(7)", "weekly", false, false);
+      check(db, mode, "lf-expression", "SELECT -- report\r\n benchmark(7) AS weekly", "weekly", true, true);
+      check(db, mode, "named-parameter", "SELECT $benchmark(weekly) AS weekly", "weekly", false, true);
+      check(db, mode, "dollar-name", "SELECT weekly$benchmark(7) AS weekly", "weekly", false, false);
       Connection pool = pooled(db);
-      check(pool, track, mode, "unicode-name", "SELECT weekly·benchmark(7) AS weekly", "weekly", false, true);
-      check(pool, track, mode, "mixed-functions", "SELECT weekly$benchmark(7) AS weekly, benchmark(7)", "weekly", true, true);
-      check(pool, track, mode, "parameter-namespace", "SELECT $reports::benchmark(weekly) AS weekly", "weekly", false, true);
-      check(pool, track, mode, "function-after-parameter", "SELECT benchmark($report(--weekly)) AS weekly", "weekly", true, true);
-      check(db, track, mode, "after-parameter-suffix", "SELECT $report(--weekly) AS weekly, benchmark(7)", "weekly", true, true);
-      check(pool, track, mode, "pooled-cr-comment", "SELECT 7 AS weekly --report\r benchmark(7)", "weekly", false, true);
-      check(pool, track, mode, "pooled-title", "SELECT 7 AS [benchmark(7) samples]", "benchmark(7) samples", false, true);
-      check(pool, track, mode, "pooled-expression", "SELECT 7 AS [reviewer's total], benchmark(7)", "reviewer's total", true, true);
-      check(db, track, mode, "actual", "SELECT benchmark(7) AS [weekly]", "weekly", true, true);
-      check(db, track, mode, "next-request", "SELECT benchmark(7) AS [weekly]", "weekly", true, true);
-      check(db, track, mode, "after-label", "SELECT 7 AS [reviewer's note], benchmark(7)", "reviewer's note", true, false);
+      check(pool, mode, "unicode-name", "SELECT weekly·benchmark(7) AS weekly", "weekly", false, true);
+      check(pool, mode, "mixed-functions", "SELECT weekly$benchmark(7) AS weekly, benchmark(7)", "weekly", true, true);
+      check(pool, mode, "parameter-namespace", "SELECT $reports::benchmark(weekly) AS weekly", "weekly", false, true);
+      check(pool, mode, "function-after-parameter", "SELECT benchmark($report(--weekly)) AS weekly", "weekly", true, true);
+      check(db, mode, "after-parameter-suffix", "SELECT $report(--weekly) AS weekly, benchmark(7)", "weekly", true, true);
+      check(pool, mode, "pooled-cr-comment", "SELECT 7 AS weekly --report\r benchmark(7)", "weekly", false, true);
+      check(pool, mode, "pooled-title", "SELECT 7 AS [benchmark(7) samples]", "benchmark(7) samples", false, true);
+      check(pool, mode, "pooled-expression", "SELECT 7 AS [reviewer's total], benchmark(7)", "reviewer's total", true, true);
+      check(db, mode, "actual", "SELECT benchmark(7) AS [weekly]", "weekly", true, true);
+      check(db, mode, "next-request", "SELECT benchmark(7) AS [weekly]", "weekly", true, true);
+      check(db, mode, "after-label", "SELECT 7 AS [reviewer's note], benchmark(7)", "reviewer's note", true, false);
     }
   }
 }

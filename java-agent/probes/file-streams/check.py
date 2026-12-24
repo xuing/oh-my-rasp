@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check host and ZIP stream-name semantics against the packaged primary agent."""
+"""Check host and ZIP stream-name semantics against the packaged agent."""
 import argparse
 import json
 import os

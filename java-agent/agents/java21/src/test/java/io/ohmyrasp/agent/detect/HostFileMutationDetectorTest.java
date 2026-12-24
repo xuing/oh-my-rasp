@@ -52,9 +52,8 @@ final class HostFileMutationDetectorTest {
     assertEquals("writeFile_script", result.orElseThrow().algorithm());
   }
 
-  /** Outside a request the script-write rule of the backports decides, on every line. */
   @Test
-  void decidesScriptWritesOutsideARequestWithTheBackportRule() {
+  void aScriptWriteOutsideARequestIsReportedWithItsBasis() {
     var webroot = HostFileMutationDetector.detectFileWrite("/usr/local/tomcat/webapps/ROOT/shell.jsp",
         RequestContext.empty()).orElseThrow();
     assertEquals("writeFile_script", webroot.algorithm());

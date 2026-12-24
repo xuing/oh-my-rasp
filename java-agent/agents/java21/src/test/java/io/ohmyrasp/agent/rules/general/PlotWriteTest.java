@@ -11,8 +11,8 @@ class PlotWriteTest {
   }
 
   /**
-   * The backport file transformers call these from FileOutputStream. While the hooks are off (before a start commits,
-   * or after a failed one left the calls behind) a write is not scanned and an open or close changes no stream.
+   * While the hooks are off (before a start commits, or after a failed one left the calls behind) a write is not
+   * scanned and an open or close changes no stream.
    */
   @Test void whileTheHooksAreOffAWriteIsNeitherRegisteredNorScanned() {
     Object registered = new Object();

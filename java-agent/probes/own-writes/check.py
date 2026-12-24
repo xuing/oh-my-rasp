@@ -5,18 +5,14 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
-import sys
 
 COMMON = Path(__file__).resolve().parent.parent / "common"
-sys.path.insert(0, str(COMMON))
-import agent_track  # noqa: E402
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("agent", type=Path)
     jar = parser.parse_args().agent.resolve(strict=True)
-    track = agent_track.track(jar) or "main"
     source = Path(__file__).parent
     with tempfile.TemporaryDirectory(prefix="own-writes-") as tmp:
         work = Path(tmp)
@@ -28,7 +24,7 @@ def main():
             try:
                 run = subprocess.run(["java", f"-javaagent:{jar}", "-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block",
                                       f"-Dohmyrasp.log.sync={sync}", f"-Dohmyrasp.log={spool}",
-                                      "-cp", tmp, "OwnWritesCheck", track, str(target)],
+                                      "-cp", tmp, "OwnWritesCheck", str(target)],
                                      text=True, capture_output=True, timeout=60)
             except subprocess.TimeoutExpired:
                 raise SystemExit(f"log.sync={sync}: the JVM did not finish")
@@ -39,7 +35,7 @@ def main():
             if "StackOverflowError" in run.stderr or "event writer error" in run.stderr:
                 raise SystemExit(f"log.sync={sync}: the agent re-entered its own write\n{run.stderr[-3000:]}")
             events = [json.loads(line) for line in spool.read_text(encoding="utf-8").splitlines()] if spool.exists() else []
-            detections = [e for e in events if e.get("kind", e.get("event")) in ("detection", "ohmyrasp-detection")]
+            detections = [e for e in events if e.get("kind") == "detection"]
             paths = [str(e.get("details", {}).get("path", "")) for e in detections]
             if len(detections) != 1 or not paths[0].endswith("upload.jsp") or detections[0].get("action") != "block":
                 raise SystemExit(f"log.sync={sync}: expected one block of upload.jsp, got {paths} "

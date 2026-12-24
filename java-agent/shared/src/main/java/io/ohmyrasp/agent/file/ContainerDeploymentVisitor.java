@@ -11,7 +11,7 @@ import org.objectweb.asm.commons.Method;
  * ({@code Compiler.compile(boolean, boolean)}, which {@code JDTCompiler} inherits) in a {@link ContainerDeployment}
  * scope, entered with the method's own class and the objects that say where it writes, and left on every way out.
  * A separate token binds javac's directory-based output operation to its file manager.
- * The backport lines apply it in their file transformers, the primary in {@code ContainerDeploymentHookModule}.
+ * {@code ContainerDeploymentHookModule} applies it.
  */
 public final class ContainerDeploymentVisitor {
   public static final String EXPAND_WAR = "org/apache/catalina/startup/ExpandWar";

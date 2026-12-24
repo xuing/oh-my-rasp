@@ -9,10 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Shared token-boundary-aware, multi-representation request-to-sink input correlation.
- *
- * <p>Used by both primary ({@code agents/java21}) and backport ({@code agents/java8/11/17})
- * engines to determine whether an HTTP request parameter or body contributed to a sink operand:
+ * Whether an HTTP request parameter or the request's body contributed to a sink operand:
  * <ul>
  *   <li>Short alphanumeric tokens ({@code 2..3} chars of {@code [A-Za-z0-9_]}) require non-word
  *       boundaries on both sides so parameters like {@code id}, {@code or}, {@code in}, {@code en},
@@ -23,8 +20,6 @@ import java.util.Map;
  *       HTML entities, and strict printable-ASCII Base64) preserves correlation when an application
  *       decodes an obfuscated request parameter before passing it to a sink.</li>
  * </ul>
- *
- * <p>Plain Java 8 with zero {@code invokedynamic}.
  */
 public final class InputCorrelation {
   private static final int MAX_PARAMETERS = 64;

@@ -19,7 +19,7 @@
 | 子系统契约（agent、控制平面、daemon、质量闭环，英文） | [Subsystem Contracts](subsystems/README.md) |
 | 运行时检测流水线与边界 | [检测引擎](detection.zh-CN.md) |
 | 可选语义决策模型（默认关闭） | [语义决策模型](decision-model.zh-CN.md) |
-| Java agent（`java-agent/`）、hook 与 JDK 版本线 | [Java Agent](agent.zh-CN.md) |
+| Java agent（`java-agent/`）：构建、hook 与配置 | [Java Agent](agent.zh-CN.md) |
 | React 控制平面前端（`console/`） | [Web 控制台](console.zh-CN.md) |
 | Go 控制平面 REST API（`api/`，英文） | [API Reference](api-reference.md) |
 
@@ -38,7 +38,7 @@
 
 | 文档（英文） | 说明 |
 |---|---|
-| [Algorithm Coverage](development/algorithm-coverage.md) | JDK 25 主线与回溯线的持久化检测器账本。 |
+| [Algorithm Coverage](development/algorithm-coverage.md) | 持久化检测器账本：每个算法的覆盖范围与对应验收脚本。 |
 | [Vulhub Coverage](development/vulhub-coverage.md) | CVE 级基线利用与防护模式验收清单。 |
 
 ## 自动生成文档
@@ -50,7 +50,7 @@
 | [DETECTION-COVERAGE.md](../java-agent/docs/DETECTION-COVERAGE.md) | `python3 java-agent/scripts/gen-detection-coverage.py` |
 | [HOOK-TARGETS.md](../java-agent/docs/HOOK-TARGETS.md) | `python3 java-agent/scripts/gen-hook-targets.py` |
 | [FALSE-POSITIVE-REPORT.md](../java-agent/docs/FALSE-POSITIVE-REPORT.md) | `bash java-agent/scripts/run-fp-report.sh` |
-| [Shirudo 顶层 README](../deploy/shirudo/README.md) 与各线路 README（`ohmyrasp/README.md` 及 `ohmyrasp-{java8,java11,java17,java21,java25}/README.md`） | `python3 deploy/shirudo/gen-readmes.py` |
+| [Shirudo 顶层 README](../deploy/shirudo/README.md) 与[包 README](../deploy/shirudo/ohmyrasp/README.md) | `python3 deploy/shirudo/gen-readmes.py` |
 
 ## 维护文档原则
 

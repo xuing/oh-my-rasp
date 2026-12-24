@@ -18,8 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * A URL in an event's details reaches the spool without its credentials, outside a request and in log-only mode too:
- * a JDBC URL a pool configured, with the password in its user information and in its parameters. The backports do the
- * same (Java8RaspHooksTest).
+ * a JDBC URL a pool configured, with the password in its user information and in its parameters.
  */
 final class OhMyRaspHooksUrlCredentialsTest {
   private static final String SENTINEL = "Sentinel-Pw-9";
@@ -91,7 +90,7 @@ final class OhMyRaspHooksUrlCredentialsTest {
       assertFalse(shown.contains(SENTINEL), shown);
       assertFalse(shown.contains("/hook"), shown);
 
-      // The same in a JDBC URL whose script URL the body's host is inside, as the backports test it.
+      // The same in a JDBC URL whose script URL the body's host is inside.
       Files.delete(log);
       assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeJdbcConnect("jdbc:h2:mem:reports;PASSWORD="
           + SENTINEL + ";INIT=RUNSCRIPT FROM 'http://loader:" + SENTINEL + "@" + host + "/init.sql'"));

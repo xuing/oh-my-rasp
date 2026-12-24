@@ -109,9 +109,8 @@ cat >> "$notes_file" <<EOF
 
 ## Release Artifacts
 
-- **Java Agents (standard)**: \`ohmyrasp-agent-all.jar\` (every Java line, started by a launcher; use this one first), \`ohmyrasp-agent-java8.jar\`, \`ohmyrasp-agent-java11.jar\`, \`ohmyrasp-agent-java17.jar\`, \`ohmyrasp-agent-java21.jar\` (Java 21 and 25)
-- **shirudo Java upatch JAR for any host (standalone/daemonless)**: \`ohmyrasp.jar\` (the \`ohmyrasp\` package: install this one)
-- **shirudo Java upatch JARs, one per line**: \`ohmyrasp-java8.jar\`, \`ohmyrasp-java11.jar\`, \`ohmyrasp-java17.jar\`, \`ohmyrasp-java21.jar\` (Java 21 and 25)
+- **Java Agent**: \`ohmyrasp-agent-all.jar\` (one JAR for Java 8 and every later version)
+- **shirudo Java upatch JAR (standalone, no daemon needed)**: \`ohmyrasp.jar\` (the JAR of the \`ohmyrasp\` package)
 - **shirudo Beefile bundle**: \`ohmyrasp-shirudo-upatches-${VERSION}.tar.gz\`
 - **Rust Host Daemon**: \`ohmyrasp-daemon-linux-amd64.tar.gz\`
 - **Control Plane Images & Helm Chart**:

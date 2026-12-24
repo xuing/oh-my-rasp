@@ -7,7 +7,7 @@ import java.util.List;
 
 /**
  * Request-body sources made for the purpose, each with read methods of one shape the JVM accepts and a rewrite of
- * read methods has to keep valid. HookVerify puts each through the line's transformers and verifies the result.
+ * read methods has to keep valid. HookVerify puts each through the agent's transformer and verifies the result.
  *
  * <p>Two kinds of source: a servlet input stream (direct superclass {@code javax/servlet/ServletInputStream}, whose
  * class the staged servlet API provides; read {@code read([BII)I}) and Tomcat's reader (named

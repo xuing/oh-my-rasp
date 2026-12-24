@@ -79,7 +79,7 @@ public final class FileStreamNameCheck {
   public static void main(String[] args) throws Exception {
     Path work = Files.createTempDirectory("stream-names");
     Path archive = work.resolve("reports.zip");
-    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("main", "weekly")) {
+    try (HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("weekly")) {
       install("\"hook\":\"writeFile\"", "block");
       if (File.separatorChar == '\\') windows(work); else posix(work);
       try (FileSystem zip = FileSystems.newFileSystem(URI.create("jar:" + archive.toUri()),

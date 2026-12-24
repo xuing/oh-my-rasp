@@ -136,7 +136,7 @@ final class LibraryHookTargetsTest {
     assertTrue(after.contains("built"), after.toString());
   }
 
-  /** Runs the primary agent's transformer over the class as the library ships it. */
+  /** Runs the agent's transformer over the class as the library ships it. */
   private static byte[] transform(String internalName) throws IOException {
     byte[] transformed = transformOrNull(internalName);
     assertNotNull(transformed, internalName + " is not hooked");

@@ -12,13 +12,6 @@ public final class ScriptService {
 
   private ScriptService() {}
 
-  public static boolean onStack(StackTraceElement[] stack) {
-    for (StackTraceElement frame : stack) {
-      if (owns(frame.getClassName())) return true;
-    }
-    return false;
-  }
-
   public static boolean onStack(List<String> classNames) {
     if (classNames == null) return false;
     for (String name : classNames) {

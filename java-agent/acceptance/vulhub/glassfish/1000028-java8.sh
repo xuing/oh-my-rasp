@@ -11,13 +11,14 @@ protected_port="${OHMYRASP_VULHUB_GLASSFISH_1000028_PROTECTED_PORT:-18611}"
 admin_password="${OHMYRASP_VULHUB_GLASSFISH_1000028_ADMIN_PASSWORD:-vulhub_default_password}"
 # shellcheck source=acceptance/lib/agent-build.sh
 source acceptance/lib/agent-build.sh
-host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source acceptance/lib/events.sh
+host_agent_jar="$(ohmyrasp_agent_jar "$(pwd)/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 baseline_dir="logs/vulhub-glassfish-1000028-java8-baseline"
 protected_dir="logs/vulhub-glassfish-1000028-java8-protected"
 protected_log="${protected_dir}/events.jsonl"
 traversal_path="/theme/META-INF/%c0%ae%c0%ae/%c0%ae%c0%ae/%c0%ae%c0%ae/%c0%ae%c0%ae/%c0%ae%c0%ae/%c0%ae%c0%ae/%c0%ae%c0%ae/%c0%ae%c0%ae/%c0%ae%c0%ae/%c0%ae%c0%ae/etc/passwd"
 
-ohmyrasp_build :agents:java8:agentJava8Jar
+ohmyrasp_build :agents:all:agentAllJar
 
 rm -rf "$baseline_dir" "$protected_dir"
 mkdir -p "$baseline_dir" "$protected_dir"
@@ -40,11 +41,11 @@ docker run -d --name "$baseline_name" -p "127.0.0.1:${baseline_port}:4848" \
   "$image" >/dev/null
 
 docker run -d --name "$protected_name" -p "127.0.0.1:${protected_port}:4848" \
-  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${host_agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "$(pwd)/${protected_dir}:/opt/ohmyrasp/logs" \
   -e "ADMIN_PASSWORD=${admin_password}" \
   -e "JAVA_DEBUGGER_PORT=5005" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "$image" >/dev/null
 
 wait_for_glassfish() {
@@ -81,17 +82,12 @@ read_passwd() {
 wait_for_glassfish "$baseline_name" "$baseline_port" "${baseline_dir}/ready.response"
 wait_for_glassfish "$protected_name" "$protected_port" "${protected_dir}/ready.response"
 
-if ! grep -q '"event":"ohmyrasp-java8-agent-start"' "$protected_log"; then
+if ! ohmyrasp_agent_started "$protected_log"; then
   cat "$protected_log" >&2 || true
-  echo "missing Java 8 startup event in GlassFish CVE-2017-1000028 protected container" >&2
+  echo "missing agent start event in GlassFish CVE-2017-1000028 protected container" >&2
   exit 1
 fi
-if ! grep -q '"request_hook":"installed"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing Java 8 request hook marker in GlassFish CVE-2017-1000028 protected container" >&2
-  exit 1
-fi
-if grep -q '"event":"ohmyrasp-detection"' "$protected_log"; then
+if grep -q '"kind":"detection"' "$protected_log"; then
   cat "$protected_log" >&2
   echo "GlassFish CVE-2017-1000028 protected startup/readiness produced a detection before exploit traffic" >&2
   exit 1
@@ -113,15 +109,6 @@ if [[ "$protected_status" == "000" ]] \
   echo "protected GlassFish CVE-2017-1000028 traversal was not blocked before passwd disclosure; status=${protected_status}" >&2
   exit 1
 fi
-if ! grep -Eq '"algorithm":"(java8_request_path_confusion|java8_file_sensitive_read)".*"action":"block"' "$protected_log"; then
-  cat "$protected_log" >&2
-  echo "missing path-confusion or sensitive-file-read block event for GlassFish CVE-2017-1000028" >&2
-  exit 1
-fi
-if ! grep -q 'Java8RaspBlockException' "${protected_dir}/attack.response"; then
-  sed -n '1,160p' "${protected_dir}/attack.response" >&2 || true
-  echo "missing Java8RaspBlockException evidence for protected GlassFish CVE-2017-1000028" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "GlassFish CVE-2017-1000028" readFile_unwanted
 
 echo "vulhub GlassFish CVE-2017-1000028 Java8 acceptance passed"

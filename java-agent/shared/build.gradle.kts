@@ -1,12 +1,13 @@
-// The classes every agent line carries: compiled once, for Java 8, so each agent JAR holds the same
-// bytecode for them. The launcher (io.ohmyrasp.agent.launch.AgentLauncher) lives here too: it is the
-// entry of every agent JAR and must load on any Java version a JAR can be attached to.
+// What the hooks and the transformer call. :agents:all lowers only the classes of :agents:java21 and packs these as
+// they are, so this module is Java 8 source. It has no lambdas either: a lambda is linked the first time it runs,
+// and that would be inside a hook. The launcher (io.ohmyrasp.agent.launch.AgentLauncher) lives here too, because it
+// must load on every Java version the JAR can be attached to.
 plugins {
     `java-library`
 }
 
 dependencies {
-    // Hook visitors extend ASM types; the agent JARs relocate ASM into io.ohmyrasp.agent.shaded.asm.
+    // Hook visitors extend ASM types; the agent JAR relocates ASM into io.ohmyrasp.agent.shaded.asm.
     api("org.ow2.asm:asm:9.11.1")
     api("org.ow2.asm:asm-commons:9.11.1")
 
@@ -39,10 +40,10 @@ tasks.jar {
     archiveBaseName.set("ohmyrasp-agent-shared")
 }
 
-// The agent JARs' entry classes (io.ohmyrasp.agent.launch.*Entry) are class-file version 49, so a Java 6
-// or 7 JVM can load them and report that no line fits instead of aborting. javac cannot emit version 49,
-// so EntryGenerator writes them with ASM and the directory it writes joins this module's main output:
-// the JAR, the test classpath and every agent JAR get them as if compiled here.
+// The agent JAR's entry class (io.ohmyrasp.agent.launch.AgentEntry) is class-file version 49, so a Java 6
+// or 7 JVM can load it and report that it is too old instead of aborting. javac cannot emit version 49,
+// so EntryGenerator writes the class with ASM and the directory it writes joins this module's main output:
+// the JAR and the test classpath get it as if compiled here.
 val entryGenerator: SourceSet by sourceSets.creating
 dependencies {
     "entryGeneratorImplementation"("org.ow2.asm:asm:9.11.1")
@@ -50,7 +51,7 @@ dependencies {
 val launcherEntriesDir = layout.buildDirectory.dir("generated/launcher-entries")
 val generateLauncherEntries = tasks.register<JavaExec>("generateLauncherEntries") {
     group = "build"
-    description = "Writes the version 49 launcher entry classes."
+    description = "Writes the version 49 launcher entry class."
     classpath = entryGenerator.runtimeClasspath
     mainClass.set("io.ohmyrasp.agent.launch.EntryGenerator")
     val output = launcherEntriesDir

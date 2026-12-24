@@ -6,7 +6,7 @@ package io.ohmyrasp.agent.naming;
  * {@code javax.management.remote.rmi.RMIConnector.findRMIServerJNDI}, and that lookup is the protocol's own
  * plumbing, not an application resolving an attacker-chosen name. Recognised on the current thread's stack:
  * the nearest {@code javax.naming.InitialContext.lookup} frame, then consecutive InitialContext frames skipped,
- * and the next frame is {@code RMIConnector.findRMIServerJNDI}. Java 8 source, no lambdas: backport hooks read it.
+ * and the next frame is {@code RMIConnector.findRMIServerJNDI}.
  */
 public final class JmxConnectorLookup {
   private static final String INITIAL_CONTEXT = "javax.naming.InitialContext";

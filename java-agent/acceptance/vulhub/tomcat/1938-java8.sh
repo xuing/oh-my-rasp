@@ -14,7 +14,8 @@ repo_root="$(cd -- "${script_dir}/../../../.." && pwd)"
 agent_root="${repo_root}/java-agent"
 # shellcheck source=acceptance/lib/agent-build.sh
 source "${agent_root}/acceptance/lib/agent-build.sh"
-agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/java8/build/libs/ohmyrasp-agent-java8.jar")"
+source "${agent_root}/acceptance/lib/events.sh"
+agent_jar="$(ohmyrasp_agent_jar "${agent_root}/agents/all/build/libs/ohmyrasp-agent-all.jar")"
 work_dir="${OHMYRASP_VULHUB_TOMCAT_1938_WORK_DIR:-/tmp/ohmyrasp-tomcat1938}"
 baseline_home="${work_dir}/baseline-home.html"
 baseline_response="${work_dir}/baseline-ajp-webxml.txt"
@@ -50,18 +51,13 @@ wait_for_http() {
 
 wait_for_agent_startup() {
   for attempt in $(seq 1 120); do
-    if grep -Fq '"event":"ohmyrasp-java8-agent-start"' "${protected_log}"; then
-      if ! grep -Fq '"request_hook":"installed"' "${protected_log}"; then
-        cat "${protected_log}" >&2
-        echo "protected Tomcat Java8 agent did not report installed request hook" >&2
-        exit 1
-      fi
+    if ohmyrasp_agent_started "${protected_log}"; then
       return 0
     fi
     sleep 1
   done
   cat "${protected_log}" >&2 || true
-  echo "missing Java8 agent startup event for Tomcat CVE-2020-1938 protected container" >&2
+  echo "missing agent start event for Tomcat CVE-2020-1938 protected container" >&2
   exit 1
 }
 
@@ -145,11 +141,7 @@ print(body.decode("utf-8", "replace"))
 PY
 }
 
-block_count() {
-  grep -Ec '"algorithm":"java8_request_forged_include_attribute".*"action":"block"' "${protected_log}" 2>/dev/null || true
-}
-
-ohmyrasp_build :agents:java8:agentJava8Jar >/dev/null
+ohmyrasp_build :agents:all:agentAllJar >/dev/null
 
 rm -rf "${work_dir}"
 mkdir -p "${protected_logs}"
@@ -175,16 +167,16 @@ docker run -d \
   --name "${protected_name}" \
   -p "${protected_http_port}:8080" \
   -p "${protected_ajp_port}:8009" \
-  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-java8.jar:ro" \
+  -v "${agent_jar}:/opt/ohmyrasp/ohmyrasp-agent-all.jar:ro" \
   -v "${protected_logs}:/opt/ohmyrasp/logs" \
-  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-java8.jar -Dohmyrasp.java8.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.java8.block=true" \
+  -e "JAVA_TOOL_OPTIONS=-javaagent:/opt/ohmyrasp/ohmyrasp-agent-all.jar -Dohmyrasp.log=/opt/ohmyrasp/logs/events.jsonl -Dohmyrasp.block=true" \
   "${image}" >/dev/null
 
 wait_for_http "${baseline_http_port}" "${baseline_name}" "${baseline_home}"
 wait_for_agent_startup
 wait_for_http "${protected_http_port}" "${protected_name}" "${protected_home}"
 
-if grep -Fq '"event":"ohmyrasp-detection"' "${protected_log}"; then
+if grep -Fq '"kind":"detection"' "${protected_log}"; then
   cat "${protected_log}" >&2
   echo "protected Tomcat CVE-2020-1938 produced a detection before AJP exploit traffic" >&2
   exit 1
@@ -200,23 +192,8 @@ if ! grep -Fq "AJP_STATUS=200" "${baseline_response}" \
   exit 1
 fi
 
-before_count="$(block_count)"
 send_ajp_webxml_read "${protected_ajp_port}" "${protected_response}"
-for _ in $(seq 1 20); do
-  after_count="$(block_count)"
-  if [[ "${after_count}" -gt "${before_count}" ]]; then
-    break
-  fi
-  sleep 1
-done
-
-after_count="$(block_count)"
-if [[ "${after_count}" -le "${before_count}" ]]; then
-  echo "missing java8_request_forged_include_attribute block event for Tomcat CVE-2020-1938" >&2
-  cat "${protected_log}" >&2 || true
-  cat "${protected_response}" >&2 || true
-  exit 1
-fi
+ohmyrasp_expect_block "${protected_log}" "Tomcat CVE-2020-1938" request_forged_include_attribute
 
 if grep -Fq "<web-app" "${protected_response}" || grep -Fq "Welcome to Tomcat" "${protected_response}"; then
   echo "protected Tomcat CVE-2020-1938 disclosed WEB-INF/web.xml despite RASP" >&2

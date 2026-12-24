@@ -4,14 +4,14 @@ OhMyRASP 是运行在 Java 应用内部的安全软件。你只需在启动 JVM 
 
 挡在应用前面的防火墙只能看到原始请求字节，只能猜测应用会拿它们做什么。OhMyRASP 运行在 JVM 内部，在执行的那一刻直接检查真实参数和调用栈，因此能拦住绕过边界防火墙的攻击。这类软件叫 RASP，全称是运行时应用自我保护。现在这种防护更加必要。AI 工具写代码的速度已经超过了团队审查的速度，[AI agent 也已经能根据公开的漏洞通告写出可用的攻击](https://arxiv.org/abs/2404.08144)。源码修复往往要几天甚至几周才能上线，这段时间里可以在运行中的 JVM 内用 OhMyRASP 拦住利用。
 
-通用 JAR 可运行在 Java 8 以及从 Java 11 起的所有版本上。自动化探针会验证每一条活跃的 LTS 运行时。我们没有拿一套最低兼容的 Java 8 代码去应付所有 JVM，而是按 LTS 代际分别维护独立构建。得益于 AI 辅助维护，多条构建可以持续同步演进，让现代 JVM 直接发挥自身运行时的原生能力，而不必退回旧版兼容写法。我们用 [Vulhub 中的全部 Java 漏洞](docs/development/vulhub-coverage.md)以及独立运行时漏洞来验证规则，包括 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938)、GhostBits、Spring4Shell、Log4Shell、Ghostcat 和 ZipSlip。OhMyRASP 以 Apache License 2.0 开源。
+同一个 JAR 可以运行在 Java 8 及之后的所有版本上，每个版本上的规则都相同。agent 用 Java 21 编写，构建时把字节码降级到 Java 8。自动化探针在 JDK 8、11、17、21 和 25 上运行这个 JAR。我们用 [Vulhub 中的全部 Java 漏洞](docs/development/vulhub-coverage.md)以及独立运行时漏洞来验证规则，包括 [Java2Shell](docs/detection.zh-CN.md#base64-avx-512-尾部越界防护cve-2026-114938)、GhostBits、Spring4Shell、Log4Shell、Ghostcat 和 ZipSlip。OhMyRASP 以 Apache License 2.0 开源。
 
 部署 OhMyRASP 之前，先读[边界与取舍](#边界与取舍)。
 
 [![CI](https://github.com/xuing/oh-my-rasp/actions/workflows/control.yml/badge.svg)](https://github.com/xuing/oh-my-rasp/actions/workflows/control.yml)
 [![Release](https://img.shields.io/github/v/release/xuing/oh-my-rasp?include_prereleases)](https://github.com/xuing/oh-my-rasp/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Java agents](https://img.shields.io/badge/Java-8%20%7C%2011%20%7C%2017%20%7C%2021%2B-ED8B00?logo=openjdk&logoColor=white)](java-agent/)
+[![Java agent](https://img.shields.io/badge/Java-8%2B-ED8B00?logo=openjdk&logoColor=white)](java-agent/)
 [![Exploit scenarios](https://img.shields.io/badge/exploit_replay-Vulhub-success)](docs/development/vulhub-coverage.md)
 
 **语言：** [English](README.md) | 简体中文
@@ -33,13 +33,13 @@ Web 控制台列出 OhMyRASP 在演示应用中检测到的攻击。
 
 ## agent 如何判断
 
-OhMyRASP 以 Java agent 的方式挂到 JVM 上。agent 在利用必须调用的那个方法上拦住利用，这个方法叫 sink。`ProcessBuilder.start`、`InitialContext.lookup`、`Statement.execute` 和 `ObjectInputStream.resolveClass` 都是 sink。
+OhMyRASP 以 Java agent 的方式挂到 JVM 上。agent 在利用必须调用的那个方法上拦住利用，这个方法叫 sink。`ProcessBuilder.start`、`InitialContext.lookup`、`Statement.execute` 和 `ObjectInputStream.readObject` 都是 sink。
 
 放在应用前面的过滤器只能看到请求的字节，看不到应用拿这些字节做了什么。agent 运行在 JVM 内部，读到的是应用传给 sink 的参数。它根据下面几类证据判断这次调用。
 
 - **Taint inference，即污点推断。** 参数里出现了请求输入，agent 由此推断攻击者控制了参数的一部分。`id`、`or` 这样的短输入只在作为完整单词出现时才算匹配，所以不会匹配到 `grid` 或 `order` 里面。URL 解码、Unicode 反转义、HTML 实体解码和 Base64 解码之后的输入也参与匹配。除了 MyBatis mapper 的 SQL，agent 不在应用内部跟踪数据。
 - **Syntactic confinement，即语法约束。** 应用把输入拼进 SQL 文本时，输入只有落在一个字面量之内才安全。请求输入在引号之外贡献了 SQL 结构时，agent 标记这条语句。
-- **调用栈。** sink 之上的栈帧说明这次调用是怎么来的。进程启动发生在 OGNL 或 SpEL 表达式引擎的栈帧之下时，agent 把它当作利用。Java 8、11 和 17 的构建对反序列化器的栈帧也这样处理。
+- **调用栈。** sink 之上的栈帧说明这次调用是怎么来的。进程启动发生在 OGNL 或 SpEL 表达式引擎的栈帧之下时，agent 把它当作利用。
 - **参数本身。** 有些参数不需要请求也是利用。例如 agent 反序列化名单上的类、`ldap://host/name` 这样的远程 JNDI 名称、反弹 shell 命令。`block` 模式下，这类调用不在 HTTP 请求里也会被拦下。
 
 agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只记录的规则记下检测结果，调用照常执行。`monitor` 模式对所有规则都这样处理。如果正常软件也会做同样的事，对应的规则就只记录，例如用已知的默认口令登录，或构建脚本在请求之外启动进程。判定为无害的事件叫“观察记录”，例如上传一个普通的 `.html` 文件。Web 控制台把观察记录和攻击分开列出。
@@ -72,13 +72,13 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 
 | 模块 | 技术栈 | 职责 |
 |---|---|---|
-| `java-agent/` | Java 8/11/17/21+, ASM（已 shade） | JVM 内置 hook、检测引擎、NDJSON spool、shirudo 独立包 |
+| `java-agent/` | Java 21（降级为 Java 8 字节码）, ASM（已 shade） | JVM 内置 hook、检测引擎、NDJSON spool、shirudo 独立 JAR |
 | `daemon/` | Rust（edition 2024） | 跟踪 agent spool、上报事件、本地实时控制台、注入管理 |
 | `api/` | Go, OpenAPI 3.1 | RBAC、应用与实例清单、策略下发/灰度/回滚、遥测摄入 |
 | `console/` | React, Vite, TypeScript, Tailwind CSS | 概览仪表盘、威胁处置、策略编辑测试、延迟与基线视图（EN/中文/日本語） |
 | `deploy/` | Helm, Compose, shirudo | Kubernetes Helm chart、可观测性资产、[shirudo Java upatch 包](deploy/shirudo/README.md) |
 
-`ohmyrasp-agent-all.jar` 这一个文件按 LTS 代际打包了独立构建，并在 JVM 启动时自动选用最匹配的那一条。面向 Java 21 及更高版本的主构建直接使用 `StackWalker` 和 `ObjectInputFilter`，较早 LTS 的独立构建则贴合各自的字节码和类加载器规则。agent 里没有脚本引擎，也不连接其他主机。配合 `ohmyrasp-daemon` 运行时，agent 把事件追加到 `/tmp/ohmyrasp-events.jsonl` 这样的本地文件。`ohmyrasp-daemon` 是同一台主机上的 Rust 进程，它读取这个文件。daemon 可以在不重启 JVM 的情况下把模式设为 `off`、`monitor` 或 `block`。控制平面是一个由你自己部署的容器，里面的 Go API 同时提供 Web 控制台。它用 PostgreSQL 存数据，用 Valkey 做请求限流。把 daemon 接到控制平面之后，daemon 上报检测结果并拉取策略。用控制平面下发策略。Web 控制台显示每个已接入 JVM 的检测结果。[`docs/architecture.zh-CN.md`](docs/architecture.zh-CN.md) 说明各组件之间的数据流。
+`ohmyrasp-agent-all.jar` 这一个文件就是适用于所有 Java 版本的 agent。只有很薄的一层平台代码与 Java 版本有关：读取调用栈和检查反序列化的类，在 Java 8 上是一种做法，在 Java 9 及更高版本上是另一种做法。agent 里没有脚本引擎，也不连接其他主机。配合 `ohmyrasp-daemon` 运行时，agent 把事件追加到 `/tmp/ohmyrasp-events.jsonl` 这样的本地文件。`ohmyrasp-daemon` 是同一台主机上的 Rust 进程，它读取这个文件。daemon 可以在不重启 JVM 的情况下把模式设为 `off`、`monitor` 或 `block`。控制平面是一个由你自己部署的容器，里面的 Go API 同时提供 Web 控制台。它用 PostgreSQL 存数据，用 Valkey 做请求限流。把 daemon 接到控制平面之后，daemon 上报检测结果并拉取策略。用控制平面下发策略。Web 控制台显示每个已接入 JVM 的检测结果。[`docs/architecture.zh-CN.md`](docs/architecture.zh-CN.md) 说明各组件之间的数据流。
 
 ### 可选的语义决策模型
 
@@ -88,13 +88,13 @@ agent 运行在 `block` 模式时，会拦下阻断规则命中的调用。只�
 
 [shirudo](https://github.com/shirudo-dev/shirudo) 是基于 eBPF 的安全平台，采用拉取式、带签名的部署模型。Java upatch 是带签名的 shirudo 包，里面有一个 JAR。JVM 把这个 JAR 当作 Java agent 加载。OhMyRASP 在 [`deploy/shirudo/`](deploy/shirudo/README.md) 提供 Java upatch 包。
 
-安装 `ohmyrasp` 这个包。运行在 Java 8，或者 Java 11 及更高版本上的 JVM 加载包内 JAR 之后，会启动与自身 Java 版本匹配的 agent 构建。其他 Java 版本上的 JVM 在无保护下启动，并向 `stderr` 写一行 JSON 说明原因。包内的 JAR 不需要 `ohmyrasp-daemon`。运行模式写在已签名的 JAR 里，默认是 `block`。`OHMYRASP_MODE` 和控制文件都改不了运行模式。默认情况下，JAR 不启动控制文件轮询线程，也不启动日志写盘线程。检测事件以 JSON 行输出到 JVM 的 `stderr`，除非启动时用日志覆盖项指定了文件。
+安装 `ohmyrasp` 这个包。运行在 Java 8 及更高版本上的每个 JVM 加载包内 JAR 之后，都会启动 agent。Java 7 或更早版本上的 JVM 在无保护下启动，并向 `stderr` 写一行 JSON 说明原因。包内的 JAR 不需要 `ohmyrasp-daemon`。运行模式写在已签名的 JAR 里，默认是 `block`。`OHMYRASP_MODE` 和控制文件都改不了运行模式。默认情况下，JAR 不启动控制文件轮询线程，也不启动日志写盘线程。检测事件以 JSON 行输出到 JVM 的 `stderr`，除非启动时用日志覆盖项指定了文件。
 
-预构建的 JAR 和打包制品在 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载。[deploy/shirudo/README.md](deploy/shirudo/README.md) 说明哪些 JVM 会加载这个包。它还说明按 Java 版本拆分的包、签名、校验、`ohmyrasp` 包列出的漏洞公告，以及使用限制。
+预构建的 JAR 和 upatch 打包制品在 [GitHub Releases](https://github.com/xuing/oh-my-rasp/releases) 下载。[deploy/shirudo/README.md](deploy/shirudo/README.md) 说明哪些 JVM 会加载这个包。它还说明签名、校验、`ohmyrasp` 包列出的漏洞公告，以及使用限制。
 
 ## 边界与取舍
 
-启动器可在 Java 8 以及从 Java 11 起的任意版本上选择对应构建。自动化探针验证每一条活跃的 LTS 运行时。
+agent 可在 Java 8 及之后的所有版本上启动。自动化探针在 JDK 8、11、17、21 和 25 上运行它。
 
 - **污点推断不是污点追踪。** agent 拿请求输入去比对 sink 的参数。应用把输入变换过几步之后，就比对不上了。在另一个线程上执行、又没有带着 HTTP 请求的工作，没有请求输入可以比对。调用栈规则或 sink 规则仍然可能拦住这些情况。
 - **agent 信任 JVM 进程。** `-javaagent` 运行在它所保护的 JVM 内部。`root` 或启动 JVM 的用户可以去掉 `-javaagent`，也可以覆盖环境变量。要防止这一点，把带 `lock_config=true` 的签名 shirudo JAR 和内核强制策略一起部署，例如 shirudo 的 BPF upatch。
