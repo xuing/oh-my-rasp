@@ -46,11 +46,21 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     this.out = out;
   }
 
-  /** @param file where to write. {@code %p} becomes the number of the process, for programs that start others */
-  public static void start(String file) throws IOException {
-    String process = new File("/proc/self").getCanonicalFile().getName();
-    // Flushing keeps what a process that is killed has written so far.
-    Recorder recorder = new Recorder(new GZIPOutputStream(new FileOutputStream(file.replace("%p", process), true), 1 << 16, true));
+  /**
+   * Records nothing when nothing can be written, because the program must run all the same.
+   *
+   * @param file where to write. {@code %p} becomes the number of the process, for programs that start others
+   */
+  public static void start(String file) {
+    Recorder recorder;
+    try {
+      String process = new File("/proc/self").getCanonicalFile().getName();
+      // Flushing keeps what a process that is killed has written so far.
+      recorder = new Recorder(new GZIPOutputStream(new FileOutputStream(file.replace("%p", process), true), 1 << 16, true));
+    } catch (IOException | RuntimeException refused) {
+      System.err.println("[OHMYRASP] no recording: " + refused);
+      return;
+    }
     // Run every path once before it matters: classes that load inside a hook would be hooked themselves.
     recorder.line(new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
         new Request.Known(Collections.singletonList(new Request.Input("a", "b")), Request.Caller.NOT_KNOWN, true),

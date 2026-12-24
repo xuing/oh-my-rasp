@@ -89,6 +89,30 @@ versions = ["2.0", "2.3", "2.4.1"]
 why = "2.0 introduced the new coordinate, 2.3 is the widely deployed one, 2.4.1 is the newest."
 
 [[library]]
+group = "org.freemarker"
+artifact = "freemarker"
+versions = ["2.3.18", "2.3.22", "2.3.34"]
+why = "2.3.18 ships with old Struts and GeoServer and has no getMainTemplate; 2.3.22 brought it; and the newest."
+
+[[library]]
+group = "org.apache.commons"
+artifact = "commons-text"
+versions = ["1.2", "1.9", "1.15.0"]
+why = "1.2 is the first with lookups by prefix, 1.9 the last that runs scripts by default (CVE-2022-42889), and the newest."
+
+[[library]]
+group = "org.apache.logging.log4j"
+artifact = "log4j-core"
+versions = ["2.0", "2.14.1", "2.25.2"]
+why = "2.0 is the first with lookups in messages, 2.14.1 the last before CVE-2021-44228 was fixed, and the newest."
+
+[[library]]
+group = "org.apache.commons"
+artifact = "commons-lang3"
+versions = ["3.0", "3.19.0"]
+why = "Its substitutor is the one that products copied; the oldest and the newest."
+
+[[library]]
 group = "org.mvel"
 artifact = "mvel2"
 versions = ["2.1.3.Final", "2.4.15.Final", "2.6.0.Final"]

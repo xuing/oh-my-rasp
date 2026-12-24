@@ -64,7 +64,6 @@ final class ExpressionHookModule implements HookModule {
         protected void onMethodEnter() {
           push("freemarker");
           loadThis();
-          visitMethodInsn(org.objectweb.asm.Opcodes.INVOKEVIRTUAL, "freemarker/core/Environment", "getMainTemplate", "()Lfreemarker/template/Template;", false);
           invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
         }
       };

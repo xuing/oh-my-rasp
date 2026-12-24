@@ -60,8 +60,17 @@ public final class Contents {
     }
     if (begun != null && begun.kind == Content.Kind.OBJECTS) return OBJECTS_SENT;
     if (begun == null || script && begun.kind != Content.Kind.SCRIPT) return script ? SCRIPT : null;
-    String text = String.valueOf(begun.source);
+    String text = textOf(begun.source);
     return new Content(begun.kind, text, request != null && !text.isBlank() && request.brought(text.trim()));
+  }
+
+  /** What an object says that stands for its text: the environment in which FreeMarker runs a template, a parsed expression. */
+  private static final String[] SHOWING_TEXT = {"getMainTemplate", "getTemplate", "getExpressionString"};
+
+  private static String textOf(Object source) {
+    if (source instanceof String text) return text;
+    for (String question : SHOWING_TEXT) if (Ask.of(source, question) instanceof Object shown) return shown.toString();
+    return source.toString();
   }
 
   private int positionOn(List<Frame> stack) {
