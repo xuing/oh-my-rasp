@@ -1,0 +1,16 @@
+// The detection algorithm and nothing else: who wrote each part of an operation, what that part decided, one table.
+// No JDK version, product or library name belongs here (see README.md); facts arrive as an Observation.
+plugins {
+    `java-library`
+}
+
+dependencies {
+    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
+}
+
+// The agent runs this inside calls the JDK makes while it starts. A string concatenation or lambda call site links on
+// first use and can re-enter the hooked call, so neither may appear.
+tasks.named<JavaCompile>("compileJava") {
+    options.compilerArgs.addAll(listOf("-XDstringConcat=inline", "-Xlint:all", "-Werror"))
+}

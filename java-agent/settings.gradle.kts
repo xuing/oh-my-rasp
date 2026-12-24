@@ -14,6 +14,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "ohmyrasp"
 
+include("core")
 include("shared")
 include("agents:all")
 include("agents:java8")
