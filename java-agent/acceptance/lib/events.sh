@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Trial only: containers that run as another user write their recordings here too.
+umask 000
 # What an acceptance script demands of the agent's event log: the agent started, and it blocked the attack by a rule
 # the script names. Source this file; do not run it:
 #
