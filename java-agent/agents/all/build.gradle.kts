@@ -31,6 +31,7 @@ dependencies {
     // below change together.
     jvmDowngrader("xyz.wagyourtail.jvmdowngrader:jvmdowngrader:2.0.1:all")
     agentClasses(project(":agents:java21", "agentClasses"))
+    agentClasses(project(":core", "agentClasses"))
     agentRuntime(project(":shared"))
 }
 // The second lowering step, ours: every lambda becomes a plain class (src/lowering).
@@ -72,11 +73,20 @@ val allowedStandIns = setOf(
     "xyz/wagyourtail/jvmdg/j21/stub/java_base/J_L_MatchException", // thrown by a lowered switch with no match
 )
 
+// The tool lowers one directory: the agent's classes and the algorithm's (:core) are put into one.
+val gatherAgentClasses = tasks.register<Sync>("gatherAgentClasses") {
+    group = "build"
+    description = "Puts the classes that are to be lowered into one directory."
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(agentClasses)
+    into(layout.buildDirectory.dir("lowered/input"))
+}
+
 val downgradeAgent = tasks.register<JavaExec>("downgradeAgent") {
     group = "build"
     description = "Lowers the agent's classes to class-file version 52 and adds the stand-ins they call."
     val tool: FileCollection = jvmDowngrader.incoming.files
-    val input: FileCollection = agentClasses.incoming.files
+    val input: FileCollection = files(gatherAgentClasses)
     val library: FileCollection = agentRuntime.incoming.files
     val output = downgradedDir
     val expected = jvmDowngraderSha256
@@ -131,7 +141,7 @@ val lowerAgent = tasks.register<JavaExec>("lowerAgent") {
     inputs.files(lowering.runtimeClasspath).withPropertyName("tool")
     outputs.dir(output)
     classpath = lowering.runtimeClasspath
-    mainClass.set("io.ohmyrasp.build.LambdaLowering")
+    mainClass.set("io.ohmyrasp.lowering.LambdaLowering")
     argumentProviders.add(CommandLineArgumentProvider {
         listOf(input.get().asFile.absolutePath, output.get().asFile.absolutePath)
     })

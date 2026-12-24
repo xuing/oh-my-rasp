@@ -17,3 +17,12 @@ tasks.named<JavaCompile>("compileJava") {
     options.release.set(21)
     options.compilerArgs.addAll(listOf("-XDstringConcat=inline", "-Xlint:all", "-Werror"))
 }
+
+// The compiled classes as they are, for :agents:all to lower with the agent's own.
+val agentClasses = configurations.create("agentClasses") {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+artifacts {
+    add(agentClasses.name, tasks.compileJava.flatMap { it.destinationDirectory }) { builtBy(tasks.compileJava) }
+}
