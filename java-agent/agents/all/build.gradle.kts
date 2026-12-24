@@ -246,6 +246,33 @@ val shirudoUpatchJar = tasks.register<ShadowJar>("shirudoUpatchJar") {
     from(shirudoGeneratedDir)
 }
 
+// The same agent with a recorder in it, for tests: it writes down every operation, so that the judgement can be
+// repeated without the program (:core, Replay). A script that takes OHMYRASP_AGENT_JAR records with it as it is.
+val compileRecorder = tasks.register<JavaCompile>("compileRecorder") {
+    val packed = files(agentAllJar.flatMap { it.archiveFile })
+    source("src/recorder/java")
+    classpath = packed
+    destinationDirectory.set(layout.buildDirectory.dir("classes/recorder"))
+    options.release.set(8)
+    options.compilerArgs.add("-Xlint:-options")
+}
+tasks.register<Jar>("recordingAgentJar") {
+    group = "verification"
+    description = "Builds the agent JAR with a recorder of operations, for tests."
+    val packed = agentAllJar.flatMap { it.archiveFile }
+    archiveBaseName.set("ohmyrasp-agent-recording")
+    archiveVersion.set("")
+    from(zipTree(packed)) { exclude("META-INF/MANIFEST.MF") }
+    from(compileRecorder)
+    manifest {
+        attributes(
+            "Premain-Class" to "io.ohmyrasp.agent.recorder.RecordingAgent",
+            "Can-Redefine-Classes" to "true",
+            "Can-Retransform-Classes" to "true",
+        )
+    }
+}
+
 // Keep the standalone corpus runner incremental and compile it against the packaged JAR, as CI runs it.
 tasks.register<JavaCompile>("compileFpReport") {
     source(rootProject.file("scripts/FpReport.java"))

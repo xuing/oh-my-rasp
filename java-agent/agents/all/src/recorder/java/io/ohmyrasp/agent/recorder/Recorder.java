@@ -1,17 +1,31 @@
+package io.ohmyrasp.agent.recorder;
+
+import io.ohmyrasp.agent.core.Action;
+import io.ohmyrasp.agent.core.Connect;
 import io.ohmyrasp.agent.core.Content;
+import io.ohmyrasp.agent.core.Evaluate;
 import io.ohmyrasp.agent.core.Frame;
+import io.ohmyrasp.agent.core.Include;
 import io.ohmyrasp.agent.core.Judge;
+import io.ohmyrasp.agent.core.Load;
 import io.ohmyrasp.agent.core.Observation;
 import io.ohmyrasp.agent.core.Operation;
+import io.ohmyrasp.agent.core.Query;
 import io.ohmyrasp.agent.core.Request;
+import io.ohmyrasp.agent.core.Serve;
+import io.ohmyrasp.agent.core.Start;
+import io.ohmyrasp.agent.core.UseFile;
 import io.ohmyrasp.agent.core.Verdict;
 import io.ohmyrasp.agent.observe.Checkpoint;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
+import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,12 +34,8 @@ import java.util.zip.GZIPOutputStream;
 
 /**
  * Writes down every operation a program does under the agent, with all the facts the judgement used, one JSON object a
- * line. The judgement can then be repeated without the program. A test tool, started as a second agent:
- *
- * <pre>java -javaagent:ohmyrasp-agent.jar -javaagent:recorder.jar=/tmp/seen.jsonl ...</pre>
- *
- * {@code %p} in the file's name becomes the process number, for programs that start others.
- * The same operation from the same place with the same verdict is written once.
+ * line. The judgement can then be repeated without the program. The same operation from the same place with the same
+ * verdict is written once. It is Java 8, because many applications with known holes run on nothing newer.
  */
 public final class Recorder implements BiConsumer<Observation, Verdict> {
   private static final int LONGEST = 1 << 16;
@@ -36,14 +46,15 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
     this.out = out;
   }
 
-  public static void premain(String file) throws IOException {
+  /** @param file where to write. {@code %p} becomes the number of the process, for programs that start others */
+  public static void start(String file) throws IOException {
+    String process = new File("/proc/self").getCanonicalFile().getName();
     // Flushing keeps what a process that is killed has written so far.
-    Recorder recorder = new Recorder(new GZIPOutputStream(
-        new FileOutputStream(file.replace("%p", Long.toString(ProcessHandle.current().pid())), true), 1 << 16, true));
+    Recorder recorder = new Recorder(new GZIPOutputStream(new FileOutputStream(file.replace("%p", process), true), 1 << 16, true));
     // Run every path once before it matters: classes that load inside a hook would be hooked themselves.
-    recorder.line(new Observation.Known(new io.ohmyrasp.agent.core.Load("x", false), List.of(new Frame("a", "b", Frame.Kind.PROGRAM)), Set.of(),
-        new Request.Known(List.of(new Request.Input("a", "b")), Request.Caller.NOT_KNOWN, true), new Content(Content.Kind.SCRIPT, "d", false), List.of("e")),
-        new Verdict(io.ohmyrasp.agent.core.Action.ALLOW, null, null, "", 0, 0, null));
+    recorder.line(new Observation.Known(new Load("x", false), Collections.singletonList(new Frame("a", "b", Frame.Kind.PROGRAM)), Collections.emptySet(),
+        new Request.Known(Collections.singletonList(new Request.Input("a", "b")), Request.Caller.NOT_KNOWN, true),
+        new Content(Content.Kind.SCRIPT, "d", false), Collections.singletonList("e")), new Verdict(Action.ALLOW, null, null, "", 0, 0, null));
     Checkpoint.witness = recorder;
   }
 
@@ -71,7 +82,7 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
   }
 
   private String line(Observation seen, Verdict verdict) {
-    var json = new StringBuilder(1024);
+    StringBuilder json = new StringBuilder(1024);
     Operation operation = seen.operation();
     json.append("{\"operation\":");
     text(json, operation.getClass().getSimpleName());
@@ -84,27 +95,29 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
       if (json.charAt(json.length() - 1) != '[') json.append(',');
       text(json, (frame.kind() == Frame.Kind.PLATFORM ? "jdk " : frame.kind() == Frame.Kind.PROGRAM ? "file " : "made ") + frame);
     }
-    var asked = new Asked(seen);
+    Asked asked = new Asked(seen);
     Judge.nobodyNames(asked);
     json.append("],\"holds\":");
     texts(json, asked.holds);
     json.append(",\"silent\":");
     texts(json, asked.silent);
     json.append(",\"request\":");
-    if (seen.request() instanceof Request request) {
+    Request request = seen.request();
+    if (request != null) {
       json.append("{\"caller\":");
       text(json, request.caller().name());
       json.append(",\"distant\":").append(request.isDistant()).append(",\"inputs\":[");
       for (Request.Input input : request.inputs()) {
         if (json.charAt(json.length() - 1) != '[') json.append(',');
-        texts(json, List.of(input.place(), input.text()));
+        texts(json, Arrays.asList(input.place(), input.text()));
       }
       json.append("]}");
     } else {
       json.append("null");
     }
     json.append(",\"content\":");
-    if (seen.content() instanceof Content content) {
+    Content content = seen.content();
+    if (content != null) {
       json.append("{\"kind\":");
       text(json, content.kind().name());
       json.append(",\"outside\":").append(content.outside()).append(",\"text\":");
@@ -129,9 +142,13 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
   }
 
   /** Notes which names the rule asked for, so that it can ask again without the program. */
-  private record Asked(Observation seen, List<String> holds, List<String> silent) implements Observation {
+  private static final class Asked implements Observation {
+    private final Observation seen;
+    final List<String> holds = new ArrayList<>();
+    final List<String> silent = new ArrayList<>();
+
     Asked(Observation seen) {
-      this(seen, new ArrayList<>(), new ArrayList<>());
+      this.seen = seen;
     }
 
     @Override
@@ -169,17 +186,15 @@ public final class Recorder implements BiConsumer<Observation, Verdict> {
 
   /** What an operation has besides its texts. */
   private static String detail(Operation operation) {
-    return switch (operation) {
-      case io.ohmyrasp.agent.core.UseFile file -> file.use().name() + (file.served() ? "" : " UNSERVED");
-      case io.ohmyrasp.agent.core.Query query -> query.language().name();
-      case io.ohmyrasp.agent.core.Evaluate evaluate -> evaluate.language().name();
-      case io.ohmyrasp.agent.core.Connect connect -> (connect.redirected() ? "REDIRECTED " : "") + connect.address();
-      case io.ohmyrasp.agent.core.Serve serve -> serve.by().name();
-      case io.ohmyrasp.agent.core.Load load -> load.library() ? "LIBRARY" : null;
-      case io.ohmyrasp.agent.core.Include include -> (include.definition() ? "DEFINITION " : "") + include.base();
-      case io.ohmyrasp.agent.core.Start start -> String.valueOf(start.argv().size());
-      default -> null;
-    };
+    if (operation instanceof UseFile) return ((UseFile) operation).use().name() + (((UseFile) operation).served() ? "" : " UNSERVED");
+    if (operation instanceof Query) return ((Query) operation).language().name();
+    if (operation instanceof Evaluate) return ((Evaluate) operation).language().name();
+    if (operation instanceof Connect) return (((Connect) operation).redirected() ? "REDIRECTED " : "") + ((Connect) operation).address();
+    if (operation instanceof Serve) return ((Serve) operation).by().name();
+    if (operation instanceof Load) return ((Load) operation).library() ? "LIBRARY" : null;
+    if (operation instanceof Include) return (((Include) operation).definition() ? "DEFINITION " : "") + ((Include) operation).base();
+    if (operation instanceof Start) return String.valueOf(((Start) operation).argv().size());
+    return null;
   }
 
   private static void texts(StringBuilder json, List<String> texts) {
