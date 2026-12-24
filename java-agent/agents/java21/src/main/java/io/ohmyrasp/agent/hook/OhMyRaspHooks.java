@@ -79,7 +79,7 @@ public final class OhMyRaspHooks {
   public static void afterParameterAccessExceptionally(Object token) { if (token == null) return; RequestHooks.afterParameterAccessExceptionally(token); }
   public static Object enterRequest(Object request, Object response) { if (inactive()) return null; return RequestHooks.enterRequest(request, response); }
   public static boolean isRefused(Object entered) { return entered == RequestHooks.REFUSED; }
-  public static void exitRequest(Object entered) { RequestHooks.exitRequest(entered); }
+  public static void exitRequest(Object entered) { if (entered == null) return; RequestHooks.exitRequest(entered); }
   public static void exitHttpRequest() { if (inactive()) return; RequestHooks.exitHttpRequest(); }
   public static Object enterBodyRead(Object source) { if (inactive()) return null; return RequestHooks.enterBodyRead(source); }
   public static Object enterBodyRead(Object source, Buffer buffer) { if (inactive()) return null; return RequestHooks.enterBodyRead(source, buffer); }
@@ -93,11 +93,6 @@ public final class OhMyRaspHooks {
   public static void exitBodyChars(int result, Object token, char[] buffer, int offset) { if (inactive()) return; RequestHooks.exitBodyChars(result, token, buffer, offset); }
   public static void exitBodyChars(int result, Object token, CharBuffer buffer) { if (inactive()) return; RequestHooks.exitBodyChars(result, token, buffer); }
   public static void exitBodyLine(String result, Object token) { if (inactive()) return; RequestHooks.exitBodyLine(result, token); }
-
-  /** The servlet request being served as the program sees it, or null. */
-  public static Object currentServletRequest() {
-    return RequestHooks.dispatch().servletRequest();
-  }
 
   public static RequestContext currentRequest() {
     RequestContext context = RequestHooks.currentRequestRaw();
@@ -226,13 +221,15 @@ public final class OhMyRaspHooks {
   public static void beforeUrlConnectionFactory(URL url) { if (inactive()) return; Operations.connect(url); }
   public static void captureHttpRedirect(Object connection, URL to, URL from) { if (inactive()) return; NetworkHooks.captureHttpRedirect(connection, to, from); }
   public static void beginHttpRoute(Object client, URL url, Proxy proxy) { if (inactive()) return; NetworkHooks.beginHttpRoute(client, url, proxy); }
+  public static void afterHttpAnswer(Object stream, Object connection) { if (inactive()) return; Operations.answered((URLConnection) connection, stream); }
+  public static void afterAnswerRead(int count, Object stream, byte[] buffer, int from) { if (inactive()) return; Operations.answerRead(stream, buffer, from, count); }
   public static void beforeHttpDial(Object client, SocketAddress destination) { if (inactive()) return; NetworkHooks.beforeHttpDial(client, destination); }
   public static void beforeHttpWrite(Object client, Object connection, URL url) { if (inactive()) return; NetworkHooks.beforeHttpWrite(client, connection, url); }
   public static void beforeHttpTransport(Object connection, URL url, boolean write) { if (inactive()) return; NetworkHooks.beforeHttpTransport(connection, url, write); }
   public static void beforeUrlOpen(Object url) { if (inactive()) return; Operations.connect(url); }
   public static void beforeDnsLookup(String host) { if (inactive()) return; NetworkHooks.beforeDnsLookup(host); }
   public static void afterDnsLookup(InetAddress[] found, String host) { if (inactive()) return; Lookups.found(host, found); }
-  public static void beforeConnect(SocketAddress target) { if (inactive()) return; Operations.open(target); }
+  public static void beforeConnect(Object socket, SocketAddress target) { if (inactive()) return; Operations.open(socket, target); }
   public static void beforeJndiLookup(Object name) { if (inactive()) return; Operations.load(name); }
   public static void beforeJndiProviderLookup(String url, Object provider, String op) { if (inactive()) return; Operations.load(url); }
   public static void onJndiRoute(String url, String op) { if (inactive()) return; NetworkHooks.onJndiRoute(url, op); }
@@ -272,7 +269,7 @@ public final class OhMyRaspHooks {
   public static void beforeDirectoryList(Object file, List<String> stackClassNames) { if (inactive()) return; FileHooks.beforeDirectoryList(file, stackClassNames); }
   public static void afterFileList(String[] entries, String path) { if (inactive()) return; Operations.list(entries == null ? null : path); }
   public static void afterDirectoryOpen(DirectoryStream<?> opened, Path path, boolean relativeApi) { if (inactive()) return; Operations.list(opened == null ? null : path); }
-  public static void beforeDispatcherInclude(Object dispatcher, String fnc) { if (inactive()) return; FileHooks.beforeDispatcherInclude(dispatcher); }
+  public static void beforeForward(String page) { if (inactive()) return; Operations.forward(page); }
   public static void beforeInclude(String url, String realPath, String fnc) { if (inactive()) return; Operations.read(realPath == null || realPath.isEmpty() ? url : realPath); }
   public static void afterMultipartAccess(Object source, Object result, boolean iterator) { if (inactive()) return; FileHooks.afterMultipartAccess(source, result, iterator); }
   public static void afterMultipartLookup(Object result, Object request, int kind, boolean bulk) { if (inactive()) return; FileHooks.afterMultipartLookup(result, request, kind, bulk); }

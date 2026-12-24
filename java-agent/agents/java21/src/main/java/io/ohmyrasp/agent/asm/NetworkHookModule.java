@@ -36,8 +36,9 @@ final class NetworkHookModule implements HookModule {
       return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
         @Override
         protected void onMethodEnter() {
+          loadThis();
           loadArg(0);
-          invokeHook("beforeConnect", "(Ljava/net/SocketAddress;)V");
+          invokeHook("beforeConnect", "(Ljava/lang/Object;Ljava/net/SocketAddress;)V");
         }
       };
     }

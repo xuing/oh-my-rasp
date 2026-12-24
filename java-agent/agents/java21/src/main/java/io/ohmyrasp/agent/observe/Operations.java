@@ -23,6 +23,7 @@ import io.ohmyrasp.agent.file.HostFileSystem;
 import io.ohmyrasp.agent.hook.Findings;
 import io.ohmyrasp.agent.hook.HookSupport;
 import io.ohmyrasp.agent.hook.OhMyRaspHooks;
+import io.ohmyrasp.agent.hook.ServedRequest;
 import io.ohmyrasp.agent.model.RequestContext;
 import io.ohmyrasp.agent.runtime.OwnRights;
 import java.net.InetSocketAddress;
@@ -120,7 +121,8 @@ public final class Operations {
     if (off() || path == null || !HostFileSystem.contains(path)) return;
     String member = use == UseFile.Use.WRITE ? HookSupport.ARCHIVE_ENTRY.pending() : null;
     String name = path.toString();
-    boolean served = use != UseFile.Use.WRITE || !UseFile.isRunnable(name) || WebRoots.serve(name, OhMyRaspHooks.currentServletRequest());
+    if (use == UseFile.Use.READ && !OhMyRaspHooks.currentRequest().active()) Settings.opened(name);
+    boolean served = use != UseFile.Use.WRITE || !UseFile.isRunnable(name) || WebRoots.serve(name, ServedRequest.object());
     judge(new UseFile(name, use, served), member == null ? null : new Content(Content.Kind.ARCHIVE, member, false));
   }
 
@@ -137,21 +139,24 @@ public final class Operations {
   public static void connect(Object url, String address, RequestContext request) {
     if (off() || url == null) return;
     String text = url instanceof URLConnection connection ? connection.getURL().toString() : url.toString();
+    // A class loader opens an archive like this for every class. Nothing connects to anywhere.
+    if (text.startsWith("jar:file:") || text.startsWith("jar:nested:") || text.startsWith("jrt:")) return;
     judge(new Connect(text, address), null, request);
   }
 
   /** The program opens a connection. What it is going to say on it is not known. */
-  public static void open(SocketAddress target) {
+  public static void open(Object socket, SocketAddress address) {
+    if (off() || !(address instanceof InetSocketAddress target)) return;
+    OwnConnections.opened(socket, target.getAddress());
     // Nobody from outside is there, or an HTTP client told us the whole URL just before.
-    if (off() || !(target instanceof InetSocketAddress socket) || Lookups.wasJudged(target)) return;
     RequestContext request = OhMyRaspHooks.currentRequest();
-    if (!request.active()) return;
-    String host = Lookups.nameOf(socket);
-    String address = socket.getAddress() == null ? null : socket.getAddress().getHostAddress();
-    judge(new Connect("tcp://" + inUrl(host) + ':' + socket.getPort(), address), null, request);
+    if (Lookups.wasJudged(target) || !request.active()) return;
+    String host = Lookups.nameOf(target);
+    String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
+    judge(new Connect("tcp://" + inUrl(host) + ':' + target.getPort(), found), null, request);
     // A library may have looked up another way of writing the address than the one in the request.
-    if (address != null && !address.equals(host) && Address.isNumeric(inUrl(host))) {
-      judge(new Connect("tcp://" + inUrl(address) + ':' + socket.getPort(), address), null, request);
+    if (found != null && !found.equals(host) && Address.isNumeric(host)) {
+      judge(new Connect("tcp://" + inUrl(found) + ':' + target.getPort(), found), null, request);
     }
   }
 
@@ -165,7 +170,29 @@ public final class Operations {
 
   /** The server at {@code from} told the program to go on to {@code to}. Who chose the first chose the second. */
   public static void redirect(Object from, String host, RequestContext request) {
-    if (!off() && from != null && host != null) judge(new Connect(from.toString(), host, true), null, request);
+    if (off() || from == null || host == null) return;
+    judge(new Connect(from.toString(), host, true), null, request);
+  }
+
+  public static void sentOn(Object connection, URL from) {
+    if (!off()) quietly(() -> Answers.sentOn(connection, from));
+  }
+
+  /** A server answers. What it says is the word of whoever named the server. */
+  public static void answered(URLConnection connection, Object stream) {
+    if (!off()) quietly(() -> Answers.begin(connection, stream));
+  }
+
+  public static void answerRead(Object stream, byte[] buffer, int from, int count) {
+    if (!off()) quietly(() -> Answers.read(stream, buffer, from, count));
+  }
+
+  private static void quietly(Runnable note) {
+    try {
+      note.run();
+    } catch (RuntimeException | Error failure) {
+      Findings.failed("note", failure);
+    }
   }
 
   /** A library replaces the variable called {@code name}, which stood in a text, by what the name says to look up. */
@@ -212,7 +239,7 @@ public final class Operations {
     if (off() || file == null || text == null || text.isBlank()) return;
     String path = file.toString();
     if (UseFile.isRunnable(path)) {
-      judge(new UseFile(path, UseFile.Use.WRITE, WebRoots.serve(path, OhMyRaspHooks.currentServletRequest()), text));
+      judge(new UseFile(path, UseFile.Use.WRITE, WebRoots.serve(path, ServedRequest.object()), text));
     } else if (UseFile.isScript(path) && !isUpload(text)) {
       judge(new Evaluate(text, Language.EXPRESSION));
     }
@@ -281,7 +308,7 @@ public final class Operations {
 
   /** The program hands the request on to another page of its own. */
   public static void forward(String page) {
-    if (!off() && page != null) judge(new Serve(page, Serve.By.PROGRAM));
+    if (!off() && page != null && OhMyRaspHooks.currentRequest().active()) judge(new Serve(page, Serve.By.PROGRAM));
   }
 
   /** The names of a form's fields may be paths into the program's objects. */

@@ -83,6 +83,10 @@ final class RequestHooks {
     return servlet.active() ? servlet : WebFluxRequestScope.currentOr(servlet);
   }
 
+  static List<RequestContext> dispatchesOf(RequestContext context) {
+    return context == REQUEST.get() && DISPATCH.inRequest() ? DISPATCH.requests() : List.of(context);
+  }
+
   static Object currentResponse() {
     return RESPONSE.get();
   }
@@ -125,7 +129,7 @@ final class RequestHooks {
   }
 
   static void exitRequest(Object entered) {
-    if (entered != null) exitHttpRequest();
+    exitHttpRequest();
   }
 
   static void enterHttpRequest(Object request, Object response, boolean genericService) {
@@ -723,7 +727,7 @@ final class RequestHooks {
 
   static void evaluateBody(RequestContext context, RequestBody body, RequestBodySnapshot snapshot) {
     int decided = context.bodyDecided();
-    if (snapshot.version() == decided) return;
+    if (!snapshot.isText() || snapshot.version() == decided) return;
     if (HookEmission.detectionDisabled()) return;
     // In progress: a hook that this evaluation reaches does not start it again.
     context.bodyDecided(snapshot.version());
@@ -961,7 +965,7 @@ final class RequestHooks {
         .withDispatch(HookSupport.invokeString(ServletContracts.of(request), request, "getDispatcherType").orElse(null),
             DISPATCH.outermost());
     if (classificationUri != null) context = context.withServletUris(nativeUri, wrapper, state.generation());
-    if (unread && form) return context.withBodyParametersPending(request);
+    if (unread && (form || ServletQueryParameters.dependOnEncoding(query))) return context.withBodyParametersPending(request);
     return form && parsedFromBody(parameters, query) ? context.withFormBody() : context;
   }
 

@@ -1,5 +1,7 @@
 package io.ohmyrasp.agent.core;
 
+import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -94,62 +96,130 @@ public final class Address {
 
   /** Whether the host is this machine, or an address that only this machine or its hoster answers. */
   public static boolean isInside(String host) {
-    String name = host.toLowerCase(Locale.ROOT);
-    if (name.startsWith("[")) name = name.substring(1, name.length() - (name.endsWith("]") ? 1 : 0));
-    if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
-    if (name.equals("localhost") || name.endsWith(".localhost") || name.equals("metadata.google.internal")) return true;
-    if (name.indexOf(':') >= 0) {
-      if (name.equals("::1") || name.equals("::") || name.startsWith("fe80:") || name.startsWith("fd00:ec2:")) return true;
-      int last = name.lastIndexOf(':');
-      return name.startsWith("::") && isInside(name.substring(last + 1));
-    }
+    String name = plain(host);
+    if (name.equals("localhost") || name.endsWith(".localhost") || isHosters(name)) return true;
+    int[] groups = groups(name);
+    if (groups != null) return groups[0] >>> 6 == 0xFE80 >>> 6 || name.equals("0:0:0:0:0:0:0:1") || name.equals("0:0:0:0:0:0:0:0");
     long number = number(name);
-    if (number < 0) return false;
-    int first = (int) (number >>> 24);
-    return first == 0 || first == 127 || isHosters(name);
+    return number >= 0 && (number >>> 24 == 0 || number >>> 24 == 127);
   }
 
   /** Whether the host is an address and not a name. */
   public static boolean isNumeric(String host) {
-    return host.startsWith("[") || number(host) >= 0;
+    String name = plain(host);
+    return number(name) >= 0 || groups(name) != null;
   }
 
   /** Whether hosters answer this address with what they keep for the machine. */
   static boolean isHosters(String host) {
-    long number = number(host);
-    return number >>> 16 == 0xA9FE || number == 0x646464C8L || host.equalsIgnoreCase("metadata.google.internal");
+    String name = plain(host);
+    long number = number(name);
+    return number >>> 16 == 0xA9FE || number == 0x646464C8L || name.equals("metadata.google.internal") || name.startsWith("fd00:ec2:");
   }
 
   /** Whether the address belongs to a private network. */
   public static boolean isPrivate(String host) {
-    String name = host.startsWith("[") && host.endsWith("]") ? host.substring(1, host.length() - 1) : host;
-    if (name.indexOf(':') >= 0) {
-      int last = name.lastIndexOf(':');
-      return name.regionMatches(true, 0, "fc", 0, 2) || name.regionMatches(true, 0, "fd", 0, 2)
-          || name.startsWith("::") && isPrivate(name.substring(last + 1));
-    }
+    String name = plain(host);
+    int[] groups = groups(name);
+    if (groups != null) return groups[0] >>> 9 == 0xFC00 >>> 9;
     long number = number(name);
     return number >= 0 && (number >>> 24 == 10 || number >>> 20 == 0xAC1 || number >>> 16 == 0xC0A8 || number >>> 22 == 0x191);
   }
 
+  /**
+   * The host in the one way that Java writes it, however somebody else did. The same address has many spellings, such as
+   * {@code 127.1}, {@code [::ffff:7f00:1]} and {@code ①②⑦.⓪.⓪.①}, and some libraries turn one into another.
+   */
+  public static String plain(String host) {
+    if (host.isEmpty()) return host;
+    String name = Normalizer.normalize(host, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace('\u3002', '.');
+    if (name.startsWith("[")) name = name.substring(1, name.length() - (name.endsWith("]") ? 1 : 0));
+    int zone = name.indexOf('%');
+    if (zone > 0 && name.indexOf(':') >= 0) name = name.substring(0, zone);
+    if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
+    int[] groups = groups(name);
+    long number = groups == null ? number(name) : inside(groups);
+    if (number >= 0) return (number >>> 24) + "." + (number >>> 16 & 255) + '.' + (number >>> 8 & 255) + '.' + (number & 255);
+    if (groups == null) return name;
+    var plain = new StringBuilder();
+    for (int group : groups) plain.append(plain.isEmpty() ? "" : ":").append(Integer.toHexString(group));
+    return plain.toString();
+  }
+
+  /** {@code text} with the host of the URL in it written the plain way. */
+  public static String withPlainHost(String text) {
+    String host = host(text);
+    if (host.isEmpty()) return text;
+    int from = hostStart(text);
+    String plain = plain(host);
+    return text.substring(0, from) + (plain.indexOf(':') < 0 ? plain : '[' + plain + ']') + text.substring(from + host.length());
+  }
+
+  /** The IPv4 address that an IPv6 address stands for, or -1. */
+  private static long inside(int[] groups) {
+    boolean zeros = (groups[0] | groups[1] | groups[2] | groups[3] | groups[4]) == 0;
+    boolean mapped = zeros && (groups[5] == 0xFFFF || groups[5] == 0 && groups[6] != 0);
+    boolean translated = groups[0] == 0x64 && groups[1] == 0xFF9B && (groups[2] | groups[3] | groups[4] | groups[5]) == 0;
+    return mapped || translated ? (long) groups[6] << 16 | groups[7] : -1;
+  }
+
+  /** The eight groups of an IPv6 address, or null. */
+  private static int[] groups(String address) {
+    if (address.indexOf(':') < 0) return null;
+    int gap = address.indexOf("::");
+    List<Integer> front = readGroups(gap < 0 ? address : address.substring(0, gap));
+    List<Integer> back = readGroups(gap < 0 ? "" : address.substring(gap + 2));
+    if (front == null || back == null) return null;
+    int size = front.size() + back.size();
+    if (gap < 0 ? size != 8 : size > 7) return null;
+    int[] groups = new int[8];
+    for (int i = 0; i < front.size(); i++) groups[i] = front.get(i);
+    for (int i = 0; i < back.size(); i++) groups[8 - back.size() + i] = back.get(i);
+    return groups;
+  }
+
+  private static List<Integer> readGroups(String text) {
+    var groups = new ArrayList<Integer>();
+    if (text.isEmpty()) return groups;
+    for (String field : text.split(":", -1)) {
+      if (field.indexOf('.') >= 0) {
+        long last = number(field);
+        if (last < 0) return null;
+        groups.add((int) (last >>> 16));
+        groups.add((int) (last & 0xFFFF));
+        continue;
+      }
+      if (field.isEmpty() || field.length() > 4) return null;
+      for (int i = 0; i < field.length(); i++) if (Character.digit(field.charAt(i), 16) < 0) return null;
+      groups.add(Integer.parseInt(field, 16));
+    }
+    return groups;
+  }
+
   /** An IPv4 address in any of the ways a resolver accepts, as a number, or -1. */
   private static long number(String host) {
+    if (host.isEmpty() || Character.digit(host.charAt(0), 10) < 0) return -1;
     String[] fields = host.split("\\.", -1);
     if (fields.length > 4) return -1;
     long number = 0;
     for (int i = 0; i < fields.length; i++) {
-      long field;
-      try {
-        String digits = fields[i];
-        field = digits.startsWith("0x") ? Long.parseLong(digits.substring(2), 16)
-            : digits.length() > 1 && digits.startsWith("0") ? Long.parseLong(digits, 8) : Long.parseLong(digits);
-      } catch (NumberFormatException notANumber) {
-        return -1;
-      }
       int bits = i == fields.length - 1 ? 8 * (5 - fields.length) : 8;
+      long field = field(fields[i]);
       if (field < 0 || field >= 1L << bits) return -1;
       number = number << bits | field;
     }
     return number;
+  }
+
+  /** A number in decimal, octal or hexadecimal digits, or -1. */
+  private static long field(String digits) {
+    int radix = digits.startsWith("0x") ? 16 : digits.startsWith("0") ? 8 : 10;
+    int from = radix == 16 ? 2 : 0;
+    long value = from < digits.length() ? 0 : -1;
+    for (int i = from; i < digits.length() && value >= 0; i++) {
+      int digit = Character.digit(digits.charAt(i), radix);
+      value = digit < 0 || value >> 32 != 0 ? -1 : value * radix + digit;
+    }
+    return value;
   }
 }

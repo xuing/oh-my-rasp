@@ -35,6 +35,15 @@ public final class ServletQueryParameters {
     return result;
   }
 
+  /** Whether the values depend on the encoding the server uses. Only the server can say what the program gets. */
+  public static boolean dependOnEncoding(String query) {
+    for (int i = 0; i < query.length(); i++) {
+      char ch = query.charAt(i);
+      if (ch > 127 || ch == '%' && i + 1 < query.length() && hex(query.charAt(i + 1)) > 7) return true;
+    }
+    return false;
+  }
+
   private static String decode(String raw) {
     if (raw.indexOf('%') < 0) return raw.replace('+', ' ');
     StringBuilder text = new StringBuilder(raw.length());

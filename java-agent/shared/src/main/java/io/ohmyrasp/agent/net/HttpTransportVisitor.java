@@ -26,13 +26,15 @@ public final class HttpTransportVisitor {
   private static final String REQUEST = "jdk/internal/net/http/HttpRequestImpl";
   private static final String HTTP_CLIENT = "sun/net/www/http/HttpClient";
   private static final String HTTPS_CLIENT = "sun/net/www/protocol/https/HttpsClient";
+  private static final String HTTP_CONNECTION = "sun/net/www/protocol/http/HttpURLConnection";
+  private static final String ANSWER = HTTP_CONNECTION + "$HttpInputStream";
   private static final String HOOK_DESCRIPTOR = "(Ljava/lang/Object;Ljava/net/URL;Z)V";
   private static final Type URL_TYPE = Type.getObjectType(URL_CLASS);
 
   private HttpTransportVisitor() {}
 
   public static boolean matches(String owner) {
-    return FTP_CONNECTION.equals(owner) || HTTP2_POOL.equals(owner) || NETWORK.equals(owner) || HTTP_CLIENT.equals(owner) || CONNECTION.equals(owner) || MULTI.equals(owner) || EXCHANGE.equals(owner) || URL_CLASS.equals(owner) || "sun/net/www/protocol/http/HttpURLConnection".equals(owner)
+    return FTP_CONNECTION.equals(owner) || HTTP2_POOL.equals(owner) || NETWORK.equals(owner) || HTTP_CLIENT.equals(owner) || CONNECTION.equals(owner) || MULTI.equals(owner) || EXCHANGE.equals(owner) || URL_CLASS.equals(owner) || HTTP_CONNECTION.equals(owner) || ANSWER.equals(owner)
         || "sun/net/www/protocol/https/AbstractDelegateHttpsURLConnection".equals(owner);
   }
 
@@ -198,6 +200,29 @@ public final class HttpTransportVisitor {
           mv.visitMethodInsn(INVOKESTATIC, Type.getInternalName(HttpTransportObservation.class),
               "factoryTarget", "(Ljava/net/URL;Ljava/net/URLStreamHandler;)Ljava/net/URL;", false);
           mv.visitMethodInsn(INVOKESTATIC, hooks, "beforeUrlConnectionFactory", "(Ljava/net/URL;)V", false);
+        }
+      };
+    }
+    if (ANSWER.equals(owner)) {
+      if (!name.equals("read") || !descriptor.equals("([BII)I")) return visitor;
+      return new AdviceAdapter(Opcodes.ASM9, visitor, access, name, descriptor) {
+        @Override protected void onMethodExit(int opcode) {
+          if (opcode != IRETURN) return;
+          dup();
+          loadThis();
+          loadArg(0);
+          loadArg(1);
+          mv.visitMethodInsn(INVOKESTATIC, hooks, "afterAnswerRead", "(ILjava/lang/Object;[BI)V", false);
+        }
+      };
+    }
+    if (HTTP_CONNECTION.equals(owner) && name.equals("getInputStream") && descriptor.equals("()Ljava/io/InputStream;")) {
+      return new AdviceAdapter(Opcodes.ASM9, visitor, access, name, descriptor) {
+        @Override protected void onMethodExit(int opcode) {
+          if (opcode != ARETURN) return;
+          dup();
+          loadThis();
+          mv.visitMethodInsn(INVOKESTATIC, hooks, "afterHttpAnswer", "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
         }
       };
     }

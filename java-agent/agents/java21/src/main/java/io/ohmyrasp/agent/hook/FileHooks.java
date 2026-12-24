@@ -350,58 +350,6 @@ final class FileHooks {
     }
   }
 
-  private static final java.util.concurrent.ConcurrentHashMap<Class<?>, java.lang.reflect.Field> DISPATCHER_PATH_FIELDS =
-      new java.util.concurrent.ConcurrentHashMap<>();
-
-  static void beforeDispatcherInclude(Object dispatcher) {
-    if (HookEmission.detectionDisabled() || dispatcher == null || !RequestHooks.dispatch().inRequest()) return;
-    try {
-      Operations.forward(dispatcherTarget(dispatcher));
-    } catch (OhMyRaspBlockException blocked) {
-      throw blocked;
-    } catch (Throwable throwable) {
-      HookEmission.quiet("beforeDispatcherInclude", throwable);
-    }
-  }
-
-  private static String dispatcherTarget(Object dispatcher) {
-    Class<?> type = dispatcher.getClass();
-    java.lang.reflect.Field field = DISPATCHER_PATH_FIELDS.get(type);
-    if (field == null && !DISPATCHER_PATH_FIELDS.containsKey(type)) {
-      field = findDispatcherField(type);
-      if (field != null) {
-        DISPATCHER_PATH_FIELDS.putIfAbsent(type, field);
-      }
-    }
-    if (field == null) {
-      return null;
-    }
-    try {
-      Object value = field.get(dispatcher);
-      return value == null ? null : String.valueOf(value);
-    } catch (IllegalAccessException | RuntimeException ignored) {
-      return null;
-    }
-  }
-
-  private static java.lang.reflect.Field findDispatcherField(Class<?> type) {
-    String[] candidates = {"requestURI", "_pathInContext", "path", "_uri", "servletPath"};
-    for (String name : candidates) {
-      for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
-        try {
-          java.lang.reflect.Field field = current.getDeclaredField(name);
-          field.setAccessible(true);
-          return field;
-        } catch (NoSuchFieldException ignored) {
-          // Try next superclass or candidate name.
-        } catch (RuntimeException ignored) {
-          return null;
-        }
-      }
-    }
-    return null;
-  }
-
   static void beforeInclude(String url, String realPath, String function) {
     if (HookEmission.detectionDisabled()) {
       return;

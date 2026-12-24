@@ -214,48 +214,20 @@ final class WiredRulesHookTest {
   }
 
   @Test
-  void dispatcherIncludeAndResponseOutputHooksPreserveZeroFpDefaultsAndRespectPolicy() {
+  void forwardsAndResponseOutputHooksPreserveZeroFpDefaultsAndRespectPolicy() {
     System.setProperty("ohmyrasp.block", "true");
 
-    // 1. include_protocol blocks remote scheme by default.
-    enterRequest("GET", "/view", Map.of("page", "http://evil.example/shell.jsp"), Map.of(), null);
-    OhMyRaspBlockException protoBlocked =
-        assertThrows(
-            OhMyRaspBlockException.class,
-            () -> OhMyRaspHooks.beforeDispatcherInclude(new StubDispatcher("http://evil.example/shell.jsp"), "include"));
-    assertEquals("include_protocol", protoBlocked.detection().algorithm());
-    OhMyRaspHooks.exitHttpRequest();
-
-    // 2. include_userinput blocks traversal / WEB-INF by default, but spares plain local MVC view.
+    // A request must not choose a page that servers keep from their clients. Any other page is what forwards are for.
     enterRequest("GET", "/view", Map.of("page", "../WEB-INF/web.xml"), Map.of(), null);
-    OhMyRaspBlockException traversalBlocked =
-        assertThrows(
-            OhMyRaspBlockException.class,
-            () -> OhMyRaspHooks.beforeDispatcherInclude(new StubDispatcher("../WEB-INF/web.xml"), "forward"));
-    assertEquals("include_userinput", traversalBlocked.detection().algorithm());
+    OhMyRaspBlockException hidden = assertThrows(OhMyRaspBlockException.class, () -> OhMyRaspHooks.beforeForward("/views/../WEB-INF/web.xml"));
+    assertEquals("mislead_check", hidden.detection().algorithm());
     OhMyRaspHooks.exitHttpRequest();
 
     enterRequest("GET", "/view", Map.of("page", "/views/home.jsp"), Map.of(), null);
-    assertDoesNotThrow(
-        () -> OhMyRaspHooks.beforeDispatcherInclude(new StubDispatcher("/views/home.jsp"), "forward"),
-        "Plain local MVC include must not false-positive under default policy");
-
-    OhMyRaspHooks.installPolicy(
-        AgentPolicy.parse(
-            """
-            {"version":4,"status":"active","canary_percent":100,"rules":[
-              {"hook":"include","algorithm":"include_userinput","action":"block","expression":"algorithm == \\"include_userinput\\""}
-            ]}
-            """),
-        "agent-one");
-    OhMyRaspBlockException explicitInclude =
-        assertThrows(
-            OhMyRaspBlockException.class,
-            () -> OhMyRaspHooks.beforeDispatcherInclude(new StubDispatcher("/views/home.jsp"), "forward"));
-    assertEquals("include_userinput", explicitInclude.detection().algorithm());
+    assertDoesNotThrow(() -> OhMyRaspHooks.beforeForward("/views/home.jsp"));
     OhMyRaspHooks.exitHttpRequest();
 
-    // 3. Response inspection fast-path is disabled by default.
+    // Response inspection fast-path is disabled by default.
     OhMyRaspHooks.installPolicy(AgentPolicy.absent(), "");
     assertFalse(AgentRuntime.get().isResponseInspectionEnabled());
     enterRequest("GET", "/search", Map.of("q", "<script>alert(1)</script>"), Map.of(), new StubResponse("text/html"));
@@ -265,7 +237,7 @@ final class WiredRulesHookTest {
     });
     OhMyRaspHooks.exitHttpRequest();
 
-    // 4. Explicit xss_echo policy detects reflected HTML markup, skips application/json.
+    // Explicit xss_echo policy detects reflected HTML markup, skips application/json.
     OhMyRaspHooks.installPolicy(
         AgentPolicy.parse(
             """
@@ -401,15 +373,6 @@ final class WiredRulesHookTest {
   private static void enterRequest(
       String method, String uri, Map<String, String> params, Map<String, String> headers, StubResponse response) {
     OhMyRaspHooks.enterHttpRequest(new StubRequest(method, uri, params, headers), response);
-  }
-
-  public static final class StubDispatcher {
-    @SuppressWarnings("unused")
-    private final String requestURI;
-
-    StubDispatcher(String requestURI) {
-      this.requestURI = requestURI;
-    }
   }
 
   public static final class StubResponse {

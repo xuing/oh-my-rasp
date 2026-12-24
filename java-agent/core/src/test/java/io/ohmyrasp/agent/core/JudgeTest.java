@@ -271,6 +271,9 @@ class JudgeTest {
       forward("/WEB-INF/views/home.jsp").sends("path", "/home").writes("/WEB-INF/views/", ".jsp").isAllowed();
       forward("/common/header.jsp").sends("query page", "/common/header.jsp").isAllowed();
       forward("/shop/cart;jsessionid=0A1B2C.node0").sends("path", "/shop/cart;jsessionid=0A1B2C.node0").isAllowed();
+      forward("/pages/WEB-INF/web.xml").sends("query page", "WEB-INF/web.xml").isBlocked(Choice.MISLEAD_CHECK);
+      forward("/WEB-INF/views/user/list.jsp").sends("path", "/user/list").isAllowed();
+      serve("/admin/../installLinks.jspf").sends("path", "/admin/../installLinks.jspf").byItself().isAllowed();
     }
   }
 
@@ -342,6 +345,14 @@ class JudgeTest {
     }
 
     @Test
+    void aPieceOfACallIsNoCall() {
+      evaluate("if (canStopBuild(build)) { stop(build); }").sends("header user-agent", "TeamCity Server 2023.05.3 (build 129390)").isAllowed();
+      evaluate("list(page=1, size=20)").sends("query", "page=1&size=20").isAllowed();
+      evaluate("user.admin=true").sends("query sort", "user.admin=true").isBlocked(Choice.WRITE_CODE);
+      evaluate("x = title; stop(build)").sends("query title", "title; stop(build)").isBlocked(Choice.WRITE_CODE);
+    }
+
+    @Test
     void theRequestMayNameAPropertyOrCompareOne() {
       evaluate("user.address[0].city").sends("form user.address[0].city", "x").sends("name", "user.address[0].city").isAllowed();
       evaluate("age >= 18 && city == 'Paris (France)'").sends("query filter", "age >= 18 && city == 'Paris (France)'").isAllowed();
@@ -377,8 +388,29 @@ class JudgeTest {
   class Files {
 
     @Test
+    void theRequestMayNotNameAPrivateFile() {
+      read("/etc/passwd").sends("query file", "/etc/passwd").isBlocked(Choice.READ_PRIVATE);
+      read("/srv/shop/WEB-INF/web.xml").sends("query file", "WEB-INF/web.xml").isBlocked(Choice.READ_PRIVATE);
+      read("/srv/shop/WEB-INF/web.xml").sends("query file", "/WEB-INF/web").writes(".xml").isBlocked(Choice.READ_PRIVATE);
+      // Jetty and Spring decoded the steps out of the low bytes of other characters. What they lead to stands in the request.
+      read("/tmp/docbase/../../../../etc/passwd").sends("path", "/\u962e\u4e25/\u962e\u4e25/etc/passwd").writes("../", "..").isBlocked(Choice.READ_PRIVATE);
+      // ColdFusion took one step away and read the rest out of a document in a parameter.
+      read("/app/../../../../proc/self/environ").sends("query v", "{\"class\":\"../../../../../proc/self/environ\"}").writes("/../")
+          .isBlocked(Choice.READ_PRIVATE);
+    }
+
+    @Test
+    void whatAnApplicationHidesIsOpenToTheApplication() {
+      read("/srv/ci/WEB-INF/lib/core.jar").interprets(Content.Kind.SCRIPT, "jar('/srv/ci/WEB-INF/lib/core.jar')").serving().isAllowed();
+      read("/srv/shop/WEB-INF/views/user/list.jsp").sends("path", "/user/list").writes("/WEB-INF/views/", ".jsp").isAllowed();
+      read("/etc/shadow").interprets(Content.Kind.EXPRESSION, "read('/etc/shadow')").serving().isBlocked(Choice.READ_PRIVATE);
+      // An application may live in a home directory.
+      read("/root/shop/bin/../index.html").sends("path", "/index.html").isAllowed();
+    }
+
+    @Test
     void theRequestMayNotLeaveTheDirectory() {
-      read("/data/files/../../etc/passwd").sends("query name", "../../etc/passwd").writes("/data/files/").isBlocked(Choice.READ_ELSEWHERE);
+      read("/data/files/../../etc/passwd").sends("query name", "../../etc/passwd").writes("/data/files/").isBlocked(Choice.READ_PRIVATE);
       read("/etc/passwd").sends("query name", "../../../etc/passwd").isBlocked(Choice.READ_PRIVATE);
       read("/etc/passwd").sends("query file", "/etc/passwd").isBlocked(Choice.READ_PRIVATE);
       list("/etc").sends("query dir", "/etc").isBlocked(Choice.READ_PRIVATE);
@@ -496,7 +528,11 @@ class JudgeTest {
       connect("http://127.0.0.1:8080/admin").sends("query url", "http://127.0.0.1:8080/admin").isBlocked(Choice.CONNECT_INSIDE);
       connect("http://169.254.169.254/latest/meta-data/").sends("query url", "http://169.254.169.254/latest/meta-data/").isBlocked(Choice.CONNECT_INSIDE);
       connect("http://2130706433/").sends("query url", "http://2130706433/").isBlocked(Choice.CONNECT_INSIDE);
-      connect("http://[::ffff:127.0.0.1]/").sends("query url", "http://[::ffff:127.0.0.1]/").isBlocked(Choice.CONNECT_INSIDE);
+      for (String host : new String[] {"[::ffff:127.0.0.1]", "[::ffff:7f00:1]", "[0:0:0:0:0:ffff:7f00:1]", "[0:0:0:0:0:0:0:1]", "[0000::0001]", "[::]", "[::1%lo]",
+          "127.1", "0x7f.1", "0177.0.0.1", "0", "LOCALHOST", "localhost.", "\u2460\u2461\u2466.\u24ea.\u24ea.\u2460", "127\u30020\u30020\u30021",
+          "\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54", "[64:ff9b::7f00:1]"}) {
+        connect("http://" + host + "/").sends("query url", "http://" + host + "/").isBlocked(Choice.CONNECT_INSIDE);
+      }
       connect("http://rebind.example/", "127.0.0.1").sends("query url", "http://rebind.example/").isBlocked(Choice.CONNECT_INSIDE);
       connect("file:///etc/passwd").sends("query url", "file:///etc/passwd").isBlocked(Choice.CONNECT_INSIDE);
     }
@@ -515,6 +551,9 @@ class JudgeTest {
     @Test
     void theRequestMayNameAPageElsewhere() {
       connect("https://example.org/logo.png").sends("query image", "https://example.org/logo.png").isAllowed();
+      for (String host : new String[] {"[2001:db8::1]", "8.8.8.8", "1.example.org", "0xcafe.example", "127.0.0.1.example.org", "a.b.c.d.e"}) {
+        connect("http://" + host + "/").sends("query url", "http://" + host + "/").isAllowed();
+      }
       connect("http://127.0.0.1:9200/orders/_search").sends("query index", "orders").writes("http://127.0.0.1:9200/").isAllowed();
       connect("http://user-service/api/1", "10.2.3.4").sends("query app", "user-service").isAllowed();
       resolve("127.0.0.1").sends("header x-forwarded-for", "127.0.0.1").isAllowed();
@@ -568,7 +607,7 @@ class JudgeTest {
       write("/opt/app/data/sys/db.opt").sends("query path", "/opt/app/data/sys/db.opt").isAllowed();
       write("/srv/webapps/shop/pages/home.jsp").sends("path", "/shop/publish.jsp").isRecorded(Choice.WRITE_RUNNABLE);
       write("/srv/webapps/shop/evil.jsp").sends("path", "/shop/evil.jsp/").isBlocked(Choice.WRITE_RUNNABLE);
-      read("/srv/app/files/x/../../../../../etc/passwd").sends("query name", "x/../../../../../etc/passwd").isBlocked(Choice.READ_ELSEWHERE);
+      read("/srv/app/files/x/../../../../../etc/passwd").sends("query name", "x/../../../../../etc/passwd").isBlocked(Choice.READ_PRIVATE);
       read("etc/config.xml").sends("query name", "etc/config.xml").isAllowed();
     }
 

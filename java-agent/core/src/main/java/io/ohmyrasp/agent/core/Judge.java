@@ -38,11 +38,11 @@ public final class Judge {
     return verdict;
   }
 
-  /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. */
+  /** Whether the program's own code holds what makes the file run: its suffix, or the whole path. A server's code is full of patterns such as {@code *.jsp}. */
   private static boolean isInCode(Observation seen) {
     List<String> texts = seen.operation().texts();
     String telling = texts.get(texts.size() > 1 ? 1 : 0);
-    for (String literal : seen.literals()) if (literal.contains(telling)) return true;
+    for (String literal : seen.literals()) if (literal.endsWith(telling) && literal.indexOf('*') < 0) return true;
     return false;
   }
 
@@ -83,6 +83,8 @@ public final class Judge {
       // the whole company logs in, but it does not know the numbers.
       case CONNECT_PRIVATE -> letIn ? Action.RECORD : !request.isDistant() ? Action.ALLOW
           : seen.operation() instanceof Connect connect && connect.isByName() ? Action.RECORD : Action.BLOCK;
+      // A program that asks itself for a page has no login to get past.
+      case MISLEAD_CHECK -> caller == Request.Caller.ITSELF ? Action.ALLOW : Action.BLOCK;
       case RUN_SCRIPT, WRITE_CODE, DEPLOY -> letIn && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
       // Many products have a console for statements and a login of their own that we cannot read.
       case QUERY_GRAMMAR -> caller != Request.Caller.STRANGER && part.covers(0, text.length()) ? Action.RECORD : Action.BLOCK;
