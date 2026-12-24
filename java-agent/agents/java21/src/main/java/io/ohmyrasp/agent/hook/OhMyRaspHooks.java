@@ -144,7 +144,7 @@ public final class OhMyRaspHooks {
   // ---- Process launch and OS command execution ----
 
   public static void beforeSpringProcessStart(ProcessBuilder builder) { if (inactive()) return; ProcessHooks.beforeSpringProcessStart(builder); }
-  public static void beforeProcessLaunch(String[] argv) { if (inactive()) return; ProcessHooks.beforeProcessLaunch(argv); }
+  public static void beforeProcessLaunch(String[] argv) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.start(argv); ProcessHooks.beforeProcessLaunch(argv); }
   public static void beforeProcessEnv(Map<?, ?> environment) { if (inactive()) return; ProcessHooks.beforeProcessEnv(environment); }
 
   public static void beforeProcessBuilderStart(ProcessBuilder processBuilder) {
@@ -169,8 +169,8 @@ public final class OhMyRaspHooks {
     SqlHooks.observeMyBatisSubstitution(builder, value, handler, expression);
   }
 
-  public static void beforeSql(String query) { if (inactive()) return; SqlHooks.beforeSql(null, query); }
-  public static void beforeSql(Object jdbcReceiver, String query) { if (inactive()) return; SqlHooks.beforeSqlWithReceiver(jdbcReceiver, query); }
+  public static void beforeSql(String query) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.sql(query); SqlHooks.beforeSql(null, query); }
+  public static void beforeSql(Object jdbcReceiver, String query) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.sql(query); SqlHooks.beforeSqlWithReceiver(jdbcReceiver, query); }
 
   public static void beforeBase64Decode(byte[] src, int sp, int sl, boolean isURL, boolean isMIME) {
     if (inactive()) return;
@@ -203,7 +203,7 @@ public final class OhMyRaspHooks {
 
   public static void captureHttpSubmission(Object exchange, URI uri) { if (inactive()) return; NetworkHooks.captureHttpSubmission(exchange, uri); }
   public static void finishHttpSubmission(CompletableFuture<?> future, Object exchange) { if (inactive()) return; NetworkHooks.finishHttpSubmission(future, exchange); }
-  public static void beforeHttpExchange(Object exchange, Object requestObject, URI uri) { if (inactive()) return; NetworkHooks.beforeHttpExchange(exchange, requestObject, uri); }
+  public static void beforeHttpExchange(Object exchange, Object requestObject, URI uri) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.connect(uri); NetworkHooks.beforeHttpExchange(exchange, requestObject, uri); }
 
   public static void beforeResolvedHttpExchange(
       Object requestObject, URI uri, InetSocketAddress address, InetSocketAddress proxy) {
@@ -211,27 +211,27 @@ public final class OhMyRaspHooks {
     NetworkHooks.beforeResolvedHttpExchange(requestObject, uri, address, proxy);
   }
 
-  public static void beforeUrlConnectionFactory(URL url) { if (inactive()) return; NetworkHooks.beforeUrlConnectionFactory(url); }
+  public static void beforeUrlConnectionFactory(URL url) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.connect(url); NetworkHooks.beforeUrlConnectionFactory(url); }
   public static void captureHttpRedirect(Object connection, URL to, URL from) { if (inactive()) return; NetworkHooks.captureHttpRedirect(connection, to, from); }
   public static void beginHttpRoute(Object client, URL url, Proxy proxy) { if (inactive()) return; NetworkHooks.beginHttpRoute(client, url, proxy); }
   public static void beforeHttpDial(Object client, SocketAddress destination) { if (inactive()) return; NetworkHooks.beforeHttpDial(client, destination); }
   public static void beforeHttpWrite(Object client, Object connection, URL url) { if (inactive()) return; NetworkHooks.beforeHttpWrite(client, connection, url); }
   public static void beforeHttpTransport(Object connection, URL url, boolean write) { if (inactive()) return; NetworkHooks.beforeHttpTransport(connection, url, write); }
-  public static void beforeUrlOpen(Object url) { if (inactive()) return; NetworkHooks.beforeUrlOpen(url); }
+  public static void beforeUrlOpen(Object url) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.connect(url); NetworkHooks.beforeUrlOpen(url); }
   public static void beforeDnsLookup(String host) { if (inactive()) return; NetworkHooks.beforeDnsLookup(host); }
-  public static void beforeJndiLookup(Object name) { if (inactive()) return; NetworkHooks.beforeJndiLookup(name); }
-  public static void beforeJndiProviderLookup(String url, Object provider, String op) { if (inactive()) return; NetworkHooks.beforeJndiProviderLookup(url, provider, op); }
+  public static void beforeJndiLookup(Object name) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.load(name); NetworkHooks.beforeJndiLookup(name); }
+  public static void beforeJndiProviderLookup(String url, Object provider, String op) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.load(url); NetworkHooks.beforeJndiProviderLookup(url, provider, op); }
   public static void onJndiRoute(String url, String op) { if (inactive()) return; NetworkHooks.onJndiRoute(url, op); }
   public static void beforeJaasConfig(Object config) {}
   public static void beforeJaasConfigEntry(Object loginModuleName, Object options) {}
   public static void beforeClassLoaderUrl(Object url) {}
   public static void beforeClassLoaderUrls(Object urls) {}
   public static void onClassResourceRead(URLConnection connection, Object resource) { if (inactive()) return; NetworkHooks.onClassResourceRead(connection, resource); }
-  public static void beforeClassDefinition(URL origin, Object handler, Object resource) { if (inactive()) return; NetworkHooks.beforeClassDefinition(origin, handler, resource); }
+  public static void beforeClassDefinition(URL origin, Object handler, Object resource) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.load(origin); NetworkHooks.beforeClassDefinition(origin, handler, resource); }
   public static void onClassDefinitionSource(String source) { if (inactive()) return; NetworkHooks.onClassDefinitionSource(source); }
   public static void beforeRmiClassLoaderCodebase(String codebase) { if (inactive()) return; }
-  public static void beforeRmiCodebaseLoader(URL[] urls) { if (inactive()) return; NetworkHooks.beforeRmiCodebaseLoader(urls); }
-  public static void beforeSpringConfigLocation(Object location) { if (inactive()) return; NetworkHooks.beforeSpringConfigLocation(location); }
+  public static void beforeRmiCodebaseLoader(URL[] urls) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.load(urls == null || urls.length == 0 ? null : urls[0]); NetworkHooks.beforeRmiCodebaseLoader(urls); }
+  public static void beforeSpringConfigLocation(Object location) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.load(location); NetworkHooks.beforeSpringConfigLocation(location); }
   public static void beforeSpringConfigLocations(Object locations) { if (inactive()) return; NetworkHooks.beforeSpringConfigLocations(locations); }
   public static void beforeJmxMBeanInvoke(Object mbeanName, String operationName, Object args2) { if (inactive()) return; NetworkHooks.beforeJmxMBeanInvoke(mbeanName, operationName, args2); }
   public static void beforeResolvedJmxInvoke(Object mbeanName, String operationName, Object args2) { if (inactive()) return; NetworkHooks.beforeResolvedJmxInvoke(mbeanName, operationName, args2); }
@@ -239,22 +239,22 @@ public final class OhMyRaspHooks {
   // ---- File access, mutation, upload, directory listing, archive, and XML/XXE ----
 
   public static void beforeJmxStreamWrite(String path, int write) { if (inactive()) return; FileHooks.beforeJmxStreamWrite(path, write); }
-  public static void beforeUnixChannelWrite(Path path, int dfd, boolean write) { if (inactive()) return; FileHooks.beforeUnixChannelWrite(path, dfd, write); }
+  public static void beforeUnixChannelWrite(Path path, int dfd, boolean write) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.write(write ? path : null); FileHooks.beforeUnixChannelWrite(path, dfd, write); }
   public static void beforeJmxChannelWrite(Path path, int dfd, boolean write) { if (inactive()) return; FileHooks.beforeJmxChannelWrite(path, dfd, write); }
   public static void beforeArgumentFileExpansion(Object args2) { if (inactive()) return; FileHooks.beforeArgumentFileExpansion(args2); }
-  public static void beforeStreamFileRead(String path, String hook) { if (inactive()) return; FileHooks.beforeStreamFileRead(path, hook); }
-  public static void beforeFileRead(String path) { if (inactive()) return; FileHooks.beforeFileRead(path); }
-  public static void beforeFileReadObject(Object file) { if (inactive()) return; FileHooks.beforeFileReadObject(file); }
-  public static void beforeFileWrite(String path) { if (inactive()) return; FileHooks.beforeFileWrite(path); }
+  public static void beforeStreamFileRead(String path, String hook) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.read(path); FileHooks.beforeStreamFileRead(path, hook); }
+  public static void beforeFileRead(String path) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.read(path); FileHooks.beforeFileRead(path); }
+  public static void beforeFileReadObject(Object file) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.read(file); FileHooks.beforeFileReadObject(file); }
+  public static void beforeFileWrite(String path) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.write(path); FileHooks.beforeFileWrite(path); }
   public static void beforeFileWrite(String path, List<String> stackClassNames) { if (inactive()) return; FileHooks.beforeFileWrite(path, stackClassNames); }
   public static void inspectPlotWrite(PlotWrite attempt) { if (inactive()) return; FileHooks.inspectPlotWrite(attempt); }
   public static void beforeWindowsStreamWrite(String path, int writeAccess) { if (inactive()) return; FileHooks.beforeWindowsStreamWrite(path, writeAccess); }
-  public static void beforeFileWriteObject(Object file) { if (inactive()) return; FileHooks.beforeFileWriteObject(file); }
-  public static void beforeFileDelete(Object file) { if (inactive()) return; FileHooks.beforeFileDelete(file); }
-  public static void beforeFileDeletePath(String value, String op) { if (inactive()) return; FileHooks.beforeFileDeletePath(value, op); }
+  public static void beforeFileWriteObject(Object file) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.write(file); FileHooks.beforeFileWriteObject(file); }
+  public static void beforeFileDelete(Object file) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.delete(file); FileHooks.beforeFileDelete(file); }
+  public static void beforeFileDeletePath(String value, String op) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.delete(value); FileHooks.beforeFileDeletePath(value, op); }
   public static void captureDirectoryWalk(Object walker, Path path) { if (inactive()) return; FileHooks.captureDirectoryWalk(walker, path); }
   public static Object beginDirectoryVisit(Object walker, Path path) { if (inactive()) return null; return FileHooks.beginDirectoryVisit(walker, path); }
-  public static void beforeDirectoryList(Object file) { if (inactive()) return; FileHooks.beforeDirectoryList(file); }
+  public static void beforeDirectoryList(Object file) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.list(file); FileHooks.beforeDirectoryList(file); }
   public static void beforeDirectoryList(Object file, List<String> stackClassNames) { if (inactive()) return; FileHooks.beforeDirectoryList(file, stackClassNames); }
   public static void afterFileList(String[] entries, String path) { if (inactive()) return; FileHooks.afterFileList(entries, path); }
   public static void afterDirectoryOpen(DirectoryStream<?> opened, Path path, boolean relativeApi) { if (inactive()) return; FileHooks.afterDirectoryOpen(opened, path, relativeApi); }
@@ -265,9 +265,9 @@ public final class OhMyRaspHooks {
   public static void inspectMultipartFilename(String filename, boolean archiveOnly) { if (inactive()) return; FileHooks.inspectMultipartFilename(filename, archiveOnly); }
   public static void beforeFileUpload(String filename) { if (inactive()) return; FileHooks.beforeFileUpload(filename); }
   public static void beforeWebdavUpload(String source, String dest, String method) { if (inactive()) return; FileHooks.beforeWebdavUpload(source, dest, method); }
-  public static void beforeRenameObject(Object source, Object dest) { if (inactive()) return; FileHooks.beforeRenameObject(source, dest); }
-  public static void beforeRename(String source, String dest) { if (inactive()) return; FileHooks.beforeRename(source, dest); }
-  public static void beforeLinkObject(Object source, Object dest, String type) { if (inactive()) return; FileHooks.beforeLinkObject(source, dest, type); }
+  public static void beforeRenameObject(Object source, Object dest) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.write(dest); FileHooks.beforeRenameObject(source, dest); }
+  public static void beforeRename(String source, String dest) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.write(dest); FileHooks.beforeRename(source, dest); }
+  public static void beforeLinkObject(Object source, Object dest, String type) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.write(dest); FileHooks.beforeLinkObject(source, dest, type); }
   public static void beforeLink(String source, String dest, String type) { if (inactive()) return; FileHooks.beforeLink(source, dest, type); }
   public static void beforeUnixFileOpen(Path path, boolean read, int dfd) { if (inactive()) return; FileHooks.beforeUnixFileOpen(path, read, dfd, false, false); }
 
@@ -278,9 +278,9 @@ public final class OhMyRaspHooks {
   }
 
   public static Object beginNioRead(Object path) { if (inactive()) return null; return FileHooks.beginNioRead(path); }
-  public static void beforePathRead(Object path) { if (inactive()) return; FileHooks.beforePathRead(path); }
-  public static void beforePathWrite(Object path) { if (inactive()) return; FileHooks.beforePathWrite(path); }
-  public static void beforePathCopy(Object from, Object to) { if (inactive()) return; FileHooks.beforePathCopy(from, to); }
+  public static void beforePathRead(Object path) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.read(path); FileHooks.beforePathRead(path); }
+  public static void beforePathWrite(Object path) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.write(path); FileHooks.beforePathWrite(path); }
+  public static void beforePathCopy(Object from, Object to) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.write(to); FileHooks.beforePathCopy(from, to); }
   public static void beforePathWrite(Object path, List<String> stackClassNames) { if (inactive()) return; FileHooks.beforePathWrite(path, stackClassNames); }
   public static GeneratedLineWrite beginGeneratedLines(Object target) { if (inactive()) return null; return FileHooks.beginGeneratedLines(target); }
   public static void beforeGeneratedLine(String line, GeneratedLineWrite output) { if (inactive()) return; FileHooks.beforeGeneratedLine(line, output); }
@@ -291,8 +291,8 @@ public final class OhMyRaspHooks {
   }
 
   public static void beforeGeneratedScriptFileWrite(Object path, Object content) { if (inactive()) return; FileHooks.beforeGeneratedScriptFileWrite(path, content); }
-  public static void beforePortablePathDelete(Object value) { if (inactive()) return; FileHooks.beforePortablePathDelete(value); }
-  public static void beforeHostDelete(Path path) { if (inactive()) return; FileHooks.beforeHostDelete(path); }
+  public static void beforePortablePathDelete(Object value) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.delete(value); FileHooks.beforePortablePathDelete(value); }
+  public static void beforeHostDelete(Path path) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.delete(path); FileHooks.beforeHostDelete(path); }
 
   public static void beforeSecureDelete(
       int directoryFd, SecureDirectoryStream<Path> directory, Path path, int flags) {
@@ -300,7 +300,7 @@ public final class OhMyRaspHooks {
     FileHooks.beforeSecureDelete(directoryFd, directory, path, flags);
   }
 
-  public static void beforePathDelete(Object path) { if (inactive()) return; FileHooks.beforePathDelete(path); }
+  public static void beforePathDelete(Object path) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.delete(path); FileHooks.beforePathDelete(path); }
   public static void afterArchiveEntry(Object entry) { if (inactive()) return; FileHooks.afterArchiveEntry(entry); }
   public static void afterZipEntryRead(Object entry, Object reader) { if (inactive()) return; FileHooks.afterZipEntryRead(entry, reader); }
   public static void afterZipLookup(Object stream, String selectedName, Object reader) { if (inactive()) return; FileHooks.afterZipLookup(stream, selectedName, reader); }
@@ -365,12 +365,12 @@ public final class OhMyRaspHooks {
 
   // ---- Expression evaluation, Java compilation, script eval, and native libraries ----
 
-  public static void beforeOgnl(String expression) { if (inactive()) return; ExpressionHooks.beforeOgnl(expression); }
-  public static void beforeExpressionEvaluation(String engine, Object expression) { if (inactive()) return; ExpressionHooks.beforeExpressionEvaluation(engine, expression); }
+  public static void beforeOgnl(String expression) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.evaluate("ognl", expression); ExpressionHooks.beforeOgnl(expression); }
+  public static void beforeExpressionEvaluation(String engine, Object expression) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.evaluate(engine, "freemarker".equals(engine) ? expression : HookSupport.expressionText(expression)); if (!"freemarker".equals(engine)) ExpressionHooks.beforeExpressionEvaluation(engine, expression); }
   public static void beforeJavaCompilationSource(String compiler, Object source) { if (inactive()) return; ExpressionHooks.beforeJavaCompilationSource(compiler, source); }
   public static void beforeJavaCompilationUnits(Object units) { if (inactive()) return; ExpressionHooks.beforeJavaCompilationUnits("javac", units); }
   public static void beforeJavaCompilationUnits(String compiler, Object units) { if (inactive()) return; ExpressionHooks.beforeJavaCompilationUnits(compiler, units); }
-  public static void beforeEval(String fnc, String code) { if (inactive()) return; ExpressionHooks.beforeEval(fnc, code); }
+  public static void beforeEval(String fnc, String code) { if (inactive()) return; io.ohmyrasp.agent.observe.Shadow.evaluate(fnc, code); ExpressionHooks.beforeEval(fnc, code); }
   public static void beforeRuntimeLoad(String path) { if (inactive()) return; ExpressionHooks.beforeRuntimeLoad(path); }
   public static void beforeLoadLibrary(String fnc, String path, boolean windows) { if (inactive()) return; ExpressionHooks.beforeLoadLibrary(fnc, path, windows); }
   public static void beforeWebshellEval(String fnc, String code) { if (inactive()) return; ExpressionHooks.beforeWebshellEval(fnc, code); }

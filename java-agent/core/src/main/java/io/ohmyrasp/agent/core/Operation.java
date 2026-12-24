@@ -1,0 +1,27 @@
+package io.ohmyrasp.agent.core;
+
+import java.util.List;
+
+/**
+ * Something a Java program is about to do to the world outside its own memory. The list is short and closed, because the
+ * platform offers no other ways. Each operation says which texts it consists of and what a part of such a text decides.
+ */
+public sealed interface Operation permits Start, Query, Evaluate, UseFile, Connect, Load, Create, Assign {
+
+  /** The texts that say what to do. */
+  List<String> texts();
+
+  /** What somebody decides who chooses the operation itself, or null when that is harmless. */
+  Choice whole();
+
+  /** What {@code part} of text number {@code index} decides, or null when it only fills in a value. */
+  Choice decidedBy(int index, Part part);
+
+  /**
+   * Whether the operation is rare enough to look for stretches of what others wrote, not only for whole values. That
+   * finds text the program cut or decoded in part, and it costs more.
+   */
+  default boolean isRare() {
+    return true;
+  }
+}

@@ -203,6 +203,7 @@ public final class BootstrapAgent {
   private static void begin(
       String agentArgs, Instrumentation instrumentation, java.io.File agentJar, List<String> preload, Started started) {
     io.ohmyrasp.agent.xml.SystemArchiveOrigins.initialize(instrumentation);
+    io.ohmyrasp.agent.observe.Checkpoint.open(instrumentation);
     HookRegistry hookRegistry = HookRegistry.defaults();
 
     // Local runtime control: detection mode, algorithm switches and the cloud policy the daemon

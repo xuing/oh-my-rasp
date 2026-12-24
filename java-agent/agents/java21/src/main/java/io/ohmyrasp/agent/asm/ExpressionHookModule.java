@@ -27,7 +27,8 @@ final class ExpressionHookModule implements HookModule {
   /** Struts 2.3 to 6.x name it com.opensymphony.xwork2.ognl.OgnlUtil; Struts 7 moved it to org.apache.struts2.ognl. */
   private static boolean isStrutsOgnlUtil(String className) {
     return className.equals("com/opensymphony/xwork2/ognl/OgnlUtil")
-        || className.equals("org/apache/struts2/ognl/OgnlUtil");
+        || className.equals("org/apache/struts2/ognl/OgnlUtil")
+        || className.equals("freemarker/core/Environment");
   }
 
   @Override
@@ -39,6 +40,17 @@ final class ExpressionHookModule implements HookModule {
       String descriptor) {
     if ((access & org.objectweb.asm.Opcodes.ACC_ABSTRACT) != 0) {
       return methodVisitor;
+    }
+    if (className.equals("freemarker/core/Environment") && methodName.equals("process")) {
+      return new EntryAdvice(methodVisitor, access, methodName, descriptor) {
+        @Override
+        protected void onMethodEnter() {
+          push("freemarker");
+          loadThis();
+          visitMethodInsn(org.objectweb.asm.Opcodes.INVOKEVIRTUAL, "freemarker/core/Environment", "getMainTemplate", "()Lfreemarker/template/Template;", false);
+          invokeHook("beforeExpressionEvaluation", "(Ljava/lang/String;Ljava/lang/Object;)V");
+        }
+      };
     }
     if (className.equals("org/springframework/expression/spel/standard/SpelExpression")
         && (methodName.equals("getValue") || methodName.equals("setValue"))) {

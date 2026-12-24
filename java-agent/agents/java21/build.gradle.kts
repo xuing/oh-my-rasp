@@ -15,6 +15,7 @@ val otherLauncherEntries = listOf("UniversalEntry", "PrimaryEntry", "Java17Entry
 
 dependencies {
     implementation(project(":shared"))
+    implementation(project(":core"))
     // ASM 9.8 is the first release whose ClassReader can read Java 25 (class
     // file major version 69). Because this is the Java 21+ primary agent and it
     // instruments genuine Java 21 and Java 25 application bytecode at runtime, it

@@ -93,7 +93,7 @@ val generatePreloadIndex = tasks.register("generatePreloadIndex") {
                 if (e.isDirectory || !e.name.endsWith(".class")) continue
                 val name = e.name.removeSuffix(".class")
                 val target = when {
-                    jar.name == "ohmyrasp-agent-shared.jar" && ours(name) -> classes
+                    jar.name in setOf("ohmyrasp-agent-shared.jar", "ohmyrasp-agent-core.jar") && ours(name) -> classes
                     name.startsWith(asmPrefix) -> asm
                     else -> null
                 } ?: continue

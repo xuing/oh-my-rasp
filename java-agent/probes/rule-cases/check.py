@@ -314,7 +314,7 @@ def spec_lines(case: rule_cases.Case, tmp: Path, classes: Path) -> str:
     return "".join(f"{k}={v.encode().hex()}\n" for k, v in pairs)
 
 
-def run_case(case, agent, classpath, classes, work, track, major) -> tuple[Actual, str]:
+def run_case(case, agent, classpath, classes, work, track, major, recorder=None, recordings=None) -> tuple[Actual, str]:
     tmp = work / "cases" / f"{case.file}--{case.name}"
     tmp.mkdir(mode=0o700)
     for name in case.setup.get("files", []):
@@ -348,8 +348,11 @@ def run_case(case, agent, classpath, classes, work, track, major) -> tuple[Actua
         control.chmod(0o600)
         settings = ["-Dohmyrasp.standalone=false", f"-Dohmyrasp.control={control}"]
     else:
-        settings = ["-Dohmyrasp.standalone=true", "-Dohmyrasp.mode=block", "-Dohmyrasp.control=none"]
-    command = ["java", "-Xverify:all", f"-javaagent:{agent}", *settings,
+        # What is recorded is what happens when nothing stops it, so a recording runs in monitor mode.
+        mode = "monitor" if recorder else "block"
+        settings = ["-Dohmyrasp.standalone=true", f"-Dohmyrasp.mode={mode}", "-Dohmyrasp.control=none"]
+    recording = [f"-javaagent:{recorder}={recordings / f'{case.file}--{case.name}.jsonl'}"] if recorder else []
+    command = ["java", "-Xverify:all", f"-javaagent:{agent}", *recording, *settings,
                "-Dohmyrasp.log.sync=true", f"-Dohmyrasp.log={log}", *props,
                *class_load_options(major, tmp), f"-Drulecase.report={report}",
                "-cp", classpath, "RuleCaseDriver"]
@@ -500,6 +503,8 @@ def main():
     parser.add_argument("--print-actual", action="store_true",
                         help="print what this engine did for each case as a [case.<engine>] table, and do not fail")
     parser.add_argument("--benign-only", action="store_true", help="only replay normal application cases")
+    parser.add_argument("--recorder", type=Path, help="record every operation with this agent (see probes/recorder)")
+    parser.add_argument("--recordings", type=Path, help="where the recordings go, one file a case")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="driver JVMs at once")
     parser.add_argument("--cases-dir", type=Path, default=rule_cases.CASES, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -534,7 +539,10 @@ def main():
                 raise SystemExit(compiled.stdout + compiled.stderr)
         classpath = os.pathsep.join((str(classes), str(api)))
         with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-            results = list(pool.map(lambda c: run_case(c, agent, classpath, remote, work, track, major), cases))
+            results = list(pool.map(lambda c: run_case(c, agent, classpath, remote, work, track, major, args.recorder, args.recordings), cases))
+        if args.recorder:
+            print(f"{len(cases)} case(s) recorded in {args.recordings}")
+            return
         failures = 0
         late_failures = 0
         late_by_class: dict[str, list[str]] = {}
