@@ -77,7 +77,7 @@ jobs:
             gradle --no-daemon --no-problems-report clean check :stageYarnProbe :stageServletProbe :stageJettyDispatchProbe :stageReactiveContext :stageReplayJdbc :stageElasticLz4Probe :stageSpringProcessProbe :stageOpenWireProbe :stageHessianProbe :stageXmlRpcProbe :stageCollectionsProbe :stageHookTargets \
             :agents:java21:agentJava21Jar :agents:java21:stageC3p0Probe \
             :agents:java8:agentJava8Jar :agents:java11:agentJava11Jar :agents:java17:agentJava17Jar \
-            :agents:all:agentAllJar :agents:all:shirudoUpatchJar \
+            :agents:all:agentAllJar :agents:all:agentOneJar :agents:all:shirudoUpatchJar \
             :agents:java8:shirudoUpatchJar \
             :agents:java11:shirudoUpatchJar \
             :agents:java17:shirudoUpatchJar \
@@ -187,6 +187,7 @@ jobs:
             java-agent/agents/java17/build/libs/ohmyrasp-java17.jar
             java-agent/agents/java21/build/libs/ohmyrasp-java21.jar
             java-agent/agents/all/build/libs/ohmyrasp-agent-all.jar
+            java-agent/agents/all/build/libs/ohmyrasp-agent-one.jar
             java-agent/agents/all/build/libs/ohmyrasp.jar
           if-no-files-found: error
           retention-days: 1
@@ -239,6 +240,21 @@ jobs:
             java: "25"
             jar: agents/java21/build/libs/ohmyrasp-agent-java21.jar
             upatch: agents/java21/build/libs/ohmyrasp-java21.jar
+          - line: one8
+            java: "8"
+            jar: agents/all/build/libs/ohmyrasp-agent-one.jar
+          - line: one11
+            java: "11"
+            jar: agents/all/build/libs/ohmyrasp-agent-one.jar
+          - line: one17
+            java: "17"
+            jar: agents/all/build/libs/ohmyrasp-agent-one.jar
+          - line: one21
+            java: "21"
+            jar: agents/all/build/libs/ohmyrasp-agent-one.jar
+          - line: one25
+            java: "25"
+            jar: agents/all/build/libs/ohmyrasp-agent-one.jar
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

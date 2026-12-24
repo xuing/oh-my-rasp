@@ -44,7 +44,9 @@ def validate(stdout, log, track, mode):
         expected.update({"missing-lookup": None, "closed-reader": None, "closed-during-nested-request": None,
                          "resolved-lookup": (archive_rule, "archive_channel_open")})
         expected["host-generated-bytes"] = ("writeFile_generated_script", None)
-        expected.update(dict.fromkeys(("zip-generated-bytes", "zip-generated-text", "zip-generated-lines")))
+        expected.update(dict.fromkeys(("zip-generated-bytes", "zip-generated-lines")))
+        if agent_track.java_major() >= 11:  # written with Files.writeString, which is Java 11
+            expected["zip-generated-text"] = None
     action = "block" if mode == "block" else "log"
     def detections(data):
         return [e for line in data.splitlines() if (e := json.loads(line)).get("kind", e.get("event"))

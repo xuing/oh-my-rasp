@@ -1,6 +1,10 @@
 # The launcher is checked against every agent JAR at once: the universal pair and each
 # per-line JAR, whichever JAR the run substitutes as the one under test.
 
+[applies]
+lines = ["java8", "java11", "java17", "java17-on-21", "java21", "java25"]
+why = "it checks how the launcher chooses among several lines; it is rewritten for the one JAR when the other lines are deleted"
+
 [[fixture]]
 flag = "--all-jar"
 path = "agents/all/build/libs/ohmyrasp-agent-all.jar"

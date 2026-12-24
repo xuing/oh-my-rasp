@@ -82,8 +82,6 @@ public final class HookMissCheck {
 
     Map<String, Claim> claims = new HashMap<String, Claim>();
     List<ClassFileTransformer> chain = new ArrayList<ClassFileTransformer>();
-    Object primaryTransformer = null;
-    Method primaryTransform = null;
     if (primary) {
       Class<?> registryType = Class.forName("io.ohmyrasp.agent.asm.HookRegistry");
       Object registry = registryType.getMethod("defaults").invoke(null);
@@ -95,10 +93,7 @@ public final class HookMissCheck {
         claims.put(module.getClass().getSimpleName(), (className) -> (Boolean) expectedFor.invoke(module, className));
       }
       Class<?> transformerType = Class.forName("io.ohmyrasp.agent.asm.OhMyRaspTransformer");
-      primaryTransformer = transformerType.getConstructor(registryType).newInstance(registry);
-      for (Method method : transformerType.getMethods()) {
-        if (method.getName().equals("transform") && method.getParameterTypes().length == 6) primaryTransform = method;
-      }
+      chain.add((ClassFileTransformer) transformerType.getConstructor(registryType).newInstance(registry));
     } else {
       try (JarFile agent = new JarFile(args[0])) {
         for (String type : HookMap.registeredTypes(agent, args[2])) {
@@ -134,14 +129,11 @@ public final class HookMissCheck {
           }
           HookMisses.forget();
           written.clear();
-          if (primary) {
-            primaryTransform.invoke(primaryTransformer, null, APPLICATION, owner, null, null, bytes);
-          } else {
-            byte[] current = bytes;
-            for (ClassFileTransformer transformer : chain) {
-              byte[] produced = transformer.transform(APPLICATION, owner, null, null, current);
-              if (produced != null) current = produced;
-            }
+          // The transform every Java version has; Java 9 and later wrap it in one with a leading Module.
+          byte[] current = bytes;
+          for (ClassFileTransformer transformer : chain) {
+            byte[] produced = transformer.transform(APPLICATION, owner, null, null, current);
+            if (produced != null) current = produced;
           }
           for (String fields : written) {
             Matcher matcher = REPORT.matcher(fields);

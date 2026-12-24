@@ -63,6 +63,53 @@ upatch = "agents/java21/build/libs/ohmyrasp-java21.jar"
 tests = ":agents:java21:test"
 build = [":agents:java21:agentJava21Jar"]
 
+# The one agent JAR: the primary lowered to Java 8 bytecode (agents/all, agentOneJar), on every supported JDK.
+# These rows replace all the rows above once the backport agents are deleted.
+[[line]]
+id = "one8"
+family = "primary"
+jdk = "8"
+jar = "agents/all/build/libs/ohmyrasp-agent-one.jar"
+no_universal = "the one JAR is itself the published artifact"
+tests = ":agents:java21:test"
+build = [":agents:all:agentOneJar"]
+
+[[line]]
+id = "one11"
+family = "primary"
+jdk = "11"
+jar = "agents/all/build/libs/ohmyrasp-agent-one.jar"
+no_universal = "the one JAR is itself the published artifact"
+tests = ":agents:java21:test"
+build = [":agents:all:agentOneJar"]
+
+[[line]]
+id = "one17"
+family = "primary"
+jdk = "17"
+jar = "agents/all/build/libs/ohmyrasp-agent-one.jar"
+no_universal = "the one JAR is itself the published artifact"
+tests = ":agents:java21:test"
+build = [":agents:all:agentOneJar"]
+
+[[line]]
+id = "one21"
+family = "primary"
+jdk = "21"
+jar = "agents/all/build/libs/ohmyrasp-agent-one.jar"
+no_universal = "the one JAR is itself the published artifact"
+tests = ":agents:java21:test"
+build = [":agents:all:agentOneJar"]
+
+[[line]]
+id = "one25"
+family = "primary"
+jdk = "25"
+jar = "agents/all/build/libs/ohmyrasp-agent-one.jar"
+no_universal = "the one JAR is itself the published artifact"
+tests = ":agents:java21:test"
+build = [":agents:all:agentOneJar"]
+
 # The universal JAR: every line, and a launcher that starts the one fitting the running Java.
 # `run.py --artifact all` runs a line's probes against it instead of the line's own JAR.
 [universal]

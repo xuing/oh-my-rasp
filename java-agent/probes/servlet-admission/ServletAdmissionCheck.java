@@ -1,4 +1,5 @@
 import java.lang.reflect.Proxy;
+import java.util.Arrays;
 import java.util.Collections;
 import javax.servlet.ServletException;
 import javax.servlet.ServletRequest;
@@ -31,10 +32,10 @@ public class ServletAdmissionCheck extends HttpServlet {
     if (personalData) OhMyRaspHooks.beforeResponseDataLeak(mediaType, output);
     else if (output != null) OhMyRaspHooks.beforeXssEcho(output);
     calls++;
-    if (note != null && !java.util.List.of(note).equals(OhMyRaspHooks.currentRequest().parameters().get("note")))
+    if (note != null && !Collections.singletonList(note).equals(OhMyRaspHooks.currentRequest().parameters().get("note")))
       throw new AssertionError("documentation text changed");
     if (parametersUnavailable) {
-      if (!java.util.List.of("a b", "é", "\uFFFD", "+", "c").equals(OhMyRaspHooks.currentRequest().parameters().get("label")))
+      if (!Arrays.asList("a b", "\u00E9", "\uFFFD", "+", "c").equals(OhMyRaspHooks.currentRequest().parameters().get("label")))
         throw new AssertionError("query parameters lost");
       try { request.getParameterMap(); throw new AssertionError("container exception lost"); }
       catch (IllegalStateException expected) { /* The application handles its upload limit. */ }
@@ -48,14 +49,16 @@ public class ServletAdmissionCheck extends HttpServlet {
 
   private void check(String agent, boolean deny, boolean redirectAvailable) throws Exception {
     HttpServletRequest req = (HttpServletRequest) Proxy.newProxyInstance(getClass().getClassLoader(),
-        new Class<?>[]{HttpServletRequest.class}, (proxy, method, args) -> switch (method.getName()) {
-          case "getMethod" -> "POST";
-          case "getRequestURI" -> errorDispatch ? nestedUri : "/reports";
-          case "getQueryString" -> parametersUnavailable ? "label=a+b&label=%FF&label=%C3%A9&label=%EF%BF%BD&label=%+1&label=%2B&label=c" : null;
-          case "getHeaderNames" -> Collections.enumeration(Collections.singletonList("User-Agent"));
-          case "getHeader" -> "User-Agent".equalsIgnoreCase((String) args[0]) ? agent : null;
-          case "getParameterMap" -> note == null ? Collections.emptyMap() : Collections.singletonMap("note", new String[]{note});
-          default -> null;
+        new Class<?>[]{HttpServletRequest.class}, (proxy, method, args) -> {
+          switch (method.getName()) {
+            case "getMethod": return "POST";
+            case "getRequestURI": return errorDispatch ? nestedUri : "/reports";
+            case "getQueryString": return parametersUnavailable ? "label=a+b&label=%FF&label=%C3%A9&label=%EF%BF%BD&label=%+1&label=%2B&label=c" : null;
+            case "getHeaderNames": return Collections.enumeration(Collections.singletonList("User-Agent"));
+            case "getHeader": return "User-Agent".equalsIgnoreCase((String) args[0]) ? agent : null;
+            case "getParameterMap": return note == null ? Collections.emptyMap() : Collections.singletonMap("note", new String[]{note});
+            default: return null;
+          }
         });
     req = new HttpServletRequestWrapper(req) {
       @Override public String getRequestURI() { return super.getRequestURI(); }

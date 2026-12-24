@@ -33,11 +33,11 @@ def main():
     track = agent_track.track(agent) or "main"
     with tempfile.TemporaryDirectory(prefix="http-transport-") as tmp:
         directory = Path(tmp)
-        javac = subprocess.run(["javac", "-version"], text=True, capture_output=True, check=True)
-        if track == "main":
+        java = agent_track.java_major()
+        if track == "main" and java >= 18:  # it counts lookups with an InetAddressResolverProvider, which is Java 18
             check_address_lookups(agent, sources, directory)
         classes = {"HttpTransportCheck": COMMON, "FtpConnectionCheck": sources}
-        if "javac 1.8." not in javac.stdout + javac.stderr:
+        if java >= 11:  # java.net.http.HttpClient is Java 11
             classes["HttpExchangeCheck"] = sources
         subprocess.run(["javac", "-d", directory, *(folder / (c + ".java") for c, folder in classes.items())], check=True)
         for name in classes:

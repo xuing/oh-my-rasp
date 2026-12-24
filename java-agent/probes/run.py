@@ -81,6 +81,7 @@ class Probe:
     fixtures: tuple[Fixture, ...] = ()
     family: str | None = None       # run only on this family
     lines: tuple[str, ...] = ()     # or only on these lines
+    min_jdk: int = 0                # or only on this Java and later
     why: str = ""                   # reason for the restriction
     manual: str = ""                # never selected automatically; the text says what it needs
     isolated: bool = False          # must run without network, hostname localhost
@@ -94,6 +95,8 @@ class Probe:
             return f"{self.family} lines only: {self.why}"
         if self.lines and line.id not in self.lines:
             return f"{', '.join(self.lines)} only: {self.why}"
+        if int(line.jdk) < self.min_jdk:
+            return f"Java {self.min_jdk} and later only: {self.why}"
         return None
 
 
@@ -137,6 +140,7 @@ def load_probes() -> dict[str, Probe]:
         probes[directory.name] = Probe(
             id=directory.name, summary=summary, fixtures=fixtures, script=script,
             family=applies.get("family"), lines=tuple(applies.get("lines", ())), why=applies.get("why", ""),
+            min_jdk=applies.get("min_jdk", 0),
             **data)
     return probes
 

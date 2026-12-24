@@ -28,6 +28,7 @@ class RegistryTest(unittest.TestCase):
         # A scan that silently finds nothing would make every other check here pass.
         self.assertGreaterEqual(len(self.probes), 20)
         self.assertGreaterEqual(len(self.lines), 6)
+        self.assertEqual({line.track for line in self.lines.values() if line.id.startswith("one")}, {"main"})
 
     def test_every_probe_says_what_it_checks(self):
         for probe in self.probes.values():
@@ -35,7 +36,7 @@ class RegistryTest(unittest.TestCase):
 
     def test_every_restriction_gives_a_reason(self):
         for probe in self.probes.values():
-            if probe.family or probe.lines:
+            if probe.family or probe.lines or probe.min_jdk:
                 self.assertTrue(probe.why, f"{probe.id}/probe.toml restricts lines without [applies] why")
             for line in probe.lines:
                 self.assertIn(line, self.lines, f"{probe.id}/probe.toml names an unknown line")
@@ -147,6 +148,8 @@ class RegistryTest(unittest.TestCase):
         jar, build = runner.load_universal()
         everything = set(runner.agent_track.LINE_NAMES)
         for line in self.lines.values():
+            if line.id.startswith("one"):
+                continue  # the one JAR is the published artifact itself; the universal JAR goes away with the backports
             self.assertIs(runner.for_artifact(line, "line"), line)
             started = runner.agent_track.launcher_choice(everything, int(line.jdk))
             universal = runner.for_artifact(line, "all")
@@ -161,7 +164,7 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(covered, {line.jdk for line in self.lines.values()}, "every JDK gets a universal pass")
 
     def test_every_probe_is_told_the_line_under_test(self):
-        self.assertEqual({line.id: line.track for line in self.lines.values()},
+        self.assertEqual({line.id: line.track for line in self.lines.values() if not line.id.startswith("one")},
                          {"java8": "8", "java11": "11", "java17": "17", "java17-on-21": "17",
                           "java21": "main", "java25": "main"})
         texts = {p.id: p.script.read_text() for p in self.probes.values()}

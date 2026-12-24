@@ -166,9 +166,11 @@ public final class WriteNamespaceCheck {
         byte[] utf8 = line.getBytes(StandardCharsets.UTF_8);
         attempt(track, mode, "zip-generated-bytes", operation, bytes, utf8, false, () -> Files.write(bytes, utf8));
         attempt(track, mode, "host-generated-bytes", operation, generated, utf8, true, () -> Files.write(generated, utf8));
-        attempt(track, mode, "zip-generated-text", operation, encoded, line.getBytes(StandardCharsets.UTF_16LE), false,
-            () -> Files.class.getMethod("writeString", Path.class, CharSequence.class, java.nio.charset.Charset.class,
-                OpenOption[].class).invoke(null, encoded, line, StandardCharsets.UTF_16LE, new OpenOption[0]));
+        if (!"1.8".equals(System.getProperty("java.specification.version"))) { // Files.writeString is Java 11
+          attempt(track, mode, "zip-generated-text", operation, encoded, line.getBytes(StandardCharsets.UTF_16LE), false,
+              () -> Files.class.getMethod("writeString", Path.class, CharSequence.class, java.nio.charset.Charset.class,
+                  OpenOption[].class).invoke(null, encoded, line, StandardCharsets.UTF_16LE, new OpenOption[0]));
+        }
         attempt(track, mode, "zip-generated-lines", operation, lines, (line + System.lineSeparator()).getBytes(StandardCharsets.UTF_8),
             false, () -> Files.write(lines, Collections.singleton(line), StandardCharsets.UTF_8));
       }
