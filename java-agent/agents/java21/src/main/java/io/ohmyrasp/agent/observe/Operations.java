@@ -245,11 +245,15 @@ public final class Operations {
     if (!request.active() && !Arrivals.any()) return;
     String host = Lookups.nameOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
-    judge(new Connect("tcp://" + inUrl(host) + ':' + target.getPort(), found), null, request);
+    String url = "tcp://" + inUrl(host) + ':' + target.getPort();
+    judge(new Connect(url, found), null, request);
     // A library may have looked up another way of writing the address than the one in the request.
     if (found != null && !found.equals(host) && Address.isNumeric(host)) {
       judge(new Connect("tcp://" + inUrl(found) + ':' + target.getPort(), found), null, request);
     }
+    String sender = Redirects.senderTo(host, found, target.getPort(), socket, request);
+    if (sender != null && !sender.equals(url)) redirect(sender, found == null ? host : found, request);
+    quietly(() -> Redirects.opened(socket, url));
   }
 
   private static String inUrl(String host) {
@@ -318,25 +322,34 @@ public final class Operations {
   }
 
   public static void openedStream(Object stream, Object socket) {
-    if (!off()) quietly(() -> Arrivals.openedStream(stream, socket));
+    if (off()) return;
+    quietly(() -> Arrivals.openedStream(stream, socket));
+    quietly(() -> Redirects.openedStream(stream, socket));
   }
 
   public static void received(Object from, byte[] buffer, int offset, int count) {
-    if (!off()) quietly(() -> Arrivals.received(from, buffer, offset, count));
+    if (off()) return;
+    quietly(() -> Arrivals.received(from, buffer, offset, count));
+    quietly(() -> Redirects.read(from, buffer, offset, count));
   }
 
   public static void received(Object from, ByteBuffer buffer, int count) {
-    if (!off()) quietly(() -> Arrivals.received(from, buffer, count));
+    if (off()) return;
+    quietly(() -> Arrivals.received(from, buffer, count));
+    quietly(() -> Redirects.read(from, buffer, count));
   }
 
   public static void receivedByNetty(Object pipeline, Object message) {
-    if (!off()) quietly(() -> Arrivals.receivedByNetty(pipeline, message));
+    if (off()) return;
+    quietly(() -> Arrivals.receivedByNetty(pipeline, message));
+    quietly(() -> Redirects.readByNetty(pipeline, message));
   }
 
   public static Object receiving(Object from, ByteBuffer[] buffers, int offset, int length) {
     if (off()) return null;
     try {
-      return Arrivals.positions(from, buffers, offset, length);
+      int[] positions = Arrivals.positions(from, buffers, offset, length);
+      return positions != null ? positions : Redirects.positions(from, buffers, offset, length);
     } catch (RuntimeException | Error failure) {
       Findings.failed("note", failure);
       return null;
@@ -360,7 +373,9 @@ public final class Operations {
   }
 
   public static void received(Object from, ByteBuffer[] buffers, int offset, Object positions) {
-    if (!off()) quietly(() -> Arrivals.received(from, buffers, offset, (int[]) positions));
+    if (off()) return;
+    quietly(() -> Arrivals.received(from, buffers, offset, (int[]) positions));
+    quietly(() -> Redirects.read(from, buffers, offset, (int[]) positions));
   }
 
   private static void quietly(Runnable note) {

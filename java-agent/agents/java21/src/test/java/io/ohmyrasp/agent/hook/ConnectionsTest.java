@@ -15,6 +15,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,6 +28,8 @@ class ConnectionsTest extends ProgramTest {
   public record Channel(Object parent, InetSocketAddress remoteAddress, InetSocketAddress localAddress) {}
 
   public record Pipeline(Channel channel) {}
+
+  public record Connecting(Object pipeline) {}
 
   public record Message(ByteBuffer nioBuffer) {}
 
@@ -148,6 +152,62 @@ class ConnectionsTest extends ProgramTest {
       refused(() -> OhMyRaspHooks.beforeExchangeConnect(second, URI.create("http://192.0.2.9/a"), new InetSocketAddress("169.254.169.254", 80)));
       allowed(() -> OhMyRaspHooks.beforeExchangeConnect(new Object(), URI.create("http://192.0.2.9/a"), new InetSocketAddress("169.254.169.254", 80)));
     }).join();
+  }
+
+  /** The program asks 192.0.2.9 for a page and reads {@code answer} in the way {@code how}, in two pieces. */
+  private static void fetches(String how, String answer) throws Exception {
+    var pipeline = new Object();
+    var channel = new Connecting(pipeline);
+    OhMyRaspHooks.beforeConnect(channel, new InetSocketAddress("192.0.2.9", 80));
+    var stream = new Object();
+    OhMyRaspHooks.afterStreamOpen(stream, channel);
+    SSLEngine engine = SSLContext.getDefault().createSSLEngine();
+    engine.setUseClientMode(true);
+    for (String piece : List.of(answer.substring(0, 9), answer.substring(9))) {
+      ByteBuffer plain = read(piece);
+      int count = plain.position();
+      switch (how) {
+        case "stream" -> OhMyRaspHooks.afterReceive(count, stream, plain.array(), 0);
+        case "channel" -> OhMyRaspHooks.afterReceive(count, channel, plain);
+        case "netty" -> OhMyRaspHooks.beforeNettyRead(pipeline, new Message(ByteBuffer.wrap(plain.array(), 0, count)));
+        default -> {
+          OhMyRaspHooks.afterReceive(2, channel, ByteBuffer.allocate(256).put(new byte[] {0x16, 3}));
+          var buffers = new ByteBuffer[] {ByteBuffer.allocate(256)};
+          Object token = OhMyRaspHooks.beforeReceive(engine, buffers, 0, 1);
+          buffers[0].put(plain.array(), 0, count);
+          OhMyRaspHooks.afterReceive(engine, buffers, 0, token);
+        }
+      }
+    }
+  }
+
+  private static final String SENT_INSIDE = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\nHTTP/1.1 302 Found\r\nlocation: http://10.0.0.5:8080/a\r\n\r\nmoved";
+
+  private static void connectsInside() {
+    OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("10.0.0.5", 8080));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"stream", "channel", "encrypted", "netty"})
+  void anAnswerThatSendsTheProgramInsideIsFollowedByNoClient(String how) {
+    // The client is one that has no hook of its own.
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/a"), () -> {
+      fetches(how, SENT_INSIDE);
+      allowed(() -> OhMyRaspHooks.beforeConnect(new Object(), new InetSocketAddress("10.0.0.5", 5432)));
+      refused(ConnectionsTest::connectsInside);
+    });
+    assertEquals(List.of("connect_private block"), events());
+  }
+
+  @Test
+  void anAnswerThatIsOnlyHandedOnSaysNothingAboutTheNextRequest() {
+    serve(FakeRequest.get("/fetch?from=http://192.0.2.9/a"), () -> fetches("channel", SENT_INSIDE));
+    serve(FakeRequest.get("/orders"), () -> allowed(ConnectionsTest::connectsInside));
+    // The page of a server that the program knows by itself.
+    serve(FakeRequest.get("/orders"), () -> {
+      fetches("channel", SENT_INSIDE);
+      allowed(ConnectionsTest::connectsInside);
+    });
   }
 
   @Test

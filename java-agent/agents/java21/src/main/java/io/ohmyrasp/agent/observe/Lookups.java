@@ -25,7 +25,9 @@ public final class Lookups {
   }
 
   public static void found(String host, InetAddress[] found) {
-    if (host == null || found == null || !OhMyRaspHooks.currentRequest().active()) return;
+    if (host == null || found == null) return;
+    Redirects.found(host, found);
+    if (!OhMyRaspHooks.currentRequest().active()) return;
     Lookups own = own();
     own.hosts[own.next] = host;
     own.addresses[own.next] = found;
