@@ -37,6 +37,11 @@ final class Classes {
       check(kinds, Files.readAllLines(list), Path.of(arguments[2]));
       return;
     }
+    if (kinds.isEmpty()) {
+      // The suite runs its tests in a way the recorder does not know. An empty list would run nothing.
+      System.out.printf("%s: no operation of this recording names a test class; its complete suite stays%n", recording.toAbsolutePath().getParent().getFileName());
+      return;
+    }
     var seconds = new HashMap<String, Double>();
     for (String row : Files.readAllLines(recording.resolve("classes.tsv"))) seconds.put(row.split("\t")[0], Double.parseDouble(row.split("\t")[1]));
     double all = seconds.values().stream().mapToDouble(Double::doubleValue).sum();

@@ -14,7 +14,7 @@ dropwizard	790	790	prepare calculated as the mean; complete measured; no list of
 dubbo	609	694	prepare measured; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
 flink	143	167	prepare measured; complete measured; chosen measured
 flowable	454	454	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
-geoserver	1259	1259	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+geoserver	739	1259	prepare calculated as the mean; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
 hadoop-common	554	591	prepare measured; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
 halo	508	626	prepare calculated as the mean; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
 hibernate-orm	274	296	prepare calculated as the mean; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
