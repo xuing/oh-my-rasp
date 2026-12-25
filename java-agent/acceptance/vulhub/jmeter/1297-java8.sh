@@ -134,7 +134,7 @@ run_baseline() {
 }
 
 run_protected() {
-  local rules=(deserialization_gadget deserialization_rmi_transport)
+  local rules=(create_type)
   start_protected
   if grep -Fq '"kind":"detection"' "$protected_log"; then
     cat "$protected_log" >&2

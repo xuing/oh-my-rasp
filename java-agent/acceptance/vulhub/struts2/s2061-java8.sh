@@ -143,6 +143,6 @@ if grep -q 'uid=0(root)' "${protected_dir}/attack.response"; then
   echo "protected Struts2 S2-061 multipart OGNL returned command output despite the agent; status=${protected_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Struts2 S2-061" request_expression_parameter ognl_blacklist
+ohmyrasp_expect_block "$protected_log" "Struts2 S2-061" write_code
 
 echo "vulhub Struts2 S2-061 Java8 acceptance passed"

@@ -201,7 +201,7 @@ run_protected() {
   local status
   status="$(upload_jsp "$protected_port" "${protected_dir}/upload.response")"
   printf 'protected_upload_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "WebLogic CVE-2018-2894" writeFile_script
+  ohmyrasp_expect_block "$protected_log" "WebLogic CVE-2018-2894" write_runnable
   if grep -Fq '<keyStoreItem>' "${protected_dir}/upload.response"; then
     cat "${protected_dir}/upload.response" >&2 || true
     echo "protected WebLogic CVE-2018-2894 returned a successful keystore upload response" >&2

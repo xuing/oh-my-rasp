@@ -186,7 +186,7 @@ run_protected() {
   status="$(send_wddx_payload "$protected_port" "${protected_dir}/wddx.response")"
   printf 'protected_wddx_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
   OHMYRASP_EVENT_TEXT='"input_field":"argumentCollection"' \
-    ohmyrasp_expect_block "$protected_log" "ColdFusion CVE-2023-29300" request_typed_payload_deserialization
+    ohmyrasp_expect_block "$protected_log" "ColdFusion CVE-2023-29300" load_code
   sleep 2
   stop_listener
   if [[ -s "$listener_output" ]]; then
@@ -194,7 +194,7 @@ run_protected() {
     echo "protected ColdFusion CVE-2023-29300 still connected to LDAP listener" >&2
     exit 1
   fi
-  if ! grep -Fq '"operand":"request, ' "$protected_log" || grep -Fq 'JdbcRowSetImpl' "$protected_log"; then
+  if ! grep -Fq '"operand":"classloader, ' "$protected_log" || grep -Fq 'JdbcRowSetImpl' "$protected_log"; then
     cat "$protected_log" >&2 || true
     echo "ColdFusion CVE-2023-29300 block event did not withhold the request body" >&2
     exit 1

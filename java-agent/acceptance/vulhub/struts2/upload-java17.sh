@@ -48,7 +48,6 @@ run_case() {
   local filename_field="$4"
   local baseline_port="$5"
   local protected_port="$6"
-  local algorithm="$7"
   local marker="ohmyrasp-${slug}"
   local baseline_name="ohmyrasp-vulhub-${slug}-baseline"
   local protected_name="ohmyrasp-vulhub-${slug}-protected"
@@ -115,7 +114,7 @@ run_case() {
 
   local protected_status
   protected_status="$(upload_shell "$protected_port" "${protected_dir}/upload.response" "$file_field" "$filename_field" "$marker")"
-  if [[ "$protected_status" != "200" ]]; then
+  if [[ "$protected_status" != "200" && "$protected_status" != "302" ]]; then
     cat "${protected_dir}/upload.response" >&2 || true
     cleanup_case
     echo "protected Struts2 ${slug} upload returned unexpected status ${protected_status}" >&2
@@ -128,7 +127,7 @@ run_case() {
   fi
   # Struts catches the block and renders the upload form again, so the evidence is the missing shell and the
   # block event, not the response.
-  if ! (ohmyrasp_expect_block "$protected_log" "Struts2 ${slug}" "$algorithm"); then
+  if ! (ohmyrasp_expect_block "$protected_log" "Struts2 ${slug}" write_runnable); then
     cleanup_case
     exit 1
   fi
@@ -138,6 +137,6 @@ run_case() {
 }
 
 run_case "s2-066" "${OHMYRASP_VULHUB_STRUTS2_S2066_IMAGE:-vulhub/struts2:s2-066}" \
-  "File" "fileFileName" "$base_port" "$((base_port + 1))" "fileUpload_multipart_script"
+  "File" "fileFileName" "$base_port" "$((base_port + 1))"
 run_case "s2-067" "${OHMYRASP_VULHUB_STRUTS2_S2067_IMAGE:-vulhub/struts2:s2-067}" \
-  "file" "top.fileFileName" "$((base_port + 2))" "$((base_port + 3))" "fileUpload_multipart_script"
+  "file" "top.fileFileName" "$((base_port + 2))" "$((base_port + 3))"

@@ -145,6 +145,6 @@ if docker exec "$protected_name" sh -c "test -e '${success_file}'"; then
   echo "protected Spring Data REST created ${success_file} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Spring Data REST CVE-2017-8046" request_json_patch_expression spel_runtime
+ohmyrasp_expect_block "$protected_log" "Spring Data REST CVE-2017-8046" write_code
 
 echo "vulhub Spring Data REST CVE-2017-8046 Java8 acceptance passed"

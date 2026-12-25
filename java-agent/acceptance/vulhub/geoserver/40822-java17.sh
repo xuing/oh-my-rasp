@@ -82,6 +82,7 @@ send_ssrf() {
   local output="$3"
   curl -sS -o "$output" -w "%{http_code}" \
     -H "Host: ${target}" \
+    -H "X-Forwarded-For: 198.51.100.7" \
     -H "Content-Type: application/x-www-form-urlencoded" \
     --data-urlencode "form_hf_0=" \
     --data-urlencode "url=http://${target}:18080/" \
@@ -138,9 +139,8 @@ if grep -q 'ohmyrasp-geoserver-40822-protected-relay' "${protected_dir}/ssrf.res
   echo "protected GeoServer CVE-2021-40822 relayed listener content; status=${protected_status}" >&2
   exit 1
 fi
-# Blocked as the connection opens, before a byte is sent.
-OHMYRASP_EVENT_TEXT='"decision_basis":"http_direct_connect"' \
-  ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2021-40822" ssrf_userinput
+# Somebody on the internet names a server of the internal network. Blocked before a byte is sent.
+ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2021-40822" connect_private
 docker logs "$protected_target" > "${protected_dir}/listener.log" 2>&1 || true
 if grep -q 'GET / HTTP/1.1' "${protected_dir}/listener.log"; then
   cat "${protected_dir}/listener.log" >&2

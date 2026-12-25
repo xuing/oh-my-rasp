@@ -235,8 +235,7 @@ run_protected() {
     echo "protected RMI Registry bypass created ${success_file} despite the agent" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "RMI Registry bypass" \
-    deserialization_blacklist deserialization_rmi_transport
+  ohmyrasp_expect_block "$protected_log" "RMI Registry bypass" create_type
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

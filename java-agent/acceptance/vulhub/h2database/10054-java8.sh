@@ -173,7 +173,6 @@ if [[ "$protected_query_status" == "000" ]] \
   echo "protected H2 CVE-2018-10054 trigger SQL was not blocked before command output" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "H2 CVE-2018-10054" \
-  sql_h2_code_execution javascript_runtime
+ohmyrasp_expect_block "$protected_log" "H2 CVE-2018-10054" start_program
 
 echo "vulhub H2 CVE-2018-10054 Java8 acceptance passed"

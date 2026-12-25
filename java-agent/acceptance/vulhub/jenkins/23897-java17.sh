@@ -125,6 +125,6 @@ if grep -Eq 'root:.*:0:0:' "${protected_dir}/connect-node-passwd.response"; then
   echo "Jenkins CVE-2024-23897 protected CLI disclosed /etc/passwd" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Jenkins CVE-2024-23897" readFile_argument_expansion readFile_unwanted
+ohmyrasp_expect_block "$protected_log" "Jenkins CVE-2024-23897" read_private
 
 echo "vulhub Jenkins CVE-2024-23897 Java17 acceptance passed"

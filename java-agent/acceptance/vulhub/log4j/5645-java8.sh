@@ -167,8 +167,7 @@ run_protected() {
     verified_payload_file="$(payload_file_for_gadget "$verified_gadget")"
   fi
   send_payload "$protected_port" "$protected_dir" "$verified_payload_file" "$verified_gadget"
-  ohmyrasp_expect_block "$protected_log" "Log4j CVE-2017-5645 ${verified_gadget}" \
-    deserialization_blacklist deserialization_logging_message
+  ohmyrasp_expect_block "$protected_log" "Log4j CVE-2017-5645 ${verified_gadget}" create_type
   if docker exec "$protected_name" test -e "$success_file"; then
     echo "protected Log4j CVE-2017-5645 created ${success_file} despite the agent" >&2
     exit 1

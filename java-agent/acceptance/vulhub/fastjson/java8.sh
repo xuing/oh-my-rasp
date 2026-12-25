@@ -213,8 +213,7 @@ run_case() {
     echo "protected Fastjson ${version} exploit payload unexpectedly returned ${protected_status}" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "Fastjson ${version}" \
-    request_typed_payload_deserialization deserialization_polymorphic_type jndi_disable_all
+  ohmyrasp_expect_block "$protected_log" "Fastjson ${version}" create_type
 }
 
 run_case \

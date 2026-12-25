@@ -378,7 +378,7 @@ run_protected() {
   fi
 
   OHMYRASP_EVENT_TEXT="ldap://host.docker.internal:${protected_ldap_port}/test" \
-    ohmyrasp_expect_block "$protected_log" "WebLogic CVE-2023-21839" jndi_disable_all
+    ohmyrasp_expect_block "$protected_log" "WebLogic CVE-2023-21839" load_code
 }
 
 ohmyrasp_build :agents:all:agentAllJar >/dev/null

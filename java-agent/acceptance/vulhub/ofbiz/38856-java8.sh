@@ -146,7 +146,7 @@ run_protected() {
   local status
   status="$(post_programexport "$protected_port" "${protected_dir}/programexport-id.response")"
   printf 'protected_programexport_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2024-38856" script_runtime request_dynamic_script_config
+  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2024-38856" start_program
   if grep -Fq "java.lang.Exception: uid=0(root)" "${protected_dir}/programexport-id.response"; then
     cat "${protected_dir}/programexport-id.response" >&2 || true
     echo "protected OFBiz still returned command output from multipart ProgramExport Groovy" >&2

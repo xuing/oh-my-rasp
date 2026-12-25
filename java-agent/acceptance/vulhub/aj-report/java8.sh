@@ -148,7 +148,6 @@ if grep -q 'uid=0(root)' "${protected_dir}/verification.response"; then
   echo "protected AJ-Report returned command output despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "AJ-Report CNVD-2024-15077" \
-  request_dynamic_script_config javascript_runtime
+ohmyrasp_expect_block "$protected_log" "AJ-Report CNVD-2024-15077" start_program
 
 echo "vulhub AJ-Report CNVD-2024-15077 Java8 acceptance passed"

@@ -152,6 +152,6 @@ if [[ "$protected_bypass_status" == "200" ]] && grep -q '"code":0' "${protected_
   exit 1
 fi
 OHMYRASP_EVENT_TEXT=/geo/../dataease/de2api/datasource/types \
-  ohmyrasp_expect_block "$protected_log" "DataEase CVE-2024-56511" request_path_confusion
+  ohmyrasp_expect_block "$protected_log" "DataEase CVE-2024-56511" mislead_check
 
 echo "vulhub DataEase 2.10.3 CVE-2024-56511 Java21 runtime acceptance passed"

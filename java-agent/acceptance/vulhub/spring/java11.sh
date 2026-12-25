@@ -138,7 +138,7 @@ if docker exec "$protected_name" sh -c 'test -e /usr/local/tomcat/webapps/ROOT/t
   echo "protected Spring WebMVC wrote tomcatwar.jsp despite the agent; statuses ${protected_config_status}, ${protected_write_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Spring WebMVC CVE-2022-22965" request_java_bean_pollution writeFile_script
+ohmyrasp_expect_block "$protected_log" "Spring WebMVC CVE-2022-22965" change_settings
 wait_for "$protected_name" "$protected_port"  # and the application still serves
 
 echo "vulhub Spring WebMVC 5.3.17 CVE-2022-22965 Java11 acceptance passed"

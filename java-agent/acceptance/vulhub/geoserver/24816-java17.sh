@@ -186,7 +186,7 @@ run_protected() {
     echo "protected GeoServer Jiffle WPS response still exposed command output" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2022-24816" jiffle_runtime java_compile_runtime
+  ohmyrasp_expect_block "$protected_log" "GeoServer CVE-2022-24816" write_code
   copy_logs "$protected_name" "$protected_dir"
   docker rm -f "$protected_name" >/dev/null 2>&1 || true
 }

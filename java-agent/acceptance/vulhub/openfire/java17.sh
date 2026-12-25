@@ -166,8 +166,8 @@ if database_contains_user "$protected_name" "$protected_lenient_user"; then
 fi
 
 OHMYRASP_EVENT_TEXT='/%u002e%u002e/' \
-  ohmyrasp_expect_block "$protected_log" "Openfire CVE-2023-32315, unicode dots" request_path_confusion
+  ohmyrasp_expect_block "$protected_log" "Openfire CVE-2023-32315, unicode dots" mislead_check
 OHMYRASP_EVENT_TEXT='/%2>%2>/' \
-  ohmyrasp_expect_block "$protected_log" "Openfire CVE-2023-32315, lenient hex dots" request_path_confusion
+  ohmyrasp_expect_block "$protected_log" "Openfire CVE-2023-32315, lenient hex dots" mislead_check
 
 echo "vulhub Openfire 4.7.4 CVE-2023-32315 Java17 acceptance passed"

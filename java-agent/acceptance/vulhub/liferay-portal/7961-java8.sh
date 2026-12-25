@@ -182,7 +182,6 @@ if docker exec "$protected_name" test -e "$marker"; then
   echo "protected Liferay CVE-2020-7961 created ${marker} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Liferay CVE-2020-7961" \
-  request_typed_parameter_deserialization classloader_remote
+ohmyrasp_expect_block "$protected_log" "Liferay CVE-2020-7961" start_program
 
 echo "vulhub Liferay CVE-2020-7961 Java8 acceptance passed"

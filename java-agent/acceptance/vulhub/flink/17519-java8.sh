@@ -123,7 +123,7 @@ run_protected() {
     echo "protected Flink disclosed /etc/passwd content" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "Flink CVE-2020-17519" readFile_unwanted
+  ohmyrasp_expect_block "$protected_log" "Flink CVE-2020-17519" read_private
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

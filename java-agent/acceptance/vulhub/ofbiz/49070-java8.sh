@@ -181,8 +181,7 @@ run_protected() {
   status="$(post_xmlrpc "$protected_port" "${protected_dir}/xmlrpc.response")"
   printf 'protected_xmlrpc_status=%s\n' "$status" >> "${protected_dir}/attempts.log"
   # The empty login with requirePasswordChange=Y is this CVE's way past the login, in the request with the gadget.
-  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2023-49070" \
-    request_empty_credential_bypass deserialization_gadget
+  ohmyrasp_expect_block "$protected_log" "OFBiz CVE-2023-49070" create_type
   if container_has_marker "$protected_name"; then
     cat "$protected_log" >&2 || true
     echo "protected OFBiz CVE-2023-49070 created ${marker} despite RASP" >&2

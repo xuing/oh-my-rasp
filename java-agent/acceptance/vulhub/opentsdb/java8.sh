@@ -203,7 +203,7 @@ run_case() {
   put_metric "$port" "$protected_dir"
   wait_for_metric "$port" "$protected_dir"
   "$exploit_fn" "$port" "$marker" "$protected_dir"
-  ohmyrasp_expect_block "$protected_log" "OpenTSDB ${suffix}" writeFile_generated_script
+  ohmyrasp_expect_block "$protected_log" "OpenTSDB ${suffix}" write_code
   sleep 5
   assert_marker_absent "$protected_name" "$marker" "$protected_dir"
   docker rm -f "$protected_name" >/dev/null 2>&1 || true

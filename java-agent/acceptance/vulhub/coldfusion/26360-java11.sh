@@ -165,8 +165,7 @@ run_protected() {
     echo "protected ColdFusion CVE-2023-26360 still disclosed /proc/self/environ" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "ColdFusion CVE-2023-26360" \
-    request_template_source readFile_userinput readFile_unwanted
+  ohmyrasp_expect_block "$protected_log" "ColdFusion CVE-2023-26360" read_private
 }
 
 ohmyrasp_build :agents:all:agentAllJar >/dev/null

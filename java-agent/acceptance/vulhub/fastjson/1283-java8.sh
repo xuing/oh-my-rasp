@@ -209,11 +209,11 @@ if [[ "$stage1_protected_status" =~ ^2 ]]; then
   echo "protected Fastjson 1.2.83 stage-1 probe unexpectedly returned ${stage1_protected_status}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Fastjson 1.2.83 stage-1" deserialization_fastjson_resource_url
+ohmyrasp_expect_block "$protected_log" "Fastjson 1.2.83 stage-1" load_code
 
 # Stage 2: cached file-descriptor class-resource lookup (jar:file:/proc/self/fd/N and /dev/fd/N)
 # is also blocked at ParserConfig.checkAutoType.getResourceAsStream.
-before_blocks="$(grep -c '"algorithm":"deserialization_fastjson_resource_url".*"action":"block"' "$protected_log" || true)"
+before_blocks="$(grep -c '"kind":"detection"' "$protected_log" || true)"
 stage2_status="$(send_json "$protected_port" '{"@type":"jar:file:/proc/self/fd/3!/Probe"}' "${protected_dir}/stage2-proc.response")"
 if [[ "$stage2_status" =~ ^2 ]]; then
   cat "${protected_dir}/stage2-proc.response" >&2 || true
@@ -227,10 +227,12 @@ if [[ "$stage2_dev_status" =~ ^2 ]]; then
   exit 1
 fi
 for _ in $(seq 1 30); do
-  after_blocks="$(grep -c '"algorithm":"deserialization_fastjson_resource_url".*"action":"block"' "$protected_log" || true)"
+  after_blocks="$(grep -c '"kind":"detection"' "$protected_log" || true)"
   (( after_blocks < before_blocks + 2 )) || break
   sleep 1
 done
+sleep 2
+after_blocks="$(grep -c '"kind":"detection"' "$protected_log" || true)"
 if (( after_blocks < before_blocks + 2 )); then
   cat "$protected_log" >&2
   echo "expected stage-2 proc/dev fd resource probes to emit two additional block events (before=${before_blocks}, after=${after_blocks})" >&2

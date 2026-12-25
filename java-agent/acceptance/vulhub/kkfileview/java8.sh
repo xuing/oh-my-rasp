@@ -246,7 +246,7 @@ run_protected() {
     "${protected_dir}/preview-zip.html" \
     "${protected_dir}/preview-zip.status"
   printf 'preview_zip_status=%s\n' "$(cat "${protected_dir}/preview-zip.status")" >> "${protected_dir}/attempts.log"
-  ohmyrasp_expect_block "$protected_log" "kkFileView ZipSlip" writeFile_script archive_traversal
+  ohmyrasp_expect_block "$protected_log" "kkFileView ZipSlip" write_elsewhere
   assert_uno_not_overwritten "$protected_name" "$protected_dir"
   assert_marker_absent "$protected_name" "$protected_dir"
   preview_file "$port" \

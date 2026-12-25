@@ -213,7 +213,7 @@ if grep -q '"accepted":true' "${protected_dir}/snapshot.response"; then
   echo "protected WooYun-2015-110216 snapshot succeeded despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "WooYun-2015-110216" writeFile_script
+ohmyrasp_expect_block "$protected_log" "WooYun-2015-110216" write_runnable
 if docker exec "$protected_name" test -e /usr/local/tomcat/webapps/wwwroot/snapshot-yz.jsp; then
   echo "protected WooYun-2015-110216 wrote snapshot-yz.jsp despite the agent" >&2
   exit 1

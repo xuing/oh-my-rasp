@@ -129,7 +129,7 @@ if grep -Fq "<web-app>" "${protected_dir}/exploit-webinf.body"; then
   echo "protected Jetty CVE-2021-28169 request still disclosed WEB-INF/web.xml" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Jetty CVE-2021-28169" request_internal_resource request_path_confusion
+ohmyrasp_expect_block "$protected_log" "Jetty CVE-2021-28169" mislead_check
 
 # Post-block benign ConcatServlet request still returns 200 without adding extra detections
 blocks_after_attack="$(grep -c '"kind":"detection"' "$protected_log" || true)"

@@ -118,6 +118,6 @@ if docker exec "$protected_name" test -f "$success_file"; then
   echo "protected HertzBeat created ${success_file} despite the agent" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "HertzBeat CVE-2024-42323" deserialization_polymorphic_type
+ohmyrasp_expect_block "$protected_log" "HertzBeat CVE-2024-42323" create_type
 
 echo "vulhub HertzBeat 1.4.4 CVE-2024-42323 Java11 acceptance passed"

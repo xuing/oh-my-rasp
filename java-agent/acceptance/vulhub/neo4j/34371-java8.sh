@@ -169,8 +169,7 @@ run_protected() {
     echo "protected Neo4j CVE-2021-34371 created ${success_file} despite the agent" >&2
     exit 1
   fi
-  ohmyrasp_expect_block "$protected_log" "Neo4j CVE-2021-34371" \
-    deserialization_rmi_transport deserialization_blacklist
+  ohmyrasp_expect_block "$protected_log" "Neo4j CVE-2021-34371" create_type
 }
 
 rm -rf "$baseline_dir" "$protected_dir"

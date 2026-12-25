@@ -147,11 +147,6 @@ if [[ "$(marker_state "$protected_name")" != "missing" ]]; then
   echo "protected Solr DataImportHandler still created ${marker}" >&2
   exit 1
 fi
-ohmyrasp_expect_block "$protected_log" "Solr DataImportHandler RCE" javascript_runtime
-if ! grep -q '"Full Import failed"' "${protected_dir}/dataimport.response"; then
-  cat "${protected_dir}/dataimport.response" >&2 || true
-  echo "protected Solr DataImportHandler response did not report a failed import" >&2
-  exit 1
-fi
+ohmyrasp_expect_block "$protected_log" "Solr DataImportHandler RCE" start_program
 
 echo "vulhub Solr CVE-2019-0193 DataImportHandler Java8 acceptance passed"

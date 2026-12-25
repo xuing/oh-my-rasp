@@ -176,7 +176,7 @@ run_protected() {
     exit 1
   fi
   OHMYRASP_EVENT_TEXT='"method":"GET"' \
-    ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2024-27198, reading the users" request_internal_forward
+    ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2024-27198, reading the users" mislead_check
 
   status="$(curl_status "${protected_dir}/create-admin-blocked.response" \
     -H "Content-Type: application/json" \
@@ -188,7 +188,7 @@ run_protected() {
     exit 1
   fi
   OHMYRASP_EVENT_TEXT='"method":"POST"' \
-    ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2024-27198, creating an administrator" request_internal_forward
+    ohmyrasp_expect_block "$protected_log" "TeamCity CVE-2024-27198, creating an administrator" mislead_check
 }
 
 mkdir -p "$baseline_dir" "$protected_dir" "$payload_dir"

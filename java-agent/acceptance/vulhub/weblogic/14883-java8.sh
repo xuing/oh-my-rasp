@@ -162,8 +162,8 @@ run_protected() {
 
   docker exec "$protected_name" rm -f "$marker"
   local status attempt
-  # The MVEL handle runs the command; the encoded ../ in the path is how it skips the login.
-  local rules=(request_dynamic_script_config request_path_confusion)
+  # The encoded ../ in the path is how it skips the login; the MVEL handle runs the command.
+  local rules=(mislead_check start_program)
   for attempt in $(seq 1 10); do
     status="$(send_shellsession "$protected_port" "${protected_dir}/shellsession-${attempt}.response")"
     printf 'protected_shellsession_attempt=%s status=%s\n' "$attempt" "$status" \
