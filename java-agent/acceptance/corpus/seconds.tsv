@@ -1,0 +1,57 @@
+# What each application takes in the live check, in seconds: getting it ready and running its tests in block mode.
+# live.py cuts the shares from the second column, and the shares of the weekly run from the third.
+# Measured on a machine with 4 cores and 10 GB for an application; "calculated" says which part is not measured.
+# application	chosen classes	complete suite	where the numbers are from
+activemq	531	1472	prepare measured; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
+apollo	579	579	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+calcite	256	256	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+camel	259	382	prepare calculated as the mean; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
+camunda	662	662	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+curator	847	847	prepare measured; complete measured; no list of chosen classes: the complete suite runs
+cxf	804	804	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+dolphinscheduler	701	1005	prepare measured; complete measured; chosen measured
+dropwizard	790	790	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+dubbo	609	694	prepare measured; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
+flink	143	167	prepare measured; complete measured; chosen measured
+flowable	454	454	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+geoserver	1259	1259	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+hadoop-common	554	591	prepare measured; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
+halo	508	626	prepare calculated as the mean; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
+hibernate-orm	274	296	prepare calculated as the mean; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
+javalin	302	302	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+jenkins	2869	2869	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+jetty	649	649	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+jgit	314	314	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+jmeter	338	338	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+kafka	1549	1549	prepare measured; complete measured; no list of chosen classes: the complete suite runs
+keycloak	241	242	prepare calculated as the mean; complete measured; chosen measured
+liquibase	306	306	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+maven-core	264	264	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+mybatis-3	361	361	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+mybatis-pagehelper	221	221	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+mybatis-plus	238	238	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+nacos	338	459	prepare measured; complete measured; chosen measured
+nifi	435	435	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+ofbiz	1095	1095	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+openmrs	650	650	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+pdfbox	256	256	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+poi	383	383	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+quartz	824	824	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+rocketmq	1293	1833	prepare measured; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
+shardingsphere	642	642	prepare calculated as the mean; complete calculated as the mean; no list of chosen classes: the complete suite runs
+shiro	471	471	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+solr	514	514	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+spring-batch	247	247	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+spring-boot	453	453	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+spring-cloud-gateway	968	968	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+spring-data-relational	279	279	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+spring-framework	302	294	prepare calculated as the mean; complete measured; chosen measured
+spring-integration	332	332	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+spring-security	648	648	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+struts	340	340	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+tika	591	591	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+tomcat9	1243	1243	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+undertow	862	862	prepare calculated as the mean; complete measured; no list of chosen classes: the complete suite runs
+vertx	626	626	prepare measured; complete measured; no list of chosen classes: the complete suite runs
+zeppelin	712	752	prepare measured; complete measured; chosen calculated: complete minus 0.7 of the seconds of the classes left out, which is what the six measured applications saved
+zookeeper	196	490	prepare measured; complete measured; chosen measured
