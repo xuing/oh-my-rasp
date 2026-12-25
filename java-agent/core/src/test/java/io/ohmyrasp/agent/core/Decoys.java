@@ -10,13 +10,18 @@ import java.util.List;
 final class Decoys {
   private Decoys() {}
 
-  /** The decoy that makes the operation of {@code seen} look better than {@code verdict}, or null when none does. */
+  /**
+   * The decoy that makes the operation of {@code seen} look better than {@code verdict}, or null when none does. One that
+   * hides who asked for it is as good, because another thread may do the work, and then only what was sent tells that.
+   */
   static Input thatHides(Observation.Known seen, Verdict verdict) {
     for (String text : seen.operation().texts()) {
       if (text.length() < 3) continue;
       for (Input decoy : of(text)) {
         for (boolean first : new boolean[] {true, false}) {
-          if (Judge.judge(with(seen, decoy, first)).action().compareTo(verdict.action()) < 0) return decoy;
+          Observation added = with(seen, decoy, first);
+          if (Judge.judge(added).action().compareTo(verdict.action()) < 0) return decoy;
+          if (verdict.place() != null && Judge.asked(added.request(), seen.operation()).choice() == null) return decoy;
         }
       }
     }
