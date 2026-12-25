@@ -204,9 +204,9 @@ public final class Operations {
   public static void open(Object socket, SocketAddress address) {
     if (off() || !(address instanceof InetSocketAddress target)) return;
     OwnConnections.opened(socket, target.getAddress());
-    // Nobody from outside is there, or an HTTP client told us the whole URL just before.
+    // Nobody from outside is there.
     RequestContext request = OhMyRaspHooks.currentRequest();
-    if (Lookups.wasJudged(target) || !request.active() && !Arrivals.any()) return;
+    if (!request.active() && !Arrivals.any()) return;
     String host = Lookups.nameOf(target);
     String found = target.getAddress() == null ? null : target.getAddress().getHostAddress();
     judge(new Connect("tcp://" + inUrl(host) + ':' + target.getPort(), found), null, request);
