@@ -286,12 +286,29 @@ class EnvelopesTest {
       Arrivals.accepted(each);
       Arrivals.received(each, HANDSHAKE, 0, HANDSHAKE.length);
     }
+    // Most of the requests that opened them are forgotten by now.
+    System.gc();
     for (int round = 0; round < 2; round++) {
       for (Object each : sockets) {
         Arrivals.received(each, message, 0, message.length);
         assertEquals(HIDDEN, Arrivals.here().context().body());
       }
     }
+  }
+
+  @Test
+  void aConnectionKnowsWhatItSpeaksWhenItsRequestIsForgotten() {
+    byte[] old = ascii("GET /old HTTP/1.1\r\nUpgrade: h2c\r\n\r\n");
+    byte[] request = joined(Http2.PREFACE, frame(1, 4, 1, joined(header(":method", "POST"), header(":path", "/a"))), frame(0, 1, 1, ascii(HIDDEN)));
+    var sockets = new ArrayList<Object>();
+    for (int i = 0; i <= Arrivals.KEPT; i++) sockets.add(new Object());
+    for (Object each : sockets) {
+      Arrivals.accepted(each);
+      Arrivals.received(each, old, 0, old.length);
+    }
+    System.gc();
+    Arrivals.received(sockets.get(0), request, 0, request.length);
+    assertEquals(HIDDEN, Arrivals.here().context().body());
   }
 
   @Test

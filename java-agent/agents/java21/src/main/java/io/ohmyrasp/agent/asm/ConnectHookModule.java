@@ -27,6 +27,8 @@ final class ConnectHookModule extends HookTable {
     String future = "(Ljava/net/SocketAddress;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;)Ljava/util/concurrent/Future;";
     before("java/net/Socket.connect(Ljava/net/SocketAddress;I)V", connect, THIS, 0);
     before("sun/nio/ch/SocketChannelImpl.connect(Ljava/net/SocketAddress;)Z", connect, THIS, 0);
+    // The socket that a channel hands out connects like this since Java 13.
+    before("sun/nio/ch/SocketChannelImpl.blockingConnect(Ljava/net/SocketAddress;J)V", connect, THIS, 0);
     before("sun/nio/ch/UnixAsynchronousSocketChannelImpl.implConnect" + future, connect, THIS, 0);
     before("sun/nio/ch/WindowsAsynchronousSocketChannelImpl.implConnect" + future, connect, THIS, 0);
     NATIVE_CHANNELS.forEach((channel, method) -> before(channel + '.' + method, connect, THIS, new Argument("SocketAddress", false)));

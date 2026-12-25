@@ -97,7 +97,11 @@ final class Inputs extends Sent {
 
   @Override
   public Caller caller() {
-    return orBySecret(Login.caller(ServedRequest.object()));
+    boolean serves = ServedRequest.is(context);
+    Caller caller = Login.caller(serves ? ServedRequest.object() : null);
+    if (serves) context.setCaller(caller);
+    else if (caller == Caller.NOT_KNOWN) caller = context.caller();
+    return orBySecret(caller);
   }
 
   @Override
@@ -108,12 +112,12 @@ final class Inputs extends Sent {
 
   @Override
   public int port() {
-    return Ask.of(ServedRequest.object(), "getLocalPort") instanceof Integer port ? port : 0;
+    return context.ownPort();
   }
 
   @Override
   public From from() {
-    if (OwnConnections.brought(ServedRequest.object())) return From.HERE;
+    if (OwnConnections.has(context.remoteAddr(), context.remotePort())) return From.HERE;
     return from(context.remoteAddr(), context.headers());
   }
 }

@@ -332,11 +332,12 @@ final class Arrival extends Sent {
     RequestContext known = context.get();
     if (known != null) return known;
     if (http() instanceof Http request) {
-      known = new RequestContext(request.method, request.path, request.query, ServletQueryParameters.parse(request.query), request.headers).withRemoteAddr(address());
+      known = new RequestContext(request.method, request.path, request.query, ServletQueryParameters.parse(request.query), request.headers);
       if (request.body.length > 0) known.observeBody(RequestBodySnapshot.of(request.body, request.headers.get("content-type")));
     } else {
-      known = new RequestContext("", "tcp", "", Map.of(), Map.of()).withRemoteAddr(address());
+      known = new RequestContext("", "tcp", "", Map.of(), Map.of());
     }
+    known = known.sentFrom(address(), connection.client == null ? 0 : connection.client.getPort(), connection.port);
     context = new SoftReference<>(known);
     return known;
   }

@@ -19,6 +19,8 @@ final class Network {
     connection.setReadTimeout(2000);
     try (InputStream page = connection.getInputStream()) {
       return Text.of(page);
+    } catch (IOException missing) {
+      return "asked, and got " + missing;
     }
   }
 

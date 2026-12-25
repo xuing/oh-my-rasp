@@ -1,9 +1,9 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.http.Packed;
 import io.ohmyrasp.agent.observe.Arrivals.Connection;
 import io.ohmyrasp.agent.observe.Arrivals.Envelope;
 import io.ohmyrasp.agent.observe.Arrivals.Growing;
-import io.ohmyrasp.agent.http.Packed;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;

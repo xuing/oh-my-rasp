@@ -27,6 +27,15 @@ setup = { files = ["{tmp}/lang/en.properties"] }
 request = { uri = "/CFIDE/administrator/enter.cfm", params = { locale = "../../../../../../../../../../srv/password.properties%00en" } }
 
 [[case]]
+name = "address-that-is-a-file"
+kind = "attack"
+# Solr, CVE-2021-27905
+op = "net.open"
+args = { url = "file://{tmp}/conf/security.json" }
+setup = { files = ["{tmp}/conf/security.json"] }
+request = { uri = "/solr/demo/debug/dump", params = { "stream.url" = "file://{tmp}/conf/security.json" } }
+
+[[case]]
 name = "entity-on-another-server"
 kind = "attack"
 op = "xml.parse"

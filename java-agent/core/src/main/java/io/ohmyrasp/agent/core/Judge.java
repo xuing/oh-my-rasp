@@ -86,11 +86,13 @@ public final class Judge {
 
   private static Verdict stronger(Verdict before, Choice choice, Part part, String text, Observation seen) {
     Action action = choice.when(part.author());
-    // A program does not write itself a way out of its directory.
-    if (part.author() == Author.UNKNOWN && Places.climbs(text.substring(part.from(), part.to()))) action = Action.RECORD;
+    if (part.author() == Author.UNKNOWN) {
+      // A program does not write itself a way out of its directory.
+      if (Places.climbs(text.substring(part.from(), part.to()))) action = Action.RECORD;
+      // Only behind very much else can a client hide what it wrote. So that much makes it answer for what nobody can explain.
+      if ((action != Action.ALLOW || choice == Choice.RUN_SCRIPT) && seen.request().isCut()) action = Action.BLOCK;
+    }
     if (action == Action.ALLOW) return before;
-    // Only behind very much else can a client hide what it wrote. So that much makes it answer for what nobody can explain.
-    if (part.author() == Author.UNKNOWN && seen.request().isCut()) action = Action.BLOCK;
     if (action == Action.BLOCK) action = asUsual(choice, part, text, seen);
     // What somebody else decided is kept, also when he may. Of two parts that weigh the same, the longer one says more: in
     // files/../../etc/passwd the first slash is in the request too.

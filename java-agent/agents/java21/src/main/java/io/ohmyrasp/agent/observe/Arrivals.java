@@ -159,6 +159,10 @@ public final class Arrivals {
     private Envelope envelope;
     /** How much of the preface of HTTP/2 the client has said. */
     private int preface;
+    /** Whether nothing is missing of the last request. The client may go on in another protocol only behind that. */
+    private boolean isBetween;
+    /** The WebSocket for which it asked, or null. We may have forgotten the request long before the first frame comes. */
+    private WebSocket asked;
 
     Connection(SocketAddress client, SocketAddress own, boolean isOfNetty) {
       this(client instanceof InetSocketAddress known ? known : null, isHere(client, own), own instanceof InetSocketAddress here ? here.getPort() : 0, isOfNetty);
@@ -211,11 +215,10 @@ public final class Arrivals {
 
     /** Whether the client speaks another protocol from here on. It may say so only where a request could begin. */
     private boolean isLeftForAnother(ByteBuffer piece) {
-      Arrival before = last.get();
       int said = Http2.countSaid(piece, preface);
       int more = said - preface;
       boolean isPreface = said == Http2.PREFACE.length || more == piece.remaining();
-      isPreface = isPreface && (preface > 0 || received == 0 || before != null && before.isWhole());
+      isPreface = isPreface && (preface > 0 || received == 0 || isBetween);
       preface = isPreface && said < Http2.PREFACE.length ? said : 0;
       if (isPreface && preface == 0) {
         move(piece, piece.position() + more);
@@ -225,8 +228,8 @@ public final class Arrivals {
         envelope = new Http2(this);
         return true;
       }
-      if (before == null || !WebSocket.mayBegin(piece.get(piece.position())) || Arrival.startsRequest(piece) || !before.opensSocket()) return false;
-      envelope = new WebSocket(this, before.head());
+      if (asked == null || !WebSocket.mayBegin(piece.get(piece.position())) || Arrival.startsRequest(piece)) return false;
+      envelope = asked;
       return true;
     }
 
@@ -246,6 +249,8 @@ public final class Arrivals {
       if (piece.position() == before) move(piece, piece.limit());
       if (received < FIRST) speaksHttp |= message.isRequest();
       received += piece.position() - before;
+      isBetween = message.isWhole();
+      asked = message.opensSocket() ? new WebSocket(this, message.head()) : null;
     }
 
     /** A new message, with the head of the request that it belongs to when it came in an envelope. */

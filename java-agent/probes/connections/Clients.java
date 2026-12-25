@@ -74,6 +74,14 @@ final class Clients {
                 return talk(Channels.newInputStream(channel), Channels.newOutputStream(channel), target);
             }
         });
+        // Jetty's client connects like this for Solr.
+        ALL.put("Socket of a SocketChannel", url -> {
+            URL target = new URL(url);
+            try (SocketChannel channel = SocketChannel.open()) {
+                channel.socket().connect(new InetSocketAddress(target.getHost(), target.getPort()), 10_000);
+                return talk(Channels.newInputStream(channel), Channels.newOutputStream(channel), target);
+            }
+        });
         ALL.put("AsynchronousSocketChannel", url -> {
             URL target = new URL(url);
             try (AsynchronousSocketChannel channel = AsynchronousSocketChannel.open()) {

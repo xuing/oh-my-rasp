@@ -178,7 +178,7 @@ class ArrivalsTest {
       assertEquals(Request.Caller.PEER, Arrivals.here().caller());
 
       Arrivals.accepted(accepted);
-      byte[] request = "GET /news HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+      byte[] request = "GET /news HTTP/1.1\r\nHost: shop.example\r\n\r\n".getBytes(StandardCharsets.UTF_8);
       Arrivals.received(accepted, request, 0, request.length);
       assertEquals(Request.From.NEAR, Arrivals.here().from());
       assertEquals(Request.Caller.NOT_KNOWN, Arrivals.here().caller());

@@ -1,4 +1,4 @@
-"""Fetch a page of this machine with ten HTTP and socket clients: the configured address works, one from a request is stopped.
+"""Fetch a page of this machine with eleven HTTP and socket clients: the configured address works, one from a request is stopped.
 
 A servlet fetches a page with the client that the request names. Without an address in the request it goes to its own
 configured one, which is on this machine. With one it goes where the request says, and the agent must stop it, however
@@ -37,6 +37,7 @@ CLIENTS = {
     "OkHttp": (),
     "Socket": (PERCENT, WIDE),
     "SocketChannel": (PERCENT, WIDE),
+    "Socket of a SocketChannel": (PERCENT, WIDE),
     "AsynchronousSocketChannel": (PERCENT, WIDE),
     "Netty with epoll": (PERCENT, WIDE),
 }

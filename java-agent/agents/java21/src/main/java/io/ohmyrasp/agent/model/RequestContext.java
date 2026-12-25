@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.model;
 
+import io.ohmyrasp.agent.core.Request.Caller;
 import io.ohmyrasp.agent.http.RequestBody;
 import io.ohmyrasp.agent.http.RequestBodySnapshot;
 import java.util.ArrayList;
@@ -30,13 +31,27 @@ public final class RequestContext {
   private final String uri;
   private final String query;
   private final Map<String, String> headers;
-  private final String remoteAddr;
+  private final Client client;
   private final String dispatcherType;
   /** Whether this is a copy, for an event, of a request that had more to tell than its address. */
   private final boolean copiedWithBody;
   /** Copies remember the same things. */
   private final Set<Object> remembered;
   private volatile Read read;
+
+  /** Who sent the request. Copies share it. */
+  private static final class Client {
+    final String address;
+    final int port;
+    final int ownPort;
+    volatile Caller caller = Caller.NOT_KNOWN;
+
+    Client(String address, int port, int ownPort) {
+      this.address = orEmpty(address);
+      this.port = port;
+      this.ownPort = ownPort;
+    }
+  }
 
   /** What the program has read so far. It is replaced as a whole, so that nobody sees half of a change. */
   private static final class Read {
@@ -71,20 +86,20 @@ public final class RequestContext {
 
   /** @param body the text of a body that is known already */
   public RequestContext(String method, String uri, String query, Map<String, List<String>> parameters, Map<String, String> headers, String body) {
-    this(orEmpty(method), orEmpty(uri), orEmpty(query), lowerCased(headers), "", null, false, ConcurrentHashMap.newKeySet(), null);
+    this(orEmpty(method), orEmpty(uri), orEmpty(query), lowerCased(headers), new Client("", 0, 0), null, false, ConcurrentHashMap.newKeySet(), null);
     String text = orEmpty(body);
     if (text.length() > RequestBody.MAX_UNITS) text = text.substring(0, RequestBody.MAX_UNITS);
     read = new Read(union(Map.of(), parameters == null ? Map.of() : parameters), false,
         text.isEmpty() ? List.of() : List.of(RequestBodySnapshot.of(text, this.headers.get("content-type"))));
   }
 
-  private RequestContext(String method, String uri, String query, Map<String, String> headers, String remoteAddr,
+  private RequestContext(String method, String uri, String query, Map<String, String> headers, Client client,
       String dispatcherType, boolean copiedWithBody, Set<Object> remembered, Read read) {
     this.method = method;
     this.uri = uri;
     this.query = query;
     this.headers = headers;
-    this.remoteAddr = remoteAddr;
+    this.client = client;
     this.dispatcherType = dispatcherType;
     this.copiedWithBody = copiedWithBody;
     this.remembered = remembered;
@@ -96,14 +111,14 @@ public final class RequestContext {
     return NONE;
   }
 
-  /** This request, received from {@code address}. */
-  public RequestContext withRemoteAddr(String address) {
-    return new RequestContext(method, uri, query, headers, orEmpty(address), dispatcherType, copiedWithBody, remembered, read);
+  /** This request, sent from {@code port} at {@code address} to {@code ownPort} of this machine. A port that nobody knows is 0. */
+  public RequestContext sentFrom(String address, int port, int ownPort) {
+    return new RequestContext(method, uri, query, headers, new Client(address, port, ownPort), dispatcherType, copiedWithBody, remembered, read);
   }
 
   /** This request, handed out as {@code type}: null when the server is too old to say. */
   public RequestContext withDispatcherType(String type) {
-    return new RequestContext(method, uri, query, headers, remoteAddr, type, copiedWithBody, remembered, read);
+    return new RequestContext(method, uri, query, headers, client, type, copiedWithBody, remembered, read);
   }
 
   // How it came in.
@@ -136,7 +151,26 @@ public final class RequestContext {
 
   /** The other end of the connection, or "". What a header claims about it is not in here. */
   public String remoteAddr() {
-    return remoteAddr;
+    return client.address;
+  }
+
+  /** The port at the other end, or 0. */
+  public int remotePort() {
+    return client.port;
+  }
+
+  /** The port of this machine that the client asked, or 0. */
+  public int ownPort() {
+    return client.ownPort;
+  }
+
+  /** What the program's login last said of the client. Only the thread that serves the request can ask it. */
+  public Caller caller() {
+    return client.caller;
+  }
+
+  public void setCaller(Caller caller) {
+    client.caller = caller;
   }
 
   /** {@code REQUEST}, or {@code ASYNC} and the like when a server hands out a request once more, or null when nobody knows. */
@@ -204,7 +238,7 @@ public final class RequestContext {
 
   /** A copy that shows other parts instead, and no body. */
   public RequestContext rewritten(String query, Map<String, List<String>> parameters, Map<String, String> headers) {
-    return new RequestContext(method, uri, orEmpty(query), lowerCased(headers), remoteAddr, dispatcherType, bodyDerived(),
+    return new RequestContext(method, uri, orEmpty(query), lowerCased(headers), client, dispatcherType, bodyDerived(),
         remembered, new Read(union(Map.of(), parameters), false, List.of()));
   }
 

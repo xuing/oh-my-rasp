@@ -13,7 +13,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [base64_avx512_tail_underflow](../rules/cases/base64_avx512_tail_underflow.toml) | 2 | 2 | 0 | 1 |
 | [change_settings](../rules/cases/change_settings.toml) | 4 | 4 | 0 | 3 |
 | [command_grammar](../rules/cases/command_grammar.toml) | 11 | 11 | 0 | 5 |
-| [connect_inside](../rules/cases/connect_inside.toml) | 7 | 6 | 1 | 5 |
+| [connect_inside](../rules/cases/connect_inside.toml) | 6 | 5 | 1 | 5 |
 | [connect_private](../rules/cases/connect_private.toml) | 3 | 2 | 1 | 2 |
 | [create_type](../rules/cases/create_type.toml) | 7 | 7 | 0 | 7 |
 | [deploy](../rules/cases/deploy.toml) | 3 | 2 | 1 | 2 |
@@ -22,7 +22,7 @@ probe runs every case on every Java version that the agent is tested on. How to 
 | [load_code](../rules/cases/load_code.toml) | 11 | 11 | 0 | 7 |
 | [mislead_check](../rules/cases/mislead_check.toml) | 6 | 6 | 0 | 6 |
 | [query_grammar](../rules/cases/query_grammar.toml) | 9 | 7 | 2 | 6 |
-| [read_elsewhere](../rules/cases/read_elsewhere.toml) | 5 | 5 | 0 | 6 |
+| [read_elsewhere](../rules/cases/read_elsewhere.toml) | 6 | 6 | 0 | 6 |
 | [read_private](../rules/cases/read_private.toml) | 10 | 10 | 0 | 5 |
 | [request_default_credential](../rules/cases/request_default_credential.toml) | 2 | 0 | 2 | 2 |
 | [request_default_jwt_secret](../rules/cases/request_default_jwt_secret.toml) | 1 | 1 | 0 | 2 |
