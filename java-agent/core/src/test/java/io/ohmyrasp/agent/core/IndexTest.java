@@ -140,6 +140,10 @@ class IndexTest {
         "${shop}/srv/report.txt", "$(shop)/srv/report.txt", "my-/srv/report.txt", "{\"page\":\"/help\",\"or\":\"tea/milk\"}", "{'page':'/help','or':'tea/milk'}", "/help<br/>", "</b>tea/milk", "/help|tea/milk"}) {
       assertFalse(new Written(text).all().namesFiles(), text);
     }
+    // Every page has an address, and it does not mean this disk.
+    var page = new Written();
+    page.addPath("/srv/report.txt");
+    assertFalse(page.all().namesFiles());
     for (String text : new String[] {"..", "../a", "a/..", "a\\..\\b", "v1..v2 ../a"}) assertTrue(new Written(text).all().climbs(), text);
     for (String text : new String[] {"v1..v2", "a../b", "Well...", "a.b"}) assertFalse(new Written(text).all().climbs(), text);
   }

@@ -111,6 +111,8 @@ class FileTest {
     write(page).sends("path", "/about.jsp").writes("news.jsp").isAllowed();
     write(page).sends("path", "/about.jsp/").byUser().isAllowed();
     write(page).sends("path", "/types/.jsp/edit").isAllowed();
+    // The directory that the page is in has a page of its own.
+    write("/srv/webapps/shop/pages.jsp").sends("path", "/shop/pages/7.jsp").isAllowed();
     for (String path : new String[] {"/upload/shell.jsp", "/upload/Shell.JSP"}) {
       write("/srv/webapps/shop/1_Shell.jsp").sends("path", path).isBlocked(Choice.WRITE_RUNNABLE);
     }
