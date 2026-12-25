@@ -54,8 +54,9 @@ public record UseFile(String path, Use use, boolean served, String content) impl
   @Override
   public Choice decidedBy(int index, Part part) {
     if (index == 1 && isPage()) {
-      // The page that the request asked for may end the same way. It counts only when it names the file.
-      if (("path".equals(part.place()) || part.isReturnAddress()) && !part.known().contains(Places.name(path))) return null;
+      // The page that the request asked for may end the same way. It counts only when it names the file, for which a
+      // program may have put something before the name.
+      if (("path".equals(part.place()) || part.isReturnAddress()) && !isNamedIn(part.known())) return null;
       return Places.isApplication(path) ? Choice.DEPLOY : Choice.WRITE_RUNNABLE;
     }
     if (index > 0) return decidedInCode(part);
@@ -66,6 +67,12 @@ public record UseFile(String path, Use use, boolean served, String content) impl
     String piece = path.substring(part.from(), part.to());
     if (!Places.climbs(piece) && (part.known() == null || !Places.climbs(around(part.known(), piece)))) return null;
     return changes() ? Choice.WRITE_ELSEWHERE : Choice.READ_ELSEWHERE;
+  }
+
+  private boolean isNamedIn(String request) {
+    String name = Places.name(path);
+    String last = Places.name(request);
+    return request.contains(name) || !last.isEmpty() && name.endsWith(last);
   }
 
   /** Whether something that can be run is put where the path says from the root of the disk on. No program lets its clients choose that. */
