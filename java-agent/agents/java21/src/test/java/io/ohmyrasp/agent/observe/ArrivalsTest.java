@@ -85,6 +85,9 @@ class ArrivalsTest {
     }
     new Client().sends("POST / HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Encoding: gzip\r\n\r\n").sends(packed.toByteArray());
     assertTrue(textsAt("parameter file").contains("/srv/b.txt"));
+    // Few servers care when a client says this and does not do it.
+    new Client().sends("POST / HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Encoding: gzip\r\n\r\nfile=/srv/c.txt");
+    assertTrue(textsAt("parameter file").contains("/srv/c.txt"));
   }
 
   @Test

@@ -222,7 +222,9 @@ final class Arrival extends Sent {
       return whole.toByteArray();
     }
 
+    /** A client may say that a body is packed when it is not, and few servers care. */
     private static byte[] unpacked(byte[] packed) {
+      if (packed.length < 2 || packed[0] != 0x1F || packed[1] != (byte) 0x8B) return packed;
       var whole = new ByteArrayOutputStream();
       try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(packed))) {
         byte[] some = new byte[8192];
