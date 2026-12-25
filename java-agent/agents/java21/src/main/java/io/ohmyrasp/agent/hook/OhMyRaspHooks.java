@@ -44,6 +44,7 @@ public final class OhMyRaspHooks {
   public static void exitRequest(Object entered) { if (entered != null) RequestHooks.exit(entered); }
   public static void beforeForward(String page) { if (!inactive()) RequestHooks.forwarded(page); }
   public static void afterParameterAccess(Object result, Object request, String name) { if (!inactive()) RequestHooks.parametersRead(result, request, name); }
+  public static void afterUploadName(String name) { if (!inactive()) RequestHooks.uploadNamed(name); }
 
   public static Object enterBodyRead(Object source) { return inactive() ? null : RequestBodyCapture.enter(source); }
   public static Object enterBodyRead(Object source, Buffer buffer) { return inactive() ? null : RequestBodyCapture.enter(source, buffer); }

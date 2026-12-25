@@ -1,9 +1,9 @@
 import java.lang.management.ManagementFactory;
 import java.lang.reflect.Method;
-import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.Scanner;
 import java.util.concurrent.CountDownLatch;
 
 /**
@@ -11,9 +11,8 @@ import java.util.concurrent.CountDownLatch;
  * prints that it ran. With "attach" it loads each AGENT-JAR into its own JVM (agentmain), all at once from
  * one thread each. "touch-hooks-then-attach" first calls the agent's hooks class through the system class
  * loader (the agent JAR must be on the class path), then attaches as "attach" does. It prints the published
- * ohmyrasp.agent.state property. Given "request", it then opens the system hosts file inside a request that
- * names that file, which the agent blocks in block mode (the file-read probe's "file-channel" case), and
- * prints whether it was.
+ * ohmyrasp.agent.state property. Given "request", it then reads the file that its input names, inside a
+ * request that names it too, and prints whether the agent refused.
  */
 public class LauncherCheck {
   public static void main(String[] args) throws Exception {
@@ -23,7 +22,7 @@ public class LauncherCheck {
         // A hook of the system class loader's copy of the agent, before the agent starts: it does nothing, but
         // the agent's classes are now defined twice.
         Class.forName("io.ohmyrasp.agent.hook.OhMyRaspHooks")
-            .getMethod("beforeFileRead", String.class).invoke(null, "/etc/hosts");
+            .getMethod("beforeRead", Object.class).invoke(null, "report.txt");
       }
       attachAll(Arrays.copyOfRange(args, 2, args.length));
     }
@@ -31,18 +30,15 @@ public class LauncherCheck {
     if (!args[0].equals("request")) {
       return;
     }
+    String file = new Scanner(System.in).nextLine();
     boolean blocked = false;
-    HttpTransportCheck.Scope scope = new HttpTransportCheck.Scope("/etc/hosts");
-    try {
-      FileChannel channel = FileChannel.open(Paths.get("/etc/hosts"), StandardOpenOption.READ);
-      channel.close();
+    try (FakeRequest request = new FakeRequest(file)) {
+      Files.readAllBytes(Paths.get(file));
     } catch (Exception e) {
-      if (!HttpTransportCheck.blocked(e)) {
+      if (!FakeRequest.isRefusal(e)) {
         throw e;
       }
       blocked = true;
-    } finally {
-      scope.close();
     }
     System.out.println("launcher-check: blocked=" + blocked);
   }

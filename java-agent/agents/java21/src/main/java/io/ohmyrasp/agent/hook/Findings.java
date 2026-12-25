@@ -58,7 +58,8 @@ public final class Findings {
     Map<String, String> details = new LinkedHashMap<>();
     details.put("decision_basis", basis(verdict, content));
     if (verdict.place() != null) details.put(BodyEvidence.PARAMETER, name(verdict.place()));
-    details.put(operand(operation), String.join(" ", operation.texts()));
+    // The core also looks at the suffix of a file and at what goes into it. The path that a reader gets is only the path.
+    details.put(operand(operation), operation instanceof UseFile file ? file.path() : String.join(" ", operation.texts()));
     details.put("decided", verdict.part());
     int rule = verdict.choice().ordinal();
     Detection finding = Detection.log(RuleIds.hookOf(RULES[rule]), RULES[rule], 95, verdict.explain(), request, details);

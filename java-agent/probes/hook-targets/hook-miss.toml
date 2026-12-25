@@ -14,31 +14,25 @@
 # java-agent/scripts/gen-hook-targets.py writes the run-time table from the recorded map and this file.
 
 [[pair]]
-unit = "ExpressionHookModule"
+unit = "EvaluateHookModule"
 class = "org/apache/velocity/runtime/RuntimeInstance"
 check = "absent"
-why = "RuntimeInstance.evaluate came with Velocity 1.6; on 1.5 the Velocity and VelocityEngine evaluate methods, which the module hooks there, do the work."
+why = "RuntimeInstance.evaluate came with Velocity 1.6; on 1.5 the evaluate methods of Velocity and VelocityEngine do the work."
 
 [[pair]]
-unit = "PolymorphicDeserializationHookModule"
+unit = "CreateHookModule"
 class = "com/alibaba/fastjson/parser/ParserConfig"
 check = "absent"
-why = "ParserConfig.checkAutoType came with fastjson 1.2.25; on 1.2.24 TypeUtils.loadClass, which the module hooks there, resolves the type."
+why = "ParserConfig.checkAutoType came with fastjson 1.2.25; on 1.2.24 TypeUtils.loadClass resolves the type."
 
 [[pair]]
-unit = "SqlHookModule"
-class = "org/apache/ibatis/builder/SqlSourceBuilder"
+unit = "EvaluateHookModule"
+class = "com/sun/el/ExpressionFactoryImpl"
 check = "absent"
-why = "SqlSourceBuilder.removeExtraWhitespaces came with MyBatis 3.5.0 (shrinkWhitespacesInSql); before it nothing compacts the SQL text."
+why = "Expressly keeps the old name for a class that only extends its own factory, which is hooked."
 
 [[pair]]
-unit = "SqlHookModule"
-class = "com/github/pagehelper/parser/CountSqlParser"
-check = "absent"
-why = "PageHelper 6.x extracted CountSqlParser into an interface and moved getSimpleCountSql to DefaultCountSqlParser, which SqlHookModule hooks."
-
-[[pair]]
-unit = "ServletParameterHookModule"
-class = "org/eclipse/jetty/server/Request"
-check = "absent"
-why = "Jetty 12 moved the servlet request implementation out of jetty-server into the ee8/ee9/ee10/ee11 artifacts; the core Request has no servlet parameter accessor."
+unit = "KnownBugHookModule"
+class = "org/elasticsearch/transport/Lz4TransportDecompressor"
+check = "never"
+why = "Elasticsearch 9.6 decodes from a buffer that ends where the block ends, so there is nothing to stop."

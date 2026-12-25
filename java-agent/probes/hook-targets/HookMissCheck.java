@@ -8,13 +8,9 @@ import io.ohmyrasp.agent.shaded.asm.MethodVisitor;
 import io.ohmyrasp.agent.shaded.asm.Opcodes;
 import java.io.File;
 import java.lang.instrument.ClassFileTransformer;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
@@ -35,9 +31,7 @@ import java.util.regex.Pattern;
  * report &lt;unit&gt; &lt;class&gt; &lt;library&gt; &lt;version&gt; &lt;reason&gt;
  * </pre>
  *
- * A pair is claimed when the table names it and its module means to instrument the class: {@code expectedFor}, which
- * is the module's name selection, or for the request-body module every class the table names. check.py derives from
- * the recorded map which claimed pairs the report must report.
+ * check.py derives from the recorded map which claimed pairs the report must report.
  */
 public final class HookMissCheck {
   private static final Pattern REPORT = Pattern.compile("^\"unit\":\"([^\"]+)\",\"class\":\"([^\"]+)\",\"reason\":\"([^\"]+)\"");
@@ -47,11 +41,6 @@ public final class HookMissCheck {
       throw new ClassNotFoundException(name);
     }
   };
-
-  /** How to ask one module whether it means to instrument a class. */
-  interface Claim {
-    boolean claims(String className) throws Exception;
-  }
 
   public static void main(String[] args) throws Exception {
     if (args.length != 1) throw new IllegalArgumentException("usage: HookMissCheck <staged tree>");
@@ -70,16 +59,8 @@ public final class HookMissCheck {
       @Override public void exitOwnIo(boolean entered) {}
     }, true);
 
-    Map<String, Claim> claims = new HashMap<String, Claim>();
     Class<?> registryType = Class.forName("io.ohmyrasp.agent.asm.HookRegistry");
     Object registry = registryType.getMethod("defaults").invoke(null);
-    Field modulesField = registryType.getDeclaredField("modules");
-    modulesField.setAccessible(true);
-    Method expectedFor = Class.forName("io.ohmyrasp.agent.asm.HookModule").getDeclaredMethod("expectedFor", String.class);
-    expectedFor.setAccessible(true);
-    for (Object module : (List<?>) modulesField.get(registry)) {
-      claims.put(module.getClass().getSimpleName(), (className) -> (Boolean) expectedFor.invoke(module, className));
-    }
     ClassFileTransformer transformer = (ClassFileTransformer)
         Class.forName("io.ohmyrasp.agent.asm.OhMyRaspTransformer").getConstructor(registryType).newInstance(registry);
 
@@ -90,17 +71,14 @@ public final class HookMissCheck {
         for (JarEntry entry : Collections.list(jar.entries())) {
           String file = entry.getName();
           if (entry.isDirectory() || !file.endsWith(".class")) continue;
-          if (file.startsWith(HookMap.VERSIONS) ? !multi : file.startsWith("META-INF/")) continue;
+          if (file.startsWith(HookMap.VERSIONS) ? !multi : file.startsWith("META-INF/") || file.contains(".jar/")) continue;
           String owner = HookMap.runtimeName(file.substring(0, file.length() - ".class".length()));
           HookExpectation[] expected = table.forClass(owner);
           if (expected == null) continue;
           byte[] bytes = HookMap.bytes(jar.getInputStream(entry));
           String where = library[0] + " " + library[1];
           for (HookExpectation expectation : expected) {
-            Claim claim = claims.get(expectation.unit);
-            if (claim != null && claim.claims(owner)) {
-              System.out.println("claimed " + expectation.unit + " " + owner + " " + where + " " + named(bytes, expectation));
-            }
+            System.out.println("claimed " + expectation.unit + " " + owner + " " + where + " " + named(bytes, expectation));
           }
           HookMisses.forget();
           written.clear();

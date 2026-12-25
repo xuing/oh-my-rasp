@@ -75,8 +75,10 @@ public final class Judge {
   private static Verdict stronger(Verdict before, Choice choice, Part part, String text, Observation seen) {
     if (choice.when(part.author()) != Action.BLOCK) return before;
     Action action = asUsual(choice, part, text, seen);
-    // What somebody else decided is kept, also when he may.
-    if (before.choice() != null && action.compareTo(before.action()) <= 0) return before;
+    // What somebody else decided is kept, also when he may. Of two parts that weigh the same, the longer one says more: in
+    // files/../../etc/passwd the first slash is in the request too.
+    int weighs = action.compareTo(before.action());
+    if (before.choice() != null && (weighs < 0 || weighs == 0 && part.to() - part.from() <= before.to() - before.from())) return before;
     return new Verdict(action, choice, part.author(), text, part.from(), part.to(), part.place());
   }
 

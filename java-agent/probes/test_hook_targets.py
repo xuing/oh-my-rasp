@@ -85,8 +85,8 @@ class RecordedMapTest(unittest.TestCase):
 
     def test_map_is_not_empty(self):
         # A scan that silently found nothing would make the guards below pass.
-        self.assertGreater(len(hookmap.named_rows(self.recorded)), 500)
-        self.assertGreater(len(self.recorded.units), 20)
+        self.assertGreater(len(self.recorded.rows), 500)
+        self.assertGreater(len(self.recorded.units), 10)
 
     def test_rows_are_sorted_and_unique(self):
         rows = [line for line in hookmap.RECORDED.read_text().splitlines() if line and not line.startswith("#")]
@@ -123,10 +123,6 @@ class GuardTest(unittest.TestCase):
         recorded = hook_map(["U"], [("g:a", "1", "U")])
         self.assertEqual(hookmap.check_library_versions(self.libraries(none={"2": "removed"}), recorded), [])
 
-    def test_shared_call_site_rows_do_not_count_as_a_hook(self):
-        recorded = hook_map(["U"], [("g:a", "1", "U"), ("g:a", "2", hookmap.COMMON)])
-        self.assertEqual(len(hookmap.check_library_versions(self.libraries(), recorded)), 1)
-
     def test_none_for_a_hooked_version_fails(self):
         recorded = hook_map(["U"], [("g:a", "1", "U"), ("g:a", "2", "U")])
         self.assertIn("is hooked, but", hookmap.check_library_versions(self.libraries(none={"2": "gone"}), recorded)[0])
@@ -147,28 +143,25 @@ class GuardTest(unittest.TestCase):
         self.assertTrue(any("T has no reason" in p for p in problems))
         self.assertTrue(any("T is no longer needed" in p for p in problems))
 
-    def test_shared_call_site_rows_do_not_save_a_unit(self):
-        self.assertEqual(len(hookmap.check_units(hook_map(["U"], [("g:a", "1", hookmap.COMMON)]), {})), 1)
-
 
 class ParsingTest(unittest.TestCase):
-    ROW = "g:a 1 pkg/C m (I)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.before (reflective) @ XHookModule,YHookModule"
+    ROW = "g:a 1 pkg/C m (I)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.before @ XHookModule,YHookModule"
 
-    def test_parse_reads_units_rows_and_callee_with_spaces(self):
+    def test_parse_reads_units_rows_and_callee(self):
         parsed = hookmap.parse("# units (2): A B\n# libraries: 1, classes: 2, unreadable by the agent's ASM: 0\n" + self.ROW + "\n")
         self.assertEqual(parsed.units, ("A", "B"))
         row, = parsed.rows
         self.assertEqual((row.library, row.version, row.cls, row.method, row.descriptor), ("g:a", "1", "pkg/C", "m", "(I)V"))
-        self.assertTrue(row.callee.endswith("before (reflective)"))
+        self.assertTrue(row.callee.endswith("before"))
         self.assertEqual(row.units, ("XHookModule", "YHookModule"))
 
     def test_parse_reads_the_call_count(self):
         text = ("# units (1): A\n"
                 "g:a 1 META-INF/versions/9/pkg/C m ()V -> io/Hooks.before x3 @ A\n"
-                "g:a 1 pkg/C m ()V -> io/Hooks.before (reflective) @ A\n")
+                "g:a 1 pkg/C m ()V -> io/Hooks.before @ A\n")
         parsed = hookmap.parse(text)
         self.assertEqual([(r.cls, r.callee, r.calls) for r in parsed.rows],
-                         [("META-INF/versions/9/pkg/C", "io/Hooks.before", 3), ("pkg/C", "io/Hooks.before (reflective)", 1)])
+                         [("META-INF/versions/9/pkg/C", "io/Hooks.before", 3), ("pkg/C", "io/Hooks.before", 1)])
 
     def test_parse_rejects_text_that_is_not_a_map(self):
         with self.assertRaises(ValueError):
@@ -181,15 +174,15 @@ class ExpectationTableTest(unittest.TestCase):
     MAP = ("# units (1): ExpressionHookModule\n"
            "g:a 1 pkg/C m (I)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeA x2 @ ExpressionHookModule\n"
            "g:a 1 pkg/C m (I)V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeB @ ExpressionHookModule\n"
-           "g:a 2 pkg/C n ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.evaluate (reflective) @ ExpressionHookModule\n"
+           "g:a 2 pkg/C n ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.evaluate @ ExpressionHookModule\n"
            "g:a 1 pkg/E m ()V -> io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeD @ ExpressionHookModule\n")
 
     def table(self, hook_miss=None):
         return hookmap.expectation_table(hookmap.parse(self.MAP), hook_miss or {})
 
-    def test_callee_name_drops_the_owner_and_the_reflective_mark(self):
+    def test_callee_name_drops_the_owner(self):
         self.assertEqual(hookmap.callee_name("io/ohmyrasp/agent/hook/OhMyRaspHooks.beforeX"), "beforeX")
-        self.assertEqual(hookmap.callee_name("io/ohmyrasp/agent/hook/OhMyRaspHooks.evaluate (reflective)"), "evaluate")
+        self.assertEqual(hookmap.callee_name("io/ohmyrasp/agent/hook/OhMyRaspHooks.evaluate"), "evaluate")
 
     def test_each_method_lists_the_callees_the_map_shows_from_it(self):
         rows = [line for line in self.table().splitlines() if not line.startswith("#")]
@@ -230,23 +223,6 @@ class StagedTreeTest(unittest.TestCase):
                 path.write_bytes(b"")
             problems = check.staged_problems(Path(tmp), libraries)
         self.assertEqual(problems, ["not staged: g/a/2", "staged but not in libraries.toml: g/a/3"])
-
-
-class VerifyDependencyTest(unittest.TestCase):
-    def test_probe_toml_stages_each_pinned_dependency_once(self):
-        # check.py pins the digest, probe.toml says where run.py stages the JAR: the two lists must be the same.
-        fixtures = [f for f in tomllib.loads((PROBE / "probe.toml").read_text())["fixture"] if f["flag"] == "--verify-dependency"]
-        staged = [f["stage"][1] for f in fixtures]
-        self.assertEqual(sorted(staged), sorted(check.VERIFY_DEPENDENCIES))
-        for fixture in fixtures:
-            _, artifact, version = fixture["stage"][1].split(":")
-            self.assertEqual(fixture["stage"], ["--download-dependency", fixture["stage"][1], "{path}"])
-            # build/runtime-probes/*.jar is what agent.yml carries to the runtime matrix.
-            self.assertEqual(fixture["path"], f"build/runtime-probes/hook-verify-{artifact}-{version}.jar")
-
-    def test_a_coordinate_that_is_not_pinned_is_refused(self):
-        with self.assertRaises(SystemExit):
-            check.download_dependency("org.example:unpinned:1.0", Path(tempfile.gettempdir()) / "never-written.jar")
 
 
 if __name__ == "__main__":

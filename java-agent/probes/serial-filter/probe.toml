@@ -1,8 +1,0 @@
-[applies]
-min_jdk = 9
-why = "the fixture sets application filters through java.io.ObjectInputFilter, an API of Java 9"
-
-[[fixture]]
-flag = "--c3p0-dir"
-path = "agents/java21/build/c3p0-probe"
-gradle = ":agents:java21:stageC3p0Probe"

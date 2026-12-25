@@ -6,6 +6,8 @@ package io.ohmyrasp.agent.asm;
  */
 final class EvaluateHookModule extends HookTable {
   EvaluateHookModule() {
+    // ELProcessor puts the braces around the expression itself, so what it is given is no template. Aviator may be given
+    // a name for the expression first; the method inside has the expression alone.
     given("beforeEvaluate(Ljava/lang/String;Ljava/lang/Object;)V", """
         spel       org/springframework/expression/spel/standard/SpelExpression  THIS             getValue setValue
         ognl       ognl/Ognl                                                    FIRST            getValue setValue parseExpression
@@ -20,10 +22,8 @@ final class EvaluateHookModule extends HookTable {
         jexl       org/apache/commons/jexl2/internal/*                          FIRST            compile parse evaluate execute <init>
         jexl       org/apache/commons/jexl3/JexlEngine                          FIRST            createExpression createScript
         jexl       org/apache/commons/jexl3/internal/*                          FIRST            createExpression createScript createTemplate compile parse evaluate execute <init>
-        el         javax/el/ExpressionFactory                                   FIRST            createValueExpression createMethodExpression
-        el         jakarta/el/ExpressionFactory                                 FIRST            createValueExpression createMethodExpression
-        el         javax/el/ELProcessor                                         FIRST            eval getValue setValue
-        el         jakarta/el/ELProcessor                                       FIRST            eval getValue setValue
+        expression javax/el/ELProcessor                                         FIRST            eval getValue setValue
+        expression jakarta/el/ELProcessor                                       FIRST            eval getValue setValue
         el         */ExpressionFactoryImpl                                      FIRST            createValueExpression createMethodExpression
         el         */lang/ExpressionBuilder                                     FIRST            createNode build <init>
         freemarker freemarker/core/Environment                                  THIS             process
@@ -35,8 +35,9 @@ final class EvaluateHookModule extends HookTable {
         xpath      org/jaxen/BaseXPath                                          FIRST            evaluate selectNodes selectSingleNode <init>
         jxpath     org/apache/commons/jxpath/JXPathContext                      FIRST            compile getValue setValue iterate selectNodes selectSingleNode removePath createPath createPathAndSetValue
         jxpath     org/apache/commons/jxpath/ri/JXPath*                         FIRST            compile getValue setValue iterate selectNodes selectSingleNode removePath createPath createPathAndSetValue <init>
-        expression com/googlecode/aviator/AviatorEvaluator*                     FIRST            execute compile eval
+        expression com/googlecode/aviator/AviatorEvaluator*                     FIRST            execute compile innerCompile
         expression com/ql/util/express/ExpressRunner                            FIRST            execute compile eval
+        expression com/alibaba/qlexpress4/Express4Runner                        FIRST            execute executeTemplate executeWithAliasObjects addFunctionsDefinedInScript
         jiffle     it/geosolutions/jaiext/jiffle/Jiffle*                        FIRST            setScript script <init>
         script     *ScriptEngine                                                FIRST            eval compile
         script     *ScriptEngineImpl                                            FIRST            eval compile

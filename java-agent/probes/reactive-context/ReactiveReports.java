@@ -5,6 +5,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -31,7 +33,11 @@ public class ReactiveReports {
   private final Scheduler worker = Schedulers.newSingle("report-worker");
   private final CompletableFuture<String> cancelled = new CompletableFuture<>();
 
-  ReactiveReports(boolean agentPresent, boolean attributed) {
+  private final String report, secret;
+
+  ReactiveReports(boolean agentPresent, boolean attributed, String report, String secret) {
+    this.report = report;
+    this.secret = secret;
     this.agentPresent = agentPresent;
     this.attributed = attributed;
   }
@@ -74,6 +80,8 @@ public class ReactiveReports {
         check("");
         return "detached";
       }).subscribeOn(worker);
+    } else if (path.equals("/file")) {
+      task = Mono.fromCallable(() -> Files.readString(Path.of(label))).subscribeOn(worker);
     } else if (path.equals("/cancel")) {
       task = Mono.<String>never().doOnCancel(() -> cancelled.complete(current()))
           .timeout(Duration.ofMillis(30)).onErrorReturn("cancelled");
@@ -116,11 +124,15 @@ public class ReactiveReports {
   }
 
   private CompletableFuture<String> get(HttpClient client, int port, String target) {
-    var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+target)).header("Authorization", "test-only-reactive-header").timeout(Duration.ofSeconds(15)).build();
-    return client.sendAsync(req, HttpResponse.BodyHandlers.ofString()).thenApply(response -> {
+    return ask(client, port, target).thenApply(response -> {
       if (response.statusCode() != 200) throw new AssertionError(target + ": " + response.statusCode());
       return response.body();
     });
+  }
+
+  private CompletableFuture<HttpResponse<String>> ask(HttpClient client, int port, String target) {
+    var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+target)).header("Authorization", "test-only-reactive-header").timeout(Duration.ofSeconds(15)).build();
+    return client.sendAsync(req, HttpResponse.BodyHandlers.ofString());
   }
 
   private void run() throws Exception {
@@ -138,6 +150,8 @@ public class ReactiveReports {
       if (!get(client, port, "/cancel?label=cancel").get().equals("cancelled")) throw new AssertionError("cancel lost");
       if (attributed && !cancelled.get(3, TimeUnit.SECONDS).equals("/cancel:[cancel]")) throw new AssertionError("cancel scope");
       if (attributed && !get(client, port, "/detach?label=old").get().equals("detached")) throw new AssertionError("detach lost");
+      if (!get(client, port, "/file?label=" + report).get().equals("weekly")) throw new AssertionError("report lost");
+      if (ask(client, port, "/file?label=" + secret).get().body().contains("root:") == agentPresent) throw new AssertionError("private file");
       long[] latency = new long[64];
       for (int i = 0; i < latency.length; i++) {
         long start = System.nanoTime();
@@ -166,7 +180,7 @@ public class ReactiveReports {
           .invoke(registry.getMethod("getInstance").invoke(null), "app-report-key", APP_LOCAL);
       Hooks.enableAutomaticContextPropagation();
     }
-    try { new ReactiveReports(!args[0].equals("baseline"), args[0].equals("attributed")).run(); }
+    try { new ReactiveReports(!args[0].equals("baseline"), args[0].equals("attributed"), args[1], new java.util.Scanner(System.in).nextLine()).run(); }
     finally { if (automatic) Hooks.disableAutomaticContextPropagation(); }
   }
 }

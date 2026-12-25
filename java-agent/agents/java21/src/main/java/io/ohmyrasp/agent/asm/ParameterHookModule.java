@@ -10,12 +10,17 @@ import org.objectweb.asm.MethodVisitor;
  */
 final class ParameterHookModule implements HookModule {
   private static final List<String> REQUESTS = List.of("javax/servlet/http/HttpServletRequest", "jakarta/servlet/http/HttpServletRequest");
+  private static final List<String> PARTS = List.of("javax/servlet/http/Part", "jakarta/servlet/http/Part");
   private static final Set<String> ONE = Set.of("getParameter(Ljava/lang/String;)Ljava/lang/String;", "getParameterValues(Ljava/lang/String;)[Ljava/lang/String;");
 
   @Override
   public boolean concerns(ClassShape type) {
     for (String each : REQUESTS) if (type.isA(each) || (each + "Wrapper").equals(type.parent())) return true;
-    return false;
+    return isPart(type);
+  }
+
+  private static boolean isPart(ClassShape type) {
+    return type.isA(PARTS.get(0)) || type.isA(PARTS.get(1));
   }
 
   @Override
@@ -23,6 +28,17 @@ final class ParameterHookModule implements HookModule {
     boolean one = ONE.contains(method.signature());
     // A server may return a map of a type of its own.
     boolean all = method.signature().startsWith("getParameterMap()L");
+    // Jetty 12 reads an upload before any stream that we see. The name of the file is what a program uses of it.
+    if (method.signature().equals("getSubmittedFileName()Ljava/lang/String;") && isPart(method.type())) {
+      return new EntryAdvice(method, visitor) {
+        @Override
+        protected void onMethodExit(int opcode) {
+          if (opcode == ATHROW) return;
+          dup();
+          invokeHook("afterUploadName(Ljava/lang/String;)V");
+        }
+      };
+    }
     if (!one && !all || !method.hasCode() || method.isStatic()) return visitor;
     return new EntryAdvice(method, visitor) {
       @Override
