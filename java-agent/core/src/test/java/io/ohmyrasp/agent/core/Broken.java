@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.core;
 
+import java.lang.management.ManagementFactory;
 import java.util.AbstractList;
 import java.util.AbstractMap;
 import java.util.AbstractSet;
@@ -21,9 +22,13 @@ public final class Broken {
   public static int on = -1;
   /** The places that were asked since this was set, or null when nobody wants to know. */
   public static BitSet reached;
-  /** How many places were asked, and how many may be: a broken loop does not end by itself. */
+  /** How many places were asked. */
   public static long asked;
-  public static long limit = Long.MAX_VALUE;
+  /** A broken loop does not end by itself, and may eat all memory: how many places may be asked, until when, and what may be allocated. */
+  private static long limit = Long.MAX_VALUE;
+  private static long until;
+  private static long most;
+  private static final com.sun.management.ThreadMXBean MEMORY = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
 
   /** A text that stands in for one that is gone. Nothing in a program or a request holds it. */
   private static final String GONE = "\uffff\uffff";
@@ -35,15 +40,34 @@ public final class Broken {
 
   private Broken() {}
 
-  private static boolean at(int place) {
+  /** Begins something that asks about {@code usual} places when nothing is broken. */
+  static void begin(long usual) {
+    asked = 0;
+    limit = 20 * usual + 100_000;
+    until = System.nanoTime() + 10_000_000_000L;
+    most = MEMORY.getCurrentThreadAllocatedBytes() + (1L << 29);
+  }
+
+  /** The same without any limit, for a judgement that is not broken. */
+  static void begin() {
+    asked = 0;
+    limit = Long.MAX_VALUE;
+  }
+
+  private static void ask() {
     if (++asked > limit) throw new TooLong();
+    if ((asked & 63) == 0 && limit < Long.MAX_VALUE && (System.nanoTime() > until || MEMORY.getCurrentThreadAllocatedBytes() > most)) throw new TooLong();
+  }
+
+  private static boolean at(int place) {
+    ask();
     if (reached != null) reached.set(place);
     return place == on;
   }
 
   /** Whether one of {@code count} places from {@code first} on is broken: which one, or -1. */
   private static int among(int first, int count) {
-    if (++asked > limit) throw new TooLong();
+    ask();
     if (reached != null) reached.set(first, first + count);
     return on >= first && on < first + count ? on - first : -1;
   }

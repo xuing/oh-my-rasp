@@ -50,8 +50,9 @@ fun given(name: String) = (findProperty(name) as String?)?.split(",").orEmpty().
 
 tool("corpus", "Makes ../corpus again: from the recordings below -Praw=DIRECTORY,..., and without them from itself after a change of the judgement.",
     "Corpus") { listOf(corpus.asFile.path) + given("raw") }
-tool("mutation", "Breaks the judgement in every place where it decides, and fails when a breakage that no test notices is not in unnoticed.txt.",
-    "Mutation") { listOf(corpus.asFile.path, "unnoticed.txt") + given("report") }
+tool("mutation", "Breaks the judgement in every place where it decides, and fails when a breakage that no test notices is not in unnoticed.txt. "
+    + "With -Ponly=Decoded only where the name of the place begins like that.",
+    "Mutation") { listOf(corpus.asFile.path, "unnoticed.txt") + given("report") }.configure { systemProperty("only", findProperty("only") ?: "") }
 tool("choose", "Chooses the test classes of an application from -Precording=DIRECTORY, a complete run with the recorder, into -Pchosen=FILE. "
     + "With -Prerun=DIRECTORY, a run of the chosen classes, it says instead which kinds that run did not show.",
     "Classes") { given("recording") + given("chosen") + given("rerun") }

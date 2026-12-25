@@ -28,6 +28,8 @@ public final class Trial {
   private static int[][] linesAt;
   private static long[] askedByLine;
   private static Launcher launcher;
+  /** More places than any judgement asks about, for a copy that has never seen the line unbroken. */
+  private static final long ANY = 2_500_000;
   /** For every unit test: the places it goes through, and how many it asked. */
   private static final Map<String, BitSet> tests = new LinkedHashMap<>();
   private static final Map<String, Long> askedByTest = new LinkedHashMap<>();
@@ -49,7 +51,7 @@ public final class Trial {
     for (int place = 0; place < places; place++) reached.add(new ArrayList<>());
     for (int line = 0; line < seen.size(); line++) {
       Broken.reached = new BitSet(places);
-      Broken.asked = 0;
+      Broken.begin();
       verdicts[line] = judge(seen.get(line));
       askedByLine[line] = Broken.asked;
       for (int place = Broken.reached.nextSetBit(0); place >= 0; place = Broken.reached.nextSetBit(place + 1)) reached.get(place).add(line);
@@ -76,14 +78,13 @@ public final class Trial {
       int noticed = -1;
       for (int i = 0; i < linesAt[place].length && noticed < 0; i++) {
         int line = linesAt[place][i];
-        Broken.asked = 0;
-        Broken.limit = 20 * askedByLine[line] + 100_000;
+        Broken.begin(askedByLine[line]);
         if (!judge(seen.get(line)).equals(verdicts[line])) noticed = line;
       }
       return new Object[] {failed.isEmpty() ? null : failed.get(0), noticed};
     } finally {
       Broken.on = -1;
-      Broken.limit = Long.MAX_VALUE;
+      Broken.begin();
     }
   }
 
@@ -101,11 +102,10 @@ public final class Trial {
    */
   public static Object[] noticesFromStart(int place, List<Map<String, Object>> lines, List<String> unbroken, List<String> testClasses) throws ClassNotFoundException {
     Broken.on = place;
-    Broken.limit = 50_000_000;
     List<String> failed = run(classes(testClasses), false);
     int noticed = -1;
     for (int line = 0; line < lines.size() && noticed < 0; line++) {
-      Broken.asked = 0;
+      Broken.begin(ANY);
       if (!judge(Recording.observation(lines.get(line))).equals(unbroken.get(line))) noticed = line;
     }
     return new Object[] {failed.isEmpty() ? null : failed.get(0), noticed};
@@ -121,7 +121,7 @@ public final class Trial {
   public static Object[] look(Map<String, Object> line, BitSet wanted, BitSet atStart) {
     Observation.Known observation = Recording.observation(line);
     Broken.reached = new BitSet();
-    Broken.asked = 0;
+    Broken.begin();
     String verdict = judge(observation);
     BitSet asking = Broken.reached;
     long asked = Broken.asked;
@@ -132,25 +132,23 @@ public final class Trial {
     others.and(atStart);
     asking.andNot(atStart);
     var noticed = new BitSet();
-    Broken.limit = 20 * asked + 100_000;
     for (int place = asking.nextSetBit(0); place >= 0; place = asking.nextSetBit(place + 1)) {
       Broken.on = place;
-      Broken.asked = 0;
+      Broken.begin(asked);
       if (!judge(observation).equals(verdict)) noticed.set(place);
     }
     Broken.on = -1;
-    Broken.limit = Long.MAX_VALUE;
+    Broken.begin();
     return new Object[] {verdict, noticed, others, all};
   }
 
   /** Breaks a place for good. For a copy that judges lines with {@link #verdict} and nothing else. */
   public static void breakAt(int place) {
     Broken.on = place;
-    Broken.limit = 50_000_000;
   }
 
   public static String verdict(Map<String, Object> line) {
-    Broken.asked = 0;
+    Broken.begin(ANY);
     return judge(Recording.observation(line));
   }
 
@@ -177,9 +175,12 @@ public final class Trial {
       @Override
       public void executionStarted(TestIdentifier test) {
         if (!test.isTest()) return;
-        Broken.asked = 0;
-        if (noting) Broken.reached = new BitSet();
-        else Broken.limit = 20 * askedByTest.getOrDefault(test.getUniqueId(), 1_000_000L) + 100_000;
+        if (noting) {
+          Broken.reached = new BitSet();
+          Broken.begin();
+        } else {
+          Broken.begin(askedByTest.getOrDefault(test.getUniqueId(), 1_000_000L));
+        }
       }
 
       @Override
