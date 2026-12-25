@@ -1,7 +1,7 @@
 # OhMyRASP Shirudo Java Upatch Package
 
 > **Generated** by `deploy/shirudo/gen-readmes.py` from `java-agent/` sources and test suites.
-> Re-run after changing hooks, transformers, or detectors; `--check` fails CI when stale.
+> Re-run after changing hooks or rules; `--check` fails CI when stale.
 
 Packages OhMyRASP's standalone, daemonless Java runtime self-protection agent as a
 [shirudo](https://github.com/shirudo-dev/shirudo) Java upatch (a `.bee` package and
@@ -26,7 +26,7 @@ A JVM that is given the agent more than once runs it once. The first copy the JV
 
 ## What the package contains
 
-The agent installs **37** ASM hook modules and has **64** `detect*` capabilities, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **123** Vulhub acceptance scripts run the exploit on a supported JVM.
+The agent has **20** hook modules and **39** rules, which [DETECTION-COVERAGE.md](../../java-agent/docs/DETECTION-COVERAGE.md) lists. **123** Vulhub acceptance scripts run the exploit on a supported JVM.
 
 Benign-traffic precision across the curated engine corpus: **0 / 416** false positives across **30** categories (0.0%; see [FALSE-POSITIVE-REPORT.md](../../java-agent/docs/FALSE-POSITIVE-REPORT.md)).
 
@@ -58,18 +58,38 @@ Detections are JSON objects on the JVM's standard error, one per line after the 
 
 ## Security Protections Included
 
-The agent injects ASM bytecode hooks at JVM class-load / retransform time across the following attack surfaces:
+A rule works without a policy unless its text says otherwise. The optional decision model has further rules.
 
-| Security Category | What It Inspects & Blocks | Hook Modules |
-|---|---|---|
-| **Command Execution & RCE** | Blocks exploit-grade `ProcessBuilder.start` / `Runtime.exec` calls (including OGNL, SpEL, MVEL, Groovy, JEXL, XStream, deserialization, and scheduler stacks) and Spark/YARN REST job submissions. | `ArgumentParserHookModule`, `ProcessHookModule`, `SparkSubmitHookModule`, `YarnSubmitHookModule` |
-| **Elasticsearch LZ4 Transport (CVE-2026-82303)** | In block mode, isolates the declared compressed transport block and checks the decoder consumed its exact length. | `ElasticLz4HookModule` |
-| **OpenJDK Base64 AVX-512 Guard (CVE-2026-114938)** | Zero-allocation arithmetic boundary check on `java.util.Base64$Decoder.decode0` blocking x86-64 AVX-512 tail-underflow inputs (Java2Shell / Java4Shell) before the native intrinsic runs. | `Base64HookModule` |
-| **SQL Injection & JDBC** | Detects and blocks structural SQL injection across JDBC `Statement` drivers, MyBatis `BoundSql` order-by identifiers, GeoServer OGC CQL filters, H2 `INIT` code execution, Derby SQLJ loading, and MySQL `autoDeserialize` URLs. | `SqlHookModule` |
-| **JNDI, Deserialization & XML/XXE** | Checks remote naming routes, including JDK JAAS directory lookups, and blocks dangerous `ObjectInputStream` / RMI / OpenWire / Hessian / Fastjson `autoType` / `1.2.83` class-resource gadgets, XMLDecoder graphs, and external XML entities (XXE). | `HessianHookModule`, `HttpInvokerHookModule`, `JavaBeansHookModule`, `JndiHookModule`, `ObjectInputStreamHookModule`, `OpenWireHookModule`, `PolymorphicDeserializationHookModule`, `RmiRegistryHookModule`, `SessionHookModule`, `XmlAttachmentHookModule`, `XmlRpcHookModule`, `XxeHookModule` |
-| **HTTP Request, Path Confusion, Auth & SSRF** | Six-form URI path-confusion decoding (Shiro, GlassFish, Jetty, Spring), weak/default JWT HMAC secret checks, Shiro default `rememberMe` AES detection, forged internal identities, and cloud-metadata / loopback-admin / obfuscated-IP SSRF guards. | `JwtHookModule`, `NetworkHookModule`, `RequestBodyHookModule`, `ResponseHookModule`, `ServletHookModule`, `ServletParameterHookModule`, `WebFluxHookModule` |
-| **File I/O, Uploads & Archive Traversal** | Guards sensitive reads (`/etc/passwd`, `/proc/self/environ`, SSH keys), webroot script writes, ZipSlip archive traversal (`ZipEntry` / 7z), multipart upload path traversal, and `.gnuplot` command injection. | `ArchiveHookModule`, `ContainerDeploymentHookModule`, `FileHookModule`, `IncludeHookModule`, `MultipartUploadHookModule` |
-| **Expression Engines, Scripting, ClassLoading & JMX** | Inspects Nashorn/Rhino `ScriptEngine`, JEXL, Jakarta/JSP EL, `JavacTool`/Janino compilation, remote `URLClassLoader`/`RMIClassLoader` codebases, and mutating JMX MBean invocations. | `ClassLoaderHookModule`, `ExpressionHookModule`, `JavaCompilationHookModule`, `JmxHookModule`, `NativeLibraryHookModule`, `SpringConfigHookModule` |
+| What it finds | When |
+|---|---|
+| **Base64 input that corrupts memory** | Base64 input has the length and padding that make the JDK's fast decoder for AVX-512 processors write outside its buffer (CVE-2026-114938). |
+| **Setting of the framework changed** | A request reaches a setting of the framework or of a database driver that it should not be able to change, such as the class loader behind a form field. |
+| **Command changed from outside** | Text from outside becomes part of the grammar of a command: it adds a second command, an option that runs code, or an environment variable that loads a library. |
+| **Connection back to this machine** | A request makes the application connect to the machine it runs on, to the address where a cloud provider keeps credentials for it, or over a protocol that is not meant for documents. |
+| **Connection into the private network** | A client from outside makes the application connect to an address of the private network, where the client cannot go itself. |
+| **Type that only attacks create** | Data that is being turned into objects names a class that is no use to the application and does harm when it is created. |
+| **Application deployed by a stranger** | A request brings a complete web application that this server will run. People the application let in may deploy one, so for them it is only recorded. |
+| **Evaluated code matches a pattern** | Code the application evaluates matches a regular expression from the policy, or the built-in one for code hidden by encoding. Checked only when the policy has a rule for it. |
+| **Something only attackers do** | The operation is one that no application needs: a shell connected to another machine, a lookup at a service that tells attackers their attack works, a chart that runs a command when it is drawn, or a database driver told to run a script from elsewhere. |
+| **Code loaded from a place chosen outside** | The application is about to load code, or an object that brings its own code, from a place that a request or content such as a log message named: a remote class, a directory lookup, a native library, a script for a database. |
+| **Path that misleads a login** | The path of a request is written so that a login takes it for one page and the server opens another, or a request makes the application hand it on to a page that the server hides. |
+| **Query changed from outside** | Text from a request is more than a value in a query: it adds a condition, a clause or another statement. |
+| **Read outside the chosen folder** | A request makes the application read or list something outside the folder the application chose. |
+| **Private file read** | A request, or content such as an XML document, makes the application read a file that belongs to the operating system or keeps secrets. |
+| **Login with a default password** | A request to a login or administration page uses the user name and password that a product is delivered with. It is only recorded, because the login itself is an ordinary one. |
+| **Token signed with a default secret** | The request's bearer token (JWT) is signed with a well-known default secret, so anyone could have made it. |
+| **Request poses as an internal service** | A request to a sensitive path presents the user agent that Nacos servers use among themselves, a known way around Nacos's login. |
+| **Request goes on after its token failed** | In DataEase, a request goes on to the application although the check of its login token (JWT) failed. |
+| **Job from somebody without the role for it** | Spark or YARN takes a job over its REST interface from somebody without the role that the deployment asks for. A job runs any program, so only the deployment can say who may send one. Checked only when it names that role. |
+| **Request from a security scanner** | The request's user agent names a known scanner, such as sqlmap or Nikto. Checked only when the policy has a rule for it. |
+| **Personal data in a response** | A response holds what looks like a Chinese identity card number, a mobile phone number or a bank card number. Checked only when the policy has a rule for it. |
+| **Whole script handed in** | A request hands in a complete shell script or program text, and the application is about to run it. People the application let in may use such a feature, so for them it is only recorded. |
+| **SQL matches a pattern** | A SQL query matches a regular expression from the policy. Checked only when the policy has a rule for it. |
+| **Program chosen from outside** | The application is about to start a program that a request chose, or that content such as a template or a serialized object chose. Only the application itself should choose which programs run. |
+| **Code written by a request** | Text from a request is about to run as code: it calls methods, names classes or creates objects in an expression, a template, a script or Java source. |
+| **Change outside the chosen folder** | A request, or an archive that is being unpacked, makes the application write or delete a file outside the folder the application chose. |
+| **File that the server will run** | A request named a file that this server runs when somebody asks for it, such as a JSP page. |
+| **Script in request input** | A request parameter holds script or markup that could run in a visitor's browser. The rule reads the request only and does not confirm that a page shows it. Checked only when the policy has a rule for it. |
 
 ### Blocking Semantics
 

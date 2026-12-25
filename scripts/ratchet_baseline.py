@@ -5,8 +5,8 @@ Tracks comment-stripped code bytes on hotspot files (via a string-literal-aware
 lexer so URLs and markers inside strings are counted as code, not comments), the
 largest source file of tracked directories (a key ending in `/`), plus structural
 and report invariants (zero HookRegistry instanceof branches, zero logic in the hook
-facade, zero recorded false positives in FALSE-POSITIVE-REPORT.md, and zero unmapped
-wired rules).
+facade, zero recorded false positives in FALSE-POSITIVE-REPORT.md, and zero rules
+missing from the registry).
 
 A directory's ceiling is the size one file in it may reach. It is set by hand and
 `--prune` leaves it: a directory grows with what the product does, a file should not.
@@ -229,7 +229,7 @@ def measure_registry_unmapped_rules(root: Path) -> int:
     mapped: set[str] = set()
     for entry in registry["rules"]:
         mapped.update([entry["canonical_id"], *entry["aliases"]])
-    return len(rule_catalogue.wired_ids() - mapped)
+    return len(rule_catalogue.rule_ids() - mapped)
 
 
 def collect_metrics(root: Path, baseline: dict) -> dict[str, int]:

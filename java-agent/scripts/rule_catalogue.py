@@ -1,19 +1,12 @@
-"""Rule ids, and what it means for a script to assert one.
+"""The rule ids: the ones the agent reports now, and the old ones that stored data still names.
 
-The catalogue (rules/general.json and rules/product.json) describes every rule id of the agent, in its "primary"
-section. Its "backports" section describes the ids that released agents for Java 8, 11 and 17 reported, most of them
-with the Java version in front (java8_file_script_write), from before one agent ran on every Java. Copies of those
-agents are still deployed, so rules/registry.json keeps every id they send as an alias.
+rules/general.json and rules/product.json describe every rule in their "primary" section. Their "backports"
+section describes the ids that released agents for Java 8, 11 and 17 reported, most of them with the Java
+version in front (java8_file_script_write). rules/registry.json says for every old id which rule covers it now.
 
-A rule id the agent can never report, because nothing the packaged agent runs reaches the code that would, is listed
-under "not_wired" beside the two sections, with the reason, in the file where its description lives. Counts of what the
-agent detects leave those ids out. test_rule_cases.py (WiringTest) checks the list against the sources, in both
-directions.
-
-A script asserts an id when the id appears in it as a whole token: not as part of a longer word, a
-file name, a path or a `key:value` pair.
-gen-detection-coverage.py builds its acceptance lists with this definition and scripts/check-docs.py
-checks the ledger claims with it.
+Text names a rule when an id of it, old or new, appears as a whole token: not as part of a longer word, a
+file name, a path or a `key:value` pair. gen-detection-coverage.py builds its acceptance lists with this
+definition and scripts/check-docs.py checks the ledger claims with it.
 """
 from __future__ import annotations
 
@@ -24,6 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent  # java-agent/
 RULES = ROOT / "rules"
+AGENT_HOOKS = ROOT / "agents" / "java21" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / "hook"
+CHOICES = ROOT / "core" / "src" / "main" / "java" / "io" / "ohmyrasp" / "agent" / "core" / "Choice.java"
 # What stands in front of most ids of the older agents, joined with an underscore.
 OLDER_PREFIXES = ("java8", "java11", "java17")
 # A word that stands alone: not part of a dotted name, a path, a hyphenated slug or a `key:value` pair
@@ -37,37 +32,29 @@ def _catalogue(section: str) -> frozenset[str]:
                      for key in json.loads((RULES / name).read_text(encoding="utf-8"))[section])
 
 
-def not_wired() -> dict[str, str]:
-    """Rule id -> why no hook can report it. An id is described in one file and marked in the same one."""
-    found: dict[str, str] = {}
-    for name in ("general.json", "product.json"):
-        data = json.loads((RULES / name).read_text(encoding="utf-8"))
-        for rule, reason in data.get("not_wired", {}).items():
-            if rule not in data["primary"]:
-                raise ValueError(f"{name}: not_wired names {rule}, which is not one of its rule ids")
-            if not reason.strip():
-                raise ValueError(f"{name}: not_wired {rule} needs a reason")
-            found[rule] = reason
-    return found
+def rule_ids() -> frozenset[str]:
+    """Every rule of the agent."""
+    return _catalogue("primary")
 
 
-def wired_ids() -> frozenset[str]:
-    """Rule ids a hook can report: every rule id less the not wired ones."""
-    return rule_ids() - not_wired().keys()
+def older_ids() -> frozenset[str]:
+    """Every id the older agents reported, without the Java version in front."""
+    return _catalogue("backports")
 
 
-def with_not_wired(uncovered: dict[str, str]) -> dict[str, str]:
-    """The ids of rules/cases/uncovered.toml plus the not wired ones, each with its reason.
+@functools.cache
+def names() -> dict[str, str]:
+    """Every id, old or new, without the Java version in front -> the rule that it means now."""
+    rules = json.loads((RULES / "registry.json").read_text(encoding="utf-8"))["rules"]
+    return {name: rule["canonical_id"] for rule in rules for name in (rule["canonical_id"], *rule["aliases"])
+            if name.split("_")[0] not in OLDER_PREFIXES}
 
-    The reason of a not wired id has one home, the catalogue; listing the id in uncovered.toml too is an error.
-    """
-    merged = dict(uncovered)
-    for rule, reason in not_wired().items():
-        if rule in merged:
-            raise ValueError(f"uncovered.toml lists {rule}, which the catalogue marks not wired: "
-                             "take it off uncovered.toml, its reason is in rules/general.json")
-        merged[rule] = f"not wired: {reason.rstrip('.')}"
-    return merged
+
+def reported_ids() -> set[str]:
+    """Every id that the agent's sources can put into an event: one for each Choice, and what the hooks name themselves."""
+    choices = re.findall(r"^  ([A-Z_]+)\(Content\.", CHOICES.read_text(encoding="utf-8"), re.M)
+    hooks = "\n".join(path.read_text(encoding="utf-8") for path in sorted(AGENT_HOOKS.glob("*.java")))
+    return {choice.lower() for choice in choices} | (set(re.findall(r'"(\w+)"', hooks)) & names().keys())
 
 
 def descriptions() -> dict[str, str]:
@@ -84,28 +71,10 @@ def descriptions() -> dict[str, str]:
     return found
 
 
-def rule_ids() -> frozenset[str]:
-    """Every rule id of the agent."""
-    return _catalogue("primary")
-
-
-def older_ids() -> frozenset[str]:
-    """Every id the older agents reported, without the Java version in front."""
-    return _catalogue("backports")
-
-
-def catalogue_ids() -> frozenset[str]:
-    """Every id the catalogue describes.
-
-    scripts/check-docs.py treats a backticked word on a ledger row as a claim exactly when it is one of these.
-    """
-    return rule_ids() | older_ids()
-
-
 def tokens(text: str) -> set[str]:
     return set(TOKEN.findall(text))
 
 
 def asserted(text: str) -> set[str]:
-    """The rule ids that appear in a script as whole tokens."""
-    return tokens(text) & rule_ids()
+    """The rules that a text names, by whatever id."""
+    return {names()[token] for token in tokens(text) & names().keys()}

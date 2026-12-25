@@ -45,6 +45,5 @@
     "sql_h2_code_execution": "SQL sent to the H2 database runs a script or defines a function that holds Java code.",
     "sql_identifier_injection": "In MyBatis, the SQL syntax must come from a raw ${} placeholder.",
     "ssrf_cloud_metadata": "The application connects to the address where cloud providers serve a machine's metadata, which can hold access keys."
-  },
-  "not_wired": {}
+  }
 }

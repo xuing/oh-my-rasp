@@ -57,8 +57,7 @@ def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
     if rules is None:
         rules = load_registry()
 
-    wired = rule_catalogue.wired_ids()
-    not_wired = set(rule_catalogue.not_wired().keys())
+    described = rule_catalogue.rule_ids()
     older = rule_catalogue.older_ids()
 
     canonical_ids: set[str] = set()
@@ -104,9 +103,6 @@ def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
         elif titles.setdefault(entry["title"].lower(), cid) != cid:
             errors.append(f"{cid}: title {entry['title']!r} is also the title of {titles[entry['title'].lower()]}")
 
-        if cid in not_wired:
-            errors.append(f"{cid}: marked not_wired in general/product catalogue; must not be in registry.json")
-
         key = cid.lower()
         if key in lookup:
             errors.append(f"{cid}: canonical_id collides with {lookup[key]}")
@@ -123,15 +119,9 @@ def validate_registry(rules: list[dict] | None = None) -> dict[str, str]:
             else:
                 lookup[akey] = cid
 
-    # Every wired rule must have its own canonical entry.
-    missing_wired = sorted(wired - canonical_ids)
-    if missing_wired:
-        errors.append(f"wired rules missing canonical entries: {missing_wired}")
-
-    # Every canonical entry must be a wired rule or an id of the older agents.
-    unknown_canonical = sorted(canonical_ids - (wired | older))
-    if unknown_canonical:
-        errors.append(f"canonical_ids that are neither wired rules nor ids of the older agents: {unknown_canonical}")
+    # A rule has its entry here and its sentence there.
+    for rule in sorted(described ^ canonical_ids):
+        errors.append(f"{rule}: {'described, but not in the registry' if rule in described else 'in the registry, but without a description'}")
 
     # Every id of the older agents must resolve: on its own, and with each Java version in front unless they sent
     # it without one.
@@ -383,8 +373,8 @@ def render_go(rules: list[dict] | None = None) -> str:
         "",
         "package control",
         "",
-        "// Algorithms are the detections a policy rule can name, by hook and then ID: the",
-        "// wired primary rules and the backport families. Callers must not change it.",
+        "// Algorithms are the detections a policy rule can name, by hook and then ID.",
+        "// Callers must not change it.",
         "var Algorithms = []Algorithm{",
     ]
     for entry in sorted(rules, key=lambda r: (r["hook"], r["canonical_id"])):

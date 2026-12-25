@@ -1,5 +1,5 @@
-"""Guards for java-agent/rules/cases: the schema, the rule ids it names, and the coverage ratchet; and for the
-catalogue's not_wired marking, which the sources must agree with.
+"""Guards for java-agent/rules/cases: the schema, the rule ids it names, and the coverage list; and for the
+catalogue of rules, which the sources must agree with.
 
 Run: python3 -m unittest discover -s java-agent/scripts -p 'test_rule_cases.py'
 
@@ -15,7 +15,6 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "probes" / "common"))
 import rule_cases  # noqa: E402
 import rule_catalogue  # noqa: E402
-import rule_wiring  # noqa: E402
 
 
 def _rule_cases_probe():
@@ -174,7 +173,7 @@ primary = { effect = "block", rule = "xml_decoder_runtime" }
 class CatalogueTest(unittest.TestCase):
     def test_every_file_is_named_for_a_rule_id(self):
         for path in rule_cases.case_files():
-            self.assertIn(path.stem, rule_catalogue.catalogue_ids(), f"{path.name}: name a case file for a rule id")
+            self.assertIn(path.stem, rule_catalogue.rule_ids(), f"{path.name}: name a case file for a rule")
 
     def test_every_rule_an_expectation_names_exists(self):
         for case in rule_cases.load():
@@ -186,96 +185,27 @@ class CoverageTest(unittest.TestCase):
     """A rule id is covered, or listed in uncovered.toml with a reason; the list only shrinks."""
 
     def test_every_rule_is_covered_or_listed(self):
-        listed = rule_catalogue.with_not_wired(rule_cases.load_uncovered())
+        listed = rule_cases.load_uncovered()
         missing = rule_catalogue.rule_ids() - rule_cases.covered(rule_cases.load()) - set(listed)
         self.assertFalse(missing, "rule ids with no attack case that blocks or logs them in a file that also has a "
                          f"benign case, and not listed in rules/cases/uncovered.toml: {', '.join(sorted(missing))}")
 
     def test_no_listed_rule_is_covered(self):
-        stale = set(rule_catalogue.with_not_wired(rule_cases.load_uncovered())) & rule_cases.covered(rule_cases.load())
+        stale = set(rule_cases.load_uncovered()) & rule_cases.covered(rule_cases.load())
         self.assertFalse(stale, "rule ids now covered by cases; take them off rules/cases/uncovered.toml: "
                          f"{', '.join(sorted(stale))}")
 
     def test_every_listed_rule_exists_and_has_a_reason(self):
-        listed = rule_catalogue.with_not_wired(rule_cases.load_uncovered())
+        listed = rule_cases.load_uncovered()
         unknown = set(listed) - rule_catalogue.rule_ids()
         self.assertFalse(unknown, f"uncovered.toml lists ids not in rules/*.json: {', '.join(sorted(unknown))}")
         for rule, reason in listed.items():
             self.assertTrue(reason.strip(), f"uncovered.toml: {rule} needs a reason")
 
-    def test_a_not_wired_id_is_not_also_listed_in_uncovered_toml(self):
-        # Its reason lives in the catalogue; a second copy could disagree with it.
-        listed = rule_cases.load_uncovered().keys() & rule_catalogue.not_wired().keys()
-        self.assertFalse(listed, f"take {', '.join(sorted(listed))} off rules/cases/uncovered.toml: the catalogue's "
-                         "not_wired reason is the one that is shown")
-        self.assertLessEqual(rule_catalogue.not_wired().keys(),
-                             rule_catalogue.with_not_wired(rule_cases.load_uncovered()).keys())
 
-
-class WiringTest(unittest.TestCase):
-    """The catalogue's not_wired marking agrees with the sources, in both directions.
-
-    scripts/rule_wiring.py reads which OhMyRaspHooks entry methods the hook modules and shared visitors inject
-    and which rule ids the code behind them can report (its docstring says what it cannot see). A rule marked
-    not wired that a hook can now reach, and a rule no hook can reach that is not marked, both fail here.
-    """
-
-    def test_the_analysis_found_the_agent(self):
-        # A scan that silently finds nothing would make both checks below pass.
-        self.assertGreaterEqual(len(rule_wiring.entry_methods()), 150)
-        self.assertGreaterEqual(len(rule_wiring.named_in_emitters()), 60)
-        self.assertGreaterEqual(len(rule_wiring.emitters()), 130)
-        self.assertGreaterEqual(len(rule_wiring.reachable_ids()), 100)
-        self.assertTrue(rule_wiring.is_reachable("OhMyRaspHooks", "beforeSql"))
-        self.assertTrue(rule_wiring.is_reachable("ProcessDetector", "detectCommand"))
-        self.assertFalse(rule_wiring.is_reachable("OhMyRaspHooks", "beforeEval"))
-
-    def test_the_receiver_type_keeps_a_call_on_an_unrelated_type_apart(self):
-        # `List.of(` and a call on a String or a List must not reach the agent method of the same name, and two
-        # overloads with different numbers of parameters are two methods.
-        self.assertTrue(rule_wiring.is_reachable("OhMyRaspHooks", "beforeHessianAllocation"))
-        self.assertFalse(rule_wiring.is_reachable("OhMyRaspHooks", "beforeHessianType"))
-        arities = {key[2] for key in rule_wiring.reachable_methods() if key[:2] == ("OhMyRaspHooks", "beforeProcessBuilderStart")}
-        self.assertEqual({1, 2}, arities)
-
-    def test_the_request_body_hooks_give_the_detectors_a_body(self):
-        # The body the application reads reaches a request context through the request-body hooks (the exitBody*
-        # entries RequestBodyVisitor injects), so the body-only rules (rule_wiring.BODY_ONLY) are reachable and none
-        # of them is marked not wired. If this fails, that path is gone: measure the body-only rules again with the
-        # rule-cases probe and mark those that no longer fire.
-        self.assertIn(("OhMyRaspHooks", "settleBody", 2), rule_wiring.request_body_sources())
-        self.assertTrue(rule_wiring.is_reachable("OhMyRaspHooks", "exitBodyRead"))
-        self.assertFalse(rule_wiring.BODY_ONLY.keys() & rule_catalogue.not_wired().keys())
-
-    def test_the_start_warm_up_is_no_evidence_of_an_injected_call(self):
-        # hook/Warmup calls hook entries once at start, and BootstrapAgent (a root) calls it: neither makes an entry
-        # reachable. beforeDeserializationClass is called by the warm-up and by no module; if a module comes to
-        # inject it, replace it here with another entry only the warm-up calls, or drop the line.
-        self.assertIn("Warmup", rule_wiring.NOT_HOOK_EVIDENCE)
-        self.assertFalse({key for key in rule_wiring.reachable_methods() if key[0] in rule_wiring.NOT_HOOK_EVIDENCE})
-        self.assertNotIn("beforeDeserializationClass", rule_wiring.named_in_emitters())
-        self.assertFalse(rule_wiring.is_reachable("OhMyRaspHooks", "beforeDeserializationClass"))
-
-    def test_a_compatibility_stub_is_not_a_capability(self):
-        self.assertIn(("DeserializationDetector", "detectHessianType"), rule_wiring.empty_stubs())
-        self.assertNotIn(("DeserializationDetector", "detectHessianAllocation"), rule_wiring.empty_stubs())
-
-    def test_every_marked_id_is_a_rule_id_with_a_reason(self):
-        marked = rule_catalogue.not_wired()  # raises for an id outside its file's rule ids, or a blank reason
-        self.assertEqual(marked, {})
-        self.assertLessEqual(marked.keys(), rule_catalogue.rule_ids())
-
-    def test_no_marked_id_has_become_reachable(self):
-        reachable = rule_wiring.reachable_ids() & rule_catalogue.not_wired().keys()
-        self.assertFalse(reachable, f"{', '.join(sorted(reachable))}: a hook module can now reach "
-                         "the code that reports it, so take it off the not_wired object in rules/general.json (and "
-                         "give it a rule case, or an entry in rules/cases/uncovered.toml)")
-
-    def test_every_id_no_hook_reaches_is_marked(self):
-        unmarked = rule_wiring.unreported_ids() - rule_catalogue.not_wired().keys()
-        self.assertFalse(unmarked, f"{', '.join(sorted(unmarked))}: no hook module injects a call that reaches "
-                         "the code that reports it, so a count must not present it as a detection. Add it to the "
-                         "not_wired object beside its description in rules/general.json or product.json, or wire it")
+class SourcesTest(unittest.TestCase):
+    def test_the_agent_reports_every_rule_and_no_other(self):
+        self.assertEqual(rule_catalogue.reported_ids(), rule_catalogue.rule_ids())
 
 
 class RuleRegistryTest(unittest.TestCase):
@@ -294,16 +224,14 @@ class RuleRegistryTest(unittest.TestCase):
     def test_registry_is_complete_and_valid(self):
         rules = self.gen.load_registry()
         lookup = self.gen.validate_registry(rules)
-        self.assertGreaterEqual(len(rules), len(rule_catalogue.wired_ids()))
-        # Every wired rule and every id of the older agents resolves cleanly.
-        for rule in rule_catalogue.wired_ids():
+        for rule in rule_catalogue.rule_ids():
             self.assertEqual(lookup[rule.lower()], rule)
         for old in rule_catalogue.older_ids():
             self.assertIn(old.lower(), lookup)
-        # Curated default_policy subset (not blindly enabling all wired rules).
+        # Curated default_policy subset (not blindly every rule).
         default_count = sum(1 for r in rules if r["default_policy"])
         self.assertGreater(default_count, 0)
-        self.assertLess(default_count, len(rule_catalogue.wired_ids()))
+        self.assertLess(default_count, len(rules))
 
     def test_an_alias_of_the_older_agents_cannot_be_dropped(self):
         rules = self.gen.load_registry()
@@ -312,32 +240,18 @@ class RuleRegistryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "file_script_write"):
                 self.gen.validate_registry(thinned)
 
-    def test_semantic_separation_and_forbidden_aliases(self):
+    def test_an_old_name_belongs_to_one_rule(self):
         rules = self.gen.load_registry()
         lookup = self.gen.validate_registry(rules)
-        self.assertNotEqual(lookup["jdbc_derby_code_loading"], lookup["sql_derby_code_execution"])
-        self.assertNotEqual(lookup["java8_jdbc_derby_code_loading"], lookup["sql_derby_code_execution"])
-        self.assertNotEqual(lookup["jdbc_h2_code_execution"], lookup["sql_h2_code_execution"])
-        self.assertEqual(lookup["java8_command_execution_exploit_primitive"], "command_execution_exploit_primitive")
-        self.assertNotEqual(lookup["command_execution_exploit_primitive"], "command_common")
-        self.assertEqual(lookup["java11_command_execution_shell_meta"], "command_userinput")
-
-        # Mutated registry with forbidden Derby alias must be rejected.
-        mutated = [dict(r, aliases=list(r["aliases"])) for r in rules if r["canonical_id"] != "jdbc_derby_code_loading"]
-        for r in mutated:
-            if r["canonical_id"] == "sql_derby_code_execution":
-                r["aliases"].extend([
-                    "jdbc_derby_code_loading",
-                    "java8_jdbc_derby_code_loading",
-                    "java11_jdbc_derby_code_loading",
-                    "java17_jdbc_derby_code_loading",
-                ])
-        with self.assertRaises(ValueError):
-            self.gen.validate_registry(mutated)
+        self.assertEqual("query_grammar", lookup["sql_userinput"])
+        self.assertEqual("command_grammar", lookup["java8_command_execution_exploit_primitive"])
+        twice = [dict(r, aliases=[*r["aliases"], "sql_userinput"]) if r["canonical_id"] == "run_script" else r for r in rules]
+        with self.assertRaisesRegex(ValueError, "sql_userinput"):
+            self.gen.validate_registry(twice)
 
     def test_a_title_is_a_unique_phrase_in_words(self):
         self.assertIsNone(self.gen.title_problem("SQL changed by request input"))
-        for title in (None, "", " Padded", "lower case", "Ends with a period.", "Names sql_userinput", "Long " * 20):
+        for title in (None, "", " Padded", "lower case", "Ends with a period.", "Names query_grammar", "Long " * 20):
             self.assertIsNotNone(self.gen.title_problem(title), title)
         rules = self.gen.load_registry()
         repeated = [dict(rules[0]), dict(rules[1], title=rules[0]["title"].upper()), *rules[2:]]

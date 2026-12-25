@@ -102,6 +102,5 @@
     "xpath_runtime": "An XPath expression uses calls that run Java code or commands, or a command is started while one is evaluated.",
     "xxe_external_entity_protocol": "An XML document makes the parser load something from another place, such as a web address or a network share.",
     "xxe_semantic_decision": "The optional decision model judged a suspicious external reference in an XML document, from its address and the request, to be an attack."
-  },
-  "not_wired": {}
+  }
 }

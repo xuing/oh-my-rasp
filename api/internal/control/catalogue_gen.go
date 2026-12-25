@@ -2,8 +2,8 @@
 
 package control
 
-// Algorithms are the detections a policy rule can name, by hook and then ID: the
-// wired primary rules and the backport families. Callers must not change it.
+// Algorithms are the detections a policy rule can name, by hook and then ID.
+// Callers must not change it.
 var Algorithms = []Algorithm{
 	{Hook: "archive", ID: "write_elsewhere", Title: "Change outside the chosen folder", Description: "A request, or an archive that is being unpacked, makes the application write or delete a file outside the folder the application chose.", Default: true},
 	{Hook: "base64", ID: "base64_avx512_tail_underflow", Title: "Base64 input that corrupts memory", Description: "Base64 input has the length and padding that make the JDK's fast decoder for AVX-512 processors write outside its buffer (CVE-2026-114938).", Default: true},

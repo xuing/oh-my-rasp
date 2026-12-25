@@ -174,8 +174,7 @@ class AnchorTest(unittest.TestCase):
 
     def test_real_anchor_targets(self) -> None:
         self.assertIn("process-launches", check_docs.anchors_of("docs/detection.md"))
-        self.assertIn("rules-the-jdk-25-runtime-suite-requires",
-                      check_docs.anchors_of("java-agent/docs/DETECTION-COVERAGE.md"))
+        self.assertIn("rule-scope", check_docs.anchors_of("java-agent/docs/DETECTION-COVERAGE.md"))
 
 
 LEDGER = "docs/development/vulhub-coverage.md"
@@ -204,9 +203,15 @@ class LedgerTest(unittest.TestCase):
             with self.subTest(row=row):
                 [problem] = self.problems(row)
                 self.assertIn("`acceptance/vulhub/x/a-java8.sh` never names `writeFile_script`", problem)
-        # An id that only the older agents reported is a catalogue id too.
-        [problem] = self.problems("`acceptance/vulhub/x/a-java8.sh` blocks `file_sensitive_read`")
-        self.assertIn("never names `file_sensitive_read`", problem)
+        # An id that only the older agents reported is a rule id too.
+        [problem] = self.problems("`acceptance/vulhub/x/a-java8.sh` blocks `file_script_write`")
+        self.assertIn("never names `file_script_write`", problem)
+
+    def test_every_id_of_a_rule_means_that_rule(self) -> None:
+        # The script asserts readFile_unwanted, which is an old id of read_private.
+        for word in ("read_private", "file_sensitive_read"):
+            with self.subTest(word=word):
+                self.assertEqual(self.problems(f"`acceptance/vulhub/x/a-java8.sh` blocks `{word}`"), [])
 
     def test_ids_before_the_first_script_name_the_subject(self) -> None:
         # request_path_confusion and writeFile_script describe the row's scenario, not the script.
@@ -422,74 +427,17 @@ class CheckLedgersEndToEndTest(unittest.TestCase):
         ])
 
 
-class RuntimeSuiteListTest(unittest.TestCase):
-    def parse(self, body: str) -> list[str]:
-        return gen_coverage.parse_required_algorithms(body, "java25.sh")
-
-    def test_required_array_is_read_in_script_order(self) -> None:
-        self.assertEqual(self.parse("required_algorithms=(\n  zeta_rule\n  alpha_rule\n  mid_rule\n)\n"),
-                         ["zeta_rule", "alpha_rule", "mid_rule"])
-
-    def test_reader_returns_the_array_bash_builds(self) -> None:
-        # Bash evaluates the script's own array lines, so a reader that drops or truncates entries fails here.
-        lines = (gen_coverage.ACCEPTANCE / "runtime" / "java25.sh").read_text(encoding="utf-8").split("\n")
-        self.assertFalse([l for l in lines if "required_algorithms+=" in l], "extend this test to the appends")
-        start = next(i for i, l in enumerate(lines) if l.startswith("required_algorithms=("))
-        end = next(i for i in range(start, len(lines)) if lines[i].strip() == ")")
-        bash = subprocess.run(["bash", "-c", "\n".join(lines[start:end + 1]) + '\nprintf "%s\\n" "${required_algorithms[@]}"'],
-                              check=True, capture_output=True, text=True).stdout.split()
-        self.assertGreater(len(bash), 2)
-        self.assertEqual(gen_coverage.jdk25_required_algorithms(), list(dict.fromkeys(bash)))
-
-    def test_entry_forms(self) -> None:
-        # Review counterexamples: quoted entries, trailing comments, an indented ")" and a later "+=".
-        text = "\n".join([
-            "required_algorithms=(",
-            '  "request_internal_identity"',
-            "  'request_default_jwt_secret'  # required",
-            "  # a comment line",
-            "  request_scanner request_internal_identity",
-            "  )",
-            'for a in "${required_algorithms[@]}"; do :; done  # ${#required_algorithms[@]} entries',
-            'if [[ "$extra" == 1 ]]; then',
-            "  required_algorithms+=(xss_echo)",
-            "fi",
-            "required_algorithms+=(",
-            "  sql_userinput)",
-        ])
-        self.assertEqual(self.parse(text), ["request_internal_identity", "request_default_jwt_secret",
-                                            "request_scanner", "xss_echo", "sql_userinput"])
-        self.assertEqual(self.parse("local -a required_algorithms=(a_rule b_rule)"), ["a_rule", "b_rule"])
-
-    def test_unreadable_forms_fail_with_the_line(self) -> None:
-        cases = {
-            "required_algorithms=(\n  a_rule\n  $EXTRA\n)": "java25.sh:3:",
-            'required_algorithms=(\n  "${extra[@]}"\n)': "java25.sh:2:",
-            "required_algorithms=(\n  a_rule\n": "java25.sh:1:",
-            "required_algorithms=(a_rule) && true": "java25.sh:1:",
-            "required_algorithms=(a_rule)\nrequired_algorithms[3]=b_rule": "java25.sh:2:",
-            "required_algorithms+=(a_rule)\nrequired_algorithms=(b_rule)": "java25.sh:2:",
-            "mapfile -t required_algorithms < list.txt": "java25.sh:1:",
-            "echo none": "java25.sh:",
-        }
-        for text, where in cases.items():
-            with self.subTest(text=text), self.assertRaises(SystemExit) as raised:
-                self.parse(text)
-            self.assertIn(where, str(raised.exception))
-
-    def test_acceptance_assertions_are_whole_catalogue_tokens(self) -> None:
+class RulesInScriptsTest(unittest.TestCase):
+    def test_a_script_names_a_rule_by_a_whole_word(self) -> None:
         # Review counterexamples: a capitalised id (weblogic/2894-java8.sh) and an id passed to a helper (java17.sh).
-        asserted = gen_coverage.asserted_algorithms()
-        self.assertIn("fileUpload_multipart_script", asserted)
-        self.assertIn("request_typed_payload_deserialization", asserted)
         catalogue = gen_coverage.rule_catalogue
-        self.assertEqual(catalogue.asserted('expect_block "$v" request_typed_payload_deserialization /x'),
-                         {"request_typed_payload_deserialization"})
+        self.assertIn("write_runnable", gen_coverage.scripts_that_name_rules())
+        self.assertEqual(catalogue.asserted('expect_block "$v" fileUpload_multipart_script /x'), {"write_runnable"})
         self.assertEqual(catalogue.asserted(
             'curl x > "${dir}/jmx_file_write.response"\n    jmx_file_write:/rasp/java8/jmx-file-write \\\n'
             "jmx_file_writes /rasp/jmx_file_write"), set())
 
-    def test_probes_name_rule_ids_only(self) -> None:
+    def test_probes_name_rules_only(self) -> None:
         checked = gen_coverage.probe_checked_rules()
         self.assertIn("servlet-admission", checked["request_scanner"])
         self.assertLessEqual(set(checked), gen_coverage.rule_catalogue.rule_ids())
