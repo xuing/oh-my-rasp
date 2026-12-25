@@ -15,7 +15,7 @@ func TestEveryAlgorithmCanBeNamedInAPolicy(t *testing.T) {
 	}
 	for _, tc := range []struct{ hook, algorithm, problem string }{
 		{"sql", "write_elsewhere", "/rules/0/algorithm"},
-		{"archive", "archive_nonexistent", "/rules/0/algorithm"},
+		{"writefile", "writefile_nonexistent", "/rules/0/algorithm"},
 		{"process", "process_match", "/rules/0/hook"},
 		{"jndi", "sql_userinput", "/rules/0/algorithm"},
 		// A hook that only stored policies know, beside a rule that never had it and beside none.

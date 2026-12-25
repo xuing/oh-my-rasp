@@ -835,7 +835,7 @@ fn expectations() -> Vec<Expect> {
         e("primary/detection-block-request.json", "detection", "readfile", "read_private", "block", 95, Some(1234), at, "critical", Detection),
         e("primary/detection-monitor-no-request.json", "detection", "readfile", "read_private", "log", 95, Some(1234), at, "critical", Detection),
         // The strings that mark a diagnostic, inside the escaped data of a detection: still a detection.
-        e("primary/detection-reserved-strings.json", "detection", "command", "known_attack", "log", 95, Some(1234), at, "critical", Detection),
+        e("primary/detection-reserved-strings.json", "detection", "attack", "known_attack", "log", 95, Some(1234), at, "critical", Detection),
         e("primary/telemetry.json", "telemetry", "http_request", "hook_latency", "observe", 0, Some(1234), at, "low", Telemetry),
         e("primary/telemetry-rule-timing.json", "telemetry", "", "", "", 0, None, at, "low", Telemetry),
         e("primary/lifecycle-start.json", "lifecycle", "", "", "", 0, None, at, "low", Lifecycle),

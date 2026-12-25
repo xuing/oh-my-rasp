@@ -240,7 +240,7 @@ func IsEventField(field string) bool {
 // DefaultHookSeverity returns the baseline severity assigned to default policy rules for a hook.
 func DefaultHookSeverity(hook string) string {
 	switch hook {
-	case "base64", "jndi", "sql", "command", "deserialization", "webshell", "xxe":
+	case "attack", "base64", "jndi", "sql", "command", "deserialization", "webshell", "xxe":
 		return "critical"
 	case "ssrf", "fileupload", "include", "writefile", "loadlibrary", "eval", "ognl":
 		return "high"

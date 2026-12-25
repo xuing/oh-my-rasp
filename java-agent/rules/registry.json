@@ -13,7 +13,7 @@
     },
     {
       "canonical_id": "change_settings",
-      "hook": "jdbc",
+      "hook": "request",
       "title": "Setting of the framework changed",
       "aliases": [
         "jdbc_mysql_deserialization",
@@ -30,7 +30,7 @@
         "java17_request_setup_state_reset"
       ],
       "former_hooks": [
-        "request"
+        "jdbc"
       ],
       "default_policy": true
     },
@@ -224,7 +224,7 @@
     },
     {
       "canonical_id": "known_attack",
-      "hook": "command",
+      "hook": "attack",
       "title": "Something only attackers do",
       "aliases": [
         "command_dnslog",
@@ -254,6 +254,7 @@
         "java17_writeFile_generated_script"
       ],
       "former_hooks": [
+        "command",
         "dns",
         "request",
         "ssrf",
@@ -374,7 +375,7 @@
     },
     {
       "canonical_id": "read_elsewhere",
-      "hook": "directory",
+      "hook": "readfile",
       "title": "Read outside the chosen folder",
       "aliases": [
         "directory_reflect",
@@ -393,8 +394,8 @@
         "xxe_protocol"
       ],
       "former_hooks": [
+        "directory",
         "include",
-        "readfile",
         "request",
         "xxe"
       ],
@@ -672,7 +673,7 @@
     },
     {
       "canonical_id": "write_elsewhere",
-      "hook": "archive",
+      "hook": "writefile",
       "title": "Change outside the chosen folder",
       "aliases": [
         "archive_entry_traversal_write",
@@ -694,11 +695,11 @@
         "writeFile_config_path"
       ],
       "former_hooks": [
+        "archive",
         "deletefile",
         "fileupload",
         "jmx",
-        "request",
-        "writefile"
+        "request"
       ],
       "default_policy": true
     },

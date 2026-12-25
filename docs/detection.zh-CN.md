@@ -119,7 +119,7 @@ Agent 从 Servlet API（`getUserPrincipal`）、Spring Security、Apache Shiro �
 - **`algorithm`**：规则名，说明决定了什么。
 - **`decision_basis`**：是谁决定的，见下表。
 - **`parameter`**：这段文字是哪个字段带来的，可以是参数、Cookie 或请求头的名字，也可以是 `path`、`query`、`body`。
-- **`decided`**：起决定作用的那一部分。完整的操作写在旁边，字段名是 `command`、`query`、`path`、`className`、`expression` 或 `url`。
+- **`decided`**：起决定作用的那一部分。完整的操作写在旁边，字段名是 `command`、`query`、`path`、`className`、`property`、`expression`、`host` 或 `url`。
 - **`action`**：`block` 表示操作已被拦下；`monitor` 表示在 block 模式下会拦；`log` 表示放行了，原因是产品的正常用法、某个设置或某条策略。
 
 | `decision_basis` | 谁决定的 |
@@ -211,7 +211,7 @@ Agent 从被拦下的那个调用里抛出异常，所以操作不会发生。�
 - **Agent 跟不上的文字没有作者。** 如果程序用一个个字符或者自己的对照表重新拼出一段文字，Agent 不会怪到请求头上。反射检查和 `known_attack` 仍然有效。
 - **同一台机器上的代理要说明它在替谁请求。** 有 `X-Forwarded-For`，Agent 才知道客户端来自外部；没有的话，经过这种代理来的客户端看起来会比实际更近。
 - **一个请求，Agent 只保留前四兆字节。** 客户端发得更多时，剩下的内容 Agent 不知道。这时，凡是没有人能解释、而且不管谁写的都危险的操作（例如启动程序、执行一整段脚本），一律阻断。没有人能解释的 SQL 语句不会因此阻断，因为程序自己随时会带来这样的语句。请在服务器上限制请求的大小。
-- **旧版 Jenkins 会把自己的文件交给它的构建节点。** 在 2024 年 8 月之前的控制器里，有些插件让主动连上来的节点按路径取控制器的 JAR。这和 CVE-2024-43044 是同一个操作，所以 `read_private` 会阻断。升级 Jenkins 之后，节点就不再这样要文件了。
+- **Jenkins 的旧构建节点会向控制器要文件。** 如果节点用的是 2024 年 8 月之前的版本，插件需要某个库时，节点会按路径到控制器上取这个 JAR。这和 CVE-2024-43044 是同一个操作，所以 `read_private` 会阻断。请给节点换上新的 `agent.jar`；Jenkins 自己也不再支持这些旧节点了。
 - **JVM 的类路径排在 Agent JAR 前面。** JVM 把 `-javaagent` 的 JAR 加在应用类路径的末尾，再按名字加载入口类。能控制 JVM 类路径或启动参数的人，可以替换或停用 Agent，锁定的 JAR 也一样。见[选择要挂载的 JAR](agent.zh-CN.md#选择要挂载的-jar)。
 - **不支持 Java 6 和 7。** Agent 打印一行提示，JVM 在没有防护的情况下继续运行。
 - **目前还拦不下的真实攻击**列在 [Vulhub 账本](development/vulhub-coverage.md#not-blocked-yet)里；脚本搭不起环境的列在[搭建边界](development/vulhub-coverage.md#setup-boundaries)里。

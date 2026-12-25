@@ -74,7 +74,7 @@ final class RuleTimerTest {
     assertEquals(1, epochLines.size());
     assertEquals(
         "{\"timestamp\":1767225600000,\"kind\":\"telemetry\",\"telemetry\":\"rule_timing\","
-            + "\"window_ms\":15000,\"rules\":[{\"hook\":\"archive\",\"algorithm\":\"write_elsewhere\","
+            + "\"window_ms\":15000,\"rules\":[{\"hook\":\"writefile\",\"algorithm\":\"write_elsewhere\","
             + "\"executions\":1,\"blocked\":1,\"total_ns\":900,\"max_ns\":900}]}",
         epochLines.get(0));
   }
