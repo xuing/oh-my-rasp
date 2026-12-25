@@ -65,10 +65,8 @@ val allowedStandIns = setOf(
     "xyz/wagyourtail/jvmdg/j10/stub/java_base/J_N_URLEncoder", // URLEncoder.encode(String, Charset), URLDecoder likewise
     "xyz/wagyourtail/jvmdg/j10/stub/java_base/J_U_List",       // List.copyOf
     "xyz/wagyourtail/jvmdg/j10/stub/java_base/J_U_Map",        // Map.copyOf
-    "xyz/wagyourtail/jvmdg/j10/stub/java_base/J_U_Optional",   // Optional.orElseThrow()
     "xyz/wagyourtail/jvmdg/j11/stub/java_base/J_L_String",     // String.isBlank, strip, lines, repeat
     "xyz/wagyourtail/jvmdg/j11/stub/java_base/J_N_F_Path",     // Path.of
-    "xyz/wagyourtail/jvmdg/j11/stub/java_base/J_U_Optional",   // Optional.isEmpty
     "xyz/wagyourtail/jvmdg/j16/stub/java_base/J_L_Record",     // the superclass of a lowered record
     "xyz/wagyourtail/jvmdg/j21/stub/java_base/J_L_MatchException", // thrown by a lowered switch with no match
 )

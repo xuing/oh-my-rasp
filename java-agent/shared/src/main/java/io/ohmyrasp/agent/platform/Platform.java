@@ -1,6 +1,7 @@
 package io.ohmyrasp.agent.platform;
 
 import java.io.InputStream;
+import java.util.Set;
 import org.objectweb.asm.MethodVisitor;
 
 /**
@@ -45,6 +46,14 @@ public abstract class Platform {
    */
   public static boolean runs(String className) {
     return !className.startsWith("io.ohmyrasp.agent.platform.Jdk") || className.startsWith(CURRENT.ownClasses());
+  }
+
+  /**
+   * The names of the system properties. This class is not lowered to Java 8. In one that is, the tool replaces the call
+   * by its own, which gives the program a property that it did not have.
+   */
+  public static Set<String> propertyNames() {
+    return System.getProperties().stringPropertyNames();
   }
 
   /** The common start of the binary names of this implementation's classes, for example {@code ...platform.Jdk8}. */

@@ -143,7 +143,7 @@ public final class Address {
     if (number >= 0) return (number >>> 24) + "." + (number >>> 16 & 255) + '.' + (number >>> 8 & 255) + '.' + (number & 255);
     if (groups == null) return name;
     var plain = new StringBuilder();
-    for (int group : groups) plain.append(plain.isEmpty() ? "" : ":").append(Integer.toHexString(group));
+    for (int group : groups) plain.append(plain.length() == 0 ? "" : ":").append(Integer.toHexString(group));
     return plain.toString();
   }
 

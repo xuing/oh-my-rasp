@@ -1,5 +1,6 @@
 package io.ohmyrasp.agent.observe;
 
+import io.ohmyrasp.agent.platform.Platform;
 import io.ohmyrasp.agent.runtime.AgentOwnIo;
 import java.io.File;
 import java.io.IOException;
@@ -37,7 +38,7 @@ final class Settings {
   private Settings(Object application) {
     this.application = application;
     for (String value : System.getenv().values()) addPlaces(value, places);
-    for (String name : System.getProperties().stringPropertyNames()) addPlaces(System.getProperty(name), places);
+    for (String name : Platform.propertyNames()) addPlaces(System.getProperty(name), places);
     for (String file : READ) addPlaces(textOf(file), places);
     addSpring(application);
   }
